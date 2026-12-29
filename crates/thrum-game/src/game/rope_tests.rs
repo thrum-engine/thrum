@@ -137,12 +137,12 @@ fn costs(links: i32, hung: bool, flat: bool) -> Result<[usize; 2]> {
     let mut game = things(links, hung, flat).test()?;
     game.step_ticks(3)?;
     game.screen().advance(seconds(0.05))?;
-    let settled = TestGame::attached_places();
+    let settled = game.attached_places();
     game.step()?;
-    let stepped = TestGame::attached_places();
+    let stepped = game.attached_places();
     game.screen().advance(seconds(0.05))?;
     rows(&game);
-    Ok([stepped - settled, TestGame::attached_places() - stepped])
+    Ok([stepped - settled, game.attached_places() - stepped])
 }
 
 /// Ask for every entity's two places, as the rows of a tick do.
@@ -213,9 +213,9 @@ fn a_rule_that_changes_every_link_costs_in_proportion_to_them() -> Result {
                 heads.iter_mut().for_each(|at| at.scale = num(1.5));
             })?;
             game.step()?;
-            let before = TestGame::attached_places();
+            let before = game.attached_places();
             change(&mut game)?;
-            Ok(TestGame::attached_places() - before)
+            Ok(game.attached_places() - before)
         };
         let [short, long] = [cost(LINKS)?, cost(2 * LINKS)?];
         println!("change {index}: {short} places for {LINKS} links, then {long}");
@@ -234,5 +234,18 @@ fn a_rule_that_changes_every_link_costs_in_proportion_to_them() -> Result {
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn two_games_on_one_thread_do_not_share_the_cost_of_their_ropes() -> Result {
+    let a = things(32, true, true).test()?;
+    let mut b = things(32, true, true).test()?;
+    let first = a.attached_places();
+    let before = b.attached_places();
+    b.step_ticks(3)?;
+    b.screen().advance(seconds(0.05))?;
+    assert!(b.attached_places() > before);
+    assert_eq!(a.attached_places(), first);
     Ok(())
 }

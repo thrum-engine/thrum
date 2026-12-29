@@ -92,10 +92,12 @@ enum Origin<T> {
     Elsewhere(T),
 }
 
-/// The answers of the last asking, kept for their room. A new [`Standing`] or [`Showing`] starts
-/// them anew.
+/// Endpoint transforms stay fixed across all readings of one published
+/// pair. A live read and each dressed picture still get fresh answers.
 #[derive(Default)]
 pub(crate) struct Kept {
+    endpoint: u64,
+    final_picture: Option<(u32, u64)>,
     asked: Cell<u64>,
     two: Answers<Transform2d>,
     three: Answers<Transform3d>,
@@ -143,6 +145,15 @@ impl<R> Asked<R> {
 }
 
 impl Kept {
+    pub(super) fn next_page(&mut self) {
+        self.endpoint = self.ask();
+        self.final_picture = None;
+    }
+
+    pub(super) fn seal_picture(&mut self, alpha: f32) {
+        self.final_picture = Some((alpha.to_bits(), self.ask()));
+    }
+
     fn ask(&self) -> u64 {
         self.asked.set(self.asked.get() + 1);
         self.asked.get()
@@ -250,7 +261,11 @@ impl<'a> Standing<'a> {
             #[cfg(feature = "multiplayer")]
             prediction,
             kept,
-            asking: kept.ask(),
+            asking: if page.is_some() {
+                kept.endpoint
+            } else {
+                kept.ask()
+            },
             families: state.hierarchy.tree.attached() || state.tree_before().attached(),
         }
     }
@@ -263,6 +278,18 @@ impl<'a> Standing<'a> {
             alpha: self.state.way_through(alpha),
             looks,
         }
+    }
+
+    /// After frame callbacks finish, lights, sound and sprites see the same
+    /// pose on this screen. Reads during dressing still get their own answers.
+    pub(crate) fn dressed(self, alpha: f32, looks: &'a Looks) -> Showing<'a> {
+        let mut showing = self.showing(alpha, Some(looks));
+        if let Some((at, key)) = self.kept.final_picture
+            && at == alpha.to_bits()
+        {
+            showing.asking = key;
+        }
+        showing
     }
 
     pub(crate) fn animation_tick(self) -> u64 {

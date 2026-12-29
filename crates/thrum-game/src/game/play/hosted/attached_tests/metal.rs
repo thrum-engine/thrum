@@ -9,7 +9,6 @@ use super::super::{
     sprite_looks_tests::{cooked, readback},
 };
 use crate::{
-    TestGame,
     game::rope_tests::{assert_in_proportion, things},
     prelude::*,
 };
@@ -145,9 +144,9 @@ fn a_rope_costs_its_length(device: &OpenedDevice) -> Outcome {
                 let mut host = host(device, things(links, hung, flat), Assets::default())?;
                 let mut cost = 0;
                 for millis in [50, 150, 250, 350] {
-                    let before = TestGame::attached_places();
+                    let before = host.host().world().game.borrow_mut().attached_places();
                     assert!(host.step_at(Duration::from_millis(millis))?.submitted);
-                    cost = TestGame::attached_places() - before;
+                    cost = host.host().world().game.borrow_mut().attached_places() - before;
                     readback(&mut host)?;
                 }
                 Ok(cost)

@@ -1375,7 +1375,8 @@ impl Program {
                         &mut candidate.staged_world_edits,
                     );
                 }
-                candidate.state.hierarchy.tree = Arc::default();
+                candidate.state.hierarchy.tree =
+                    Arc::new(candidate.state.hierarchy.tree.next_scene());
                 Arc::get_mut(&mut candidate.entities)
                     .expect("directory loans ended")
                     .clear();

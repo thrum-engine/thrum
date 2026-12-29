@@ -1541,6 +1541,15 @@ impl ViewerScreen {
         }
     }
 
+    /// The next publication can have the same tick after a correction.
+    pub(crate) fn new_endpoint(&mut self) {
+        self.places.next_page();
+    }
+
+    pub(crate) fn seal_dressing(&mut self, alpha: f32) {
+        self.places.seal_picture(alpha);
+    }
+
     /// Where the world's entities stand on this screen.
     pub(crate) fn standing<'a>(
         &'a self,

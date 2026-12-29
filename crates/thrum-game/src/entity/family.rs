@@ -1,5 +1,4 @@
 use std::{
-    cell::Cell,
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     hash::BuildHasherDefault,
@@ -125,6 +124,7 @@ pub(crate) struct Tree {
     // while only the authoritative edges and explicit flags enter the digest.
     hidden: BTreeSet<Entity>,
     stamp: Stamp,
+    work: Places,
 }
 
 /// Another number after each change of a tree, and never one that a different tree has. It says
@@ -459,7 +459,7 @@ impl Tree {
             entity: Entity,
             local: &impl Fn(Entity) -> Option<T>,
         ) -> T {
-            count(1);
+            tree.work.count(1);
             let place = local(entity).unwrap_or(T::ORIGIN);
             tree.parent(entity)
                 .map_or(place, |parent| world(tree, parent, local).compose(place))
@@ -468,18 +468,39 @@ impl Tree {
     }
 }
 
-thread_local! {
-    static WORKED: Cell<usize> = const { Cell::new(0) };
+/// First observation arms this tree and its future copies, including
+/// snapshots held for display. It never participates in equality or wire data.
+#[derive(Clone, Default)]
+struct Places(std::sync::OnceLock<Arc<std::sync::atomic::AtomicUsize>>);
+
+impl PartialEq for Places {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
-fn count(places: usize) {
-    WORKED.set(WORKED.get().wrapping_add(places));
+impl Places {
+    fn count(&self, places: usize) {
+        if let Some(total) = self.0.get() {
+            total.fetch_add(places, Ordering::Relaxed);
+        }
+    }
 }
 
-/// How many places of things on or under a parent this thread has worked out, by any route. It
-/// says what attached things cost where a time would say how busy the machine is.
-pub(crate) fn places_worked() -> usize {
-    WORKED.get()
+impl Tree {
+    pub(crate) fn places_worked(&self) -> usize {
+        self.work
+            .0
+            .get_or_init(Arc::default)
+            .load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn next_scene(&self) -> Self {
+        Self {
+            work: self.work.clone(),
+            ..Self::default()
+        }
+    }
 }
 
 /// Answers about entities that each follow from the answer about what the entity is attached to.
@@ -528,7 +549,7 @@ impl<R: Copy> Climb<R> {
             lowest = parent;
             above = self.known.get(&parent).copied();
         }
-        count(self.walk.len());
+        tree.work.count(self.walk.len());
         while let Some(entity) = self.walk.pop() {
             let answer = work(entity, above);
             self.known.insert(entity, answer);

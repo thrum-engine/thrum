@@ -2563,7 +2563,7 @@ impl Source {
             .float();
         let mut changes = std::mem::take(&mut self.changes);
         let retained = self.retained.borrow();
-        let showing = game.standing().showing(alpha, Some(&looks));
+        let showing = game.standing().dressed(alpha, &looks);
         let places = retained.picture_places(&page, &state.hierarchy.tree, showing);
         let place = |entity: Entity| {
             let handle = game.presentation.published.slots.handle(entity.stable())?;

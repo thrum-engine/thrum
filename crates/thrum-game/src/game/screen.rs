@@ -772,7 +772,7 @@ impl TestGame {
                 &self.session.world.runtime,
                 page,
             );
-            self.presentation.published.accept(world);
+            self.presentation.accept_publication(world);
         }
     }
 
@@ -1235,6 +1235,7 @@ impl super::FrameDriver<'_> {
     }
     fn gather_picture(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32, dt: f32) {
         report_sprite_limit(&mut self.presentation.viewers[self.viewer], self.hosted);
+        self.presentation.viewers[self.viewer].seal_dressing(alpha);
         self.presentation.viewers[self.viewer].drawn_alpha = Some(alpha);
         if self.viewer + 1 == self.presentation.viewers.len() {
             finish_sound(self.presentation, [alpha, dt], self.hosted);
@@ -2587,7 +2588,7 @@ impl super::FrameDriver<'_> {
         let mut lights = std::mem::take(&mut screen.looks.get_mut().lights);
         let looks = screen.looks.borrow();
         let standing = screen.standing(state, &self.presentation.published.slots);
-        let showing = standing.showing(alpha, Some(&looks));
+        let showing = standing.dressed(alpha, &looks);
         let pose = |handle, entity| {
             let stood = (!state.hierarchy.tree.is_disabled(entity))
                 .then(|| showing.place::<crate::Transform2d>(handle, entity))??;
@@ -2699,7 +2700,7 @@ impl super::FrameDriver<'_> {
         let mut lamps = std::mem::take(&mut screen.looks.get_mut().lamps);
         let looks = screen.looks.borrow();
         let standing = screen.standing(state, &self.presentation.published.slots);
-        let showing = standing.showing(alpha, Some(&looks));
+        let showing = standing.dressed(alpha, &looks);
         let place = |handle, entity| {
             (!state.hierarchy.tree.is_disabled(entity))
                 .then(|| showing.shown::<crate::Transform3d>(handle, entity))?
@@ -2755,7 +2756,7 @@ impl super::FrameDriver<'_> {
         poses.clear();
         let looks = screen.looks.borrow();
         let standing = screen.standing(state, &self.presentation.published.slots);
-        let showing = standing.showing(alpha, Some(&looks));
+        let showing = standing.dressed(alpha, &looks);
         page.visit2::<Stored<Sprite>, Stored<Shape2d>>(|handle, stable, sprite, shape| {
             let entity = crate::Entity(stable.0);
             if sprite.is_none() && shape.is_none() || state.hierarchy.tree.is_disabled(entity) {
@@ -2903,7 +2904,7 @@ pub(super) fn finish_sound(
     let music = screen.with_value::<crate::Music, _>(|music| music.cloned().unwrap_or_default());
     let looks = screen.looks.borrow();
     let standing = screen.standing(state, index);
-    let showing = standing.showing(alpha, Some(&looks));
+    let showing = standing.dressed(alpha, &looks);
     // Where this picture shows each entity, and through that what it is heard from.
     let stands = |handle, entity| {
         if deep {

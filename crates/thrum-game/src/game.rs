@@ -1091,6 +1091,15 @@ struct PublishedPair {
     slots: thrum_core::sim::PublicationIndex,
 }
 
+impl Presentation {
+    fn accept_publication(&mut self, world: crate::runtime::PublishedWorld) {
+        for viewer in &mut self.viewers {
+            viewer.new_endpoint();
+        }
+        self.published.accept(world);
+    }
+}
+
 impl PublishedPair {
     fn new(world: crate::runtime::PublishedWorld) -> Self {
         Self {
@@ -1617,7 +1626,7 @@ impl TestGame {
                     .finish_scene(&self.definition, self.session.hosted);
             }
             if let Some(published) = committed.published.take() {
-                self.presentation.published.accept(published);
+                self.presentation.accept_publication(published);
             }
             self.presentation.accept_pose_cuts(&committed.pose_cuts);
             #[cfg(not(thrum_flat))]
@@ -1835,19 +1844,19 @@ impl TestGame {
     }
 
     #[doc(hidden)]
-    /// Count the places worked out for things on or under a parent, by every game of this thread.
+    /// Count the places worked out for things on or under a parent, in this game across ticks and pictures.
     /// A chain costs a few for each of its links in a tick or a picture, however long it is.
     ///
     /// ```
-    /// use thrum::{TestGame, prelude::*};
+    /// use thrum::prelude::*;
     /// let mut game = Game::new("Loose").scene(|_: &mut Scene| {}).test().unwrap();
     /// game.spawn((Transform2d::ORIGIN,)).unwrap();
-    /// let before = TestGame::attached_places();
+    /// let before = game.attached_places();
     /// game.step().unwrap();
-    /// assert_eq!(TestGame::attached_places(), before);
+    /// assert_eq!(game.attached_places(), before);
     /// ```
-    pub fn attached_places() -> usize {
-        crate::entity::family::places_worked()
+    pub fn attached_places(&self) -> usize {
+        self.published_view().state().hierarchy.tree.places_worked()
     }
 
     /// Count builds of one layer's spatial grid during this test.
