@@ -13,13 +13,13 @@ use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, PassBody, PassScope,
     PipelineKey, ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
 };
-use crate::pass_key::{PassKey, PipelineRole};
+use crate::pass_key::{
+    PassKey, PipelineRole,
+    stages::{BloomStage, MAX_MIPS},
+};
 use crate::runtime::{PipelineDevice, PipelineInput};
 use crate::shaders::Shader;
 use crate::timing::GpuTimings;
-
-/// Maximum halving mip levels in the bloom pyramid.
-pub(crate) const MAX_MIPS: usize = 8;
 
 const GLOW_BYTES: u64 = size_of::<GlowParams>() as u64;
 
@@ -31,56 +31,6 @@ pub(crate) struct GlowParams {
     pub inv_weight: f32,
     pub padding0: f32,
     pub padding1: f32,
-}
-
-/// One pass of the bloom stage.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) enum BloomStage {
-    /// 13-tap downsample into mip `level` (`0..MAX_MIPS`). Level 0 reads the full picture and
-    /// limits each texel's light first.
-    Downsample(u32),
-    /// 9-tap tent upsample of the sum so far from `level + 1`, added to `level`.
-    Upsample(u32),
-}
-
-const DOWNSAMPLE_NAMES: [&str; MAX_MIPS] = [
-    "camera bloom downsample 0",
-    "camera bloom downsample 1",
-    "camera bloom downsample 2",
-    "camera bloom downsample 3",
-    "camera bloom downsample 4",
-    "camera bloom downsample 5",
-    "camera bloom downsample 6",
-    "camera bloom downsample 7",
-];
-
-const UPSAMPLE_NAMES: [&str; MAX_MIPS - 1] = [
-    "camera bloom upsample 0",
-    "camera bloom upsample 1",
-    "camera bloom upsample 2",
-    "camera bloom upsample 3",
-    "camera bloom upsample 4",
-    "camera bloom upsample 5",
-    "camera bloom upsample 6",
-];
-
-impl BloomStage {
-    /// Stable diagnostic and GPU-timing pass name.
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::Downsample(level) => DOWNSAMPLE_NAMES[level as usize],
-            Self::Upsample(level) => UPSAMPLE_NAMES[level as usize],
-        }
-    }
-
-    /// Pipeline role slot within `PipelineRole::CameraBloom`.
-    pub(crate) const fn slot(self) -> u32 {
-        match self {
-            Self::Downsample(0) => 2,
-            Self::Downsample(_) => 0,
-            Self::Upsample(_) => 1,
-        }
-    }
 }
 
 /// Halving mip extents for a given output extent (at least 1, at most [`MAX_MIPS`]).

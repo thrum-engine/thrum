@@ -1,5 +1,8 @@
 use super::*;
-use crate::graph::{Access, PassKind, PassScope, ResourceDescriptor};
+use crate::graph::{
+    Access, AccessKind, GraphError, PassKind, PassScope, ResourceDescriptor, ResourceId,
+    ResourceScope,
+};
 use crate::timing::TimingCategory;
 use std::collections::BTreeSet;
 

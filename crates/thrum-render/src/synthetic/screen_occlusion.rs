@@ -38,38 +38,7 @@ const WHOLE: wgpu::TextureSampleType = wgpu::TextureSampleType::Uint;
 pub(super) const QUALITY: &str = "Screen-space occlusion gather quality";
 pub(crate) const SETTLE: u32 = 12;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) enum Stage {
-    Depth,
-    Mip(u32),
-    Gather,
-    Resolve,
-    /// LIGHTING's filter, which settles the bounce and the occlusion in one pass.
-    BounceResolve,
-}
-
-impl Stage {
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::Depth => "screen-space occlusion depth",
-            Self::Mip(1) => "screen-space occlusion depth mip 1",
-            Self::Mip(_) => "screen-space occlusion depth mip 2",
-            Self::Gather => "screen-space occlusion gather",
-            Self::Resolve => "screen-space occlusion resolve",
-            Self::BounceResolve => "screen-space bounce resolve",
-        }
-    }
-
-    pub(crate) const fn slot(self) -> u32 {
-        match self {
-            Self::Depth => 0,
-            Self::Mip(_) => 1,
-            Self::Gather => 2,
-            Self::Resolve => 3,
-            Self::BounceResolve => 4,
-        }
-    }
-}
+use crate::pass_key::stages::ScreenOcclusionStage as Stage;
 
 pub(super) fn settings() -> QualitySettings {
     QualitySettings::new(vec![QualityKnob {

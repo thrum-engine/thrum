@@ -8,10 +8,10 @@ use std::{
     },
 };
 
-use super::{DeviceContext, HardwareLaunchError, HardwareRequest};
-
-/// First generation of an engine-owned GPU device.
-pub const FIRST_DEVICE_GENERATION: u64 = 1;
+use super::{
+    context::{DeviceContext, FIRST_DEVICE_GENERATION},
+    hardware::{HardwareLaunchError, HardwareRequest},
+};
 
 /// Features and limits for an ordinary device request.
 #[derive(Clone, Copy, Debug, Default)]

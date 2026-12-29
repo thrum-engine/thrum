@@ -1,6 +1,5 @@
 //! Named experimental hardware admission at device creation.
 
-use super::DeviceContext;
 use std::fmt;
 
 /// Experimental hardware that a launch can request explicitly.
@@ -209,7 +208,7 @@ pub struct HardwareSelection {
     pub declined: Option<String>,
 }
 
-fn plan(
+pub(super) fn plan(
     mut descriptor: wgpu::DeviceDescriptor<'static>,
     requests: &[HardwareRequest],
     features: wgpu::Features,
@@ -252,76 +251,6 @@ fn experimental_features() -> wgpu::ExperimentalFeatures {
     // SAFETY: Only the explicitly requested, adapter-admitted Track 5 features reach this
     // branch. Their consumers validate shader and resource limits on the resulting device.
     unsafe { wgpu::ExperimentalFeatures::enabled() }
-}
-
-impl DeviceContext {
-    pub(super) async fn open_planned_generation(
-        mut acquire_adapter: impl AsyncFnMut() -> Result<wgpu::Adapter, wgpu::RequestAdapterError>,
-        generation: u64,
-        requests: &[HardwareRequest],
-        descriptor: impl Fn(
-            &wgpu::Adapter,
-        ) -> Result<
-            (
-                wgpu::DeviceDescriptor<'static>,
-                (wgpu::Features, wgpu::Limits),
-            ),
-            HardwareLaunchError,
-        >,
-        adjust: impl Fn(
-            &wgpu::Adapter,
-            &mut wgpu::DeviceDescriptor<'static>,
-        ) -> Result<(), HardwareLaunchError>,
-    ) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue, Self), HardwareLaunchError> {
-        for (index, request) in requests.iter().enumerate() {
-            if requests[..index]
-                .iter()
-                .any(|previous| previous.feature == request.feature)
-            {
-                return Err(HardwareLaunchError::Repeated(request.feature));
-            }
-        }
-        let mut retry = None;
-        loop {
-            let adapter = acquire_adapter()
-                .await
-                .map_err(HardwareLaunchError::Adapter)?;
-            let (descriptor, (features, limits)) = descriptor(&adapter)?;
-            let (mut request, selections) = plan(
-                descriptor,
-                requests,
-                features & adapter.features(),
-                &limits,
-                retry.as_deref(),
-            )?;
-            adjust(&adapter, &mut request)?;
-            match adapter.request_device(&request).await {
-                Ok((device, queue)) => {
-                    let mut capabilities = Self::capture(&adapter, &device, generation);
-                    capabilities.hardware = selections;
-                    return Ok((adapter, device, queue, capabilities));
-                }
-                Err(error)
-                    if retry.is_none()
-                        && selections
-                            .iter()
-                            .any(|s| !s.request.required && s.declined.is_none()) =>
-                {
-                    retry = Some(format!(
-                        "device request with preferred hardware failed: {error}"
-                    ));
-                }
-                Err(source) => {
-                    let required = requests
-                        .iter()
-                        .filter(|r| r.required)
-                        .map(|r| r.feature)
-                        .collect();
-                    return Err(HardwareLaunchError::Device { required, source });
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

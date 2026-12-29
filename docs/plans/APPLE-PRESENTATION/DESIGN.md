@@ -24,7 +24,7 @@ The main types:
 - `Look` and `Sampling` (`render/look.rs`) are what a game asks for: `Spatial`, `Taau`, `Recipe` or `Governed`. The last two
   pick MetalFX on the Apple tile recipe and TAAU elsewhere. `Governed` also starts the governor, with either.
 - `Reconstruction` is the prepared result: `Off`, `Taau`, `MetalFx`, or `Reference`, a 32-sample average used by tests.
-- `RenderScale` is one of five steps: 100, 85, 75, 67 or 50 % (`render/synthetic/scale.rs`). The governor stops at 67 %.
+- `RenderScale` is one of five steps: 100, 85, 75, 67 or 50 % (`render/render_config/scale.rs`). The governor stops at 67 %.
 - `FrameHost` (`render/runtime.rs`) owns the frame slots, histories and governor.
 - `ExtentTransition` (`render/runtime/extent_transition.rs`) builds the next generation of targets away from the frame loop.
 - The render actor (`app/app/render_actor.rs`) is the Mac thread that runs the world, encodes, acquires and presents.

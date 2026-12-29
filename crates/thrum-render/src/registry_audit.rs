@@ -2,6 +2,8 @@
 //! compiled pass declared, and what its key says it should have declared.
 //! Not part of the renderer's interface.
 
+pub(crate) mod layouts;
+
 use crate::graph::{CompiledGraph, ResourceScope};
 #[cfg(feature = "test-support")]
 use crate::graph::{Lifetime, ResourceDescriptor};

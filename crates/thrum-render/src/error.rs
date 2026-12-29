@@ -2,19 +2,24 @@
 
 use std::{error::Error, fmt};
 
+pub(crate) mod graph;
+pub(crate) mod surface;
+pub(crate) mod timing;
+pub(crate) mod view;
+
 /// Expected failures before a view can be encoded or published ready.
 #[derive(Debug)]
 pub enum RenderError {
     /// Failure at the hardware recipe boundary.
     Recipe(crate::capabilities::RecipeError),
     /// Failure at the presentation boundary.
-    Present(crate::present::PresentError),
+    Present(surface::PresentError),
     /// Failure at the scene ABI boundary.
     Abi(crate::abi::AbiError),
     /// Failure at the frame graph boundary.
-    Graph(crate::graph::GraphError),
+    Graph(graph::GraphError),
     /// Failure at the GPU timing boundary.
-    Timing(crate::timing::TimingError),
+    Timing(timing::TimingError),
     /// Failure at the effect graph boundary.
     EffectGraph(EffectGraphError),
     /// Failure at the mesh arena boundary.
@@ -139,7 +144,7 @@ pub enum RenderError {
     /// Exposure gain is unrepresentable or the incident EV is unsupported.
     InvalidExposure,
     /// A camera effect value was set for a stage the prepared scene did not name.
-    UnpreparedCameraStage(crate::capabilities::CameraStage),
+    UnpreparedCameraStage(crate::render_config::display::CameraStage),
     /// A camera effect value is non-finite or outside its valid range.
     InvalidCameraEffects(&'static str),
     /// Target or readback belongs to another generation, grid or exposure.
@@ -351,14 +356,14 @@ impl From<crate::abi::AbiError> for RenderError {
     }
 }
 
-impl From<crate::graph::GraphError> for RenderError {
-    fn from(error: crate::graph::GraphError) -> Self {
+impl From<graph::GraphError> for RenderError {
+    fn from(error: graph::GraphError) -> Self {
         Self::Graph(error)
     }
 }
 
-impl From<crate::timing::TimingError> for RenderError {
-    fn from(error: crate::timing::TimingError) -> Self {
+impl From<timing::TimingError> for RenderError {
+    fn from(error: timing::TimingError) -> Self {
         Self::Timing(error)
     }
 }
@@ -473,7 +478,7 @@ pub enum EffectGraphError {
         /// Name of the tick pass.
         pass: String,
         /// Resource or capability validation failure.
-        source: crate::graph::GraphError,
+        source: graph::GraphError,
     },
     /// A 2D scene does not support the named tick pass.
     TickPassIn2d(String),
@@ -584,15 +589,15 @@ pub enum FrameGpuError {
     /// Scene or sprite renderer refused an operation.
     Render(RenderError),
     /// Surface preparation or recording failed.
-    Present(crate::present::PresentError),
+    Present(surface::PresentError),
     /// GPU timestamp operation failed.
-    Timing(crate::timing::TimingError),
+    Timing(timing::TimingError),
     /// Device polling failed.
     Poll(wgpu::PollError),
     /// The device refused resource preparation.
     Device(wgpu::Error),
     /// Secondary view exceeds device limits.
-    SecondaryView(crate::contribution::SecondaryViewError),
+    SecondaryView(view::SecondaryViewError),
     /// The extent preparation thread could not be started.
     ThreadStart(std::io::Error),
     /// The extent preparation thread panicked.
@@ -635,14 +640,14 @@ impl From<RenderError> for FrameGpuError {
     }
 }
 
-impl From<crate::present::PresentError> for FrameGpuError {
-    fn from(error: crate::present::PresentError) -> Self {
+impl From<surface::PresentError> for FrameGpuError {
+    fn from(error: surface::PresentError) -> Self {
         Self::Present(error)
     }
 }
 
-impl From<crate::timing::TimingError> for FrameGpuError {
-    fn from(error: crate::timing::TimingError) -> Self {
+impl From<timing::TimingError> for FrameGpuError {
+    fn from(error: timing::TimingError) -> Self {
         Self::Timing(error)
     }
 }
@@ -659,8 +664,8 @@ impl From<wgpu::Error> for FrameGpuError {
     }
 }
 
-impl From<crate::contribution::SecondaryViewError> for FrameGpuError {
-    fn from(error: crate::contribution::SecondaryViewError) -> Self {
+impl From<view::SecondaryViewError> for FrameGpuError {
+    fn from(error: view::SecondaryViewError) -> Self {
         Self::SecondaryView(error)
     }
 }

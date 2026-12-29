@@ -15,12 +15,9 @@ use crate::graph::{
     ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
 };
 use crate::light_group as slots;
-use crate::pass_key::{PassKey, PipelineRole};
+use crate::pass_key::{PassKey, PipelineRole, stages::COPY_PASS};
 use crate::runtime::PipelineDevice;
 use crate::shaders::Shader;
-
-/// Pass name for the frame-keeping copy of colour, depth and storage scale.
-pub(crate) const COPY_PASS: &str = "screen-space reflection frame copy";
 
 /// Maximum roughness at which a surface marches screen-space reflections.
 pub const ROUGHNESS_LIMIT: f32 = 0.50;

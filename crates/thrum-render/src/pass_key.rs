@@ -9,10 +9,23 @@
 
 use std::borrow::Cow;
 
-use crate::graph::PipelineKey;
-use crate::timing::{
+pub(crate) mod attribution;
+pub(crate) mod resource;
+pub(crate) mod stages;
+use attribution::{
     INTERFACE_SYSTEM, PassOwners, RENDERER_SYSTEM, SKY_SYSTEM, SPRITES_SYSTEM, TimingCategory,
 };
+
+/// Device-local prepared pipeline identity. The producer's revision is explicit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct PipelineKey {
+    /// Device generation, invalidated by device loss.
+    pub device_generation: u64,
+    /// Producer/content revision (synthetic fixture revision for M1).
+    pub revision: u64,
+    /// Finite role identity within that producer's closure.
+    pub role: u32,
+}
 
 /// One atmosphere preparation stage. Its chart inputs are the table in
 /// `atmosphere::graph`; its validity bit lives with the atmosphere's cache.
@@ -393,17 +406,17 @@ pub(crate) enum PassKey {
     /// MetalFX and its prepared TAAU twin.
     MetalFx,
     /// One stage of traced Sun visibility.
-    SoftSun(crate::synthetic::SoftSunStage),
+    SoftSun(stages::SoftSunStage),
     CombinedVisibility,
     AmbientReceiver,
     /// What a game's own surface shaders make, kept for the light step.
     ShadedSurfaces,
     /// Where the things that a game marks are seen.
     Marks,
-    Ambient(crate::synthetic::AmbientStage),
-    ScreenOcclusion(crate::synthetic::ScreenOcclusionStage),
-    ProbeVolume(crate::synthetic::ProbeVolumeStage),
-    CameraBloom(crate::synthetic::BloomStage),
+    Ambient(stages::AmbientStage),
+    ScreenOcclusion(stages::ScreenOcclusionStage),
+    ProbeVolume(stages::ProbeVolumeStage),
+    CameraBloom(stages::BloomStage),
     /// The reading of the picture that the next exposure follows.
     CameraEye,
     /// The maps of what stands round each lamp.
@@ -560,7 +573,7 @@ impl PassKey {
             Self::Taau => "portable TAAU",
             Self::MetalFx => "MetalFX temporal",
             Self::SoftSun(stage) => stage.name(),
-            Self::CombinedVisibility => crate::synthetic::COMBINED_TRACE,
+            Self::CombinedVisibility => stages::COMBINED_TRACE,
             Self::Ambient(stage) => stage.name(),
             Self::ScreenOcclusion(stage) => stage.name(),
             Self::ProbeVolume(stage) => stage.name(),
@@ -568,7 +581,7 @@ impl PassKey {
             Self::CameraEye => "camera eye",
             Self::LampMaps => "lamp maps",
             Self::LampCasters => "lamp casters",
-            Self::ScreenReflectionCopy => crate::synthetic::screen_reflection::COPY_PASS,
+            Self::ScreenReflectionCopy => stages::COPY_PASS,
             Self::AmbientReceiver => "ambient receiver raster",
             Self::ShadedSurfaces => "shaded surfaces",
             Self::Marks => "marks",
@@ -622,8 +635,8 @@ impl PassKey {
     }
 
     /// Whether a renderer pass can fuse inline sky or contribution draws beside synthetic geometry.
-    pub(crate) const fn fused_role(self) -> Option<crate::timing::FusedPassRole> {
-        use crate::timing::FusedPassRole;
+    pub(crate) const fn fused_role(self) -> Option<attribution::FusedPassRole> {
+        use attribution::FusedPassRole;
         match self {
             Self::Opaque | Self::ForwardIdentity => Some(FusedPassRole::Opaque),
             Self::ShadowNear | Self::ShadowFar | Self::SunCascade(_) | Self::HorizonHeights => {

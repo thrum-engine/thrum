@@ -3,137 +3,21 @@
 //! declaration names no system, or more systems than the bound, carries an unknown participant;
 //! a reader charges its time to no system rather than guessing one from its name or bucket.
 
+pub(crate) use crate::pass_key::attribution::FusedPassRole;
+pub use crate::pass_key::attribution::{
+    INTERFACE_SYSTEM, MAX_PASS_OWNERS, PassOwners, RENDERER_SYSTEM, SKY_SYSTEM, SPRITES_SYSTEM,
+    TimingCategory,
+};
+
+/// A pass is charged to its recorded participants when supplied, or to the
+/// participants declared by its key and the prepared scene.
+#[derive(Clone, Copy)]
+pub(crate) enum Attribution<'a> {
+    Declared(Option<crate::pass_key::PassKey>),
+    Recorded(&'a PassOwners),
+}
+
 use std::sync::Arc;
-
-/// The renderer's own frame work: culling, shadows, lighting, temporal and tone stages, the
-/// renderer's own scene draws and presentation.
-pub const RENDERER_SYSTEM: &str = "renderer";
-/// The atmosphere, its charts, the stars and the air's Sun shadow.
-pub const SKY_SYSTEM: &str = "sky";
-/// The 2D scene's sprite draw and its lights.
-pub const SPRITES_SYSTEM: &str = "sprites";
-/// The interface stage drawn over the scene.
-pub const INTERFACE_SYSTEM: &str = "interface";
-
-/// Most systems one pass names. A declaration naming more keeps the first and marks the set
-/// as having an unknown participant, so no participant is silently dropped.
-pub const MAX_PASS_OWNERS: usize = 8;
-
-/// The systems that recorded one pass's work.
-///
-/// Cloning shares the declaration's storage, so a static graph's timing slots take their owners
-/// without allocating.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct PassOwners {
-    /// Distinct system names in ascending order.
-    systems: Arc<[Arc<str>]>,
-    /// A participant whose system is not named.
-    unknown: bool,
-}
-
-impl Default for PassOwners {
-    fn default() -> Self {
-        Self::unknown()
-    }
-}
-
-impl PassOwners {
-    /// A pass whose declaration names no system.
-    #[must_use]
-    pub fn unknown() -> Self {
-        Self {
-            systems: Arc::from([]),
-            unknown: true,
-        }
-    }
-
-    /// No participating systems: a contributor that records no work in this pass.
-    ///
-    /// Acts as the identity element for [`Self::union`], so a non-participating contributor
-    /// neither adds a false system nor poisons a fused pass with an unknown owner.
-    #[must_use]
-    pub fn none() -> Self {
-        Self {
-            systems: Arc::from([]),
-            unknown: false,
-        }
-    }
-
-    /// The pass recorded only the named systems' work. An empty list is [`Self::none`].
-    #[must_use]
-    pub fn of<S: AsRef<str>>(systems: impl IntoIterator<Item = S>) -> Self {
-        Self::from_parts(systems, false)
-    }
-
-    /// One system's pass.
-    #[must_use]
-    pub fn system(name: &str) -> Self {
-        Self::of([name])
-    }
-
-    fn from_parts<S: AsRef<str>>(systems: impl IntoIterator<Item = S>, unknown: bool) -> Self {
-        let mut names: Vec<Arc<str>> = systems
-            .into_iter()
-            .map(|name| Arc::from(name.as_ref()))
-            .filter(|name: &Arc<str>| !name.is_empty())
-            .collect();
-        names.sort();
-        names.dedup();
-        let overflow = names.len() > MAX_PASS_OWNERS;
-        names.truncate(MAX_PASS_OWNERS);
-        let unknown = unknown || overflow;
-        Self {
-            systems: Arc::from(names),
-            unknown,
-        }
-    }
-
-    /// The participants of both sets: a fused pass records each one's work.
-    /// [`Self::none`] is the identity element.
-    #[must_use]
-    pub fn union(&self, other: &Self) -> Self {
-        if self.is_empty() {
-            return other.clone();
-        }
-        if other.is_empty() {
-            return self.clone();
-        }
-        if self.unknown == other.unknown && self.systems == other.systems {
-            return self.clone();
-        }
-        // An unknown participant on either side of a fusion stays unknown.
-        Self::from_parts(
-            self.systems
-                .iter()
-                .chain(other.systems.iter())
-                .map(AsRef::<str>::as_ref),
-            self.unknown || other.unknown,
-        )
-    }
-
-    /// Named systems, ascending, distinct.
-    #[must_use]
-    pub fn systems(&self) -> &[Arc<str>] {
-        &self.systems
-    }
-
-    /// Whether some participant of the pass is not named.
-    #[must_use]
-    pub fn has_unknown(&self) -> bool {
-        self.unknown
-    }
-
-    /// Whether this set represents no participation (neither named systems nor unknown).
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.systems.is_empty() && !self.unknown
-    }
-
-    /// Whether this is the same shared set, compared without reading the names.
-    pub(crate) fn same_storage(&self, other: &Self) -> bool {
-        self.unknown == other.unknown && Arc::ptr_eq(&self.systems, &other.systems)
-    }
-}
 
 /// A contributed pass, as the renderer asks its contribution who recorded it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -156,21 +40,6 @@ pub enum ContributedPass {
     Effect(usize),
     /// One pass after opaque of its effect graph, by index.
     AfterOpaque(usize),
-}
-
-/// Renderer pass whose draws can be shared with inline sky or a scene contribution.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum FusedPassRole {
-    /// Main forward opaque pass (synthetic geometry, optional inline sky, opaque contribution).
-    Opaque,
-    /// Main Sun shadow cascades and horizon heights (synthetic casters, shadow contribution).
-    Shadow,
-    /// Ambient receiver raster pass (synthetic geometry, opaque contribution).
-    AmbientReceiver,
-    /// Secondary view opaque pass (synthetic geometry, secondary-enabled opaque contribution).
-    SecondaryOpaque,
-    /// Secondary view Sun shadow pass (synthetic casters, secondary-enabled shadow contribution).
-    SecondaryShadow,
 }
 
 /// Scene-level non-contribution participants present in a prepared graph.
@@ -374,6 +243,13 @@ pub(crate) struct TimedOwners {
 }
 
 impl TimedOwners {
+    pub(super) fn resolve<'a>(&'a mut self, source: Attribution<'a>) -> &'a PassOwners {
+        match source {
+            Attribution::Recorded(owners) => owners,
+            Attribution::Declared(key) => self.of(key),
+        }
+    }
+
     /// Take the scene whose passes are reserved next, dropping another scene's owners.
     pub(crate) fn time_scene(
         &mut self,

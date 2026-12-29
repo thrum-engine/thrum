@@ -12,9 +12,6 @@ use crate::binding;
 use crate::runtime::PipelineDevice;
 use crate::synthetic::{RenderError, SceneContext};
 
-/// Named GPU pass for probe-volume ray tracing.
-pub(crate) const TRACE_PASS: &str = "probe volume ray trace";
-
 /// Uniform header for one batch dispatch (16 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]

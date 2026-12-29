@@ -10,14 +10,17 @@ use std::{
     },
 };
 
-use crate::{capabilities::DeviceContext, pass_key::PassKey};
+use crate::capabilities::DeviceContext;
 
+pub use crate::error::timing::{TimingError, TimingRefusal};
 mod owners;
+pub(crate) use owners::{
+    Attribution, ContributionOwners, FusedPassRole, ScenePassContext, TimedOwners,
+};
 pub use owners::{
     ContributedPass, INTERFACE_SYSTEM, MAX_PASS_OWNERS, PassOwners, RENDERER_SYSTEM, SKY_SYSTEM,
-    SPRITES_SYSTEM,
+    SPRITES_SYSTEM, TimingCategory,
 };
-pub(crate) use owners::{ContributionOwners, FusedPassRole, ScenePassContext, TimedOwners};
 mod query_sets;
 pub use query_sets::create_timestamp_query_set;
 #[cfg(all(
@@ -25,85 +28,6 @@ pub use query_sets::create_timestamp_query_set;
     any(target_os = "macos", target_os = "ios")
 ))]
 pub use query_sets::{TimestampProbe, TimestampQueryRequestStage, observed_timestamp_query_set};
-
-/// The timing bucket a pass declares. Every graph pass names one, and the frame
-/// timing feed sums each bucket by it, never by a pass's name, so a renamed pass
-/// keeps its bucket and a new pass cannot be left out of every bucket.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum TimingCategory {
-    /// Near Sun shadow map and its caster-list build.
-    ShadowNear,
-    /// Far Sun shadow map, horizon heights and atmospheric shadow heights.
-    ShadowFar,
-    /// Local-light cluster build.
-    Clusters,
-    /// Opaque-phase work: forward, contribution compute, stars and camera culling.
-    Forward,
-    /// Transform history publication.
-    History,
-    /// Exposure resolve and the display tone stage.
-    Tone,
-    /// Atmospheric transmittance preparation.
-    AtmosphereTransmittance,
-    /// Multiple scattering and ground irradiance preparation.
-    AtmosphereMultipleGround,
-    /// Sky-view, DFG and reflection preparation.
-    AtmosphereSky,
-    /// Diffuse irradiance preparation.
-    AtmosphereDiffuse,
-    /// Aerial perspective preparation.
-    AtmosphereAerial,
-    /// Temporal inputs and temporal upscaling.
-    Temporal,
-    /// Contributed effect passes, before and after opaque.
-    Effects,
-    /// Every pass of a secondary scene view.
-    SecondaryViews,
-    /// The 2D sprite scene's draws and compute.
-    Sprites,
-    /// The surface consumer, reported apart from the scene sum.
-    Surface,
-    /// Copies, readbacks, native segments and acceleration builds, which the
-    /// graph records without timestamp writes and reports as unmeasured, and
-    /// the readback copy's own diagnostic brackets.
-    Transfer,
-}
-
-impl TimingCategory {
-    /// Every category, in profiler order.
-    pub const ALL: [Self; 17] = [
-        Self::ShadowNear,
-        Self::ShadowFar,
-        Self::Clusters,
-        Self::Forward,
-        Self::History,
-        Self::Tone,
-        Self::AtmosphereTransmittance,
-        Self::AtmosphereMultipleGround,
-        Self::AtmosphereSky,
-        Self::AtmosphereDiffuse,
-        Self::AtmosphereAerial,
-        Self::Temporal,
-        Self::Effects,
-        Self::SecondaryViews,
-        Self::Sprites,
-        Self::Surface,
-        Self::Transfer,
-    ];
-
-    /// Whether this bucket is an atmosphere preparation stage.
-    #[must_use]
-    pub const fn is_atmosphere(self) -> bool {
-        matches!(
-            self,
-            Self::AtmosphereTransmittance
-                | Self::AtmosphereMultipleGround
-                | Self::AtmosphereSky
-                | Self::AtmosphereDiffuse
-                | Self::AtmosphereAerial
-        )
-    }
-}
 
 /// One pass duration, separate from CPU encode time or display latency.
 #[derive(Clone, Debug, PartialEq)]
@@ -433,47 +357,6 @@ pub struct TimingFrame {
     pub submission_order: u64,
 }
 
-/// Why a gathered GPU timestamp batch produced no timing.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TimingRefusal {
-    /// A counter was zero.
-    Zero,
-    /// A counter was the backend error sentinel.
-    Sentinel,
-    /// A pass ended before it began.
-    Inverted,
-    /// A pair replays counters from an earlier batch.
-    Repeated,
-    /// The batch belonged to a device that was replaced.
-    RetiredDevice,
-    /// The frame encoder was abandoned before it was submitted.
-    Discarded,
-    /// Render completion or query readback failed.
-    Readback,
-    /// The recorded pass layout or frame identity did not agree with the frame.
-    Layout,
-    /// Consumers still hold every prepared timing record for this slot.
-    ReportsHeld,
-    /// The render completed while its slot's report storage still held an
-    /// earlier report, so the optional report was not resolved.
-    ReportCapacity,
-}
-
-impl TimingRefusal {
-    pub(crate) const ALL: [Self; Self::ReportCapacity as usize + 1] = [
-        Self::Zero,
-        Self::Sentinel,
-        Self::Inverted,
-        Self::Repeated,
-        Self::RetiredDevice,
-        Self::Discarded,
-        Self::Readback,
-        Self::Layout,
-        Self::ReportsHeld,
-        Self::ReportCapacity,
-    ];
-}
-
 /// Cumulative outcomes for GPU frame timing in one host.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TimingStats {
@@ -584,60 +467,6 @@ impl FrameCounters {
         Ok(())
     }
 }
-
-/// Expected timing admission or lifecycle failures.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TimingError {
-    /// Zero/overflowing query count or invalid timestamp period.
-    InvalidCapacity,
-    /// The enabled device has no timestamp counter set.
-    TimestampQueriesUnavailable,
-    /// Metal has no room for the requested timestamp query sets in this process.
-    TimestampQuerySetsExhausted,
-    /// All reserved pass pairs are used.
-    Capacity,
-    /// Pending readback cannot be overwritten or resolved twice.
-    Busy,
-    /// Mapping failed, e.g. on device loss. Recreate on the next generation.
-    MapFailed,
-    /// An old device callback/batch cannot publish into the current generation.
-    StaleGeneration,
-    /// Timestamp order or sentinel was invalid; never fabricate a duration.
-    InvalidTimestamp {
-        /// Reason the raw pair is unusable.
-        reason: TimingRefusal,
-        /// Raw beginning counter.
-        start: u64,
-        /// Raw ending counter.
-        end: u64,
-    },
-}
-
-impl std::fmt::Display for TimingError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::InvalidCapacity => f.write_str("Timestamp query capacity or period is invalid"),
-            Self::TimestampQueriesUnavailable => f.write_str("Timestamp queries are unavailable"),
-            Self::TimestampQuerySetsExhausted => {
-                f.write_str("Metal process ran out of timestamp query sets")
-            }
-            Self::Capacity => f.write_str("All timestamp query pairs are in use"),
-            Self::Busy => f.write_str("A timestamp readback is already pending"),
-            Self::MapFailed => f.write_str("Timestamp readback mapping failed"),
-            Self::StaleGeneration => {
-                f.write_str("Timestamp batch belongs to a retired device generation")
-            }
-            Self::InvalidTimestamp { reason, start, end } => {
-                write!(
-                    f,
-                    "Invalid timestamp interval from {start} to {end}: {reason:?}"
-                )
-            }
-        }
-    }
-}
-
-impl std::error::Error for TimingError {}
 
 struct Enabled {
     resolve: wgpu::Buffer,
@@ -1045,9 +874,13 @@ impl GpuTimings {
         category: TimingCategory,
     ) -> Result<Option<wgpu::RenderPassTimestampWrites<'_>>, TimingError> {
         Ok(self
-            .reserve_pass(generation, name.as_ref(), category, None, None, || {
-                Arc::from(name.as_ref())
-            })?
+            .reserve_pass(
+                generation,
+                name.as_ref(),
+                category,
+                Attribution::Declared(None),
+                || Arc::from(name.as_ref()),
+            )?
             .map(|(query_set, index)| wgpu::RenderPassTimestampWrites {
                 query_set,
                 beginning_of_pass_write_index: Some(index * 2),
@@ -1065,9 +898,13 @@ impl GpuTimings {
         category: TimingCategory,
     ) -> Result<Option<wgpu::ComputePassTimestampWrites<'_>>, TimingError> {
         Ok(self
-            .reserve_pass(generation, name.as_ref(), category, None, None, || {
-                Arc::from(name.as_ref())
-            })?
+            .reserve_pass(
+                generation,
+                name.as_ref(),
+                category,
+                Attribution::Declared(None),
+                || Arc::from(name.as_ref()),
+            )?
             .map(|(query_set, index)| wgpu::ComputePassTimestampWrites {
                 query_set,
                 beginning_of_pass_write_index: Some(index * 2),
@@ -1087,30 +924,24 @@ impl GpuTimings {
         }
     }
 
-    /// Reserve the next pair for a compiled pass. `recorded` names the systems that record it this
-    /// frame, where the recorder knows them; otherwise its key and the scene do.
+    /// Time a compiled pass with its recorder's attribution for this frame.
     pub(crate) fn reserve_compiled_pass(
         &mut self,
         generation: u64,
         name: &Arc<str>,
         category: TimingCategory,
-        key: Option<PassKey>,
-        recorded: Option<&PassOwners>,
+        attribution: Attribution<'_>,
     ) -> Result<Option<(&wgpu::QuerySet, u32)>, TimingError> {
-        self.reserve_pass(generation, name, category, key, recorded, || {
-            Arc::clone(name)
-        })
+        self.reserve_pass(generation, name, category, attribution, || Arc::clone(name))
     }
 
-    /// Reserve the next pair for `name`. A pass with neither `key` nor `recorded` owners has
-    /// unknown systems.
+    /// Reserve the next pair for a named pass, resolving its owners only if timing is active.
     fn reserve_pass(
         &mut self,
         generation: u64,
         name: &str,
         category: TimingCategory,
-        key: Option<PassKey>,
-        recorded: Option<&PassOwners>,
+        attribution: Attribution<'_>,
         own: impl FnOnce() -> Arc<str>,
     ) -> Result<Option<(&wgpu::QuerySet, u32)>, TimingError> {
         self.check_generation(generation)?;
@@ -1125,10 +956,7 @@ impl GpuTimings {
             return Err(TimingError::Capacity);
         }
         let query = self.query.as_ref().ok_or(TimingError::Busy)?;
-        let owners = match recorded {
-            Some(owners) => owners,
-            None => self.owners.of(key),
-        };
+        let owners = self.owners.resolve(attribution);
         enabled.names.push(name, category, owners, own);
         Ok(Some((query, index)))
     }

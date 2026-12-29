@@ -14,307 +14,18 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::pass_key::PassKey;
+pub use crate::pass_key::PipelineKey;
 use crate::timing::{GpuTimings, PassOwners, TimingCategory, TimingError};
 
-/// A graph-local resource identity. Constructed only by its owning graph.
-#[derive(Clone, Debug)]
-pub struct ResourceId {
-    index: usize,
-    owner: Arc<()>,
-}
-impl PartialEq for ResourceId {
-    fn eq(&self, other: &Self) -> bool {
-        self.index == other.index && Arc::ptr_eq(&self.owner, &other.owner)
-    }
-}
-impl Eq for ResourceId {}
+pub use crate::error::graph::GraphError;
+pub use crate::pass_key::resource::ResourceId;
+use crate::pass_key::resource::ResourceIds;
 
+mod device;
 mod native;
-mod texture;
-pub use texture::TextureKind;
-pub(crate) use texture::validate_storage_textures;
-
-/// Immutable physical properties required to reuse a transient allocation.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ResourceDescriptor {
-    /// A device-owned acceleration structure, with a single unit of validity.
-    AccelerationStructure,
-    /// A buffer, with ranges expressed in bytes.
-    Buffer {
-        /// Total byte capacity.
-        bytes: u64,
-        /// All permitted uses, including copy operations.
-        usage: wgpu::BufferUsages,
-    },
-    /// A texture. Ranges flatten `(mip * layers + layer)`; one unit is
-    /// a complete mip/layer. Depth/stencil aspects are conservatively unified.
-    Texture {
-        /// Physical kind; a volume's depth is not an array layer count.
-        dimension: TextureKind,
-        /// Base level extent.
-        width: u32,
-        /// Base level extent.
-        height: u32,
-        /// Array layers.
-        layers: u32,
-        /// Mip count.
-        mips: u32,
-        /// Sample count.
-        samples: u32,
-        /// Exact format; differently encoded formats cannot alias.
-        format: wgpu::TextureFormat,
-        /// All permitted uses.
-        usage: wgpu::TextureUsages,
-    },
-}
-
-impl ResourceDescriptor {
-    /// Declare the graph resource that mirrors `texture`: always a 2D texture, with the texture's own extent,
-    /// layers, mips, samples, format and usage. A cube or a volume is declared by hand.
-    pub fn of_texture(texture: &wgpu::Texture) -> Self {
-        Self::Texture {
-            dimension: TextureKind::D2,
-            width: texture.width(),
-            height: texture.height(),
-            layers: texture.depth_or_array_layers(),
-            mips: texture.mip_level_count(),
-            samples: texture.sample_count(),
-            format: texture.format(),
-            usage: texture.usage(),
-        }
-    }
-
-    fn units(&self) -> u64 {
-        match self {
-            Self::AccelerationStructure => 1,
-            Self::Buffer { bytes, .. } => *bytes,
-            Self::Texture {
-                layers,
-                mips,
-                width,
-                height,
-                samples,
-                dimension,
-                ..
-            } => {
-                if *width == 0
-                    || *height == 0
-                    || *mips == 0
-                    || !matches!(samples, 1 | 2 | 4 | 8 | 16)
-                    || *mips > 32 - (*width).max(*height).max(dimension.depth()).leading_zeros()
-                    || (*samples != 1 && (*mips != 1 || *layers != 1))
-                {
-                    0
-                } else {
-                    u64::from(*layers) * u64::from(*mips)
-                }
-            }
-        }
-    }
-
-    pub(crate) fn validate_access(
-        &self,
-        range: &Range<u64>,
-        kind: AccessKind,
-        view: Option<wgpu::TextureViewDimension>,
-        pass: usize,
-    ) -> Result<(), GraphError> {
-        if range.start >= range.end || range.end > self.units() {
-            return Err(GraphError::InvalidRange { pass });
-        }
-        texture::validate_access(self, range, kind, view, pass)?;
-        if !self.supports(kind) {
-            return Err(GraphError::UsageMismatch { pass });
-        }
-        Ok(())
-    }
-
-    fn supports(&self, kind: AccessKind) -> bool {
-        match self {
-            Self::AccelerationStructure => {
-                matches!(kind, AccessKind::AccelerationBuild | AccessKind::RayQuery)
-            }
-            Self::Buffer { usage, .. } => match kind {
-                AccessKind::CopyRead => usage.contains(wgpu::BufferUsages::COPY_SRC),
-                AccessKind::CopyWrite => usage.contains(wgpu::BufferUsages::COPY_DST),
-                AccessKind::StorageRead
-                | AccessKind::StorageWrite
-                | AccessKind::StorageReadWrite => usage.contains(wgpu::BufferUsages::STORAGE),
-                AccessKind::UniformRead => usage.contains(wgpu::BufferUsages::UNIFORM),
-                AccessKind::VertexRead => usage.contains(wgpu::BufferUsages::VERTEX),
-                AccessKind::IndexRead => usage.contains(wgpu::BufferUsages::INDEX),
-                AccessKind::IndirectRead => usage.contains(wgpu::BufferUsages::INDIRECT),
-                AccessKind::AccelerationInput => usage.contains(wgpu::BufferUsages::BLAS_INPUT),
-                _ => false,
-            },
-            Self::Texture { usage, format, .. } => match kind {
-                AccessKind::CopyRead => usage.contains(wgpu::TextureUsages::COPY_SRC),
-                AccessKind::CopyWrite => usage.contains(wgpu::TextureUsages::COPY_DST),
-                AccessKind::SampledRead => usage.contains(wgpu::TextureUsages::TEXTURE_BINDING),
-                AccessKind::StorageRead
-                | AccessKind::StorageWrite
-                | AccessKind::StorageReadWrite => {
-                    usage.contains(wgpu::TextureUsages::STORAGE_BINDING)
-                }
-                AccessKind::AttachmentClear | AccessKind::AttachmentLoad => {
-                    usage.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
-                }
-                AccessKind::DepthAttachmentRead => {
-                    format.has_depth_aspect()
-                        && usage.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
-                }
-                _ => false,
-            },
-        }
-    }
-}
-
-/// Lifetime authority. Persistent resources never enter the transient alias pool.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ResourceScope {
-    /// Uninitialized allocation local to this graph execution.
-    Transient,
-    /// An external owner retains lifetime beyond this graph.
-    Imported {
-        /// Whether all declared units are initialized on entry.
-        initialized: bool,
-    },
-    /// A named persistent owner and invalidation epoch.
-    Persistent {
-        /// Stable owner identity.
-        owner: u64,
-        /// Content/history epoch; pass removal cannot release the owner.
-        epoch: u64,
-        /// Whether all units contain valid data for this epoch.
-        initialized: bool,
-    },
-    /// One side of a retained history pair. The executor binds the last
-    /// submitted side for reads and the alternate side for publication.
-    History {
-        /// Stable owner identity for the pair.
-        owner: u64,
-        /// Invalidation epoch shared by both sides.
-        epoch: u64,
-        /// Whether the physical side has defined contents on entry.
-        initialized: bool,
-    },
-}
-
-/// Declared GPU usage. Attachment load both reads and writes its subresource.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AccessKind {
-    /// Vertex or index input to an acceleration structure build.
-    AccelerationInput,
-    /// Acceleration structure produced by a build.
-    AccelerationBuild,
-    /// Read of a completed acceleration structure by a shader.
-    RayQuery,
-    /// Copy source.
-    CopyRead,
-    /// Copy destination, defining the full selected range.
-    CopyWrite,
-    /// Sampled texture.
-    SampledRead,
-    /// Read-only storage.
-    StorageRead,
-    /// Storage write, defining the full selected range.
-    StorageWrite,
-    /// Storage operation consuming and replacing the range.
-    StorageReadWrite,
-    /// Uniform buffer.
-    UniformRead,
-    /// Vertex stream.
-    VertexRead,
-    /// Index stream.
-    IndexRead,
-    /// Indirect draw/dispatch arguments.
-    IndirectRead,
-    /// Attachment clear followed by writes.
-    AttachmentClear,
-    /// Attachment load followed by writes.
-    AttachmentLoad,
-    /// Depth testing against an attachment without writing it.
-    DepthAttachmentRead,
-}
-impl AccessKind {
-    fn writes(self) -> bool {
-        matches!(
-            self,
-            Self::CopyWrite
-                | Self::AccelerationBuild
-                | Self::StorageWrite
-                | Self::StorageReadWrite
-                | Self::AttachmentClear
-                | Self::AttachmentLoad
-        )
-    }
-    fn reads(self) -> bool {
-        !matches!(
-            self,
-            Self::CopyWrite | Self::StorageWrite | Self::AttachmentClear | Self::AccelerationBuild
-        )
-    }
-    fn compatible_buffer_usage(self, other: Self) -> bool {
-        // wgpu tracks pass usage for the whole buffer. Read-only usages may
-        // combine, but an exclusive write usage cannot combine with another
-        // usage even when the declared byte ranges are disjoint. Both storage
-        // write declarations map to wgpu's STORAGE_READ_WRITE usage.
-        (!self.writes() && !other.writes())
-            || self == other
-            || matches!(
-                (self, other),
-                (Self::StorageWrite, Self::StorageReadWrite)
-                    | (Self::StorageReadWrite, Self::StorageWrite)
-            )
-    }
-}
-
-/// One initialized range contract. A write must define every selected unit;
-/// partial buffer updates must declare only their actually written byte range.
-#[derive(Clone, Debug)]
-pub struct Access {
-    /// Explicit texture binding view. `None` uses the descriptor's natural view
-    /// dimension (cube for cubes); a storage range may then cover successive
-    /// single-mip views reused in one binding slot, as in a depth-pyramid pass.
-    /// `Some` describes one view. Cube storage must select `D2Array` explicitly.
-    /// Ignored for copies; buffers must leave this unset.
-    pub view: Option<wgpu::TextureViewDimension>,
-    /// Resource from the same graph.
-    pub resource: ResourceId,
-    /// Half-open bytes or flattened mip/layers.
-    pub range: Range<u64>,
-    /// Usage.
-    pub kind: AccessKind,
-    /// Retain a published attachment on an external pass; otherwise attachment
-    /// store is derived from later readers and persistent/history scope.
-    pub store: bool,
-}
-
-impl Access {
-    /// Declare a full write or retained read using the resource's natural view.
-    /// Set `view` explicitly for cube face writes and `store` for publication rules.
-    #[must_use]
-    pub fn new(resource: ResourceId, range: Range<u64>, kind: AccessKind) -> Self {
-        Self {
-            resource,
-            range,
-            kind,
-            store: true,
-            view: None,
-        }
-    }
-}
-
-/// Device-local prepared pipeline identity. The producer's revision is explicit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct PipelineKey {
-    /// Device generation, invalidated by device loss.
-    pub device_generation: u64,
-    /// Producer/content revision (synthetic fixture revision for M1).
-    pub revision: u64,
-    /// Finite role identity within that producer's closure.
-    pub role: u32,
-}
+mod resource;
+pub(crate) use resource::validate_storage_textures;
+pub use resource::{Access, AccessKind, ResourceDescriptor, ResourceScope, TextureKind};
 
 /// Pass ownership is distinct from a quality/profile identifier.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -443,7 +154,7 @@ impl<'a> ResourceUses<'a> {
         let mut uses = vec![Vec::new(); resources];
         for (place, pass) in passes.enumerate() {
             for access in &pass.accesses {
-                if let Some(uses) = uses.get_mut(access.resource.index) {
+                if let Some(uses) = uses.get_mut(access.resource.index()) {
                     uses.push((place, access));
                 }
             }
@@ -483,203 +194,8 @@ pub struct FrameGraph {
     native_passes: BTreeSet<usize>,
     explicit_dependencies: Vec<(usize, usize)>,
     resource_producers: BTreeMap<(usize, usize), usize>,
-    owner: Arc<()>,
+    owner: ResourceIds,
 }
-
-/// Why a declaration cannot execute safely.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum GraphError {
-    /// Native writes require preinitialized, externally retained resources and
-    /// cannot declare render-attachment operations.
-    NativeResource {
-        /// Offending native pass.
-        pass: usize,
-    },
-    /// A native segment must never access the platform surface.
-    NativeSurface {
-        /// Offending native pass.
-        pass: usize,
-    },
-    /// A volume has array layers or multisampling.
-    InvalidVolume,
-    /// A cube must have six square, single-sampled faces.
-    InvalidCube,
-    /// Binding view is incompatible with the resource or selected range.
-    InvalidTextureView {
-        /// Offending pass.
-        pass: usize,
-    },
-    /// Storage bindings cannot select a cube view.
-    CubeStorageView {
-        /// Offending pass.
-        pass: usize,
-    },
-    /// Volume textures cannot be render attachments.
-    VolumeAttachment {
-        /// Offending pass.
-        pass: usize,
-    },
-    /// Texture extent exceeds the generation's enabled limits.
-    TextureExtentLimit,
-    /// Format does not permit the requested storage access on this generation.
-    StorageFormat {
-        /// Offending pass.
-        pass: usize,
-    },
-    /// A pass exceeds the generation's storage-texture binding limit.
-    StorageTextureLimit {
-        /// Offending pass.
-        pass: usize,
-    },
-    /// A declared acquisition phase disagrees with surface dependencies.
-    SurfacePhase,
-    /// A zero extent/capacity or invalid texture descriptor.
-    EmptyResource,
-    /// A retained identity names more than one independent resource.
-    DuplicatePersistentOwner {
-        /// Conflicting stable owner identity.
-        owner: u64,
-    },
-    /// Missing/empty/out-of-bounds resource range.
-    InvalidRange {
-        /// Offending pass.
-        pass: usize,
-    },
-    /// Descriptor flags do not authorize this access.
-    UsageMismatch {
-        /// Offending pass.
-        pass: usize,
-    },
-    /// A same-pass pair has overlapping writes, or incompatible whole-buffer
-    /// usages even when its byte ranges are disjoint. Use separate passes for
-    /// incompatible usages; merge an overlapping storage read/write declaration.
-    ConflictingPassAccess {
-        /// Offending pass.
-        pass: usize,
-    },
-    /// Read/load consumes undefined or discarded contents.
-    UninitializedRead {
-        /// Offending pass.
-        pass: usize,
-        /// Resource being read.
-        resource: ResourceId,
-    },
-    /// Required tuple is absent or belongs to an old device generation.
-    PipelineNotReady {
-        /// Offending pass.
-        pass: usize,
-    },
-    /// An explicit dependency names a missing pass or points to itself.
-    InvalidDependency,
-    /// Overlapping writes leave a read's producer unspecified.
-    AmbiguousProducer {
-        /// Reading pass.
-        pass: usize,
-        /// Resource with multiple possible producers.
-        resource: ResourceId,
-    },
-    /// Live pass dependencies form a cycle.
-    DependencyCycle,
-    /// A recorder names a pass that was removed or does not exist.
-    UnknownRecorder {
-        /// Offending declaration index.
-        pass: usize,
-    },
-    /// More than one recorder was bound to the same live pass.
-    DuplicateRecorder {
-        /// Offending declaration index.
-        pass: usize,
-    },
-    /// A live pass has no record closure.
-    MissingRecorder {
-        /// Offending declaration index.
-        pass: usize,
-    },
-    /// A recorder's encoder family disagrees with the declared accesses.
-    RecorderKindMismatch {
-        /// Offending declaration index.
-        pass: usize,
-    },
-}
-
-impl std::fmt::Display for GraphError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NativeResource { pass } => write!(
-                f,
-                "Native pass {pass} requires retained resources and cannot use render attachments"
-            ),
-            Self::NativeSurface { pass } => {
-                write!(f, "Native pass {pass} cannot access a platform surface")
-            }
-            Self::InvalidVolume => {
-                f.write_str("Volume texture cannot have array layers or multisampling")
-            }
-            Self::InvalidCube => {
-                f.write_str("Cube texture requires six square single-sampled faces")
-            }
-            Self::InvalidTextureView { pass } => {
-                write!(f, "Pass {pass} uses an incompatible texture view")
-            }
-            Self::CubeStorageView { pass } => write!(f, "Pass {pass} uses a cube view for storage"),
-            Self::VolumeAttachment { pass } => {
-                write!(f, "Pass {pass} uses a volume texture as an attachment")
-            }
-            Self::TextureExtentLimit => f.write_str("Texture extent exceeds device limits"),
-            Self::StorageFormat { pass } => write!(
-                f,
-                "Pass {pass} uses a format that does not support the requested storage access"
-            ),
-            Self::StorageTextureLimit { pass } => {
-                write!(f, "Pass {pass} exceeds the storage-texture binding limit")
-            }
-            Self::SurfacePhase => {
-                f.write_str("Acquisition phase conflicts with surface dependencies")
-            }
-            Self::EmptyResource => f.write_str("Resource descriptor has an empty or invalid range"),
-            Self::DuplicatePersistentOwner { owner } => {
-                write!(f, "Persistent owner {owner} names multiple resources")
-            }
-            Self::InvalidRange { pass } => write!(
-                f,
-                "Pass {pass} uses a missing, empty or out-of-bounds resource range"
-            ),
-            Self::UsageMismatch { pass } => write!(
-                f,
-                "Resource usage does not permit the access in pass {pass}"
-            ),
-            Self::ConflictingPassAccess { pass } => {
-                write!(f, "Pass {pass} declares conflicting resource accesses")
-            }
-            Self::UninitializedRead { pass, resource } => write!(
-                f,
-                "Pass {pass} reads undefined or discarded resource {resource:?}"
-            ),
-            Self::PipelineNotReady { pass } => {
-                write!(f, "Pass {pass} requires a missing or retired pipeline")
-            }
-            Self::InvalidDependency => {
-                f.write_str("Explicit dependency points to a missing pass or to itself")
-            }
-            Self::AmbiguousProducer { pass, resource } => write!(
-                f,
-                "Pass {pass} does not select a producer for resource {resource:?}"
-            ),
-            Self::DependencyCycle => f.write_str("Live pass dependencies form a cycle"),
-            Self::UnknownRecorder { pass } => {
-                write!(f, "Recorder refers to missing or removed pass {pass}")
-            }
-            Self::DuplicateRecorder { pass } => write!(f, "Pass {pass} has more than one recorder"),
-            Self::MissingRecorder { pass } => write!(f, "Pass {pass} has no recorder"),
-            Self::RecorderKindMismatch { pass } => write!(
-                f,
-                "Recorder for pass {pass} cannot encode its declared accesses"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for GraphError {}
 
 /// A dependency with an overlapping write. These are API-independent reasons
 /// for ordering, not additional explicit wgpu barriers.
@@ -735,7 +251,7 @@ pub struct CompiledGraph {
     pre_acquire_pipeline_pass_count: Option<usize>,
     passes: Vec<CompiledPass>,
     resources: Vec<Resource>,
-    owner: Arc<()>,
+    owner: ResourceIds,
 }
 
 /// Preparation-time eligibility for one texture in a compiled variant.
@@ -804,7 +320,12 @@ impl CompiledPass {
         let timestamp_writes = timings
             .map(|timings| {
                 timings
-                    .reserve_compiled_pass(generation, &self.name, self.timing, self.key, None)
+                    .reserve_compiled_pass(
+                        generation,
+                        &self.name,
+                        self.timing,
+                        crate::timing::Attribution::Declared(self.key),
+                    )
                     .map(|writes| {
                         writes.map(|(query_set, index)| wgpu::ComputePassTimestampWrites {
                             query_set,
@@ -938,7 +459,15 @@ impl CompiledPass {
         let timestamp_writes = timings
             .map(|timings| {
                 timings
-                    .reserve_compiled_pass(generation, &self.name, self.timing, self.key, owners)
+                    .reserve_compiled_pass(
+                        generation,
+                        &self.name,
+                        self.timing,
+                        owners.map_or(
+                            crate::timing::Attribution::Declared(self.key),
+                            crate::timing::Attribution::Recorded,
+                        ),
+                    )
                     .map(|writes| {
                         writes.map(|(query_set, index)| wgpu::RenderPassTimestampWrites {
                             query_set,
@@ -964,7 +493,7 @@ impl CompiledPass {
 /// Textures allocated once for the compiled graph's exact transient slots.
 /// The target retains this lease across its frames and GPU submissions.
 pub struct GraphTextures {
-    owner: Arc<()>,
+    owner: ResourceIds,
     slots: Vec<Option<wgpu::Texture>>,
     resource_slots: Vec<Option<usize>>,
 }
@@ -980,22 +509,20 @@ impl GraphTextures {
     ) -> Result<(), GraphError> {
         for life in &new.lifetimes {
             if let Some(slot) = life.transient_slot {
-                let index = life.resource.index;
+                let index = life.resource.index();
                 if old
                     .resources
                     .get(index)
                     .is_none_or(|r| r.descriptor != new.resources[index].descriptor)
-                    || old.memoryless_eligible(&ResourceId {
-                        index,
-                        owner: Arc::clone(&old.owner),
-                    }) != new.memoryless_eligible(&life.resource)
+                    || old.memoryless_eligible(&old.owner.at(index))
+                        != new.memoryless_eligible(&life.resource)
                     || self.resource_slots.get(index) != Some(&Some(slot))
                 {
                     return Err(GraphError::SurfacePhase);
                 }
             }
         }
-        self.owner = Arc::clone(&new.owner);
+        self.owner = new.owner.clone();
         self.resource_slots.resize(new.resources.len(), None);
         Ok(())
     }
@@ -1046,7 +573,7 @@ impl GraphTextures {
             let Some(slot) = lifetime.transient_slot else {
                 continue;
             };
-            resource_slots[lifetime.resource.index] = Some(slot);
+            resource_slots[lifetime.resource.index()] = Some(slot);
             let ResourceDescriptor::Texture {
                 dimension,
                 width,
@@ -1056,7 +583,7 @@ impl GraphTextures {
                 samples,
                 format,
                 usage,
-            } = graph.resources[lifetime.resource.index].descriptor
+            } = graph.resources[lifetime.resource.index()].descriptor
             else {
                 continue;
             };
@@ -1110,7 +637,7 @@ impl GraphTextures {
             None => ViewGraphSlot::allocate(device, &descriptors),
         };
         Self {
-            owner: Arc::clone(&graph.owner),
+            owner: graph.owner.clone(),
             slots,
             resource_slots,
         }
@@ -1147,11 +674,11 @@ impl GraphTextures {
     /// Resolve a transient texture; foreign identities and non-transients return `None`.
     #[must_use]
     pub fn texture(&self, resource: &ResourceId) -> Option<&wgpu::Texture> {
-        if !Arc::ptr_eq(&self.owner, &resource.owner) {
+        if !self.owner.owns(resource) {
             return None;
         }
         self.resource_slots
-            .get(resource.index)
+            .get(resource.index())
             .and_then(|slot| slot.and_then(|index| self.slots[index].as_ref()))
     }
 }
@@ -1177,7 +704,7 @@ impl CompiledGraph {
                         samples,
                         format,
                         ..
-                    } = self.resources[attachment.resource.index].descriptor
+                    } = self.resources[attachment.resource.index()].descriptor
                     else {
                         return None;
                     };
@@ -1234,16 +761,16 @@ impl CompiledGraph {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn resource_descriptor(&self, resource: &ResourceId) -> Option<&ResourceDescriptor> {
         self.resources
-            .get(resource.index)
-            .filter(|_| Arc::ptr_eq(&resource.owner, &self.owner))
+            .get(resource.index())
+            .filter(|_| self.owner.owns(resource))
             .map(|declared| &declared.descriptor)
     }
 
     /// The scope `resource` was declared with in this graph.
     pub(crate) fn resource_scope(&self, resource: &ResourceId) -> Option<ResourceScope> {
         self.resources
-            .get(resource.index)
-            .filter(|_| Arc::ptr_eq(&resource.owner, &self.owner))
+            .get(resource.index())
+            .filter(|_| self.owner.owns(resource))
             .map(|declared| declared.scope)
     }
 
@@ -1256,7 +783,7 @@ impl CompiledGraph {
         self.lifetimes.iter().filter_map(move |life| {
             let slot = life.transient_slot?;
             let pass = &self.passes[life.first];
-            let descriptor = &self.resources[life.resource.index].descriptor;
+            let descriptor = &self.resources[life.resource.index()].descriptor;
             (matches(&pass.name) && matches!(descriptor, ResourceDescriptor::Texture { .. }))
                 .then_some((slot, descriptor))
         })
@@ -1316,7 +843,7 @@ impl FrameGraph {
                         .map(|access| access.resource.clone())
                         .collect();
                     for resource in shared_reads {
-                        let key = (terminal, resource.index);
+                        let key = (terminal, resource.index());
                         self.resource_producers.entry(key).or_insert(producer);
                     }
                 }
@@ -1446,14 +973,14 @@ impl FrameGraph {
     ) -> bool {
         if (pass.external_side_effect && access.store)
             || matches!(
-                self.resources[access.resource.index].scope,
+                self.resources[access.resource.index()].scope,
                 ResourceScope::Persistent { .. } | ResourceScope::History { .. }
             )
         {
             return true;
         }
         let mut live = vec![access.range.clone()];
-        for (_, next) in uses.after(access.resource.index, position) {
+        for (_, next) in uses.after(access.resource.index(), position) {
             if next.kind.reads() && live.iter().any(|range| overlap(range, &next.range)) {
                 return true;
             }
@@ -1477,7 +1004,7 @@ impl FrameGraph {
         descriptor: ResourceDescriptor,
         scope: ResourceScope,
     ) -> Result<ResourceId, GraphError> {
-        texture::validate_descriptor(&descriptor)?;
+        resource::validate_descriptor(&descriptor)?;
         if descriptor.units() == 0 {
             return Err(GraphError::EmptyResource);
         }
@@ -1499,10 +1026,7 @@ impl FrameGraph {
             };
             return Err(GraphError::DuplicatePersistentOwner { owner });
         }
-        let id = ResourceId {
-            index: self.resources.len(),
-            owner: Arc::clone(&self.owner),
-        };
+        let id = self.owner.at(self.resources.len());
         self.resources.push(Resource { descriptor, scope });
         Ok(id)
     }
@@ -1517,10 +1041,7 @@ impl FrameGraph {
                     ResourceScope::Persistent { owner: declared, .. } if declared == owner
                 )
             })
-            .map(|index| ResourceId {
-                index,
-                owner: Arc::clone(&self.owner),
-            })
+            .map(|index| self.owner.at(index))
     }
 
     /// Append a pass and return its declaration index for explicit dependencies.
@@ -1586,7 +1107,7 @@ impl FrameGraph {
         after: usize,
         resource: &ResourceId,
     ) -> Result<(), GraphError> {
-        let key = (after, resource.index);
+        let key = (after, resource.index());
         if self.descriptor(resource).is_none() || self.resource_producers.contains_key(&key) {
             return Err(GraphError::InvalidDependency);
         }
@@ -1617,7 +1138,7 @@ impl FrameGraph {
                 if reads
                     && !self
                         .resource_producers
-                        .contains_key(&(consumer, resource.index))
+                        .contains_key(&(consumer, resource.index()))
                 {
                     self.select_producer(latest_writer, consumer, resource)?;
                 }
@@ -1652,7 +1173,7 @@ impl FrameGraph {
             if reads {
                 self.dependency(before, after)?;
                 self.resource_producers
-                    .insert((after, resource.index), before);
+                    .insert((after, resource.index()), before);
             }
         }
         Ok(())
@@ -1699,10 +1220,7 @@ impl FrameGraph {
                     "eligible"
                 };
                 Some(AttachmentStorage {
-                    resource: ResourceId {
-                        index,
-                        owner: Arc::clone(&self.owner),
-                    },
+                    resource: self.owner.at(index),
                     reason,
                 })
             })
@@ -1712,20 +1230,20 @@ impl FrameGraph {
     /// Inspect the exact allocation properties for an identity from this graph.
     /// A foreign identity returns None even when its numeric slot matches.
     pub fn descriptor(&self, resource: &ResourceId) -> Option<&ResourceDescriptor> {
-        if !Arc::ptr_eq(&resource.owner, &self.owner) {
+        if !self.owner.owns(resource) {
             return None;
         }
         self.resources
-            .get(resource.index)
+            .get(resource.index())
             .map(|resource| &resource.descriptor)
     }
     /// Inspect the lifetime authority retained independently of pass presence.
     pub fn scope(&self, resource: &ResourceId) -> Option<ResourceScope> {
-        if !Arc::ptr_eq(&resource.owner, &self.owner) {
+        if !self.owner.owns(resource) {
             return None;
         }
         self.resources
-            .get(resource.index)
+            .get(resource.index())
             .map(|resource| resource.scope)
     }
     /// Inspect immutable pass declarations for the executor.
@@ -1760,7 +1278,7 @@ impl FrameGraph {
     ) -> Result<Vec<(usize, Range<u64>)>, GraphError> {
         let mut cuts = vec![access.range.start, access.range.end];
         let writes = uses
-            .of(access.resource.index)
+            .of(access.resource.index())
             .iter()
             .filter(|(_, write)| {
                 write.resource == access.resource
@@ -1789,7 +1307,7 @@ impl FrameGraph {
             writers.dedup();
             let selected_writer = self
                 .resource_producers
-                .get(&(consumer, access.resource.index));
+                .get(&(consumer, access.resource.index()));
             if selected_writer.is_some_and(|writer| !writers.contains(writer)) {
                 return Err(GraphError::InvalidDependency);
             }
@@ -1827,7 +1345,7 @@ impl FrameGraph {
                     });
                 }
                 Some(chosen)
-            } else if prior.is_none() && self.initial_contents(access.resource.index) {
+            } else if prior.is_none() && self.initial_contents(access.resource.index()) {
                 None
             } else if require_explicit_overlap && writers.len() > 1 {
                 return Err(GraphError::AmbiguousProducer {
@@ -1856,14 +1374,49 @@ impl FrameGraph {
         Ok(selected)
     }
 
+    fn validate_native_resources(&self) -> Result<(), GraphError> {
+        for &index in &self.native_passes {
+            for access in &self.passes[index].accesses {
+                let resource = self
+                    .resources
+                    .get(access.resource.index())
+                    .filter(|_| self.owner.owns(&access.resource))
+                    .ok_or(GraphError::InvalidRange { pass: index })?;
+                if matches!(
+                    access.kind,
+                    AccessKind::AttachmentClear | AccessKind::AttachmentLoad
+                ) || (access.kind.writes()
+                    && (resource.scope == ResourceScope::Transient
+                        || !self.initial_contents(access.resource.index())))
+                {
+                    return Err(GraphError::NativeResource { pass: index });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_native_surface(&self, surface: &ResourceId) -> Result<(), GraphError> {
+        for &index in &self.native_passes {
+            if self.passes[index]
+                .accesses
+                .iter()
+                .any(|access| access.resource == *surface)
+            {
+                return Err(GraphError::NativeSurface { pass: index });
+            }
+        }
+        Ok(())
+    }
+
     fn validate_declarations(&self) -> Result<(), GraphError> {
         self.validate_native_resources()?;
         for (index, pass) in self.passes.iter().enumerate() {
             for (a_index, access) in pass.accesses.iter().enumerate() {
-                if !Arc::ptr_eq(&access.resource.owner, &self.owner) {
+                if !self.owner.owns(&access.resource) {
                     return Err(GraphError::InvalidRange { pass: index });
                 }
-                let Some(resource) = self.resources.get(access.resource.index) else {
+                let Some(resource) = self.resources.get(access.resource.index()) else {
                     return Err(GraphError::InvalidRange { pass: index });
                 };
                 resource.descriptor.validate_access(
@@ -1897,7 +1450,7 @@ impl FrameGraph {
                     || pass.accesses.iter().any(|access| {
                         access.kind.writes()
                             && matches!(
-                                self.resources[access.resource.index].scope,
+                                self.resources[access.resource.index()].scope,
                                 ResourceScope::Persistent { .. } | ResourceScope::History { .. }
                             )
                     })
@@ -1935,7 +1488,7 @@ impl FrameGraph {
                     self.selected_producers(&uses, consumer, access, !diagnostic)?
                 {
                     edges.insert((producer, consumer));
-                    selected[access.resource.index].push(SelectedRead {
+                    selected[access.resource.index()].push(SelectedRead {
                         reader: consumer,
                         writer: producer,
                         range,
@@ -2050,7 +1603,7 @@ impl FrameGraph {
             }
             for access in &pass.accesses {
                 if access.kind.reads()
-                    && !covered(&initialized[access.resource.index], &access.range)
+                    && !covered(&initialized[access.resource.index()], &access.range)
                 {
                     return Err(GraphError::UninitializedRead {
                         pass: index,
@@ -2058,7 +1611,7 @@ impl FrameGraph {
                     });
                 }
                 for &(earlier, previous) in scheduled
-                    .of(access.resource.index)
+                    .of(access.resource.index())
                     .iter()
                     .take_while(|&&(earlier, _)| earlier < position)
                 {
@@ -2077,7 +1630,7 @@ impl FrameGraph {
                     }
                 }
                 if access.kind.writes() {
-                    remove_range(&mut initialized[access.resource.index], &access.range);
+                    remove_range(&mut initialized[access.resource.index()], &access.range);
                     let store = if matches!(
                         access.kind,
                         AccessKind::AttachmentClear | AccessKind::AttachmentLoad
@@ -2087,11 +1640,11 @@ impl FrameGraph {
                         access.store
                     };
                     if store {
-                        initialized[access.resource.index].push(access.range.clone());
+                        initialized[access.resource.index()].push(access.range.clone());
                     }
                 }
-                bounds[access.resource.index] = Some(
-                    bounds[access.resource.index]
+                bounds[access.resource.index()] = Some(
+                    bounds[access.resource.index()]
                         .map_or((position, position), |(first, _)| (first, position)),
                 );
             }
@@ -2101,20 +1654,17 @@ impl FrameGraph {
             .enumerate()
             .filter_map(|(id, bounds)| {
                 bounds.map(|(first, last)| Lifetime {
-                    resource: ResourceId {
-                        index: id,
-                        owner: Arc::clone(&self.owner),
-                    },
+                    resource: self.owner.at(id),
                     first,
                     last,
                     transient_slot: None,
                 })
             })
             .collect();
-        lifetimes.sort_by_key(|l| (l.first, l.resource.index));
+        lifetimes.sort_by_key(|l| (l.first, l.resource.index()));
         let mut slots: Vec<(ResourceDescriptor, usize)> = Vec::new();
         for life in &mut lifetimes {
-            let resource = &self.resources[life.resource.index];
+            let resource = &self.resources[life.resource.index()];
             if resource.scope != ResourceScope::Transient {
                 continue;
             }
@@ -2206,7 +1756,7 @@ impl FrameGraph {
                 })
                 .collect(),
             resources: self.resources.clone(),
-            owner: Arc::clone(&self.owner),
+            owner: self.owner.clone(),
         })
     }
 }
@@ -2282,6 +1832,45 @@ mod tests {
     };
     use crate::timing::TimingCategory;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn equal_slots_in_distinct_graphs_cannot_alias() {
+        let declare = |graph: &mut FrameGraph| {
+            graph
+                .resource(
+                    ResourceDescriptor::Buffer {
+                        bytes: 4,
+                        usage: wgpu::BufferUsages::COPY_DST,
+                    },
+                    ResourceScope::Transient,
+                )
+                .unwrap()
+        };
+        let mut graph = FrameGraph::default();
+        let own = declare(&mut graph);
+        let foreign = declare(&mut FrameGraph::default());
+        assert_ne!(own, foreign);
+        let pass = |id| Pass {
+            name: "write".to_owned(),
+            scope: PassScope::Shared,
+            pipeline: None,
+            accesses: vec![Access::new(id, 0..4, AccessKind::CopyWrite)],
+            external_side_effect: true,
+            timing: TimingCategory::Transfer,
+        };
+        graph.pass(pass(own.clone()));
+        let compiled = graph.compile(1, &BTreeSet::new()).unwrap();
+        assert_eq!(
+            compiled.resource_scope(&own),
+            Some(ResourceScope::Transient)
+        );
+        assert_eq!(compiled.resource_scope(&foreign), None);
+        graph.pass(pass(foreign));
+        assert!(matches!(
+            graph.compile(1, &BTreeSet::new()),
+            Err(super::GraphError::InvalidRange { pass: 1 })
+        ));
+    }
 
     #[test]
     fn attachment_store_follows_the_first_live_consumer_and_overwrite() {

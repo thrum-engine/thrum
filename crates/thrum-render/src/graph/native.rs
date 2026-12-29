@@ -1,5 +1,5 @@
 //! Preparation-time restrictions for a whole-encoder native segment.
-use super::{AccessKind, FrameGraph, GraphError, Pass, ResourceId, ResourceScope};
+use super::{FrameGraph, Pass};
 
 impl FrameGraph {
     /// Declare a native segment with the same hazard and lifetime analysis as
@@ -24,41 +24,6 @@ impl FrameGraph {
         let index = self.declare(key, body);
         self.native_passes.insert(index);
         index
-    }
-
-    pub(super) fn validate_native_resources(&self) -> Result<(), GraphError> {
-        for &index in &self.native_passes {
-            for access in &self.passes[index].accesses {
-                let resource = self
-                    .resources
-                    .get(access.resource.index)
-                    .filter(|_| std::sync::Arc::ptr_eq(&access.resource.owner, &self.owner))
-                    .ok_or(GraphError::InvalidRange { pass: index })?;
-                if matches!(
-                    access.kind,
-                    AccessKind::AttachmentClear | AccessKind::AttachmentLoad
-                ) || (access.kind.writes()
-                    && (resource.scope == ResourceScope::Transient
-                        || !self.initial_contents(access.resource.index)))
-                {
-                    return Err(GraphError::NativeResource { pass: index });
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn validate_native_surface(&self, surface: &ResourceId) -> Result<(), GraphError> {
-        for &index in &self.native_passes {
-            if self.passes[index]
-                .accesses
-                .iter()
-                .any(|access| access.resource == *surface)
-            {
-                return Err(GraphError::NativeSurface { pass: index });
-            }
-        }
-        Ok(())
     }
 }
 

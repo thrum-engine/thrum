@@ -38,22 +38,9 @@ const UINT: wgpu::TextureSampleType = wgpu::TextureSampleType::Uint;
 
 const FRAME_BYTES: u64 = size_of::<AmbientFrame>() as u64;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) enum Stage {
-    Trace,
-    Filter,
-}
+pub(in crate::synthetic) use crate::pass_key::stages::AmbientStage as Stage;
 
 impl Stage {
-    const ALL: [Self; 2] = [Self::Trace, Self::Filter];
-
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::Trace => "traced ambient visibility",
-            Self::Filter => "traced ambient visibility filter",
-        }
-    }
-
     const fn entry(self) -> &'static str {
         match self {
             Self::Trace => "trace_ambient",

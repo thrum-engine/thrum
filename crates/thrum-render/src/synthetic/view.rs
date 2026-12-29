@@ -3,6 +3,7 @@
 
 use crate::apple_tile::NativeFrameValues;
 use crate::records::{ViewAuxRecord, ViewRecord};
+use crate::render_config::Reconstruction;
 use glam::{Mat3, Mat4, Vec3, Vec4};
 
 use super::{
@@ -11,20 +12,6 @@ use super::{
 
 pub(super) const VIEW_BYTES: usize = size_of::<ViewRecord>();
 pub(super) const AUX_BYTES: usize = size_of::<ViewAuxRecord>();
-
-/// Reconstruction selection fixed at generation preparation.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Reconstruction {
-    /// Spatial output with no temporal history consumer.
-    #[default]
-    Off,
-    /// Registry-selected portable temporal resolve.
-    Taau,
-    /// Apple MetalFX temporal reconstruction with a prepared TAAU twin.
-    MetalFx,
-    /// Independent 32-offset box reference for held-state qualification.
-    Reference,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Projection {

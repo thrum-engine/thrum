@@ -12,7 +12,7 @@ const ESCAPES: [&str; 2] = ["PipelineDevice::untracked(", "capture_device("];
 const SEAM: [&str; 2] = ["device/creation.rs", "device/creation_off.rs"];
 /// The production escapes: `capture_device` wraps an untracked site, and the
 /// two public raw-device `PreparedSynthetic` entry points re-capture with it.
-const ESCAPE_INVENTORY: [(&str, usize); 2] = [("capabilities.rs", 1), ("synthetic.rs", 2)];
+const ESCAPE_INVENTORY: [(&str, usize); 2] = [("capabilities/context.rs", 1), ("synthetic.rs", 2)];
 
 fn is_test_path(path: &Path) -> bool {
     path.components().any(|part| part.as_os_str() == "tests")

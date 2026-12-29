@@ -35,26 +35,10 @@ const UINT: wgpu::TextureSampleType = wgpu::TextureSampleType::Uint;
 const COMPUTE: wgpu::ShaderStages = wgpu::ShaderStages::COMPUTE;
 const FRAGMENT: wgpu::ShaderStages = wgpu::ShaderStages::FRAGMENT;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) enum Stage {
-    Trace,
-    Reduce,
-    Accumulate,
-    Filter,
-}
+use crate::pass_key::stages::COMBINED_TRACE;
+pub(in crate::synthetic) use crate::pass_key::stages::SoftSunStage as Stage;
 
 impl Stage {
-    pub(crate) const ALL: [Self; 4] = [Self::Trace, Self::Reduce, Self::Accumulate, Self::Filter];
-
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::Trace => "traced Sun visibility trace",
-            Self::Reduce => "traced Sun visibility neighbourhood",
-            Self::Accumulate => "traced Sun visibility accumulation",
-            Self::Filter => "traced Sun visibility filter",
-        }
-    }
-
     const fn entry(self) -> &'static str {
         match self {
             Self::Trace => "trace_sun",
@@ -310,8 +294,6 @@ impl SoftPipelines {
         ]
     }
 }
-
-pub(crate) const COMBINED_TRACE: &str = "traced Sun and ambient visibility trace";
 
 pub(crate) fn combined_shader_source() -> String {
     format!(

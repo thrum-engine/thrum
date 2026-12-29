@@ -1,5 +1,10 @@
 //! Scene target formats, pipeline revision and exposure scale shared by renderer features.
 
+pub(crate) mod display;
+pub(crate) mod scale;
+pub(crate) use display::{DisplayOverlay, Reconstruction, SdrToneMap};
+pub(crate) use scale::RenderScale;
+
 /// Scene pipeline source revision.
 pub const SYNTHETIC_REVISION: u64 = 21;
 /// Portable reversed-Z opaque depth.

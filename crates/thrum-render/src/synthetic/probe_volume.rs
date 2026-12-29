@@ -36,15 +36,10 @@ pub(crate) use math::{
     RAYS_PER_STEP, TOTAL_PROBES, VolumeSchedule,
 };
 
-/// Named compute passes for the probe volume.
-pub(crate) const GENERATE_PASS: &str = "probe volume generate";
-pub(crate) const TRACE_PASS: &str = crate::synthetic::raytrace::batch::TRACE_PASS;
-pub(crate) const BLEND_PASS: &str = "probe volume blend";
-pub(crate) const WRITE_PASS: &str = "probe volume write";
-pub(crate) const FILL_PASS: &str = "probe volume fill";
-
 /// Bytes from one step's configuration to the next: every device can bind a uniform there.
 const CONFIG_STRIDE: usize = 256;
+
+use crate::pass_key::stages::{BLEND_PASS, GENERATE_PASS, ProbeVolumeStage as Stage, WRITE_PASS};
 /// Where the probes' places are in the volume's record.
 const PLACES_AT: u64 = offset_of!(ProbeVolumeRecord, places) as u64;
 const ATLAS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -58,39 +53,6 @@ const STAGED_LIGHT_BYTES: u64 =
     PROBES_PER_STEP as u64 * (IRRADIANCE_INTERIOR * IRRADIANCE_INTERIOR) as u64 * 16;
 const STAGED_DISTANCE_BYTES: u64 =
     PROBES_PER_STEP as u64 * (DISTANCE_INTERIOR * DISTANCE_INTERIOR) as u64 * 4;
-
-/// Compute stage inside the scene frame graph.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(crate) enum Stage {
-    Generate,
-    Trace,
-    Blend,
-    Write,
-    /// The steps of a fill, in place of the picture's own. In most pictures there are none.
-    Fill,
-}
-
-impl Stage {
-    pub(crate) const fn slot(self) -> u32 {
-        match self {
-            Self::Generate => 0,
-            Self::Trace => 1,
-            Self::Blend => 2,
-            Self::Write => 3,
-            Self::Fill => 4,
-        }
-    }
-
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::Generate => GENERATE_PASS,
-            Self::Trace => TRACE_PASS,
-            Self::Blend => BLEND_PASS,
-            Self::Write => WRITE_PASS,
-            Self::Fill => FILL_PASS,
-        }
-    }
-}
 
 /// The sizes of the volume for its shaders, with the records and the places that go by them.
 fn records_wgsl() -> String {

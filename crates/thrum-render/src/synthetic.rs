@@ -35,7 +35,6 @@ use wgpu::util::DeviceExt;
 mod after_opaque;
 mod air_shadow;
 mod buckets;
-pub(crate) use buckets::MAX_BUCKETS;
 pub(crate) mod camera_culling;
 mod cluster;
 mod cluster_gpu;
@@ -46,10 +45,9 @@ pub use cluster_probe::LightListProbe;
 pub(crate) mod camera_bloom;
 pub(crate) mod camera_eye;
 mod contributed;
+mod depth_plane;
 pub(crate) mod display;
 pub(crate) mod exposure;
-pub(crate) use camera_bloom::BloomStage;
-mod depth_plane;
 pub(crate) use depth_plane::RasterCamera;
 pub use depth_plane::{DepthPlane, SurfacePoint};
 mod forward;
@@ -75,6 +73,7 @@ mod lighting;
 use lighting::pack_frame_lighting;
 pub use lighting::{FrameLighting, PhotometricEnvironment, SyntheticLight};
 mod live_materials;
+mod look;
 use crate::runtime::RenderPipeline;
 mod mesh_arena;
 mod mesh_route;
@@ -86,29 +85,23 @@ pub(crate) mod pick;
 mod preparation;
 use preparation::material_group;
 pub(crate) mod probe_volume;
-pub(crate) use probe_volume::Stage as ProbeVolumeStage;
 mod quality;
 pub(crate) mod raytrace;
 pub(crate) use raytrace::RetainedRayMeshes;
-pub(crate) use raytrace::ambient::{
-    Stage as AmbientStage, shader_source as ambient_visibility_shader,
-};
+pub(crate) use raytrace::ambient::shader_source as ambient_visibility_shader;
 pub(crate) use raytrace::soft::{
-    COMBINED_TRACE, Stage as SoftSunStage, combined_shader_source as combined_visibility_shader,
-    shader_source as soft_sun_shader,
+    combined_shader_source as combined_visibility_shader, shader_source as soft_sun_shader,
 };
 #[cfg(all(feature = "creation-counters", target_os = "macos"))]
 pub use raytrace::{RayBuildProbe, RayBuildSample, RayStructureInstance};
 pub(crate) mod readback;
-mod scale;
-pub use scale::RenderScale;
+pub use crate::render_config::scale::RenderScale;
 #[cfg(feature = "creation-counters")]
 mod scale_witness;
 mod scene_apply;
 mod scene_graph;
 pub(crate) mod scene_source;
 mod screen_occlusion;
-pub(crate) use screen_occlusion::Stage as ScreenOcclusionStage;
 /// Number of frames used to settle screen-space ambient occlusion.
 pub const SCREEN_OCCLUSION_SETTLE_FRAMES: u32 = screen_occlusion::SETTLE;
 pub mod marks;
@@ -136,10 +129,11 @@ use crate::apple_tile::{NativeBinding, NativeGraph, NativeProvider};
 pub use crate::apple_tile::{
     NativeOutcome, NativeProviderReport, NativeSegment, NativeTwinSelection, TwinReason,
 };
+pub use crate::render_config::display::{DisplayOverlay, Reconstruction, SdrToneMap};
 pub use native_witness::{NativeWitness, NativeWitnessReport};
 pub use readback::{CaptureSource, PixelReadback};
 pub use temporal::TEMPORAL_WITNESS_JSON;
-pub use view::{JITTER_FRAMES, Reconstruction};
+pub use view::JITTER_FRAMES;
 
 pub(crate) use air_shadow::AIR_SHADOW_PASS;
 
@@ -152,7 +146,7 @@ use cluster_gpu::ClusterCompute;
 pub(crate) use contributed::CONTRIBUTION_COMPUTE;
 #[cfg(target_os = "macos")]
 pub use display::mac_backing_grid_requested;
-pub use display::{DisplayOverlay, LensPicture, LensShader, SdrToneMap};
+pub use display::{LensPicture, LensShader};
 pub(crate) use display::{
     PreToneInput, PreToneViews, PreparedPreToneInput, SdrToneStage, ToneOutput,
 };
