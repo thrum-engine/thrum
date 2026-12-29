@@ -314,53 +314,11 @@ fn bind_shaft_groups(
     (trace_group, blur_group, main_group)
 }
 
-/// Shared WGSL `Falling` + `Lamp` structs for the standalone shaft compute shader.
-const FALLING_RECORD_WGSL: &str = "
-struct Lamp { at_reach: vec4<f32>, light_outer: vec4<f32>, toward_inner: vec4<f32> }
-struct Falling {
-    goes: vec4<f32>,
-    snow_goes: vec4<f32>,
-    boxes: array<vec4<f32>, 3>,
-    snow_boxes: array<vec4<f32>, 3>,
-    laps: vec4<u32>,
-    snow_laps: vec4<u32>,
-    air: vec4<f32>,
-    medium: vec4<f32>,
-    wind_meta: vec4<f32>,
-    bolt: vec4<f32>,
-    bolt_meta: vec4<u32>,
-    lamps: array<Lamp, 8>,
-}
-";
-
-const VIEW_RECORD_WGSL: &str = "
-struct ViewRecord {
-    view_proj: mat4x4<f32>,
-    previous_view_proj: mat4x4<f32>,
-    camera_xyz_time: vec4<f32>,
-    pre_exposure_inv_exposure_jitter: vec4<f32>,
-    unjittered_view_proj: mat4x4<f32>,
-    mip_bias: f32,
-    jitter_phase: u32,
-    hand: f32,
-    padding: u32,
-}
-struct ViewAuxRecord {
-    inverse_view_proj: mat4x4<f32>,
-    viewport_inv_viewport: vec4<f32>,
-    near_far: vec4<f32>,
-    time: vec4<f32>,
-    flags: vec4<u32>,
-    subrectangle: vec4<f32>,
-}
-@group(0) @binding(0) var<uniform> view: ViewRecord;
-@group(0) @binding(1) var<uniform> view_aux: ViewAuxRecord;
-";
-
 /// The main airborne weather shader. The `lent` part is the scene's own.
 pub(super) fn source(lent: &str) -> String {
     [
         lent,
+        include_str!("falling.wgsl"),
         include_str!("particles.wgsl"),
         include_str!("veil_bolt.wgsl"),
     ]
@@ -400,10 +358,10 @@ fn fog_shafts_compute(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 ";
     [
-        VIEW_RECORD_WGSL,
+        crate::abi::VIEW_BINDINGS_WGSL,
         sun_visibility,
         environment_group2,
-        FALLING_RECORD_WGSL,
+        include_str!("falling.wgsl"),
         &adapter,
         include_str!("shafts.wgsl"),
         entry,
@@ -448,7 +406,7 @@ struct ShaftOutput {
 ";
     [
         lent,
-        FALLING_RECORD_WGSL,
+        include_str!("falling.wgsl"),
         adapter,
         include_str!("shafts.wgsl"),
         entry,
@@ -457,8 +415,12 @@ struct ShaftOutput {
 }
 
 /// Single-dispatch LDS separable 7x7 depth-aware bilateral blur shader.
-pub(super) fn shafts_blur_source() -> &'static str {
-    include_str!("shafts_blur.wgsl")
+pub(super) fn shafts_blur_source() -> String {
+    [
+        crate::abi::VIEW_BINDINGS_WGSL,
+        include_str!("shafts_blur.wgsl"),
+    ]
+    .join("\n")
 }
 
 fn prepare_main_pipeline(
@@ -553,7 +515,7 @@ fn prepare_blur_pipeline(surface: &SceneSurface<'_>) -> (wgpu::BindGroupLayout, 
             ),
         ],
     });
-    let module = crate::shaders::compile_effect(device, SHAFTS_BLUR_PASS, shafts_blur_source());
+    let module = crate::shaders::compile_effect(device, SHAFTS_BLUR_PASS, &shafts_blur_source());
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(SHAFTS_BLUR_PASS),
         bind_group_layouts: &[

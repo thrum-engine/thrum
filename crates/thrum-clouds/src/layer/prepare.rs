@@ -664,9 +664,10 @@ pub(super) fn compose(
         label: Some(COMPOSE),
         source: wgpu::ShaderSource::Wgsl(
             format!(
-                "const FILTER_GROUND_PLUME_METADATA: bool = {filter_ground_plume_metadata};\n{}\n{}\n{}",
+                "const FILTER_GROUND_PLUME_METADATA: bool = {filter_ground_plume_metadata};\n{}\n{}\n{}\n{}",
                 include_str!("params.wgsl"),
-                concat!(include_str!("view.wgsl"), include_str!("stop_pixels.wgsl")),
+                thrum_render::abi::VIEW_BINDINGS_WGSL,
+                include_str!("stop_pixels.wgsl"),
                 include_str!("compose.wgsl")
             )
             .into(),

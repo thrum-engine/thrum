@@ -33,16 +33,16 @@ fn rain_hash(i:u32)->vec3<f32>{
     let rel=air.z*(fract(rain_hash(i)+offset)-0.5);
     let r=length(rel);
     if r<=NEAR_FADE.x || r>=FAR_FADE.y {return empty;}
-    let head=view.raster*vec4(view.camera.xyz+rel,1.0);
+    let head=view.view_proj*vec4(view.camera_xyz_time.xyz+rel,1.0);
     let wind=vec3(air.x,-cloud.weather[3][family],air.y);
-    let tail=head-view.raster*vec4(wind*air.w,0.0);
+    let tail=head-view.view_proj*vec4(wind*air.w,0.0);
     if min(head.w,tail.w)<=0.15 {return empty;}
     let half_extent=0.5*vec2<f32>(cloud.render_extent);
     let delta=(tail.xy/tail.w-head.xy/head.w)*half_extent;
     let trail=length(delta);
     let axis=select(vec2(1.0,0.0),delta/max(0.001,trail),trail>0.001);
     let across=vec2(-axis.y,axis.x);
-    let focal=half_extent.y*length(vec3(view.raster[0].y,view.raster[1].y,view.raster[2].y));
+    let focal=half_extent.y*length(vec3(view.view_proj[0].y,view.view_proj[1].y,view.view_proj[2].y));
     let scale=focal/head.w;
     // The projected area per sample is constant in expectation at
     // every quality. Dilute it over the shutter length and pixel filter.

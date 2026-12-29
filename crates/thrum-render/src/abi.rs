@@ -20,14 +20,24 @@ pub const MATERIAL_OFFSETS: [usize; 6] = [
     std::mem::offset_of!(MaterialRecord, transmission),
 ];
 
-/// The scene's actual material declaration, for consumers that reflect their upload ABI.
-/// Returns `None` if the renderer no longer declares this public material record.
-pub fn material_wgsl_declaration() -> Option<&'static str> {
-    let source = crate::shaders::wgsl!("synthetic.wgsl");
-    let start = source.find("struct MaterialRecord {")?;
-    let end = start + source[start..].find('}')? + 1;
-    source.get(start..end)
-}
+/// Column-major view data shared by every primary camera pass.
+pub const VIEW_RECORD_WGSL: &str = include_str!("records/view.wgsl");
+/// Inverse projection, active viewport, time and flags for this camera.
+pub const VIEW_AUX_RECORD_WGSL: &str = include_str!("records/view_aux.wgsl");
+/// Both camera records and their standard group-zero bindings.
+pub const VIEW_BINDINGS_WGSL: &str = concat!(
+    include_str!("records/view.wgsl"),
+    include_str!("records/view_aux.wgsl"),
+    "@group(0) @binding(0) var<uniform> view: ViewRecord;\n",
+    "@group(0) @binding(1) var<uniform> view_aux: ViewAuxRecord;\n",
+);
+/// Direct and diffuse lighting records are separate. This declares sky and weather.
+pub const ENVIRONMENT_LIGHT_WGSL: &str = include_str!("environment_light.wgsl");
+/// The scene material table row shared with model, skin and surface pipelines.
+pub const MATERIAL_RECORD_WGSL: &str = include_str!("records/material.wgsl");
+/// Geometry, motion and visibility identity in a single scene row.
+pub const INSTANCE_RECORD_WGSL: &str = include_str!("records/instance.wgsl");
+
 /// Current/previous model, padded normal columns and instance/material/mesh/source IDs.
 pub const INSTANCE_OFFSETS: [usize; 6] = {
     let normal = std::mem::offset_of!(InstanceRecord, normal);

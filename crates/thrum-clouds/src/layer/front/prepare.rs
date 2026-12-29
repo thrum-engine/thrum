@@ -172,7 +172,7 @@ pub(super) fn view_source(environment: &str, overlay: bool) -> String {
 pub(super) fn compose_source() -> String {
     [
         include_str!("../params.wgsl"),
-        include_str!("../view.wgsl"),
+        thrum_render::abi::VIEW_BINDINGS_WGSL,
         include_str!("compose.wgsl"),
     ]
     .join("\n")
@@ -181,7 +181,7 @@ pub(super) fn compose_source() -> String {
 pub(super) fn shower_source() -> String {
     [
         include_str!("../params.wgsl"),
-        include_str!("../view.wgsl"),
+        thrum_render::abi::VIEW_BINDINGS_WGSL,
         include_str!("shower_common.wgsl"),
         include_str!("shower.wgsl"),
     ]

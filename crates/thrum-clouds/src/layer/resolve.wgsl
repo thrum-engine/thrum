@@ -121,8 +121,8 @@ fn ground_sky_reactive(texel: vec2<u32>, transmittance: f32, front: f32) -> f32 
 
     let uv = cloud_ground_texel_uv(texel);
     let far = cloud.inverse_raster * vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
-    let ray = normalize(far.xyz / far.w - view.camera.xyz);
-    let point = view.camera.xyz + ray * front * 1000.0 - vec3(cloud.drift.z, 0.0, cloud.drift.w);
+    let ray = normalize(far.xyz / far.w - view.camera_xyz_time.xyz);
+    let point = view.camera_xyz_time.xyz + ray * front * 1000.0 - vec3(cloud.drift.z, 0.0, cloud.drift.w);
     let clip = cloud.previous_raster * vec4(point, 1.0);
     let old_uv = clip.xy / clip.w * vec2(0.5, -0.5) + 0.5;
     if clip.w <= 0.0 || any(old_uv < vec2(0.0)) || any(old_uv > vec2(1.0)) { return opacity; }
@@ -182,7 +182,7 @@ fn resolve_sparse_sky(texel: vec2<u32>) {
     if cloud.temporal.x == 1u || cloud.temporal.x == 2u {
         let uv = cloud_ground_texel_uv(texel);
         let hit = cloud.inverse_raster * vec4(uv*vec2(2.0,-2.0)+vec2(-1.0,1.0),0.0,1.0);
-        let ray = normalize(hit.xyz/hit.w-view.camera.xyz);
+        let ray = normalize(hit.xyz/hit.w-view.camera_xyz_time.xyz);
         let sky_clip = cloud.previous_raster * vec4(ray,0.0);
         if sky_clip.w > 0.0 {
             let size = vec2<f32>(cloud.active_extent);
@@ -190,7 +190,7 @@ fn resolve_sparse_sky(texel: vec2<u32>) {
             let sky_at = vec2<i32>(clamp(sky_uv*size,vec2(0.0),size-1.0));
             let retained = textureLoad(previous_front, sky_at, 0, 0);
             let previous_distance = select(sample.front, retained.x, !traced && retained.w < 0.0 && retained.y > 0.0);
-            let point = select(vec4(ray,0.0),vec4(view.camera.xyz + ray*previous_distance*1000.0
+            let point = select(vec4(ray,0.0),vec4(view.camera_xyz_time.xyz + ray*previous_distance*1000.0
                 - vec3(cloud.drift.z,0.0,cloud.drift.w),1.0),previous_distance>0.0);
             let clip = cloud.previous_raster*point;
             let old_uv = clip.xy/max(clip.w,1e-8)*vec2(0.5,-0.5)+0.5;
@@ -199,9 +199,9 @@ fn resolve_sparse_sky(texel: vec2<u32>) {
                 let old_front = textureLoad(previous_front,old_at,0,0);
                 if old_front.w < 0.0 {
                     let old = textureLoad(previous,old_at,0,0);
-                    let current_clip = view.unjittered * select(vec4(ray,0.0),
-                        vec4(view.camera.xyz + ray*previous_distance*1000.0,1.0),previous_distance>0.0);
-                    let previous_clip = view.previous * point;
+                    let current_clip = view.unjittered_view_proj * select(vec4(ray,0.0),
+                        vec4(view.camera_xyz_time.xyz + ray*previous_distance*1000.0,1.0),previous_distance>0.0);
+                    let previous_clip = view.previous_view_proj * point;
                     let motion = 0.5 * length((previous_clip.xy/max(previous_clip.w,1e-8)
                         - current_clip.xy/max(current_clip.w,1e-8)) * size);
                     let old_age = -1.0-old_front.w;
@@ -298,7 +298,7 @@ fn resolve(@builtin(global_invocation_id) id:vec3<u32>) {
     if cloud.temporal.x!=0u {
         let uv=(vec2<f32>(id.xy)+0.5)/vec2<f32>(size);
         let far=cloud.inverse_raster*vec4(uv*vec2(2.0,-2.0)+vec2(-1.0,1.0),0.0,1.0);
-        let ray=normalize(far.xyz/far.w-view.camera.xyz);
+        let ray=normalize(far.xyz/far.w-view.camera_xyz_time.xyz);
         // Reproject a retained front independently of this phase's sparse
         // lattice. An isolated front can lie between all four fresh taps.
         let sky_clip = cloud.previous_raster * vec4(ray, 0.0);
@@ -311,7 +311,7 @@ fn resolve(@builtin(global_invocation_id) id:vec3<u32>) {
                 distance = retained_front.x;
             }
         }
-        let point = select(vec4(ray, 0.0), vec4(view.camera.xyz + ray * distance * 1000.0
+        let point = select(vec4(ray, 0.0), vec4(view.camera_xyz_time.xyz + ray * distance * 1000.0
             - vec3(cloud.drift.z, 0.0, cloud.drift.w), 1.0), distance > 0.0);
         let clip = cloud.previous_raster * point;
         let old_uv=clip.xy/clip.w*vec2(0.5,-0.5)+0.5;

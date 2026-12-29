@@ -123,5 +123,6 @@ mod timing_validity;
 mod upload_gpu;
 mod visibility;
 mod visibility_buckets;
+mod wgsl_headers;
 mod wgsl_records;
 mod wgsl_single_declaration;

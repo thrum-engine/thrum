@@ -77,6 +77,17 @@ pub fn open_device() {}
         self.write(shapes.LEASES, 'run(["/usr/bin/caffeinate", "-d"])\n')
         self.assertEqual(self.found("display-wake", shapes.LEASES), [])
 
+    def test_shared_shader_records_have_one_declaration(self):
+        for name in ("ViewRecord", "ViewAuxRecord", "MaterialRecord", "WeatherFrame", "EnvironmentLight", "InstanceRecord", "Falling"):
+            declaration = f"struct {name} {{ sample: vec4f }}"
+            self.pair("shader-record", declaration, "// " + declaration, "crates/engine/src/shade.wgsl")
+            self.pair("shader-record", f'const BAD: &str = r#"{declaration}"#;', "struct ViewRecord { data: u32 }")
+        owner = "crates/thrum-render/src/records/view.wgsl"
+        self.write(owner, "struct ViewRecord { view_proj: mat4x4f }")
+        self.assertEqual(self.sites("shader-record"), [])
+        self.write(owner, "struct ViewAuxRecord { a: vec4f }")
+        self.assertEqual(self.sites("shader-record"), [(owner, 1)])
+
     def test_a_shader_brackets_a_shift_beside_another_operator(self):
         path = "crates/engine/src/probe.wgsl"
         self.pair("shader-brackets", "let a = kind | steps.x << 2u;\n", "let a = kind | (steps.x << 2u); // b | c << 2u\n", path)

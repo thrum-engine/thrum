@@ -76,7 +76,7 @@ pub const MIRROR_SHARP_WGSL: &str = concat!(
     include_str!("optics/mirror/depth.wgsl"),
     include_str!("optics/mirror/sharp.wgsl")
 );
-const VIEW_RECORDS: &str = include_str!("view.wgsl");
+use thrum_render::abi::VIEW_BINDINGS_WGSL as VIEW_RECORDS;
 
 /// Physical and mesh settings. Named sea states belong to the game.
 #[derive(Clone, Copy, Debug, Default)]

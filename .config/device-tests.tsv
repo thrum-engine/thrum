@@ -563,6 +563,7 @@ thrum-render::it	visibility_buckets::churn_reveal_resize_and_device_replacement_
 thrum-render::it	visibility_buckets::mesh_face_on_its_bounds_keeps_flush_ties_at_rounded_far_poses	feature:thrum-render:creation-counters, workspace
 thrum-render::it	visibility_buckets::mixed_field_host::mixed_field_host_device_publication_after_resize_keeps_occlusion_hidden	feature:thrum-render:creation-counters, workspace
 thrum-render::it	visibility_buckets::mixed_field_host::mixed_field_host_surface_resize_keeps_occlusion_hidden	feature:thrum-render:creation-counters, workspace
+thrum-render::it	wgsl_headers::each_scene_word_survives_its_real_gpu_binding	workspace, feature:thrum-render:creation-counters
 thrum-sea::it	ambient_gpu::compressed_crests_converge_on_native_and_portable_profiles	workspace
 thrum-sea::it	ambient_gpu::metal_ambient_matches_independent_model_a_day_in	workspace
 thrum-sea::it	ambient_gpu::metal_ambient_matches_independent_model_early	ignored:workspace, long:thrum-sea:it:release

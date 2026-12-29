@@ -5,21 +5,6 @@
 // - Wind-driven saltating ground sand, billowing amber dust veils, and 3D tumbling leaves
 // - Branching HDR cloud-to-ground lightning bolts and sheet-lightning cloud glow
 
-struct Lamp { at_reach: vec4<f32>, light_outer: vec4<f32>, toward_inner: vec4<f32> }
-struct Falling {
-    goes: vec4<f32>,
-    snow_goes: vec4<f32>,
-    boxes: array<vec4<f32>, 3>,
-    snow_boxes: array<vec4<f32>, 3>,
-    laps: vec4<u32>,
-    snow_laps: vec4<u32>,
-    air: vec4<f32>,
-    medium: vec4<f32>,
-    wind_meta: vec4<f32>,
-    bolt: vec4<f32>,
-    bolt_meta: vec4<u32>,
-    lamps: array<Lamp, 8>,
-}
 @group(2) @binding(0) var scene_depth: texture_depth_2d;
 @group(3) @binding(0) var<uniform> falls: Falling;
 @group(3) @binding(1) var shaft_blur: texture_2d<f32>;

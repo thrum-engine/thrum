@@ -1,6 +1,6 @@
 struct WeatherFrame {
     // What stands in the way of the rain near the eye, seen along the drops. Its
-    // metrics follow the cascade convention above. Zero radius lets all of it through.
+    // metrics follow the cascade convention. Zero radius lets all of it through.
     rain_view_proj: mat4x4<f32>,
     rain_metrics: vec4<f32>,
     // Which way precipitation comes from (xyz) and dry dust intensity (w).

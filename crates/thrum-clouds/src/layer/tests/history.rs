@@ -21,7 +21,7 @@ fn cloud_history_keeps_uniform_radiance_across_storage_changes() {
     let site = DeviceSite::untracked(device.clone());
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("cloud history scale witness"),
-        source: wgpu::ShaderSource::Wgsl(temporal::SHADER.into()),
+        source: wgpu::ShaderSource::Wgsl(temporal::shader().into()),
     });
     let pipeline = site.compute(&wgpu::ComputePipelineDescriptor {
         label: Some("cloud history scale witness"),

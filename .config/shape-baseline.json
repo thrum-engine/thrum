@@ -881,6 +881,11 @@
       "files": {
       }
     },
+    "shader-record": {
+      "version": 1,
+      "files": {
+      }
+    },
     "shader-sniff": {
       "version": 1,
       "files": {

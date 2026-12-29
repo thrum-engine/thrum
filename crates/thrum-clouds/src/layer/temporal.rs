@@ -8,15 +8,15 @@ use thrum_render::graph::{AccessKind, ResourceDescriptor, ResourceScope};
 pub(super) const PASS: &str = "cloud resolve";
 pub(super) const SCALE_BYTES: u64 = size_of::<f32>() as u64;
 const HISTORY_SCALE_OWNER: u64 = 120;
-pub(super) const SHADER: &str = concat!(
-    include_str!("params.wgsl"),
-    "\n",
-    include_str!("view.wgsl"),
-    "\n",
-    include_str!("stop_pixels.wgsl"),
-    "\n",
-    include_str!("resolve.wgsl")
-);
+pub(super) fn shader() -> String {
+    [
+        include_str!("params.wgsl"),
+        thrum_render::abi::VIEW_BINDINGS_WGSL,
+        include_str!("stop_pixels.wgsl"),
+        include_str!("resolve.wgsl"),
+    ]
+    .join("\n")
+}
 
 pub(super) struct Temporal {
     pub(super) clock: EffectState,
@@ -123,7 +123,7 @@ impl Temporal {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(PASS),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(shader().into()),
         });
         let pipeline = device.compute(&wgpu::ComputePipelineDescriptor {
             label: Some(PASS),

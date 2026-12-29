@@ -23,7 +23,7 @@ struct Transport {
 }
 
 @fragment fn fragment(@builtin(position) position:vec4<f32>)->Output {
-    let uv=position.xy/aux.extent.xy;
+    let uv=position.xy/view_aux.viewport_inv_viewport.xy;
     let extent=vec2<f32>(cloud.active_extent);
     let at=clamp(uv*extent,vec2(0.5),extent-0.5);
     let stop=textureLoad(depth,vec2<i32>(position.xy),0);
@@ -57,10 +57,10 @@ struct Transport {
     let opacity=1.0-layer.light.a;
     if opacity<=0.0 {discard;}
     let far=cloud.inverse_raster*vec4(uv*vec2(2.0,-2.0)+vec2(-1.0,1.0),0.0,1.0);
-    let ray=normalize(far.xyz/far.w-view.camera.xyz);
-    let point=view.camera.xyz+ray*(1000.0*layer.weights.x/opacity);
+    let ray=normalize(far.xyz/far.w-view.camera_xyz_time.xyz);
+    let point=view.camera_xyz_time.xyz+ray*(1000.0*layer.weights.x/opacity);
     if stop>0.0 {
-        let raster=view.raster*vec4(point,1.0);
+        let raster=view.view_proj*vec4(point,1.0);
         if stop>raster.z/raster.w {discard;}
     }
     var motion=vec2(65504.0);
@@ -70,10 +70,10 @@ struct Transport {
         let air=clamp(layer.weights.z/opacity,0.0,1.0);
         let ice=clamp(layer.weights.y/opacity,0.0,1.0-air);
         let drift=cloud.drift.zw*(1.0-air-ice)+cloud.drift.xy*air+cloud.heights.xy*ice;
-        let previous=view.previous*vec4(point-vec3(drift.x,0.0,drift.y),1.0);
-        let current=view.unjittered*vec4(point,1.0);
+        let previous=view.previous_view_proj*vec4(point-vec3(drift.x,0.0,drift.y),1.0);
+        let current=view.unjittered_view_proj*vec4(point,1.0);
         if previous.w>0.0 && current.w>0.0 {
-            motion=(previous.xy/previous.w-current.xy/current.w)*vec2(0.5,-0.5)*aux.extent.xy;
+            motion=(previous.xy/previous.w-current.xy/current.w)*vec2(0.5,-0.5)*view_aux.viewport_inv_viewport.xy;
         }
     }
     return Output(layer.light,vec4(motion,0.0,select(0.0,1.0,opacity>0.5)),opacity*0.19);

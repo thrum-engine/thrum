@@ -19,7 +19,7 @@ import device_tests
 
 from shape_matchers import (CODE, NEXTEST, RENDER_SOURCE, RULES, SOURCE_SUFFIXES, architecture_sites, dependency_sites, extra_test_binaries, game_names,
                             layering_sites, limit_exempt, line_of, mask, mixed_shader_operators, package_for,
-                            read, rust_sites, test_edge_sites, test_flags, text_of, uncalled_scripts, unrun_benches)
+                            read, rust_sites, shader_redeclarations, test_edge_sites, test_flags, text_of, uncalled_scripts, unrun_benches)
 
 BASELINE = ".config/shape-baseline.json"
 PATTERNS = ".agents/skills/thrum-engineering/references/patterns.md"
@@ -128,6 +128,7 @@ def inventory(root, only=None, known=None):
             if path.suffix != ".rs":
                 text = (root / path).read_text()
             if path.suffix == ".wgsl":
+                sites["shader-record"] += [(relative, line_of(text, at)) for at in shader_redeclarations(relative, mask(text))]
                 sites["shader-brackets"] += [(relative, line_of(text, at)) for at in mixed_shader_operators(text)]
             content = mask(text) if path.suffix == ".rs" else text
             for match in re.finditer(r'["\x27]([A-Z][A-Z0-9_]*)["\x27]', content):

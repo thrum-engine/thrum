@@ -92,7 +92,7 @@ fn a_new_bound_struct_is_discovered() {
 
 #[test]
 fn material_upload_matches_the_renderers_actual_declaration() {
-    let declaration = thrum_render::abi::material_wgsl_declaration().expect("scene material ABI");
+    let declaration = thrum_render::abi::MATERIAL_RECORD_WGSL;
     assert_eq!(
         check(&format!(
             "{declaration}\n@group(2) @binding(0) var<storage, read> materials: array<MaterialRecord>;"
@@ -104,7 +104,7 @@ fn material_upload_matches_the_renderers_actual_declaration() {
 #[test]
 #[should_panic(expected = "MaterialRecord size")]
 fn changed_renderer_material_layout_is_refused() {
-    let declaration = thrum_render::abi::material_wgsl_declaration().expect("scene material ABI");
+    let declaration = thrum_render::abi::MATERIAL_RECORD_WGSL;
     let changed = declaration.replace(
         "texture_layers: vec4<u32>,",
         "texture_layers: vec4<u32>, extra: vec4<f32>,",

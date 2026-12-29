@@ -1,20 +1,15 @@
 use super::*;
 use std::mem::offset_of;
 /// What the scene lends, with nothing in it.
-const LENT: &str = concat!(include_str!("../environment_light.wgsl"),"
+fn lent() -> String {
+    [crate::abi::VIEW_BINDINGS_WGSL,crate::abi::ENVIRONMENT_LIGHT_WGSL,"
 @group(1) @binding(18) var<uniform> environment_light: EnvironmentLight;
 const SHADOW_RAIN_SIZE: u32 = 1024u;
-struct ViewRecord {
-    view_proj: mat4x4<f32>, unjittered_view_proj: mat4x4<f32>, camera_xyz_time: vec4<f32>,
-}
-struct ViewAuxRecord { inverse_view_proj: mat4x4<f32>, viewport_inv_viewport: vec4<f32> }
 struct DirectionalLight { direction_to_light: vec4<f32>, irradiance: vec4<f32> }
 struct ShadowCascades {
     eye: vec4<f32>,
 }
 struct LateAir { transmission: vec3<f32>, scatter: vec3<f32> }
-@group(0) @binding(0) var<uniform> view: ViewRecord;
-@group(0) @binding(1) var<uniform> view_aux: ViewAuxRecord;
 @group(1) @binding(0) var<uniform> light: DirectionalLight;
 @group(1) @binding(1) var<uniform> shadows: ShadowCascades;
 fn scene_storage_scale() -> f32 { return 1.0; }
@@ -27,18 +22,19 @@ fn late_air(at: vec3<f32>, pixel: vec4<f32>) -> LateAir { return LateAir(at, pix
 fn rain_random(cell: vec2<i32>, seed: u32) -> vec3<f32> { return vec3(f32(cell.x), f32(cell.y), f32(seed)); }
 fn rain_noise(at: vec2<f32>) -> f32 { return at.x; }
 fn rain_depth(texel: vec2<i32>) -> f32 { return f32(texel.x); }
-");
+"].join("\n")
+}
 
 #[test]
 fn the_shader_reads_the_record_as_it_is_written() {
     use wgpu::naga;
-    let module = naga::front::wgsl::parse_str(&gpu::source(LENT)).expect("WGSL");
+    let module = naga::front::wgsl::parse_str(&gpu::source(&lent())).expect("WGSL");
     let mut checked = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::empty(),
     );
     checked.validate(&module).expect("a valid shader");
-    let read = |name: &str| {
+    let read = |module: &naga::Module, name: &str| {
         let mut types = module.types.iter();
         let found = types.find(|(_, ty)| ty.name.as_deref() == Some(name));
         let Some(naga::TypeInner::Struct { members, span }) = found.map(|(_, ty)| &ty.inner) else {
@@ -61,13 +57,16 @@ fn the_shader_reads_the_record_as_it_is_written() {
         offset_of!(Falling, bolt_meta),
         offset_of!(Falling, lamps),
     ];
-    assert_eq!(read("Falling"), (falling.to_vec(), size_of::<Falling>()));
+    assert_eq!(
+        read(&module, "Falling"),
+        (falling.to_vec(), size_of::<Falling>())
+    );
     let lamp = [
         offset_of!(Lamp, at_reach),
         offset_of!(Lamp, light_outer),
         offset_of!(Lamp, toward_inner),
     ];
-    assert_eq!(read("Lamp"), (lamp.to_vec(), size_of::<Lamp>()));
+    assert_eq!(read(&module, "Lamp"), (lamp.to_vec(), size_of::<Lamp>()));
     // Fragment shading (including fullscreen `veil`) must never re-evaluate probe-backed
     // `sky_light`, `late_ambient`, or `sun_irradiance` per pixel.
     let veil_bolt = include_str!("veil_bolt.wgsl");
@@ -139,13 +138,21 @@ fn environment_storage_scale() -> f32 { return 1.0; }
             "shafts compute (clear)",
             gpu::shafts_compute_source(sun_vis, compute_env, false),
         ),
-        ("shafts fragment fallback", gpu::shafts_render_source(LENT)),
         (
-            "shafts bilateral blur",
-            gpu::shafts_blur_source().to_owned(),
+            "shafts fragment fallback",
+            gpu::shafts_render_source(&lent()),
         ),
+        ("shafts bilateral blur", gpu::shafts_blur_source()),
     ] {
         let sub = naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("{label}: {e}"));
+        for name in ["ViewRecord", "ViewAuxRecord"] {
+            assert_eq!(read(&sub, name), read(&module, name), "{label}: {name}");
+        }
+        if label != "shafts bilateral blur" {
+            for name in ["Falling", "Lamp"] {
+                assert_eq!(read(&sub, name), read(&module, name), "{label}: {name}");
+            }
+        }
         let mut validator = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::empty(),

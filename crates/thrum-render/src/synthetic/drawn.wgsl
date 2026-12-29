@@ -1,12 +1,3 @@
-// What a pixel of a drawn thing is made of: its row of the material table, and what its corners say of it.
-struct MaterialRecord {
-    base: vec4<f32>,
-    emissive_cutoff: vec4<f32>,
-    surface: vec4<f32>,
-    flags: vec4<u32>,
-    texture_layers: vec4<u32>,
-    transmission: vec4<f32>,
-}
 @group(2) @binding(0) var<storage, read> materials: array<MaterialRecord>;
 @group(2) @binding(1) var base_textures: texture_2d_array<f32>;
 @group(2) @binding(2) var normal_textures: texture_2d_array<f32>;

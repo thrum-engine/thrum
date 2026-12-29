@@ -36,6 +36,7 @@ RULES = {
     "test-readback": (1, "tests", "read back with thrum_test_support::readback::{buffer, texture}, or append a Readback to the encoder under test and wait on its submission"),
     "test-deadline": (1, "tests", "wait with thrum_test_support::wait::until, which fails the test at its deadline"),
     "shader-text-edit": (1, "shader-source", "make the variant a separate entry point or a generated constant prepended to the shader, not a .replace( of WGSL text"),
+    "shader-record": (1, "shader-source", "use the canonical GPU record from thrum_render::abi"),
     "shader-brackets": (1, "shader-source", "put brackets round one of the two: Chrome refuses the shader, and naga, which every test uses, takes it"),
     "device-tests": (2, "logic-without-a-device", "list a test that needs a GPU in .config/device-tests.tsv with the command ./dev quick prints when it runs, and remove its line when the test moves or goes; a CPU test is listed nowhere"),
     "limit-exempt": (1, "the-smallest-world", "make the test fast, on the smallest world that shows its behaviour; no landing adds a test to the overrides of .config/nextest.toml that exempt it from the limit on one test, and an override that changes the limit names its tests one by one, as (binary_id(=<package>::<binary>) & test(=<test>))"),
@@ -538,11 +539,33 @@ PLATFORM_WORDS = ("target_os", "target_family", "target_vendor", "unix", "window
 DEVICE_REQUEST = re.compile(r'(?:\.|::)\s*(?:request_adapter|request_device)\s*\(')
 
 
+SHADER_RECORDS = {
+    "ViewRecord": "records/view.wgsl", "ViewAuxRecord": "records/view_aux.wgsl",
+    "InstanceRecord": "records/instance.wgsl", "MaterialRecord": "records/material.wgsl",
+    "EnvironmentLight": "environment_light.wgsl", "WeatherFrame": "environment_light.wgsl",
+    "Falling": "rain/falling.wgsl",
+}
+SHARED_STRUCT = re.compile(r"\bstruct\s+(" + "|".join(SHADER_RECORDS) + r")\s*\{")
+
+
+def shader_redeclarations(relative, source, code=None):
+    """Cover inline WGSL too. A host type with the same name is a separate declaration."""
+    if "struct" not in source or test_file(relative):
+        return
+    for hit in SHARED_STRUCT.finditer(source):
+        if code is not None and code[hit.start()] == "s":
+            continue
+        if relative != "crates/thrum-render/src/" + SHADER_RECORDS[hit[1]]:
+            yield hit.start()
+
+
 def rust_sites(root, relative, text, package, manifest, registry):
     """Yield (rule, byte offset) for each source site, once per rule."""
     comments = mask(text)
     code = mask(text, strings=True)
     yield from owner_rules(relative, code, comments)
+    for offset in shader_redeclarations(relative, comments, code):
+        yield "shader-record", offset
     # Reading every signature is slow, and few files name the type at all.
     if relative.startswith(("crates/", "examples/", "tests/")) \
             and not relative.startswith("crates/thrum-cli/") and STRING_ARGUMENT.search(code):
