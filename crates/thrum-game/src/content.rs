@@ -630,7 +630,7 @@ impl Catalog {
         sources: Vec<Source>,
         fixtures: Vec<Fixture>,
         embedded: Option<&BTreeMap<String, String>>,
-        initial_values: impl Iterator<Item = &'a dyn crate::runtime::Value>,
+        initial_values: impl Iterator<Item = &'a dyn crate::data::value::Value>,
         prefabs: &crate::prefab::Catalog,
         library_set: usize,
         glyphs: impl Fn(char) -> bool,
@@ -716,7 +716,7 @@ impl Catalog {
 
     pub(crate) fn check_value(
         &self,
-        value: &dyn crate::runtime::Value,
+        value: &dyn crate::data::value::Value,
         source: impl Fn() -> String,
     ) -> Result {
         let mut result = Ok(());

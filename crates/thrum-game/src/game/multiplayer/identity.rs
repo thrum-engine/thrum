@@ -377,9 +377,9 @@ impl Identity {
         self.field(&bytes.into_bytes().expect("bounded declaration data"));
     }
 
-    fn value(&mut self, value: &dyn crate::runtime::Value) -> Result {
+    fn value(&mut self, value: &dyn crate::data::value::Value) -> Result {
         self.field(&value.schema().to_le_bytes());
-        let bytes = super::super::restart::encode(value).ok_or_else(|| {
+        let bytes = crate::data::value::encode(value).ok_or_else(|| {
             crate::Error::invalid(value.label(), "starting value exceeds identity limit")
         })?;
         self.field(&bytes);

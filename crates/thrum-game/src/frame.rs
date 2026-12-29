@@ -525,7 +525,7 @@ pub struct FrameContext<'a> {
     offered: menu::Offered<'a>,
     /// Whether the scene has a [`PauseMenu`].
     has_menu: bool,
-    asked_options: &'a RefCell<Vec<crate::runtime::ValueRef>>,
+    asked_options: &'a RefCell<Vec<crate::data::value::ValueRef>>,
     window: &'a RefCell<window::Window>,
     requested_scene: &'a RefCell<Option<crate::runtime::SceneIntent>>,
     pub(crate) saves: &'a crate::game::save::SaveView,
@@ -1308,7 +1308,7 @@ pub(crate) struct FrameSubmission {
     pub(crate) outbox: RefCell<VecDeque<crate::input::command::Message>>,
     pub(crate) outbox_closed: bool,
     /// The options of the world with what waits to go there, as a menu of them changes them.
-    pub(crate) asked_options: RefCell<Vec<crate::runtime::ValueRef>>,
+    pub(crate) asked_options: RefCell<Vec<crate::data::value::ValueRef>>,
     pub(crate) requested_scene: RefCell<Option<crate::runtime::SceneIntent>>,
     #[cfg(feature = "multiplayer")]
     pub(crate) match_saves: crate::save::params::ScreenSaveAccess,
@@ -1928,7 +1928,7 @@ struct CallbackDraft {
     wishes: usize,
     pause: Option<bool>,
     scene: Option<crate::runtime::SceneIntent>,
-    options: Vec<crate::runtime::ValueRef>,
+    options: Vec<crate::data::value::ValueRef>,
     window: window::Window,
     #[cfg(feature = "multiplayer")]
     refused: usize,

@@ -5,8 +5,8 @@ use std::{any::TypeId, sync::Arc};
 use super::{Lobby, Panel};
 use crate::{
     Content, ContentType, Error, Res, Resource, Result, Scene, SceneType, Screen, Ui,
+    data::value::{DecodeValue, Value, ValueRef},
     names::registered,
-    runtime::{DecodeValue, Value, ValueRef},
 };
 
 /// The screen function supplying a standard lobby's host panel.
@@ -89,7 +89,7 @@ impl SetupWire {
             kind: TypeId::of::<T>(),
             name: registered::<T>(),
             schema: T::SCHEMA_ID,
-            decode: crate::game::restart::decode::<T>,
+            decode: crate::data::value::decode::<T>,
         }
     }
 }

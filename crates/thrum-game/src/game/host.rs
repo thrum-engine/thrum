@@ -54,7 +54,7 @@ impl GameDefinition {
             })?;
         let mut state = AuthorityState::seeded(seed, self.defaults());
         for value in overrides {
-            crate::runtime::check_value(value.as_ref())?;
+            crate::data::value::check_value(value.as_ref())?;
             program
                 .content
                 .check_value(value.as_ref(), || value.label().to_owned())?;

@@ -185,7 +185,7 @@ impl SaveCheck<'_> {
     /// fn validate(check: &thrum::__derive::SaveCheck<'_>) -> thrum::Result { check.data("score", &3_u32) }
     /// ```
     pub fn data(&self, field: &str, value: &impl crate::Data) -> Result {
-        crate::runtime::check_value(value)?;
+        crate::data::value::check_value(value)?;
         self.content.check_value(value, || field.to_owned())
     }
 }

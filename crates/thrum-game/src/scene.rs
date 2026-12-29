@@ -56,7 +56,7 @@ pub(crate) struct SceneNames {
     pub(crate) image: crate::runtime::image::ReadValue,
 }
 
-type PortableScene = fn(&[u8], &crate::content::Catalog) -> std::result::Result<ValueRef, String>;
+type PortableScene = crate::data::value::DecodeValue;
 
 impl Names {
     pub(crate) fn scene<S: SceneType>(&self) -> Option<usize> {
@@ -985,7 +985,7 @@ impl<S: SceneType> Scene<S> {
             #[cfg(feature = "dev")]
             shape: S::dev_shape,
             saved: S::SAVED_ID,
-            portable: crate::game::restart::decode::<S>,
+            portable: crate::data::value::decode::<S>,
             image: crate::runtime::image::read_value::<S>,
             phase_values: std::mem::take(&mut self.definition.phase_values),
             authored: |text| S::__authored(text).map(|value| -> ValueRef { Arc::new(value) }),

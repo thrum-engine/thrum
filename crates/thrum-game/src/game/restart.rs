@@ -1,17 +1,13 @@
-use std::sync::Arc;
-
+use crate::data::value::{LIMIT, encode};
 use serde::{Deserialize, Serialize};
-use thrum_core::profile::{StateBytes, StateReader};
 
 use super::{Game, TestGame};
 use crate::{
-    Data, Result,
-    data::DataReader,
-    runtime::{AuthorityState, EntryCounts, Value, ValueRef},
+    Result,
+    runtime::{AuthorityState, EntryCounts, ValueRef},
     scene::Program,
 };
 
-const LIMIT: usize = 64 * 1024;
 pub(super) enum Entry {
     Ordinary,
     #[cfg(feature = "multiplayer")]
@@ -178,7 +174,7 @@ impl Restart {
         if !known.contains(&self.schema) {
             return Err("its fields changed".into());
         }
-        (names.portable)(&self.bytes, &program.content)
+        (names.portable)(&self.bytes, program.content.as_ref())
     }
 
     pub(super) fn warning(&self, issue: &str, fallback: &str) -> String {
@@ -192,30 +188,6 @@ impl Restart {
 
 fn short_name(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
-}
-
-pub(crate) fn encode(value: &dyn Value) -> Option<Vec<u8>> {
-    let mut bytes = StateBytes::new(LIMIT);
-    bytes.record(|digest| value.encode_value(digest));
-    bytes.into_bytes()
-}
-
-pub(crate) fn decode<T: Data>(
-    bytes: &[u8],
-    content: &crate::content::Catalog,
-) -> std::result::Result<ValueRef, String> {
-    let mut encoded = StateReader::new(bytes, LIMIT).map_err(|error| error.to_string())?;
-    let mut reader = DataReader::checking(&mut encoded, content);
-    let value = T::read(&mut reader).map_err(|_| {
-        reader
-            .issue()
-            .unwrap_or("its portable value could not be read")
-            .to_owned()
-    })?;
-    if encode(&value).as_deref() != Some(bytes) {
-        return Err("its portable value could not be read whole".into());
-    }
-    Ok(Arc::new(value))
 }
 
 impl Game {
@@ -245,6 +217,9 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
+    use crate::data::value::decode;
+    use std::sync::Arc;
+
     #[test]
     fn opening_another_catalog_does_not_change_a_frozen_decoder() {
         let own = crate::content::Catalog::default();
@@ -450,7 +425,7 @@ mod tests {
             )
         });
         let decoded = std::thread::spawn(move || {
-            let value = decode::<Prefab>(&bytes, &catalog).unwrap();
+            let value = decode::<Prefab>(&bytes, catalog.as_ref()).unwrap();
             *value.any().downcast_ref::<Prefab>().unwrap()
         })
         .join()

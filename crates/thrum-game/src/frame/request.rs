@@ -64,11 +64,11 @@ impl Request<'_> {
     }
 
     #[cfg(feature = "multiplayer")]
-    pub(crate) fn described_scene(&mut self, scene: crate::runtime::ValueRef) {
+    pub(crate) fn described_scene(&mut self, scene: crate::data::value::ValueRef) {
         self.value(scene);
     }
 
-    fn value(&mut self, scene: crate::runtime::ValueRef) -> SceneRequest<'_> {
+    fn value(&mut self, scene: crate::data::value::ValueRef) -> SceneRequest<'_> {
         let mut next = self.0.requested_scene.borrow_mut();
         let queued = next.is_none();
         if queued {

@@ -48,7 +48,7 @@ pub struct Column {
         &Bindings,
         &thrum_core::sim::WorldRead<'_>,
         thrum_core::Handle,
-    ) -> Option<crate::runtime::ValueRef>,
+    ) -> Option<crate::data::value::ValueRef>,
     /// How this component's bodies are shaped, when it is a rigid body.
     pub(crate) rigid: Option<&'static crate::physics::Hooks>,
     pub(crate) stage: fn(usize) -> Box<dyn crate::prefab::staging::StagedColumn>,
@@ -79,7 +79,7 @@ impl Column {
             keep: |bindings, world, handle| {
                 world
                     .with(bindings.read::<T>(), handle, |stored| {
-                        let result: crate::runtime::ValueRef =
+                        let result: crate::data::value::ValueRef =
                             std::sync::Arc::new(stored.0.clone());
                         result
                     })
@@ -115,7 +115,7 @@ impl Column {
                     .with(bindings.read::<T>(), handle, |stored| stored.0.clone())
                     .map_err(|error| Error::invalid(type_name::<T>(), error.to_string()))?;
                 next.dev_edit(field, value, names)?;
-                crate::runtime::check_value(&next)?;
+                crate::data::value::check_value(&next)?;
                 content.check_value(&next, || type_name::<T>().into_owned())?;
                 Ok(std::sync::Arc::new(crate::runtime::SetComponent(next)))
             },
@@ -396,7 +396,7 @@ pub(crate) struct Exclusive {
     pub(crate) needed: bool,
     pub(crate) column: Option<Column>,
     /// The value a rule of the SDK's own brings for this resource, if any.
-    pub(crate) provided: fn() -> Option<crate::runtime::ValueRef>,
+    pub(crate) provided: fn() -> Option<crate::data::value::ValueRef>,
 }
 
 #[derive(Clone)]
@@ -688,7 +688,7 @@ impl Signature {
     }
 
     /// The resources that come with this signature's rule.
-    pub(crate) fn provided(&self) -> impl Iterator<Item = crate::runtime::ValueRef> + '_ {
+    pub(crate) fn provided(&self) -> impl Iterator<Item = crate::data::value::ValueRef> + '_ {
         self.0.iter().filter_map(|parameter| match parameter {
             Parameter::Exclusive(_, access) => (access.provided)(),
             _ => None,

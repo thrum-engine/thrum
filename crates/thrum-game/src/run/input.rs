@@ -2,7 +2,7 @@
 use crate::player::{RosterChange, SEAT_COUNT};
 #[derive(Default)]
 pub(crate) struct TickInputs {
-    pub(crate) settings: Vec<crate::runtime::ValueRef>,
+    pub(crate) settings: Vec<crate::data::value::ValueRef>,
     #[cfg(feature = "dev")]
     pub(crate) edit: Option<crate::runtime::WorldEdit>,
     #[cfg(feature = "dev")]
@@ -11,7 +11,7 @@ pub(crate) struct TickInputs {
     pub(crate) time_step: bool,
     /// Pause requests in the order admitted, each applied to the record as it stands.
     pub(crate) pause: Vec<crate::runtime::PauseRequest>,
-    pub(crate) scene: Option<crate::runtime::ValueRef>,
+    pub(crate) scene: Option<crate::data::value::ValueRef>,
     pub(crate) restore: Option<crate::game::save::Piece>,
     pub(crate) cancel_restore: bool,
     #[cfg(feature = "multiplayer")]

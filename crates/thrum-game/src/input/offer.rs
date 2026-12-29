@@ -65,7 +65,7 @@ pub(crate) struct CardAt {
 
 #[cfg(feature = "multiplayer")]
 impl CardAt {
-    fn new(index: usize, card: &dyn crate::runtime::Value) -> Option<Self> {
+    fn new(index: usize, card: &dyn crate::data::value::Value) -> Option<Self> {
         let mut digest = Digest::default();
         card.encode_value(&mut digest);
         #[expect(clippy::cast_possible_truncation, reason = "half tells cards apart")]
@@ -336,7 +336,7 @@ impl Reply {
         }
     }
 
-    pub(crate) fn choice(&self) -> &dyn crate::runtime::Value {
+    pub(crate) fn choice(&self) -> &dyn crate::data::value::Value {
         self.choice.as_ref()
     }
 
@@ -822,7 +822,7 @@ impl OfferBook {
             .and_then(|cards| {
                 cards.iter().find(|card| {
                     [card.saved(), card.schema(), card.former_schema()].contains(&schema)
-                        && crate::game::restart::encode(card.as_ref()).as_deref() == Some(bytes)
+                        && crate::data::value::encode(card.as_ref()).as_deref() == Some(bytes)
                 })
             })
             .ok_or_else(|| Error::invalid("recording", "recorded offer choice is unavailable"))?;
@@ -898,7 +898,7 @@ impl OfferBook {
 
     pub(crate) fn put_hand(self: &mut Arc<Self>, asked: Asked, cards: Vec<ValueRef>) -> Result {
         for card in &cards {
-            crate::runtime::check_value(card.as_ref())?;
+            crate::data::value::check_value(card.as_ref())?;
         }
 
         let book = Arc::make_mut(self);
@@ -1100,7 +1100,7 @@ impl<T: Data> Offers<'_, T> {
         if deal.is_none() {
             let mut values: Vec<ValueRef> = Vec::new();
             for choice in offer.choices {
-                if let Err(error) = crate::runtime::check_value(&choice) {
+                if let Err(error) = crate::data::value::check_value(&choice) {
                     self.0.error = Some(error);
                     break;
                 }

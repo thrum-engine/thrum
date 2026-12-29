@@ -74,7 +74,7 @@ struct ScenePlan {
     tiles: Arc<crate::Tileset>,
     level_limit: usize,
     label: &'static str,
-    resources: Vec<crate::runtime::ValueRef>,
+    resources: Vec<crate::data::value::ValueRef>,
     first_phase: Option<usize>,
     signatures: Vec<(&'static str, Signature)>,
     controls: Vec<(Option<usize>, &'static str, Signature)>,
@@ -444,7 +444,7 @@ impl Program {
                 .iter()
                 .chain(&names.0[scene].phase_values)
             {
-                crate::runtime::check_value(value.as_ref())?;
+                crate::data::value::check_value(value.as_ref())?;
             }
             let mut phase_exits = Vec::new();
             let (spawn_after_enter, player_spawn) = definition
@@ -943,7 +943,7 @@ impl Program {
         self.scenes.len()
     }
 
-    pub(crate) fn scene_resources(&self, scene: usize) -> &[crate::runtime::ValueRef] {
+    pub(crate) fn scene_resources(&self, scene: usize) -> &[crate::data::value::ValueRef] {
         self.scenes
             .get(scene)
             .map_or(&[], |plan| plan.resources.as_slice())
@@ -1363,7 +1363,7 @@ impl Program {
         let candidate = &mut *call.candidate;
         match candidate.transition.as_ref() {
             Some(Transition::Scene(index, value)) => {
-                crate::runtime::check_value(value.as_ref())?;
+                crate::data::value::check_value(value.as_ref())?;
                 candidate.outgoing_events.extend(candidate.events.lengths());
                 if matches!(candidate.state.held, Some(Transition::Phase(_))) {
                     candidate.state.held = None;
@@ -1642,13 +1642,17 @@ impl Program {
         serde_json::json!({"name": crate::names::presented(self.scenes[scene].label), "phase": phase})
     }
 
-    pub(crate) fn read_scene(&self, name: &str, bytes: &[u8]) -> Result<crate::runtime::ValueRef> {
+    pub(crate) fn read_scene(
+        &self,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<crate::data::value::ValueRef> {
         let scene = self
             .scenes
             .iter()
             .position(|scene| crate::names::presented(scene.label) == name)
             .ok_or_else(|| Error::invalid(name, "recorded scene is not registered"))?;
-        (self.names.0[scene].portable)(bytes, &self.content)
+        (self.names.0[scene].portable)(bytes, self.content.as_ref())
             .map_err(|why| Error::invalid(name, why))
     }
 
@@ -1817,7 +1821,7 @@ impl Program {
             None
         };
         #[cfg(not(feature = "multiplayer"))]
-        let continued: Option<crate::runtime::ValueRef> = None;
+        let continued: Option<crate::data::value::ValueRef> = None;
         if let Some(request) = continued.as_ref().or(authority.inputs.scene.as_ref()) {
             let from = &self.scenes[call.candidate.state.stage.scene];
             if !from.accepts.contains(&request.id()) {
@@ -1987,7 +1991,7 @@ impl Program {
 
     fn deal(
         &self,
-        invocation: &Invocation<Vec<crate::runtime::ValueRef>>,
+        invocation: &Invocation<Vec<crate::data::value::ValueRef>>,
         call: &mut Call<'_, '_, '_>,
     ) -> Result {
         for asked in call.candidate.state.offers.missing(invocation.name) {

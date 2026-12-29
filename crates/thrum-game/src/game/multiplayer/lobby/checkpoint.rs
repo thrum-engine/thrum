@@ -61,7 +61,7 @@ impl LobbyCheckpoint {
     }
 }
 
-type Choose = dyn Fn(&RestoredValue) -> Result<crate::runtime::ValueRef> + Send + Sync;
+type Choose = dyn Fn(&RestoredValue) -> Result<crate::data::value::ValueRef> + Send + Sync;
 
 pub(crate) struct Selector {
     pub(crate) name: &'static str,
@@ -71,7 +71,7 @@ pub(crate) struct Selector {
 }
 
 impl Selector {
-    pub(crate) fn pick(&self, save: &RestoredValue) -> Result<crate::runtime::ValueRef> {
+    pub(crate) fn pick(&self, save: &RestoredValue) -> Result<crate::data::value::ValueRef> {
         (self.choose)(save)
     }
 }

@@ -6,7 +6,7 @@ use super::{LocalPlayers, save, screen};
 #[cfg(feature = "multiplayer")]
 use super::{Multiplayer, multiplayer};
 #[cfg(feature = "multiplayer")]
-use crate::runtime::ValueRef;
+use crate::data::value::ValueRef;
 use crate::{frame::FrameTable, runtime::Authority, scene::Program};
 use std::sync::Arc;
 

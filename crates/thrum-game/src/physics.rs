@@ -1736,7 +1736,11 @@ const PLACE: &str =
     "Name the step once, between the rules that apply forces and the rules that read contacts.";
 
 /// A step's settings are constructed only when the scene actually names it.
-type StepDefault = (&'static str, fn() -> crate::runtime::ValueRef, &'static str);
+type StepDefault = (
+    &'static str,
+    fn() -> crate::data::value::ValueRef,
+    &'static str,
+);
 
 #[cfg(not(thrum_flat))]
 pub(crate) fn step_defaults() -> [StepDefault; 4] {

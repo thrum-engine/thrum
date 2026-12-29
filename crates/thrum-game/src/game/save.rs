@@ -442,11 +442,11 @@ impl Setup {
         for option in shared.iter().filter(|setting| setting.is_option()) {
             let slot = format!("option {}", option.name);
             let chosen = match storage.slots.bytes.get(&slot) {
-                Some(recorded) => (option.decode)(&recorded.0, content).ok(),
+                Some(recorded) => (option.decode)(&recorded.0, content.as_ref()).ok(),
                 None => option.chosen_in(&state.resources, &self.options),
             };
             if let Some(value) = chosen
-                && let Some(bytes) = super::restart::encode(value.as_ref())
+                && let Some(bytes) = crate::data::value::encode(value.as_ref())
             {
                 state.resources.install(value.as_ref(), false);
                 storage.starting.insert(slot, SlotBytes(bytes));
@@ -1688,7 +1688,8 @@ impl TestGame {
             .commands
             .iter()
             .map(|command| {
-                super::restart::encode(command.value.as_ref()).map_or(256, |bytes| bytes.len() + 8)
+                crate::data::value::encode(command.value.as_ref())
+                    .map_or(256, |bytes| bytes.len() + 8)
             })
             .sum::<usize>();
         let len = PIECE_BYTES.saturating_sub(budget);

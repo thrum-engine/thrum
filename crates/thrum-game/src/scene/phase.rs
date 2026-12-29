@@ -34,7 +34,7 @@ impl Scenes<'_> {
         if requests.next.is_some() || requests.error.is_some() {
             return false;
         }
-        if let Err(error) = crate::runtime::check_value(&scene) {
+        if let Err(error) = crate::data::value::check_value(&scene) {
             requests.error = Some(error);
             return false;
         }

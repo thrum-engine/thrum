@@ -15,7 +15,6 @@ use thrum_core::{
 use crate::{
     Data, Entity, Error, Event, PhaseClock, Result, Tick,
     data::DataWriter,
-    names::registered,
     player::{FIRST_SEATS, SEAT_COUNT},
     run::input::TickInputs,
     save::params::SaveRequest,
@@ -27,182 +26,7 @@ mod leases;
 #[cfg(test)]
 mod resource_tests;
 
-pub(crate) trait Value: Any + Send + Sync {
-    fn id(&self) -> TypeId;
-    fn describe(&self) -> String;
-    #[cfg(feature = "dev")]
-    fn read_fields(&self, layers: &crate::ids::layer::LayerNames) -> crate::ids::FieldValue;
-    #[cfg(feature = "dev")]
-    fn shape(&self) -> crate::ids::FieldValue;
-    #[cfg(feature = "dev")]
-    fn read_field(
-        &self,
-        field: &[String],
-        layers: &crate::ids::layer::LayerNames,
-    ) -> Result<crate::ids::FieldValue>;
-    #[cfg(feature = "dev")]
-    fn edit_field(
-        &mut self,
-        field: &[String],
-        value: &crate::ids::FieldValue,
-        content: &mut crate::ids::layer::EditNames<'_>,
-    ) -> Result;
-    fn spatial(&self) -> bool;
-    fn schema(&self) -> u128;
-    /// The identity a recording gives the value, which outlives an edited comment.
-    fn saved(&self) -> u128;
-    /// Stable declaration used by the world digest and schema order.
-    fn name(&self) -> &'static str;
-    /// Diagnostic spelling retained for tools and game messages.
-    fn label(&self) -> &'static str;
-    fn former_schema(&self) -> u128;
-    fn any(&self) -> &dyn Any;
-    fn any_mut(&mut self) -> &mut dyn Any;
-    fn copy_box(&self) -> Box<dyn Value>;
-    fn copy_arc(&self) -> ValueRef;
-    fn tracks_players(&self) -> bool;
-    fn read_image_value(
-        &self,
-        reader: &mut thrum_core::profile::StateReader<'_>,
-        content: &crate::content::Catalog,
-        owner: Option<String>,
-    ) -> std::result::Result<ValueRef, thrum_core::profile::StateDecodeError>;
-    fn copy_to(&self, target: &mut dyn Value);
-    fn encode_value(&self, digest: &mut Digest<'_>);
-    fn visit_content_ids(&self, visit: &mut dyn FnMut(TypeId, u128, Option<&str>));
-    fn equals(&self, other: &dyn Value) -> bool;
-    fn update_players(&mut self, players: crate::Players<'_>, new_tick: bool);
-}
-
-impl<T: Data> Value for T {
-    fn id(&self) -> TypeId {
-        TypeId::of::<T>()
-    }
-    fn describe(&self) -> String {
-        format!("{self:?}")
-    }
-    #[cfg(feature = "dev")]
-    fn read_fields(&self, layers: &crate::ids::layer::LayerNames) -> crate::ids::FieldValue {
-        self.dev_read_in(layers)
-    }
-    #[cfg(feature = "dev")]
-    fn shape(&self) -> crate::ids::FieldValue {
-        T::dev_shape()
-    }
-    #[cfg(feature = "dev")]
-    fn read_field(
-        &self,
-        field: &[String],
-        layers: &crate::ids::layer::LayerNames,
-    ) -> Result<crate::ids::FieldValue> {
-        self.dev_field(field, layers)
-    }
-    #[cfg(feature = "dev")]
-    fn edit_field(
-        &mut self,
-        field: &[String],
-        value: &crate::ids::FieldValue,
-        content: &mut crate::ids::layer::EditNames<'_>,
-    ) -> Result {
-        self.dev_edit(field, value, content)
-    }
-    fn spatial(&self) -> bool {
-        T::SPATIAL
-    }
-    fn schema(&self) -> u128 {
-        T::SCHEMA_ID
-    }
-    fn saved(&self) -> u128 {
-        T::SAVED_ID
-    }
-    fn name(&self) -> &'static str {
-        T::SCHEMA
-    }
-    fn former_schema(&self) -> u128 {
-        T::FORMER_SCHEMA_ID
-    }
-    fn label(&self) -> &'static str {
-        registered::<T>()
-    }
-    fn any(&self) -> &dyn Any {
-        self
-    }
-    fn any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
-    fn copy_arc(&self) -> ValueRef {
-        Arc::new(self.clone())
-    }
-    fn tracks_players(&self) -> bool {
-        T::TRACKS_PLAYERS
-    }
-    fn copy_box(&self) -> Box<dyn Value> {
-        Box::new(self.clone())
-    }
-    fn read_image_value(
-        &self,
-        reader: &mut thrum_core::profile::StateReader<'_>,
-        content: &crate::content::Catalog,
-        owner: Option<String>,
-    ) -> std::result::Result<ValueRef, thrum_core::profile::StateDecodeError> {
-        use thrum_core::profile::StateDecodeError;
-        reader.charge_allocation(size_of::<T>())?;
-        let value = T::read(&mut crate::data::DataReader::checking_for(
-            reader, content, owner,
-        ))
-        .map_err(|_| StateDecodeError::Invalid)?;
-        Ok(Arc::new(value))
-    }
-    fn copy_to(&self, target: &mut dyn Value) {
-        target
-            .any_mut()
-            .downcast_mut::<T>()
-            .expect("same resource type")
-            .clone_from(self);
-    }
-    fn equals(&self, other: &dyn Value) -> bool {
-        other
-            .any()
-            .downcast_ref::<T>()
-            .is_some_and(|other| self.same_encoding(other))
-    }
-    fn update_players(&mut self, players: crate::Players<'_>, new_tick: bool) {
-        Data::update_players(self, players, new_tick);
-    }
-    fn encode_value(&self, digest: &mut Digest<'_>) {
-        self.write(&mut DataWriter::new(digest));
-    }
-    fn visit_content_ids(&self, visit: &mut dyn FnMut(TypeId, u128, Option<&str>)) {
-        self.write(&mut DataWriter::visiting_content_ids(
-            &mut Digest::default(),
-            visit,
-        ));
-    }
-}
-
-impl StateEncode for dyn Value + '_ {
-    fn encode(&self, digest: &mut Digest<'_>) {
-        self.encode_value(digest);
-    }
-}
-
-pub(crate) fn check_value(value: &dyn Value) -> Result {
-    if value.is_finite() {
-        Ok(())
-    } else {
-        Err(Error::refused(
-            "T0308",
-            value.label(),
-            "the value contains a non-finite Num",
-            "Supply a finite world value.",
-        ))
-    }
-}
-
-pub(crate) type DecodeValue =
-    fn(&[u8], &crate::content::Catalog) -> std::result::Result<ValueRef, String>;
-
-pub(crate) type ValueRef = Arc<dyn Value>;
+pub(crate) use crate::data::value::{Value, ValueRef, check_value};
 
 #[derive(Clone)]
 pub(crate) struct SceneIntent {
@@ -617,7 +441,7 @@ impl<E: Event> EventsBuffer for Vec<E> {
     }
     #[cfg(feature = "sound")]
     fn name(&self) -> &'static str {
-        registered::<E>()
+        crate::names::registered::<E>()
     }
     fn len(&self) -> usize {
         self.len()

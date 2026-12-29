@@ -190,7 +190,7 @@ impl Game {
             .any(|scene| scene.declares_weather(&resources));
         let mut defaults = crate::runtime::Resources::new(epoch);
         for resource in &resources {
-            crate::runtime::check_value(resource.as_ref())?;
+            crate::data::value::check_value(resource.as_ref())?;
             defaults.install(resource.as_ref(), false);
         }
         let mut global = defaults.types();

@@ -233,7 +233,7 @@ impl Game {
         Ok(())
     }
 
-    pub(super) fn authored_value(&self, text: &str) -> Result<crate::runtime::ValueRef> {
+    pub(super) fn authored_value(&self, text: &str) -> Result<crate::data::value::ValueRef> {
         let label = text.split_once('(').map_or(text, |(label, _)| label).trim();
         let (index, names) = self
             .description

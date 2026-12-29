@@ -279,7 +279,7 @@ impl Portable {
         Ok(Self {
             name: crate::names::presented(value.label()).into_owned(),
             schema: value.saved(),
-            bytes: restart::encode(value)
+            bytes: crate::data::value::encode(value)
                 .ok_or_else(|| Error::invalid(value.label(), "value exceeds recording limit"))?,
         })
     }
@@ -535,7 +535,7 @@ impl Input {
                     .ok_or_else(|| {
                         Error::invalid(&portable.name, "recorded command is not registered")
                     })?;
-                let value = (reader.decode)(&portable.bytes, &program.content)
+                let value = (reader.decode)(&portable.bytes, program.content.as_ref())
                     .map_err(|why| Error::invalid(&portable.name, why))?;
                 Ok(Message {
                     player,
@@ -563,7 +563,7 @@ impl Input {
                     .filter(|setup| crate::names::presented(setup.name) == portable.name)
                 {
                     return portable.check(
-                        (setup.decode)(&portable.bytes, &program.content)
+                        (setup.decode)(&portable.bytes, program.content.as_ref())
                             .map_err(|why| Error::invalid(&portable.name, why))?,
                     );
                 }
@@ -575,7 +575,7 @@ impl Input {
                     .ok_or_else(|| {
                         Error::invalid(&portable.name, "recorded setting is not registered")
                     })?;
-                let value = (setting.decode)(&portable.bytes, &program.content)
+                let value = (setting.decode)(&portable.bytes, program.content.as_ref())
                     .map_err(|why| Error::invalid(&portable.name, why))?;
                 portable.check(value)
             })

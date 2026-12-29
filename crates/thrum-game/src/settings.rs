@@ -719,7 +719,7 @@ pub(crate) struct Local {
 pub(crate) struct Shared {
     pub(crate) whose: For,
     pub(crate) name: &'static str,
-    pub(crate) decode: crate::runtime::DecodeValue,
+    pub(crate) decode: crate::data::value::DecodeValue,
     pub(crate) kind: TypeId,
     group: fn() -> String,
     declare: fn(&Resources, &[ValueRef], &str, &mut Panel) -> Result,
@@ -821,7 +821,7 @@ impl Shared {
         Self {
             whose,
             name: crate::names::registered::<T>(),
-            decode: crate::game::restart::decode::<T>,
+            decode: crate::data::value::decode::<T>,
             kind: TypeId::of::<T>(),
             group: group::<T>,
             declare: |world, queued, group, panel| {

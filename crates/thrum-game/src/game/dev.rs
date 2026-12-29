@@ -1734,7 +1734,7 @@ impl TestGame {
         let mut names =
             crate::ids::layer::EditNames::new(&self.definition.program().content.prefabs);
         next.edit_field(field, value, &mut names)?;
-        crate::runtime::check_value(next.as_ref())?;
+        crate::data::value::check_value(next.as_ref())?;
         self.definition
             .program()
             .content

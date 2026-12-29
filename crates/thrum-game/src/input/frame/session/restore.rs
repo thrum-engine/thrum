@@ -130,7 +130,7 @@ impl Sample {
             .names()
             .0
             .get(usize::from(u16::from_le_bytes(index.try_into().ok()?)))?;
-        (scene.portable)(bytes, &program.content).ok()
+        (scene.portable)(bytes, program.content.as_ref()).ok()
     }
 }
 

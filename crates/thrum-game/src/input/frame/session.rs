@@ -38,7 +38,7 @@ const PACKED_LIMIT: u64 = 1 << (super::AXIS_BITS - 1);
 pub(crate) struct Sample {
     schema: u32,
     bytes: SmallVec<[u8; 32]>,
-    value: Option<crate::runtime::ValueRef>,
+    value: Option<crate::data::value::ValueRef>,
 }
 
 impl PartialEq for Sample {
@@ -48,8 +48,8 @@ impl PartialEq for Sample {
 }
 
 pub(crate) struct Wire {
-    commands: Vec<crate::runtime::DecodeValue>,
-    shared_settings: Vec<crate::runtime::DecodeValue>,
+    commands: Vec<crate::data::value::DecodeValue>,
+    shared_settings: Vec<crate::data::value::DecodeValue>,
     setup: Option<crate::game::multiplayer::lobby::SetupWire>,
     content: Arc<crate::content::Catalog>,
 }
@@ -112,7 +112,7 @@ impl ActionWire<Sample> for Wire {
             LOBBY_SETUP => {
                 let decoder = self.setup.ok_or(InputCodecError::InvalidAction)?.decode;
                 Some(
-                    decoder(view.payload, &self.content)
+                    decoder(view.payload, self.content.as_ref())
                         .map_err(|_| InputCodecError::InvalidAction)?,
                 )
             }
@@ -126,7 +126,10 @@ impl ActionWire<Sample> for Wire {
                     .shared_settings
                     .get(index)
                     .ok_or(InputCodecError::InvalidAction)?;
-                Some(decode(body, &self.content).map_err(|_| InputCodecError::InvalidAction)?)
+                Some(
+                    decode(body, self.content.as_ref())
+                        .map_err(|_| InputCodecError::InvalidAction)?,
+                )
             }
             #[cfg(feature = "dev")]
             DEV_EDIT
@@ -143,7 +146,7 @@ impl ActionWire<Sample> for Wire {
                     .get(index)
                     .ok_or(InputCodecError::InvalidAction)?;
                 Some(
-                    decode(view.payload, &self.content)
+                    decode(view.payload, self.content.as_ref())
                         .map_err(|_| InputCodecError::InvalidAction)?,
                 )
             }
@@ -245,7 +248,7 @@ impl Sample {
         (self.schema == LOBBY_READY).then(|| self.bytes.as_slice() == [1])
     }
 
-    pub(crate) fn lobby_setup(setup: &dyn crate::runtime::Value) -> Option<Self> {
+    pub(crate) fn lobby_setup(setup: &dyn crate::data::value::Value) -> Option<Self> {
         let mut bytes = thrum_core::profile::StateBytes::new(ACTION_BYTES);
         bytes.record(|digest| setup.encode_value(digest));
         Some(Self {
@@ -255,7 +258,7 @@ impl Sample {
         })
     }
 
-    pub(crate) fn admitted_setup(&self) -> Option<&crate::runtime::ValueRef> {
+    pub(crate) fn admitted_setup(&self) -> Option<&crate::data::value::ValueRef> {
         if self.schema == LOBBY_SETUP {
             self.value.as_ref()
         } else {
@@ -323,7 +326,7 @@ impl Sample {
     }
 
     pub(crate) fn shared_setting(
-        setting: &dyn crate::runtime::Value,
+        setting: &dyn crate::data::value::Value,
         shared_settings: &[crate::settings::Shared],
     ) -> Option<Self> {
         let index = shared_settings
@@ -343,7 +346,7 @@ impl Sample {
         })
     }
 
-    pub(crate) fn admitted_shared_setting(&self) -> Option<&crate::runtime::ValueRef> {
+    pub(crate) fn admitted_shared_setting(&self) -> Option<&crate::data::value::ValueRef> {
         if self.schema == SHARED_SETTING {
             self.value.as_ref()
         } else {

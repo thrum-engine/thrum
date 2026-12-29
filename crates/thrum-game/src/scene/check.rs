@@ -22,7 +22,7 @@ pub(crate) struct Phases {
     /// The type the scene's first phase named.
     pub(crate) kind: Option<TypeId>,
     /// Every value of that type which takes no fields.
-    pub(crate) plain: Vec<crate::runtime::ValueRef>,
+    pub(crate) plain: Vec<crate::data::value::ValueRef>,
 }
 
 /// Every rule and condition of a scene, with what each reads and writes.

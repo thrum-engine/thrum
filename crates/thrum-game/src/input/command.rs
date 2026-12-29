@@ -50,7 +50,7 @@ pub(crate) struct Message {
 impl Message {
     pub(crate) fn new<T: Command>(player: Player, command: T) -> Option<Self> {
         (T::MAX_ENCODED_BYTES <= super::frame::ACTION_BYTES
-            && crate::runtime::check_value(&command).is_ok())
+            && crate::data::value::check_value(&command).is_ok())
         .then(|| Self {
             player,
             value: Arc::new(command),
@@ -193,7 +193,7 @@ pub(crate) struct CommandReader {
     pub(crate) kind: TypeId,
     pub(crate) name: &'static str,
     pub(crate) max_bytes: usize,
-    pub(crate) decode: crate::runtime::DecodeValue,
+    pub(crate) decode: crate::data::value::DecodeValue,
     #[cfg(feature = "multiplayer")]
     pub(crate) schema: u128,
 }
@@ -213,7 +213,7 @@ unsafe impl<T: Command> Param for Commands<'_, T> {
             kind: TypeId::of::<T>(),
             name: registered::<T>(),
             max_bytes: T::MAX_ENCODED_BYTES,
-            decode: crate::game::restart::decode::<T>,
+            decode: crate::data::value::decode::<T>,
             #[cfg(feature = "multiplayer")]
             schema: T::SCHEMA_ID,
         });

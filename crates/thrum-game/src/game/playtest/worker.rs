@@ -198,7 +198,10 @@ impl Game {
     }
 
     /// The game's shared resources with these settings set, and the controls that hold them.
-    fn with_settings(&self, asked: &Settings) -> Result<(Vec<crate::runtime::ValueRef>, Panel)> {
+    fn with_settings(
+        &self,
+        asked: &Settings,
+    ) -> Result<(Vec<crate::data::value::ValueRef>, Panel)> {
         let mut world = Resources::default();
         for resource in &self.description.resources {
             world.install(resource.as_ref(), false);
@@ -223,7 +226,7 @@ fn shared_panel(
     mut world: Resources,
     shared_settings: &[settings::Shared],
     asked: &Settings,
-) -> Result<(Vec<crate::runtime::ValueRef>, Panel)> {
+) -> Result<(Vec<crate::data::value::ValueRef>, Panel)> {
     let mut panel = Panel::default();
     let shared = || shared_settings.iter().copied();
     for setting in shared() {
@@ -260,7 +263,7 @@ fn shared_panel(
 pub(super) struct Trials {
     definition: Arc<GameDefinition>,
     pub(super) scenarios: Vec<Scenario>,
-    first: fn() -> crate::runtime::ValueRef,
+    first: fn() -> crate::data::value::ValueRef,
     setup: save::Setup,
 }
 

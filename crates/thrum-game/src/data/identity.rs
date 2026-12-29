@@ -71,7 +71,7 @@ fn library_paths_and_docs_do_not_name_engine_columns_or_resources() {
         "thrum::__internal::weather::Air"
     );
     let weather = Weather::fair();
-    assert_eq!(crate::runtime::Value::name(&weather), Weather::SCHEMA);
+    assert_eq!(crate::data::value::Value::name(&weather), Weather::SCHEMA);
 }
 
 #[test]

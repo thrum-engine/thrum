@@ -240,7 +240,7 @@ pub(in crate::game) fn decode_ready(
     content: &crate::content::Catalog,
 ) -> Option<std::result::Result<ValueRef, String>> {
     (name == crate::names::type_name::<ReadyMarks>())
-        .then(|| crate::game::restart::decode::<ReadyMarks>(bytes, content))
+        .then(|| crate::data::value::decode::<ReadyMarks>(bytes, content))
 }
 
 impl ReadyMarks {
@@ -733,7 +733,7 @@ impl TestGame {
             .program()
             .content
             .check_value(&setup, || wire.name.to_owned())?;
-        crate::runtime::check_value(&setup)?;
+        crate::data::value::check_value(&setup)?;
         if crate::input::frame::session::Sample::lobby_setup(&setup).is_none() {
             return Err(Error::invalid(
                 wire.name,

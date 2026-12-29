@@ -66,7 +66,7 @@ impl ParameterList {
                 column: None,
                 provided: || {
                     T::provided()
-                        .map(|value| -> crate::runtime::ValueRef { std::sync::Arc::new(value) })
+                        .map(|value| -> crate::data::value::ValueRef { std::sync::Arc::new(value) })
                 },
             },
         ));
@@ -472,7 +472,7 @@ unsafe impl<T: ControlEdit> Param for &mut T {
         let value = edit.finish(entity, Writer::new(context.candidate));
         #[cfg(feature = "multiplayer")]
         if let Some(columns) = &mut context.controller {
-            crate::runtime::check_value(&value)?;
+            crate::data::value::check_value(&value)?;
             columns.set(value);
             return Ok(());
         }
@@ -756,7 +756,7 @@ fn put_back<T: crate::Resource>(state: &mut Option<T>, context: &mut Context<'_,
     {
         // Joining can replace fields. Refuse an invalid authored value
         // even if the world's air would hide it.
-        crate::runtime::check_value(weather)?;
+        crate::data::value::check_value(weather)?;
         weather.join(current.air());
     }
     *state = context.candidate.state.resources.commit_rule(value)?;
