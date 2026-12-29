@@ -71,6 +71,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             self.active.extent(),
             self.visual_lighting(),
         )?;
+        self.focus_players(
+            self.world.source(),
+            capture_alpha,
+            frame_scene.view.camera_position(),
+        )?;
         let lighting = frame_scene.lighting;
         let applied = self
             .scene

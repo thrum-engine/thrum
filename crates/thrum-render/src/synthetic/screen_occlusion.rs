@@ -146,7 +146,7 @@ pub(super) struct Target {
     resolve: [wgpu::BindGroup; 2],
     bounce: Option<BounceTarget>,
     contact: bool,
-    lights: Mutex<Option<(Option<wgpu::Tlas>, LightGroups)>>,
+    lights: crate::synthetic::LightCache<LightGroups>,
 }
 
 struct BounceTarget {
@@ -672,9 +672,10 @@ impl Target {
             .lights
             .lock()
             .map_err(|_| RenderError::GraphPassMismatch)?;
-        if cache.as_ref().is_none_or(|(old, _)| old.as_ref() != tlas) {
+        let key = scene.light_key(tlas);
+        if cache.as_ref().is_none_or(|(old, _)| *old != key) {
             *cache = Some((
-                tlas.cloned(),
+                key,
                 std::array::from_fn(|side| {
                     scene.create_ambient_light_groups(
                         tlas,

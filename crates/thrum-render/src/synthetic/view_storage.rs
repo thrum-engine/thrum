@@ -121,7 +121,7 @@ impl PreparedSynthetic {
             exposure: exposure_resolve,
             history_source: None,
             light,
-            still_light_groups: std::sync::OnceLock::new(),
+            still_light_groups: std::sync::Mutex::new(None),
             last_lamps: Vec::new(),
             lamps_jumped: [0.0; 4],
             screen_occlusion: self

@@ -100,7 +100,7 @@ pub(in crate::synthetic) struct SoftTarget {
     rays: wgpu::TextureView,
     tiles: wgpu::TextureView,
     groups: [[wgpu::BindGroup; 2]; 4],
-    lights: Mutex<Option<(wgpu::Tlas, [[wgpu::BindGroup; 2]; 2])>>,
+    lights: crate::synthetic::LightCache<[[wgpu::BindGroup; 2]; 2]>,
 }
 
 impl SoftTarget {
@@ -543,9 +543,10 @@ impl SoftTarget {
             .lights
             .lock()
             .map_err(|_| RenderError::GraphPassMismatch)?;
-        if cache.as_ref().is_none_or(|(old, _)| *old != *tlas) {
+        let key = scene.light_key(Some(tlas));
+        if cache.as_ref().is_none_or(|(old, _)| *old != key) {
             *cache = Some((
-                tlas.clone(),
+                key,
                 std::array::from_fn(|side| {
                     scene
                         .create_ray_light_groups(tlas, Some((self, side)), None, None, reflections)

@@ -225,7 +225,6 @@ struct SceneInstances {
     contributed_hits: Vec<ContributedHit>,
     hit_table: Option<hit_radiance::HitTable>,
     traced_group: Option<wgpu::BindGroup>,
-    light_groups: Option<[wgpu::BindGroup; 2]>,
     soft_group: Option<wgpu::BindGroup>,
     lamp_group: Option<wgpu::BindGroup>,
     ambient_group: Option<wgpu::BindGroup>,
@@ -260,7 +259,6 @@ impl SceneStructure {
                 hit_table: hit_radiance
                     .then(|| hit_radiance::HitTable::new(device, slots as usize)),
                 traced_group: None,
-                light_groups: None,
                 soft_group: None,
                 lamp_group: None,
                 ambient_group: None,
@@ -323,7 +321,6 @@ impl SceneStructure {
             contributed_hits,
             hit_table,
             traced_group,
-            light_groups,
             soft_group,
             lamp_group,
             ambient_group,
@@ -371,7 +368,6 @@ impl SceneStructure {
             *previous_count = 0;
             *placements = placements::Placements::default();
             *traced_group = None;
-            *light_groups = None;
             *soft_group = None;
             *lamp_group = None;
             *ambient_group = None;
@@ -781,10 +777,7 @@ impl PreparedSynthetic {
         if self.ray_structure.is_none()
             && (self.lamp_shadows.is_some() || self.probe_volume.is_some())
         {
-            let groups = self
-                .still_light_groups
-                .get_or_init(|| self.create_ambient_light_groups(None, None, None, None, None));
-            return Ok(groups[side].clone());
+            return self.fixed_light_group(None, side);
         }
         let bounce = |history: usize| {
             target
@@ -792,16 +785,14 @@ impl PreparedSynthetic {
                 .as_ref()
                 .and_then(|screen| screen.bounce_inputs(history))
         };
-        let mut state = self
+        let state = self
             .ray_structure
             .as_ref()
             .ok_or(RenderError::GraphPassMismatch)?
             .state
             .lock()
             .map_err(|_| RenderError::GraphPassMismatch)?;
-        let SceneInstances {
-            light_groups, tlas, ..
-        } = &mut *state;
+        let tlas = &state.tlas;
         if let Some(screen) = screen {
             return screen.light_group(
                 self,
@@ -828,13 +819,29 @@ impl PreparedSynthetic {
         if let Some(reflections) = reflections {
             return reflections.light_group(self, Some(tlas), side);
         }
-        if light_groups.is_none() {
-            *light_groups = self.create_ray_light_groups(tlas, None, None, None, None);
+        self.fixed_light_group(Some(tlas), side)
+    }
+
+    fn fixed_light_group(
+        &self,
+        tlas: Option<&wgpu::Tlas>,
+        side: usize,
+    ) -> Result<wgpu::BindGroup, RenderError> {
+        let key = self.light_key(tlas);
+        let mut cached = self
+            .still_light_groups
+            .lock()
+            .map_err(|_| RenderError::GraphPassMismatch)?;
+        if cached.as_ref().is_none_or(|(old, _)| *old != key) {
+            let groups = match tlas {
+                None => self.create_ambient_light_groups(None, None, None, None, None),
+                Some(tlas) => self
+                    .create_ray_light_groups(tlas, None, None, None, None)
+                    .ok_or(RenderError::GraphPassMismatch)?,
+            };
+            *cached = Some((key, groups));
         }
-        light_groups
-            .as_ref()
-            .map(|groups| groups[side].clone())
-            .ok_or(RenderError::GraphPassMismatch)
+        Ok(cached.as_ref().expect("camera light groups").1[side].clone())
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn retained_ray_meshes(&self) -> Option<RetainedRayMeshes> {

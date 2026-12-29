@@ -66,6 +66,9 @@ impl FitInputs {
         profile: (u32, f32),
     ) -> Self {
         Self {
+            receivers: super::super::shadow_pool::Receivers::alone(Vec3::from_array(
+                camera.camera_position(),
+            )),
             camera: Vec3::from_array(camera.camera_position()),
             profile: Some(profile),
             refraction: None,

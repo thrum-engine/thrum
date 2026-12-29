@@ -540,6 +540,36 @@ impl ProbeVolume {
         self.memory_bytes
     }
 
+    pub(super) fn settled(&self) -> bool {
+        self.schedule.settled()
+    }
+    pub(super) fn held(&self) -> bool {
+        self.schedule.held()
+    }
+    pub(super) fn sees(&self, exposure: &wgpu::Buffer) -> bool {
+        &self.ray_batch.environment.exposure_buffers()[0] == exposure
+    }
+    pub(super) fn use_sky(&mut self, sky: EnvironmentProducts) {
+        self.ray_batch.environment = sky;
+    }
+    pub(super) fn did_work(&self) -> bool {
+        !self.steps.is_empty()
+    }
+    pub(super) fn record(&self) -> &wgpu::Buffer {
+        &self.volume_buffer
+    }
+
+    /// A peer has already scrolled and lit this cluster. Skip every
+    /// producer and change only the eye used to read its atlas.
+    pub(super) fn borrow(&mut self, queue: &wgpu::Queue, eye: Vec3) {
+        self.steps.clear();
+        queue.write_buffer(
+            &self.volume_buffer,
+            offset_of!(ProbeVolumeRecord, eye) as u64,
+            bytemuck::bytes_of(&eye.extend(0.).to_array()),
+        );
+    }
+
     /// The rays of a picture that fills nothing.
     pub(in crate::synthetic) fn rays_per_frame(&self) -> u32 {
         math::updates(self.settings.knobs()[0].value) * RAYS_PER_PROBE
@@ -554,8 +584,25 @@ impl ProbeVolume {
         cut: bool,
         sky: (Vec3, Vec3, Vec2),
     ) {
-        let updates = self.settings.knobs()[0].value;
-        let configs = self.schedule.prepare(camera, cut, sky, updates);
+        self.update_cluster(
+            queue,
+            camera,
+            camera,
+            cut,
+            sky,
+            self.settings.knobs()[0].value,
+        );
+    }
+    pub(super) fn update_cluster(
+        &mut self,
+        queue: &wgpu::Queue,
+        camera: Vec3,
+        center: Vec3,
+        cut: bool,
+        sky: (Vec3, Vec3, Vec2),
+        updates: u32,
+    ) {
+        let configs = self.schedule.prepare(center, cut, sky, updates);
         let mut slots = vec![[0_u8; CONFIG_STRIDE]; configs.len()];
         for (slot, config) in slots.iter_mut().zip(&configs) {
             slot[..size_of::<ProbeVolumeConfig>()].copy_from_slice(bytemuck::bytes_of(config));
@@ -762,7 +809,7 @@ impl ProbeVolume {
     ) -> Result<(), RenderError> {
         let fill = [Stage::Generate, Stage::Trace, Stage::Blend, Stage::Write];
         // A fill or the picture's own step, never both: the chip gives a pass without work no times.
-        if (stage == Stage::Fill) != self.fills || self.steps.is_empty() {
+        if (stage == Stage::Fill) != self.fills || !self.did_work() {
             return Ok(());
         }
         let own = [stage];

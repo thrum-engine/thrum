@@ -2330,6 +2330,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             self.active.extent(),
             self.visual_lighting(),
         )?;
+        self.focus_players(
+            frame.source,
+            frame.presentation_alpha,
+            frame_scene.view.camera_position(),
+        )?;
         self.source.sample_local_lights(
             frame.source,
             frame.presentation_alpha,

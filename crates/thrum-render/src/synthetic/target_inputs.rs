@@ -264,19 +264,43 @@ impl PreparedSynthetic {
             );
         }
         if let Some(probes) = self.probe_volume.as_mut() {
-            probes.update(
-                queue,
-                Vec3::from(view.camera_position()),
-                view.camera_cut(),
-                (
-                    Vec3::from_slice(&light_data.direction_to_light[..3]),
-                    Vec3::from_slice(&light_data.irradiance[..3]),
-                    self.atmosphere
-                        .as_ref()
-                        .map_or([0.0; 2], AtmospherePrepared::overlay_state)
-                        .into(),
-                ),
+            let camera = Vec3::from(view.camera_position());
+            let seat = self.view_id.audience().trailing_zeros() as usize;
+            let sky = (
+                Vec3::from_slice(&light_data.direction_to_light[..3]),
+                Vec3::from_slice(&light_data.irradiance[..3]),
+                self.atmosphere
+                    .as_ref()
+                    .map_or([0.0; 2], AtmospherePrepared::overlay_state)
+                    .into(),
             );
+            if let Some(eyes) = self.shadow_pool.for_seat(seat) {
+                if self.shadow_pool.is_driver(seat) {
+                    let metal = cfg!(target_os = "macos")
+                        && self.capabilities.adapter().backend == wgpu::Backend::Metal;
+                    let quality = probes.settings.knobs()[0].value;
+                    if probes.held()
+                        && !view.camera_cut()
+                        && !self.shadow_pool.due(seat, quality, metal)
+                    {
+                        probes.borrow(queue, camera);
+                        return;
+                    }
+                    let budget = self.shadow_pool.updates(quality, metal);
+                    probes.update_cluster(
+                        queue,
+                        camera,
+                        eyes.probes.center,
+                        view.camera_cut(),
+                        sky,
+                        budget,
+                    );
+                } else {
+                    probes.borrow(queue, camera);
+                }
+            } else {
+                probes.update(queue, camera, view.camera_cut(), sky);
+            }
         }
     }
 
@@ -295,6 +319,9 @@ impl PreparedSynthetic {
             lamps.submitted();
         }
         if let Some(view) = self.pending_view.take() {
+            if self.view_id == crate::history::RenderViewId::PRIMARY {
+                self.shadow_pool.submitted();
+            }
             self.view_sample = view;
             self.jitter_phase = (self.phase_of(&view) + 1) % super::view::JITTER_FRAMES;
             self.history.submitted();
@@ -338,7 +365,11 @@ impl PreparedSynthetic {
         if self.history_source != Some(source) {
             self.history.reset(queue);
             self.forget_sun_maps();
-            if let Some(probes) = &mut self.probe_volume {
+            if self
+                .shadow_pool
+                .is_driver(self.view_id.audience().trailing_zeros() as usize)
+                && let Some(probes) = &mut self.probe_volume
+            {
                 probes.invalidate();
             }
             self.history_source = Some(source);

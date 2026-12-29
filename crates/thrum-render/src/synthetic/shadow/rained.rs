@@ -42,7 +42,7 @@ impl FitInputs {
         let toward = rain.toward();
         let axis = depth_axis(light_rotation(toward)).to_array();
         let along = casters.map(|casters| casters.depth_interval(axis));
-        let fit = raster.fit(self.camera, toward, along, self.store)?;
+        let fit = raster.fit(self.receivers.shelter.center, toward, along, self.store)?;
         samples.rain_view_proj = fit.matrix.to_cols_array_2d();
         samples.rain_metrics = fit.metrics(RADIUS, self.store);
         samples.rain_from = toward.extend(rain.dust).to_array();

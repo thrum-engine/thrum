@@ -53,7 +53,7 @@ pub(crate) struct RayBatchResult {
 
 /// Traces batches of rays through `ray_hit_radiance_raw`.
 pub(in crate::synthetic) struct RayBatch {
-    environment: EnvironmentProducts,
+    pub(in crate::synthetic) environment: EnvironmentProducts,
     batch_layout: wgpu::BindGroupLayout,
     pipeline: crate::runtime::ComputePipeline,
 }

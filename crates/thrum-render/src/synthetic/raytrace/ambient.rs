@@ -106,7 +106,7 @@ pub(in crate::synthetic) struct Target {
     uniform: wgpu::Buffer,
     depth: wgpu::BindGroup,
     groups: [[wgpu::BindGroup; 2]; 2],
-    lights: Mutex<Option<(wgpu::Tlas, LightGroups)>>,
+    lights: crate::synthetic::LightCache<LightGroups>,
 }
 
 impl Target {
@@ -422,9 +422,10 @@ impl Target {
             .lights
             .lock()
             .map_err(|_| RenderError::GraphPassMismatch)?;
-        if groups.as_ref().is_none_or(|(old, _)| old != tlas) {
+        let key = scene.light_key(Some(tlas));
+        if groups.as_ref().is_none_or(|(old, _)| *old != key) {
             *groups = Some((
-                tlas.clone(),
+                key,
                 std::array::from_fn(|side| {
                     scene
                         .create_ray_light_groups(

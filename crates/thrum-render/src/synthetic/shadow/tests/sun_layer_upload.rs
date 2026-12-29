@@ -197,14 +197,14 @@ fn mirror_requests_use_stable_slots_current_reach_and_no_duplicate_height() {
             .iter()
             .all(|f| f.sun_layers.as_slice().is_empty())
     );
-    assert_eq!(upload(Some(world), [None, None]).1, 0);
-    let (single, n) = upload(Some(world), [None, request(-10.0, 2, 128.0)]);
+    assert_eq!(upload(Some(&world), [None, None]).1, 0);
+    let (single, n) = upload(Some(&world), [None, request(-10.0, 2, 128.0)]);
     assert_eq!(n, 1);
     assert_eq!(single[0].index, 1);
     let old = single[0].sun_layers.as_slice();
     assert_eq!(old.len(), 2);
     assert_eq!(old[0].key, key(Some(1), 0, 0));
-    let (frames, n) = upload(Some(world), both);
+    let (frames, n) = upload(Some(&world), both);
     assert_eq!(n, 2);
     assert_eq!(frames[0].sun_layers.as_slice().len(), 1);
     let local = frames[1].sun_layers.as_slice();
@@ -231,7 +231,7 @@ fn mirror_requests_use_stable_slots_current_reach_and_no_duplicate_height() {
             );
         }
     }
-    let (zero, n) = upload(Some(world), [request(-5.0, 0, 64.0), None]);
+    let (zero, n) = upload(Some(&world), [request(-5.0, 0, 64.0), None]);
     assert_eq!(n, 1);
     assert_eq!(zero[0].sun_layers.as_slice(), []);
     assert_eq!(

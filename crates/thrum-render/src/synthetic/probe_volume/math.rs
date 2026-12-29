@@ -317,6 +317,7 @@ pub(crate) struct VolumeSchedule {
     last_sun_dir: Vec3,
     last_sun_irradiance: Vec3,
     last_overlay: Vec2,
+    remaining: u32,
     sun_adapt_frames: u32,
     sun_adapt_hysteresis: f32,
     pending: Option<PendingStep>,
@@ -331,6 +332,7 @@ struct PendingStep {
     last_sun_dir: Vec3,
     last_sun_irradiance: Vec3,
     last_overlay: Vec2,
+    remaining: u32,
     sun_adapt_frames: u32,
     sun_adapt_hysteresis: f32,
 }
@@ -355,6 +357,7 @@ impl VolumeSchedule {
             last_sun_dir: Vec3::Y,
             last_sun_irradiance: Vec3::ZERO,
             last_overlay: Vec2::ZERO,
+            remaining: 0,
             sun_adapt_frames: 0,
             sun_adapt_hysteresis: 0.97,
             pending: None,
@@ -364,6 +367,11 @@ impl VolumeSchedule {
     /// Whether the probes hold any light.
     pub(crate) fn held(&self) -> bool {
         self.initialized
+    }
+
+    /// Only actual submissions of this cluster advance its convergence.
+    pub(crate) fn settled(&self) -> bool {
+        self.initialized && self.fill.is_none() && self.sun_adapt_frames == 0 && self.remaining == 0
     }
 
     /// Fill the volume again for the next picture.
@@ -522,6 +530,13 @@ impl VolumeSchedule {
             last_sun_dir: next_sun_dir,
             last_sun_irradiance: next_sun_irr,
             last_overlay: next_overlay,
+            // Each atlas address needs twelve ordinary visits after motion,
+            // a fill, or a new sky. Count the cluster's own cadence.
+            remaining: if crossed > 0 || fill.is_some() || next_adapt_frames > 0 {
+                12 * share.stride
+            } else {
+                self.remaining.saturating_sub(1)
+            },
             sun_adapt_frames: next_adapt_frames,
             sun_adapt_hysteresis: next_adapt_h,
         });
@@ -538,6 +553,7 @@ impl VolumeSchedule {
             self.last_sun_dir = step.last_sun_dir;
             self.last_sun_irradiance = step.last_sun_irradiance;
             self.last_overlay = step.last_overlay;
+            self.remaining = step.remaining;
             self.sun_adapt_frames = step.sun_adapt_frames;
             self.sun_adapt_hysteresis = step.sun_adapt_hysteresis;
             self.initialized = true;
@@ -1154,6 +1170,24 @@ mod tests {
             assert_eq!(SHARED_EVERY % stride, 0);
         }
         assert_eq!(PROBES_PER_CASCADE % SHARED_EVERY, 0);
+    }
+
+    #[test]
+    fn a_discard_does_not_pay_down_a_clusters_remaining_light() {
+        let mut volume = VolumeSchedule::new();
+        let sky = (Vec3::Y, Vec3::ONE, Vec2::ZERO);
+        for _ in 0..128 {
+            drop(volume.prepare(Vec3::ZERO, false, sky, 2000));
+        }
+        assert!(!volume.settled());
+        for _ in 0..128 {
+            drop(volume.prepare(Vec3::ZERO, false, sky, 2000));
+            volume.submitted();
+        }
+        assert!(volume.settled());
+        drop(volume.prepare(Vec3::X * 4., false, sky, 2000));
+        volume.submitted();
+        assert!(!volume.settled());
     }
 
     #[test]

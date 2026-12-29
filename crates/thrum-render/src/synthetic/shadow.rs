@@ -506,6 +506,20 @@ pub(super) struct ShadowTarget {
 }
 
 impl ShadowPrepared {
+    pub(super) fn radii(&self) -> [f32; MAPS] {
+        let (count, reach) = self
+            .inputs
+            .profile
+            .unwrap_or((SUN_CASCADE_COUNT, RECEIVER_REACH));
+        std::array::from_fn(|i| {
+            if i < count as usize {
+                cascade_radius(count, reach, i)
+            } else {
+                0.
+            }
+        })
+    }
+
     pub(super) fn count(&self) -> u32 {
         self.inputs
             .profile
@@ -779,6 +793,7 @@ impl ShadowPrepared {
     pub(super) fn update(
         &mut self,
         view: &SyntheticView,
+        receivers: Option<super::shadow_pool::Receivers<MAPS>>,
         light_direction: Vec3,
         presentation_alpha: f32,
     ) -> Result<(), RenderError> {
@@ -788,6 +803,9 @@ impl ShadowPrepared {
             kept.bounds()
         };
         let inputs = FitInputs {
+            receivers: receivers.unwrap_or_else(|| {
+                super::shadow_pool::Receivers::alone(Vec3::from_array(view.camera_position()))
+            }),
             profile: self.inputs.profile,
             refraction: self.inputs.refraction,
             rain: self.inputs.rain.map(|rained| Rained {
@@ -1182,6 +1200,7 @@ impl ShadowTarget {
 
 #[derive(Clone, Copy)]
 pub(super) struct FitInputs {
+    receivers: super::shadow_pool::Receivers<MAPS>,
     camera: Vec3,
     /// The light's space for the Sun where it is now.
     rotation: Mat4,
@@ -1201,6 +1220,9 @@ impl FitInputs {
         store: DepthStore,
     ) -> Self {
         Self {
+            receivers: super::shadow_pool::Receivers::alone(Vec3::from_array(
+                view.camera_position(),
+            )),
             camera: Vec3::from_array(view.camera_position()),
             rotation: light_rotation(light_direction),
             casters,
@@ -1224,7 +1246,7 @@ impl FitInputs {
             return Err(RenderError::InvalidView);
         }
         let caster_height = along(Vec3::Y);
-        let (heights, height_span) = height_matrix(self.camera, caster_height)?;
+        let (heights, height_span) = height_matrix(self.receivers.heights.center, caster_height)?;
         debug_assert!((heights.row(2).y * height_span - 1.0).abs() < 1e-3);
         let mut matrices = [Mat4::IDENTITY; MAPS];
         matrices[HEIGHT_LAYER] = heights;
@@ -1244,11 +1266,12 @@ impl FitInputs {
         let sun = self.rotation.row(2).truncate();
         for (index, matrix) in matrices.iter_mut().enumerate().take(count as usize) {
             let radius = cascade_radius(count, reach, index);
+            let (centre, coverage) = self.receivers.sun[index].cascade(radius);
             let raster = Raster {
                 last: index + 1 == count as usize,
-                ..Raster::cascade(index, radius)
+                ..Raster::cascade(index, coverage)
             };
-            let cascade = raster.fit(self.camera, raster.sun(sun), caster_depth, self.store)?;
+            let cascade = raster.fit(centre, raster.sun(sun), caster_depth, self.store)?;
             *matrix = if radius <= SUN_OUTLINE_RADIUS {
                 shifted_matrix(cascade.matrix, SUN_OUTLINE_OFFSETS[0])
             } else {

@@ -1257,3 +1257,80 @@ fn lives_through_a_cut_a_jump_and_a_discarded_picture(gpu: &crate::test_device::
         );
     }
 }
+
+/// When distant eyes join the same room the next light step is shared.
+/// Splitting again must find four independent probe records and target
+/// bindings even when the acceleration structure never changes.
+#[test]
+fn distant_players_keep_their_own_light_and_share_one_step_up_close_gpu() {
+    for (provider, gpu) in both_ways("light clusters") {
+        let mut draw =
+            Draw::new(&gpu, box_scene(true, true), sky_light(noon_sun(), 1.8)).lit_by(provider);
+        let mut cameras = Vec::new();
+        for index in 1..4 {
+            let id = crate::history::RenderViewId::player(index).unwrap();
+            let scene = &mut draw.prepared;
+            let mut eye = scene.prepare_view(id, &draw.scene).expect("camera history");
+            scene.exchange_view(&mut eye).unwrap();
+            let target = OffscreenTarget::with_capture_source(
+                &gpu.device,
+                scene,
+                EXTENT,
+                EXTENT,
+                CaptureSource::Sdr,
+            )
+            .expect("player target");
+            scene.exchange_view(&mut eye).unwrap();
+            cameras.push((eye, target));
+        }
+        let near = draw.scene.view.camera_position();
+        let split = [0., 20., 40., 60.].map(|x| [near[0] + x, near[1], near[2]]);
+        for positions in [split, [near; 4], split] {
+            let apart = positions[1][0].to_bits() != near[0].to_bits();
+            draw.prepared.focus_players(&positions);
+            let mut records = Vec::new();
+            for index in [1, 2, 3, 0] {
+                let mount =
+                    |draw: &mut Draw<'_>, cameras: &mut [(ViewStorage, OffscreenTarget)]| {
+                        if index != 0 {
+                            let (eye, target) = &mut cameras[index - 1];
+                            draw.prepared.exchange_view(eye).unwrap();
+                            std::mem::swap(&mut draw.target, target);
+                        }
+                    };
+                mount(&mut draw, &mut cameras);
+                draw.prepared.select_probes().unwrap();
+                let eye = positions[index];
+                draw.scene.view = SyntheticView::perspective(
+                    eye,
+                    [eye[0], 1.2, -1.],
+                    [0., 1., 0.],
+                    0.9,
+                    1.,
+                    0.05,
+                    80.,
+                )
+                .unwrap();
+                let probes = draw.prepared.probe_volume.as_ref().unwrap();
+                let record = probes.record().clone();
+                if apart {
+                    assert!(!records.contains(&record));
+                } else if let Some(first) = records.first() {
+                    assert_eq!(first, &record);
+                }
+                records.push(record);
+                draw.frame(false);
+                assert_eq!(
+                    draw.prepared.probe_volume.as_ref().unwrap().did_work(),
+                    apart || index == 1
+                );
+                mount(&mut draw, &mut cameras);
+            }
+            gpu.device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .unwrap();
+        }
+        draw.prepared.retire_clusters();
+        assert_eq!(draw.prepared.shadow_pool.parked().count(), 0);
+    }
+}

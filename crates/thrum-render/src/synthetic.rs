@@ -112,6 +112,7 @@ pub mod marks;
 pub mod screen_reflection;
 pub(crate) mod secondary;
 mod shadow;
+mod shadow_pool;
 pub(crate) mod stars;
 mod sun_passes;
 pub mod surfaces;
@@ -574,6 +575,29 @@ pub struct InstanceUploadReport {
     pub bytes: usize,
 }
 
+/// A surface's cached light group follows the acceleration structure,
+/// the exposure buffers of this eye and its selected probe atlas.
+#[derive(PartialEq)]
+struct LightKey {
+    tlas: Option<wgpu::Tlas>,
+    exposure: wgpu::Buffer,
+    volume: Option<wgpu::Buffer>,
+}
+type LightCache<T> = std::sync::Mutex<Option<(LightKey, T)>>;
+
+impl PreparedSynthetic {
+    fn light_key(&self, tlas: Option<&wgpu::Tlas>) -> LightKey {
+        LightKey {
+            tlas: tlas.cloned(),
+            exposure: self.exposure.samples[0].clone(),
+            volume: self
+                .probe_volume
+                .as_ref()
+                .map(|probes| probes.record().clone()),
+        }
+    }
+}
+
 /// Fully prepared opaque/static forward and SDR display roles. Both pipelines
 /// finish creation before this object is returned; encode never builds them.
 pub struct PreparedSynthetic {
@@ -617,7 +641,7 @@ pub struct PreparedSynthetic {
     shadow_selection: ShadowSelection,
     lamp_shadows: Option<lamp_shadows::LampShadows>,
     /// The forward light groups of a scene that adds nothing to them but drawn lamp maps.
-    still_light_groups: std::sync::OnceLock<[wgpu::BindGroup; 2]>,
+    still_light_groups: LightCache<[wgpu::BindGroup; 2]>,
     soft_sun: Option<raytrace::soft::SoftSun>,
     ambient: Option<raytrace::ambient::Ambient>,
     ambient_selection: crate::capabilities::AmbientOcclusionSelection,
@@ -628,6 +652,7 @@ pub struct PreparedSynthetic {
     reflections: crate::capabilities::ReflectionsSelection,
     screen_occlusion: Option<screen_occlusion::ScreenOcclusion>,
     screen_reflection: Option<screen_reflection::ScreenReflection>,
+    shadow_pool: shadow_pool::ShadowProbePool<Box<probe_volume::ProbeVolume>, { shadow::MAPS }>,
     probe_volume: Option<Box<probe_volume::ProbeVolume>>,
     /// Whether any prepared material in this scene selects the thin translucent closure.
     pub(super) translucent: bool,
@@ -972,7 +997,7 @@ pub struct ViewStorage {
     exposure: ExposureResolve,
     history_source: Option<(u128, u64)>,
     light: [wgpu::BindGroup; 2],
-    still_light_groups: std::sync::OnceLock<[wgpu::BindGroup; 2]>,
+    still_light_groups: LightCache<[wgpu::BindGroup; 2]>,
     last_lamps: Vec<SyntheticPointLight>,
     lamps_jumped: [f32; 4],
     screen_occlusion: Option<screen_occlusion::ScreenOcclusion>,
@@ -1542,6 +1567,8 @@ impl PreparedSynthetic {
         if let Some(shadow) = self.shadow.as_mut() {
             shadow.update(
                 &view,
+                self.shadow_pool
+                    .for_seat(self.view_id.audience().trailing_zeros() as usize),
                 packed_light_direction(&light_data),
                 presentation_alpha,
             )?;
@@ -1715,6 +1742,88 @@ impl PreparedSynthetic {
         self.pending_view
             .filter(SyntheticView::jitter_enabled)
             .map(|view| view.raster_phase())
+    }
+
+    pub(crate) fn groups_light(&self) -> bool {
+        self.shadow.is_some() || self.probe_volume.is_some()
+    }
+
+    pub(crate) fn focus_players(&mut self, eyes: &[[f32; 3]]) {
+        let radii = self
+            .shadow
+            .as_ref()
+            .map_or([0.; shadow::MAPS], ShadowPrepared::radii);
+        self.shadow_pool.begin(eyes, radii);
+    }
+
+    pub(crate) fn retire_clusters(&mut self) {
+        self.shadow_pool.clear(&mut self.probe_volume);
+        if self
+            .probe_volume
+            .as_ref()
+            .is_some_and(|p| !p.sees(&self.exposure.samples[0]))
+            && let Some(sky) = self
+                .scene_surface(&self.queue)
+                .environment_products_with_cloud()
+            && let Some(probes) = &mut self.probe_volume
+        {
+            probes.use_sky(sky);
+        }
+    }
+
+    pub(crate) fn select_probes(&mut self) -> Result<(), RenderError> {
+        let Some(mounted) = &self.probe_volume else {
+            return Ok(());
+        };
+        let quality = mounted.settings.knobs()[0].value;
+        let seat = self.view_id.audience().trailing_zeros() as usize;
+        let Some(receivers) = self.shadow_pool.for_seat(seat) else {
+            return Ok(());
+        };
+        let key = receivers.probes.slot();
+        self.shadow_pool.select(key, &mut self.probe_volume);
+        if self.probe_volume.is_none() {
+            let sky = self
+                .scene_surface(&self.queue)
+                .environment_products_with_cloud()
+                .ok_or(RenderError::GraphPassMismatch)?;
+            let hits = self
+                .hit_radiance
+                .as_ref()
+                .ok_or(RenderError::GraphPassMismatch)?;
+            self.probe_volume = Some(Box::new(probe_volume::ProbeVolume::new(
+                self.capabilities.device(),
+                &self.queue,
+                sky,
+                &hits.products(),
+            )));
+        }
+        let probes = self.probe_volume.as_mut().expect("mounted probe atlas");
+        if probes.settings.knobs()[0].value != quality {
+            probes
+                .settings
+                .set("light probe updates", quality)
+                .map_err(|_| RenderError::GraphPassMismatch)?;
+            probes.settings.commit();
+        }
+        if self.shadow_pool.is_driver(seat) && !probes.sees(&self.exposure.samples[0]) {
+            let sky = self
+                .scene_surface(&self.queue)
+                .environment_products_with_cloud()
+                .ok_or(RenderError::GraphPassMismatch)?;
+            self.probe_volume.as_mut().expect("active").use_sky(sky);
+        }
+        Ok(())
+    }
+
+    /// Every active cluster must finish filling and adapting before a
+    /// still picture can sleep. Parked, disused atlases do not vote.
+    #[must_use]
+    pub fn indirect_light_settled(&self) -> bool {
+        self.probe_volume
+            .iter()
+            .chain(self.shadow_pool.active())
+            .all(|probes| probes.settled())
     }
 
     /// Rays traced per frame and GPU bytes held by the probe volume, when active.

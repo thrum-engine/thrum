@@ -717,7 +717,7 @@ pub(super) struct Target {
     exposure: wgpu::Buffer,
     frame: wgpu::Buffer,
     copy_groups: [wgpu::BindGroup; 2],
-    lights: Mutex<Option<(Option<wgpu::Tlas>, [wgpu::BindGroup; 2])>>,
+    lights: crate::synthetic::LightCache<[wgpu::BindGroup; 2]>,
 }
 
 impl Target {
@@ -839,9 +839,10 @@ impl Target {
             .lights
             .lock()
             .map_err(|_| RenderError::GraphPassMismatch)?;
-        if cached.as_ref().is_none_or(|(old, _)| old.as_ref() != tlas) {
+        let key = scene.light_key(tlas);
+        if cached.as_ref().is_none_or(|(old, _)| *old != key) {
             *cached = Some((
-                tlas.cloned(),
+                key,
                 scene.create_ambient_light_groups(tlas, None, None, None, Some(self)),
             ));
         }

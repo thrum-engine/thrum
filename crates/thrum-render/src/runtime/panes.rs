@@ -78,8 +78,52 @@ impl FrameTarget {
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub(super) fn discard_split(&mut self) {
+        if let Some(scene) = self.prepared.three_d_mut() {
+            scene.retire_clusters();
+        }
         self.panes = None;
         self.active.pane = None;
+    }
+
+    /// The first sampled eye has already run picture callbacks for all
+    /// local players. Read the other cameras without running those again.
+    pub(super) fn focus_players(
+        &mut self,
+        source: super::SourceTick,
+        alpha: f32,
+        here: [f32; 3],
+    ) -> Result<(), FrameError> {
+        let Some(scene) = self.prepared.three_d() else {
+            return Ok(());
+        };
+        if self.active.pane.is_none() || !scene.groups_light() {
+            return Ok(());
+        }
+        if Some(self.active.id) == RenderViewId::player(1) {
+            let count = self.source.local_views();
+            let window = self.active.render_extent;
+            let mut eyes = [here; 4];
+            for seat in 0..count {
+                if seat == 1 {
+                    continue;
+                }
+                let pane = ViewPane::player(window, count, seat)
+                    .ok_or(FrameError::InvalidState("invalid camera layout"))?;
+                self.source.select_view(seat);
+                let frame =
+                    self.source
+                        .scene_view(source, alpha, pane.extent, self.visual_lighting());
+                self.source.select_view(1);
+                eyes[usize::from(seat)] = frame?.view.camera_position();
+            }
+            if let Some(scene) = self.prepared.three_d_mut() {
+                scene.focus_players(&eyes[..usize::from(count)]);
+            }
+        }
+        if let Some(scene) = self.prepared.three_d_mut() {
+            scene.select_probes().map_err(FrameError::Render)?;
+        }
+        Ok(())
     }
 
     fn set_other(&mut self, other: &mut ParkedView, seat: u8) -> Result<(), FrameError> {
