@@ -2,8 +2,10 @@
 
 use crate::{
     capabilities::{LampShadowMethod, SunShadowMethod},
+    features::programs::{self, Shader, light_variants},
+    lighting::programs as sky,
     render_config::{AtmosphereVariant, CloudVariant, SceneVariant, SunShadows},
-    shaders::{Shader, display, fixed_shaders, flat_programs, light_variants},
+    shaders::{display, flat_programs},
 };
 use std::borrow::Cow;
 
@@ -30,8 +32,13 @@ fn recipes() -> Vec<(&'static str, Recipe)> {
     fn of(shader: Shader) -> Recipe {
         Box::new(move || shader.source())
     }
-    let mut sources: Vec<(&'static str, Recipe)> = fixed_shaders()
+    fn light(shader: sky::Shader) -> Recipe {
+        Box::new(move || shader.source())
+    }
+    let mut sources: Vec<(&'static str, Recipe)> = programs::passes()
         .map(|(name, shader)| (name, of(shader)))
+        .chain(sky::fixed().map(|(name, shader)| (name, light(shader))))
+        .chain(programs::products().map(|(name, shader)| (name, of(shader))))
         .collect();
     for (name, shader) in flat_programs() {
         sources.push((name, Box::new(move || shader.source())));
@@ -56,7 +63,7 @@ fn recipes() -> Vec<(&'static str, Recipe)> {
     ));
     sources.push((
         "AtmosphereOverlayDiffuse",
-        of(Shader::AtmosphereOverlayDiffuse(
+        light(sky::Shader::AtmosphereOverlayDiffuse(
             false,
             CloudVariant::Absent,
         )),
@@ -70,7 +77,7 @@ fn recipes() -> Vec<(&'static str, Recipe)> {
     ] {
         sources.push((
             "AtmosphereOverlayDiffuse",
-            of(Shader::AtmosphereOverlayDiffuse(true, cloud)),
+            light(sky::Shader::AtmosphereOverlayDiffuse(true, cloud)),
         ));
         sources.push(("WorldLightExposure", of(Shader::WorldLightExposure(cloud))));
     }
@@ -96,7 +103,7 @@ fn recipes() -> Vec<(&'static str, Recipe)> {
             ] {
                 sources.push((
                     "ViewVolume",
-                    of(Shader::ViewVolume(
+                    light(sky::Shader::ViewVolume(
                         cascades,
                         cloud,
                         medium,

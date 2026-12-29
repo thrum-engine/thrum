@@ -323,7 +323,8 @@ impl VisibilityPrepared {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let shader = crate::shaders::Shader::Visibility.compile(device, "camera visibility");
+        let shader =
+            crate::features::programs::Shader::Visibility.compile(device, "camera visibility");
         let pipeline = |entry: &str| {
             device.compute(&wgpu::ComputePipelineDescriptor {
                 label: Some("camera visibility"),

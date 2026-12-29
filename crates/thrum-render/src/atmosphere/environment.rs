@@ -85,9 +85,9 @@ impl EnvironmentState {
 
     pub(super) fn epoch(&self) -> EnvironmentEpoch {
         EnvironmentEpoch {
-            profile: self.frame.profile_epoch,
+            profile: self.frame.profile_epoch(),
             lut_generation: self.lut_generation,
-            nightglow: self.frame.nightglow,
+            nightglow: self.frame.nightglow_requested(),
         }
     }
 
@@ -96,11 +96,11 @@ impl EnvironmentState {
         let (toward_sun, irradiance_lux) = frame.directional();
         EnvironmentFrame {
             epoch: self.epoch(),
-            simulation_time_seconds: frame.simulation_time_seconds,
+            simulation_time_seconds: frame.simulation_time_seconds(),
             true_sun: TrueSun {
-                toward_sun: frame.toward_sun,
-                illuminance_lux: frame.solar_illuminance_lux,
-                colour: frame.solar_colour,
+                toward_sun: frame.toward_sun(),
+                illuminance_lux: frame.solar_illuminance_lux(),
+                colour: frame.solar_colour(),
                 angular_radius_radians: crate::shader_constants::SUN_ANGULAR_RADIUS,
             },
             surface_sun: SurfaceSun {

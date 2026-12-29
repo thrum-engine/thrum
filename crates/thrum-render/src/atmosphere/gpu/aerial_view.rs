@@ -77,7 +77,7 @@ impl AtmospherePrepared {
             device,
             queue,
             self.frame.nightglow_active(),
-            self.frame.night_aerial_gain,
+            self.frame.night_aerial_gain(),
         );
         let entries = [
             wgpu::BindGroupEntry {
@@ -141,33 +141,27 @@ impl SecondaryAerial {
         view: &Camera,
         observer_world_height: f32,
     ) {
-        let camera_height = world
-            .pending_sky
-            .as_ref()
-            .map_or(world.frame.camera_altitude_m, |camera| camera.height);
-        let datum = world.frame.camera_altitude_m - camera_height;
-        let mut frame = world.frame;
-        frame.camera_altitude_m = (observer_world_height + datum).clamp(0.0, 100_000.0);
+        let (frame, sample_altitude) = world.frame.secondary(
+            world.pending_sky.map(|camera| camera.height),
+            observer_world_height,
+            view.camera_position()[1],
+        );
         self.night
             .write()
-            .select(queue, frame.nightglow_active(), frame.night_aerial_gain);
+            .select(queue, frame.nightglow_active(), frame.night_aerial_gain());
         queue.write_buffer(
             &self.uniform,
             0,
             bytemuck::bytes_of(&AtmosphereUniform::new(
                 frame,
                 view,
-                frame.camera_altitude_m,
+                frame.camera_altitude_m(),
             )),
         );
         queue.write_buffer(
             &self.sampling_uniform,
             0,
-            bytemuck::bytes_of(&AtmosphereUniform::new(
-                frame,
-                view,
-                view.camera_position()[1] + datum,
-            )),
+            bytemuck::bytes_of(&AtmosphereUniform::new(frame, view, sample_altitude)),
         );
     }
 

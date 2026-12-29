@@ -38,7 +38,7 @@ pub(super) fn aerial_source(
     lighting: crate::atmosphere::overlay::Lighting,
 ) -> std::borrow::Cow<'static, str> {
     if lighting == crate::atmosphere::overlay::Lighting::OverlayAndHaze {
-        let aerial = crate::atmosphere::overlay::aerial_source(lighting);
+        let aerial = crate::atmosphere::charts::aerial_source(lighting);
         let end = if shadowed {
             concat!(
                 wgsl!("synthetic_aerial_visibility.wgsl"),
@@ -164,8 +164,8 @@ impl AirShadowPrepared {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let shader =
-            crate::shaders::Shader::AirShadow.compile(device, "synthetic Sun air shadow heights");
+        let shader = crate::features::programs::Shader::AirShadow
+            .compile(device, "synthetic Sun air shadow heights");
         let pipeline = device.render(&wgpu::RenderPipelineDescriptor {
             label: Some("synthetic Sun air shadow heights"),
             layout: Some(&pipeline_layout),

@@ -3,40 +3,15 @@
 
 use crate::error::RenderError;
 use crate::pass_key::AtmosphereStage;
-use crate::shaders::wgsl;
+mod allocation;
+pub(crate) mod programs;
+use allocation::{pipeline_with_group, texture};
+pub(super) use programs::{CUBE_SIZE, DFG_SIZE, MIP_COUNT, SAMPLE_BYTES};
+use programs::{
+    CUBE_TEXELS_PER_GROUP, DFG_WORKGROUP_EDGE, PREFILTER_CAPACITY, PREFILTER_WORKGROUP,
+};
 
 pub(crate) mod chain;
-
-pub(super) const CUBE_SIZE: u32 = 64;
-pub(super) const MIP_COUNT: u32 = 7;
-pub(super) const DFG_SIZE: u32 = 65;
-// Mip zero's minimum-roughness lobe is narrower than a cube texel.
-// Allocate the quadrature to the wider kernels that expose discrete taps
-// against the high-contrast twilight horizon.
-const PREFILTER_COUNTS: [u32; MIP_COUNT as usize] = [8, 512, 1024, 512, 512, 512, 512];
-const PREFILTER_CAPACITY: u32 = 1024;
-// Taps of the filtered chain. Level zero is the chain's source and keeps its own.
-// The rough levels have few texels, so their taps cost little and hide the horizon best.
-const CHAIN_COUNTS: [u32; MIP_COUNT as usize] = [0, 96, 192, 256, 256, 512, 1024];
-// Bilinear reads already spread past their texel, so read a little finer than the share.
-const CHAIN_LEVEL_BIAS: f32 = -0.5;
-const CUBE_TEXELS_PER_GROUP: u32 = 16;
-const DFG_WORKGROUP_EDGE: u32 = 8;
-const PREFILTER_WORKGROUP: u32 = 64;
-pub(super) const DFG_SAMPLES: u32 = 1024;
-pub(super) const SAMPLE_BYTES: u64 =
-    (sample_count(PREFILTER_COUNTS) + sample_count(CHAIN_COUNTS)) as u64 * 16;
-
-const fn sample_count(counts: [u32; MIP_COUNT as usize]) -> u32 {
-    let mut total = 0;
-    let mut mip = 0;
-    while mip < counts.len() {
-        assert!(counts[mip] <= PREFILTER_CAPACITY);
-        total += counts[mip];
-        mip += 1;
-    }
-    total
-}
 
 /// How levels 1 to 6 are filtered from the refresh's sky.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -131,9 +106,9 @@ impl ReflectionPrepared {
             "atmosphere sky specular prefilter"
         };
         let cube_shader = if overlay.is_some() {
-            crate::shaders::Shader::AtmosphereOverlayReflection
+            crate::lighting::programs::Shader::AtmosphereOverlayReflection
         } else {
-            crate::shaders::Shader::AtmosphereReflection
+            crate::lighting::programs::Shader::AtmosphereReflection
         };
         let cube_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(cube_label),
@@ -154,7 +129,7 @@ impl ReflectionPrepared {
                 device,
                 "atmosphere governed specular prefilter",
                 "reflection_main",
-                crate::shaders::Shader::AtmosphereGovernedReflection,
+                crate::lighting::programs::Shader::AtmosphereGovernedReflection,
                 &cube_layout,
             )
         });
@@ -219,7 +194,7 @@ impl ReflectionPrepared {
             device,
             "atmosphere DFG integration",
             "dfg_main",
-            crate::shaders::Shader::AtmosphereDfg,
+            crate::lighting::programs::Shader::AtmosphereDfg,
             &[crate::binding::storage_texture(
                 0,
                 wgpu::ShaderStages::COMPUTE,
@@ -240,7 +215,7 @@ impl ReflectionPrepared {
             device,
             "atmosphere GGX sample preparation",
             "prefilter_samples_main",
-            crate::shaders::Shader::AtmosphereDfg,
+            crate::lighting::programs::Shader::AtmosphereDfg,
             &[crate::binding::storage(
                 1,
                 wgpu::ShaderStages::COMPUTE,
@@ -282,7 +257,13 @@ impl ReflectionPrepared {
         device: &crate::device::PipelineDevice,
         tags: Option<&wgpu::Buffer>,
     ) {
-        self.chain = Some(Box::new(chain::ReflectionChain::new(device, self, tags)));
+        self.chain = Some(Box::new(chain::ReflectionChain::new(
+            device,
+            &self.cube,
+            &self.sampler,
+            &self.samples,
+            tags,
+        )));
     }
 
     pub(super) fn chain_texture(&self) -> Option<&wgpu::Texture> {
@@ -356,81 +337,6 @@ impl ReflectionPrepared {
     }
 }
 
-fn pipeline_with_group(
-    device: &crate::device::PipelineDevice,
-    label: &str,
-    entry: &str,
-    source: crate::shaders::Shader,
-    group: &wgpu::BindGroupLayout,
-) -> crate::device::ComputePipeline {
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some(label),
-        bind_group_layouts: &[Some(group)],
-        immediate_size: 0,
-    });
-    let module = source.compile(device, label);
-    device.compute(&wgpu::ComputePipelineDescriptor {
-        label: Some(label),
-        layout: Some(&layout),
-        module: &module,
-        entry_point: Some(entry),
-        compilation_options: wgpu::PipelineCompilationOptions::default(),
-        cache: None,
-    })
-}
-
-fn shader_constants() -> String {
-    let mut source = format!(
-        "const REFLECTION_SIZE:u32={CUBE_SIZE}u;\nconst REFLECTION_MIPS:u32={MIP_COUNT}u;\nconst DFG_SAMPLES:u32={DFG_SAMPLES}u;\nconst CUBE_TEXELS_PER_GROUP:u32={CUBE_TEXELS_PER_GROUP}u;\nconst PREFILTER_SPANS=array<vec2<u32>,{MIP_COUNT}>(\n"
-    );
-    push_spans(&mut source, 0, PREFILTER_COUNTS);
-    source.push_str(");\n");
-    source
-}
-
-fn chain_constants() -> String {
-    let mut source = format!(
-        "const REFLECTION_CHAIN_EDGE:u32={}u;\nconst REFLECTION_CHAIN_GROUP:u32={}u;\nconst CHAIN_LANES=array<u32,{MIP_COUNT}>({});\nconst CHAIN_LEVEL_BIAS:f32={CHAIN_LEVEL_BIAS:?};\nconst CHAIN_SPANS=array<vec2<u32>,{MIP_COUNT}>(\n",
-        chain::WORKGROUP_EDGE,
-        chain::FILTER_GROUP,
-        chain::LANES.map(|lanes| format!("{lanes}u")).join(","),
-    );
-    push_spans(&mut source, sample_count(PREFILTER_COUNTS), CHAIN_COUNTS);
-    source.push_str(");\n");
-    source
-}
-
-fn push_spans(source: &mut String, mut offset: u32, counts: [u32; MIP_COUNT as usize]) {
-    use std::fmt::Write as _;
-    for count in counts {
-        writeln!(source, "vec2<u32>({offset}u,{count}u),").expect("write WGSL constants");
-        offset += count;
-    }
-}
-
-fn texture(device: &wgpu::Device, label: &str, size: u32, layers: u32, mips: u32) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d {
-            width: size,
-            height: size,
-            depth_or_array_layers: layers,
-        },
-        mip_level_count: mips,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba16Float,
-        usage: wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | if cfg!(all(test, feature = "creation-counters")) {
-                wgpu::TextureUsages::COPY_SRC
-            } else {
-                wgpu::TextureUsages::empty()
-            },
-        view_formats: &[],
-    })
-}
-
 fn reflection_bindings(overlay: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
     use crate::binding;
     let compute = wgpu::ShaderStages::COMPUTE;
@@ -463,7 +369,7 @@ fn pipeline(
     device: &crate::device::PipelineDevice,
     label: &str,
     entry: &str,
-    source: crate::shaders::Shader,
+    source: crate::lighting::programs::Shader,
     entries: &[wgpu::BindGroupLayoutEntry],
 ) -> crate::device::ComputePipeline {
     let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -471,89 +377,6 @@ fn pipeline(
         entries,
     });
     pipeline_with_group(device, label, entry, source, &group)
-}
-
-/// The sky chart source, the work shared by a texel's taps and the tap lookup.
-#[derive(Clone, Copy)]
-pub(super) struct ReflectionCoordinates {
-    common: &'static str,
-    setup: &'static str,
-    tap: &'static str,
-}
-
-impl ReflectionCoordinates {
-    pub(super) const REFERENCE: Self = Self {
-        common: wgsl!("atmosphere/common.wgsl"),
-        setup: "",
-        tap: "            let uv=sky_uv(direction,atmosphere.sun_lux.xyz);\n",
-    };
-
-    const GOVERNED: Self = Self {
-        // Preserve the byte identity of the Metal shader used by the route proofs.
-        common: wgsl!(@atmosphere_common concat!(include_str!("reflection_azimuth.wgsl"), "\n        ")),
-        setup: "    let sun_phi = sun_azimuth(atmosphere.sun_lux.xyz);\n",
-        tap: "            let uv=sky_uv(direction,sun_phi);\n",
-    };
-}
-
-pub(crate) fn cube_source() -> String {
-    cube_source_for(ReflectionCoordinates::REFERENCE)
-}
-
-pub(crate) fn governed_cube_source() -> String {
-    cube_source_for(ReflectionCoordinates::GOVERNED)
-}
-
-fn cube_source_for(coordinates: ReflectionCoordinates) -> String {
-    cube_source_with(
-        coordinates,
-        concat!(
-            "fn reflection_is_cloudy() -> bool { return false; }\n",
-            "fn publish_reflection_encoding(mip: u32, cloudy: bool) {}\n",
-        ),
-        "            radiance+=prepared.w*textureSampleLevel(reflection_sky,reflection_sampler,uv,0.0);\n",
-    )
-}
-
-pub(super) fn cube_source_with(
-    coordinates: ReflectionCoordinates,
-    encoding: &str,
-    sample: &str,
-) -> String {
-    let constants = shader_constants();
-    let ReflectionCoordinates { common, setup, tap } = coordinates;
-    let transport = concat!(
-        wgsl!("atmosphere/storage.wgsl"),
-        "\n",
-        wgsl!("atmosphere/geometry.wgsl"),
-        "\n",
-    );
-    let brdf = wgsl!("atmosphere/brdf.wgsl");
-    let reflection = concat!(
-        wgsl!(@bytes "atmosphere/reflection.wgsl"),
-        wgsl!(@bytes "atmosphere/cube_direction.wgsl"),
-        wgsl!(@bytes "atmosphere/reflection_lanes.wgsl"),
-    );
-    let taps = wgsl!(@bytes "atmosphere/reflection_taps.wgsl");
-    let reduce = wgsl!(@bytes "atmosphere/reflection_reduce.wgsl");
-    format!(
-        "{constants}\n{transport}{common}\n{brdf}\n{encoding}\n// thrum-wgsl-source: atmosphere/reflection.wgsl\n{reflection}{setup}{taps}{tap}{sample}{reduce}\n// thrum-wgsl-end\n",
-    )
-}
-
-pub(crate) fn dfg_source() -> String {
-    format!(
-        "const DFG_WORKGROUP_EDGE: u32 = {DFG_WORKGROUP_EDGE}u;
-const PREFILTER_WORKGROUP: u32 = {PREFILTER_WORKGROUP}u;
-{}
-{}
-{}
-{}",
-        shader_constants(),
-        chain_constants(),
-        wgsl!("atmosphere/brdf.wgsl"),
-        wgsl!("atmosphere/dfg.wgsl")
-    )
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

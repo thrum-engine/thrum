@@ -439,9 +439,9 @@ impl SecondaryPrepared {
                 .as_ref()
                 .is_some_and(super::ShadowPrepared::has_rain),
         };
-        let (source, shader) = crate::shaders::Shader::SecondaryScene(variant)
+        let (source, shader) = crate::features::programs::Shader::SecondaryScene(variant)
             .compile_with_source(device, PASS, false);
-        let source = variant.contributed(crate::shaders::Shader::SecondaryScene, source);
+        let source = variant.contributed(crate::features::programs::Shader::SecondaryScene, source);
         let [vertex_entry, fragment_entry] = pass_entries(prepared);
         let pipelines = [
             super::buckets::PipelineClass::Ordinary,

@@ -39,6 +39,7 @@ pub mod hook;
 #[cfg(any(live_shaders, test))]
 mod joined_text;
 mod light_group;
+mod lighting;
 #[cfg(live_shaders)]
 pub use device::live_shaders;
 pub mod look;

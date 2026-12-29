@@ -1,8 +1,8 @@
 //! Actual production transmittance lookup versus the separate CPU direct-light
 //! quadrature, plus physical endpoint coverage of both LUT mappings.
 
-use super::super::{EARTH, LUT_SHADER};
 use crate::atmosphere::model;
+use crate::atmosphere::{spectrum::EARTH, transport::LUT_SHADER};
 use crate::shader_constants::{ATMOSPHERE_EXTENTS as EXTENTS, ATMOSPHERE_PLANES as LUT_PLANES};
 use wgpu::util::DeviceExt;
 

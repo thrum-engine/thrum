@@ -1,6 +1,7 @@
-use super::super::{AtmospherePrepared, EARTH, LUT_SHADER, prepare_compute};
+use super::super::{AtmospherePrepared, prepare_compute};
 use crate::atmosphere::AtmosphereFrame;
 use crate::atmosphere::stage::{Charts, DIFFUSE_VALID, GROUND_VALID, REFLECTION_VALID, SKY_VALID};
+use crate::atmosphere::{spectrum::EARTH, transport::LUT_SHADER};
 use crate::pass_key::AtmosphereStage;
 use crate::shader_constants::{ATMOSPHERE_EXTENTS as EXTENTS, ATMOSPHERE_PLANES as LUT_PLANES};
 use crate::synthetic::SyntheticView;

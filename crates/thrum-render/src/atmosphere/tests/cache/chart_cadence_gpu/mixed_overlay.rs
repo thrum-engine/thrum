@@ -259,13 +259,7 @@ fn camera_cut_keeps_cadence_one_cached_and_refreshes_governed_readers() {
     crate::timestamp_permit::hold();
     let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
-        let mut sun = sun(1.0, 90_000.0, [1.0, 0.92, 0.83]);
-        let (sin, cos) = 2.0_f32.sin_cos();
-        sun.toward_sun = [
-            sun.toward_sun[0] * cos,
-            sun.toward_sun[1],
-            sun.toward_sun[0] * sin,
-        ];
+        let sun = sun_at(1.0, 2.0, 90_000.0, [1.0, 0.92, 0.83]);
         let mut clear = Probe::new(&caps, &queue, sun, false).await;
         clear.draw(sun);
         clear.scene.view = clear.scene.view.with_history_reset(true);

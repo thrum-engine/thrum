@@ -24,7 +24,7 @@ impl TracedView {
             bind_group_layouts: &[Some(view), Some(&layout)],
             immediate_size: 0,
         });
-        let shader = crate::shaders::Shader::RayView.compile(device, "traced geometry");
+        let shader = crate::features::programs::Shader::RayView.compile(device, "traced geometry");
         let pipeline = device.render(&wgpu::RenderPipelineDescriptor {
             label: Some("traced geometry"),
             layout: Some(&pipeline_layout),

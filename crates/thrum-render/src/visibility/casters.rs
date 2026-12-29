@@ -91,7 +91,7 @@ impl CasterCulling {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let shader = crate::shaders::Shader::Casters.compile(device, "Sun caster cull");
+        let shader = crate::features::programs::Shader::Casters.compile(device, "Sun caster cull");
         let pipeline = |entry: &str| {
             device.compute(&wgpu::ComputePipelineDescriptor {
                 label: Some("Sun caster cull"),

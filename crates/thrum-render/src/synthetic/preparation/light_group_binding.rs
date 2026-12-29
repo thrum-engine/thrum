@@ -1,8 +1,6 @@
 //! Inspect raw claims before a keyed collection or validation can hide a collision.
 use crate::{
-    capabilities::LampShadowMethod,
-    light_group::tests::CLAIMS,
-    shaders::{self, Shader},
+    capabilities::LampShadowMethod, features::programs::Shader, light_group::tests::CLAIMS, shaders,
 };
 
 type Claim = (&'static str, u32, &'static str);
@@ -96,7 +94,7 @@ fn layout_and_shaders_match_table() {
         check(&raw);
         raw
     };
-    for variant in shaders::light_variants() {
+    for variant in crate::features::programs::light_variants() {
         for shader in [Shader::Scene(variant), Shader::SecondaryScene(variant)] {
             let raw = reflect(shader);
             if variant.cloud.ground() {
@@ -107,7 +105,7 @@ fn layout_and_shaders_match_table() {
             }
         }
     }
-    let mut full = shaders::light_variants()[4];
+    let mut full = crate::features::programs::light_variants()[4];
     full.sun = crate::capabilities::SunShadowMethod::Traced;
     full.lamps = Some(LampShadowMethod::Traced);
     full.soft_sun = true;
@@ -153,7 +151,7 @@ fn view_volume_with_all_providers_stays_within_webgpu_texture_limit() {
     // The drawn lamp maps are the main view's own, in a buffer.
     assert_eq!(layout.len(), mapped + 1);
 
-    let mut variant = shaders::light_variants()[4];
+    let mut variant = crate::features::programs::light_variants()[4];
     variant.lighting = Lighting::OverlayAndHaze;
     variant.atmosphere =
         AtmosphereVariant::ViewVolume(crate::atmosphere::gpu::view_volume::DepthGrid::Logarithmic);
@@ -354,7 +352,7 @@ fn connected_front_fits_the_same_layout_on_wet_dry_and_mirror_draws() {
         }
         let (native, _, _) = super::forward_layout(&roomy, true, true, f).expect("native");
         assert_eq!(native.cloud.ground(), cloud.ground());
-        let mut scene = shaders::light_variants()[4];
+        let mut scene = crate::features::programs::light_variants()[4];
         scene.cloud = weather.cloud;
         scene.charts = weather.charts;
 
@@ -485,7 +483,7 @@ fn a_page_has_room_for_its_ground_whatever_the_weather() {
             assert!(counts.fits(&page), "{case}: {counts:?}");
             assert!(StageBindings::portable(&groups), "{case}: {counts:?}");
         }
-        let mut scene = shaders::light_variants()[4];
+        let mut scene = crate::features::programs::light_variants()[4];
         scene.cloud = weather.cloud;
         scene.charts = weather.charts;
         scene.view_sheet = view_sheet;

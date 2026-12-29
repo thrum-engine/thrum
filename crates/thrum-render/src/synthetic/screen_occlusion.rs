@@ -12,6 +12,7 @@ use crate::{
     binding,
     device::PipelineDevice,
     error::RenderError,
+    features::programs::Shader,
     graph::{
         Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey,
         ResourceDescriptor, ResourceId, ResourceScope,
@@ -19,7 +20,6 @@ use crate::{
     pass_key::{PassKey, PipelineRole},
     records::AmbientFrame,
     resources::quality::{QualityInvalidation, QualityKnob, QualitySettings},
-    shaders::Shader,
 };
 
 const TILE: u32 = 8;

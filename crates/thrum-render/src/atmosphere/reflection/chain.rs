@@ -1,15 +1,14 @@
 //! The sky's mip chain and the few-tap filter that reads it for levels 1 to 6.
 
-use super::{CUBE_SIZE, MIP_COUNT, ReflectionPrepared, SAMPLE_BYTES, texture};
+pub(super) use super::programs::{FILTER_GROUP, LANES, WORKGROUP_EDGE};
+use super::{
+    allocation::{pipeline_with_group, texture},
+    programs::{CUBE_SIZE, MIP_COUNT, SAMPLE_BYTES},
+};
 use crate::binding;
 use crate::error::RenderError;
-use crate::shaders::{Shader, wgsl};
+use crate::lighting::programs::Shader;
 
-pub(super) const WORKGROUP_EDGE: u32 = 8;
-pub(super) const FILTER_GROUP: u32 = 64;
-/// Invocations that share a texel's taps, more where a level has fewer texels.
-/// Each count divides the workgroup and leaves whole workgroups of texels a face.
-pub(super) const LANES: [u32; MIP_COUNT as usize] = [64, 8, 8, 16, 64, 64, 64];
 pub(in crate::atmosphere) const ENCODING_BYTES: u64 = 16;
 
 #[derive(Clone)]
@@ -26,7 +25,9 @@ pub(super) struct ReflectionChain {
 impl ReflectionChain {
     pub(super) fn new(
         device: &crate::device::PipelineDevice,
-        reflection: &ReflectionPrepared,
+        cube: &wgpu::Texture,
+        sampler: &wgpu::Sampler,
+        samples: &wgpu::Buffer,
         tags: Option<&wgpu::Buffer>,
     ) -> Self {
         let chain = texture(device, "atmosphere sky mip chain", CUBE_SIZE, 6, MIP_COUNT);
@@ -60,7 +61,7 @@ impl ReflectionChain {
         );
         let build_groups = groups(mips().map(|mip| {
             let input = if mip == 0 {
-                level(&reflection.cube, 0)
+                level(cube, 0)
             } else {
                 level(&chain, mip - 1)
             };
@@ -91,17 +92,17 @@ impl ReflectionChain {
             ..Default::default()
         });
         let filter_groups = groups(mips().skip(1).map(|mip| {
-            let output = level(&reflection.cube, mip);
+            let output = level(cube, mip);
             let entries = [
                 view(0, &source),
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&reflection.sampler),
+                    resource: wgpu::BindingResource::Sampler(sampler),
                 },
                 view(2, &output),
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: reflection.samples.as_entire_binding(),
+                    resource: samples.as_entire_binding(),
                 },
             ]
             .into_iter()
@@ -222,7 +223,7 @@ fn pipeline(
         label: Some(label),
         entries,
     });
-    let pipeline = super::pipeline_with_group(device, label, entry, source, &layout);
+    let pipeline = pipeline_with_group(device, label, entry, source, &layout);
     (pipeline, layout)
 }
 
@@ -277,49 +278,4 @@ fn filter_bindings(overlay: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
         entries.extend(encoding_bindings(4));
     }
     entries
-}
-
-fn encoding_source(overlay: bool, first: u32, level: &str, sky: &str) -> String {
-    if !overlay {
-        return format!("{level} {{}}\n");
-    }
-    format!(
-        "{}
-@group(0) @binding({first}) var<storage, read_write> reflection_tags: ReflectionTags;
-@group(0) @binding({}) var<storage, read_write> chain_encoding: vec4<u32>;
-{level} {{ {sky} }}
-",
-        wgsl!("atmosphere/chart_lighting.wgsl"),
-        first + 1,
-    )
-}
-
-pub(crate) fn build_source(overlay: bool) -> String {
-    format!(
-        "{}{}{}",
-        super::chain_constants(),
-        encoding_source(
-            overlay,
-            2,
-            "fn keep_sky_encoding()",
-            "chain_encoding.x = reflection_tags.tags[0][0];",
-        ),
-        wgsl!("atmosphere/reflection_chain.wgsl")
-    )
-}
-
-pub(crate) fn filter_source(overlay: bool) -> String {
-    format!(
-        "{}{}{}{}\n{}",
-        super::shader_constants(),
-        super::chain_constants(),
-        encoding_source(
-            overlay,
-            4,
-            "fn publish_chain_encoding(mip: u32)",
-            "reflection_tags.tags[mip / 4u][mip % 4u] = chain_encoding.x;",
-        ),
-        wgsl!("atmosphere/cube_direction.wgsl"),
-        wgsl!("atmosphere/reflection_filter.wgsl"),
-    )
 }

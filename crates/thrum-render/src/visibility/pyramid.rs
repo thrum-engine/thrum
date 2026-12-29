@@ -57,7 +57,7 @@ impl PyramidPrepared {
             "depth pyramid down",
             wgpu::TextureSampleType::Float { filterable: false },
         );
-        let shader = crate::shaders::Shader::Pyramid.compile(device, PASS);
+        let shader = crate::features::programs::Shader::Pyramid.compile(device, PASS);
         let pipeline = |layout: &wgpu::BindGroupLayout, entry: &str| {
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(PASS),

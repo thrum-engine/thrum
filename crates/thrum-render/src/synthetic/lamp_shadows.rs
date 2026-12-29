@@ -254,7 +254,7 @@ impl Traced {
         let trace = device.compute(&wgpu::ComputePipelineDescriptor {
             label: Some("lamp maps"),
             layout: Some(&pipeline_layout),
-            module: &crate::shaders::Shader::LampMaps.compile(device, "lamp maps"),
+            module: &crate::features::programs::Shader::LampMaps.compile(device, "lamp maps"),
             entry_point: Some("trace"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,

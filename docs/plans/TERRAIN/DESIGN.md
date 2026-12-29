@@ -62,7 +62,7 @@ is rolling ground for judging grass: its scene takes the wind, the clouds, the S
   makes that tree within one frame.
 - **One uniform buffer in the fragment.** A page in Chrome gives a stage twelve. The light step always leaves one for what
   a draw brings, and two where a plant can have them for nothing: it reads small records from storage when it is short
-  (`LENT` in `atmosphere/overlay.rs`). A thirteenth leaves the page black, and a Mac says nothing.
+  (`LENT` in `atmosphere/charts.rs`). A thirteenth leaves the page black, and a Mac says nothing.
 
 ### Grass
 

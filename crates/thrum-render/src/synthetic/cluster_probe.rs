@@ -46,7 +46,8 @@ impl LightListProbe {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let shader = crate::shaders::Shader::ClusterProbe.compile(site, "light list probe");
+        let shader =
+            crate::features::programs::Shader::ClusterProbe.compile(site, "light list probe");
         let pipeline = site.compute(&wgpu::ComputePipelineDescriptor {
             label: Some("light list probe"),
             layout: None,

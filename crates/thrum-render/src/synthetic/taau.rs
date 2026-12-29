@@ -118,11 +118,11 @@ impl Taau {
             immediate_size: 0,
         });
         let shader = if reference {
-            crate::shaders::Shader::Reference
+            crate::features::programs::Shader::Reference
         } else if view_volume {
-            crate::shaders::Shader::VolumeReconstruction
+            crate::features::programs::Shader::VolumeReconstruction
         } else {
-            crate::shaders::Shader::Reconstruction
+            crate::features::programs::Shader::Reconstruction
         }
         .compile(device, "portable TAAU");
         // Both pipelines share one layout, pass and history. The render scale

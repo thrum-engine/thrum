@@ -34,7 +34,7 @@ impl SecondaryVisibility {
             bind_group_layouts: &[Some(&world.layout), Some(&record_layout)],
             immediate_size: 0,
         });
-        let module = crate::shaders::Shader::SecondaryVisibility.compile(device, PASS);
+        let module = crate::features::programs::Shader::SecondaryVisibility.compile(device, PASS);
         let suffix = if world.members.is_some() {
             "_members"
         } else {

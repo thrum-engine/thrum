@@ -148,7 +148,8 @@ impl Pipelines {
             label: Some("traced ambient visibility structure"),
             entries: &[binding::acceleration_structure(15, COMPUTE)],
         });
-        let shader = crate::shaders::Shader::AmbientVisibility.compile(device, Stage::Trace.name());
+        let shader = crate::features::programs::Shader::AmbientVisibility
+            .compile(device, Stage::Trace.name());
         let stages = Stage::ALL.map(|stage| {
             let trace: [Option<&wgpu::BindGroupLayout>; 3] = [
                 Some(&depth),

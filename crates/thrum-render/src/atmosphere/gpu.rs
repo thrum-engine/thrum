@@ -7,7 +7,6 @@ use crate::binding;
 use crate::error::RenderError;
 use crate::graph::{CompiledPass, PipelineKey};
 use crate::pass_key::{AtmosphereStage, PipelineRole, REFLECTION_MIPS};
-use crate::shaders::wgsl;
 use crate::timing::GpuTimings;
 use crate::{
     atmosphere::camera::{Camera, SkySample},
@@ -18,7 +17,6 @@ use super::{
     AtmosphereFrame,
     night::{self, NightProfile},
     reflection::{ReflectionFilter, ReflectionPrepared},
-    spectrum::EARTH,
     stage::{
         AERIAL_VALID, Chart, Charts, DFG_VALID, DIFFUSE_VALID, GROUND_VALID, REFLECTION_VALID,
         SKY_VALID, TRANSPORT_VALID,
@@ -28,9 +26,8 @@ mod chart_schedule;
 use chart_schedule::{ChartSchedule, ChartSubmission};
 mod uniform;
 use uniform::AtmosphereUniform;
-mod aerial_view;
+pub(super) mod aerial_view;
 pub(crate) mod aerosol;
-pub(crate) use aerial_view::SecondaryAerial;
 pub(crate) mod medium;
 pub(crate) mod view_volume;
 
@@ -39,28 +36,8 @@ pub(in crate::atmosphere) mod tests;
 
 pub(super) use crate::shader_constants::AERIAL_EXTENT;
 use crate::shader_constants::{AERIAL_WORKGROUP_EDGE, LUT_WORKGROUP_EDGE};
-const LUT_SHADER: &str = concat!(
-    concat!(
-        wgsl!("atmosphere/storage.wgsl"),
-        "\n",
-        concat!(
-            wgsl!("atmosphere/geometry.wgsl"),
-            "\n",
-            wgsl!("atmosphere/common.wgsl")
-        )
-    ),
-    "\n",
-    wgsl!("atmosphere/transport.wgsl"),
-    "\n",
-    wgsl!("atmosphere/night.wgsl"),
-    "\n",
-    wgsl!("atmosphere/lut.wgsl"),
-    "\n",
-    wgsl!("atmosphere/ground.wgsl")
-);
-const UNIFORM_LEN: usize = size_of::<AtmosphereUniform>();
 pub(super) const SKY_MOTION_BYTES: u64 = size_of::<crate::records::SkyMotion>() as u64;
-pub(super) const UNIFORM_BYTES: u64 = UNIFORM_LEN as u64;
+pub(super) use uniform::UNIFORM_BYTES;
 const _: () = assert!(super::reflection::MIP_COUNT == REFLECTION_MIPS);
 
 #[derive(Default)]
@@ -294,7 +271,7 @@ impl AtmospherePrepared {
             ..Default::default()
         });
         let extent = if frame.view_volume() {
-            view_volume::extent(frame.volume_depth_factor)
+            super::volume::extent(frame.volume_depth_factor())
         } else {
             AERIAL_EXTENT
         };
@@ -325,7 +302,7 @@ impl AtmospherePrepared {
         });
         let base_count = frame
             .view_volume()
-            .then(|| view_volume::base_layers(frame.volume_depth_factor));
+            .then(|| view_volume::base_layers(frame.volume_depth_factor()));
         let aerial_base_views = aerial_textures.each_ref().map(|texture| {
             texture.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -344,9 +321,9 @@ impl AtmospherePrepared {
             device,
             queue,
             frame.nightglow_active(),
-            frame.night_aerial_gain,
+            frame.night_aerial_gain(),
         );
-        let aerosol = frame.aerosol.map(|sample| {
+        let aerosol = frame.aerosol().map(|sample| {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("atmosphere aerosol"),
                 size: aerosol::BYTES,
@@ -390,7 +367,10 @@ impl AtmospherePrepared {
                 exposure_samples,
                 [
                     frame.view_volume().then_some(&aerial_base_views[0]),
-                    frame.medium.is_some().then_some(&aerial_base_views[1]),
+                    frame
+                        .medium_grid()
+                        .is_some()
+                        .then_some(&aerial_base_views[1]),
                 ],
             ),
         );
@@ -458,7 +438,7 @@ impl AtmospherePrepared {
             frame,
             environment: super::environment::EnvironmentState::new(frame),
             generation,
-            epoch: frame.profile_epoch,
+            epoch: frame.profile_epoch(),
             textures,
             night,
             aerial_textures,
@@ -469,8 +449,8 @@ impl AtmospherePrepared {
             uniform,
             chart_uniform,
             schedule,
-            submitted_chart_uniform: AtmosphereUniform::new(frame, view, frame.camera_altitude_m),
-            pending_chart_uniform: AtmosphereUniform::new(frame, view, frame.camera_altitude_m),
+            submitted_chart_uniform: AtmosphereUniform::new(frame, view, frame.camera_altitude_m()),
+            pending_chart_uniform: AtmosphereUniform::new(frame, view, frame.camera_altitude_m()),
             resident_sky_mapping: [0.0; 4],
             pending_sky_mapping: [0.0; 4],
             pending_charts: [pending_charts; 2],
@@ -499,7 +479,7 @@ impl AtmospherePrepared {
             sky_dependencies: [0; 8],
             diffuse_dependencies: [0; 4],
             aerial_dependencies: [[0; 4]; 5],
-            resident_aerial_sun: frame.toward_sun,
+            resident_aerial_sun: frame.toward_sun(),
             pending_aerial_dependencies: [[0; 4]; 5],
             aerial_sky_dirty: false,
             aerial_quality: crate::resources::quality::QualitySettings::new(vec![
@@ -559,11 +539,11 @@ impl AtmospherePrepared {
     }
 
     pub(crate) fn uses_overlay_exposure_adaptation(&self) -> bool {
-        self.has_overlay() && (self.uses_haze_scale() || self.frame.overlay_exposure_adaptation)
+        self.has_overlay() && (self.uses_haze_scale() || self.frame.overlay_exposure_adaptation())
     }
 
     pub(crate) fn overlay_state(&self) -> [f32; 2] {
-        self.frame.overlay_state
+        self.frame.overlay_state()
     }
 
     pub(crate) fn overlay_target(&self) -> Option<wgpu::Texture> {
@@ -585,16 +565,27 @@ impl AtmospherePrepared {
         sky: &wgpu::Buffer,
     ) {
         if self.frame.view_volume() {
-            let mut volume = view_volume::ViewVolume::new(device, self, cascades, cloud, sky);
+            let inputs = view_volume::Inputs {
+                depth_factor: self.frame.volume_depth_factor(),
+                grid: self.frame.medium_grid(),
+                uniform: &self.uniform,
+                transmittance: &self.transmittance_view,
+                multiple_scattering: &self.textures.multiple_scattering,
+                aerial_views: &self.aerial_views,
+                aerial_sampler: &self.aerial_sampler,
+                aerosol: self.aerosol.as_ref().expect("view volume declares aerosol"),
+                night: &self.night,
+            };
+            let mut volume = view_volume::ViewVolume::new(device, &inputs, cascades, cloud, sky);
             volume.update(
                 queue,
                 self.environment.epoch(),
                 [
                     cloud.map(|(field, _)| field.source_epoch()),
-                    self.frame.medium.map(|m| m.epoch),
+                    self.frame.medium_epoch(),
                 ],
                 view,
-                self.frame.toward_sun,
+                self.frame.toward_sun(),
             );
             self.view_volume = Some(Box::new(volume));
         }
@@ -609,35 +600,35 @@ impl AtmospherePrepared {
         sun_path_source_epoch: Option<u64>,
     ) {
         if let Some(aerosol) = &self.aerosol
-            && frame.aerosol.unwrap_or_default() != self.frame.aerosol.unwrap_or_default()
+            && frame.aerosol().unwrap_or_default() != self.frame.aerosol().unwrap_or_default()
         {
             self.validity &= DFG_VALID;
             self.aerial_sky_dirty = true;
-            aerosol::write(queue, aerosol, frame.aerosol.unwrap_or_default());
+            aerosol::write(queue, aerosol, frame.aerosol().unwrap_or_default());
         }
         self.aerial_sky_dirty |=
-            frame.night_aerial_gain.to_bits() != self.frame.night_aerial_gain.to_bits();
+            frame.night_aerial_gain().to_bits() != self.frame.night_aerial_gain().to_bits();
         self.frame = frame;
         self.environment.update(frame);
         if let Some(volume) = &mut self.view_volume {
             volume.update(
                 queue,
                 self.environment.epoch(),
-                [sun_path_source_epoch, frame.medium.map(|m| m.epoch)],
+                [sun_path_source_epoch, frame.medium_epoch()],
                 view,
-                frame.toward_sun,
+                frame.toward_sun(),
             );
         }
-        if frame.profile_epoch != self.epoch {
+        if frame.profile_epoch() != self.epoch {
             self.validity &= DFG_VALID;
-            self.epoch = frame.profile_epoch;
+            self.epoch = frame.profile_epoch();
         }
         let ground = frame.ground_record().map(f32::to_bits);
         let dependencies = [
-            frame.toward_sun[0].to_bits(),
-            frame.toward_sun[1].to_bits(),
-            frame.toward_sun[2].to_bits(),
-            frame.camera_altitude_m.to_bits(),
+            frame.toward_sun()[0].to_bits(),
+            frame.toward_sun()[1].to_bits(),
+            frame.toward_sun()[2].to_bits(),
+            frame.camera_altitude_m().to_bits(),
             ground[0],
             ground[1],
             ground[2],
@@ -645,29 +636,29 @@ impl AtmospherePrepared {
         ];
         let night_changed =
             self.night
-                .select(queue, frame.nightglow_active(), frame.night_aerial_gain);
+                .select(queue, frame.nightglow_active(), frame.night_aerial_gain());
         if dependencies != self.sky_dependencies || night_changed {
             self.validity &= !(SKY_VALID | REFLECTION_VALID);
             self.sky_dependencies = dependencies;
         }
         let diffuse_dependencies = [
-            frame.solar_illuminance_lux.to_bits(),
-            frame.solar_colour[0].to_bits(),
-            frame.solar_colour[1].to_bits(),
-            frame.solar_colour[2].to_bits(),
+            frame.solar_illuminance_lux().to_bits(),
+            frame.solar_colour()[0].to_bits(),
+            frame.solar_colour()[1].to_bits(),
+            frame.solar_colour()[2].to_bits(),
         ];
         if self.validity & SKY_VALID == 0 || diffuse_dependencies != self.diffuse_dependencies {
             self.validity &= !DIFFUSE_VALID;
             self.diffuse_dependencies = diffuse_dependencies;
         }
-        let sample = SkySample::observe(view, frame.toward_sun);
+        let sample = SkySample::observe(view, frame.toward_sun());
         let current = sample.projection;
         let SkySample {
             projection: prior,
             sun,
             ..
         } = self.submitted_sky.unwrap_or(sample);
-        let rotation = solar_rotation(frame.toward_sun, sun);
+        let rotation = solar_rotation(frame.toward_sun(), sun);
         let motion = crate::records::SkyMotion {
             camera_delta: (prior - current).to_cols_array_2d(),
             current: current.to_cols_array_2d(),
@@ -681,7 +672,7 @@ impl AtmospherePrepared {
         };
         queue.write_buffer(&self.sky_motion, 0, bytemuck::bytes_of(&motion));
         self.pending_sky = Some(sample);
-        let mut record = AtmosphereUniform::new(frame, view, frame.camera_altitude_m);
+        let mut record = AtmosphereUniform::new(frame, view, frame.camera_altitude_m());
         let [a, b, c, d] = record.inverse_view_projection;
         self.pending_aerial_dependencies =
             [a, b, c, d, record.camera_altitude].map(|lane| lane.map(f32::to_bits));
@@ -691,7 +682,7 @@ impl AtmospherePrepared {
             self.aerial_sky_dirty || self.pending_aerial_dependencies != self.aerial_dependencies;
         let age = self.aerial_age.saturating_add(1);
         let cadence = self.aerial_quality.knobs()[0].value;
-        let solar_stale = aerial_sun_stale(self.resident_aerial_sun, frame.toward_sun);
+        let solar_stale = aerial_sun_stale(self.resident_aerial_sun, frame.toward_sun());
         if self.validity & AERIAL_VALID == 0
             || (dirty && (age >= cadence || view.history_reset() || solar_stale))
         {
@@ -758,7 +749,7 @@ impl AtmospherePrepared {
         self.pending_charts = [self.plan_charts(false), self.plan_charts(true)];
         if self.validity & AERIAL_VALID == 0 {
             self.aerial_dependencies = self.pending_aerial_dependencies;
-            self.resident_aerial_sun = self.frame.toward_sun;
+            self.resident_aerial_sun = self.frame.toward_sun();
             self.aerial_sky_dirty = false;
         }
         self.aerial_age = self.pending_aerial_age;
@@ -777,9 +768,9 @@ impl AtmospherePrepared {
 
     pub(crate) fn accepts(&self, frame: AtmosphereFrame) -> bool {
         self.view_volume.is_some() == frame.view_volume()
-            && self.frame.volume_depth_factor == frame.volume_depth_factor
-            && self.frame.medium.map(|m| m.grid) == frame.medium.map(|m| m.grid)
-            && self.frame.overlay_exposure_adaptation == frame.overlay_exposure_adaptation
+            && self.frame.volume_depth_factor() == frame.volume_depth_factor()
+            && self.frame.medium_grid() == frame.medium_grid()
+            && self.frame.overlay_exposure_adaptation() == frame.overlay_exposure_adaptation()
             && (!frame.variable_aerosol() || self.aerosol.is_some())
     }
 
@@ -816,14 +807,14 @@ impl AtmospherePrepared {
 
     pub(crate) fn view_volume_base_layers(&self) -> u32 {
         if self.frame.view_volume() {
-            view_volume::base_layers(self.frame.volume_depth_factor)
+            view_volume::base_layers(self.frame.volume_depth_factor())
         } else {
             AERIAL_EXTENT[2]
         }
     }
 
     pub(crate) fn reflected_medium_sun(&self) -> Option<wgpu::TextureView> {
-        self.frame.medium?;
+        self.frame.medium_grid()?;
         self.view_volume.as_ref()?;
         // The forward bank follows the ordinary view, including its
         // terminal layer. Skip the zero-distance boundary.
@@ -870,7 +861,12 @@ impl AtmospherePrepared {
     }
 
     pub(crate) fn volume_storage(&self) -> Option<super::ViewVolumeStorage> {
-        self.view_volume.as_ref().map(|volume| volume.storage(self))
+        self.view_volume.as_ref().map(|volume| {
+            volume.storage(
+                &self.aerial_textures,
+                self.aerosol.as_ref().expect("volume optics").size(),
+            )
+        })
     }
 
     pub(crate) fn encode(
@@ -911,7 +907,7 @@ impl AtmospherePrepared {
         let charts = self
             .aerosol_chart_stages
             .as_deref()
-            .filter(|_| self.frame.aerosol.unwrap_or_default() != super::Aerosol::default())
+            .filter(|_| self.frame.aerosol().unwrap_or_default() != super::Aerosol::default())
             .unwrap_or(&self.chart_stages);
         let (pipeline, group, workgroups) = match stage {
             AtmosphereStage::Dfg | AtmosphereStage::Reflection(_) => {
@@ -1011,7 +1007,7 @@ fn prepare_charts(
 ) -> Charts<(crate::device::ComputePipeline, wgpu::BindGroup)> {
     let shader = aerosol::compile(
         device,
-        crate::shaders::Shader::AtmosphereLuts,
+        crate::lighting::programs::Shader::AtmosphereLuts,
         "atmosphere LUT integration",
         aerosol,
     );
@@ -1060,7 +1056,7 @@ fn prepare_diffuse(
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let shader = crate::shaders::Shader::AtmosphereDiffuse
+    let shader = crate::lighting::programs::Shader::AtmosphereDiffuse
         .compile(device, "atmosphere diffuse hemisphere integration");
     let pipeline = device.compute(&wgpu::ComputePipelineDescriptor {
         label: Some("atmosphere diffuse irradiance"),
@@ -1136,7 +1132,7 @@ fn prepare_aerial(
     });
     let shader = aerosol::compile(
         device,
-        crate::shaders::Shader::AtmosphereAerial,
+        crate::lighting::programs::Shader::AtmosphereAerial,
         "atmosphere aerial integration",
         aerosol,
     );
@@ -1366,11 +1362,11 @@ fn prepare_sky(
         immediate_size: 0,
     });
     let shader = if volume[1].is_some() {
-        crate::shaders::Shader::AtmosphereMediumSky
+        crate::lighting::programs::Shader::AtmosphereMediumSky
     } else if volume[0].is_some() {
-        crate::shaders::Shader::AtmosphereVolumeSky
+        crate::lighting::programs::Shader::AtmosphereVolumeSky
     } else {
-        crate::shaders::Shader::AtmosphereSky
+        crate::lighting::programs::Shader::AtmosphereSky
     }
     .compile(device, "atmosphere sky");
     let pipeline = device.render(&wgpu::RenderPipelineDescriptor {
@@ -1461,10 +1457,6 @@ fn prepare_sky(
         })
     });
     (pipeline, groups)
-}
-
-pub(crate) fn lut_source() -> String {
-    EARTH.shader(LUT_SHADER)
 }
 
 #[cfg(test)]

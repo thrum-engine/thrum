@@ -11,7 +11,7 @@ and WGSL share are in `shader_constants.rs`, and `build.rs` passes them to the s
 
 ## The shape
 
-**The input.** `AtmosphereFrame` (`atmosphere.rs`) is one checked sample: Sun direction, raw illuminance and colour,
+**The input.** `AtmosphereFrame` (`atmosphere/frame.rs`) is one checked sample: Sun direction, raw illuminance and colour,
 camera altitude from 0 to 100 km, simulation time, and an optional `Aerosol`. No clock lives here. `SkyGame` in
 `crates/thrum-app/src/sky.rs` builds the sample for an SDK game. The proving-ground valley builds its own in
 `tests/v1-game/src/host/scene_source.rs`.
@@ -205,9 +205,10 @@ below which the Sun is hidden. Only light scattered once is shadowed.
 ## The view volume: haze, fog and light near the camera
 
 A scene that declares it swaps the clear aerial product for a grid of 160 × 90 columns and 80 intervals: 40 within 500 m,
-the rest to 32 km (`atmosphere/gpu/view_volume.rs`, `atmosphere/view_volume.wgsl`). The grid integrates air, haze and a
-provider's fog **together**, lit through the cascades and the cloud path. Every reader of the lent aerial product gets
-fog with no change of its own. Rejected: a separate height fog, because it cannot make shafts, and fog marched per pixel
+the rest to 32 km (`atmosphere/volume.rs`, `atmosphere/gpu/view_volume.rs`, `atmosphere/view_volume.wgsl`).
+The grid integrates air, haze and a provider's fog **together**, lit through the cascades and the cloud path.
+Every reader of the lent aerial product gets fog with no change of its own.
+Rejected: a separate height fog, because it cannot make shafts, and fog marched per pixel
 after the opaque pass, because water could not read it at its own depth.
 
 A game gets the volume from `SkyGame::with_shadowed_sky_overlay` (air and cloud shafts, no fog) or

@@ -158,7 +158,7 @@ impl Factory {
             _ => NativePolicy::DiagnosticMetal,
         };
         let preparation = NativePreparation::new(capabilities, policy);
-        let shader = crate::shaders::Shader::NativeWitness.compile(device, PASS);
+        let shader = crate::features::programs::Shader::NativeWitness.compile(device, PASS);
         let pipeline = device.compute(&wgpu::ComputePipelineDescriptor {
             label: Some(PASS),
             layout: None,

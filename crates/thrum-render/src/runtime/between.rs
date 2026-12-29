@@ -254,7 +254,8 @@ mod native {
             clear(&mut encoder, &made_up.view);
             stage.send(queue, [encoder.finish()])?;
 
-            let shader = crate::shaders::Shader::Between.compile(site, "made-up pictures");
+            let shader =
+                crate::features::programs::Shader::Between.compile(site, "made-up pictures");
             let fragment = wgpu::ShaderStages::FRAGMENT;
             let float = wgpu::TextureSampleType::Float { filterable: false };
             let flat = wgpu::TextureViewDimension::D2;

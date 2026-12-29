@@ -342,11 +342,11 @@ impl ExposureResolve {
                 .map_or(crate::shaders::CloudVariant::Absent, |(_, _, variant)| {
                     *variant
                 });
-            crate::shaders::Shader::WorldLightExposure(variant)
+            crate::features::programs::Shader::WorldLightExposure(variant)
         } else if let Some((_, _, variant)) = &sun_path {
-            crate::shaders::Shader::GroundBandExposure(*variant)
+            crate::features::programs::Shader::GroundBandExposure(*variant)
         } else {
-            crate::shaders::Shader::Exposure
+            crate::features::programs::Shader::Exposure
         }
         .compile(device, "incident camera exposure");
         let layouts = [

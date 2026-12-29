@@ -23,12 +23,12 @@ pub(super) struct Inputs {
 impl From<AtmosphereFrame> for Inputs {
     fn from(frame: AtmosphereFrame) -> Self {
         Self {
-            direction: frame.toward_sun,
-            altitude: frame.camera_altitude_m,
-            illuminance: frame.solar_illuminance_lux,
-            colour: frame.solar_colour,
-            profile: frame.profile_epoch,
-            aerosol: frame.aerosol.unwrap_or_default(),
+            direction: frame.toward_sun(),
+            altitude: frame.camera_altitude_m(),
+            illuminance: frame.solar_illuminance_lux(),
+            colour: frame.solar_colour(),
+            profile: frame.profile_epoch(),
+            aerosol: frame.aerosol().unwrap_or_default(),
             night: frame.nightglow_active(),
             ground: frame.ground_record(),
         }

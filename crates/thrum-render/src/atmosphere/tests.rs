@@ -33,6 +33,23 @@ fn sample_admission_and_direct_transport_have_physical_limits() {
     }
 }
 
+#[test]
+fn secondary_transport_and_sampling_share_the_primary_height_datum() {
+    let primary = AtmosphereFrame::new([0.0, 1.0, 0.0], 127_000.0, [1.0; 3], 40.0, 1)
+        .expect("valid Earth sample");
+    let (near, sampling) = primary.secondary(Some(12.0), 2.0, -4.0);
+    assert_eq!(near.camera_altitude_m(), 30.0);
+    assert_eq!(sampling, 24.0);
+    let (below, sampling) = primary.secondary(Some(12.0), -32.0, -34.0);
+    assert_eq!(below.camera_altitude_m(), 0.0);
+    assert_eq!(sampling, -6.0);
+    let (unsubmitted, sampling) = primary.secondary(None, 110_000.0, 110_002.0);
+    assert_eq!(unsubmitted.camera_altitude_m(), 100_000.0);
+    assert_eq!(sampling, 110_002.0);
+    assert_eq!(primary.camera_altitude_m(), 40.0);
+    assert_eq!(primary.directional(), near.directional());
+}
+
 /// A sky drawn twice as bright is so by day, and as it is after the Sun has set and by moonlight.
 #[test]
 fn a_brighter_sky_is_brighter_only_by_day() {
@@ -56,7 +73,7 @@ fn a_brighter_sky_is_brighter_only_by_day() {
 fn named_airs_hold_their_visual_range() {
     assert!((super::spectrum::WAVELENGTHS_NM[4] - 550.0).abs() < 1.0);
     let range = |air: super::Aerosol| {
-        3.912 / (air.extinction_at(550.0) + super::CLEAN_AIR_550_PER_M) / 1_000.0
+        3.912 / (air.extinction_at(550.0) + super::aerosol::CLEAN_AIR_550_PER_M) / 1_000.0
     };
     for (air, kilometres) in [
         (super::Aerosol::CLEAR, 100.0),
@@ -70,7 +87,7 @@ fn named_airs_hold_their_visual_range() {
             range(air)
         );
     }
-    let packed = |air: super::Aerosol| (air.scattered, air.asymmetry);
+    let packed = |air: super::Aerosol| (air.scattered(), air.asymmetry());
     assert_eq!(packed(super::Aerosol::ORDINARY), (0.97, 0.65));
     let named = super::Aerosol::new(5e-5, 1.3).expect("air");
     assert_eq!(packed(named), packed(super::Aerosol::default()));

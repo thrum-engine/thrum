@@ -18,13 +18,13 @@ use super::{
 use crate::{
     binding,
     device::{PipelineDevice, RenderPipeline},
+    features::programs::Shader,
     graph::{
         Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
         ResourceId, ResourceScope, TextureKind,
     },
     pass_key::{PassKey, PipelineRole},
     pick::{PickPass, PickView, Thing},
-    shaders::Shader,
 };
 
 /// The colours of the marks that are seen, and their numbers.

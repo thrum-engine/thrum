@@ -424,7 +424,7 @@ impl TracedReflectionView {
             ],
             immediate_size: 0,
         });
-        let shader = crate::shaders::compile_ray_reflection_view(
+        let shader = crate::features::programs::compile_ray_reflection_view(
             device,
             &environment.shader_source,
             &hit_radiance.shader_source(1),
@@ -571,7 +571,7 @@ mod layout_tests {
             ],
         );
 
-        let env_lib = crate::atmosphere::products::library(false);
+        let env_lib = crate::atmosphere::products::program::library(false);
         let reflection_src = format!(
             "{}\n{}\n{}\n{}\n{}",
             HitRadianceProducts::SHADER_ENABLE,

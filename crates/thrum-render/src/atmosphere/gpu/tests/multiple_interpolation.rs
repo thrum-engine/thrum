@@ -1,6 +1,7 @@
 //! Same-model GPU diagnostic: change only M's Sun-mu column count. This does
 //! not qualify the isotropic closure, transport quadrature or spectral model.
-use super::super::{AtmospherePrepared, EARTH, LUT_SHADER, prepare_compute};
+use super::super::{AtmospherePrepared, prepare_compute};
+use crate::atmosphere::{spectrum::EARTH, transport::LUT_SHADER};
 use crate::pass_key::AtmosphereStage;
 use crate::shader_constants::{ATMOSPHERE_EXTENTS as EXTENTS, ATMOSPHERE_PLANES as LUT_PLANES};
 use crate::{atmosphere::AtmosphereFrame, synthetic::SyntheticView};

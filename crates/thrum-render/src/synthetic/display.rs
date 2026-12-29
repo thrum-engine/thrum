@@ -342,11 +342,14 @@ impl Tone {
         let shader = if let Text::Lens(text) | Text::Made(text) = text {
             crate::shaders::compile_effect(device, "display through a lens", text)
         } else if pattern {
-            crate::shaders::Shader::DisplayPattern.compile(device, "synthetic authored SDR display")
+            crate::features::programs::Shader::DisplayPattern
+                .compile(device, "synthetic authored SDR display")
         } else if glow {
-            crate::shaders::Shader::DisplayGlow.compile(device, "synthetic authored SDR display")
+            crate::features::programs::Shader::DisplayGlow
+                .compile(device, "synthetic authored SDR display")
         } else {
-            crate::shaders::Shader::Display.compile(device, "synthetic authored SDR display")
+            crate::features::programs::Shader::Display
+                .compile(device, "synthetic authored SDR display")
         };
         let pipeline = display_pipeline(
             device,

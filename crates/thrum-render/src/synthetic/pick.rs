@@ -332,7 +332,7 @@ impl PreparedSynthetic {
     /// Read the solid things' depth at the pixel.
     fn hold_depth(&self, depth: &wgpu::TextureView, probes: &mut Probes<'_>) -> Option<u64> {
         let site = self.capabilities.site();
-        let shader = crate::shaders::Shader::PickDepth.compile(site, "pick depth");
+        let shader = crate::features::programs::Shader::PickDepth.compile(site, "pick depth");
         let pipeline = site.compute(&wgpu::ComputePipelineDescriptor {
             label: Some("pick depth"),
             layout: None,

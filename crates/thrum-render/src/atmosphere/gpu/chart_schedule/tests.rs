@@ -212,7 +212,7 @@ fn discontinuities_publish_the_current_snapshot() {
         ),
         (
             Inputs {
-                aerosol: crate::atmosphere::Aerosol::new(control.aerosol.extinction_550_per_m, 1.0)
+                aerosol: crate::atmosphere::Aerosol::new(control.aerosol.extinction_at(550.0), 1.0)
                     .unwrap(),
                 ..control
             },

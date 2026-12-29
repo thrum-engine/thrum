@@ -6,10 +6,15 @@ mod mixed_overlay;
 use thrum_test_support::readback::{Mip, Readback};
 
 fn sun(elevation: f32, illuminance: f32, colour: [f32; 3]) -> AtmosphereFrame {
+    sun_at(elevation, 0.0, illuminance, colour)
+}
+
+fn sun_at(elevation: f32, azimuth: f32, illuminance: f32, colour: [f32; 3]) -> AtmosphereFrame {
     let (sin, cos) = elevation.to_radians().sin_cos();
+    let (z, x) = azimuth.sin_cos();
     let colour = glam::Vec3::from_array(colour);
     let colour = (colour / colour.dot(crate::abi::light::LUMA)).to_array();
-    AtmosphereFrame::new([cos, sin, 0.0], illuminance, colour, 40.0, 1).unwrap()
+    AtmosphereFrame::new([cos * x, sin, cos * z], illuminance, colour, 40.0, 1).unwrap()
 }
 
 fn moving(step: f32) -> AtmosphereFrame {

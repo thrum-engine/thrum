@@ -611,7 +611,8 @@ impl ShadowPrepared {
             bind_group_layouts: &[Some(&view_layout), Some(instance_layout)],
             immediate_size: 0,
         });
-        let shader = crate::shaders::Shader::Shadow.compile(device, "synthetic Sun caster");
+        let shader =
+            crate::features::programs::Shader::Shadow.compile(device, "synthetic Sun caster");
         let depth = |depth_compare| {
             Some(wgpu::DepthStencilState {
                 format: store.format(),

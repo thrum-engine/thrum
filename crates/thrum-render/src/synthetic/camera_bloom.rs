@@ -10,6 +10,7 @@ use wgpu::util::DeviceExt;
 use super::{GraphTextures, RenderError, SCENE_FORMAT};
 use crate::binding;
 use crate::device::{PipelineDevice, PipelineInput};
+use crate::features::programs::Shader;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, PassBody, PassScope,
     PipelineKey, ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
@@ -18,7 +19,6 @@ use crate::pass_key::{
     PassKey, PipelineRole,
     stages::{BloomStage, MAX_MIPS},
 };
-use crate::shaders::Shader;
 use crate::timing::GpuTimings;
 
 const GLOW_BYTES: u64 = size_of::<GlowParams>() as u64;

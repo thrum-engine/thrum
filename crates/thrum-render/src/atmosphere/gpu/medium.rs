@@ -12,7 +12,7 @@ use crate::{binding, records::VolumeHistory, shaders::wgsl};
 pub struct ViewVolumeMediumTarget {
     /// A sampled/storage 2D array, in view-volume cell order.
     pub coefficients: wgpu::Texture,
-    pub(super) grid: super::view_volume::DepthGrid,
+    pub(super) grid: crate::render_config::DepthGrid,
     /// The bind group zero inputs consumed by the sampling WGSL.
     pub observer: wgpu::Buffer,
     /// The submitted-history and current jitter record consumed by the sampling WGSL.
@@ -39,7 +39,7 @@ impl ViewVolumeMediumTarget {
     pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
         let stages = wgpu::ShaderStages::COMPUTE;
         [
-            binding::uniform(0, stages, super::UNIFORM_BYTES),
+            binding::uniform(0, stages, super::uniform::UNIFORM_BYTES),
             binding::uniform(1, stages, size_of::<VolumeHistory>() as u64),
             storage(2),
         ]
@@ -52,9 +52,9 @@ impl ViewVolumeMediumTarget {
             label: Some("view volume medium target"),
             layout,
             entries: &[
-                super::view_volume::buffer_entry(0, &self.observer),
-                super::view_volume::buffer_entry(1, &self.history),
-                super::view_volume::texture_entry(2, &array_view(&self.coefficients)),
+                super::uniform::buffer_entry(0, &self.observer),
+                super::uniform::buffer_entry(1, &self.history),
+                super::uniform::texture_entry(2, &array_view(&self.coefficients)),
             ],
         })
     }

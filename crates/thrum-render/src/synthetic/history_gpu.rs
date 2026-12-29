@@ -138,7 +138,8 @@ impl TransformHistory {
                 ],
             })
         });
-        let shader = crate::shaders::Shader::History.compile(device, "synthetic history publisher");
+        let shader = crate::features::programs::Shader::History
+            .compile(device, "synthetic history publisher");
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("synthetic history publisher"),
             bind_group_layouts: &[Some(&writer_layout)],

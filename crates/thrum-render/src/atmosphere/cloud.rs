@@ -485,3 +485,20 @@ impl CloudPrepared {
 
 #[cfg(test)]
 mod tests;
+
+impl crate::render_config::CloudVariant {
+    pub(crate) fn from_provider(provider: Option<&SunOpticalDepth>) -> Self {
+        match provider {
+            Some(field) if field.has_ground_band() => {
+                if field.gpu_written() {
+                    Self::GpuGround
+                } else {
+                    Self::SampledGround
+                }
+            }
+            Some(field) if field.gpu_written() => Self::Gpu,
+            Some(_) => Self::Sampled,
+            None => Self::Absent,
+        }
+    }
+}

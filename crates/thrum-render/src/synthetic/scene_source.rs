@@ -2,7 +2,7 @@
 //! [`crate::contribution::SceneSurface`] lends to contributions.
 
 use super::air_shadow;
-use crate::atmosphere::overlay::{self, Lighting};
+use crate::atmosphere::charts::{self as overlay, Lighting};
 use crate::capabilities::{
     AmbientOcclusionMethod, LampShadowMethod, ShadowSelection, SunShadowMethod,
 };
@@ -31,7 +31,7 @@ impl MappedSunFilter {
 }
 
 pub(super) fn camera_sheet(device: &PipelineDevice) -> PipelineInput<wgpu::ShaderModule> {
-    crate::shaders::Shader::MonitorSheet.compile(device, "publish in-world camera")
+    crate::features::programs::Shader::MonitorSheet.compile(device, "publish in-world camera")
 }
 
 /// Prepare one coherent forward source, shader module and entry selection.
@@ -87,12 +87,12 @@ pub(super) fn prepare(
         view_sheet,
         rain,
     };
-    let (source, module) = crate::shaders::Shader::Scene(variant).compile_with_source(
+    let (source, module) = crate::features::programs::Shader::Scene(variant).compile_with_source(
         device,
         "prepared synthetic shader ABI2",
         fail_pipeline,
     );
-    let source = variant.contributed(crate::shaders::Shader::Scene, source);
+    let source = variant.contributed(crate::features::programs::Shader::Scene, source);
     let entry = match shadowed {
         SunShadows::Enabled => "shadowed_fragment",
         SunShadows::Disabled => "fragment",
@@ -261,7 +261,9 @@ pub(super) fn cloud_variant(
 ) -> String {
     if variant.present() {
         if variant.gpu() || variant.ground() {
-            source.push_str(&variant.forward_source(charts));
+            source.push_str(
+                &variant.forward_source(charts.space(crate::light_group::GROUND_BAND_MAPPING)),
+            );
         } else {
             source.push_str(crate::atmosphere::CLOUD_SHADER_SOURCE);
         }
@@ -560,7 +562,7 @@ fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass, reader: &st
     );
     let source = if let crate::shaders::AtmosphereVariant::ViewVolume(grid) = variant.atmosphere {
         let resolve = if variant.shadows == SunShadows::Enabled {
-            crate::atmosphere::gpu::view_volume::forward_resolve_source(
+            crate::atmosphere::volume::forward_resolve_source(
                 variant.mapped_sun,
                 variant.sun,
                 variant.cloud,
@@ -570,7 +572,7 @@ fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass, reader: &st
         };
         let aerial = format!(
             "{}{resolve}",
-            crate::atmosphere::gpu::view_volume::aerial_source(grid),
+            crate::atmosphere::volume::aerial_source(grid),
         );
         compose_aerial(true, &aerial, surface, variant.lighting, pass, traced_sun)
     } else {
@@ -717,7 +719,9 @@ fn late_far_light(at: vec3<f32>, normal: vec3<f32>, sky: vec3<f32>) -> vec3<f32>
 #[cfg(test)]
 pub(crate) mod fixtures {
     pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
-        crate::shaders::Shader::Scene(variant).source().into_owned()
+        crate::features::programs::Shader::Scene(variant)
+            .source()
+            .into_owned()
     }
     fn with_table(mut source: String) -> String {
         source.push_str(crate::contribution::TABLE_MATERIAL_WGSL);
@@ -812,7 +816,8 @@ mod tests {
     }
     #[test]
     fn a_late_draw_reads_the_light_of_every_scene() {
-        use crate::shaders::{AtmosphereVariant, CloudVariant, light_variants};
+        use crate::features::programs::light_variants;
+        use crate::shaders::{AtmosphereVariant, CloudVariant};
         use wgpu::naga;
 
         let mut scenes = light_variants().to_vec();
@@ -855,7 +860,7 @@ mod tests {
         use wgpu::naga;
 
         for backend in [wgpu::Backend::Metal, wgpu::Backend::BrowserWebGpu] {
-            let mut recipe = crate::shaders::light_variants()[0];
+            let mut recipe = crate::features::programs::light_variants()[0];
             recipe.mapped_sun = MappedSunFilter::for_main_view(backend, false);
             let stock = super::fixtures::main_source(recipe);
             assert!(stock.contains("fn terrain_shadow_aperture() -> f32 { return 1.0; }"));
@@ -893,7 +898,7 @@ mod tests {
                 let shadows = SunShadows::from(shadows);
                 let selection =
                     ShadowSelection::resolve(sun, lamps, RayStructureSelection::Enabled);
-                let mut recipe = crate::shaders::light_variants()[0];
+                let mut recipe = crate::features::programs::light_variants()[0];
                 recipe.lighting = super::Lighting::Clear;
                 recipe.cloud = crate::shaders::CloudVariant::Absent;
                 recipe.atmosphere = crate::shaders::AtmosphereVariant::Shadowed;
@@ -919,7 +924,7 @@ mod tests {
         use wgpu::naga;
         for atmosphere in [false, true] {
             for shadowed in [false, true] {
-                let mut recipe = crate::shaders::light_variants()[0];
+                let mut recipe = crate::features::programs::light_variants()[0];
                 recipe.lighting = super::Lighting::Clear;
                 recipe.cloud = crate::shaders::CloudVariant::Absent;
                 recipe.atmosphere =

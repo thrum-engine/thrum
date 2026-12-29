@@ -2,20 +2,8 @@
 
 use super::{gpu::AtmospherePrepared, overlay::ChartBindings};
 use crate::binding;
-use crate::shaders::wgsl;
-
-/// The program and its resources are selected together. An alternate
-/// group changes declarations only, including borrowed cloud records.
-#[derive(Clone, Copy, Debug)]
-struct ProductProgram {
-    reflection: bool,
-    far_aerial: bool,
-    grid: Option<super::gpu::view_volume::DepthGrid>,
-    lighting: super::overlay::Lighting,
-    charts: ChartBindings,
-    surface_sky: bool,
-    cloud: Option<crate::render_config::CloudVariant>,
-}
+pub(crate) mod program;
+use program::ProductProgram;
 
 /// Read-only atmosphere products, created on the contribution's request.
 ///
@@ -431,102 +419,6 @@ pub(crate) fn create(
         exposure: exposure.clone(),
         entries,
         ground_band: field_band.then_some(ground_band),
-    }
-}
-
-pub(crate) fn library(far_aerial: bool) -> String {
-    ProductProgram {
-        reflection: true,
-        far_aerial,
-        grid: None,
-        lighting: super::overlay::Lighting::Clear,
-        charts: ChartBindings::Uniform,
-        surface_sky: false,
-        cloud: None,
-    }
-    .source(0)
-}
-
-impl ProductProgram {
-    fn source(self, group: u32) -> String {
-        let Self {
-            reflection: _,
-            far_aerial,
-            grid,
-            lighting,
-            charts,
-            surface_sky,
-            cloud,
-        } = self;
-        let far_sky = if grid.is_some() {
-            wgsl!("atmosphere/products_terminal.wgsl")
-        } else if lighting == super::overlay::Lighting::OverlayAndHaze {
-            wgsl!("atmosphere/overlay_aerial_terminal.wgsl")
-        } else {
-            "fn environment_far_sky(direction: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
-            return environment_clear_sky_radiance(direction);
-        }"
-        };
-        let far = if far_aerial {
-            format!(
-                "{}\n{far_sky}",
-                wgsl!("atmosphere/products_aerial_far.wgsl")
-            )
-        } else {
-            wgsl!("atmosphere/products_aerial.wgsl").to_owned()
-        };
-        let products = format!(
-            "{}\n{}\n{}{}{}",
-            wgsl!("directional_light.wgsl"),
-            wgsl!("environment_light.wgsl"),
-            wgsl!("atmosphere/products.wgsl"),
-            far,
-            super::overlay::reflection_product(lighting)
-        );
-        let sample = if grid.is_some() {
-            wgsl!("atmosphere/volume_sample.wgsl")
-        } else {
-            wgsl!("synthetic_aerial_sample.wgsl")
-        };
-        let decode = if grid.is_some() {
-            wgsl!("atmosphere/volume_aerial_decode.wgsl")
-        } else if lighting == super::overlay::Lighting::OverlayAndHaze {
-            wgsl!("atmosphere/overlay_aerial_decode.wgsl")
-        } else {
-            wgsl!("synthetic_aerial_decode.wgsl")
-        };
-        let grid =
-            grid.map_or_default(|depth| depth.source(super::gpu::view_volume::NEAR_INTERVALS));
-        let source = format!(
-            "const ENVIRONMENT_GROUP: u32 = {group}u;\n{}\n{}\n{}\n{}\n{products}\n{}\n{}\n{sample}\n{}\n{decode}\n{grid}",
-            wgsl!("atmosphere/storage.wgsl"),
-            wgsl!("atmosphere/geometry.wgsl"),
-            wgsl!(@common_body wgsl!(@bytes "atmosphere/sky_azimuth.wgsl")),
-            wgsl!("atmosphere/irradiance.wgsl"),
-            wgsl!("synthetic_sun.wgsl"),
-            wgsl!("atmosphere/aerial_record.wgsl"),
-            wgsl!("atmosphere/aerial_beyond.wgsl"),
-        );
-        let sky = if surface_sky && lighting != super::overlay::Lighting::Clear {
-            "let ray = sky_cube_direction(direction, textureDimensions(sky_reflection, 0).x);
-         let encoded = textureSampleLevel(sky_reflection, sky_reflection_sampler, ray, 0.0);
-         return sample_overlay_reflection(encoded, ray, 0.0,
-             atmosphere.sun_lux.w*atmosphere.colour_brightness.rgb*seen_brightness(atmosphere,encoded.rgb/SKY_LUT_GAIN));"
-        } else {
-            "return environment_clear_sky_radiance(direction);"
-        };
-        let source = format!(
-            "{source}\nfn environment_sky_radiance(direction: vec3<f32>) -> vec3<f32> {{ {sky} }}"
-        );
-        let mut source = if lighting == super::overlay::Lighting::Clear {
-            source
-        } else {
-            charts.source(&source, group)
-        };
-        if let Some(cloud) = cloud {
-            source.push_str(&cloud.sampling_source_for(group, "atmosphere"));
-        }
-        source
     }
 }
 

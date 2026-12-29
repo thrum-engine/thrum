@@ -1,178 +1,31 @@
+use super::uniform::{UNIFORM_BYTES, buffer_entry, texture_entry};
 use crate::{
     atmosphere::camera::Camera,
     atmosphere::{CloudPrepared, EnvironmentEpoch, SunOpticalDepth},
     binding,
     graph::{Access, AccessKind, FrameGraph, GraphError, ResourceDescriptor, ResourceScope},
+    lighting::programs::Shader,
     records::VolumeHistory,
-    shaders::{CloudVariant, Shader, wgsl},
+    shaders::CloudVariant,
 };
 use glam::{Mat4, Vec4};
 
-const INTERVALS: u32 = 80;
-pub(crate) const NEAR_INTERVALS: u32 = 40;
-pub(crate) const RESOLVE_INTERVALS: u32 = INTERVALS;
-pub(crate) const RESOLVE_BANK_LAYERS: u32 = RESOLVE_INTERVALS + 1;
-const NEAR_DISTANCE: f32 = 500.0;
-const HISTORY_GAIN: f32 = 262_144.0;
-const WIDTH: u32 = 160;
-const HEIGHT: u32 = 90;
-
-pub(crate) fn base_layers(depth_factor: u8) -> u32 {
-    INTERVALS * u32::from(depth_factor) + 2
+pub(super) struct Inputs<'a> {
+    pub(super) depth_factor: u8,
+    pub(super) grid: Option<DepthGrid>,
+    pub(super) uniform: &'a wgpu::Buffer,
+    pub(super) transmittance: &'a wgpu::TextureView,
+    pub(super) multiple_scattering: &'a wgpu::Texture,
+    pub(super) aerial_views: &'a [wgpu::TextureView; 2],
+    pub(super) aerial_sampler: &'a wgpu::Sampler,
+    pub(super) aerosol: &'a wgpu::Buffer,
+    pub(super) night: &'a crate::atmosphere::night::NightProfile,
 }
 
-pub(super) fn extent(depth_factor: u8) -> [u32; 3] {
-    [
-        WIDTH,
-        HEIGHT,
-        base_layers(depth_factor) + RESOLVE_BANK_LAYERS,
-    ]
-}
-
-pub(crate) use crate::render_config::DepthGrid;
-
-impl DepthGrid {
-    pub(in crate::atmosphere) fn source(self, near: u32) -> String {
-        let layers = near * 2;
-        let logarithmic = matches!(self, Self::Logarithmic);
-        format!(
-            "const VOLUME_LOG_DEPTH = {logarithmic};\nconst VOLUME_INTERVALS = {layers}u;\nconst VOLUME_NEAR_LAYERS = {near}u;\n\
-         const VOLUME_RESOLVE_INTERVALS = {RESOLVE_INTERVALS}u;\n\
-         const VOLUME_RESOLVE_BANK_LAYERS = {RESOLVE_BANK_LAYERS}u;\n\
-         const VOLUME_NEAR_DISTANCE = {NEAR_DISTANCE:?};\nconst VOLUME_HISTORY_GAIN = {HISTORY_GAIN:?};\n{}",
-            wgsl!("atmosphere/volume_grid.wgsl")
-        )
-    }
-}
-
-pub(crate) fn aerial_source(grid: DepthGrid) -> String {
-    format!(
-        "{}{}",
-        concat!(
-            wgsl!("records/observer.wgsl"),
-            wgsl!(@bytes "synthetic_aerial.wgsl"),
-            wgsl!(@file "atmosphere/aerial_record.wgsl"),
-            wgsl!(@file "synthetic/forward/aerial_uv.wgsl"),
-            wgsl!(@bytes "atmosphere/volume_sample.wgsl"),
-            wgsl!(@bytes "atmosphere/aerial_beyond.wgsl"),
-            wgsl!(@bytes "atmosphere/volume_aerial_decode.wgsl")
-        ),
-        grid.source(NEAR_INTERVALS)
-    )
-}
-
-pub(crate) fn forward_resolve_source(
-    mapped_sun: crate::synthetic::scene_source::MappedSunFilter,
-    sun: crate::capabilities::SunShadowMethod,
-    cloud: CloudVariant,
-) -> String {
-    use crate::synthetic::scene_source::MappedSunFilter;
-    let terrain = if sun == crate::capabilities::SunShadowMethod::Traced {
-        "fn forward_air_terrain_visibility(point: vec3<f32>, depth: f32) -> f32 {
-    let direction = light.direction_to_light.xyz;
-    return select(1.0, 0.0, shadow_ray_blocked(point, direction, 1e30));
-}\n"
-    } else if matches!(
-        mapped_sun,
-        MappedSunFilter::LocalScalar | MappedSunFilter::WideScalar | MappedSunFilter::TerrainScalar
-    ) {
-        "fn forward_air_cascade(index: u32, point: vec3<f32>) -> f32 {
-    let clip = shadows.light_view_proj[index] * vec4(point, 1.0);
-    let p = clip.xyz / clip.w;
-    let uv = p.xy * vec2(0.5, -0.5) + vec2(0.5);
-    if any(uv < vec2(0.0)) || any(uv > vec2(1.0)) || p.z < 0.0 || p.z > 1.0 {
-        return 1.0;
-    }
-    let compare_depth = p.z + shadows.cascade_metrics[index].w;
-    let size = f32(textureDimensions(shadow_maps).x);
-    let coord = uv * size - 0.5;
-    let base = floor(coord);
-    let frac = coord - base;
-    let extent = vec2(size - 1.0);
-    let c00 = vec2<i32>(clamp(base, vec2(0.0), extent));
-    let c10 = vec2<i32>(clamp(base + vec2(1.0, 0.0), vec2(0.0), extent));
-    let c01 = vec2<i32>(clamp(base + vec2(0.0, 1.0), vec2(0.0), extent));
-    let c11 = vec2<i32>(clamp(base + vec2(1.0), vec2(0.0), extent));
-    let depths = vec4(
-        textureLoad(shadow_maps, c00, i32(index), 0),
-        textureLoad(shadow_maps, c10, i32(index), 0),
-        textureLoad(shadow_maps, c01, i32(index), 0),
-        textureLoad(shadow_maps, c11, i32(index), 0));
-    let lit = select(vec4(0.0), vec4(1.0), vec4(compare_depth) >= depths);
-    return mix(mix(lit.x, lit.y, frac.x), mix(lit.z, lit.w, frac.x), frac.y);
-}
-fn forward_air_terrain_visibility(point: vec3<f32>, depth: f32) -> f32 {
-    let choice = sun_cascade_choice(shadows.profile, shadows.cascade_metrics[0].x, depth);
-    if choice.fade >= 1.0 { return 1.0; }
-    var value = forward_air_cascade(choice.layer, point);
-    if choice.blend > 0.0 {
-        value = mix(value, forward_air_cascade(choice.layer + 1u, point), choice.blend);
-    }
-    return mix(value, 1.0, choice.fade);
-}\n"
-    } else {
-        "fn forward_air_cascade(index: u32, point: vec3<f32>) -> f32 {
-    let clip = shadows.light_view_proj[index] * vec4(point, 1.0);
-    let p = clip.xyz / clip.w;
-    let uv = p.xy * vec2(0.5, -0.5) + vec2(0.5);
-    if any(uv < vec2(0.0)) || any(uv > vec2(1.0)) || p.z < 0.0 || p.z > 1.0 {
-        return 1.0;
-    }
-    let compare_depth = p.z + shadows.cascade_metrics[index].w;
-    let size = f32(textureDimensions(shadow_maps).x);
-    let coord = uv * size - 0.5;
-    let base = floor(coord);
-    let frac = coord - base;
-    let extent = vec2(size - 1.0);
-    var depths: vec4<f32>;
-    if all(base >= vec2(0.0)) && all(base + vec2(1.0) <= extent) {
-        depths = textureGather(shadow_maps, shadow_filter_sampler, (base + 1.0) / size, i32(index)).wzxy;
-    } else {
-        let c00 = vec2<i32>(clamp(base, vec2(0.0), extent));
-        let c10 = vec2<i32>(clamp(base + vec2(1.0, 0.0), vec2(0.0), extent));
-        let c01 = vec2<i32>(clamp(base + vec2(0.0, 1.0), vec2(0.0), extent));
-        let c11 = vec2<i32>(clamp(base + vec2(1.0), vec2(0.0), extent));
-        depths = vec4(
-            textureLoad(shadow_maps, c00, i32(index), 0),
-            textureLoad(shadow_maps, c10, i32(index), 0),
-            textureLoad(shadow_maps, c01, i32(index), 0),
-            textureLoad(shadow_maps, c11, i32(index), 0));
-    }
-    let lit = select(vec4(0.0), vec4(1.0), vec4(compare_depth) >= depths);
-    return mix(mix(lit.x, lit.y, frac.x), mix(lit.z, lit.w, frac.x), frac.y);
-}
-fn forward_air_terrain_visibility(point: vec3<f32>, depth: f32) -> f32 {
-    let choice = sun_cascade_choice(shadows.profile, shadows.cascade_metrics[0].x, depth);
-    if choice.fade >= 1.0 { return 1.0; }
-    var value = forward_air_cascade(choice.layer, point);
-    if choice.blend > 0.0 {
-        value = mix(value, forward_air_cascade(choice.layer + 1u, point), choice.blend);
-    }
-    return mix(value, 1.0, choice.fade);
-}\n"
-    };
-    // Cloud and fog optical depth are already applied once when integrating U(z) in
-    // view_volume.wgsl (cloud_vis on dry air, ground_medium's tau on medium.y).
-    // Resolve only terrain visibility along [0, d] here, matching volume_medium_visibility.
-    let visibility = if cloud.ground() {
-        "fn forward_air_sun_visibility(point: vec3<f32>, depth: f32) -> f32 {
-    let band = ground_band_sample(point);
-    if band.z >= 1.0 && band.y == 0.0 { return 0.0; }
-    let local = forward_air_terrain_visibility(point, depth);
-    return mix(local, min(local, band.y), band.z);
-}\n"
-    } else {
-        "fn forward_air_sun_visibility(point: vec3<f32>, depth: f32) -> f32 {
-    return forward_air_terrain_visibility(point, depth);
-}\n"
-    };
-    let mapped = sun == crate::capabilities::SunShadowMethod::Maps;
-    format!(
-        "{terrain}{visibility}const VOLUME_MAPPED_SUN = {mapped};\n{}",
-        wgsl!("atmosphere/volume_forward_resolve.wgsl")
-    )
-}
-
+pub(crate) use crate::atmosphere::volume::{
+    DepthGrid, NEAR_INTERVALS, RESOLVE_INTERVALS, base_layers,
+};
+use crate::atmosphere::volume::{HEIGHT, INTERVALS, WIDTH};
 const MOTION_BYTES: u64 = size_of::<VolumeHistory>() as u64;
 
 #[derive(Clone)]
@@ -217,20 +70,6 @@ pub(crate) struct ViewVolume {
     phase: u16,
 }
 
-pub(super) fn texture_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry {
-        binding,
-        resource: wgpu::BindingResource::TextureView(view),
-    }
-}
-
-pub(super) fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry {
-        binding,
-        resource: buffer.as_entire_binding(),
-    }
-}
-
 pub(super) fn read_texture(
     binding: u32,
     dimension: wgpu::TextureViewDimension,
@@ -250,96 +89,6 @@ fn write_volume(binding: u32) -> wgpu::BindGroupLayoutEntry {
         wgpu::StorageTextureAccess::WriteOnly,
         wgpu::TextureFormat::Rgba16Float,
         wgpu::TextureViewDimension::D2Array,
-    )
-}
-
-pub(crate) fn source(
-    cascades: bool,
-    cloud: CloudVariant,
-    medium_grid: Option<DepthGrid>,
-    near: u32,
-) -> String {
-    let medium = medium_grid.is_some();
-    let exchange = if cloud.gpu() {
-        concat!(
-            wgsl!("environment_light.wgsl"),
-            wgsl!("atmosphere/volume_sky_light.wgsl")
-        )
-    } else {
-        "fn volume_sky_light() -> vec2<f32> { return vec2(0.0); }
-         fn volume_sky_cover(world_y: f32) -> f32 { return 0.0; }"
-    };
-    let ground = cloud.ground();
-    let cascade = if cascades {
-        concat!(
-            wgsl!("records/shadow_cascades.wgsl"),
-            wgsl!("atmosphere/volume_cascade.wgsl")
-        )
-    } else {
-        "fn volume_terrain_visibility(point: vec3<f32>, depth: f32) -> f32 { return 1.0; }
-         fn volume_cascade_fade(depth: f32) -> f32 { return 1.0; }"
-    };
-    let cloud = if cloud.present() {
-        let source = cloud.sampling_source();
-        let direction = if cloud.gpu() {
-            "cloud_field.path_border.xyz"
-        } else {
-            "aerial_frame.sun_lux.xyz"
-        };
-        let hits_band = if ground {
-            "fn volume_cloud_hits_band(p0: vec2<f32>, p1: vec2<f32>) -> bool {\n\
-                 return all(max(p0, p1) > ground_band_mapping.region.xy)\n\
-                     && all(min(p0, p1) < ground_band_mapping.region.zw);\n\
-             }"
-        } else {
-            "fn volume_cloud_hits_band(p0: vec2<f32>, p1: vec2<f32>) -> bool { return false; }"
-        };
-        format!(
-            "@group(1) @binding(3) var<uniform> aerial_frame: Atmosphere;\n\
-             @group(1) @binding(4) var aerial_sampler: sampler;\n{source}\n\
-             fn volume_cloud_path() -> vec3<f32> {{\n\
-                 if !cloud_path_supported() {{ return vec3(0.0); }}\n\
-                 return {direction};\n\
-             }}\n{hits_band}\n{}",
-            wgsl!("atmosphere/volume_cloud_segment.wgsl")
-        )
-    } else {
-        "fn volume_cloud_projection(direction: vec3<f32>) -> f32 { return -1.0; }\n\
-         fn volume_cloud_visibility(eye: vec3<f32>, direction: vec3<f32>,\n\
-             projection: f32, start: f32, end: f32) -> f32 { return 1.0; }"
-            .to_owned()
-    };
-    let medium_code = if medium {
-        wgsl!("atmosphere/volume_medium.wgsl")
-    } else {
-        "fn medium_cell(xy: vec2<i32>, layer: u32, reproj: VolumeReproj) -> vec4<f32> { return vec4(0.0); }"
-    };
-    let surface = if ground {
-        "fn volume_ground_visibility(point: vec3<f32>, depth: f32) -> f32 {
-            let band = ground_band_sample(point);
-            return mix(1.0, band.y, band.z * volume_cascade_fade(depth));
-        }
-         fn volume_medium_visibility(point: vec3<f32>, depth: f32) -> f32 {
-            let band = ground_band_sample(point);
-            // A band cell can straddle the crest. Resolve foreground
-            // blockers at cascade resolution while retaining distant
-            // terrain outside the shadow maps. Both estimate visibility
-            // of the same Sun, so use one bound, never their product.
-            if band.z >= 1.0 && band.y == 0.0 { return 0.0; }
-            let local = volume_terrain_visibility(point, depth);
-            return mix(local, min(local, band.y), band.z);
-        }"
-    } else {
-        "fn volume_ground_visibility(point: vec3<f32>, depth: f32) -> f32 { return 1.0; }
-         fn volume_medium_visibility(point: vec3<f32>, depth: f32) -> f32 {
-            return volume_terrain_visibility(point, depth);
-        }"
-    };
-    format!(
-        "{}\n{}{}\n{cascade}\n{cloud}\n{exchange}\n{surface}\nconst VOLUME_HAS_MEDIUM = {medium};\n{medium_code}",
-        super::aerosol::aerial_source(wgsl!("atmosphere/view_volume.wgsl")),
-        wgsl!("atmosphere/volume_history.wgsl"),
-        medium_grid.unwrap_or(DepthGrid::Quadratic).source(near),
     )
 }
 
@@ -388,7 +137,8 @@ impl ViewVolume {
 
     pub(super) fn storage(
         &self,
-        air: &super::AtmospherePrepared,
+        aerial: &[wgpu::Texture; 2],
+        optics_bytes: u64,
     ) -> crate::atmosphere::ViewVolumeStorage {
         let bytes = |texture: &wgpu::Texture| {
             let texels = texture.size();
@@ -405,11 +155,11 @@ impl ViewVolume {
         let mut resources = [
             (
                 "view volume in-scatter and terminal pair",
-                bytes(&air.aerial_textures[0]),
+                bytes(&aerial[0]),
             ),
             (
                 "view volume transmittance and night in-scatter",
-                bytes(&air.aerial_textures[1]),
+                bytes(&aerial[1]),
             ),
             (
                 "view volume low bands history A",
@@ -428,10 +178,7 @@ impl ViewVolume {
                 bytes(&self.histories[1][1]),
             ),
             ("view volume history camera", self.motion.size()),
-            (
-                "atmosphere aerosol",
-                air.aerosol.as_ref().expect("volume optics").size(),
-            ),
+            ("atmosphere aerosol", optics_bytes),
         ]
         .to_vec();
         if let Some((medium, _)) = &self.medium {
@@ -450,7 +197,7 @@ impl ViewVolume {
 
     pub(super) fn new(
         device: &crate::device::PipelineDevice,
-        air: &super::AtmospherePrepared,
+        air: &Inputs<'_>,
         cascades: bool,
         cloud: Option<(&SunOpticalDepth, &CloudPrepared)>,
         sky: &wgpu::Buffer,
@@ -462,11 +209,11 @@ impl ViewVolume {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let intervals = INTERVALS * u32::from(air.frame.volume_depth_factor);
-        let medium = air.frame.medium.map(|m| {
+        let intervals = INTERVALS * u32::from(air.depth_factor);
+        let medium = air.grid.map(|grid| {
             (
                 super::medium::coefficients(device, WIDTH, HEIGHT, intervals / 2),
-                m.grid,
+                grid,
             )
         });
         let histories = std::array::from_fn(|_| {
@@ -502,7 +249,7 @@ impl ViewVolume {
             })
         });
         let mut entries = vec![
-            binding::uniform(0, Stages::COMPUTE, super::UNIFORM_BYTES),
+            binding::uniform(0, Stages::COMPUTE, UNIFORM_BYTES),
             read_texture(1, Dim::D2),
             read_texture(2, Dim::D2),
             write_volume(3),
@@ -515,7 +262,7 @@ impl ViewVolume {
             read_texture(12, Dim::D2Array),
             binding::uniform(15, Stages::COMPUTE, MOTION_BYTES),
         ];
-        entries.extend(super::night::layout_entries());
+        entries.extend(crate::atmosphere::night::layout_entries());
         let weather = cloud.is_some_and(|(_, c)| c.variant().gpu());
         if weather {
             entries.push(binding::uniform(
@@ -557,7 +304,7 @@ impl ViewVolume {
         });
         if let Some((_, cloud)) = cloud {
             scene_entries.extend([
-                binding::uniform(3, Stages::COMPUTE, super::UNIFORM_BYTES),
+                binding::uniform(3, Stages::COMPUTE, UNIFORM_BYTES),
                 binding::sampler(4, Stages::COMPUTE, wgpu::SamplerBindingType::Filtering),
                 read_texture(13, Dim::D2),
                 binding::uniform(14, Stages::COMPUTE, cloud.uniform.size()),
@@ -580,7 +327,7 @@ impl ViewVolume {
         let module = Shader::ViewVolume(
             cascades,
             CloudVariant::from_provider(cloud.map(|(field, _)| field)),
-            air.frame.medium.map(|m| m.grid),
+            air.grid,
             intervals / 2,
         )
         .compile(device, "view volume integration");
@@ -593,22 +340,21 @@ impl ViewVolume {
             cache: None,
         });
         let multiple = air
-            .textures
             .multiple_scattering
             .create_view(&wgpu::TextureViewDescriptor::default());
         let groups = std::array::from_fn(|previous| {
             let next = 1 - previous;
             let mut entries = [
-                buffer_entry(0, &air.uniform),
-                texture_entry(1, &air.transmittance_view),
+                buffer_entry(0, air.uniform),
+                texture_entry(1, air.transmittance),
                 texture_entry(2, &multiple),
                 texture_entry(3, &air.aerial_views[0]),
                 texture_entry(4, &air.aerial_views[1]),
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: wgpu::BindingResource::Sampler(&air.aerial_sampler),
+                    resource: wgpu::BindingResource::Sampler(air.aerial_sampler),
                 },
-                super::aerosol::entry(air.aerosol.as_ref().expect("view volume declares aerosol")),
+                super::aerosol::entry(air.aerosol),
                 texture_entry(9, &history_views[next][0]),
                 texture_entry(10, &history_views[next][1]),
                 texture_entry(11, &history_views[previous][0]),
@@ -808,6 +554,7 @@ mod twilight_history_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::atmosphere::volume::{NEAR_DISTANCE, RESOLVE_BANK_LAYERS, extent, source};
 
     #[test]
     fn volume_history_layout_and_portable_sources_validate() {
@@ -1079,7 +826,8 @@ mod tests {
         use crate::{
             atmosphere::overlay::Lighting,
             capabilities::SunShadowMethod,
-            shaders::{AtmosphereVariant, SceneVariant, Shader},
+            features::programs::Shader,
+            shaders::{AtmosphereVariant, SceneVariant},
             synthetic::scene_source::{MappedSunFilter, SunShadows},
         };
         for (mapped_sun, sun, caps) in [

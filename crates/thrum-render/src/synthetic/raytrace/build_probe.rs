@@ -75,7 +75,8 @@ impl PreparedSynthetic {
 impl RayBuildProbe {
     pub(super) fn new(device: &PipelineDevice) -> Self {
         let _transition = device.transition("ray-mesh-build-probe");
-        let shader = crate::shaders::Shader::RayBuild.compile(device, "ray mesh timestamp marker");
+        let shader = crate::features::programs::Shader::RayBuild
+            .compile(device, "ray mesh timestamp marker");
         let sink_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ray mesh timestamp sink layout"),
             entries: &[binding::storage(0, wgpu::ShaderStages::COMPUTE, false, 4)],

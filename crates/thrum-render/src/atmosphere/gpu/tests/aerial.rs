@@ -1,6 +1,7 @@
 //! Isolate aerial storage error from transport error: all variants execute the
 //! production integrator over the same half-precision transmittance/M inputs.
-use super::super::{AtmospherePrepared, EARTH};
+use super::super::AtmospherePrepared;
+use crate::atmosphere::spectrum::EARTH;
 use crate::atmosphere::stage::Chart;
 use crate::{atmosphere::AtmosphereFrame, synthetic::SyntheticView};
 use std::fmt::Write;

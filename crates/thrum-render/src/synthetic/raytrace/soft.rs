@@ -172,7 +172,8 @@ impl SoftPipelines {
             label: Some("traced Sun visibility structure"),
             entries: &[binding::acceleration_structure(15, COMPUTE)],
         });
-        let shader = crate::shaders::Shader::SoftSun.compile(device, "traced Sun visibility");
+        let shader =
+            crate::features::programs::Shader::SoftSun.compile(device, "traced Sun visibility");
         let pipelines = Stage::ALL.map(|stage| {
             let groups: [Option<&wgpu::BindGroupLayout>; 2] =
                 [Some(&inputs[stage as usize]), Some(&structure)];
@@ -191,7 +192,8 @@ impl SoftPipelines {
             })
         });
         let combined = ambient.map(|ambient| {
-            let shader = crate::shaders::Shader::CombinedVisibility.compile(device, COMBINED_TRACE);
+            let shader = crate::features::programs::Shader::CombinedVisibility
+                .compile(device, COMBINED_TRACE);
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(COMBINED_TRACE),
                 bind_group_layouts: &[

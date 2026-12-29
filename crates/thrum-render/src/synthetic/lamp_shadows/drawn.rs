@@ -225,7 +225,7 @@ impl Drawn {
                 binding::uniform(1, wgpu::ShaderStages::VERTEX_FRAGMENT, refresh_bytes),
             ],
         });
-        let shader = crate::shaders::Shader::LampCasters.compile(device, "lamp casters");
+        let shader = crate::features::programs::Shader::LampCasters.compile(device, "lamp casters");
         let casters = device.render(&wgpu::RenderPipelineDescriptor {
             label: Some("lamp casters"),
             layout: Some(
@@ -311,7 +311,8 @@ impl Drawn {
                     immediate_size: 0,
                 }),
             ),
-            module: &crate::shaders::Shader::LampFold.compile(device, "lamp maps from faces"),
+            module: &crate::features::programs::Shader::LampFold
+                .compile(device, "lamp maps from faces"),
             entry_point: Some("fold"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,

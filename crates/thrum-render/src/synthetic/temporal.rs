@@ -28,7 +28,7 @@ pub(super) struct TemporalResources {
 
 impl TemporalInputs {
     pub(super) fn new(device: &crate::device::PipelineDevice) -> Self {
-        let shader = crate::shaders::Shader::Temporal.compile(device, "temporal inputs");
+        let shader = crate::features::programs::Shader::Temporal.compile(device, "temporal inputs");
         let exposure = [crate::binding::uniform(
             0,
             wgpu::ShaderStages::FRAGMENT,

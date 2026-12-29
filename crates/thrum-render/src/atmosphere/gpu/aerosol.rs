@@ -1,13 +1,8 @@
-use crate::{
-    atmosphere::Aerosol,
-    binding,
-    records::AerosolUniform,
-    shaders::{Shader, wgsl},
-};
+use crate::atmosphere::spectrum::EARTH;
+use crate::{atmosphere::Aerosol, binding, lighting::programs::Shader, records::AerosolUniform};
 
-use super::EARTH;
+use crate::atmosphere::transport::AEROSOL_BINDING as BINDING;
 
-const BINDING: u32 = 8;
 pub(in crate::atmosphere) const BYTES: u64 = size_of::<AerosolUniform>() as u64;
 
 impl AerosolUniform {
@@ -16,14 +11,14 @@ impl AerosolUniform {
         let scattering = if aerosol == Aerosol::default() {
             [EARTH.mie_scattering; 8]
         } else {
-            extinction.map(|sigma| sigma * aerosol.scattered)
+            extinction.map(|sigma| sigma * aerosol.scattered())
         };
         Self {
             extinction: bytemuck::cast(extinction),
             scattering: bytemuck::cast(scattering),
             surface_extinction: [680.0, 550.0, 440.0, 550.0]
                 .map(|wavelength| aerosol.extinction_at(wavelength)),
-            asymmetry: [aerosol.asymmetry; 4],
+            asymmetry: [aerosol.asymmetry(); 4],
         }
     }
 }
@@ -58,42 +53,6 @@ pub(super) fn compile(
         _ => unreachable!("aerosol is a variant of the atmosphere compute stages"),
     }
     .compile(device, label)
-}
-
-pub(crate) fn lut_source() -> String {
-    assemble(concat!(
-        wgsl!(@lut "atmosphere/aerosol_multiple.wgsl", "atmosphere/aerosol_sky_view.wgsl"),
-        wgsl!("atmosphere/ground.wgsl")
-    ))
-}
-
-pub(crate) fn aerial_chart_source() -> String {
-    aerial_source(wgsl!("atmosphere/aerosol_aerial.wgsl"))
-}
-
-pub(super) fn aerial_source(entry: &str) -> String {
-    assemble(&format!(
-        "{}\n{entry}",
-        wgsl!(@bytes "atmosphere/aerial.wgsl")
-    ))
-}
-
-fn assemble(entry: &str) -> String {
-    let body = format!(
-        "{}{}{}{}{}{}{}\n{entry}",
-        wgsl!("atmosphere/storage.wgsl"),
-        wgsl!("atmosphere/geometry.wgsl"),
-        wgsl!("atmosphere/common.wgsl"),
-        wgsl!(@transport_core "atmosphere/aerosol_extinction.wgsl", "atmosphere/aerosol_scattering.wgsl"),
-        wgsl!("atmosphere/aerosol_lit.wgsl"),
-        wgsl!("atmosphere/night.wgsl"),
-        wgsl!("atmosphere/night_aerosol.wgsl"),
-    );
-    let transport = EARTH.shader(&body);
-    format!(
-        "{}\n@group(0) @binding({BINDING}) var<uniform> aerosol: AerosolUniform;\n{transport}",
-        wgsl!("records/aerosol.wgsl")
-    )
 }
 
 #[cfg(test)]

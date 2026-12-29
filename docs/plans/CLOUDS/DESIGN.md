@@ -302,7 +302,7 @@ to the view handles mist among props and water; the trace draws far mist more fi
 and one light function. The light's view-boundary term is zero up to 500 m and full from 1,000 m, because only the trace
 knows the depth it needs and a bank would brighten by up to 19% as it crossed. If the seam shows, find the input that
 differs. Never put a gain on one side. To move the split, change `layer/scattering.wgsl`, and `NEAR_DISTANCE` in
-`thrum-render/src/atmosphere/gpu/view_volume.rs`, which sizes the volume's near cells to the same 500 m.
+`thrum-render/src/atmosphere/volume.rs`, which sizes the volume's near cells to the same 500 m.
 
 The ground band (`clouds/src/ground/band.wgsl`) stores total Sun depth, terrain height, whether terrain blocks the Sun,
 and the fog's own depth. Terrain visibility is filtered over the Sun's disc, or one grazing ray switches a whole cell.

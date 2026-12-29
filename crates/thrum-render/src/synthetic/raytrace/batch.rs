@@ -98,7 +98,7 @@ impl RayBatch {
             hit_radiance.sun_optical_depth(),
             indirect_wgsl,
         );
-        let module = crate::shaders::compile_ray_batch(
+        let module = crate::features::programs::compile_ray_batch(
             device,
             provider,
             &environment.shader_source,

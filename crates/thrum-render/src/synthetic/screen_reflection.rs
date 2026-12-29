@@ -10,6 +10,7 @@ use super::SyntheticView;
 use crate::atmosphere::overlay::ChartBindings;
 use crate::device::PipelineDevice;
 use crate::error::RenderError;
+use crate::features::programs::Shader;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey,
     ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
@@ -17,7 +18,6 @@ use crate::graph::{
 use crate::light_group as slots;
 use crate::pass_key::{PassKey, PipelineRole, stages::COPY_PASS};
 use crate::resources::quality::{QualityInvalidation, QualityKnob, QualitySettings};
-use crate::shaders::Shader;
 
 /// Maximum roughness at which a surface marches screen-space reflections.
 pub const ROUGHNESS_LIMIT: f32 = 0.50;

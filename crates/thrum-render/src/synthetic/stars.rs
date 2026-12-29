@@ -72,9 +72,9 @@ impl StarPrepared {
         });
         // The same footprint constants drive rasterization and the daylight bound.
         let shader = if view_volume {
-            crate::shaders::Shader::VolumeStars
+            crate::features::programs::Shader::VolumeStars
         } else {
-            crate::shaders::Shader::Stars
+            crate::features::programs::Shader::Stars
         }
         .compile(device, PASS_NAME);
         let blend = wgpu::BlendComponent {

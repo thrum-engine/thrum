@@ -4,16 +4,31 @@
 use crate::atmosphere::{AtmosphereFrame, camera::Camera};
 
 pub(super) use crate::records::Atmosphere as AtmosphereUniform;
+pub(in crate::atmosphere) const UNIFORM_BYTES: u64 = size_of::<AtmosphereUniform>() as u64;
+
+pub(super) fn texture_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(view),
+    }
+}
+
+pub(super) fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: buffer.as_entire_binding(),
+    }
+}
 
 impl AtmosphereUniform {
     pub(super) fn new(frame: AtmosphereFrame, view: &Camera, altitude: f32) -> Self {
         let [x, y, z] = view.camera_position();
-        let [sx, sy, sz] = frame.toward_sun;
-        let [r, g, b] = frame.solar_colour;
+        let [sx, sy, sz] = frame.toward_sun();
+        let [r, g, b] = frame.solar_colour();
         Self {
             inverse_view_projection: view.inverse_view_proj_columns(),
             camera_altitude: [x, y, z, altitude],
-            sun_lux: [sx, sy, sz, frame.solar_illuminance_lux],
+            sun_lux: [sx, sy, sz, frame.solar_illuminance_lux()],
             colour_brightness: [r, g, b, frame.seen_sky_brightness() - 1.0],
             sky_mapping: crate::atmosphere::model::sky_mapping(
                 altitude.clamp(0.0, crate::shader_constants::ATMOSPHERE_TOP),
@@ -31,7 +46,7 @@ mod tests {
     #[test]
     fn observer_record_matches_the_transport_shader_and_previous_bytes() {
         let module = wgpu::naga::front::wgsl::parse_str(
-            &crate::atmosphere::spectrum::EARTH.shader(super::super::LUT_SHADER),
+            &crate::atmosphere::spectrum::EARTH.shader(crate::atmosphere::transport::LUT_SHADER),
         )
         .expect("atmosphere shader");
         let (_, ty) = module
@@ -76,14 +91,14 @@ mod tests {
         previous[..64].copy_from_slice(&view.pack_aux(96, 64)[..64]);
         previous[64..76].copy_from_slice(&view.pack_view(&view, 1.0)[128..140]);
         for (chunk, value) in previous[76..].as_chunks_mut::<4>().0.iter_mut().zip(
-            [frame.camera_altitude_m]
+            [frame.camera_altitude_m()]
                 .into_iter()
-                .chain(frame.toward_sun)
-                .chain([frame.solar_illuminance_lux])
-                .chain(frame.solar_colour)
+                .chain(frame.toward_sun())
+                .chain([frame.solar_illuminance_lux()])
+                .chain(frame.solar_colour())
                 .chain([0.0])
                 .chain(crate::atmosphere::model::sky_mapping(
-                    frame.camera_altitude_m,
+                    frame.camera_altitude_m(),
                 ))
                 .chain([0.0, 0.0, 0.0, 0.1 / std::f32::consts::PI]),
         ) {
@@ -93,7 +108,7 @@ mod tests {
             bytemuck::bytes_of(&AtmosphereUniform::new(
                 frame,
                 &view.atmosphere_camera(),
-                frame.camera_altitude_m
+                frame.camera_altitude_m()
             )),
             previous
         );

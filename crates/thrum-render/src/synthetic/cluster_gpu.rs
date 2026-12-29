@@ -67,7 +67,8 @@ impl ClusterCompute {
             bind_group_layouts: &[Some(&group_layout)],
             immediate_size: 0,
         });
-        let shader = crate::shaders::Shader::Cluster.compile(device, "synthetic cluster compute");
+        let shader =
+            crate::features::programs::Shader::Cluster.compile(device, "synthetic cluster compute");
         let pipeline = device.compute(&wgpu::ComputePipelineDescriptor {
             label: Some("synthetic cluster compute"),
             layout: Some(&layout),
