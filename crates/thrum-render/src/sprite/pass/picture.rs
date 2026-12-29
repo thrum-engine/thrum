@@ -1,11 +1,23 @@
 //! Sparse picture-local overrides for retained world rows.
 
 use super::{
-    FrameInput, GpuRow, Missing, SpritePass, SpriteRow, SpriteScene, SpriteWorld, WorldRow, pack,
-    world::{SpritePose, valid_colour},
-    write_rows,
+    cooked::{FrameTable, Missing},
+    packing::{pack, write_rows},
 };
-use crate::sprite::{SpriteAppearanceChange, SpriteFrameStats};
+use crate::records::SpriteRow as GpuRow;
+use crate::sprite::{
+    geometry::{FrameInput, SpriteAppearanceChange, SpritePose, SpriteRow},
+    picture::SpriteFrameStats,
+    world::{SpriteWorld, WorldRow, valid_colour},
+};
+
+/// Only these buffers are writable while a picture applies temporary overrides.
+pub(super) struct WorldUpload<'a> {
+    pub(super) queue: &'a wgpu::Queue,
+    pub(super) buffer: &'a wgpu::Buffer,
+    pub(super) rows: &'a mut [GpuRow],
+    pub(super) capacity: usize,
+}
 
 #[derive(Default)]
 pub(super) struct PictureRows {
@@ -54,18 +66,18 @@ fn add_turn(rotation: f32, turn: f32) -> f32 {
     ((f64::from(rotation) + f64::from(turn)) % std::f64::consts::TAU) as f32
 }
 
-impl SpritePass {
+impl PictureRows {
     pub(super) fn world_art(
         &self,
-        scene: &SpriteScene,
+        frames: FrameTable<'_>,
         slot: u32,
         row: &WorldRow,
     ) -> Option<WorldArt> {
-        if let Some(Some(picture)) = self.picture.rows.get(slot as usize) {
+        if let Some(Some(picture)) = self.rows.get(slot as usize) {
             return picture.art;
         }
         Some(WorldArt {
-            input: self.resolve(scene, row.current),
+            input: frames.resolve(row.current),
             row: row.current,
             pose: None,
             scale: [1.0; 2],
@@ -76,18 +88,18 @@ impl SpritePass {
 
     pub(super) fn apply_appearance(
         &mut self,
-        queue: &wgpu::Queue,
-        scene: &SpriteScene,
+        frames: FrameTable<'_>,
         world: &SpriteWorld,
         changes: &[SpriteAppearanceChange],
         repack_world: bool,
+        mut upload: WorldUpload<'_>,
         stats: &mut SpriteFrameStats,
     ) {
-        if changes.is_empty() && self.picture.slots.is_empty() {
+        if changes.is_empty() && self.slots.is_empty() {
             return;
         }
-        let serial = self.picture.serial.wrapping_add(1);
-        self.picture.serial = serial;
+        let serial = self.serial.wrapping_add(1);
+        self.serial = serial;
         for change in changes {
             let slot = change.slot as usize;
             let Some(base) = world.appearance_target(change).filter(|_| {
@@ -110,7 +122,6 @@ impl SpritePass {
                         .flatten()
                         .all(f32::is_finite)
                     && !self
-                        .picture
                         .rows
                         .get(slot)
                         .is_some_and(|row| row.is_some_and(|row| row.serial == serial))
@@ -120,11 +131,11 @@ impl SpritePass {
                 continue;
             };
             // Scenes that never style a world row do not allocate override storage.
-            if self.picture.rows.is_empty() {
-                self.picture.rows.resize(self.world_capacity, None);
-                self.picture.slots.reserve_exact(self.world_capacity);
-                self.picture.next.reserve_exact(self.world_capacity);
-                self.picture.dirty.reserve_exact(self.world_capacity);
+            if self.rows.is_empty() {
+                self.rows.resize(upload.capacity, None);
+                self.slots.reserve_exact(upload.capacity);
+                self.next.reserve_exact(upload.capacity);
+                self.dirty.reserve_exact(upload.capacity);
             }
             let art = (!change.hidden).then(|| {
                 let mut row = base.current;
@@ -151,7 +162,7 @@ impl SpritePass {
                     scale[1] = -scale[1];
                 }
                 WorldArt {
-                    input: self.resolve(scene, row),
+                    input: frames.resolve(row),
                     row,
                     pose: change.pose,
                     scale,
@@ -159,34 +170,34 @@ impl SpritePass {
                     turn: change.turn,
                 }
             });
-            self.picture.rows[slot] = Some(PictureRow { serial, art });
+            self.rows[slot] = Some(PictureRow { serial, art });
             stats.appearance_changes = stats.appearance_changes.saturating_add(1);
-            self.picture.next.push(change.slot);
+            self.next.push(change.slot);
             if !repack_world {
-                self.stage_picture_row(scene, change.slot, base);
+                self.stage_picture_row(&mut upload, frames, change.slot, base);
             }
         }
-        for index in 0..self.picture.slots.len() {
-            let slot = self.picture.slots[index];
-            let saved = &mut self.picture.rows[slot as usize];
+        for index in 0..self.slots.len() {
+            let slot = self.slots[index];
+            let saved = &mut self.rows[slot as usize];
             if saved.is_some_and(|row| row.serial == serial) {
                 continue;
             }
             *saved = None;
             if !repack_world && let Some(base) = world.live_row(slot) {
-                self.stage_picture_row(scene, slot, base);
+                self.stage_picture_row(&mut upload, frames, slot, base);
             }
         }
-        std::mem::swap(&mut self.picture.slots, &mut self.picture.next);
-        self.picture.next.clear();
-        self.write_picture_rows(queue, stats);
+        std::mem::swap(&mut self.slots, &mut self.next);
+        self.next.clear();
+        self.write_picture_rows(&upload, stats);
     }
 
     /// Write the staged rows as one queue write for each run of adjacent
     /// slots, so a picture that changes N rows costs N row copies and a few
     /// writes, never N writes.
-    fn write_picture_rows(&mut self, queue: &wgpu::Queue, stats: &mut SpriteFrameStats) {
-        let dirty = &mut self.picture.dirty;
+    fn write_picture_rows(&mut self, upload: &WorldUpload<'_>, stats: &mut SpriteFrameStats) {
+        let dirty = &mut self.dirty;
         if dirty.is_empty() {
             return;
         }
@@ -197,27 +208,34 @@ impl SpritePass {
             let slot = slot as usize;
             if slot != end {
                 stats.world_upload_bytes +=
-                    write_rows(queue, &self.rows, &self.cpu_rows, first, end);
+                    write_rows(upload.queue, upload.buffer, upload.rows, first, end);
                 first = slot;
             }
             end = slot + 1;
         }
-        stats.world_upload_bytes += write_rows(queue, &self.rows, &self.cpu_rows, first, end);
+        stats.world_upload_bytes +=
+            write_rows(upload.queue, upload.buffer, upload.rows, first, end);
         stats.world_upload_rows += u32::try_from(dirty.len()).unwrap_or(u32::MAX);
         dirty.clear();
     }
 
-    fn stage_picture_row(&mut self, scene: &SpriteScene, slot: u32, base: &WorldRow) {
+    fn stage_picture_row(
+        &mut self,
+        upload: &mut WorldUpload<'_>,
+        frames: FrameTable<'_>,
+        slot: u32,
+        base: &WorldRow,
+    ) {
         let Some(row) = self
-            .world_art(scene, slot, base)
+            .world_art(frames, slot, base)
             .and_then(|art| art.pack(base.previous))
         else {
             return;
         };
         let index = slot as usize;
-        if bytemuck::bytes_of(&row) != bytemuck::bytes_of(&self.cpu_rows[index]) {
-            self.cpu_rows[index] = row;
-            self.picture.dirty.push(slot);
+        if bytemuck::bytes_of(&row) != bytemuck::bytes_of(&upload.rows[index]) {
+            upload.rows[index] = row;
+            self.dirty.push(slot);
         }
     }
 }

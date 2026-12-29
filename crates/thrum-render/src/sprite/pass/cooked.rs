@@ -5,9 +5,14 @@ use std::sync::Arc;
 
 use thrum_asset::SheetKind;
 
-use super::{FrameInput, GpuRect, SpriteScene, frame_buffer, include_picture_frame};
+use super::sheet::{frame_buffer, include_picture_frame};
 use crate::error::RenderError;
+use crate::records::SpriteFrameRecord as GpuRect;
 use crate::sprite::SpriteSheetPublication;
+use crate::sprite::{
+    geometry::{FrameInput, SpriteRow},
+    scene::SpriteScene,
+};
 
 #[derive(Default)]
 pub(super) struct CookedFrames {
@@ -78,28 +83,21 @@ impl CookedFrames {
         generation: u64,
         embedded: &[GpuRect],
     ) -> Result<bool, RenderError> {
-        if scene.cooked.is_empty() {
+        if scene.cooked().is_empty() {
             return Ok(false);
         }
         let offer = scene
-            .lease
-            .as_ref()
-            .and_then(|source| source.sheet_publication())
+            .offer()
             .filter(|offer| offer.device_generation == generation);
         let same_offer = match (&self.offer, &offer) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
         };
-        if same_offer && self.slots.len() == scene.cooked.len() {
-            for (slot, sheet) in self.slots.iter_mut().zip(&scene.cooked) {
-                if !sheet.indexed && slot.view.is_some() {
-                    slot.register_names(
-                        &sheet
-                            .names
-                            .read()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner),
-                    );
+        if same_offer && self.slots.len() == scene.cooked().len() {
+            for (slot, sheet) in self.slots.iter_mut().zip(scene.cooked()) {
+                if !sheet.indexed() && slot.view.is_some() {
+                    slot.register_names(&sheet.registered_names());
                 }
             }
             return Ok(false);
@@ -107,12 +105,12 @@ impl CookedFrames {
         let mut table = embedded.to_vec();
         let mut picture_extents = [0.0; 2];
         let slots = scene
-            .cooked
+            .cooked()
             .iter()
             .map(|sheet| {
                 let page = offer
                     .as_ref()
-                    .and_then(|offer| offer.sheets.iter().find(|page| page.name == sheet.name));
+                    .and_then(|offer| offer.sheets.iter().find(|page| page.name == sheet.name()));
                 let Some(page) = page else {
                     return Ok(CookedSlot::default());
                 };
@@ -152,19 +150,14 @@ impl CookedFrames {
                         input.density,
                         input.tile,
                     );
-                    if sheet.indexed {
+                    if sheet.indexed() {
                         slot.frames.push(Some(input));
                     } else {
                         slot.by_name.insert(name.to_owned(), input);
                     }
                 }
-                if !sheet.indexed {
-                    slot.register_names(
-                        &sheet
-                            .names
-                            .read()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner),
-                    );
+                if !sheet.indexed() {
+                    slot.register_names(&sheet.registered_names());
                 }
                 Ok(slot)
             })
@@ -191,4 +184,38 @@ impl CookedFrames {
 )]
 fn trim_offset(trim: [u32; 2], pivot: [f32; 2]) -> [f32; 2] {
     [trim[0] as f32 - pivot[0], trim[1] as f32 - pivot[1]]
+}
+
+/// Match a logical handle against one admitted set of sheets.
+#[derive(Clone, Copy)]
+pub(super) struct FrameTable<'a> {
+    pub(super) scene: &'a SpriteScene,
+    pub(super) bases: &'a [u32],
+    pub(super) cooked: &'a CookedFrames,
+}
+
+impl FrameTable<'_> {
+    pub(super) fn resolve(self, row: SpriteRow) -> Result<FrameInput, Missing> {
+        let scene = self.scene;
+        if (row.sheet as usize) < scene.sheets.len() {
+            embedded(scene, self.bases, row).ok_or(Missing::Frame)
+        } else {
+            let slot = (row.sheet as usize).checked_sub(scene.first_cooked());
+            self.cooked.frame(slot.ok_or(Missing::Sheet)?, row.frame)
+        }
+    }
+}
+
+pub(super) fn embedded(scene: &SpriteScene, bases: &[u32], row: SpriteRow) -> Option<FrameInput> {
+    let slot = row.sheet as usize;
+    let sheet = scene.sheets.get(slot)?;
+    let rect = sheet.sheet.frames.get(row.frame as usize)?;
+    Some(FrameInput {
+        index: bases[slot] + row.frame,
+        size: rect.size,
+        offset: sheet.pivot_offset(row.frame, rect.size),
+        density: sheet.sheet.texels_per_unit,
+        sampling: sheet.sampling,
+        tile: sheet.tiles.contains(&row.frame),
+    })
 }

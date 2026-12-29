@@ -1,6 +1,7 @@
 //! Camera-relative admission and projected coverage accounting.
 
-use super::{FrameInput, GpuRow};
+use crate::records::SpriteRow as GpuRow;
+use crate::sprite::geometry::FrameInput;
 use crate::sprite::{PIXEL_FILTER_RADIUS, SHEET_GUTTER, SpriteSampling, SpriteView};
 
 pub(super) fn coverage_at(

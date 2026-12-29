@@ -119,7 +119,7 @@ fn covered_pixels_include_the_pixel_filter_margin() {
     );
     let row = SpriteRow::new(0, [0.0; 2]);
     let gpu = pack(
-        super::embedded(&scene, &[0], row).expect("embedded frame"),
+        super::cooked::embedded(&scene, &[0], row).expect("embedded frame"),
         row,
         row.into(),
     );
@@ -129,7 +129,7 @@ fn covered_pixels_include_the_pixel_filter_margin() {
     };
     assert_eq!(
         coverage_at(
-            super::embedded(&scene, &[0], row).expect("embedded frame"),
+            super::cooked::embedded(&scene, &[0], row).expect("embedded frame"),
             &gpu,
             view,
             [128; 2],
@@ -141,7 +141,7 @@ fn covered_pixels_include_the_pixel_filter_margin() {
     scene.sheets[0].sampling = SpriteSampling::Smooth;
     assert_eq!(
         coverage_at(
-            super::embedded(&scene, &[0], row).expect("embedded frame"),
+            super::cooked::embedded(&scene, &[0], row).expect("embedded frame"),
             &gpu,
             view,
             [128; 2],
@@ -153,7 +153,7 @@ fn covered_pixels_include_the_pixel_filter_margin() {
     scene.sheets[0].tiles.push(0);
     assert_eq!(
         coverage_at(
-            super::embedded(&scene, &[0], row).expect("embedded frame"),
+            super::cooked::embedded(&scene, &[0], row).expect("embedded frame"),
             &gpu,
             view,
             [128; 2],
@@ -182,4 +182,63 @@ fn identical_order_reuses_the_resident_buffer_on_a_new_tick() {
         });
         assert_eq!((writes, bytes), (usize::from(expected > 0), expected));
     }
+}
+
+pub(in crate::sprite) fn verify_shader_uploads(
+    caps: &crate::capabilities::DeviceContext,
+    queue: &wgpu::Queue,
+    mut scene: super::SpriteScene,
+) {
+    use crate::{
+        hook::HookValue,
+        sprite::{SpritePictureShader, SpriteShader, graph::PreparedSprites},
+    };
+    let prepare = |scene| pollster::block_on(PreparedSprites::prepare(caps, queue, scene)).unwrap();
+    assert!(prepare(scene.clone()).sprites.hooks.is_none());
+    let shader = |prefix: &str, gain: &str| {
+        SpriteShader::new(
+            "values",
+            &format!(
+                "{prefix} fn shade_sprite(s:SpriteSample)->vec4f {{return s.color * {gain};}}"
+            ),
+        )
+        .unwrap()
+    };
+    let inputs = "struct Inputs { level:f32 }";
+    scene.set_shaders(vec![
+        shader("", "1.0"),
+        shader("", "thrum.scene_time"),
+        shader(inputs, "inputs.level"),
+        shader(inputs, "inputs.level * thrum.time"),
+    ]);
+    let mut prepared = prepare(scene.clone());
+    let pass = &mut prepared.sprites;
+    let mut upload = |slot, time, scene_time, level| {
+        pass.select_shader(slot);
+        let hooks = pass.hooks.as_mut().unwrap();
+        assert_eq!(hooks.value_group().is_some(), matches!(slot, Some(1..)));
+        hooks.upload(
+            queue,
+            SpritePictureShader {
+                time,
+                scene_time,
+                inputs: &[HookValue {
+                    name: "level",
+                    components: 1,
+                    value: [level, 0.0, 0.0, 0.0],
+                }],
+            },
+            &scene,
+        )
+    };
+    assert_eq!(upload(None, 1.0, 1.0, 0.5), 0);
+    assert_eq!(upload(Some(0), 2.0, 2.0, 0.5), 0);
+    assert_eq!(upload(Some(1), 3.0, 3.0, 0.5), 16);
+    assert_eq!(upload(Some(1), 4.0, 3.0, 1.0), 0);
+    assert_eq!(upload(Some(2), 5.0, 4.0, 0.5), 256);
+    assert_eq!(upload(Some(2), 6.0, 5.0, 0.5), 0);
+    assert_eq!(upload(Some(3), 7.0, 6.0, 0.5), 272);
+    assert_eq!(upload(Some(3), 8.0, 7.0, 0.5), 16);
+    assert_eq!(upload(None, 9.0, 8.0, 1.0), 0);
+    assert_eq!(upload(Some(2), 10.0, 9.0, 1.0), 256);
 }

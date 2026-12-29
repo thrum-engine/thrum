@@ -1,8 +1,13 @@
 //! Sprite sheet bindings, changed-row uploads and the single ordered sprite draw.
 
 use super::{
-    SHEET_GUTTER, SpriteFrameStats, SpritePicture, SpriteRow, SpriteSampling, SpriteScene,
-    world::{self, OrderedRow, SpritePose, SpriteWorld, WorldRow},
+    geometry::SpriteRow,
+    paint::PaintList,
+    picture::{SpriteFrameStats, SpritePicture, SpriteUpload},
+    pipeline::{self, VIEW_BYTES},
+    scene::SpriteScene,
+    sheets::SHEET_SLOTS,
+    world::{self, OrderedRow, SpriteWorld},
 };
 use crate::error::RenderError;
 use crate::{
@@ -18,16 +23,15 @@ use coverage::coverage_at;
 
 mod cooked;
 mod coverage;
+mod packing;
 pub(crate) mod pick;
 mod picture;
-use cooked::{CookedFrames, Missing};
+use cooked::{CookedFrames, FrameTable, Missing};
+use packing::{pack, split, write_rows};
 use picture::PictureRows;
+use sheet::{frame_buffer, include_picture_frame};
 mod sheet;
 mod typeset;
-use wgpu::util::DeviceExt;
-
-pub(crate) const PASS: &str = crate::pass_key::PassKey::Sprites.constant_name();
-pub(super) const SHEET_SLOTS: usize = 8;
 
 fn row_storage(world: u32, frame: u32, max_binding: u64) -> Result<(u32, u64), RenderError> {
     let total = world
@@ -44,12 +48,12 @@ fn row_storage(world: u32, frame: u32, max_binding: u64) -> Result<(u32, u64), R
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 pub(super) struct SpritePass {
     pub(super) key: PipelineKey,
-    pub(super) pipeline: crate::device::RenderPipeline,
-    pub(super) hooks: Option<Box<super::hook::Pipelines>>,
+    pipeline: crate::device::RenderPipeline,
+    hooks: Option<Box<super::hook::Pipelines>>,
     pub(super) lights: Option<super::light::LightPass>,
     pub(super) rows: wgpu::Buffer,
     pub(super) order: wgpu::Buffer,
@@ -84,9 +88,30 @@ pub(super) struct SpriteBindings {
     pub(super) light: Option<super::light::LightBindings>,
 }
 
-pub(super) const VIEW_BYTES: u64 = size_of::<GpuView>() as u64;
-
 impl SpritePass {
+    pub(super) fn active_pipeline(&self) -> &crate::device::RenderPipeline {
+        &self.pipeline
+    }
+
+    pub(super) fn select_shader(&mut self, slot: Option<usize>) {
+        if let Some(hooks) = &mut self.hooks {
+            hooks.select(slot, &mut self.pipeline);
+        }
+    }
+
+    /// The update publishes the selected variant only after the whole candidate validates.
+    pub(super) fn apply_shader(
+        &mut self,
+        update: &mut super::hook::SpriteShaderUpdate,
+        capabilities: &DeviceContext,
+        owner: &std::sync::Arc<()>,
+        scene: &mut SpriteScene,
+    ) -> std::task::Poll<Result<(), super::hook::UpdateError>> {
+        self.pipeline =
+            std::task::ready!(update.poll(capabilities, owner, self.hooks.as_deref_mut(), scene))?;
+        std::task::Poll::Ready(Ok(()))
+    }
+
     pub(super) fn target_inputs(&self) -> Self {
         // Target preparation binds the resident buffers without owning their upload state.
         Self {
@@ -142,16 +167,16 @@ impl SpritePass {
         let (total, rows_bytes) =
             row_storage(scene.world_capacity, scene.row_capacity, max_binding)?;
         if scene
-            .cooked
+            .cooked()
             .iter()
             .enumerate()
-            .any(|(index, sheet)| sheet.slot as usize != scene.first_cooked() + index)
+            .any(|(index, sheet)| sheet.slot() as usize != scene.first_cooked() + index)
         {
             return Err(RenderError::InvalidSpriteSheet(
                 "embedded sheet slots changed after cooked sheet registration".into(),
             ));
         }
-        if scene.sheets.is_empty() && scene.cooked.is_empty() && !scene.glyphs {
+        if scene.sheets.is_empty() && scene.cooked().is_empty() && !scene.uses_glyphs() {
             return Err(RenderError::MissingSpriteSheets);
         }
         if !scene.order_band.is_finite() || scene.order_band < 0.0 {
@@ -190,7 +215,7 @@ impl SpritePass {
             }
         }
         let device = capabilities.site();
-        if let Some(exported) = &scene.exported {
+        if let Some(exported) = scene.exported() {
             exported.prepare(capabilities, queue)?;
         }
         let mut table = Vec::with_capacity(frame_count);
@@ -201,7 +226,7 @@ impl SpritePass {
                 .push(u32::try_from(table.len()).map_err(|_| RenderError::SpriteFrameCapacity)?);
             sheets.push(sheet::upload(device, queue, entry, &mut table)?);
         }
-        let glyphs = scene.glyphs.then(|| {
+        let glyphs = scene.uses_glyphs().then(|| {
             let base = u32::try_from(table.len()).expect("validated frame count");
             sheets.push(typeset::page(device, &mut table));
             typeset::GlyphPage::new(base, sheets.len() - 1)
@@ -248,24 +273,24 @@ impl SpritePass {
             u64::from(total) * 4,
             wgpu::BufferUsages::STORAGE,
         );
-        let hooks = (!scene.shaders.is_empty()).then(|| {
+        let hooks = (!scene.shaders().is_empty()).then(|| {
             Box::new(super::hook::Pipelines::prepare(
                 device, format, label, scene,
             ))
         });
-        let lit = scene.lighting.is_some();
+        let lit = scene.lighting().is_some();
         let pipeline = hooks.as_ref().map_or_else(
             || {
-                if scene.glyphs {
+                if scene.uses_glyphs() {
                     typeset::pipeline(device, format, label)
                 } else {
-                    Self::hook_pipeline(device, format, label, None, None, lit).0
+                    pipeline::world(device, format, label, None, None, lit).0
                 }
             },
             |hooks| hooks.active().clone(),
         );
         let lights = scene
-            .lighting
+            .lighting()
             .map(|lighting| {
                 super::light::LightPass::prepare(
                     device,
@@ -315,101 +340,8 @@ impl SpritePass {
         if glyphs {
             typeset::pipeline(device, format, label)
         } else {
-            Self::hook_pipeline(device, format, label, None, None, false).0
+            pipeline::world(device, format, label, None, None, false).0
         }
-    }
-
-    pub(super) fn hook_pipeline(
-        device: &crate::device::PipelineDevice,
-        format: wgpu::TextureFormat,
-        label: &str,
-        layout: Option<&wgpu::PipelineLayout>,
-        hook: Option<(&super::SpriteShader, u32)>,
-        lit: bool,
-    ) -> (
-        crate::device::RenderPipeline,
-        crate::device::PipelineInput<wgpu::ShaderModule>,
-    ) {
-        // A lit scene's variant adds an entry point and the light buffer's binding;
-        // a scene that is not lit compiles the module and entry it always did.
-        let shader = match (hook, lit) {
-            (None, false) => crate::shaders::FlatShader::Sprite.compile(device, label),
-            (None, true) => crate::shaders::FlatShader::SpriteLit.compile(device, label),
-            (Some((hook, _)), true) => {
-                crate::shaders::compile_effect(device, label, hook.lit_source())
-            }
-            (Some((hook, _)), false) => {
-                crate::shaders::compile_effect(device, label, hook.source())
-            }
-        };
-        // Retained world slots precede the per-frame rows even when their
-        // draw order interleaves. Specialize only the optional hook pipeline.
-        let constants = hook.map(|(_, slots)| ("thrum_world_slots", f64::from(slots)));
-        let entry = match (hook.is_some(), lit) {
-            (true, false) => "shade_world_sprite",
-            (true, true) => "shade_world_sprite_lit",
-            (false, false) => "fragment",
-            (false, true) => "fragment_lit",
-        };
-        let pipeline = Self::row_pipeline(
-            device,
-            format,
-            label,
-            layout,
-            &shader,
-            entry,
-            constants.as_slice(),
-        );
-        (pipeline, shader)
-    }
-
-    /// The pipeline that draws rows as quads with one fragment entry of a sprite module.
-    fn row_pipeline(
-        device: &crate::device::PipelineDevice,
-        format: wgpu::TextureFormat,
-        label: &str,
-        layout: Option<&wgpu::PipelineLayout>,
-        shader: &crate::device::PipelineInput<wgpu::ShaderModule>,
-        entry: &str,
-        constants: &[(&str, f64)],
-    ) -> crate::device::RenderPipeline {
-        // The interface's module has a vertex entry of its own beside its fragments.
-        let vertex = if entry == typeset::FRAGMENT {
-            typeset::VERTEX
-        } else {
-            "vertex"
-        };
-        device.render(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
-            layout,
-            vertex: wgpu::VertexState {
-                module: shader,
-                entry_point: Some(vertex),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..wgpu::PrimitiveState::default()
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: shader,
-                entry_point: Some(entry),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants,
-                    ..Default::default()
-                },
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
     }
 
     pub(super) fn forget_world_source(&mut self) {
@@ -534,7 +466,7 @@ impl SpritePass {
         world: &mut SpriteWorld,
         bindings: &mut SpriteBindings,
     ) -> Result<std::time::Duration, RenderError> {
-        if scene.cooked.is_empty() {
+        if scene.cooked().is_empty() {
             return Ok(std::time::Duration::ZERO);
         }
         let changed = self.cooked.update(
@@ -548,7 +480,7 @@ impl SpritePass {
                 capabilities.site(),
                 &bindings.view,
                 bindings.light.as_ref().map(|light| &light.view),
-                scene.cooked.len(),
+                scene.cooked().len(),
                 &self.pipeline,
             );
             bindings.sheet_revision = self.cooked.revision;
@@ -556,7 +488,7 @@ impl SpritePass {
         let same_tick = self.world_source == world.source();
         if changed || !same_tick {
             world.refresh_bounds(scene, same_tick, changed, self.picture_extents(), |row| {
-                self.resolve(scene, row).ok()
+                self.frames_for(scene).resolve(row).ok()
             });
             let start = Instant::now();
             world.order_tick(scene.order_band);
@@ -575,12 +507,11 @@ impl SpritePass {
             .map(|axis| self.embedded_picture_extents[axis].max(self.cooked.picture_extents[axis]))
     }
 
-    fn resolve(&self, scene: &SpriteScene, row: SpriteRow) -> Result<FrameInput, Missing> {
-        if (row.sheet as usize) < scene.sheets.len() {
-            embedded(scene, &self.frame_bases, row).ok_or(Missing::Frame)
-        } else {
-            let slot = (row.sheet as usize).checked_sub(scene.first_cooked());
-            self.cooked.frame(slot.ok_or(Missing::Sheet)?, row.frame)
+    fn frames_for<'a>(&'a self, scene: &'a SpriteScene) -> FrameTable<'a> {
+        FrameTable {
+            scene,
+            bases: &self.frame_bases,
+            cooked: &self.cooked,
         }
     }
 
@@ -617,7 +548,7 @@ impl SpritePass {
             device,
             &bindings.view,
             bindings.light.as_ref().map(|light| &light.view),
-            scene.cooked.len(),
+            scene.cooked().len(),
             pipeline,
         );
         bindings.sheet_revision = self.cooked.revision;
@@ -628,6 +559,18 @@ impl SpritePass {
         let order: Vec<u32> =
             (0..u32::try_from(self.row_capacity).expect("prepared row capacity")).collect();
         queue.write_buffer(&self.order, 0, bytemuck::cast_slice(&order));
+    }
+
+    /// Keep the retained frame records and the currently bound table in step.
+    pub(super) fn upload_paint_page(&mut self, queue: &wgpu::Queue, paint: &PaintList) -> usize {
+        let Some(page) = self.glyphs.as_mut() else {
+            return 0;
+        };
+        let table = self.cooked.buffer.as_ref().unwrap_or(&self.frames);
+        let glyph_bytes = paint.glyphs.as_deref().map_or(0, |sheet| {
+            page.upload_glyphs(queue, sheet, &self.sheets, table, &mut self.embedded_frames)
+        });
+        glyph_bytes + page.upload_clips(queue, &paint.clips, table, &mut self.embedded_frames)
     }
 
     /// The packed row of one row of a paint list, or none for one that cannot be drawn.
@@ -643,7 +586,7 @@ impl SpritePass {
             let edges = self.glyphs.as_ref().and_then(|_| typeset::edges(&row));
             let row = paint_row(row)?;
             world::describe(scene, row, true, 0)?;
-            let input = self.resolve(scene, row).ok()?;
+            let input = self.frames_for(scene).resolve(row).ok()?;
             let mut gpu = pack(input, row, row.into());
             if let Some((texels, stretch)) = edges {
                 (gpu.flash, gpu.additive) = (texels, stretch);
@@ -720,7 +663,7 @@ impl SpritePass {
         alpha: f32,
         measure_coverage: bool,
         bindings: &mut SpriteBindings,
-    ) -> Result<crate::sprite::graph::SpriteUpload, RenderError> {
+    ) -> Result<SpriteUpload, RenderError> {
         let frame = picture.frame;
         let clip_scale = frame.view.clip_scale(extent)?;
         let mut stats = SpriteFrameStats {
@@ -734,12 +677,23 @@ impl SpritePass {
         let patch = self
             .world_source
             .and_then(|_| world.patch_slots(self.world_revision));
-        self.apply_appearance(
-            queue,
+        let frames = FrameTable {
             scene,
+            bases: &self.frame_bases,
+            cooked: &self.cooked,
+        };
+        let upload = picture::WorldUpload {
+            queue,
+            buffer: &self.rows,
+            rows: &mut self.cpu_rows,
+            capacity: self.world_capacity,
+        };
+        self.picture.apply_appearance(
+            frames,
             world,
             picture.changes,
             new_tick && patch.is_none(),
+            upload,
             &mut stats,
         );
         dropped = dropped.saturating_add(stats.dropped_appearance_changes);
@@ -755,7 +709,7 @@ impl SpritePass {
         self.visible_world.clear();
         for &slot in &world.order {
             let row = world.row(slot);
-            let Some(art) = self.world_art(scene, slot, row) else {
+            let Some(art) = self.picture.world_art(self.frames_for(scene), slot, row) else {
                 continue;
             };
             let Ok(input) = art
@@ -786,7 +740,8 @@ impl SpritePass {
                 continue;
             };
             let Ok(input) = self
-                .resolve(scene, row)
+                .frames_for(scene)
+                .resolve(row)
                 .inspect_err(|reason| count_missing(&mut stats, *reason))
             else {
                 continue;
@@ -870,7 +825,7 @@ impl SpritePass {
             u32::try_from(self.visible_world.len()).map_err(|_| RenderError::SpriteRowCapacity)?;
         stats.frame_rows = u32::try_from(count).map_err(|_| RenderError::SpriteRowCapacity)?;
         stats.shaded_pixels = coverage;
-        Ok(crate::sprite::graph::SpriteUpload {
+        Ok(SpriteUpload {
             rows: stats.world_upload_rows + uploaded_frame_rows,
             bytes: size_of::<GpuView>()
                 + value_bytes
@@ -910,7 +865,9 @@ impl SpritePass {
                 .filter(|row| world.is_live(row))
                 .and_then(|row| {
                     let slot = u32::try_from(index).expect("prepared world capacity");
-                    self.world_art(scene, slot, &row)?.pack(row.previous)
+                    self.picture
+                        .world_art(self.frames_for(scene), slot, &row)?
+                        .pack(row.previous)
                 });
             let changed = updated
                 .filter(|row| bytemuck::bytes_of(row) != bytemuck::bytes_of(&self.cpu_rows[index]));
@@ -980,22 +937,6 @@ impl SpritePass {
     }
 }
 
-fn include_picture_frame(
-    extents: &mut [f64; 2],
-    size: [u32; 2],
-    offset: [f32; 2],
-    density: f32,
-    tile: bool,
-) {
-    let margin = if tile { 0.0 } else { f64::from(SHEET_GUTTER) };
-    for axis in 0..2 {
-        let first = f64::from(offset[axis]);
-        let last = first + f64::from(size[axis]);
-        let farthest = (first.abs().max(last.abs()) + margin) / f64::from(density);
-        extents[axis] = extents[axis].max(farthest);
-    }
-}
-
 fn paint_row(mut row: SpriteRow) -> Option<SpriteRow> {
     if !row.tint.into_iter().all(f32::is_finite)
         || !row.flash.into_iter().all(f32::is_finite)
@@ -1029,111 +970,12 @@ fn buffer(
     })
 }
 
-fn write_rows(
-    queue: &wgpu::Queue,
-    buffer: &wgpu::Buffer,
-    rows: &[GpuRow],
-    first: usize,
-    end: usize,
-) -> usize {
-    let bytes = bytemuck::cast_slice(&rows[first..end]);
-    if !bytes.is_empty() {
-        queue.write_buffer(buffer, (first * size_of::<GpuRow>()) as u64, bytes);
-    }
-    bytes.len()
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "split f64 supplies two f32 components at the GPU boundary"
-)]
-fn split([x, y]: [f64; 2]) -> [f32; 4] {
-    let high = [x as f32, y as f32];
-    [
-        high[0],
-        high[1],
-        (x - f64::from(high[0])) as f32,
-        (y - f64::from(high[1])) as f32,
-    ]
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct FrameInput {
-    index: u32,
-    pub(super) size: [u32; 2],
-    pub(super) offset: [f32; 2],
-    pub(super) density: f32,
-    sampling: SpriteSampling,
-    tile: bool,
-}
-
-fn embedded(scene: &SpriteScene, bases: &[u32], row: SpriteRow) -> Option<FrameInput> {
-    let slot = row.sheet as usize;
-    let sheet = scene.sheets.get(slot)?;
-    let rect = sheet.sheet.frames.get(row.frame as usize)?;
-    Some(FrameInput {
-        index: bases[slot] + row.frame,
-        size: rect.size,
-        offset: sheet.pivot_offset(row.frame, rect.size),
-        density: sheet.sheet.texels_per_unit,
-        sampling: sheet.sampling,
-        tile: sheet.tiles.contains(&row.frame),
-    })
-}
-
 fn count_missing(stats: &mut SpriteFrameStats, missing: Missing) {
     let counter = match missing {
         Missing::Sheet => &mut stats.pending_sheet_rows,
         Missing::Frame => &mut stats.missing_frame_rows,
     };
     *counter = counter.saturating_add(1);
-}
-
-fn frame_buffer(device: &wgpu::Device, table: &mut Vec<GpuRect>) -> wgpu::Buffer {
-    if table.is_empty() {
-        table.push(GpuRect::zeroed());
-    }
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("sprite frames"),
-        contents: bytemuck::cast_slice(table),
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-    })
-}
-
-fn pack(input: FrameInput, row: SpriteRow, previous: SpritePose) -> GpuRow {
-    let units = input.density;
-    let [x, y] = row.scale.map(|scale| scale / units);
-    let [old_x, old_y] = previous.scale.map(|scale| scale / units);
-    let (rotation, delta) = angles(previous.rotation, row.rotation);
-    GpuRow {
-        current: split(row.position),
-        previous: split(previous.position),
-        scales: [old_x, old_y, x, y],
-        rotation,
-        rotation_delta: delta,
-        frame: input.index,
-        sheet: row.sheet,
-        tint: row.tint,
-        flash: row.flash,
-        additive: row.additive,
-        unlit: row.unlit,
-        trim_from_pivot: input.offset,
-        picture_scale: [1.0; 2],
-        picture_offset: [0.0; 2],
-    }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "one normalized turn fits in f32 GPU radians"
-)]
-fn angles(previous: f32, current: f32) -> (f32, f32) {
-    let turn = std::f64::consts::TAU;
-    let half = std::f64::consts::PI;
-    let previous = f64::from(previous) % turn;
-    let current = f64::from(current) % turn;
-    let delta = (current - previous + half).rem_euclid(turn) - half;
-    (previous as f32, delta as f32)
 }
 
 /// The queue serializes order writes with draws, including across ticks

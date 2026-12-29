@@ -32,8 +32,12 @@ impl PreparedSprites {
         } in rows
         {
             probes.paint(SCENE_FORMAT, thing, Some(bounds), false, |pass| {
-                self.sprites
-                    .draw_place(pass, &self.sprites.pipeline, &target.sprites, place);
+                self.sprites.draw_place(
+                    pass,
+                    self.sprites.active_pipeline(),
+                    &target.sprites,
+                    place,
+                );
             });
         }
         cut
@@ -65,7 +69,7 @@ impl PreparedInterface {
         let (pipeline, bindings, format) = match &self.float {
             Some(stage) if float => (&stage.pipeline, &stage.bindings, SCENE_FORMAT),
             _ => (
-                &self.sprites.pipeline,
+                self.sprites.active_pipeline(),
                 &self.bindings,
                 super::interface::SDR_VIEW,
             ),

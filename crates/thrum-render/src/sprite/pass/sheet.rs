@@ -1,6 +1,6 @@
 //! Embedded frames are repacked on four-texel boundaries so their gutters survive every mip.
 
-use super::GpuRect;
+use crate::records::SpriteFrameRecord as GpuRect;
 use crate::{
     error::RenderError,
     shader_constants::{
@@ -11,6 +11,8 @@ use crate::{
         SPRITE_DISC_KIND,
     },
 };
+use bytemuck::Zeroable;
+use wgpu::util::DeviceExt;
 
 const MIP_LEVELS: u32 = SHEET_MAX_MIP + 1;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -268,3 +270,30 @@ fn box_mip(pixels: &mut Vec<[f32; 4]>, width: u32, height: u32) {
 
 #[cfg(test)]
 mod tests;
+
+pub(super) fn include_picture_frame(
+    extents: &mut [f64; 2],
+    size: [u32; 2],
+    offset: [f32; 2],
+    density: f32,
+    tile: bool,
+) {
+    let margin = if tile { 0.0 } else { f64::from(GUTTER) };
+    for axis in 0..2 {
+        let first = f64::from(offset[axis]);
+        let last = first + f64::from(size[axis]);
+        let farthest = (first.abs().max(last.abs()) + margin) / f64::from(density);
+        extents[axis] = extents[axis].max(farthest);
+    }
+}
+
+pub(super) fn frame_buffer(device: &wgpu::Device, table: &mut Vec<GpuRect>) -> wgpu::Buffer {
+    if table.is_empty() {
+        table.push(GpuRect::zeroed());
+    }
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("sprite frames"),
+        contents: bytemuck::cast_slice(table),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    })
+}

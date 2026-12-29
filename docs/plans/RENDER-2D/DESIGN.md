@@ -12,7 +12,7 @@ are inside `crates/`. `sprite/` stands for `thrum-render/src/sprite/` and `hoste
 
 ## The shape
 
-**`thrum-render` draws rows.** `SpriteScene` (`thrum-render/src/sprite.rs`) is what a game prepares once: up to eight
+**`thrum-render` draws rows.** A game prepares a `SpriteScene` (`thrum-render/src/sprite/scene.rs`) once. It has up to eight
 sheets, room for rows, and optional lighting and shaders. `SpriteView` is a centre in `f64` and pixels per unit. There
 are two kinds of row, both written as a `SpriteRow`:
 
@@ -73,9 +73,9 @@ host prepares only its own resources.
 All eight sheets are bound for the whole pass, and one draw walks the order list. The usual design starts a new draw at
 each change of texture. A crowd sorted by height mixes its sheets, so that design breaks into many draws exactly when a
 game is busy. Eight is half of WebGPU's default sixteen sampled textures and leaves room for the light buffer. A ninth
-sheet is refused when the scene is prepared (`SHEET_SLOTS`, `sprite/pass.rs`). The sheets have fixed bindings, 4 to 11,
+sheet is refused when the scene is prepared (`SHEET_SLOTS`, `sprite/sheets.rs`). The sheets have fixed bindings, 4 to 11,
 with the sampler, the light buffer and the shader values after them. So another slot also changes `sprite/pass.wgsl`,
-`sprite/lit.wgsl`, `sprite/hook.rs` and `sprite/values.rs`, and the tool's own count, `SCENE_SHEET_SLOTS`
+`sprite/lit.wgsl`, `sprite/shader.rs` and `sprite/values.rs`, and the tool's own count, `SCENE_SHEET_SLOTS`
 (`crates/thrum-cli/src/catalog.rs`).
 
 The eight are cooked products, not images. The SDK's cook packs all sheets with the same sampling and pixels per unit
@@ -171,7 +171,7 @@ overdraw is what a crowd has most of.
 
 ### Values a game gives its shader
 
-A game may supply one WGSL function, `shade_sprite` (`sprite/hook.rs`, `sprite/values.rs`). It runs on world rows only,
+A game may supply one WGSL function, `shade_sprite` (`sprite/shader.rs`, `sprite/values.rs`). It runs on world rows only,
 so a drawn mark or a particle keeps its colour. It gets the sprite's colour with tint, flash and glow already applied,
 its place on the sprite and in the world, two clocks and one `Inputs` struct. It may not
 declare its own bindings, globals or entry points: the engine owns the layout, so one pipeline shape fits every hook and
@@ -206,9 +206,9 @@ asked for it. Particles belong to the screen and no rule can read them.
 
 | Rule | Where it is held |
 |---|---|
-| Eight sheets, one of them the SDK's | `SHEET_SLOTS`, `sprite/pass.rs`; `thrum check` refuses a game's eighth |
+| Eight sheets, one of them the SDK's | `SHEET_SLOTS`, `sprite/sheets.rs`; `thrum check` refuses a game's eighth |
 | Gutter of 4 texels, three mip levels | `SHEET_GUTTER`, `SHEET_MAX_MIP`, `thrum-asset/src/layout.rs` |
-| Pixel filter reaches at most 1.25 texels | `PIXEL_FILTER_RADIUS`, `sprite.rs`; it must stay inside the gutter |
+| Pixel filter reaches at most 1.25 texels | `PIXEL_FILTER_RADIUS`, `render_config/sprite.rs`; it must stay inside the gutter |
 | Frame rows for one scene: entity capacity + 2,048 + most particles | `hosted.rs` and `hosted/reload.rs`, which must match |
 | Tiles use that same count, with their own slots after shapes and sprites | the same two and `hosted/content.rs`; T0317 counts what was dropped |
 | 256 lights and 4,096 live particles unless a scene says otherwise | `thrum-game/src/frame/light.rs`, `frame/particle.rs` |

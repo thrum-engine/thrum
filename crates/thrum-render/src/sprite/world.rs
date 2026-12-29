@@ -1,6 +1,9 @@
 //! Slot-indexed tick endpoints and the retained back-to-front world order.
 
-use super::{SpriteAppearanceChange, SpriteRow, SpriteScene};
+use super::{
+    geometry::{FrameInput, SpriteAppearanceChange, SpritePose, SpriteRow},
+    scene::SpriteScene,
+};
 use crate::resources::columns::SourceTick;
 use std::cmp::Ordering;
 
@@ -48,55 +51,6 @@ impl OrderKey {
             .then_with(|| self.whole.cmp(&other.whole))
             .then_with(|| self.depth.cmp(&other.depth))
             .then_with(|| self.identity.cmp(&other.identity))
-    }
-}
-
-/// The geometric endpoint of a world sprite row.
-#[derive(Clone, Copy, Debug)]
-pub struct SpritePose {
-    /// World position of the authored pivot.
-    pub position: [f64; 2],
-    /// Counterclockwise rotation about the pivot, in radians.
-    pub rotation: f32,
-    /// Signed local X and Y scale.
-    pub scale: [f32; 2],
-}
-
-impl From<SpriteRow> for SpritePose {
-    fn from(row: SpriteRow) -> Self {
-        Self {
-            position: row.position,
-            rotation: row.rotation,
-            scale: row.scale,
-        }
-    }
-}
-
-// Headroom for GPU subtraction, interpolation and both quad axes.
-const POSE_LIMIT: f64 = f32::MAX as f64 / 16.0;
-
-impl SpritePose {
-    fn geometry(self, units: f32, size: [u32; 2]) -> Option<([f64; 2], f64)> {
-        let half_size =
-            [0, 1].map(|axis| f64::from(self.scale[axis] / units) * f64::from(size[axis]) * 0.5);
-        let [x, y] = half_size;
-        let radius = x.hypot(y);
-        (self
-            .position
-            .into_iter()
-            .all(|v| (-POSE_LIMIT..=POSE_LIMIT).contains(&v))
-            && radius > 0.0
-            && radius <= POSE_LIMIT
-            && x != 0.0
-            && y != 0.0
-            && self.rotation.is_finite())
-        .then_some((half_size, radius))
-    }
-
-    fn differs_from(self, row: SpriteRow) -> bool {
-        self.position.map(f64::to_bits) != row.position.map(f64::to_bits)
-            || self.rotation.to_bits() != row.rotation.to_bits()
-            || self.scale.map(f32::to_bits) != row.scale.map(f32::to_bits)
     }
 }
 
@@ -163,7 +117,7 @@ fn geometry_input(scene: &SpriteScene, row: SpriteRow) -> Option<(f32, [u32; 2])
     // Keep pending rows and their previous poses. Their real bounds are resolved
     // from the offered publication immediately before recording.
     scene
-        .cooked
+        .cooked()
         .get(slot.checked_sub(scene.first_cooked())?)
         .map(|_| (1.0, [1, 1]))
 }
@@ -206,7 +160,7 @@ impl SpriteSink<'_> {
     /// Per-frame paint uses the built-in colour.
     /// No slot or an unknown slot uses the built-in shader.
     pub fn shader(&mut self, slot: Option<usize>) {
-        self.world.shader = slot.filter(|i| *i < self.scene.shaders.len());
+        self.world.shader = slot.filter(|i| *i < self.scene.shaders().len());
     }
 
     /// Begin a patch against the immediately preceding source. A patch must
@@ -502,7 +456,7 @@ impl SpriteWorld {
         same_tick: bool,
         sheets_changed: bool,
         picture_extents: [f64; 2],
-        resolve: impl Fn(SpriteRow) -> Option<super::pass::FrameInput>,
+        resolve: impl Fn(SpriteRow) -> Option<FrameInput>,
     ) {
         let full = self.full_revision;
         let refresh = |row: &mut WorldRow| {

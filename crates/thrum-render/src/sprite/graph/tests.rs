@@ -35,7 +35,7 @@ fn two_sprite_passes_record_independent_targets_in_one_submission() {
         },
         1,
     );
-    verify_shader_uploads(&capabilities, &queue, scene.clone());
+    crate::sprite::pass::tests::verify_shader_uploads(&capabilities, &queue, scene.clone());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let mut reads = Vec::new();
     let time = EffectTime {
@@ -99,63 +99,4 @@ fn two_sprite_passes_record_independent_targets_in_one_submission() {
         assert_eq!(&rgba[centre..centre + 4], &color);
         assert_eq!(&rgba[..4], &[0, 0, 0, 255]);
     }
-}
-
-fn verify_shader_uploads(
-    caps: &crate::capabilities::DeviceContext,
-    queue: &wgpu::Queue,
-    mut scene: SpriteScene,
-) {
-    use crate::{
-        hook::HookValue,
-        sprite::{SpritePictureShader, SpriteShader},
-    };
-    let prepare = |scene| pollster::block_on(PreparedSprites::prepare(caps, queue, scene)).unwrap();
-    assert!(prepare(scene.clone()).sprites.hooks.is_none());
-    let shader = |prefix: &str, gain: &str| {
-        SpriteShader::new(
-            "values",
-            &format!(
-                "{prefix} fn shade_sprite(s:SpriteSample)->vec4f {{return s.color * {gain};}}"
-            ),
-        )
-        .unwrap()
-    };
-    let inputs = "struct Inputs { level:f32 }";
-    scene.set_shaders(vec![
-        shader("", "1.0"),
-        shader("", "thrum.scene_time"),
-        shader(inputs, "inputs.level"),
-        shader(inputs, "inputs.level * thrum.time"),
-    ]);
-    let mut prepared = prepare(scene.clone());
-    let pass = &mut prepared.sprites;
-    let hooks = pass.hooks.as_mut().unwrap();
-    let mut upload = |slot, time, scene_time, level| {
-        hooks.select(slot, &mut pass.pipeline);
-        assert_eq!(hooks.value_group().is_some(), matches!(slot, Some(1..)));
-        hooks.upload(
-            queue,
-            SpritePictureShader {
-                time,
-                scene_time,
-                inputs: &[HookValue {
-                    name: "level",
-                    components: 1,
-                    value: [level, 0.0, 0.0, 0.0],
-                }],
-            },
-            &scene,
-        )
-    };
-    assert_eq!(upload(None, 1.0, 1.0, 0.5), 0);
-    assert_eq!(upload(Some(0), 2.0, 2.0, 0.5), 0);
-    assert_eq!(upload(Some(1), 3.0, 3.0, 0.5), 16);
-    assert_eq!(upload(Some(1), 4.0, 3.0, 1.0), 0);
-    assert_eq!(upload(Some(2), 5.0, 4.0, 0.5), 256);
-    assert_eq!(upload(Some(2), 6.0, 5.0, 0.5), 0);
-    assert_eq!(upload(Some(3), 7.0, 6.0, 0.5), 272);
-    assert_eq!(upload(Some(3), 8.0, 7.0, 0.5), 16);
-    assert_eq!(upload(None, 9.0, 8.0, 1.0), 0);
-    assert_eq!(upload(Some(2), 10.0, 9.0, 1.0), 256);
 }

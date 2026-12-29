@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use thrum_asset::{ProductKind, Products, Profile, SheetProduct};
 
-use super::cooked::{SpriteSheetPage, SpriteSheetPublication, SpriteSheetSource};
+use super::sheets::{SpriteSheetPage, SpriteSheetPublication, SpriteSheetSource};
 use crate::{
     capabilities::{DeviceContext, DeviceGeneration},
     error::RenderError,
@@ -33,13 +33,13 @@ impl ExportedSheets {
     pub(super) fn open(
         generation: u64,
         source: Products<'_>,
-        names: &[super::cooked::CookedSpriteSheet],
+        names: &[super::sheets::CookedSpriteSheet],
     ) -> Result<Self, RenderError> {
         let pages = names
             .iter()
             .map(|sheet| {
-                let name = &sheet.name;
-                let invalid = || RenderError::InvalidSpriteSheet(name.clone());
+                let name = sheet.name();
+                let invalid = || RenderError::InvalidSpriteSheet(name.to_owned());
                 let entry = source
                     .resolve(name, &[Profile::Portable])
                     .filter(|entry| entry.kind == ProductKind::SpriteSheet)
@@ -48,7 +48,7 @@ impl ExportedSheets {
                     .map(&entry.product)
                     .and_then(SheetProduct::open)
                     .map_err(|why| RenderError::InvalidSpriteSheet(format!("{name}: {why}")))?;
-                Ok((name.clone(), Arc::new(product)))
+                Ok((name.to_owned(), Arc::new(product)))
             })
             .collect::<Result<_, RenderError>>()?;
         Ok(Self {

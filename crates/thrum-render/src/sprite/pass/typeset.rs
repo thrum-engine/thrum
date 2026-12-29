@@ -1,15 +1,17 @@
 //! The interface's glyph page: one coverage texture, its share of the frame table, and the rows
 //! that draw glyphs and plates from them.
 
-use super::{FrameInput, GpuRect, GpuRow, SpritePass, SpriteSampling, pack};
+use super::packing::pack;
+use crate::records::{SpriteFrameRecord as GpuRect, SpriteRow as GpuRow};
 use crate::sprite::{
     GlyphSheet, PaintClip, PaintList, SPRITE_GLYPH_KIND, SPRITE_PLATE_KIND, SpriteRow,
     world::valid_colour,
 };
+use crate::sprite::{SpriteSampling, geometry::FrameInput};
 use bytemuck::Zeroable;
 
-pub(super) const VERTEX: &str = "vertex_interface";
-pub(super) const FRAGMENT: &str = "fragment_interface";
+const VERTEX: &str = "vertex_interface";
+const FRAGMENT: &str = "fragment_interface";
 /// Where a row's sheet begins to name its clip, as in the shader.
 const CLIP_SHIFT: u32 = 8;
 /// The clips' records follow the plate's and the glyphs'.
@@ -74,7 +76,15 @@ pub(super) fn pipeline(
     label: &str,
 ) -> crate::device::RenderPipeline {
     let shader = crate::shaders::FlatShader::SpriteInterface.compile(device, label);
-    SpritePass::row_pipeline(device, format, label, None, &shader, FRAGMENT, &[])
+    crate::sprite::pipeline::rows(
+        device,
+        format,
+        label,
+        None,
+        &shader,
+        (VERTEX, FRAGMENT),
+        &[],
+    )
 }
 
 impl GlyphPage {
@@ -164,27 +174,26 @@ pub(super) fn edges(row: &SpriteRow) -> Option<([f32; 4], f32)> {
         .then_some((row.flash, row.additive))
 }
 
-impl SpritePass {
+impl GlyphPage {
     /// Bring the page up to date with a paint list's glyphs, and say how many bytes that took.
-    pub(in crate::sprite) fn upload_glyphs(
+    pub(super) fn upload_glyphs(
         &mut self,
         queue: &wgpu::Queue,
         sheet: &GlyphSheet,
+        sheets: &[(wgpu::Texture, wgpu::TextureView)],
+        table: &wgpu::Buffer,
+        embedded: &mut [GpuRect],
     ) -> usize {
-        let Some(page) = &mut self.glyphs else {
-            return 0;
-        };
-        if page.epoch != Some(sheet.epoch) {
-            page.epoch = Some(sheet.epoch);
-            page.tiles.clear();
+        if self.epoch != Some(sheet.epoch) {
+            self.epoch = Some(sheet.epoch);
+            self.tiles.clear();
         }
-        let first = page.tiles.len();
-        let table = self.cooked.buffer.as_ref().unwrap_or(&self.frames);
-        let texture = &self.sheets[page.slot].0;
+        let first = self.tiles.len();
+        let texture = &sheets[self.slot].0;
         let mut records = Vec::new();
         let mut bytes = 0;
         for tile in sheet.tiles.iter().take(GlyphSheet::TILES).skip(first) {
-            page.tiles.push(tile.size);
+            self.tiles.push(tile.size);
             records.push(GpuRect {
                 origin: tile.origin,
                 size: tile.size,
@@ -219,9 +228,9 @@ impl SpritePass {
             );
         }
         if !records.is_empty() {
-            let start = page.base as usize + 1 + first;
+            let start = self.base as usize + 1 + first;
             // A table built anew for other cooked sheets starts from these.
-            self.embedded_frames[start..start + records.len()].copy_from_slice(&records);
+            embedded[start..start + records.len()].copy_from_slice(&records);
             queue.write_buffer(
                 table,
                 (start * size_of::<GpuRect>()) as u64,
@@ -233,18 +242,20 @@ impl SpritePass {
     }
 
     /// Have the table hold a paint list's clips, and say how many bytes that took.
-    pub(in crate::sprite) fn upload_clips(
+    pub(super) fn upload_clips(
         &mut self,
         queue: &wgpu::Queue,
         clips: &[PaintClip],
+        table: &wgpu::Buffer,
+        embedded: &mut [GpuRect],
     ) -> usize {
         let clips = &clips[..clips.len().min(PaintList::CLIPS)];
-        let Some(page) = self.glyphs.as_mut().filter(|page| page.clips != clips) else {
+        if self.clips == clips {
             return 0;
-        };
-        page.clips = clips.to_vec();
-        let start = page.base as usize + FIRST_CLIP;
-        let records = &mut self.embedded_frames[start..start + clips.len()];
+        }
+        self.clips = clips.to_vec();
+        let start = self.base as usize + FIRST_CLIP;
+        let records = &mut embedded[start..start + clips.len()];
         for (record, clip) in records.iter_mut().zip(clips) {
             // Its corners may be off the picture, so they are signed.
             *record = GpuRect {
@@ -258,7 +269,6 @@ impl SpritePass {
         }
         let bytes = bytemuck::cast_slice(records);
         if !bytes.is_empty() {
-            let table = self.cooked.buffer.as_ref().unwrap_or(&self.frames);
             queue.write_buffer(table, (start * size_of::<GpuRect>()) as u64, bytes);
         }
         bytes.len()

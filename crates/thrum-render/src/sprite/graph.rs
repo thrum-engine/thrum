@@ -9,9 +9,12 @@ use crate::features::shadow::layers::SunLayers;
 use std::{collections::BTreeSet, sync::Arc};
 
 use super::{
-    SpriteFrameStats, SpritePicture, SpriteScene, SpriteSink,
     interface::{self, PreparedInterface, SpriteInputs},
-    pass::{self, SpriteBindings, SpritePass},
+    pass::{SpriteBindings, SpritePass},
+    picture::{SpriteFrameStats, SpritePicture, SpriteUpload},
+    pipeline,
+    scene::SpriteScene,
+    world::SpriteSink,
     world::SpriteWorld,
 };
 use crate::{
@@ -105,15 +108,6 @@ impl OutputGraphs {
     }
 }
 
-pub(crate) struct SpriteUpload {
-    pub(crate) rows: u32,
-    pub(crate) bytes: usize,
-    pub(crate) dropped: u32,
-    pub(crate) moving: u32,
-    pub(crate) stats: SpriteFrameStats,
-    pub(super) clip_scale: [f32; 2],
-}
-
 struct SpriteGraph;
 impl RecordFamily for SpriteGraph {
     type Frame<'a> = RecordContext<'a>;
@@ -179,7 +173,7 @@ impl PreparedSprites {
             &scene,
             PipelineRole::Sprites.pipeline_key(capabilities.generation(), 0),
             SCENE_FORMAT,
-            pass::PASS,
+            pipeline::PASS,
         )?;
         let tone = DisplayReferredStage::new(device, scene.lighting().is_some());
         if let Some(error) = scope.pop().await {
@@ -204,25 +198,19 @@ impl PreparedSprites {
         update: &mut super::SpriteShaderUpdate,
         owner: &Arc<()>,
     ) -> std::task::Poll<Result<(), super::hook::UpdateError>> {
-        update.poll(
-            &self.capabilities,
-            owner,
-            &mut self.sprites,
-            &mut self.scene,
-        )
+        self.sprites
+            .apply_shader(update, &self.capabilities, owner, &mut self.scene)
     }
 
     pub(crate) fn keeps_changing(&self) -> bool {
         self.world
             .shader
-            .and_then(|slot| self.scene.shaders.get(slot))
-            .is_some_and(super::hook::SpriteShader::keeps_changing)
+            .and_then(|slot| self.scene.shaders().get(slot))
+            .is_some_and(super::shader::SpriteShader::keeps_changing)
     }
 
     fn select_shader(&mut self) {
-        if let Some(hooks) = &mut self.sprites.hooks {
-            hooks.select(self.world.shader, &mut self.sprites.pipeline);
-        }
+        self.sprites.select_shader(self.world.shader);
     }
 
     pub(crate) fn world_order(&self) -> &[u32] {
@@ -252,7 +240,7 @@ impl PreparedSprites {
             .extract(&self.scene, source, self.sprites.picture_extents(), visit);
         self.select_shader();
         let extraction = start.elapsed();
-        if self.scene.cooked.is_empty() {
+        if self.scene.cooked().is_empty() {
             let order_start = crate::command_recording::Instant::now();
             self.world.order_tick(self.scene.order_band);
             self.ordering = order_start.elapsed();
@@ -813,7 +801,7 @@ pub(crate) fn validate_sprite_timings(
             .find(|pass| pass.name.as_ref() == name)
             .map(|pass| pass.nanoseconds)
     };
-    get(pass::PASS)?;
+    get(pipeline::PASS)?;
     if !float {
         get(DISPLAY_REFERRED_PASS)?;
     }
