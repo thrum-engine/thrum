@@ -1636,7 +1636,7 @@ impl FrameWorld for World {
                 DeviceEvent::Interface(event) => {
                     #[cfg(feature = "multiplayer")]
                     if let thrum_ui::Event::Text(text, thrum_ui::TextSource::Paste) = &event
-                        && game.presentation.screen.session.enabled
+                        && game.session.connection.enabled
                         && game
                             .presentation
                             .screen
@@ -1646,11 +1646,16 @@ impl FrameWorld for World {
                             .is_none()
                         && (text.trim().starts_with("listen/")
                             || text.trim().starts_with("serve/")
-                            || (game.presentation.screen.session.service.is_some()
+                            || (game.session.connection.service.is_some()
                                 && crate::game::multiplayer::service::code_in(text).is_some()))
                     {
-                        *game.presentation.screen.session.dropped_ticket.get_mut() =
-                            Some(text.trim().to_owned());
+                        *game
+                            .presentation
+                            .screen
+                            .submission
+                            .lobby
+                            .dropped_ticket
+                            .get_mut() = Some(text.trim().to_owned());
                         continue;
                     }
                     if let Some(interface) = &self.interface {

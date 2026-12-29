@@ -301,9 +301,8 @@ impl TestMatch {
         let guest = &self.peers[peer.0];
         let game = &guest.replica.world().game;
         let code = game
-            .presentation
-            .screen
             .session
+            .connection
             .invite
             .as_ref()
             .map(|invite| invite.code().to_owned())
@@ -349,10 +348,7 @@ impl TestMatch {
             .attempt
             .take()
             .ok_or_else(|| session_error("no machine is waiting at its lobby"))?;
-        let label = if matches!(
-            machine.presentation.screen.session.last_ask,
-            Some(Intent::Host)
-        ) {
+        let label = if matches!(machine.session.connection.last_ask, Some(Intent::Host)) {
             "Host again"
         } else {
             "Join again"
@@ -380,7 +376,7 @@ impl TestMatch {
             .fixtures
             .extend(self.shared_fixtures.iter().cloned());
         let machine = game.test()?;
-        if machine.presentation.screen.session.service.is_none() {
+        if machine.session.connection.service.is_none() {
             return Err(session_error("the game names no match service"));
         }
         Ok(machine)
@@ -408,7 +404,8 @@ impl TestMatch {
         let intent = machine
             .presentation
             .screen
-            .session
+            .submission
+            .lobby
             .intent
             .get_mut()
             .take()
@@ -425,7 +422,7 @@ impl TestMatch {
                 .map(|(s, b)| (*s, b.as_slice()))
                 .ok_or(service::Unanswered::Unreachable),
         ) else {
-            let line = match &machine.presentation.screen.session.state {
+            let line = match &machine.session.connection.state {
                 crate::SessionState::Closed { reason } => reason.clone(),
                 _ => service::UNREADABLE.to_owned(),
             };
@@ -448,8 +445,8 @@ impl TestMatch {
         }
         let mut guest = self.connect(factory, conditions, found.token, held)?;
         let game = &mut guest.replica.world_mut().game;
-        let from = &mut machine.presentation.screen.session;
-        let session = &mut game.presentation.screen.session;
+        let from = &mut machine.session.connection;
+        let session = &mut game.session.connection;
         session.invite = from.invite.take();
         session.hosted = from.hosted;
         session.last_ticket = Some(found.ticket);
@@ -460,13 +457,20 @@ impl TestMatch {
 
 /// Hand text to the lobby as a paste or an opened link does, and let it ask.
 fn drop_text(machine: &mut TestGame, text: &str) -> Result {
-    *machine.presentation.screen.session.dropped_ticket.get_mut() = Some(text.to_owned());
+    *machine
+        .presentation
+        .screen
+        .submission
+        .lobby
+        .dropped_ticket
+        .get_mut() = Some(text.to_owned());
     // Drawing the lobby takes the dropped text and asks to join by it.
     let _ = machine.screen().has_text("Lobby");
     if machine
         .presentation
         .screen
-        .session
+        .submission
+        .lobby
         .intent
         .get_mut()
         .is_none()

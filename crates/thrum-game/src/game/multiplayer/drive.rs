@@ -138,18 +138,11 @@ pub(super) fn advance_replica(
             replica.slot().is_some(),
         )),
         ClientState::Playing | ClientState::Behind
-            if replica.world().game.presentation.screen.session.hosted =>
+            if replica.world().game.session.connection.hosted =>
         {
             Ok(SessionState::Hosting {
                 ticket: None,
-                invite: replica
-                    .world()
-                    .game
-                    .presentation
-                    .screen
-                    .session
-                    .invite
-                    .clone(),
+                invite: replica.world().game.session.connection.invite.clone(),
                 players: replica.world().game.players().count(),
             })
         }
@@ -165,7 +158,7 @@ pub(super) fn advance_replica(
     let world = replica.world_mut();
     world.game.keep_stay(token);
     let closed = status.is_err();
-    let session = &mut world.game.presentation.screen.session;
+    let session = &mut world.game.session.connection;
     match status {
         Ok(state) => {
             session.closed = None;

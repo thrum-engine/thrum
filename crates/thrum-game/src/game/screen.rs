@@ -835,7 +835,13 @@ impl TestGame {
         self.presentation.screen.input.reads.clear();
         self.presentation.screen.seats.seating.pass(dt);
         #[cfg(feature = "multiplayer")]
-        self.prepare_lobby_picture();
+        {
+            self.prepare_lobby_picture();
+            self.presentation
+                .screen
+                .session
+                .observe(&self.session.connection);
+        }
     }
 
     pub(super) fn draw_sample(

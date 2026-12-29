@@ -354,6 +354,12 @@ impl std::ops::Index<usize> for FrameTable {
 type FrameCall = dyn Fn(&FrameContext<'_>, &mut EventCursor) -> Result + Send + Sync;
 
 #[doc(hidden)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ViewerScope {
+    Each,
+    Primary,
+}
+
 /// Compiled argument loans for one frame function.
 ///
 /// ```
@@ -366,6 +372,7 @@ pub struct FrameCallback {
     screens: Vec<MakeValue>,
     slot: usize,
     pub(crate) reads_events: bool,
+    viewers: ViewerScope,
     pub(crate) uses_ui: bool,
     pub(crate) columns: Vec<crate::rule::access::Column>,
     pub(crate) needs: Vec<Need>,
@@ -498,7 +505,9 @@ pub struct FrameContext<'a> {
     pub(crate) outbox: &'a RefCell<VecDeque<crate::input::command::Message>>,
     pub(crate) outbox_closed: bool,
     #[cfg(feature = "multiplayer")]
-    pub(crate) session: &'a crate::game::multiplayer::screen::ScreenSession,
+    pub(crate) session: &'a crate::game::multiplayer::screen::SessionSnapshot,
+    #[cfg(feature = "multiplayer")]
+    pub(crate) requests: &'a crate::game::multiplayer::screen::SessionRequests,
     interface: &'a RefCell<ui::Interface>,
     offered: menu::Offered<'a>,
     /// Whether the scene has a [`PauseMenu`].
@@ -680,6 +689,13 @@ pub trait FrameArgument {
     /// assert!(draws_ui::<thrum::Ui>());
     /// ```
     const USES_UI: bool = false;
+    /// Requires the local player's primary screen, for example a lobby request.
+    ///
+    /// ```
+    /// use thrum::__derive::FrameArgument;
+    /// let _ = <thrum::Frame as FrameArgument>::PRIMARY_ONLY;
+    /// ```
+    const PRIMARY_ONLY: bool = false;
     /// A pointer capture binding, if any.
     ///
     /// ```
@@ -1177,6 +1193,7 @@ impl FrameCallback {
             needs: Vec::new(),
             slot: 0,
             reads_events: false,
+            viewers: ViewerScope::Each,
             uses_ui: false,
             columns: Vec::new(),
             capture: Vec::new(),
@@ -1229,6 +1246,7 @@ macro_rules! functions {
                     needs,
                     slot: 0,
                     reads_events: false $(|| $p::READS_EVENTS)+,
+                    viewers: if false $(|| $p::PRIMARY_ONLY)+ {ViewerScope::Primary} else {ViewerScope::Each},
                     uses_ui: false $(|| $p::USES_UI)+,
                     columns,
                     capture,
@@ -1250,6 +1268,8 @@ functions!((A a 0), (A a 0, B b 1), (A a 0, B b 1, C c 2),
 /// Requests accumulated in callback order for one viewer before session admission.
 #[derive(Default)]
 pub(crate) struct FrameSubmission {
+    #[cfg(feature = "multiplayer")]
+    pub(crate) lobby: crate::game::multiplayer::screen::SessionRequests,
     pub(crate) requested_pause: std::cell::Cell<Option<bool>>,
     pub(crate) replies: RefCell<Vec<crate::input::offer::Reply>>,
     pub(crate) outbox: RefCell<VecDeque<crate::input::command::Message>>,
@@ -1264,6 +1284,7 @@ pub(crate) struct FrameSubmission {
 
 #[derive(Default)]
 pub(crate) struct ScreenState {
+    pub(crate) viewer: usize,
     pub(crate) submission: FrameSubmission,
     cursors: Vec<EventCursor>,
     pub(crate) notes: thrum_core::noted::Notes,
@@ -1298,7 +1319,7 @@ pub(crate) struct ScreenState {
     pub(crate) diagnostics: Vec<String>,
 
     #[cfg(feature = "multiplayer")]
-    pub(crate) session: crate::game::multiplayer::screen::ScreenSession,
+    pub(crate) session: crate::game::multiplayer::screen::SessionSnapshot,
     pub(crate) interface: RefCell<ui::Interface>,
 
     pub(crate) window: RefCell<window::Window>,
@@ -1616,6 +1637,9 @@ impl ScreenState {
             offered,
         } = picture;
         for callback in callbacks {
+            if callback.viewers == ViewerScope::Primary && self.viewer != 0 {
+                continue;
+            }
             for &(kind, make) in &callback.screens {
                 self.values.entry(kind).or_insert_with(make);
             }
@@ -1632,7 +1656,7 @@ impl ScreenState {
             }
             let draft = CallbackDraft::begin(self);
             #[cfg(feature = "multiplayer")]
-            let lobby = self.session.begin_requests();
+            let lobby = self.submission.lobby.begin_requests();
             self.speaker.get_mut().begin_requests();
             let mut cursor = std::mem::take(self.cursor(callback.slot));
             let context = FrameContext {
@@ -1670,6 +1694,8 @@ impl ScreenState {
                 outbox_closed: self.submission.outbox_closed,
                 #[cfg(feature = "multiplayer")]
                 session: &self.session,
+                #[cfg(feature = "multiplayer")]
+                requests: &self.submission.lobby,
                 replies: &self.submission.replies,
                 input: &self.input,
                 seats: &self.seats,
@@ -1689,7 +1715,7 @@ impl ScreenState {
             if let Err(error) = ran.and_then(|()| fault.map_or(Ok(()), Err)) {
                 draft.rollback(self);
                 #[cfg(feature = "multiplayer")]
-                self.session.reject_requests(lobby);
+                self.submission.lobby.reject_requests(lobby);
                 self.speaker.get_mut().reject_requests();
                 let error = error.failed(at);
                 #[cfg(feature = "dev")]

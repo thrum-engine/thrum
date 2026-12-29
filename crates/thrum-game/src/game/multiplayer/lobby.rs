@@ -650,9 +650,8 @@ impl TestGame {
             ..Panel::default()
         });
         self.session.match_screen = Some(MatchScreen::Loading);
-        self.presentation
-            .screen
-            .session
+        self.session
+            .connection
             .close(super::closing::CloseReason::Refused(reason));
     }
 

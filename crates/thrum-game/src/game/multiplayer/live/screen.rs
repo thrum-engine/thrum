@@ -9,15 +9,22 @@ use crate::{
 
 impl RunningGame {
     pub(super) fn apply_screen_request(&mut self, now: u64) -> Result {
-        let intent = self.presentation.screen.session.intent.get_mut().take();
+        let intent = self
+            .presentation
+            .screen
+            .submission
+            .lobby
+            .intent
+            .get_mut()
+            .take();
         if intent.is_none() {
             return self.receive_service_reply(now);
         }
         // A new explicit decision owns this frame, including a leave that
         // raced with a successful reply. Stop the old guest before asking
         // again so it cannot overwrite the new progress or refusal.
-        self.presentation.screen.session.pending_lookup = None;
-        self.presentation.screen.session.courier = None;
+        self.session.connection.pending_lookup = None;
+        self.session.connection.courier = None;
         if matches!(intent, Some(Intent::Join(_) | Intent::Host)) && matches!(self, Self::Guest(_))
         {
             self.return_home()?;
@@ -27,17 +34,16 @@ impl RunningGame {
             && let Some(asking) = self.service_asking(intent)
         {
             // A game that names a match service hosts and joins by code through it.
-            self.presentation.screen.session.courier =
-                Some(super::super::courier::Courier::send(asking));
+            self.session.connection.courier = Some(super::super::courier::Courier::send(asking));
             return Ok(());
         }
         match intent {
             None => Ok(()),
             Some(Intent::Leave) => {
-                self.presentation.screen.session.last_ask = None;
+                self.session.connection.last_ask = None;
                 self.return_home()
             }
-            Some(Intent::Host) if self.presentation.screen.session.service.is_some() => Ok(()),
+            Some(Intent::Host) if self.session.connection.service.is_some() => Ok(()),
             Some(Intent::Host) => {
                 #[cfg(target_os = "macos")]
                 if let Self::Solo(game) = self
@@ -70,9 +76,8 @@ impl RunningGame {
     /// Join the match the service found, or leave the lobby showing why it found none.
     fn receive_service_reply(&mut self, now: u64) -> Result {
         let Some(reply) = self
-            .presentation
-            .screen
             .session
+            .connection
             .courier
             .as_ref()
             .and_then(super::super::courier::Courier::poll)
@@ -80,9 +85,8 @@ impl RunningGame {
             return Ok(());
         };
         let courier = self
-            .presentation
-            .screen
             .session
+            .connection
             .courier
             .take()
             .expect("polled courier");
@@ -95,12 +99,12 @@ impl RunningGame {
             return Ok(());
         };
         let (invite, hosted, last_ask) = (
-            self.presentation.screen.session.invite.clone(),
-            self.presentation.screen.session.hosted,
-            self.presentation.screen.session.last_ask.clone(),
+            self.session.connection.invite.clone(),
+            self.session.connection.hosted,
+            self.session.connection.last_ask.clone(),
         );
         self.join_from_screen(found.ticket, now, found.token)?;
-        let session = &mut self.presentation.screen.session;
+        let session = &mut self.session.connection;
         session.invite = invite;
         session.hosted = hosted;
         if matches!(session.state, SessionState::Closed { .. }) {
@@ -130,7 +134,7 @@ impl RunningGame {
                         self.save_session_home(mode_identity(identity, ticket.windowed))
                     {
                         self.close_session(closing::CloseReason::Startup(did_not_start(&error)));
-                        self.presentation.screen.session.last_ticket = Some(text);
+                        self.session.connection.last_ticket = Some(text);
                         return Ok(());
                     }
                     *self = Self::join_link(self.take_solo(), identity, &ticket, link, now);
@@ -141,7 +145,7 @@ impl RunningGame {
             }
             Err(why) => {
                 self.close_session(why);
-                self.presentation.screen.session.last_ticket = Some(text);
+                self.session.connection.last_ticket = Some(text);
             }
         }
         Ok(())
@@ -150,13 +154,13 @@ impl RunningGame {
     /// Leave the solo game running, with its lobby saying why there is no match.
     fn close_session(&mut self, reason: closing::CloseReason) {
         self.presentation.screen.submission.outbox_closed = true;
-        self.presentation.screen.session.close(reason);
+        self.session.connection.close(reason);
     }
 
     #[cfg(target_os = "macos")]
     fn hosting_failed(&mut self, reason: String) {
         self.close_session(closing::CloseReason::Startup(reason));
-        self.presentation.screen.session.last_ask = Some(Intent::Host);
+        self.session.connection.last_ask = Some(Intent::Host);
     }
 
     /// The match lost the socket it runs on, so its host is back in their own game.
@@ -188,14 +192,20 @@ impl RunningGame {
             }
             Self::Switching => unreachable!("match role is being replaced"),
         };
-        game.presentation.screen.session.pending_lookup = None;
-        game.presentation.screen.session.closed = None;
-        game.presentation.screen.session.state = SessionState::Alone;
-        game.presentation.screen.session.last_ticket = None;
-        game.presentation.screen.session.invite = None;
-        game.presentation.screen.session.hosted = false;
-        *game.presentation.screen.session.ticket_copy.get_mut() = None;
-        game.presentation.screen.session.ticket_copy_result = None;
+        game.session.connection.pending_lookup = None;
+        game.session.connection.closed = None;
+        game.session.connection.state = SessionState::Alone;
+        game.session.connection.last_ticket = None;
+        game.session.connection.invite = None;
+        game.session.connection.hosted = false;
+        *game
+            .presentation
+            .screen
+            .submission
+            .lobby
+            .ticket_copy
+            .get_mut() = None;
+        game.session.connection.ticket_copy_result = None;
         game.presentation.screen.submission.outbox_closed = false;
         *self = Self::Solo(game);
         Ok(())
@@ -213,9 +223,8 @@ fn did_not_start(error: &Error) -> String {
 fn restore_home(mut world: MatchWorld) -> Result<TestGame> {
     let (tick, bytes) = world
         .game
-        .presentation
-        .screen
         .session
+        .connection
         .home
         .take()
         .ok_or_else(|| Error::invalid("session", "there is no solo session to return to"))?;
@@ -240,7 +249,7 @@ impl TestGame {
         let bytes = bytes
             .into_bytes()
             .ok_or_else(|| Error::invalid("session", "solo world exceeds the match image limit"))?;
-        self.presentation.screen.session.home = Some((self.committed_tick(), bytes));
+        self.session.connection.home = Some((self.committed_tick(), bytes));
         Ok(())
     }
 }

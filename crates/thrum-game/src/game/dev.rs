@@ -1289,7 +1289,7 @@ impl TestGame {
 
     #[cfg(feature = "multiplayer")]
     fn match_ticket(&self) -> Option<&str> {
-        match &self.presentation.screen.session.state {
+        match &self.session.connection.state {
             super::multiplayer::SessionState::Hosting { ticket, .. } => ticket.as_deref(),
             _ => None,
         }

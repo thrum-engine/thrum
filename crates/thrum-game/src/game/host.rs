@@ -811,6 +811,8 @@ impl GameDefinition {
         ));
         let mut game = TestGame {
             session: RunSession {
+                #[cfg(feature = "multiplayer")]
+                connection: multiplayer::screen::MatchConnection::default(),
                 outputs,
                 #[cfg(feature = "multiplayer")]
                 unconfirmed: session::UnconfirmedGuessRing::default(),
@@ -917,8 +919,8 @@ impl GameDefinition {
         game.presentation.screen.seats.seating = seating::Seating::new(self.players);
         #[cfg(feature = "multiplayer")]
         {
-            game.presentation.screen.session.enabled = game.definition.multiplayer.is_some();
-            game.presentation.screen.session.service = game
+            game.session.connection.enabled = game.definition.multiplayer.is_some();
+            game.session.connection.service = game
                 .definition
                 .multiplayer
                 .as_ref()

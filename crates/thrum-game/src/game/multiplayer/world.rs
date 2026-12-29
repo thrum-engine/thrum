@@ -140,7 +140,7 @@ impl MatchWorld {
             Role::Headless => super::MatchScreen::NoWindow,
             Role::Replica { .. } => super::MatchScreen::Loading,
         });
-        world.game.presentation.screen.session.state = match role {
+        world.game.session.connection.state = match role {
             Role::Listen => super::SessionState::Hosting {
                 ticket: None,
                 invite: None,

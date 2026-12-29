@@ -223,7 +223,7 @@ impl Source {
             .written
             .take()
         {
-            game.presentation.screen.session.ticket_copy_result = Some(written);
+            game.session.connection.ticket_copy_result = Some(written);
         }
         // A replay on a page has them from nowhere else, and needs them before it goes on.
         #[cfg(not(thrum_flat))]
@@ -238,7 +238,8 @@ impl Source {
         if let Some(ticket) = game
             .presentation
             .screen
-            .session
+            .submission
+            .lobby
             .ticket_copy
             .get_mut()
             .take()
@@ -248,12 +249,13 @@ impl Source {
         #[cfg(all(thrum_ui, feature = "multiplayer", target_arch = "wasm32"))]
         {
             if let Some(written) = super::super::web::take_copy_result() {
-                game.presentation.screen.session.ticket_copy_result = Some(written);
+                game.session.connection.ticket_copy_result = Some(written);
             }
             if let Some(text) = game
                 .presentation
                 .screen
-                .session
+                .submission
+                .lobby
                 .ticket_copy
                 .get_mut()
                 .take()

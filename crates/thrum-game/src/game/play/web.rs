@@ -945,10 +945,16 @@ pub(super) fn copy_text(text: &str) {
 /// within the grace.
 #[cfg(feature = "multiplayer")]
 fn open_invite(window: &web_sys::Window, game: &mut crate::TestGame) {
-    if game.presentation.screen.session.service.is_some()
+    if game.session.connection.service.is_some()
         && let Ok(fragment) = window.location().hash()
         && super::super::multiplayer::service::code_in(&fragment).is_some()
     {
-        *game.presentation.screen.session.dropped_ticket.get_mut() = Some(fragment);
+        *game
+            .presentation
+            .screen
+            .submission
+            .lobby
+            .dropped_ticket
+            .get_mut() = Some(fragment);
     }
 }

@@ -44,13 +44,11 @@ pub(in crate::game) enum Intent {
 }
 
 #[derive(Default)]
-pub(crate) struct ScreenSession {
+pub(in crate::game) struct MatchConnection {
     pub(super) pending_lookup: Option<std::sync::Arc<()>>,
     pub(super) closed: Option<super::closing::CloseReason>,
     pub(in crate::game) enabled: bool,
     pub(in crate::game) state: SessionState,
-    pub(in crate::game) intent: RefCell<Option<Intent>>,
-    pub(in crate::game) dropped_ticket: RefCell<Option<String>>,
     pub(in crate::game) last_ticket: Option<String>,
     /// The game's match service and the rule-set identity it is asked with.
     pub(in crate::game) service: Option<(super::service::Line, String)>,
@@ -65,10 +63,43 @@ pub(crate) struct ScreenSession {
     /// The request to the match service in flight for this screen.
     #[cfg(thrum_play)]
     pub(in crate::game) courier: Option<super::courier::Courier>,
-    pub(in crate::game) ticket_copy: RefCell<Option<String>>,
     pub(in crate::game) ticket_copy_result: Option<bool>,
     #[cfg(thrum_play)]
     pub(in crate::game) home: Option<(u64, Vec<u8>)>,
+}
+
+/// The lobby fields a primary view is allowed to see. Service lookups,
+/// saved tickets, sockets and reconnect state remain in the session.
+#[derive(Default)]
+pub(crate) struct SessionSnapshot {
+    pub(in crate::game) state: SessionState,
+    enabled: bool,
+    service: bool,
+    closed: Option<super::closing::CloseReason>,
+    invite: Option<super::Invite>,
+    last_ask: Option<Intent>,
+    last_ticket: Option<String>,
+    ticket_copy_result: Option<bool>,
+}
+impl SessionSnapshot {
+    pub(in crate::game) fn observe(&mut self, live: &MatchConnection) {
+        self.state.clone_from(&live.state);
+        self.enabled = live.enabled;
+        self.service = live.service.is_some();
+        self.closed.clone_from(&live.closed);
+        self.invite.clone_from(&live.invite);
+        self.last_ask.clone_from(&live.last_ask);
+        self.last_ticket.clone_from(&live.last_ticket);
+        self.ticket_copy_result = live.ticket_copy_result;
+    }
+}
+
+/// A callback only stages requests. The session accepts them after success.
+#[derive(Default)]
+pub(crate) struct SessionRequests {
+    pub(in crate::game) intent: RefCell<Option<Intent>>,
+    pub(in crate::game) dropped_ticket: RefCell<Option<String>>,
+    pub(in crate::game) ticket_copy: RefCell<Option<String>>,
 }
 
 pub(crate) struct PendingRequests {
@@ -77,7 +108,7 @@ pub(crate) struct PendingRequests {
     copy: Option<String>,
 }
 
-impl ScreenSession {
+impl SessionRequests {
     pub(crate) fn begin_requests(&mut self) -> PendingRequests {
         PendingRequests {
             intent: self.intent.get_mut().clone(),
@@ -91,7 +122,8 @@ impl ScreenSession {
         *self.dropped_ticket.get_mut() = old.dropped;
         *self.ticket_copy.get_mut() = old.copy;
     }
-
+}
+impl MatchConnection {
     pub(super) fn close(&mut self, reason: super::closing::CloseReason) {
         self.state = SessionState::Closed {
             reason: reason.message().to_owned(),
@@ -108,11 +140,11 @@ impl ScreenSession {
 ///     if session.can_host() { session.host(); }
 /// }
 /// ```
-pub struct Session<'a>(&'a ScreenSession);
+pub struct Session<'a>(&'a SessionSnapshot, &'a SessionRequests);
 
 impl Session<'_> {
     pub(super) fn copy_ticket(&self, ticket: &str) {
-        self.0.ticket_copy.borrow_mut().replace(ticket.to_owned());
+        self.1.ticket_copy.borrow_mut().replace(ticket.to_owned());
     }
 
     pub(super) const fn ticket_copy_result(&self) -> Option<bool> {
@@ -138,7 +170,7 @@ impl Session<'_> {
     }
 
     pub(super) fn has_service(&self) -> bool {
-        self.0.service.is_some()
+        self.0.service
     }
 
     /// Read the local screen's current connection state.
@@ -157,7 +189,7 @@ impl Session<'_> {
     /// fn check(session: thrum::Session<'_>) -> bool { session.can_host() }
     /// ```
     pub fn can_host(&self) -> bool {
-        (cfg!(target_os = "macos") || self.0.service.is_some())
+        (cfg!(target_os = "macos") || self.0.service)
             && self.0.enabled
             && *self.state() == SessionState::Alone
     }
@@ -169,7 +201,7 @@ impl Session<'_> {
     /// ```
     pub fn host(&mut self) {
         if self.can_host() {
-            self.0.intent.borrow_mut().get_or_insert(Intent::Host);
+            self.1.intent.borrow_mut().get_or_insert(Intent::Host);
         }
     }
 
@@ -181,7 +213,7 @@ impl Session<'_> {
     /// ```
     pub fn join(&mut self, ticket: impl Into<String>) {
         if self.can_join() {
-            self.0
+            self.1
                 .intent
                 .borrow_mut()
                 .get_or_insert_with(|| Intent::Join(ticket.into()));
@@ -203,7 +235,7 @@ impl Session<'_> {
     /// ```
     pub fn leave(&mut self) {
         if self.0.enabled {
-            self.0.intent.borrow_mut().get_or_insert(Intent::Leave);
+            self.1.intent.borrow_mut().get_or_insert(Intent::Leave);
         }
     }
 
@@ -215,13 +247,13 @@ impl Session<'_> {
     /// }
     /// ```
     pub fn dropped_ticket(&mut self) -> Option<String> {
-        self.0.dropped_ticket.borrow_mut().take()
+        self.1.dropped_ticket.borrow_mut().take()
     }
 
     pub(super) fn retry(&mut self) {
         match self.0.last_ask.clone() {
             Some(Intent::Host) if self.0.enabled => {
-                self.0.intent.borrow_mut().get_or_insert(Intent::Host);
+                self.1.intent.borrow_mut().get_or_insert(Intent::Host);
             }
             Some(Intent::Join(text)) => self.join(text),
             _ => {
@@ -247,6 +279,7 @@ impl Session<'_> {
 
 impl FrameArgument for Session<'_> {
     type Scratch = ();
+    const PRIMARY_ONLY: bool = true;
     type Item<'a> = Session<'a>;
 
     fn item<'a>(
@@ -254,6 +287,6 @@ impl FrameArgument for Session<'_> {
         context: &'a FrameContext<'_>,
         _: &EventCursor,
     ) -> crate::Result<Session<'a>> {
-        Ok(Session(context.session))
+        Ok(Session(context.session, context.requests))
     }
 }

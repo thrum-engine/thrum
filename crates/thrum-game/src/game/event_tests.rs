@@ -460,3 +460,29 @@ fn detached_readers_do_not_pin_the_recycled_resource_slots() -> Result {
     }
     Ok(())
 }
+
+#[cfg(feature = "multiplayer")]
+#[test]
+fn the_match_callback_belongs_to_the_primary_view_only() -> Result {
+    #[derive(Params)]
+    struct LobbyRead<'t> {
+        session: Session<'t>,
+    }
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&log);
+    let mut game = Game::new("One lobby")
+        .scene(move |scene: &mut Scene| {
+            let record = Arc::clone(&record);
+            scene.each_frame(move |nested: LobbyRead<'_>| {
+                record.lock().unwrap().push(nested.session.state().clone());
+            });
+        })
+        .test()?;
+    game.screen().picture(true)?;
+    let mut other = std::mem::take(&mut game.presentation.screen);
+    game.presentation.screen.viewer = 1;
+    game.screen().picture(true)?;
+    std::mem::swap(&mut game.presentation.screen, &mut other);
+    assert_eq!(&*log.lock().unwrap(), &[SessionState::Alone]);
+    Ok(())
+}

@@ -414,7 +414,13 @@ pub(super) fn launch(mut game: Game) -> Result {
     // The lobby joins by what the app was opened with, as it does a pasted invite.
     #[cfg(feature = "multiplayer")]
     if let Some(join) = options.join.clone() {
-        *game.presentation.screen.session.dropped_ticket.get_mut() = Some(join);
+        *game
+            .presentation
+            .screen
+            .submission
+            .lobby
+            .dropped_ticket
+            .get_mut() = Some(join);
     }
 
     #[cfg(feature = "dev")]

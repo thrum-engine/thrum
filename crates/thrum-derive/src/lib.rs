@@ -1406,6 +1406,7 @@ fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
                 type Item<'__thrum> = #name<'__thrum>;
                 const READS_EVENTS: bool = false #(|| <#field_types as ::thrum::__derive::FrameArgument>::READS_EVENTS)*;
                 const USES_UI: bool = false #(|| <#field_types as ::thrum::__derive::FrameArgument>::USES_UI)*;
+                const PRIMARY_ONLY: bool=false #(|| <#field_types as ::thrum::__derive::FrameArgument>::PRIMARY_ONLY)*;
 
                 #[inline]
                 fn screens(values: &mut Vec<::thrum::__derive::MakeValue>) {

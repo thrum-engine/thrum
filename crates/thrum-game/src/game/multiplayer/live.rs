@@ -185,7 +185,7 @@ impl RunningGame {
         windowed: bool,
     ) -> Result<Self> {
         #[cfg(thrum_play)]
-        if windowed && game.presentation.screen.session.home.is_none() {
+        if windowed && game.session.connection.home.is_none() {
             game.save_session_home(mode_identity(identity, true))?;
         }
         let _ = &mut game;
@@ -254,7 +254,7 @@ impl RunningGame {
         now: u64,
     ) -> Self {
         let mode = if ticket.windowed { "listen" } else { "serve" };
-        game.presentation.screen.session.last_ticket = Some(format!("{mode}/{}", ticket.carrier));
+        game.session.connection.last_ticket = Some(format!("{mode}/{}", ticket.carrier));
         let world = MatchWorld::new(
             game,
             mode_identity(identity, ticket.windowed),
@@ -572,14 +572,7 @@ impl Guest {
         } else {
             super::closing::RETURNING
         };
-        let state = &mut self
-            .session_mut()
-            .world_mut()
-            .game
-            .presentation
-            .screen
-            .session
-            .state;
+        let state = &mut self.session_mut().world_mut().game.session.connection.state;
         if asking || (returning && matches!(state, super::SessionState::Joining { .. })) {
             *state = super::SessionState::Joining { progress };
         }
@@ -633,13 +626,7 @@ impl Listen {
                 writeln!(std::io::stdout().lock(), "Match ticket {ticket}")
                     .map_err(drive::link_error)?;
             }
-            self.session
-                .world_mut()
-                .game
-                .presentation
-                .screen
-                .session
-                .state = super::SessionState::Hosting {
+            self.session.world_mut().game.session.connection.state = super::SessionState::Hosting {
                 ticket: Some(ticket),
                 invite: None,
                 players: self.session.world().game.players().count(),
@@ -698,14 +685,8 @@ impl Listen {
         #[cfg(feature = "dev")]
         self.pump_conditioned(now / 1_000);
         let players = self.session.world().game.players().count();
-        if let super::SessionState::Hosting { players: count, .. } = &mut self
-            .session
-            .world_mut()
-            .game
-            .presentation
-            .screen
-            .session
-            .state
+        if let super::SessionState::Hosting { players: count, .. } =
+            &mut self.session.world_mut().game.session.connection.state
         {
             *count = players;
         }

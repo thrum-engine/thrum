@@ -986,6 +986,8 @@ struct RunSession {
     bindings_store: crate::save::file::KeptFile,
     #[cfg(feature = "multiplayer")]
     match_screen: Option<multiplayer::MatchScreen>,
+    #[cfg(feature = "multiplayer")]
+    connection: multiplayer::screen::MatchConnection,
     #[cfg(feature = "dev")]
     dev_link: Option<Box<crate::dev::Connection>>,
     #[cfg(all(feature = "dev", feature = "multiplayer"))]

@@ -167,19 +167,11 @@ mod reconnecting {
     /// The link goes, and then the host does, so nobody tells the guest that the match is over.
     #[test]
     fn a_guest_nobody_answers_is_told_so_and_gives_up() {
-        let joining = |table: &Table| match &table
-            .guest
-            .session()
-            .world()
-            .game
-            .presentation
-            .screen
-            .session
-            .state
-        {
-            SessionState::Joining { progress } => *progress,
-            _ => "",
-        };
+        let joining =
+            |table: &Table| match &table.guest.session().world().game.session.connection.state {
+                SessionState::Joining { progress } => *progress,
+                _ => "",
+            };
         let mut table = Table::new(with_books(seconds(0.5)), with_books(seconds(0.5)));
         table.pulses(60);
         table.memory.cut(true);
@@ -191,15 +183,7 @@ mod reconnecting {
         table.pulses(10 * 60);
         assert!(joining(&table).starts_with("The host does not answer."));
         table.pulses(14 * 60);
-        let state = &table
-            .guest
-            .session()
-            .world()
-            .game
-            .presentation
-            .screen
-            .session
-            .state;
+        let state = &table.guest.session().world().game.session.connection.state;
         let SessionState::Closed { reason } = state else {
             panic!("still asks after 25 seconds: {state:?}")
         };
@@ -281,7 +265,7 @@ mod reconnecting {
         let mut game = RunningGame::Guest(Box::new(guest));
         let earned = kept(&game).1;
         assert!(earned > 5, "{earned}");
-        *game.presentation.screen.session.intent.get_mut() = Some(Intent::Leave);
+        *game.presentation.screen.submission.lobby.intent.get_mut() = Some(Intent::Leave);
         game.advance_match(Duration::from_micros(now)).unwrap();
         assert!(!game.is_match());
         assert_eq!(kept(&game), (0, earned));
@@ -307,7 +291,7 @@ mod hosting {
     };
 
     fn reason(game: &RunningGame) -> Option<&str> {
-        match &game.presentation.screen.session.state {
+        match &game.session.connection.state {
             SessionState::Closed { reason } => Some(reason),
             _ => None,
         }
@@ -321,7 +305,7 @@ mod hosting {
         assert_eq!(game.committed_tick(), tick + 1);
         game.screen().click("Return to lobby").unwrap();
         assert_eq!(game.advance_match(Duration::from_millis(1)).unwrap(), None);
-        assert_eq!(game.presentation.screen.session.state, SessionState::Alone);
+        assert_eq!(game.session.connection.state, SessionState::Alone);
         assert!(game.screen().has_text("Host a match"));
     }
 
@@ -352,7 +336,7 @@ mod hosting {
             .test()
             .unwrap();
         let mut game = RunningGame::Solo(Box::new(game));
-        *game.presentation.screen.session.intent.get_mut() = Some(Intent::Host);
+        *game.presentation.screen.submission.lobby.intent.get_mut() = Some(Intent::Host);
         assert_eq!(game.advance_match(Duration::ZERO).unwrap(), None);
         let why = reason(&game).unwrap();
         assert!(why.contains("grace"), "{why}");
@@ -374,7 +358,7 @@ mod hosting {
             let mut game = game.test().unwrap();
             game.step().unwrap();
             let mut game = RunningGame::Solo(Box::new(game));
-            *game.presentation.screen.session.intent.get_mut() = Some(Intent::Host);
+            *game.presentation.screen.submission.lobby.intent.get_mut() = Some(Intent::Host);
             let mut now = Duration::ZERO;
             for _ in 0..40 {
                 game.advance_match(now).unwrap();
@@ -383,7 +367,7 @@ mod hosting {
             assert!(game.is_match());
             let earned = game.saved::<Records>().unwrap().0;
             assert!(earned > 5, "{earned}");
-            *game.presentation.screen.session.intent.get_mut() = Some(Intent::Leave);
+            *game.presentation.screen.submission.lobby.intent.get_mut() = Some(Intent::Leave);
             game.advance_match(now).unwrap();
             assert!(!game.is_match());
             assert_eq!(game.saved::<Records>().unwrap().0, earned);

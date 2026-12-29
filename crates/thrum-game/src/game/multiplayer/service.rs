@@ -385,7 +385,7 @@ impl crate::TestGame {
         intent: &super::screen::Intent,
     ) -> Option<Asking> {
         use super::screen::Intent;
-        let (line, rule_set) = self.presentation.screen.session.service.as_ref()?;
+        let (line, rule_set) = self.session.connection.service.as_ref()?;
         let ask = match intent {
             Intent::Host => Ask::Create,
             Intent::Join(text) => Ask::Resolve(code_in(text)?),
@@ -397,7 +397,7 @@ impl crate::TestGame {
             body: ask.body(rule_set),
             ask,
         };
-        let session = &mut self.presentation.screen.session;
+        let session = &mut self.session.connection;
         session.pending_lookup = Some(std::sync::Arc::clone(&asking.attempt));
         session.closed = None;
         session.last_ask = Some(intent.clone());
@@ -417,7 +417,7 @@ impl crate::TestGame {
         asking: &Asking,
         reply: Result<(u16, &[u8]), Unanswered>,
     ) -> Option<Found> {
-        let session = &mut self.presentation.screen.session;
+        let session = &mut self.session.connection;
         if !session
             .pending_lookup
             .as_ref()
@@ -435,13 +435,13 @@ impl crate::TestGame {
                 return None;
             }
         };
-        let (line, _) = self.presentation.screen.session.service.as_ref()?;
+        let (line, _) = self.session.connection.service.as_ref()?;
         let invite = line.invite(&code);
         let token = self
             .kept_stay()
             .filter(|stay| stay.code == code)
             .map(|stay| stay.token);
-        let session = &mut self.presentation.screen.session;
+        let session = &mut self.session.connection;
         session.invite = Some(invite);
         session.hosted = hosted;
         session.last_ask = None;
@@ -472,7 +472,7 @@ impl crate::TestGame {
 
     /// Keep the token of a stay in a match found by code, once it is issued.
     pub(in crate::game) fn keep_stay(&mut self, token: Option<PlayerToken>) {
-        let session = &self.presentation.screen.session;
+        let session = &self.session.connection;
         let (Some(token), Some(invite), Some(ticket)) =
             (token, &session.invite, &session.last_ticket)
         else {
@@ -490,6 +490,6 @@ impl crate::TestGame {
             .saves
             .storage
             .keep_bytes(STAY_SLOT, stay.encode());
-        self.presentation.screen.session.kept_token = Some(token.to_bytes());
+        self.session.connection.kept_token = Some(token.to_bytes());
     }
 }
