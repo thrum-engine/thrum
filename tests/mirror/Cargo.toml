@@ -16,6 +16,7 @@ doctest = false
 workspace = true
 
 [dependencies]
+thrum-scene-kit = { path = "../scene-kit" }
 thrum-app = { path = "../../crates/thrum-app" }
 thrum-render = { path = "../../crates/thrum-render" }
 wgpu = { version = "=30.0.1", default-features = false, features = ["std", "wgsl"] }

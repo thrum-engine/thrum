@@ -22,6 +22,7 @@ use thrum_render::{
 
 use crate::{Game, GameError, Gpu, WorldLink, game::apply_frame_edits};
 
+pub use crate::game::apply_params_file;
 pub mod clock;
 #[cfg(feature = "dev-link")]
 pub mod pixel;
@@ -42,7 +43,11 @@ pub async fn open_device<G: Game>(
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) async fn open_metal(
+/// Use a host recipe to open a headless device before constructing the scene.
+///
+/// # Errors
+/// Returns the adapter or requested hardware failure.
+pub async fn open_metal(
     app: &crate::HostApp,
 ) -> Result<thrum_render::capabilities::OpenedDevice, thrum_render::capabilities::HardwareLaunchError>
 {

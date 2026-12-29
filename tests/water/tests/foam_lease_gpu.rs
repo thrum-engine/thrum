@@ -51,7 +51,7 @@ fn cooked_pattern_is_lent_and_invalidates_at_submission() {
             "foam_lease_gpu::cooked_pattern_is_lent_and_invalidates_at_submission",
             "--nocapture",
         ])
-        .env(thrum_app::sky::STORE_VARIABLE, root.join("store"))
+        .env(thrum_scene_kit::sky::STORE_VARIABLE, root.join("store"))
         .env("THRUM_FOAM_LEASE_TEST", root.path())
         .output()
         .expect("run lease proof against isolated store");

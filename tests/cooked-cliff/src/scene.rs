@@ -1,5 +1,5 @@
-use thrum_app::sky::{
-    Camera, Controls, CookedMaterial, Look, MeshPlacement, SkyBuildError, SkyGame,
+use thrum_scene_kit::sky::{
+    Camera, Controls, CookedMaterial, FixtureScene, Look, MeshPlacement, SkyBuildError,
 };
 
 pub(super) const EXTENT: [u32; 2] = [1280, 720];
@@ -86,12 +86,12 @@ pub(super) fn setting(key: &str) -> Option<String> {
         .find_map(|(name, value)| (name == key).then(|| value.to_owned()))
 }
 
-pub(super) fn build() -> Result<SkyGame, SkyBuildError> {
+pub(super) fn build() -> Result<FixtureScene, SkyBuildError> {
     let arm = Arm::selected()?;
     Ok(sky()?.with_meshes_and_material(arm.placements(), arm.hook())?)
 }
 
-pub(super) fn sky() -> Result<SkyGame, SkyBuildError> {
+pub(super) fn sky() -> Result<FixtureScene, SkyBuildError> {
     let mut controls = Controls::new();
     let elevation = controls
         .slider("sun.elevation", "Sun elevation", 3.0..=50.0)
@@ -112,7 +112,7 @@ pub(super) fn sky() -> Result<SkyGame, SkyBuildError> {
     // The ordinary launch and the walking proof keep reconstruction on. The slider follows
     // the continuous camera path and must not invalidate the predecessor on every edit.
     let temporal = setting("mode").as_deref() != Some("fixed");
-    let game = SkyGame::new(controls, camera(-1.0), move |c, sky| {
+    let game = FixtureScene::new(controls, camera(-1.0), move |c, sky| {
         sky.sun_elevation_degrees = c.get(elevation);
         sky.sun_azimuth_degrees = c.get(azimuth);
         sky.temporal_inputs = temporal;

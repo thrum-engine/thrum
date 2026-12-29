@@ -9,7 +9,7 @@ use thrum_render::{
 #[cfg(not(target_arch = "wasm32"))]
 use super::cooked_store;
 use super::{
-    Camera, DEFAULT_GROUND, Sky, SkyEdits, SkyGame,
+    Camera, DEFAULT_GROUND, FixtureScene, Sky, SkyEdits,
     capture::{crc32, encode_png},
     ground_scene, kept_errors,
 };
@@ -202,7 +202,7 @@ fn the_sun_and_camera_sample_one_endpoint_without_editing_the_next() {
     use super::{DisplayOverlay, FrameLighting, Reconstruction, STILL, SceneSource, SkyScene};
     let samples = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&samples);
-    let game = SkyGame::new(Controls::new(), CAMERA, |_, _| {})
+    let game = FixtureScene::new(Controls::new(), CAMERA, |_, _| {})
         .with_endpoint_aerosol(move |source, phase| {
             assert_eq!(source.tick, 8);
             recorded.lock().unwrap().push(phase);
@@ -286,7 +286,7 @@ fn driven_camera_effects_are_refused_with_the_stage_and_kept() {
     let intensity = Arc::new(Mutex::new(0.08_f32));
     let game = |request| {
         let shared = Arc::clone(&intensity);
-        SkyGame::new(Controls::new(), CAMERA, |_, _| {})
+        FixtureScene::new(Controls::new(), CAMERA, |_, _| {})
             .with_camera_chain(request)
             .with_camera_effects_driver(move |_| CameraEffects {
                 bloom_intensity: *shared.lock().unwrap(),
@@ -314,7 +314,7 @@ fn driven_camera_effects_are_refused_with_the_stage_and_kept() {
 fn update_sends_only_changed_drawable_skies() {
     let elevation = Arc::new(Mutex::new(25.0_f32));
     let shared = Arc::clone(&elevation);
-    let mut game = SkyGame::new(Controls::new(), CAMERA, move |_, sky| {
+    let mut game = FixtureScene::new(Controls::new(), CAMERA, move |_, sky| {
         sky.sun_elevation_degrees = *shared.lock().unwrap();
     });
     let first = game.update();
@@ -359,7 +359,7 @@ fn scene_controls_send_complete_accepted_values_and_ignore_replayed_revisions() 
     let sky_refusal = Arc::clone(&rejected);
     let received = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&received);
-    let mut game = SkyGame::new(controls, CAMERA, move |_, sky| {
+    let mut game = FixtureScene::new(controls, CAMERA, move |_, sky| {
         sky.sun_elevation_degrees = if *sky_refusal.lock().unwrap() {
             f32::NAN
         } else {
@@ -480,7 +480,7 @@ fn the_ground_is_one_wide_slab_with_its_top_at_zero() {
 }
 
 /// Render `game` offscreen at 160×90 for three frames; fail on any wgpu validation error.
-fn render(gpu: &thrum_test_support::Gpu, mut game: SkyGame) -> Vec<u8> {
+fn render(gpu: &thrum_test_support::Gpu, mut game: FixtureScene) -> Vec<u8> {
     pollster::block_on(async {
         let OpenedDevice {
             queue,
@@ -545,7 +545,7 @@ fn the_sky_and_ground_render_through_every_pass() {
     };
     let bare = render(
         &gpu,
-        SkyGame::new(Controls::new(), CAMERA, sun)
+        FixtureScene::new(Controls::new(), CAMERA, sun)
             .with_look(super::Look::reference())
             .with_ground(None),
     );
@@ -557,7 +557,7 @@ fn the_sky_and_ground_render_through_every_pass() {
     );
     // The grounded scene also asks for screen-space ambient occlusion, which the prepared
     // scene resolves and the completed frames report.
-    let occluded = SkyGame::new(Controls::new(), CAMERA, sun)
+    let occluded = FixtureScene::new(Controls::new(), CAMERA, sun)
         .with_look(super::Look::reference())
         .with_ambient_occlusion(super::AmbientOcclusionRequest::Radius {
             metres: 0.5,
@@ -650,7 +650,7 @@ fn fixed_update_timing_encloses_only_the_batch_that_ran() {
     let stamps = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&stamps);
     let step = Duration::from_millis(20);
-    let mut game = SkyGame::new(Controls::new(), CAMERA, |_, _| {})
+    let mut game = FixtureScene::new(Controls::new(), CAMERA, |_, _| {})
         .with_tick_duration(step)
         .unwrap()
         .with_fixed_update(move |tick, _| {
@@ -680,7 +680,7 @@ fn fixed_update_endpoint_tracks_every_committed_tick_and_preserves_the_old_hook(
     let step = Duration::from_millis(20);
     let calls = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&calls);
-    let mut game = SkyGame::new(Controls::new(), CAMERA, |_, _| {})
+    let mut game = FixtureScene::new(Controls::new(), CAMERA, |_, _| {})
         .with_tick_duration(step)
         .unwrap()
         .with_fixed_update_endpoint(move |endpoint, step| {
@@ -701,7 +701,7 @@ fn fixed_update_endpoint_tracks_every_committed_tick_and_preserves_the_old_hook(
 
     let old_calls = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&old_calls);
-    let mut game = SkyGame::new(Controls::new(), CAMERA, |_, _| {})
+    let mut game = FixtureScene::new(Controls::new(), CAMERA, |_, _| {})
         .with_tick_duration(step)
         .unwrap()
         .with_fixed_update(move |tick, step| sink.lock().unwrap().push((tick, step)));
@@ -715,7 +715,7 @@ fn fixed_update_endpoint_tracks_every_committed_tick_and_preserves_the_old_hook(
 #[test]
 fn a_new_scene_has_the_standard_look_and_each_call_changes_one_field() {
     use super::{Aerosol, CameraChainRequest, Look, ReflectionsRequest, Sampling};
-    let game = || SkyGame::new(Controls::new(), CAMERA, |_, _| {});
+    let game = || FixtureScene::new(Controls::new(), CAMERA, |_, _| {});
     assert_eq!(game().look(), Look::standard());
     assert!(game().sky.temporal_inputs, "edits keep the look's history");
     let edited = game()
@@ -756,14 +756,14 @@ fn a_camera_jump_is_a_cut_and_ordinary_motion_is_not() {
 #[test]
 fn ambient_occlusion_takes_any_request_and_refuses_unusable_radii() {
     use super::{AmbientOcclusionMethod, AmbientOcclusionRequest};
-    use crate::GameError;
-    let game = SkyGame::new(Controls::new(), CAMERA, |_, _| {});
+    use thrum_app::GameError;
+    let game = FixtureScene::new(Controls::new(), CAMERA, |_, _| {});
     for metres in [0.0, -1.0, f32::NAN, f32::INFINITY] {
         let request = AmbientOcclusionRequest::Radius {
             metres,
             preferred: AmbientOcclusionMethod::ScreenSpace,
         };
-        let refused = SkyGame::new(Controls::new(), CAMERA, |_, _| {})
+        let refused = FixtureScene::new(Controls::new(), CAMERA, |_, _| {})
             .with_ambient_occlusion(request)
             .err();
         assert!(
@@ -777,7 +777,7 @@ fn ambient_occlusion_takes_any_request_and_refuses_unusable_radii() {
     };
     let game = game.with_ambient_occlusion(request).unwrap();
     assert_eq!(game.ambient_occlusion(), request);
-    let off = SkyGame::new(Controls::new(), CAMERA, |_, _| {})
+    let off = FixtureScene::new(Controls::new(), CAMERA, |_, _| {})
         .with_ambient_occlusion(AmbientOcclusionRequest::Off)
         .unwrap();
     assert_eq!(off.ambient_occlusion(), AmbientOcclusionRequest::Off);
@@ -787,10 +787,10 @@ fn ambient_occlusion_takes_any_request_and_refuses_unusable_radii() {
 #[test]
 fn ambient_occlusion_asks_for_ray_queries_and_apple_tile_only_when_traced() {
     use super::{AmbientOcclusionMethod, AmbientOcclusionRequest};
-    use crate::Game;
+    use thrum_app::Game;
     use thrum_render::capabilities::{HardwareFeature, HardwareRequest};
     let with = |request| {
-        SkyGame::new(Controls::new(), CAMERA, |_, _| {})
+        FixtureScene::new(Controls::new(), CAMERA, |_, _| {})
             .with_look(super::Look::reference())
             .with_ambient_occlusion(request)
             .unwrap()
@@ -854,7 +854,7 @@ fn ambient_occlusion_gpu_duration_sums_only_the_active_methods_passes() {
         300.0
     );
     // Untimed and faulted frames report no duration.
-    let mut sample = crate::profile::test_frames::sample(4);
+    let mut sample = thrum_test_support::frame::sample(4);
     assert_eq!(ambient_occlusion_gpu_ns(&sample), None);
     sample.timing_fault = true;
     assert_eq!(ambient_occlusion_gpu_ns(&sample), None);
@@ -866,7 +866,7 @@ fn ambient_occlusion_observer_reports_prepared_then_completed_frames() {
         AmbientOcclusionMethod, AmbientOcclusionRequest, AmbientOcclusionSelection,
         RayStructureSelection,
     };
-    let game = SkyGame::new(Controls::new(), CAMERA, |_, _| {});
+    let game = FixtureScene::new(Controls::new(), CAMERA, |_, _| {});
     let observer = game.observe_ambient_occlusion();
     assert!(!observer.report().prepared);
     let selection = AmbientOcclusionSelection {
@@ -886,7 +886,7 @@ fn ambient_occlusion_observer_reports_prepared_then_completed_frames() {
         (report.completed, report.ao_gpu_ns, report.frames),
         (None, None, 0)
     );
-    let mut sample = crate::profile::test_frames::sample(7);
+    let mut sample = thrum_test_support::frame::sample(7);
     sample.ambient_occlusion = selection;
     game.ambient_observer.completed(&sample);
     let report = observer.report();

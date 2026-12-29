@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use thrum_render::look::ResolvedLook;
 
-/// A shared read-only handle to a [`SkyGame`](super::SkyGame)'s resolved look. Clone it before
+/// A shared read-only handle to a [`FixtureScene`](super::FixtureScene)'s resolved look. Clone it before
 /// the game moves into a shell; it reads `None` until a scene is prepared.
 #[derive(Clone, Debug, Default)]
 pub struct LookObserver(Arc<Mutex<Option<ResolvedLook>>>);

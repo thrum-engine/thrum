@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame};
+use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look};
 use thrum_sea_model::{Cascade, Spectrum};
 use thrum_water::{Water, query::QueryLimits};
 use thrum_water_model::{
@@ -69,7 +69,7 @@ fn measure(gpu: &thrum_test_support::Gpu, mut map: Map, rate: f64) -> Value {
     let water = Water::mapped(Arc::clone(&map), spectrum, profile).expect("fleet surface");
     let mailbox = water.query_mailbox().expect("fleet mailbox");
     let report = water.report();
-    let game = SkyGame::new(
+    let game = FixtureScene::new(
         Controls::new(),
         Camera::look_at([3.0, 3.0, 4.0], [6.0, 1.0, 4.0], 60.0),
         |_, _| {},

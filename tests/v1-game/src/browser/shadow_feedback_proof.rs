@@ -5,7 +5,6 @@
 //! published sample and the engine's admission trace, including governor observations.
 use serde_json::{Value, json};
 use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
-use thrum_app::sky::StillWorld;
 use thrum_render::{
     abi::InstanceRecord,
     capabilities::{DeviceContext, DeviceProfile, DeviceRecipe, OpenedDevice},
@@ -22,6 +21,7 @@ use thrum_render::{
         SyntheticScene, SyntheticView,
     },
 };
+use thrum_scene_kit::sky::StillWorld;
 use wasm_bindgen::prelude::*;
 
 const EXTENT: [u32; 2] = [640, 360];

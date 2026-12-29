@@ -1021,7 +1021,7 @@ let chrome,keepAwake,cdp,sid,failure,motionExport;
 const result={mode,command:`./dev scene ${example} --web`,commit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),target:'chrome-webgpu',extent:[width,height],output,frames:[]};
 result.dirty_diff_sha256=hash(execFileSync('git',['diff','HEAD']));
 result.source_sha256={};
-for(const file of ['crates/thrum-app/src/sky.rs','crates/thrum-app/src/sky/browser.rs','crates/thrum-app/web/scene.js','crates/thrum-render/src/runtime.rs','crates/thrum-render/src/runtime/device.rs','tests/water/src/lib.rs','tests/water/src/main.rs','tests/water/examples/field_oracle.rs','scripts/check_water_browser.mjs'])result.source_sha256[file]=hash(await fs.readFile(file));
+for(const file of ['tests/scene-kit/src/sky.rs','tests/scene-kit/src/sky/browser.rs','crates/thrum-app/web/scene.js','crates/thrum-render/src/runtime.rs','crates/thrum-render/src/runtime/device.rs','tests/water/src/lib.rs','tests/water/src/main.rs','tests/water/examples/field_oracle.rs','scripts/check_water_browser.mjs'])result.source_sha256[file]=hash(await fs.readFile(file));
 if(passage){
   for(const name of ['scripts/weather_passage.mjs', replay ? example+'/src/main.rs' : 'tests/water/src/clouds/passage.rs'])
     result.source_sha256[name]=hash(await fs.readFile(name));

@@ -1,7 +1,7 @@
 //! POST-PROCESS: a sky game's camera chain request and what it resolved to.
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::GameError;
+use thrum_app::GameError;
 use thrum_render::capabilities::{CameraChainRequest, CameraChainSelection, CameraEffects};
 
 /// Validate per-picture camera effects against a scene's requested stages.
@@ -14,7 +14,7 @@ pub(super) fn check_effects(
         .map_err(|error| GameError::InvalidScene(error.to_string()))
 }
 
-/// A shared read-only handle to a [`SkyGame`](super::SkyGame)'s camera chain selection:
+/// A shared read-only handle to a [`FixtureScene`](super::FixtureScene)'s camera chain selection:
 /// what stages the scene asked for and what was prepared. Clone it before the game moves
 /// into a shell; it reads `None` until a scene is prepared.
 #[derive(Clone, Debug, Default)]

@@ -22,19 +22,15 @@ use thrum_render::{
 };
 
 #[cfg(target_os = "macos")]
-use super::{ContentStatus, SkyGame, SkyScene, StillWorld};
+use super::{ContentStatus, FixtureScene, SkyScene, StillWorld};
 #[cfg(target_os = "macos")]
-use crate::Config;
+use thrum_app::Config;
 
 /// Environment variable overriding how many frames a capture settles before it reads the
 /// picture. `0` captures one exact frame, with no temporal reconstruction or history.
 #[cfg(target_os = "macos")]
 pub(super) const SETTLE_VARIABLE: &str = "THRUM_CAPTURE_SETTLE";
-/// Frames a scene with temporal features is held for: two and a half full jitter sequences. From
-/// noon to dusk, 99.9% of the 16-pixel tiles of the starter with its wall in shade are then within
-/// 7 display codes of the same view after 624 frames, and no tile is more than 9 away. Holding it
-/// for twice as long gains almost nothing.
-pub(crate) const SETTLE_FRAMES: u32 = 80;
+pub(super) use thrum_app::frame::SETTLE_FRAMES;
 /// The most frames an override may ask for.
 const SETTLE_LIMIT: u32 = 10_000;
 /// Longest wait for one held frame to finish on the device.
@@ -45,17 +41,9 @@ const FRAME_WAIT: Duration = Duration::from_secs(10);
 const RELOAD_WAIT: Duration = Duration::from_secs(30);
 
 #[cfg(target_os = "macos")]
-#[expect(
-    clippy::print_stdout,
-    reason = "the capture names the file it wrote for the reviewer"
-)]
-#[expect(
-    clippy::print_stderr,
-    reason = "capture failures are explained to the person who asked for them"
-)]
 pub(super) fn run(
     config: &Config,
-    game: impl FnOnce() -> Result<SkyGame, super::SkyBuildError>,
+    game: impl FnOnce() -> Result<FixtureScene, super::SkyBuildError>,
     path: &Path,
 ) {
     match capture(config, game, path) {
@@ -90,7 +78,7 @@ struct Captured {
 #[cfg(target_os = "macos")]
 fn capture(
     config: &Config,
-    game: impl FnOnce() -> Result<SkyGame, super::SkyBuildError>,
+    game: impl FnOnce() -> Result<FixtureScene, super::SkyBuildError>,
     path: &Path,
 ) -> Result<Captured, String> {
     let mut game = game().map_err(|error| error.to_string())?;
@@ -119,9 +107,8 @@ fn capture(
 /// How many frames to settle `game` for: the override, or [`SETTLE_FRAMES`] when its picture
 /// builds up over frames. Zero selects the exact single frame, which has no reconstruction.
 #[cfg(target_os = "macos")]
-pub(super) fn settle_frames(game: &mut SkyGame) -> Result<u32, String> {
-    let requested = std::env::var(SETTLE_VARIABLE).ok();
-    let frames = settle_choice(requested.as_deref(), game.builds_up_over_frames())?;
+pub(super) fn settle_frames(game: &mut FixtureScene) -> Result<u32, String> {
+    let frames = settle_choice(game.files.settle.as_deref(), game.builds_up_over_frames())?;
     if frames == 0 {
         game.look.sampling = super::Sampling::Spatial;
     }
@@ -258,7 +245,11 @@ impl Still {
     /// Draw frames until the game's content is drawn, through the one content wait
     /// ([`thrum_asset_gpu::await_content`]): its deadline and failure policy, with the
     /// kit's composed [`ContentStatus`] as the probe. A game without content returns at once.
-    pub(super) fn wait_drawn(&self, game: &mut SkyGame, host: &mut Host) -> Result<(), String> {
+    pub(super) fn wait_drawn(
+        &self,
+        game: &mut FixtureScene,
+        host: &mut Host,
+    ) -> Result<(), String> {
         thrum_asset_gpu::await_content(
             thrum_asset_gpu::Drawn::Any,
             || self.draw_frame(host),
@@ -289,7 +280,7 @@ impl Still {
     }
 
     /// The settled picture, or the exact committed endpoint.
-    pub(super) fn picture(&self, game: &SkyGame, host: &mut Host) -> Result<Vec<u8>, String> {
+    pub(super) fn picture(&self, game: &FixtureScene, host: &mut Host) -> Result<Vec<u8>, String> {
         let drain = |host: &mut Host| {
             game.drain_completed(host)
                 .map_err(|error| error.to_string())
@@ -351,24 +342,14 @@ pub(super) fn write_png(path: &Path, extent: [u32; 2], pixels: &[u8]) -> Result<
     std::fs::write(path, png).map_err(|error| format!("write: {error}"))
 }
 
-/// The parameter file that the program was started with.
-#[cfg(target_os = "macos")]
-pub(super) fn params_file() -> Option<PathBuf> {
-    std::env::var_os("THRUM_PARAMS").map(PathBuf::from)
-}
-
 /// Apply `THRUM_PARAMS` as the window does at start, and say what it refused. A file that cannot be
 /// read is an error.
 #[cfg(target_os = "macos")]
-#[expect(
-    clippy::print_stderr,
-    reason = "parameter diagnostics are for the person editing the file"
-)]
 pub(super) fn apply_params(
     name: &str,
-    game: &mut SkyGame,
+    game: &mut FixtureScene,
 ) -> Result<Option<(PathBuf, thrum_controls::FileReport)>, String> {
-    let Some(path) = params_file() else {
+    let Some(path) = game.files.params.clone() else {
         return Ok(None);
     };
     let text = std::fs::read_to_string(&path)
@@ -400,11 +381,12 @@ fn every_value_applied(path: &Path, report: &thrum_controls::FileReport) -> Resu
 
 /// Run the game's reload once and render until it reports; a problem refuses the capture.
 #[cfg(target_os = "macos")]
-#[expect(
-    clippy::print_stderr,
-    reason = "the reload's outcome is reported to the person who asked for the capture"
-)]
-fn reload(name: &str, game: &mut SkyGame, host: &mut Host, still: &Still) -> Result<(), String> {
+fn reload(
+    name: &str,
+    game: &mut FixtureScene,
+    host: &mut Host,
+    still: &Still,
+) -> Result<(), String> {
     let deadline = Instant::now() + RELOAD_WAIT;
     let Some((reload, report)) = game.reload.as_mut() else {
         return Ok(());
@@ -435,7 +417,7 @@ fn reload(name: &str, game: &mut SkyGame, host: &mut Host, still: &Still) -> Res
 #[cfg(target_os = "macos")]
 pub async fn headless_device()
 -> Result<(wgpu::Device, wgpu::Queue, DeviceContext), HeadlessDeviceError> {
-    open_headless(&crate::HostApp {
+    open_headless(&thrum_app::HostApp {
         scene: thrum_render::runtime::SceneKind::ThreeD,
         hardware: Vec::new(),
         prefer_apple_tile_with: Vec::new(),
@@ -452,22 +434,22 @@ pub async fn headless_device()
 /// Returns the adapter or device initialization error.
 #[cfg(target_os = "macos")]
 pub async fn headless_device_for(
-    game: &SkyGame,
+    game: &FixtureScene,
 ) -> Result<(wgpu::Device, wgpu::Queue, DeviceContext), HeadlessDeviceError> {
-    use crate::Game;
+    use thrum_app::Game;
     open_headless(&game.host_app()).await
 }
 
 #[cfg(target_os = "macos")]
 async fn open_headless(
-    app: &crate::HostApp,
+    app: &thrum_app::HostApp,
 ) -> Result<(wgpu::Device, wgpu::Queue, DeviceContext), HeadlessDeviceError> {
     let OpenedDevice {
         device,
         queue,
         capabilities,
         ..
-    } = crate::offscreen::open_metal(app)
+    } = thrum_app::offscreen::open_metal(app)
         .await
         .map_err(|error| match error {
             HardwareLaunchError::Adapter(error) => HeadlessDeviceError::Adapter(error),
@@ -480,7 +462,7 @@ async fn open_headless(
 /// Failure opening the sky kit's headless Metal device.
 ///
 /// ```
-/// use thrum_app::sky::HeadlessDeviceError;
+/// use thrum_scene_kit::sky::HeadlessDeviceError;
 ///
 /// fn describe(error: HeadlessDeviceError) -> String {
 ///     match error {

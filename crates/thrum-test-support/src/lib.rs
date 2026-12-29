@@ -9,6 +9,8 @@ pub mod clock;
 pub mod composed;
 #[cfg(feature = "creation-trace")]
 pub mod creation_trace;
+#[cfg(feature = "render")]
+pub mod frame;
 #[cfg(feature = "no-gpu")]
 mod no_gpu;
 #[cfg(all(feature = "render", not(target_arch = "wasm32")))]

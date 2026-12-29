@@ -27,6 +27,8 @@ mod raw_mouse;
 mod recovery;
 mod refresh_account;
 mod render_actor;
+#[cfg(test)]
+mod test_clock;
 mod window_input;
 mod window_mode;
 use cost_text::{frame_cost, percentile, profiler_title};
@@ -1737,6 +1739,8 @@ impl<G: WindowGame + 'static> App<G> {
 }
 
 impl<G: WindowGame + 'static> Reload for App<G> {
+    type Error = String;
+
     fn stopped(&self) -> bool {
         self.render.is_none() || self.render_stopped.load(Ordering::Acquire)
     }
@@ -2422,7 +2426,7 @@ fn run_with<G: WindowGame + 'static, E: std::error::Error>(
     if options.tools.is_some() {
         eprintln!(
             "{}: the tools asked for this program off-screen, and it only opens a window. A scene \
-             that runs through thrum_app::sky::run answers them.",
+             with a development link answers them.",
             config.name
         );
         std::process::exit(1);

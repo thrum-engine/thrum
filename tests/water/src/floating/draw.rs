@@ -1,3 +1,4 @@
+#[cfg(not(target_arch = "wasm32"))]
 use thrum_render::contribution::FeatureEffects as _;
 mod boot;
 mod dock;

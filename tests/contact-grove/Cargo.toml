@@ -11,6 +11,7 @@ description = "Boulders and roots on open ground under a sweeping low Sun, for a
 workspace = true
 
 [dependencies]
+thrum-scene-kit = { path = "../scene-kit" }
 thrum-app = { path = "../../crates/thrum-app" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

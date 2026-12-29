@@ -18,7 +18,7 @@ fn main() {
     }
     let mut config = thrum_app::Config::new("cooked-basin", "Cooked basin");
     config.window_size = scene::EXTENT;
-    thrum_app::sky::run(config, || scene::build(true).map(|(game, _)| game));
+    thrum_scene_kit::sky::run(config, || scene::build(true).map(|(game, _)| game));
 }
 
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]

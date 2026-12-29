@@ -1,19 +1,19 @@
 //! A pair of independently switchable weather layers for the valley comparison.
 use super::{
-    Affinity, Error, Fog, Ground, GroundConfig, GroundProfile, GroundState, OpenSky, Parameters,
-    Selection, SharedMap, SkyGame, State, Weather, WeatherInput, surface,
+    Affinity, Error, FixtureScene, Fog, Ground, GroundConfig, GroundProfile, GroundState, OpenSky,
+    Parameters, Selection, SharedMap, State, Weather, WeatherInput, surface,
 };
 use std::sync::Arc;
 
 impl Selection {
     pub(crate) fn over_valley(
         self,
-        game: SkyGame,
+        game: FixtureScene,
         map: &SharedMap,
         mist: bool,
         stride: Option<u32>,
         clock: Option<super::Publication>,
-    ) -> Result<(SkyGame, WeatherInput), Box<dyn Error>> {
+    ) -> Result<(FixtureScene, WeatherInput), Box<dyn Error>> {
         let (config, mut sky) = Self::walk_quality();
         if let Some(stride) = stride {
             sky.refresh_stride = stride;

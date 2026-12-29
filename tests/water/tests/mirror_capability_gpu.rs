@@ -5,7 +5,7 @@ use crate::support::mirrors;
 thrum_test_support::macos_gpu_test! {
 fn omitted_capability_and_live_knob_endpoints() {
     use std::time::Duration;
-    use thrum_app::sky::StillWorld;
+    use thrum_scene_kit::sky::StillWorld;
     use thrum_render::{contribution::QualityInvalidation, runtime::FrameWorld};
     use thrum_water::quality::Preset;
     use thrum_water::query::{BodyQuery, QueryPoint};

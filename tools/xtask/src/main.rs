@@ -339,7 +339,7 @@ fn scene(root: &Path, folder: &str) -> TaskResult {
         "--bins",
         // A saved engine shader shows in the running scene, and `thrum mcp` starts the same build.
         "--features",
-        "thrum-app/dev-link",
+        "thrum-scene-kit/dev-link",
     ])?;
     let target = env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
     let release = target.join("release");

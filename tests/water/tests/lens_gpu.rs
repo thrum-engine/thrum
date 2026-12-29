@@ -285,7 +285,7 @@ mod metal {
         );
         let step = std::time::Duration::from_secs_f64(1. / 60.);
         *scene.host.world_mut() =
-            thrum_app::sky::StillWorld::with_tick_duration(step).expect("camera clock");
+            thrum_scene_kit::sky::StillWorld::with_tick_duration(step).expect("camera clock");
         attach(&mut scene, water);
         let read = |scene: &mut Rig| {
             let (scale, rgb) = scene.scene_colour();
@@ -482,7 +482,7 @@ thrum_test_support::macos_gpu_test! {
 fn metal_admits_a_dry_lens_over_a_live_wake_window() {
     use crate::support::{Fixture, optics::water_configured};
     use std::time::Duration;
-    use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame};
+    use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, Look, FixtureScene};
     use thrum_render::runtime::FrameSample;
     use thrum_water::{Optics, Profile, interaction::Limits};
     use thrum_water_model::Impulse;
@@ -501,7 +501,7 @@ fn metal_admits_a_dry_lens_over_a_live_wake_window() {
     let mut controls = Controls::new();
     let camera_x = controls.slider("camera.x", "Camera x", 0.0..=300.0)
         .default(0.0).add().expect("camera x control");
-    let game = SkyGame::new(controls, view(0.0), move |controls, sky| {
+    let game = FixtureScene::new(controls, view(0.0), move |controls, sky| {
         sky.camera = view(controls.get(camera_x));
     }).with_look(Look::reference())
     .with_tick_duration(Duration::from_millis(20)).expect("fixed clock")
@@ -547,7 +547,7 @@ fn metal_composes_a_lens_below_a_lake_impact_ring() {
         let wake = water.tap_interaction();
         let impulses = water.interaction_mailbox().expect("lake interaction");
         let mut rig = Rig::with_extent(&gpu, &view, sun(0.0, 0.0), &[panel], None, EXTENT);
-        *rig.host.world_mut() = thrum_app::sky::StillWorld::with_tick_duration(water_scene::lens_probe::STEP).expect("impact clock");
+        *rig.host.world_mut() = thrum_scene_kit::sky::StillWorld::with_tick_duration(water_scene::lens_probe::STEP).expect("impact clock");
         attach(&mut rig, water);
         let still = rig.scene_colour_with_sample();
         assert!(still.0.tick < STONE.tick, "first witness precedes the stone");

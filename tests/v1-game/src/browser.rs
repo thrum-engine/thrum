@@ -320,13 +320,13 @@ pub async fn create_browser_game(
             )
             .map_err(js_error)?,
             global_illumination: crate::ambient_occlusion::showcase_global_illumination(
-                thrum_app::sky::browser_query_param("gi").as_deref(),
+                thrum_scene_kit::sky::browser_query_param("gi").as_deref(),
             )
             .map_err(js_error)?,
             camera_chain: browser_camera_bloom().map_err(js_error)?.0,
             camera_effects: browser_camera_bloom().map_err(js_error)?.1,
             reflections: crate::ambient_occlusion::showcase_reflections(
-                thrum_app::sky::browser_query_param("reflections").as_deref(),
+                thrum_scene_kit::sky::browser_query_param("reflections").as_deref(),
             )
             .map_err(js_error)?,
             reconstruction: if reconstruction.unwrap_or(false) {
@@ -811,19 +811,20 @@ pub async fn create_route_game(
             )
             .map_err(js_error)?,
             global_illumination: crate::ambient_occlusion::showcase_global_illumination(
-                thrum_app::sky::browser_query_param("gi").as_deref(),
+                thrum_scene_kit::sky::browser_query_param("gi").as_deref(),
             )
             .map_err(js_error)?,
             camera_chain: browser_camera_bloom().map_err(js_error)?.0,
             camera_effects: browser_camera_bloom().map_err(js_error)?.1,
             reflections: crate::ambient_occlusion::showcase_reflections(
-                thrum_app::sky::browser_query_param("reflections").as_deref(),
+                thrum_scene_kit::sky::browser_query_param("reflections").as_deref(),
             )
             .map_err(js_error)?,
             #[cfg(feature = "proving")]
-            wet_ground: thrum_app::sky::browser_query_param("wet-ground").as_deref() == Some("on"),
+            wet_ground: thrum_scene_kit::sky::browser_query_param("wet-ground").as_deref()
+                == Some("on"),
             rain: {
-                let value = thrum_app::sky::browser_query_param("rain");
+                let value = thrum_scene_kit::sky::browser_query_param("rain");
                 let rain = crate::RainSelection::named(value.as_deref().unwrap_or("off"))
                     .map_err(js_error)?;
                 if rain != crate::RainSelection::Off && !exit {
@@ -2632,7 +2633,7 @@ fn browser_camera_bloom() -> Result<
     ),
     String,
 > {
-    let Some(raw) = thrum_app::sky::browser_query_param("bloom") else {
+    let Some(raw) = thrum_scene_kit::sky::browser_query_param("bloom") else {
         return Ok((
             thrum_render::capabilities::CameraChainRequest::NONE,
             thrum_render::capabilities::CameraEffects::default(),

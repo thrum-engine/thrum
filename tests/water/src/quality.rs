@@ -5,7 +5,7 @@
 //! panel also offer the `water.quality` choice, which asks the running water for another preset.
 
 use std::sync::Mutex;
-use thrum_app::sky::{ControlId, Controls, Text};
+use thrum_scene_kit::sky::{ControlId, Controls, Text};
 use thrum_water::quality::{Control, Preset, Resolved, Selection};
 
 /// Select the dry arm of a native cost comparison at launch.
@@ -69,9 +69,9 @@ pub fn launch() -> Selection {
 // Use the prepared scene's contact visibility for solid receivers. The
 // mirrored view has its own projection and never samples this history.
 pub(crate) fn light_scene(
-    game: thrum_app::sky::SkyGame,
+    game: thrum_scene_kit::sky::FixtureScene,
     quality: Selection,
-) -> Result<thrum_app::sky::SkyGame, Box<dyn std::error::Error>> {
+) -> Result<thrum_scene_kit::sky::FixtureScene, Box<dyn std::error::Error>> {
     use thrum_render::capabilities::{AmbientOcclusionMethod, AmbientOcclusionRequest};
     let game = game
         .with_nightglow()

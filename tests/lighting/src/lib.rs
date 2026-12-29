@@ -14,12 +14,12 @@ mod mover;
 mod storeroom;
 
 use std::{error::Error, time::Duration};
-use thrum_app::sky::{
-    AmbientOcclusionMethod, AmbientOcclusionRequest, Camera, CameraChainRequest, CameraEffects,
-    ContentStatus, Controls, CookedMaterial, GlobalIlluminationRequest, Look, MeshPlacement,
-    ReflectionsRequest, SkyGame,
-};
 use thrum_render::synthetic::SyntheticPointLight;
+use thrum_scene_kit::sky::{
+    AmbientOcclusionMethod, AmbientOcclusionRequest, Camera, CameraChainRequest, CameraEffects,
+    ContentStatus, Controls, CookedMaterial, FixtureScene, GlobalIlluminationRequest, Look,
+    MeshPlacement, ReflectionsRequest,
+};
 
 const FOV: f32 = 60.0;
 /// The occlusion radius, and so the bounce's reach, in metres.
@@ -67,7 +67,7 @@ impl SceneOptions {
 ///
 /// # Errors
 /// Returns invalid control declarations, scene data or cooked placements.
-pub fn build_with(indirect: Indirect) -> Result<SkyGame, Box<dyn Error>> {
+pub fn build_with(indirect: Indirect) -> Result<FixtureScene, Box<dyn Error>> {
     build_with_options(SceneOptions::new(indirect))
 }
 
@@ -75,7 +75,7 @@ pub fn build_with(indirect: Indirect) -> Result<SkyGame, Box<dyn Error>> {
 ///
 /// # Errors
 /// Returns invalid control declarations, scene data or cooked placements.
-pub fn build_with_bloom(indirect: Indirect, bloom: bool) -> Result<SkyGame, Box<dyn Error>> {
+pub fn build_with_bloom(indirect: Indirect, bloom: bool) -> Result<FixtureScene, Box<dyn Error>> {
     build_with_options_and_bloom(SceneOptions::new(indirect), bloom)
 }
 
@@ -83,7 +83,7 @@ pub fn build_with_bloom(indirect: Indirect, bloom: bool) -> Result<SkyGame, Box<
 ///
 /// # Errors
 /// Returns invalid control declarations, scene data or cooked placements.
-pub fn build_with_options(options: SceneOptions) -> Result<SkyGame, Box<dyn Error>> {
+pub fn build_with_options(options: SceneOptions) -> Result<FixtureScene, Box<dyn Error>> {
     build_with_options_and_bloom(options, false)
 }
 
@@ -94,7 +94,7 @@ pub fn build_with_options(options: SceneOptions) -> Result<SkyGame, Box<dyn Erro
 pub fn build_with_options_and_bloom(
     options: SceneOptions,
     bloom: bool,
-) -> Result<SkyGame, Box<dyn Error>> {
+) -> Result<FixtureScene, Box<dyn Error>> {
     build_journey(options, bloom, None)
 }
 
@@ -106,7 +106,7 @@ pub fn build_journey(
     options: SceneOptions,
     bloom: bool,
     journey: Option<&str>,
-) -> Result<SkyGame, Box<dyn Error>> {
+) -> Result<FixtureScene, Box<dyn Error>> {
     let mut meshes = match journey {
         Some("cargo") => cargo::deck(),
         Some("store") | None => placements(options.transmission),
@@ -162,7 +162,7 @@ pub fn build_journey(
     };
     let mut mover = mover::Mover::new(lamp.position);
     let travel = std::sync::Arc::clone(&mover.distance);
-    let game = SkyGame::new(
+    let game = FixtureScene::new(
         controls,
         camera([0.0, 1.7, 15.0], 0.0, 6.0),
         move |c, sky| {

@@ -26,7 +26,7 @@ fn main() {
         let slot = std::sync::Arc::clone(&observer);
         std::thread::spawn(move || proof::log_observations(&path, &slot));
     }
-    thrum_app::sky::run(config, move || {
+    thrum_scene_kit::sky::run(config, move || {
         let game = scene::build(true)?;
         if let Ok(mut slot) = slot.lock() {
             *slot = Some(game.observe_ambient_occlusion());
@@ -42,7 +42,7 @@ fn main() {
 fn main() {
     let mut config = thrum_app::Config::new("contact-grove", "Contact grove");
     config.window_size = scene::EXTENT;
-    thrum_app::sky::run(config, || scene::build(true));
+    thrum_scene_kit::sky::run(config, || scene::build(true));
 }
 
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]

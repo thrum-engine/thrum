@@ -439,17 +439,13 @@ pub(crate) fn apply_frame_edits<G: Game>(
 /// # Errors
 /// The file cannot be read or is not a parameter file; every control keeps its value.
 #[cfg(target_os = "macos")]
-pub(crate) fn apply_params_file(
+pub fn apply_params_file(
     path: &std::path::Path,
     controls: &mut Controls,
-) -> Result<thrum_controls::FileReport, String> {
-    std::fs::read_to_string(path)
-        .map_err(|error| error.to_string())
-        .and_then(|text| {
-            controls
-                .apply_file(&text)
-                .map_err(|error| error.to_string())
-        })
+) -> std::io::Result<thrum_controls::FileReport> {
+    controls
+        .apply_file(&std::fs::read_to_string(path)?)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
 /// What a window or a page can do for its player, and how it stands.
@@ -492,4 +488,15 @@ pub struct OutputMetrics {
     pub density: f64,
     /// Left, top, right and bottom in operating-system points.
     pub insets: [f64; 4],
+}
+
+/// Progress of the scene's contribution, reported by the game's status probe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContentStatus {
+    /// Nothing drawn yet.
+    Loading,
+    /// The content generation now drawn; a new number means a hot reload swapped in.
+    Drawn(u64),
+    /// The content cannot draw; the message names the cause.
+    Failed(String),
 }

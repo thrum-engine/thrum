@@ -1,8 +1,8 @@
 use std::f32::consts::PI;
 
-use thrum_app::sky::{
-    AmbientOcclusionMethod, AmbientOcclusionRequest, Camera, Controls, CookedMaterial, Look,
-    MeshPlacement, SkyBuildError, SkyGame,
+use thrum_scene_kit::sky::{
+    AmbientOcclusionMethod, AmbientOcclusionRequest, Camera, Controls, CookedMaterial,
+    FixtureScene, Look, MeshPlacement, SkyBuildError,
 };
 
 pub(super) const EXTENT: [u32; 2] = [1280, 720];
@@ -177,7 +177,7 @@ fn placements(surface: Surface) -> Vec<MeshPlacement> {
 
 /// Build the scene for the selected arm. `temporal` keeps reconstruction on; fixed stills
 /// turn it off to compare exact pixels.
-pub(super) fn build(temporal: bool) -> Result<SkyGame, SkyBuildError> {
+pub(super) fn build(temporal: bool) -> Result<FixtureScene, SkyBuildError> {
     let arm = Arm::selected()?;
     let mut controls = Controls::new();
     let route = controls
@@ -190,7 +190,7 @@ pub(super) fn build(temporal: bool) -> Result<SkyGame, SkyBuildError> {
         .default(0.1)
         .step(0.001)
         .add()?;
-    let game = SkyGame::new(controls, camera(1.0), move |c, sky| {
+    let game = FixtureScene::new(controls, camera(1.0), move |c, sky| {
         let [elevation, azimuth] = sun(c.get(light));
         sky.sun_elevation_degrees = elevation;
         sky.sun_azimuth_degrees = azimuth;

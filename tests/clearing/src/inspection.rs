@@ -8,16 +8,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use thrum_app::{
-    offscreen::Offscreen,
-    sky::{Look, SkyGame, headless_device},
-};
+use thrum_app::offscreen::Offscreen;
 use thrum_asset_gpu::CookedStats;
+use thrum_scene_kit::sky::{FixtureScene, Look, headless_device};
 
 pub(super) mod cost;
 
 const EXTENT: [u32; 2] = [1280, 720];
-type Scene = Offscreen<SkyGame>;
+type Scene = Offscreen<FixtureScene>;
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// Check that the first submission after a change of mirror Sun reach already uses it.

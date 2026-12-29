@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use thrum_core::{StableId, profile::Number};
 use thrum_dynamics3d::{Body, BodyEntry, BodyShape, BodyStep, Contacts, Settings, Turn, Vector3};
 
-use super::{MeshPlacement, SkyGame, paint};
+use super::{FixtureScene, MeshPlacement, paint};
 
 const DECK: f32 = 19.8;
 const RELEASE: u64 = 332;
@@ -111,7 +111,7 @@ impl Pose {
 pub(super) struct Motion(Arc<Mutex<[Pose; 2]>>);
 
 impl Motion {
-    pub(super) fn attach(game: SkyGame) -> (SkyGame, Self) {
+    pub(super) fn attach(game: FixtureScene) -> (FixtureScene, Self) {
         let mut load = Load::new();
         let initial = load.advance(0);
         let poses = Arc::new(Mutex::new([initial; 2]));

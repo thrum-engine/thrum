@@ -6,7 +6,9 @@ use std::{
     time::Duration,
 };
 
-use thrum_app::sky::{Camera, ContentStatus, Controls, Display, Look, MeshPlacement, SkyGame};
+use thrum_scene_kit::sky::{
+    Camera, ContentStatus, Controls, Display, FixtureScene, Look, MeshPlacement,
+};
 use thrum_sea_model::{Forcing, Spectrum};
 use thrum_water::Water;
 use thrum_water_model::{Bed, Body, BodyKind, Chart, End, Map, Stage};
@@ -155,7 +157,7 @@ pub const CONNECTED_VIEWS: [Camera; 4] = [
 /// The authored channel and its live float, with diagnostics for submitted foam.
 pub struct Scene {
     /// The game on the shared sky shell.
-    pub game: SkyGame,
+    pub game: FixtureScene,
     /// Water preparation report.
     pub report: SharedReport,
     /// The same map used by the game and its stage controls.
@@ -285,7 +287,7 @@ fn build_scene(
     let stage_map = Arc::clone(&map);
     let pending_stages = Arc::new(Mutex::new(None));
     let requested_stages = Arc::clone(&pending_stages);
-    let game = SkyGame::new(
+    let game = FixtureScene::new(
         controls,
         views[if connected { 0 } else { 2 }],
         move |c, sky| {
@@ -398,7 +400,7 @@ fn channel_placements(map: &Map) -> Vec<MeshPlacement> {
             MeshPlacement::new("meshes/pine-bark", "textures/white")
                 .at([x, y, z])
                 .scale(0.32)
-                .material(thrum_app::sky::CookedMaterial {
+                .material(thrum_scene_kit::sky::CookedMaterial {
                     base_colour: [0.18, 0.084, 0.039, 1.0],
                     roughness: 0.94,
                     metalness: 0.0,
@@ -433,7 +435,7 @@ fn channel_placements(map: &Map) -> Vec<MeshPlacement> {
                 MeshPlacement::new(mesh, "textures/white")
                     .at(at)
                     .scale(scale)
-                    .material(thrum_app::sky::CookedMaterial {
+                    .material(thrum_scene_kit::sky::CookedMaterial {
                         base_colour: colour,
                         roughness: 0.9,
                         metalness: 0.0,

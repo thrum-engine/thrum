@@ -8,7 +8,7 @@ mod river_foam {
         sync::{Arc, Mutex},
         time::Duration,
     };
-    use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame};
+    use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look};
     use thrum_water::foam::{CHART_LOSS_BIRTH_RATE, CHART_LOSS_BREAKING, Input, Tap, Witness};
     use thrum_water_model::{FlowBands, FlowBandsProfile, Map};
     use water_scene::{channel, island::Wind, river};
@@ -157,7 +157,7 @@ mod river_foam {
         let tap = water.tap_foam();
         let report = water.report();
         let camera = Camera::look_at([176.5, 19.0, -53.0], [180.0, 16.6, -46.0], 70.0);
-        let game = SkyGame::new(Controls::new(), camera, |_, _| {})
+        let game = FixtureScene::new(Controls::new(), camera, |_, _| {})
             .with_look(Look::reference())
             .with_tick_duration(STEP)
             .expect("step")

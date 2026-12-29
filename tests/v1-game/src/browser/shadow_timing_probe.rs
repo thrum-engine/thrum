@@ -3,7 +3,6 @@
 //! active, traced by the engine's admission trace on hardware WebGPU.
 use serde_json::json;
 use std::time::Duration;
-use thrum_app::sky::StillWorld;
 use thrum_render::{
     abi::InstanceRecord,
     capabilities::{DeviceProfile, DeviceRecipe, OpenedDevice},
@@ -13,6 +12,7 @@ use thrum_render::{
     runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
 };
+use thrum_scene_kit::sky::StillWorld;
 use wasm_bindgen::prelude::*;
 
 const EXTENT: [u32; 2] = [64, 64];

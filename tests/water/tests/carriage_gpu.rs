@@ -255,12 +255,12 @@ fn fixture(
 ) -> (
     support::Fixture,
     support::depth::DepthTap,
-    thrum_app::sky::Camera,
+    thrum_scene_kit::sky::Camera,
     [u32; 2],
     Option<thrum_water::query::QueryMailbox>,
 ) {
     let extent = [320, 192];
-    let camera = thrum_app::sky::Camera::look_at([0.0, 13.0, 0.4], [0.0, 0.0, 0.0], 65.0);
+    let camera = thrum_scene_kit::sky::Camera::look_at([0.0, 13.0, 0.4], [0.0, 0.0, 0.0], 65.0);
     let mut profile = thrum_water::Profile::default();
     profile.waves.choppiness = 0.0;
     profile.query = query.then_some(thrum_water::query::QueryLimits {
@@ -276,15 +276,21 @@ fn fixture(
     let report = water.report();
     let mailbox = water.query_mailbox();
     let tap = support::depth::DepthTap::default();
-    let game = thrum_app::sky::SkyGame::new(thrum_app::sky::Controls::new(), camera, |_, _| {})
-        .with_look(thrum_app::sky::Look::reference())
-        .with_ground(None)
-        .with_tick_duration(std::time::Duration::from_nanos(16_666_667))
-        .expect("clock")
-        .with_contribution(Box::new(water), || thrum_app::sky::ContentStatus::Drawn(1))
-        .with_contribution(Box::new(tap.contribution(extent)), || {
-            thrum_app::sky::ContentStatus::Drawn(1)
-        });
+    let game = thrum_scene_kit::sky::FixtureScene::new(
+        thrum_scene_kit::sky::Controls::new(),
+        camera,
+        |_, _| {},
+    )
+    .with_look(thrum_scene_kit::sky::Look::reference())
+    .with_ground(None)
+    .with_tick_duration(std::time::Duration::from_nanos(16_666_667))
+    .expect("clock")
+    .with_contribution(Box::new(water), || {
+        thrum_scene_kit::sky::ContentStatus::Drawn(1)
+    })
+    .with_contribution(Box::new(tap.contribution(extent)), || {
+        thrum_scene_kit::sky::ContentStatus::Drawn(1)
+    });
     (
         support::Fixture::from_game(gpu, extent, game, report),
         tap,

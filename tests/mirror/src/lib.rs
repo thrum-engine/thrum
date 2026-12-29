@@ -8,10 +8,10 @@ pub use pool::{Pool, PoolPlane};
 pub mod fixture;
 
 use std::{error::Error, time::Duration};
-use thrum_app::sky::{
-    Camera, ContentStatus, Controls, CookedMaterial, Look, MeshPlacement, SkyGame,
-};
 use thrum_render::synthetic::SyntheticPointLight;
+use thrum_scene_kit::sky::{
+    Camera, ContentStatus, Controls, CookedMaterial, FixtureScene, Look, MeshPlacement,
+};
 
 const LEVEL: f32 = 250.0;
 const BANK_EDGE: f32 = -15.99;
@@ -34,7 +34,7 @@ const fn bank_height(z: f32) -> f32 {
 ///
 /// # Errors
 /// Returns invalid control declarations, scene data or cooked placements.
-pub fn build() -> Result<SkyGame, Box<dyn Error>> {
+pub fn build() -> Result<FixtureScene, Box<dyn Error>> {
     build_with_pool(Pool::new(MIRROR_POOL))
 }
 
@@ -42,7 +42,7 @@ pub fn build() -> Result<SkyGame, Box<dyn Error>> {
 ///
 /// # Errors
 /// Returns invalid control declarations, scene data or cooked placements.
-pub fn build_with_pool(pool: Pool) -> Result<SkyGame, Box<dyn Error>> {
+pub fn build_with_pool(pool: Pool) -> Result<FixtureScene, Box<dyn Error>> {
     let mut controls = Controls::new();
     let height = controls
         .slider("camera.height", "Eye height", 1.5..=10.0)
@@ -69,7 +69,7 @@ pub fn build_with_pool(pool: Pool) -> Result<SkyGame, Box<dyn Error>> {
         .default(130.0)
         .add()?;
     let camera = camera(1.5, 9.0, 0.0, 0.0);
-    let game = SkyGame::new(controls, camera, move |c, sky| {
+    let game = FixtureScene::new(controls, camera, move |c, sky| {
         sky.camera = self::camera(c.get(height), c.get(tilt), c.get(pan), c.get(orbit));
         sky.sun_elevation_degrees = c.get(elevation);
         sky.sun_azimuth_degrees = c.get(azimuth);

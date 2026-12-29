@@ -1,4 +1,4 @@
-use thrum_app::sky::Camera;
+use thrum_scene_kit::sky::Camera;
 
 pub(super) struct Shot {
     pub name: String,

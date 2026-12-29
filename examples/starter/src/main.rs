@@ -8,22 +8,22 @@
 //! Both commands re-cook saved files under `assets/`. See README.md.
 
 fn main() {
-    thrum_app::sky::run(
+    thrum_scene_kit::sky::run(
         thrum_app::Config::new("thrum-starter", "Thrum starter"),
         scene::build,
     );
 }
 
 mod scene {
-    use thrum_app::sky::{
-        Camera, Controls, CookedMaterial, DEFAULT_GROUND, Display, MeshPlacement, PointLight,
-        SkyBuildError, SkyGame,
+    use thrum_scene_kit::sky::{
+        Camera, Controls, CookedMaterial, DEFAULT_GROUND, Display, FixtureScene, MeshPlacement,
+        PointLight, SkyBuildError,
     };
 
     /// Where the lamp hangs, in metres: beside the doorway, on the wall.
     const LAMP: [f32; 3] = [2.05, 2.0, -1.02];
 
-    pub(crate) fn build() -> Result<SkyGame, SkyBuildError> {
+    pub(crate) fn build() -> Result<FixtureScene, SkyBuildError> {
         let mut controls = Controls::new();
         let elevation = controls
             .slider("sun.elevation", "Sun elevation", -20.0..=60.0)
@@ -67,7 +67,7 @@ mod scene {
         }
 
         let camera = Camera::look_at([2.6, 1.6, 6.2], [-0.25, 1.15, -0.8], 46.0);
-        let game = SkyGame::new(controls, camera, move |controls, sky| {
+        let game = FixtureScene::new(controls, camera, move |controls, sky| {
             sky.sun_elevation_degrees = controls.get(elevation);
             sky.sun_azimuth_degrees = controls.get(azimuth);
             sky.exposure_zones = controls.is_on(zones);

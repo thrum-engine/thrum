@@ -11,12 +11,12 @@ pub(crate) mod pass;
 mod survey;
 use std::{error::Error, str::FromStr, sync::Arc};
 pub use survey::Survey;
-use thrum_app::sky::{Camera, ContentStatus, Sky};
 use thrum_cloud_model::{
     ColdPool, ElevatedLayer, Front, IceFeed, Inversion, Marine, Overrun, Parameters, Ridge,
     RidgeLayer, Sounding, State,
 };
 use thrum_clouds::Shade;
+use thrum_scene_kit::sky::{Camera, ContentStatus, Sky};
 
 /// The window takes the same value as the page's `passage` parameter.
 pub const VARIABLE: &str = "THRUM_WEATHER_PASSAGE";
@@ -745,7 +745,7 @@ impl Passage {
 
     fn install(
         self,
-        game: thrum_app::sky::SkyGame,
+        game: thrum_scene_kit::sky::FixtureScene,
         report: crate::SharedReport,
         mode: Atmosphere,
         setup: Option<crate::floating::RainSetup>,
@@ -781,11 +781,17 @@ pub(crate) enum FrontRain {
 }
 
 pub(crate) fn install_front(
-    game: thrum_app::sky::SkyGame,
+    game: thrum_scene_kit::sky::FixtureScene,
     source: Front,
     mut state: State,
     rain: FrontRain,
-) -> Result<(thrum_app::sky::SkyGame, thrum_clouds::WeatherInput), Box<dyn Error>> {
+) -> Result<
+    (
+        thrum_scene_kit::sky::FixtureScene,
+        thrum_clouds::WeatherInput,
+    ),
+    Box<dyn Error>,
+> {
     let (config, sky) = Selection::walk_quality();
     let shade = Shade::new(config)?.with_sky_following_extent(sky)?;
     let (shade, mut receive) = match rain {

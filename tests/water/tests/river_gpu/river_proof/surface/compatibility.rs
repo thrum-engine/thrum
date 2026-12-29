@@ -72,7 +72,7 @@ pub(crate) fn check_basin(gpu: &thrum_test_support::Gpu) {
     forcing.wind_direction = 0.42;
     let spectrum = thrum_sea_model::Spectrum::build(&forcing).expect("trade spectrum");
     // Frame the basin and its bank. The river is outside the view.
-    let camera = thrum_app::sky::Camera::look_at([2.2, 5.3, 3.8], [2.2, 3.0, 3.81], 50.0);
+    let camera = thrum_scene_kit::sky::Camera::look_at([2.2, 5.3, 3.8], [2.2, 3.0, 3.81], 50.0);
     let matrix = depth::matrix(camera, EXTENT);
     let run = |map| {
         let mut probe = TradeDepth::with_optics(

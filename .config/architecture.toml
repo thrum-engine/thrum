@@ -454,7 +454,7 @@ dev_only_workspace_dependencies = ["thrum-core", "thrum-fixtures", "thrum-nav-ov
 
 [packages.water-scene]
 manifest = "tests/water/Cargo.toml"
-allowed_workspace_dependencies = ["thrum-app", "thrum-cloud-model", "thrum-clouds", "thrum-core", "thrum-dynamics3d", "thrum-rain-model", "thrum-render", "thrum-river-model", "thrum-sea", "thrum-sea-model", "thrum-water", "thrum-water-model"]
+allowed_workspace_dependencies = ["thrum-app", "thrum-cloud-model", "thrum-clouds", "thrum-core", "thrum-dynamics3d", "thrum-rain-model", "thrum-render", "thrum-river-model", "thrum-sea", "thrum-sea-model", "thrum-water", "thrum-water-model", "thrum-scene-kit"]
 dev_only_workspace_dependencies = ["thrum-bench", "thrum-cook", "thrum-fixtures", "thrum-test-support"]
 
 [packages.thrum-river-model]
@@ -490,10 +490,8 @@ manifest = "crates/thrum-app/Cargo.toml"
 # linked as system frameworks with no added crate; engine `play` enables it.
 # device recovery, demo-control panel and frames report. G3b browser shell (`web`, wasm32
 # only): WebGPU canvas surface and device, loss gating and replacement, page clock and frame
-# step. Generic over a game's runtime; it names no game types and no content package. Its sky kit draws cooked meshes through
-# thrum-asset-gpu and the verified G5 browser client (the engine's shipping residency path), so a creator's scene needs no
-# status or store plumbing of its own.
-allowed_workspace_dependencies = ["thrum-asset", "thrum-asset-gpu", "thrum-controls", "thrum-core", "thrum-link", "thrum-render", "thrum-ui"]
+# step. The host accepts any game. The test-scene kit and cooked mesh GPU package stay outside it.
+allowed_workspace_dependencies = ["thrum-asset", "thrum-controls", "thrum-core", "thrum-link", "thrum-render", "thrum-ui"]
 dev_only_workspace_dependencies = ["thrum-test-support"]
 
 [packages.thrum-asset]
@@ -601,69 +599,73 @@ allowed_workspace_dependencies = ["thrum-cli"]
 manifest = "tools/dev-features/Cargo.toml"
 # Turns on what the workspace's own builds need, so that each crate is compiled once (scripts/dev_features.py).
 features_only = true
-allowed_workspace_dependencies = ["bodies-sdk", "bodies3d-sdk", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-build-id", "thrum-cli", "thrum-cook", "thrum-game", "thrum-link", "thrum-render", "thrum-test-support", "thrum-transport", "v1-game", "walkers3d-sdk"]
+allowed_workspace_dependencies = ["bodies-sdk", "bodies3d-sdk", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-build-id", "thrum-cli", "thrum-cook", "thrum-game", "thrum-link", "thrum-render", "thrum-scene-kit", "thrum-test-support", "thrum-transport", "v1-game", "walkers3d-sdk"]
 
 [packages.v1-game]
 manifest = "tests/v1-game/Cargo.toml"
 # thrum-asset-gpu draws cooked products (a mapped store natively, a fetched generation on wasm32); thrum-cook and thrum-river-model
 # are dev-dependencies only, for the in-game tests, bench and offline river preparation.
-allowed_workspace_dependencies = ["thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-cloud-model", "thrum-clouds", "thrum-controls", "thrum-core", "thrum-fixtures", "thrum-nav", "thrum-nav-overlay", "thrum-npc", "thrum-rain-model", "thrum-render", "thrum-sea-model", "thrum-sim3d", "thrum-ui", "thrum-water", "thrum-water-model", "valley-walk-3d"]
+allowed_workspace_dependencies = ["thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-cloud-model", "thrum-clouds", "thrum-controls", "thrum-core", "thrum-fixtures", "thrum-nav", "thrum-nav-overlay", "thrum-npc", "thrum-rain-model", "thrum-render", "thrum-sea-model", "thrum-sim3d", "thrum-ui", "thrum-water", "thrum-water-model", "valley-walk-3d", "thrum-scene-kit"]
 dev_only_workspace_dependencies = ["thrum-bench", "thrum-cook", "thrum-river-model", "thrum-test-support"]
 implicit_dependencies = { wasm-bindgen-futures = "async wasm_bindgen export expansion calls wasm_bindgen_futures" }
+
+[packages.thrum-scene-kit]
+manifest = "tests/scene-kit/Cargo.toml"
+allowed_workspace_dependencies = ["thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-controls", "thrum-core", "thrum-render"]
+dev_only_workspace_dependencies = ["thrum-test-support"]
 
 [packages.thrum-starter]
 manifest = "examples/starter/Cargo.toml"
 # G6 starter: the sky kit in thrum-app (which re-exports its controls and cooked-mesh types);
 # no engine game types. `./dev starter` cooks and watches its assets with thrum-cook as a
 # separate process, so it never depends on the authoring cooker.
-allowed_workspace_dependencies = ["thrum-app"]
+allowed_workspace_dependencies = ["thrum-app", "thrum-scene-kit"]
 
 [packages.thrum-lighthouse]
 manifest = "examples/lighthouse/Cargo.toml"
 # G6 creator trial: the third fresh-agent scene (a lighthouse), kept compiling against the kit.
-allowed_workspace_dependencies = ["thrum-app"]
+allowed_workspace_dependencies = ["thrum-app", "thrum-scene-kit"]
 
 [packages.cooked-cliff]
 manifest = "tests/cooked-cliff/Cargo.toml"
-allowed_workspace_dependencies = ["thrum-app", "thrum-asset-gpu", "thrum-render"]
+allowed_workspace_dependencies = ["thrum-app", "thrum-asset-gpu", "thrum-render", "thrum-scene-kit"]
 
 [packages.cooked-basin]
 manifest = "tests/cooked-basin/Cargo.toml"
-allowed_workspace_dependencies = ["mirror-scene", "thrum-app", "thrum-asset-gpu", "thrum-render"]
+allowed_workspace_dependencies = ["mirror-scene", "thrum-app", "thrum-asset-gpu", "thrum-render", "thrum-scene-kit"]
 
 [packages.contact-grove]
 manifest = "tests/contact-grove/Cargo.toml"
-allowed_workspace_dependencies = ["thrum-app", "thrum-render"]
+allowed_workspace_dependencies = ["thrum-app", "thrum-render", "thrum-scene-kit"]
 
 [packages.cooked-scroll]
 manifest = "tests/cooked-scroll/Cargo.toml"
-allowed_workspace_dependencies = ["mirror-scene", "thrum-app", "thrum-asset-gpu", "thrum-render"]
+allowed_workspace_dependencies = ["mirror-scene", "thrum-app", "thrum-asset-gpu", "thrum-render", "thrum-scene-kit"]
 
 [packages.mirror-scene]
 manifest = "tests/mirror/Cargo.toml"
-allowed_workspace_dependencies = ["thrum-app", "thrum-render"]
+allowed_workspace_dependencies = ["thrum-app", "thrum-render", "thrum-scene-kit"]
 dev_only_workspace_dependencies = ["thrum-asset", "thrum-asset-gpu", "thrum-test-support"]
 
 [packages.lighting-scene]
 manifest = "tests/lighting/Cargo.toml"
 # The courtyard and room, a lit load driven by the 3D body step, and a row of metal under cloud.
-allowed_workspace_dependencies = ["thrum-app", "thrum-cloud-model", "thrum-clouds", "thrum-core", "thrum-dynamics3d", "thrum-render"]
+allowed_workspace_dependencies = ["thrum-app", "thrum-cloud-model", "thrum-clouds", "thrum-core", "thrum-dynamics3d", "thrum-render", "thrum-scene-kit"]
 
 [packages.fauna-clearing]
 manifest = "tests/clearing/Cargo.toml"
 allowed_workspace_dependencies = [
-  "mirror-scene", "thrum-animation", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-core", "thrum-render", "thrum-sim3d",
-]
+  "mirror-scene", "thrum-animation", "thrum-app", "thrum-asset", "thrum-asset-gpu", "thrum-core", "thrum-render", "thrum-sim3d", "thrum-scene-kit"]
 
 [packages.release-page-scene]
 manifest = "tests/release-page/Cargo.toml"
 # The release page's test scene: an entry, data files and words of its own, as a scene outside this repository has.
-allowed_workspace_dependencies = ["thrum-app", "thrum-asset"]
+allowed_workspace_dependencies = ["thrum-app", "thrum-asset", "thrum-scene-kit"]
 
 [packages.thrum-stones]
 manifest = "examples/stones/Cargo.toml"
 # G6 creator trial: the first fresh-agent scene (a stone circle at dawn), ported to the kit.
-allowed_workspace_dependencies = ["thrum-app"]
+allowed_workspace_dependencies = ["thrum-app", "thrum-scene-kit"]
 
 [packages.v1-game-ios]
 manifest = "tests/v1-game-ios/Cargo.toml"

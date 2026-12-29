@@ -72,8 +72,3 @@ pub fn completed_pass_rows(sample: &thrum_render::runtime::FrameSample) -> Vec<(
         )
         .collect()
 }
-
-#[cfg(test)]
-pub(crate) mod test_frames {
-    pub(crate) use super::window::tests::sample;
-}

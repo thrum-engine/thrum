@@ -12,8 +12,8 @@ use crate::support;
 fn display_cadence_preserves_all_body_answers(gpu: &thrum_test_support::Gpu) {
     use std::time::Duration;
     use support::optics::{EXTENT, Rig, camera, sun, water_with_spectrum};
-    use thrum_app::sky::StillWorld;
     use thrum_render::runtime::FrameWorld;
+    use thrum_scene_kit::sky::StillWorld;
     use thrum_water::query::{BodyQuery, QueryLimits, QueryPoint};
 
     let spectrum =
@@ -195,7 +195,7 @@ thrum_test_support::macos_gpu_test! {
 fn gale_chop_reaches_the_height_sampled_at_a_floating_hull() {
     use std::time::Duration;
     use support::optics::{Rig, camera, sun, water_with_spectrum};
-    use thrum_app::sky::StillWorld;
+    use thrum_scene_kit::sky::StillWorld;
     use thrum_render::{extract::SourceTick, runtime::FrameWorld, synthetic::DisplayOverlay};
     use thrum_water::query::{BodyQuery, QueryLimits, QueryPoint};
 
@@ -265,7 +265,7 @@ fn gale_body_answers_match_checkpoint() {
     use serde_json::json;
     use std::time::Duration;
     use support::optics::{Rig, camera, sun, water_with_spectrum};
-    use thrum_app::sky::StillWorld;
+    use thrum_scene_kit::sky::StillWorld;
     use thrum_render::runtime::FrameWorld;
     use thrum_water::query::{BodyQuery, QueryLimits, QueryPoint};
 
@@ -381,7 +381,7 @@ fn preset_change_keeps_query_answers_and_wake() {
     // the submission after each change's reset reports valid history again.
     use std::time::Duration;
     use support::optics::{Rig, camera, sun, water_with_spectrum};
-    use thrum_app::sky::StillWorld;
+    use thrum_scene_kit::sky::StillWorld;
     use thrum_render::runtime::FrameWorld;
     use thrum_water::interaction::{BodyPressure, Limits};
     use thrum_water::quality::{Preset, Selection};

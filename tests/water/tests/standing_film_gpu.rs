@@ -4,7 +4,7 @@ use crate::support;
 
 thrum_test_support::macos_gpu_test! {
 fn standing_film_is_an_optical_residual() {
-    use thrum_app::sky::ContentStatus;
+    use thrum_scene_kit::sky::ContentStatus;
     use water_scene::island::{Wind, build_rain_ground};
 
     let name = "standing_film_gpu::standing_film_is_an_optical_residual";
@@ -56,7 +56,7 @@ fn standing_film_is_an_optical_residual() {
 
 thrum_test_support::macos_gpu_test! {
 fn standing_film_admits_both_optics_profiles() {
-    use thrum_app::sky::ContentStatus;
+    use thrum_scene_kit::sky::ContentStatus;
     use thrum_sea_model::Spectrum;
     use thrum_water::{Optics, Water};
     use water_scene::island::{Wind, build_rain_ground};

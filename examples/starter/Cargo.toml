@@ -11,6 +11,7 @@ description = "Starter scene: a small place under a physically based sky, drawn 
 workspace = true
 
 [dependencies]
+thrum-scene-kit = { path = "../../tests/scene-kit" }
 thrum-app = { path = "../../crates/thrum-app" }
 
 # The binary holds no test, so the test runner neither builds nor starts it as one.

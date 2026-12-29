@@ -3,7 +3,8 @@
 thrum_test_support::macos_gpu_test! {
 fn field_overlay_restores_the_same_submitted_water_when_disabled() {
     use std::time::Duration;
-    use thrum_app::{offscreen::Offscreen, sky::{SkyGame, Value}};
+    use thrum_app::{offscreen::Offscreen};
+    use thrum_scene_kit::sky::{FixtureScene, Value};
     use thrum_render::capabilities::DeviceProfile;
     use water_scene::{build_optics_sea, island::Wind};
 
@@ -21,7 +22,7 @@ fn field_overlay_restores_the_same_submitted_water_when_disabled() {
         gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("prepared water frame");
     }
     host.enable_capture(1).expect("submitted pixel tap");
-    let shot = |host: &mut Offscreen<SkyGame>| {
+    let shot = |host: &mut Offscreen<FixtureScene>| {
         host.step_at(Duration::ZERO).expect("submit held water frame");
         thrum_test_support::wait::until("submitted overlay pixels", Duration::from_secs(10), || {
             gpu.device.poll(wgpu::PollType::Poll).expect("submitted overlay readback");
@@ -63,7 +64,7 @@ fn open_sea_parameter_batch_changes_the_submitted_forcing_revision() {
     host.parameters(r#"{"wind.preset":"strong","sea.stage":0.5,"sky.solar_time":12}"#)
         .expect("valid multi-key file");
     let speed = host.controls().lookup("wind.speed").unwrap();
-    assert!(matches!(host.controls().value(speed), thrum_app::sky::Value::Number(value)
+    assert!(matches!(host.controls().value(speed), thrum_scene_kit::sky::Value::Number(value)
         if value.to_bits() == 13.0_f32.to_bits()));
     let mut observation = Duration::ZERO;
     let mut revision = 0;
@@ -98,7 +99,8 @@ fn open_sea_parameter_batch_changes_the_submitted_forcing_revision() {
 thrum_test_support::macos_gpu_test! {
 fn fixed_endpoints_admit_or_coalesce_the_same_high_lake_drag() {
     use std::time::Duration;
-    use thrum_app::{offscreen::Offscreen, sky::SkyGame};
+    use thrum_app::{offscreen::Offscreen};
+    use thrum_scene_kit::sky::FixtureScene;
     use thrum_render::{capabilities::DeviceProfile, runtime::FrameWorld};
     use water_scene::island::{Wind, record_dive_preparation, replay_dive_controls};
 
@@ -108,7 +110,7 @@ fn fixed_endpoints_admit_or_coalesce_the_same_high_lake_drag() {
         DeviceProfile::Portable,
         &thrum_test_support::Restriction::default(),
     ) else { return };
-    let advance = |host: &mut Offscreen<SkyGame>, tick| {
+    let advance = |host: &mut Offscreen<FixtureScene>, tick| {
         let observation = Duration::from_nanos(16_666_667 * tick);
         thrum_test_support::wait::until("fixed high-lake endpoint", Duration::from_secs(10), || {
             host.step_at(observation).expect("high-lake fixed tick");
@@ -180,7 +182,8 @@ fn fixed_endpoints_admit_or_coalesce_the_same_high_lake_drag() {
 thrum_test_support::macos_gpu_test! {
 fn high_lake_file_publishes_authored_shelter_and_wave_targets() {
     use std::time::Duration;
-    use thrum_app::{offscreen::Offscreen, sky::SkyGame};
+    use thrum_app::{offscreen::Offscreen};
+    use thrum_scene_kit::sky::FixtureScene;
     use thrum_render::capabilities::DeviceProfile;
     use water_scene::island::{Wind, record_dive_controls, replay_dive_controls};
 
@@ -190,7 +193,7 @@ fn high_lake_file_publishes_authored_shelter_and_wave_targets() {
         DeviceProfile::Portable,
         &thrum_test_support::Restriction::default(),
     ) else { return };
-    let submit = |host: &mut Offscreen<SkyGame>, observation| {
+    let submit = |host: &mut Offscreen<FixtureScene>, observation| {
         // Keep the observation fixed until its draw is admitted. Otherwise an
         // occupied GPU slot can hide a short-lived publication during replay.
         thrum_test_support::wait::until("high-lake submitted view", Duration::from_secs(6), || {
@@ -247,7 +250,7 @@ fn high_lake_file_publishes_authored_shelter_and_wave_targets() {
             host.parameters(&format!(r#"{{"wind.speed":13,"wind.preset":"{name}","sea.stage":0.25,"lake.stage":2.7}}"#))
                 .expect("accepted parameter file");
         } else {
-            assert!(host.edit_control("wind.preset", thrum_app::sky::Value::Text(name.into()))
+            assert!(host.edit_control("wind.preset", thrum_scene_kit::sky::Value::Text(name.into()))
                 .expect("accepted typed panel edit"));
         }
         let witness = thrum_test_support::wait::until(name, Duration::from_secs(6), || {

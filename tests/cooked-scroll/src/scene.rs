@@ -4,11 +4,12 @@ use std::{
 };
 
 use mirror_scene::{Pool, PoolPlane};
-use thrum_app::sky::{
-    Camera, ContentStatus, Controls, CookedMaterial, Look, MeshPlacement, SkyBuildError, SkyGame,
-};
 use thrum_asset_gpu::{
     CookedDrawPath, CookedStats, DetailThresholds, FoliageBatch, FoliageDetailBand, FoliageInstance,
+};
+use thrum_scene_kit::sky::{
+    Camera, ContentStatus, Controls, CookedMaterial, FixtureScene, Look, MeshPlacement,
+    SkyBuildError,
 };
 
 pub(super) const EXTENT: [u32; 2] = [1280, 720];
@@ -164,12 +165,14 @@ fn placements(suite: Suite) -> Vec<MeshPlacement> {
 
 /// The scene of the selected arm: a 10 ms world clock, fixed camera, Sun and exposure, no
 /// temporal sampling, and the hook through the ordinary cooked launch.
-pub(super) fn build() -> Result<(SkyGame, Arc<Mutex<CookedStats>>), SkyBuildError> {
+pub(super) fn build() -> Result<(FixtureScene, Arc<Mutex<CookedStats>>), SkyBuildError> {
     build_arm(Arm::selected()?)
 }
 
 /// The scene of `arm`.
-pub(super) fn build_arm(arm: Arm) -> Result<(SkyGame, Arc<Mutex<CookedStats>>), SkyBuildError> {
+pub(super) fn build_arm(
+    arm: Arm,
+) -> Result<(FixtureScene, Arc<Mutex<CookedStats>>), SkyBuildError> {
     let mut controls = Controls::new();
     let elevation = controls
         .slider("sun.elevation", "Sun elevation", 3.0..=80.0)
@@ -181,7 +184,7 @@ pub(super) fn build_arm(arm: Arm) -> Result<(SkyGame, Arc<Mutex<CookedStats>>), 
         .default(SUN[1])
         .step(0.1)
         .add()?;
-    let game = SkyGame::new(controls, camera(), move |c, sky| {
+    let game = FixtureScene::new(controls, camera(), move |c, sky| {
         sky.sun_elevation_degrees = c.get(elevation);
         sky.sun_azimuth_degrees = c.get(azimuth);
         sky.temporal_inputs = false;

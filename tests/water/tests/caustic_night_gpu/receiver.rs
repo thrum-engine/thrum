@@ -22,7 +22,7 @@ pub(super) fn check_tide(rig: &mut Rig, light: impl Fn(f32) -> FrameLighting) {
     // The light can switch off without draining the water. Read the
     // producer through the actual forward shader above and below a tide.
     *rig.host.world_mut() =
-        thrum_app::sky::StillWorld::with_tick_duration(std::time::Duration::from_millis(16))
+        thrum_scene_kit::sky::StillWorld::with_tick_duration(std::time::Duration::from_millis(16))
             .expect("advance across tide changes");
     let (_, map) = water_scene::water().expect("moving sea");
     // With a 64 m wave the two probes are half a wavelength apart. Both

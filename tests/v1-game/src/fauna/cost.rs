@@ -9,12 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use thrum_app::{
-    offscreen::Offscreen,
-    sky::{Camera, ContentStatus, Controls, Look, SkyGame, headless_device},
-};
+use thrum_app::offscreen::Offscreen;
 use thrum_cloud_model::{DayChange, DayEdit, GroundState, Parameters, State};
 use thrum_core::WorldEpoch;
+use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look, headless_device};
 
 use super::{FaunaError, FaunaFeed, FaunaState, ValleyFaunaGround, prepare_fauna_assets};
 use crate::{
@@ -173,7 +171,7 @@ fn run_inner(
             .add()
             .map_err(|e| e.to_string())?;
         let cam = camera(far);
-        let game = SkyGame::new(controls, cam, move |_c, sky| {
+        let game = FixtureScene::new(controls, cam, move |_c, sky| {
             sky.camera = cam;
             sky.sun_elevation_degrees = 24.0;
             sky.sun_azimuth_degrees = 140.0;
@@ -276,7 +274,7 @@ fn run_inner(
 }
 
 fn complete(
-    scene: &mut Offscreen<SkyGame>,
+    scene: &mut Offscreen<FixtureScene>,
     device: &wgpu::Device,
     order: u64,
 ) -> Result<thrum_render::runtime::FrameSample, String> {

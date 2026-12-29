@@ -9,7 +9,7 @@ fn calm_river_caustics_move_over_the_riffle_and_stay_flat_under_the_pool() {
         time::Duration,
     };
     use support::optics::{Rig, attach, camera, sun};
-    use thrum_app::sky::StillWorld;
+    use thrum_scene_kit::sky::StillWorld;
     use thrum_sea_model::{Cascade, Spectrum};
     use thrum_test_support::readback::{Mip, texture};
     use thrum_water::{CausticProjection, Profile, Water};

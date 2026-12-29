@@ -5,7 +5,7 @@
 
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
-    thrum_app::sky::run(
+    thrum_scene_kit::sky::run(
         thrum_app::Config::new("release-page-scene", "Ring of stones"),
         || scene::build(include_str!("../data/stones.txt"), std::rc::Rc::default()),
     );
@@ -13,15 +13,15 @@ fn main() {
 
 mod scene {
     use std::{cell::Cell, rc::Rc};
-    use thrum_app::sky::{
-        Camera, Controls, CookedMaterial, Display, Look, MeshPlacement, SkyBuildError, SkyGame,
+    use thrum_scene_kit::sky::{
+        Camera, Controls, CookedMaterial, Display, FixtureScene, Look, MeshPlacement, SkyBuildError,
     };
 
     /// Build the ring from its data file. The Sun turns towards `bearing` once one arrives.
     pub(crate) fn build(
         stones: &str,
         bearing: Rc<Cell<Option<f32>>>,
-    ) -> Result<SkyGame, SkyBuildError> {
+    ) -> Result<FixtureScene, SkyBuildError> {
         let stones = stones
             .lines()
             .filter(|line| !line.starts_with('#'))
@@ -37,7 +37,7 @@ mod scene {
             .add()?;
         let mut azimuth = 160.0;
         let camera = Camera::look_at([0.0, 1.7, 15.0], [0.0, 1.5, 0.0], 40.0);
-        SkyGame::new(controls, camera, move |controls, sky| {
+        FixtureScene::new(controls, camera, move |controls, sky| {
             if let Some(bearing) = bearing.get() {
                 azimuth += (bearing - azimuth) * 0.02;
             }
@@ -73,11 +73,9 @@ mod scene {
 mod browser {
     use std::{cell::Cell, rc::Rc};
 
-    use thrum_app::{
-        sky::{SkyGame, use_store},
-        web::{ControlTiming, PageGame, PageRuntime, read_exported_store},
-    };
+    use thrum_app::web::{ControlTiming, PageGame, PageRuntime, read_exported_store};
     use thrum_asset::{AssetError, BrowserFetch, Fetch};
+    use thrum_scene_kit::sky::{FixtureScene, use_store};
     use wasm_bindgen::prelude::*;
     use web_sys::HtmlCanvasElement;
 
@@ -86,7 +84,7 @@ mod browser {
 
     #[wasm_bindgen]
     pub(crate) struct RingScene {
-        page: PageGame<SkyGame>,
+        page: PageGame<FixtureScene>,
         files: String,
         asked: bool,
         bearing: Rc<Cell<Option<f32>>>,

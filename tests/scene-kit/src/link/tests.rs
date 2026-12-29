@@ -19,15 +19,13 @@ use thrum_render::{
     timing::{ContributedPass, PassOwners},
 };
 
-use super::Followed;
-use crate::{
-    offscreen::{Offscreen, open_device},
-    sky::{Camera, ContentStatus, Controls, Look, SkyGame},
-};
+use crate::sky::{Camera, ContentStatus, Controls, FixtureScene, Look};
+use thrum_app::link::{Followed, serve};
+use thrum_app::offscreen::{Offscreen, open_device};
 
 const EXTENT: [u32; 2] = [96, 64];
 
-pub(super) fn scene(ticks: bool) -> SkyGame {
+pub(super) fn scene(ticks: bool) -> FixtureScene {
     let mut controls = Controls::new();
     let sun = controls
         .slider("sun.elevation", "Sun height", -10.0..=60.0)
@@ -36,7 +34,7 @@ pub(super) fn scene(ticks: bool) -> SkyGame {
         .add()
         .unwrap();
     let camera = Camera::look_at([0.0, 2.0, 10.0], [0.0, 1.0, 0.0], 60.0);
-    let game = SkyGame::new(controls, camera, move |controls, sky| {
+    let game = FixtureScene::new(controls, camera, move |controls, sky| {
         sky.sun_elevation_degrees = controls.get(sun);
     })
     .with_look(Look::reference());
@@ -73,7 +71,7 @@ impl Tools {
 /// Serve `game` to `talk` until it hangs up.
 pub(super) fn linked(
     test: &str,
-    game: SkyGame,
+    game: FixtureScene,
     parameters: Option<Followed>,
     talk: impl FnOnce(Tools) + Send,
 ) {
@@ -101,7 +99,7 @@ pub(super) fn linked(
                 asked: 0,
             });
         });
-        super::serve("test-scene", output, parameters, &address).unwrap();
+        serve("test-scene", output, parameters, &address).unwrap();
         tools.join().unwrap();
     });
 }

@@ -5,7 +5,7 @@ use crate::support;
 thrum_test_support::macos_gpu_test! {
 fn a_falling_sheet_throws_water_over_the_moving_pool() {
     use support::{Fixture, fall};
-    use thrum_app::sky::Camera;
+    use thrum_scene_kit::sky::Camera;
     use thrum_render::synthetic::DisplayOverlay;
 
     let Some(gpu) = thrum_test_support::gpu("plunge return", Some(wgpu::Backend::Metal)) else {
@@ -54,7 +54,7 @@ fn a_falling_sheet_throws_water_over_the_moving_pool() {
 thrum_test_support::macos_gpu_test! {
 fn running_lip_feeds_the_pool_and_the_dry_sample_feeds_nothing() {
     use support::fall;
-    use thrum_app::sky::Camera;
+    use thrum_scene_kit::sky::Camera;
     use thrum_water::interaction::Witness;
 
     let Some(gpu) = thrum_test_support::gpu("plunge stocks and rings", Some(wgpu::Backend::Metal)) else { return; };
@@ -179,7 +179,7 @@ fn a_rising_stream_digs_and_returns_a_wave_across_the_pool() {
 thrum_test_support::macos_gpu_test! {
 fn a_running_fall_opens_with_foam_carried_down_the_receiving_stream() {
     use support::fall;
-    use thrum_app::sky::Camera;
+    use thrum_scene_kit::sky::Camera;
 
     let Some(gpu) = thrum_test_support::gpu("running plunge", Some(wgpu::Backend::Metal)) else {
         return;

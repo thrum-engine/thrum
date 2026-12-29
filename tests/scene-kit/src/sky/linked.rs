@@ -3,10 +3,10 @@
 use thrum_render::{look::Look, present::SurfaceProfile, synthetic::OUTPUT_FORMAT};
 
 use super::{
-    Config, ContentStatus, SkyBuildError, SkyGame,
-    capture::{SETTLE_FRAMES, apply_params, headless_device_for, params_file},
+    Config, ContentStatus, FixtureScene, SkyBuildError,
+    capture::{SETTLE_FRAMES, apply_params, headless_device_for},
 };
-use crate::{
+use thrum_app::{
     link::{self, Followed, LinkedScene},
     offscreen::Offscreen,
 };
@@ -33,7 +33,7 @@ impl Outcomes {
     }
 }
 
-impl LinkedScene for SkyGame {
+impl LinkedScene for FixtureScene {
     fn look(&self) -> Look {
         self.look
     }
@@ -71,13 +71,9 @@ impl LinkedScene for SkyGame {
 }
 
 /// Build the scene and answer the tools at `address` until they close the link.
-#[expect(
-    clippy::print_stderr,
-    reason = "a scene that cannot start says why to the tools that launched it"
-)]
 pub(super) fn run(
     config: &Config,
-    game: impl FnOnce() -> Result<SkyGame, SkyBuildError>,
+    game: impl FnOnce() -> Result<FixtureScene, SkyBuildError>,
     address: &str,
 ) {
     if let Err(error) = answer(config, game, address) {
@@ -88,11 +84,11 @@ pub(super) fn run(
 
 fn answer(
     config: &Config,
-    game: impl FnOnce() -> Result<SkyGame, SkyBuildError>,
+    game: impl FnOnce() -> Result<FixtureScene, SkyBuildError>,
     address: &str,
 ) -> Result<(), String> {
     let mut game = game().map_err(|error| error.to_string())?;
-    let parameters = params_file().map(Followed::new);
+    let parameters = game.files.params.clone().map(Followed::new);
     // The scene's own file is for the scene as it opens, and an option may start another view of it
     // that lacks some of those controls. A window goes on without them too.
     let _reported = apply_params(config.name, &mut game)?;
@@ -113,9 +109,9 @@ mod tests {
 
     use std::path::PathBuf;
 
-    use crate::sky::{ContentStatus, ReloadError, SkyGame};
+    use crate::sky::{ContentStatus, FixtureScene, ReloadError};
 
-    impl SkyGame {
+    impl FixtureScene {
         /// Read `file` again as a cooked scene reads its material. `report` says what became of it.
         pub(crate) fn following(
             self,

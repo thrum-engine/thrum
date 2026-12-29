@@ -5,10 +5,6 @@
 //! recovery, the typed demo-control panel with `THRUM_PARAMS` files, and a bounded frames
 //! report. A game supplies its prepared frame runtime, controls and keys through [`Game`].
 //!
-//! `sky` is a small kit for still scenes: a physically based sky and Sun, a lit ground, a
-//! look-at camera and cooked meshes, mapped from controls each frame. Start from
-//! `examples/starter`.
-//!
 //! [`web`] (wasm32 only) is the browser shell: the WebGPU canvas surface and device, device-loss
 //! gating and detached replacement, the page clock policy, the frame step and typed counters. The
 //! shared page driver owns browser callbacks, visibility and recovery, and a game keeps its report
@@ -31,7 +27,7 @@ pub mod capture_writer;
     not(target_os = "macos"),
     expect(dead_code, reason = "only the macOS shell starts the watcher")
 )]
-mod file_watch;
+pub mod file_watch;
 // These portable tests exercise the same touch and lease code as UIKit.
 #[cfg(any(target_os = "ios", test))]
 mod ios_gesture;
@@ -39,7 +35,7 @@ mod ios_gesture;
 mod ios_lease;
 
 #[cfg(live_shaders)]
-mod engine_shaders;
+pub mod engine_shaders;
 pub mod frame;
 #[cfg(feature = "dev-link")]
 pub mod frame_costs;
@@ -70,8 +66,6 @@ pub mod profile;
 // platform-only tests: they make the system's own tree, which only the Mac and the iPhone have.
 #[cfg(all(feature = "interface", any(target_os = "macos", target_os = "ios")))]
 mod reader;
-#[cfg(any(not(target_arch = "wasm32"), feature = "scene-page"))]
-pub mod sky;
 pub mod surface;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
@@ -96,9 +90,11 @@ pub use app::{
 pub use game::OutputMetrics;
 #[cfg(not(target_arch = "wasm32"))]
 pub use game::WorldLink;
+pub use game::{
+    ContentStatus, Edits, Game, GameError, Gpu, InlineWorld, KeyResponse, PointerEvent, Prepared,
+};
 #[cfg(target_os = "macos")]
 pub use game::{DisplayRecord, WindowDeviceFault};
-pub use game::{Edits, Game, GameError, Gpu, InlineWorld, KeyResponse, PointerEvent, Prepared};
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 pub use game::{WindowAsk, WindowState};
 #[cfg(feature = "interface")]

@@ -47,7 +47,6 @@ pub async fn prove_views(store: String) -> Result<String, JsValue> {
 mod draw {
     use mirror_scene::{Pool, PoolPlane};
     use std::time::Duration;
-    use thrum_app::sky::{Camera, StillWorld};
     use thrum_render::{
         atmosphere::AtmosphereFrame,
         capabilities::DeviceContext,
@@ -59,6 +58,7 @@ mod draw {
         },
         synthetic::{CaptureSource, FrameLighting, OUTPUT_FORMAT, SyntheticScene, SyntheticView},
     };
+    use thrum_scene_kit::sky::{Camera, StillWorld};
 
     use super::retire;
 

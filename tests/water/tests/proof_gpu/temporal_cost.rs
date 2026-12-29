@@ -20,7 +20,7 @@ pub(super) fn run(gpu: &thrum_test_support::Gpu, output: &Path) {
         .find(|step| step.percent() == 50)
         .expect("half scale");
     fixture.host.set_render_scale(scale).expect("1280×720 draw");
-    if std::env::var_os(thrum_app::sky::STORE_VARIABLE).is_some() {
+    if std::env::var_os(thrum_scene_kit::sky::STORE_VARIABLE).is_some() {
         fixture.warm_cooked();
     }
 

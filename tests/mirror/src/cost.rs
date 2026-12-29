@@ -8,15 +8,13 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use thrum_app::{
-    Game, Gpu,
-    sky::{ContentStatus, StillWorld, headless_device},
-};
+use thrum_app::{Game, Gpu};
 use thrum_render::{
     present::SurfaceProfile,
     runtime::{FrameConfig, FrameSample, FrameWorld, RenderWorld, SceneSource, SurfaceOutput},
     synthetic::OUTPUT_FORMAT,
 };
+use thrum_scene_kit::sky::{ContentStatus, StillWorld, headless_device};
 
 use mirror_scene::{MIRROR_POOL, Pool, fixture};
 

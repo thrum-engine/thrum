@@ -12,11 +12,9 @@ use std::{
 use serde_json::{Value, json};
 use thrum_render::capabilities::{AmbientOcclusionMethod, AmbientOcclusionRequest};
 
-use super::super::{
-    Followed,
-    tests::{Tools, linked, scene},
-};
+use super::super::tests::{Tools, linked, scene};
 use crate::sky::{ContentStatus, Look, ReloadError};
+use thrum_app::link::Followed;
 
 struct Folder(PathBuf);
 

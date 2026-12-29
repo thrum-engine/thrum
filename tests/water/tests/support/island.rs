@@ -1,7 +1,7 @@
 #![allow(dead_code, reason = "shared by the stage and body proofs")]
 use std::path::PathBuf;
-use thrum_app::sky::STORE_VARIABLE;
 use thrum_cook::{CookConfig, Cooker, Durability, Quality};
+use thrum_scene_kit::sky::STORE_VARIABLE;
 use water_scene::{
     SharedMap,
     island::{CAMERAS, Wind},

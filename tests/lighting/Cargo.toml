@@ -15,6 +15,7 @@ doctest = false
 workspace = true
 
 [dependencies]
+thrum-scene-kit = { path = "../scene-kit" }
 thrum-app = { path = "../../crates/thrum-app" }
 thrum-cloud-model = { path = "../../crates/thrum-cloud-model" }
 thrum-clouds = { path = "../../crates/thrum-clouds" }

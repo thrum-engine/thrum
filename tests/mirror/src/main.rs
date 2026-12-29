@@ -12,8 +12,8 @@ fn main() {
         }
         return;
     }
-    thrum_app::sky::run(
+    thrum_scene_kit::sky::run(
         thrum_app::Config::new("mirror-scene", "Mirror pool"),
-        || mirror_scene::build().map_err(thrum_app::sky::SkyBuildError::Scene),
+        || mirror_scene::build().map_err(thrum_scene_kit::sky::SkyBuildError::Scene),
     );
 }

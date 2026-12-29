@@ -12,10 +12,7 @@ pub(crate) mod receiver;
 pub(crate) mod surf;
 pub(crate) mod surf_frame;
 use std::time::Duration;
-use thrum_app::{
-    Game, Gpu,
-    sky::{SkyGame, SkyScene, StillWorld},
-};
+use thrum_app::{Game, Gpu};
 use thrum_render::{
     capabilities::DeviceContext,
     extract::SourceTick,
@@ -23,6 +20,7 @@ use thrum_render::{
     runtime::{FrameSample, FrameWorld, RenderWorld, SurfaceOutput},
     synthetic::OUTPUT_FORMAT,
 };
+use thrum_scene_kit::sky::{FixtureScene, SkyScene, StillWorld};
 
 pub(crate) type Host = RenderWorld<StillWorld, SkyScene>;
 
@@ -58,7 +56,7 @@ pub(crate) fn require_recipe(host: &Host) {
     assert_eq!(host.reconstruction(), expected);
 }
 
-pub(crate) fn proof_presentation(game: SkyGame) -> SkyGame {
+pub(crate) fn proof_presentation(game: FixtureScene) -> FixtureScene {
     if std::env::var("THRUM_WATER_PRESENTATION").as_deref() == Ok("recipe") {
         game.with_recipe_temporal_sampling()
     } else {
@@ -71,7 +69,7 @@ pub(crate) struct Fixture {
     pub(crate) queue: wgpu::Queue,
     pub(crate) caps: DeviceContext,
     pub(crate) host: Host,
-    pub(crate) game: SkyGame,
+    pub(crate) game: FixtureScene,
     pub(crate) output: wgpu::Texture,
     pub(crate) extent: [u32; 2],
     pub(crate) last_elapsed: Duration,
@@ -130,7 +128,7 @@ impl Fixture {
         overlay: bool,
     ) -> Self {
         let (mut game, report) = water_scene::build_paired(
-            std::env::var_os(thrum_app::sky::STORE_VARIABLE).is_some(),
+            std::env::var_os(thrum_scene_kit::sky::STORE_VARIABLE).is_some(),
             water,
         )
         .expect("scene");
@@ -144,7 +142,7 @@ impl Fixture {
     pub(crate) fn from_game(
         gpu: &thrum_test_support::Gpu,
         extent: [u32; 2],
-        game: SkyGame,
+        game: FixtureScene,
         report: water_scene::SharedReport,
     ) -> Self {
         Self::prepare(
@@ -158,7 +156,7 @@ impl Fixture {
     pub(crate) fn portable_from_game(
         gpu: &thrum_test_support::Gpu,
         extent: [u32; 2],
-        game: SkyGame,
+        game: FixtureScene,
         report: water_scene::SharedReport,
     ) -> Self {
         let adapter = gpu.fresh_adapter();
@@ -173,7 +171,7 @@ impl Fixture {
     pub(crate) fn prepare(
         (device, queue, caps): (wgpu::Device, wgpu::Queue, DeviceContext),
         extent: [u32; 2],
-        mut game: SkyGame,
+        mut game: FixtureScene,
         report: water_scene::SharedReport,
     ) -> Self {
         let host = pollster::block_on(game.prepare(
@@ -232,8 +230,8 @@ impl Fixture {
                 self.frame(scene_time(index));
                 index += 1;
                 match self.game.poll_status() {
-                    Some(thrum_app::sky::ContentStatus::Drawn(_)) => Some(index),
-                    Some(thrum_app::sky::ContentStatus::Failed(error)) => panic!("{error}"),
+                    Some(thrum_scene_kit::sky::ContentStatus::Drawn(_)) => Some(index),
+                    Some(thrum_scene_kit::sky::ContentStatus::Failed(error)) => panic!("{error}"),
                     _ => None,
                 }
             });
@@ -243,7 +241,7 @@ impl Fixture {
         let report = self.game.controls_mut().apply_file(json).expect("controls");
         assert!(report.problems.is_empty(), "{report}");
         let (edits, _) = self.game.take_edits();
-        SkyGame::apply(&mut self.host, edits).expect("apply");
+        FixtureScene::apply(&mut self.host, edits).expect("apply");
     }
     pub(crate) fn replace_device(&mut self, gpu: &thrum_test_support::Gpu) {
         let adapter = gpu.fresh_adapter();
@@ -412,7 +410,7 @@ pub(crate) fn river_store() -> std::path::PathBuf {
     use std::path::{Path, PathBuf};
 
     let directory = std::env::var_os("THRUM_WATER_RIVER_STORE").map(PathBuf::from);
-    let cooked = std::env::var_os(thrum_app::sky::STORE_VARIABLE);
+    let cooked = std::env::var_os(thrum_scene_kit::sky::STORE_VARIABLE);
     match (directory, cooked.as_deref().map(Path::new)) {
         (None, None) => Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")

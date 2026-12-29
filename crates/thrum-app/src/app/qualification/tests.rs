@@ -4,7 +4,7 @@ use crate::{
     app::render_actor::{
         FrameCounters, FrameReadback, RenderOutcome, RenderReply, SurfaceStatus, collect_observer,
     },
-    sky::StillWorld,
+    app::test_clock::TestClock,
 };
 use std::time::Duration;
 use thrum_render::{
@@ -38,7 +38,7 @@ impl SceneSource<SourceTick> for NativeScene {
 
 // Construct the same active writer/tap state as THRUM_MAC_QUALIFY + TAP=on,
 // without mutating process-global environment in a parallel test harness.
-fn observer(host: &mut RenderWorld<StillWorld, NativeScene>) -> Observer {
+fn observer(host: &mut RenderWorld<TestClock, NativeScene>) -> Observer {
     host.enable_submitted_capture_with_limits(1, CaptureLimits::default())
         .unwrap();
     Observer {
@@ -113,7 +113,7 @@ fn output(device: &wgpu::Device, surface: SurfaceProfile) -> wgpu::TextureView {
 
 async fn recover_observer(
     original_gpu: &thrum_test_support::Gpu,
-    host: &mut RenderWorld<StillWorld, NativeScene>,
+    host: &mut RenderWorld<TestClock, NativeScene>,
     observer: &mut Observer,
     surface: SurfaceProfile,
 ) {
@@ -222,7 +222,7 @@ fn metal_observer_preserves_and_discovers_native_loss_in_platform_reply() {
                     render_extent: surface.extent,
                     surface: Some(surface),
                 },
-                StillWorld::default(),
+                TestClock::default(),
                 NativeScene,
                 scene,
                 1.0,

@@ -2,8 +2,8 @@
 //! view, reflected in the pool and casting a shadow in both.
 use super::{
     Arc, Built, Camera, ContentStatus, ControlState, Controls, CookedMaterial, Duration, Error,
-    LOCOMOTION, MeshPlacement, Ordering, Pool, PoolPlane, SkinnedPlacement, SkyGame, TICK_RATE,
-    coat,
+    FixtureScene, LOCOMOTION, MeshPlacement, Ordering, Pool, PoolPlane, SkinnedPlacement,
+    TICK_RATE, coat,
 };
 use thrum_asset_gpu::{Published, SkinningRequest};
 
@@ -14,7 +14,7 @@ pub(super) const VIEWS_ANIMALS: usize = 8;
 pub(super) const VIEWS_SECONDS: f32 = 10.0;
 
 pub(super) fn enabled() -> bool {
-    thrum_app::sky::browser_query_param("views").is_some()
+    thrum_scene_kit::sky::browser_query_param("views").is_some()
         || option_env!("THRUM_VIEWS").is_some()
         || std::env::var_os("THRUM_VIEWS").is_some()
 }
@@ -72,7 +72,7 @@ pub(super) fn build(measure: bool, skinning: SkinningRequest) -> Result<Built, B
         .add()?;
     let state = Arc::new(ControlState::default());
     let control = Arc::clone(&state);
-    let game = SkyGame::new(controls, camera(), move |c, sky| {
+    let game = FixtureScene::new(controls, camera(), move |c, sky| {
         sky.sun_elevation_degrees = 32.0;
         sky.sun_azimuth_degrees = 140.0;
         control

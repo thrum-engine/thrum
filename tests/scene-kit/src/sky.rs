@@ -1,9 +1,9 @@
 //! A still scene under a physically based sky: the kit behind the starter.
 //!
-//! [`SkyGame`] is a complete [`Game`]: the world is still by default (a game may select
-//! [`SkyGame::with_tick_duration`]), and the renderer draws Earth's
+//! [`FixtureScene`] is a complete [`Game`]: the world is still by default (a game may select
+//! [`FixtureScene::with_tick_duration`]), and the renderer draws Earth's
 //! atmosphere and Sun with a camera meter for exposure, a lit ground that receives the Sun's
-//! shadows, and cooked meshes ([`SkyGame::with_meshes`]) or another engine contribution in the
+//! shadows, and cooked meshes ([`FixtureScene::with_meshes`]) or another engine contribution in the
 //! same lit scene. Each frame the game's update maps its [`Controls`] onto a [`Sky`]: the Sun's
 //! elevation and azimuth and a look-at [`Camera`]. The meshes' WGSL material hook, named by
 //! `THRUM_MATERIAL`, reloads on `L` beside the parameter file. [`run`] opens the window, or renders one PNG
@@ -12,7 +12,8 @@
 //! World units are metres with +Y up and the ground at Y = 0; north is -Z and east is +X.
 //!
 //! ```no_run
-//! use thrum_app::{Config, sky::{self, Camera, Controls, Display, MeshPlacement, SkyGame}};
+//! use thrum_app::Config;
+//! use thrum_scene_kit::sky::{self, Camera, Controls, Display, MeshPlacement, FixtureScene};
 //!
 //! sky::run(Config::new("my-scene", "My scene"), || {
 //!     let mut controls = Controls::new();
@@ -23,7 +24,7 @@
 //!         .add()?;
 //!     let camera = Camera::look_at([0.0, 1.7, 6.0], [0.0, 1.0, 0.0], 40.0);
 //!     let rock = MeshPlacement::new("meshes/rock", "textures/white").on_ground();
-//!     let game = SkyGame::new(controls, camera, move |controls, sky| {
+//!     let game = FixtureScene::new(controls, camera, move |controls, sky| {
 //!         sky.sun_elevation_degrees = controls.get(sun);
 //!     });
 //!     game.with_meshes(vec![rock]).map_err(Into::into)
@@ -47,20 +48,12 @@ pub use thrum_render::capabilities::{
 };
 pub use thrum_render::look::{Look, ResolvedLook, Sampling};
 pub use thrum_render::synthetic::SyntheticPointLight as PointLight;
-#[cfg(all(target_arch = "wasm32", feature = "scene-page"))]
+#[cfg(target_arch = "wasm32")]
 mod browser;
-#[cfg(all(target_arch = "wasm32", not(feature = "scene-page")))]
-mod browser {
-    pub(super) fn feed() -> Result<thrum_asset_gpu::RemoteFeed, String> {
-        Err("a scene's page reads its store with thrum-app's `scene-page` feature".into())
-    }
-}
 #[cfg(any(test, target_os = "macos"))]
 mod capture;
 #[cfg(all(feature = "dev-link", target_os = "macos"))]
 mod linked;
-#[cfg(all(feature = "dev-link", target_os = "macos"))]
-pub(crate) use capture::SETTLE_FRAMES;
 #[cfg(target_os = "macos")]
 pub use capture::{HeadlessDeviceError, headless_device, headless_device_for};
 #[cfg(target_os = "macos")]
@@ -81,6 +74,8 @@ use std::time::Instant;
 use thrum_asset_gpu::MaterialOutcome;
 pub use thrum_asset_gpu::{AnimationSample, CookedMaterial, MeshPlacement, SkinnedPlacement};
 use thrum_asset_gpu::{CookedAssets, CookedConfig, CookedStats, MaterialHook, MaterialReadError};
+#[cfg(not(target_arch = "wasm32"))]
+mod inputs;
 mod scene_controls;
 pub use scene_controls::SceneControls;
 #[cfg(any(test, target_os = "macos", target_arch = "wasm32"))]
@@ -106,13 +101,13 @@ use thrum_render::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::Config;
-use crate::GameError;
-use crate::device_picture::{self, FALLBACK_EXPOSURE, FAR_M, SOLAR_LUX};
-#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
-use crate::{Edits, Game, Gpu, Prepared};
-#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
+use thrum_app::Config;
+use thrum_app::GameError;
+use thrum_app::device_picture::{self, FALLBACK_EXPOSURE, FAR_M, SOLAR_LUX};
+#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+use thrum_app::{Edits, Game, Gpu, Prepared};
 #[cfg(any(test, target_os = "macos", target_arch = "wasm32"))]
 use thrum_render::{
     capabilities::DeviceContext,
@@ -121,7 +116,7 @@ use thrum_render::{
 
 /// Environment variable naming a PNG file: [`run`] renders one frame there without a window.
 pub const CAPTURE_VARIABLE: &str = "THRUM_CAPTURE_PNG";
-/// Environment variable naming the cooked asset store that [`SkyGame::with_meshes`] draws
+/// Environment variable naming the cooked asset store that [`FixtureScene::with_meshes`] draws
 /// from; `./dev scene <folder>` cooks the folder's `assets/` and sets it.
 pub const STORE_VARIABLE: &str = "THRUM_ASSET_STORE";
 /// Names the cooked meshes' WGSL material hook, which `./dev scene` sets to the folder's
@@ -372,16 +367,7 @@ impl Sky {
     }
 }
 
-/// Progress of the scene's contribution, reported by the game's status probe.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ContentStatus {
-    /// Nothing drawn yet.
-    Loading,
-    /// The content generation now drawn; a new number means a hot reload swapped in.
-    Drawn(u64),
-    /// The content cannot draw; the message names the cause.
-    Failed(String),
-}
+pub use thrum_app::ContentStatus;
 
 /// The kit's world: still by default, optionally advancing a game's fixed clock.
 #[derive(Default)]
@@ -858,7 +844,9 @@ type Reload = Box<dyn FnMut() -> Result<(), ReloadError>>;
 type ReloadReport = Box<dyn FnMut() -> Vec<Result<String, ReloadError>>>;
 
 /// A still scene under the sky, hosted by the app shell. See the [module](self) example.
-pub struct SkyGame {
+pub struct FixtureScene {
+    #[cfg(not(target_arch = "wasm32"))]
+    files: inputs::Inputs,
     stars: Option<Stars>,
     tick_duration: Option<Duration>,
     fixed_update: Option<FixedUpdate>,
@@ -910,11 +898,7 @@ pub struct SkyGame {
     /// The files `reload` reads, watched by the window and a live capture.
     #[cfg(target_os = "macos")]
     reload_files: Vec<PathBuf>,
-    #[cfg(all(
-        target_arch = "wasm32",
-        feature = "browser-capture",
-        feature = "scene-page"
-    ))]
+    #[cfg(all(target_arch = "wasm32", feature = "browser-capture"))]
     cooked_stats: Option<Arc<Mutex<CookedStats>>>,
     ambient_observer: AmbientOcclusionObserver,
     global_illumination_observer: GlobalIlluminationObserver,
@@ -926,7 +910,7 @@ pub struct SkyGame {
     reflections_observer: ReflectionsObserver,
 }
 
-impl SkyGame {
+impl FixtureScene {
     /// Render the scene with `look`, replacing every rendering choice made so far. A new scene
     /// has [`Look::standard`]; [`Look::reference`] is the bare picture an exact comparison or a
     /// cost harness names. The calls below change one field of the look.
@@ -1226,10 +1210,12 @@ impl SkyGame {
         camera: Camera,
         update: impl FnMut(&Controls, &mut Sky) + 'static,
     ) -> Self {
-        crate::profile::declare(&mut controls).expect("kit reserves the profiler group");
+        thrum_app::profile::declare(&mut controls).expect("kit reserves the profiler group");
         #[cfg(not(any(test, target_os = "macos", target_arch = "wasm32")))]
         drop((controls, camera, update));
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            files: inputs::Inputs::from_vars(std::env::vars_os()),
             stars: None,
             tick_duration: None,
             fixed_update: None,
@@ -1287,11 +1273,7 @@ impl SkyGame {
             outcomes: linked::Outcomes::default(),
             #[cfg(target_os = "macos")]
             reload_files: Vec::new(),
-            #[cfg(all(
-                target_arch = "wasm32",
-                feature = "browser-capture",
-                feature = "scene-page"
-            ))]
+            #[cfg(all(target_arch = "wasm32", feature = "browser-capture"))]
             cooked_stats: None,
             ambient_observer: AmbientOcclusionObserver::default(),
             global_illumination_observer: GlobalIlluminationObserver::default(),
@@ -1706,7 +1688,7 @@ impl SkyGame {
     ) -> Result<(Self, thrum_asset_gpu::ProductLease, Arc<Mutex<CookedStats>>), CookedSetupError>
     {
         #[cfg(not(target_arch = "wasm32"))]
-        let source: thrum_asset_gpu::CookedSource = cooked_store(std::env::var_os(STORE_VARIABLE))
+        let source: thrum_asset_gpu::CookedSource = cooked_store(self.files.store.clone())
             .map_err(CookedSetupError::Store)?
             .into();
         #[cfg(target_arch = "wasm32")]
@@ -1743,11 +1725,7 @@ impl SkyGame {
         }
         let kept = Arc::clone(&stats);
         let observation = Arc::clone(&stats);
-        #[cfg(all(
-            target_arch = "wasm32",
-            feature = "browser-capture",
-            feature = "scene-page"
-        ))]
+        #[cfg(all(target_arch = "wasm32", feature = "browser-capture"))]
         let capture_stats = Arc::clone(&stats);
         let mut shown = 0;
         let mut game =
@@ -1775,11 +1753,7 @@ impl SkyGame {
                     status
                 }
             });
-        #[cfg(all(
-            target_arch = "wasm32",
-            feature = "browser-capture",
-            feature = "scene-page"
-        ))]
+        #[cfg(all(target_arch = "wasm32", feature = "browser-capture"))]
         {
             game.cooked_stats = Some(capture_stats);
         }
@@ -1798,7 +1772,7 @@ impl SkyGame {
         return Ok((game, lease, observation));
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Some(path) = std::env::var_os(MATERIAL_VARIABLE).map(PathBuf::from) else {
+            let Some(path) = game.files.material.clone() else {
                 return Ok((game, lease, observation));
             };
             let reload = material.clone();
@@ -1874,10 +1848,6 @@ impl SkyGame {
     }
 
     /// Show what became of earlier reloads.
-    #[expect(
-        clippy::print_stderr,
-        reason = "reload outcomes are reported to the person editing the file"
-    )]
     #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
     fn poll_reload(&mut self) {
         if let Some((_, report)) = self.reload.as_mut() {
@@ -1898,10 +1868,6 @@ impl SkyGame {
     }
 
     /// Run the update and return the sky if it changed since it was last sent.
-    #[expect(
-        clippy::print_stderr,
-        reason = "a refused sky is explained to the person editing the scene"
-    )]
     #[cfg(any(test, target_os = "macos", target_arch = "wasm32"))]
     fn update(&mut self) -> SkyEdits {
         let mut sky = self.sky;
@@ -1936,10 +1902,6 @@ impl SkyGame {
     }
 
     /// Run the camera effects driver and return its value if it is accepted and new.
-    #[expect(
-        clippy::print_stderr,
-        reason = "refused camera effects are explained to the person editing the scene"
-    )]
     #[cfg(any(test, target_os = "macos", target_arch = "wasm32"))]
     fn drive_effects(&mut self) -> Option<CameraEffects> {
         let candidate = self.camera_effects_driver.as_mut()?(&self.controls);
@@ -1976,10 +1938,6 @@ impl SkyGame {
 
     /// Poll the content probe and log a change. Offscreen callers can wait
     /// for the first cooked generation before recording a capture or timing.
-    #[expect(
-        clippy::print_stderr,
-        reason = "content progress and hot reloads are reported to the person editing assets"
-    )]
     #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
     pub fn poll_status(&mut self) -> Option<ContentStatus> {
         #[cfg(target_os = "macos")]
@@ -2004,14 +1962,7 @@ impl SkyGame {
 
     /// Poll for content failures after the first draw and log each once: the loader refused a
     /// newer generation and the returned one keeps drawing.
-    #[expect(
-        clippy::print_stderr,
-        reason = "a refused asset edit is explained to the person editing assets"
-    )]
-    #[cfg(any(
-        target_os = "macos",
-        all(target_arch = "wasm32", feature = "scene-page")
-    ))]
+    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
     fn poll_kept(&mut self) -> Vec<(u64, String)> {
         let Some(kept) = self.kept.as_mut() else {
             return Vec::new();
@@ -2108,9 +2059,9 @@ impl SkyGame {
 }
 
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
-impl Game for SkyGame {
-    fn host_app(&self) -> crate::HostApp {
-        crate::HostApp {
+impl Game for FixtureScene {
+    fn host_app(&self) -> thrum_app::HostApp {
+        thrum_app::HostApp {
             scene: thrum_render::runtime::SceneKind::ThreeD,
             hardware: self.look.hardware_requests().to_vec(),
             prefer_apple_tile_with: self.look.prefer_apple_tile_with().to_vec(),
@@ -2127,10 +2078,6 @@ impl Game for SkyGame {
         self.ambient_observer.completed(sample);
     }
 
-    #[expect(
-        clippy::print_stderr,
-        reason = "what the look resolved to is reported to the person or agent running the scene"
-    )]
     async fn prepare<'a>(
         &'a mut self,
         gpu: Gpu<'a>,
@@ -2194,10 +2141,6 @@ impl Game for SkyGame {
         self.update()
     }
 
-    #[expect(
-        clippy::print_stderr,
-        reason = "a file that cannot be reloaded is explained to the person editing it"
-    )]
     fn reload(&mut self) {
         #[cfg(all(feature = "dev-link", target_os = "macos"))]
         {
@@ -2407,8 +2350,8 @@ pub fn browser_query_param(name: &str) -> Option<String> {
 /// `THRUM_PARAMS` and waiting for cooked meshes to draw. Failures, including an error `game`
 /// returns, are explained on standard error with a nonzero exit.
 #[cfg(target_os = "macos")]
-pub fn run(config: Config, game: impl FnOnce() -> Result<SkyGame, SkyBuildError>) {
-    crate::arguments::admit(&config, &[DRAWN]);
+pub fn run(config: Config, game: impl FnOnce() -> Result<FixtureScene, SkyBuildError>) {
+    thrum_app::arguments::admit(&config, &[DRAWN]);
     let named = move || {
         game().map(|mut game| {
             game.name = config.name;
@@ -2424,7 +2367,7 @@ pub fn run(config: Config, game: impl FnOnce() -> Result<SkyGame, SkyBuildError>
     match (launch.capture, launch.live) {
         (Some(path), Some(seconds)) => live_capture::run(&config, named, &path, &seconds),
         (Some(path), None) => capture::run(&config, named, &path),
-        (None, _) => crate::run_until_closed(config, named),
+        (None, _) => thrum_app::run_until_closed(config, named),
     }
 }
 
@@ -2455,7 +2398,7 @@ impl Launch {
                 Some(CAPTURE_VARIABLE) => launch.capture = Some(value.into()),
                 Some(live_capture::LIVE_VARIABLE) => launch.live = Some(value),
                 #[cfg(feature = "dev-link")]
-                Some(crate::link::ADDRESS_VARIABLE) => launch.tools = value.into_string().ok(),
+                Some(thrum_app::link::ADDRESS_VARIABLE) => launch.tools = value.into_string().ok(),
                 _ => {}
             }
         }
@@ -2466,22 +2409,14 @@ impl Launch {
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(
-    target_arch = "wasm32",
-    feature = "browser-capture",
-    feature = "scene-page"
-))]
+#[cfg(all(target_arch = "wasm32", feature = "browser-capture"))]
 pub use browser::stage_capture_replacement;
-#[cfg(all(target_arch = "wasm32", feature = "scene-page"))]
+#[cfg(target_arch = "wasm32")]
 pub use browser::{BrowserScene, create_scene, open_scene, run, use_store};
 
 /// Report the available runners on native platforms without a sky window shell.
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-#[expect(
-    clippy::print_stderr,
-    reason = "the scene runner explains its supported platforms"
-)]
-pub fn run(config: Config, _game: impl FnOnce() -> Result<SkyGame, SkyBuildError>) {
+pub fn run(config: Config, _game: impl FnOnce() -> Result<FixtureScene, SkyBuildError>) {
     eprintln!(
         "{}: the native sky window is unavailable on {}; run ./dev scene <folder> --web in Chrome, or run the native scene on macOS",
         config.name,

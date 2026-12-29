@@ -10,7 +10,7 @@ use std::{
     },
     time::Duration,
 };
-use thrum_app::sky::{Camera, ContentStatus, Controls, Look, MeshPlacement, SkyGame};
+use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look, MeshPlacement};
 use thrum_sea_model::Spectrum;
 use thrum_water::{
     Water,
@@ -108,7 +108,7 @@ impl WakeView {
 /// Sea or lake body scene, including the public game-facing mailbox.
 pub struct FloatingScene {
     /// Normal app-shell scene and fixed-step body simulation.
-    pub game: SkyGame,
+    pub game: FixtureScene,
     /// Query status used by the scene and capture harness.
     pub mailbox: QueryMailbox,
     /// Preparation and resource report.
@@ -572,7 +572,7 @@ fn build_scene(
         .filter(|demo| demo.view == WakeView::Waterline || !lake && demo.view == WakeView::Vista)
         .map(|_| fallback.layers[0].clone());
     let world_mailbox = mailbox.clone();
-    let game = SkyGame::new(controls, initial, move |controls, sky| {
+    let game = FixtureScene::new(controls, initial, move |controls, sky| {
         if let Some(overlay) = &overlay {
             overlay.apply(controls);
         }
@@ -1192,13 +1192,13 @@ mod river;
 pub(crate) use river::install_river_floats;
 
 pub(crate) fn install_moored_craft(
-    game: SkyGame,
+    game: FixtureScene,
     water: &Water,
     position: [f64; 2],
     waterline: f64,
     heading: f64,
     draft: f32,
-) -> SkyGame {
+) -> FixtureScene {
     let initial = Body::new(0, Hull::Craft, position, waterline, heading);
     let fleet = Arc::new(Mutex::new(Fleet {
         previous: vec![initial],
@@ -1218,7 +1218,7 @@ pub(crate) fn install_moored_craft(
     )
 }
 
-pub(crate) fn install_mirror_craft(game: SkyGame, water: &Water) -> SkyGame {
+pub(crate) fn install_mirror_craft(game: FixtureScene, water: &Water) -> FixtureScene {
     let initial = Body::new(0, Hull::Craft, [179.0, 6.0], 12.0, 0.0);
     let fleet = Arc::new(Mutex::new(Fleet {
         previous: vec![initial],
@@ -1259,13 +1259,13 @@ pub(crate) fn install_mirror_craft(game: SkyGame, water: &Water) -> SkyGame {
 }
 
 pub(crate) fn install_channel_float(
-    game: SkyGame,
+    game: FixtureScene,
     map: crate::SharedMap,
     water: &Water,
     fallback: thrum_water_model::Field,
     foam: thrum_water::foam::Input,
     wind: glam::DVec2,
-) -> (SkyGame, Box<dyn Fn() -> Body>) {
+) -> (FixtureScene, Box<dyn Fn() -> Body>) {
     use crate::channel::{POST, RELEASE, WIDE_POST};
     let initial = Body::new(
         0,
@@ -1390,7 +1390,11 @@ impl YardFloat {
         Self { fleet, ground }
     }
 
-    pub(crate) fn install(&self, game: SkyGame, bounds: thrum_water::OpticsBodies) -> SkyGame {
+    pub(crate) fn install(
+        &self,
+        game: FixtureScene,
+        bounds: thrum_water::OpticsBodies,
+    ) -> FixtureScene {
         game.with_contribution(
             Box::new(Draw::new(Arc::clone(&self.fleet), bounds, 1).with_float_scale(Self::SCALE)),
             || ContentStatus::Drawn(1),
@@ -1442,7 +1446,7 @@ impl YardWalk {
         }
     }
 
-    pub(crate) fn install(&self, game: SkyGame) -> SkyGame {
+    pub(crate) fn install(&self, game: FixtureScene) -> FixtureScene {
         let draw = Draw::new(
             Arc::clone(&self.fleet),
             thrum_water::OpticsBodies::default(),

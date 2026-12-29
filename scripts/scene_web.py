@@ -26,7 +26,7 @@ def main(folder):
     # Keep the input to wasm-bindgen separate from concurrent ordinary scene builds.
     capture = os.environ.get('THRUM_SCENE_WEB_CAPTURE') == '1'
     wasm_target = target / 'scene-web-capture' if capture else target
-    features = ['--features', 'thrum-app/browser-capture'] if capture else []
+    features = ['--features', 'thrum-scene-kit/browser-capture'] if capture else []
     if package == 'water-scene':
         if capture:
             features = ['--features', 'water-scene/browser-capture']

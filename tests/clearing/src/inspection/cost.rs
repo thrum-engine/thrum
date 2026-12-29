@@ -6,11 +6,9 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use thrum_app::{
-    offscreen::Offscreen,
-    sky::{Look, headless_device},
-};
+use thrum_app::offscreen::Offscreen;
 use thrum_asset_gpu::SkinningRequest;
+use thrum_scene_kit::sky::{Look, headless_device};
 
 pub(in crate::inspection) const COST_NAME: &str = "skinned draw";
 

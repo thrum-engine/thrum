@@ -5,10 +5,10 @@ use std::{
     time::Duration,
 };
 
-use thrum_app::sky::{
-    ControlId, Controls, Display, Edited, SceneControls, SkyGame, Slider, Text, Value,
-};
 use thrum_render::extract::SourceTick;
+use thrum_scene_kit::sky::{
+    ControlId, Controls, Display, Edited, FixtureScene, SceneControls, Slider, Text, Value,
+};
 use thrum_sea::PreparedForcing;
 use thrum_sea_model::{Forcing, GRAVITY, SeaError, Spectrum, Swell};
 use thrum_water::{FieldOverlay, LiveForcing, OverlaySelection};
@@ -176,7 +176,7 @@ impl Route {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(super) fn with_lake_readout(game: SkyGame, report: crate::SharedReport) -> SkyGame {
+pub(super) fn with_lake_readout(game: FixtureScene, report: crate::SharedReport) -> FixtureScene {
     game.with_status_readouts(move |_| {
         let report = report.lock().expect("water report");
         let Some(witness) = &report.submitted_forcing_witness else {
@@ -542,14 +542,14 @@ fn report(reason: &str) {
 pub(super) type SharedField = Arc<Mutex<Option<LiveForcing>>>;
 
 pub(super) fn install(
-    game: SkyGame,
+    game: FixtureScene,
     controls: WindControls,
     stages: (Slider, Option<Slider>),
     initial: Wind,
     initial_spectrum: PreparedTarget,
     field: SharedField,
     map: SharedMap,
-) -> Result<SkyGame, Box<dyn Error>> {
+) -> Result<FixtureScene, Box<dyn Error>> {
     install_run(
         game,
         controls,
@@ -563,7 +563,7 @@ pub(super) fn install(
 }
 
 pub(super) fn install_run(
-    game: SkyGame,
+    game: FixtureScene,
     controls: WindControls,
     stages: (Slider, Option<Slider>),
     initial: Wind,
@@ -571,7 +571,7 @@ pub(super) fn install_run(
     field: SharedField,
     map: SharedMap,
     run: Run,
-) -> Result<SkyGame, Box<dyn Error>> {
+) -> Result<FixtureScene, Box<dyn Error>> {
     let initial = Target::Named(initial);
     let (capture, scheduled) = match run {
         Run::Live(capture) => (capture, None),

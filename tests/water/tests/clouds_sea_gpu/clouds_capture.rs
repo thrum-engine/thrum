@@ -5,14 +5,12 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use thrum_app::{
-    offscreen::{
-        Offscreen,
-        writer::{ImageWriter, SpoolEncoding},
-    },
-    sky::{ContentStatus, SkyGame},
+use thrum_app::offscreen::{
+    Offscreen,
+    writer::{ImageWriter, SpoolEncoding},
 };
 use thrum_render::runtime::FrameSample;
+use thrum_scene_kit::sky::{ContentStatus, FixtureScene};
 use water_scene::clouds::{
     Scene, Selection,
     passage::{Passage, VARIABLE},
@@ -220,9 +218,9 @@ fn timings(sample: &FrameSample) -> Value {
 
 fn primed(
     gpu: &thrum_test_support::Gpu,
-    game: SkyGame,
+    game: FixtureScene,
     extent: [u32; 2],
-) -> (Offscreen<SkyGame>, wgpu::Device) {
+) -> (Offscreen<FixtureScene>, wgpu::Device) {
     let (device, queue, caps) = super::support::device(gpu);
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut runtime =
@@ -288,7 +286,7 @@ fn cadence(
     let capacity = (seconds as usize + 2) * 120;
     let mut samples = Vec::with_capacity(capacity);
     let mut observations = Vec::with_capacity(capacity);
-    let mut collect = |runtime: &mut Offscreen<SkyGame>| {
+    let mut collect = |runtime: &mut Offscreen<FixtureScene>| {
         while let Some(mut sample) = runtime.completed().expect("frame completion") {
             sample.detach_gpu_timing();
             samples.push(sample);
@@ -387,7 +385,7 @@ fn capture(
 }
 
 fn capture_motion(
-    runtime: &mut Offscreen<SkyGame>,
+    runtime: &mut Offscreen<FixtureScene>,
     device: &wgpu::Device,
     directory: &Path,
 ) -> Value {
@@ -437,7 +435,7 @@ fn capture_motion(
 }
 
 fn drain(
-    runtime: &mut Offscreen<SkyGame>,
+    runtime: &mut Offscreen<FixtureScene>,
     device: &wgpu::Device,
     writer: &ImageWriter,
     frames: &mut Vec<Value>,
@@ -470,7 +468,7 @@ fn drain(
 // Step through every weather tick. The output may be a pipe to the video
 // encoder. Only one image is outstanding, independent of the take's length.
 fn passage(
-    runtime: &mut Offscreen<SkyGame>,
+    runtime: &mut Offscreen<FixtureScene>,
     device: &wgpu::Device,
     directory: &Path,
     weather: Option<&thrum_clouds::WeatherInput>,

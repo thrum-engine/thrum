@@ -2,8 +2,8 @@
 use std::path::Path;
 
 use serde_json::json;
-use thrum_app::sky::ContentStatus;
 use thrum_render::synthetic::Reconstruction;
+use thrum_scene_kit::sky::ContentStatus;
 use water_scene::{channel, island::Wind};
 
 use super::support;

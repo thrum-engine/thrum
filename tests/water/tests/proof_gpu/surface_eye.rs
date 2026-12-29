@@ -113,7 +113,7 @@ pub(super) fn place(
     };
     let model = fixture.game.controls();
     let angle_id = model.lookup(angle).expect("camera angle");
-    let thrum_app::sky::Value::Number(saved_angle) = model.value(angle_id) else {
+    let thrum_scene_kit::sky::Value::Number(saved_angle) = model.value(angle_id) else {
         panic!("camera angle is numeric");
     };
     let saved_angle = *saved_angle;

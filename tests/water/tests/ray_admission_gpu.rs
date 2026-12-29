@@ -11,7 +11,7 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
         sync::{Arc, Mutex},
         time::Duration,
     };
-    use thrum_app::sky::StillWorld;
+    use thrum_scene_kit::sky::StillWorld;
     use thrum_render::{
         capabilities::{DeviceContext, HardwareRequest, RayStructureSelection},
         contribution::{

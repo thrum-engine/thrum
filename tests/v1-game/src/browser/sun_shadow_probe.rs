@@ -1,7 +1,6 @@
 //! Browser-only diagnostic probing Sun shadow depth clear/restore, concurrent
 //! contribution shadows, and GPU-culled vs Direct parity on hardware WebGPU.
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
-use thrum_app::sky::StillWorld;
 use thrum_render::{
     abi::InstanceRecord,
     contribution::{
@@ -15,6 +14,7 @@ use thrum_render::{
         SyntheticMeshes, SyntheticScene, SyntheticVertex, SyntheticView,
     },
 };
+use thrum_scene_kit::sky::StillWorld;
 use wasm_bindgen::prelude::*;
 
 const EXTENT: [u32; 2] = [32, 32];

@@ -33,7 +33,7 @@ STARTER = REPO / "examples" / "starter"
 LIVE_SECONDS = 90
 # What `./dev starter` builds before it runs, so that run finds it built.
 BUILD = ["build", "--locked", "--offline", "--release", "--package", "thrum-starter", "--bin", "thrum-starter",
-         "--package", "thrum-cook", "--bins", "--features", "thrum-app/dev-link"]
+         "--package", "thrum-cook", "--bins", "--features", "thrum-scene-kit/dev-link"]
 LINE_WAIT = 30.0
 QUIET_WAIT = 1.5
 CHANGED = 0.002

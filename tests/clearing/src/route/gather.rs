@@ -2,15 +2,15 @@
 //! above the climb. Only the root motion and stance are scripted here.
 use super::{Key, Route, drive, key, ticks};
 use crate::{
-    Arc, Built, Camera, ControlState, Controls, Duration, Error, LOCOMOTION, Ordering,
-    SkinnedPlacement, SkyGame, TICK_RATE, WALKER_LOCOMOTION, clothes, coat, ground, landscape,
+    Arc, Built, Camera, ControlState, Controls, Duration, Error, FixtureScene, LOCOMOTION,
+    Ordering, SkinnedPlacement, TICK_RATE, WALKER_LOCOMOTION, clothes, coat, ground, landscape,
 };
 use thrum_asset_gpu::{Label, Published, SkinningRequest};
 
 pub(crate) const SECONDS: f32 = 15.0;
 
 pub(crate) fn enabled() -> bool {
-    thrum_app::sky::browser_query_param("gather").is_some()
+    thrum_scene_kit::sky::browser_query_param("gather").is_some()
         || std::env::var_os("THRUM_CLEARING_GATHER").is_some()
 }
 
@@ -76,7 +76,7 @@ pub(crate) fn build(measure: bool, skinning: SkinningRequest) -> Result<Built, B
     let control = Arc::clone(&state);
     let [walker, roe, human] = routes();
     let camera = walker.clone();
-    let game = SkyGame::new(controls, follow(camera.presented(0, 0.0)), move |c, sky| {
+    let game = FixtureScene::new(controls, follow(camera.presented(0, 0.0)), move |c, sky| {
         sky.sun_elevation_degrees = 35.0;
         sky.sun_azimuth_degrees = 125.0;
         control.time.store(c.get(time).to_bits(), Ordering::Relaxed);

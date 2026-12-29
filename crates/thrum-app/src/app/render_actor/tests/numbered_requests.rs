@@ -3,7 +3,7 @@ use super::super::{
     SurfaceProfile, SurfaceStatus, TargetLeadStatus, WindowTarget, WindowView, admit_window_view,
     drain_frame_reports, new_reply,
 };
-use crate::{app::retire_display_target, sky::StillWorld};
+use crate::{app::retire_display_target, app::test_clock::TestClock};
 use std::{
     sync::{
         Arc,
@@ -25,7 +25,7 @@ use thrum_render::{
 use thrum_test_support::target;
 
 struct TickWorld {
-    world: StillWorld,
+    world: TestClock,
     pending: Arc<AtomicBool>,
 }
 
@@ -336,7 +336,7 @@ fn numbered_window_admission_processes_requests_with_real_held_metal_reports() {
             }),
         },
         TickWorld {
-            world: StillWorld::with_tick_duration(STEP).unwrap(),
+            world: TestClock::at_interval(STEP),
             pending: Arc::clone(&tick_work),
         },
         TestView(Arc::clone(&view_allowed)),

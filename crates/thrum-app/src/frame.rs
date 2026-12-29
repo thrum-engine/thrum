@@ -42,3 +42,9 @@ pub struct FrameReply<O, P> {
     /// Additional shell observations and game readback.
     pub platform: P,
 }
+
+/// Frames a scene with temporal features is held for: two and a half full jitter sequences. From
+/// noon to dusk, 99.9% of the 16-pixel tiles of the starter with its wall in shade are then within
+/// 7 display codes of the same view after 624 frames, and no tile is more than 9 away. Holding it
+/// for twice as long gains almost nothing.
+pub const SETTLE_FRAMES: u32 = 80;

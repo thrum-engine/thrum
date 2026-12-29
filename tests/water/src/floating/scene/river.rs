@@ -1,18 +1,18 @@
 //! Float transport in the island's solved rivers.
 use std::sync::{Arc, Mutex};
-use thrum_app::sky::{ContentStatus, SkyGame};
+use thrum_scene_kit::sky::{ContentStatus, FixtureScene};
 use thrum_water::Water;
 
 use super::{Body, Draw, Fleet, Hull, advance_fleet};
 
 pub(crate) fn install_river_floats(
-    game: SkyGame,
+    game: FixtureScene,
     map: crate::SharedMap,
     water: &Water,
     fallback: thrum_water_model::Field,
     wind: glam::DVec2,
     plunge: Option<([f64; 2], thrum_water::interaction::Mailbox)>,
-) -> (SkyGame, Box<dyn Fn() -> [Body; 2]>) {
+) -> (FixtureScene, Box<dyn Fn() -> [Body; 2]>) {
     let initial = [
         (0, [180.0, -92.5], -std::f64::consts::FRAC_PI_2),
         (1, crate::river::OUTLET_RELEASE, 0.0),

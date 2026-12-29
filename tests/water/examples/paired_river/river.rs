@@ -2,10 +2,7 @@
 
 use std::{collections::BTreeMap, io::Write as _, time::Duration};
 
-use thrum_app::{
-    Game as _, Gpu,
-    sky::{SkyGame, SkyScene, StillWorld},
-};
+use thrum_app::{Game as _, Gpu};
 use thrum_bench::paired::{
     Frame,
     exchange::{Prepare, Prepared, Program, serve},
@@ -14,6 +11,7 @@ use thrum_render::{
     runtime::{FrameWorld as _, RenderWorld, SceneSource as _},
     synthetic::OUTPUT_FORMAT,
 };
+use thrum_scene_kit::sky::{FixtureScene, SkyScene, StillWorld};
 use thrum_test_support::paired::{
     ADDS_WORK, AddedWork, Stage, scale, shader_edits, try_shader_edits,
 };
@@ -26,7 +24,7 @@ const FRAME_TIME: Duration = Duration::from_nanos(16_666_667);
 
 struct Walk {
     stage: Stage,
-    game: SkyGame,
+    game: FixtureScene,
     host: RenderWorld<StillWorld, SkyScene>,
     sun_hour: Option<f32>,
 }
@@ -58,7 +56,7 @@ impl Walk {
             return Err(report.to_string());
         }
         let (edits, _) = self.game.take_edits();
-        SkyGame::apply(&mut self.host, edits).map_err(|error| error.to_string())?;
+        FixtureScene::apply(&mut self.host, edits).map_err(|error| error.to_string())?;
         self.stage
             .draw(&mut self.host, FRAME_TIME * now)
             .map_err(|error| error.to_string())
@@ -170,10 +168,10 @@ impl Program for River {
 }
 
 /// The game, with extra GPU work in the build that proves the timing finds it.
-fn added_work(game: SkyGame) -> SkyGame {
+fn added_work(game: FixtureScene) -> FixtureScene {
     if ADDS_WORK {
         game.with_contribution(Box::new(AddedWork::default()), || {
-            thrum_app::sky::ContentStatus::Drawn(1)
+            thrum_scene_kit::sky::ContentStatus::Drawn(1)
         })
     } else {
         game

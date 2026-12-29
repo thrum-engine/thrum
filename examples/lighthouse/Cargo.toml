@@ -11,6 +11,7 @@ description = "Lighthouse scene: a striped tower with a lit lamp on a beach unde
 workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+thrum-scene-kit = { path = "../../tests/scene-kit" }
 thrum-app = { path = "../../crates/thrum-app" }
 
 # The binary holds no test, so the test runner neither builds nor starts it as one.

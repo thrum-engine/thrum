@@ -6,7 +6,7 @@
 //! variables, which say where a proof writes and what it records, are not parsed here.
 use crate::floating::{StoneStart, WakeDemo, WakeView, WhitewaterDemo};
 use crate::island::{DiveSite, Wind};
-use thrum_app::sky::{Controls, Display, Sky};
+use thrum_scene_kit::sky::{Controls, Display, Sky};
 
 /// Register the solar clock while retaining the direct lighting controls used
 /// to match capture checkpoints. The most recently edited control sets the Sun.
@@ -412,7 +412,7 @@ mod tests {
             temporal_inputs: false,
             sun_elevation_degrees: 45.0,
             sun_azimuth_degrees: 180.0,
-            camera: thrum_app::sky::Camera::look_at([0.0, 2.0, 0.0], [1.0, 0.0, 0.0], 60.0),
+            camera: thrum_scene_kit::sky::Camera::look_at([0.0, 2.0, 0.0], [1.0, 0.0, 0.0], 60.0),
             exposure_zones: false,
         };
         apply_solar_time(&controls, &mut sky);

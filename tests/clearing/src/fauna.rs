@@ -5,7 +5,7 @@
 //! The store is the one `tests/v1-game/assets/forest-herd-source/restore.py` cooks.
 use super::{
     Arc, Built, Camera, ContentStatus, ControlState, Controls, CookedMaterial, Duration, Error,
-    MeshPlacement, Ordering, Pool, PoolPlane, SkinnedPlacement, SkyGame, TICK_RATE,
+    FixtureScene, MeshPlacement, Ordering, Pool, PoolPlane, SkinnedPlacement, TICK_RATE,
 };
 use thrum_asset_gpu::{Ground, GroundHit, Label, Published, SkinningRequest, Support};
 
@@ -21,7 +21,7 @@ const SHOTS: u8 = 15;
 const WATER: f32 = -0.012;
 
 pub(super) fn enabled() -> bool {
-    thrum_app::sky::browser_query_param("fauna").is_some()
+    thrum_scene_kit::sky::browser_query_param("fauna").is_some()
         || option_env!("THRUM_FAUNA").is_some()
         || std::env::var_os("THRUM_FAUNA").is_some()
 }
@@ -59,7 +59,7 @@ pub(super) fn build(measure: bool, skinning: SkinningRequest) -> Result<Built, B
     let herd = Arc::new(paths::herd());
     let hawk = Arc::new(paths::hawk());
     let first = camera(0, &herd, &hawk, 0.0);
-    let game = SkyGame::new(controls, first, move |c, sky| {
+    let game = FixtureScene::new(controls, first, move |c, sky| {
         let view = c.get(shot).round() as u32;
         // A low, warm sun: beside or ahead of the camera, and behind the animals when backlit.
         (sky.sun_elevation_degrees, sky.sun_azimuth_degrees) = light(view);

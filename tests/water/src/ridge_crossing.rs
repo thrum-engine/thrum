@@ -3,14 +3,14 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use thrum_app::sky::{
-    Camera, ContentStatus, Controls, CookedMaterial, Look, MeshPlacement, SkyGame,
-};
 use thrum_cloud_model::{
     Affinity, Fog, Ground, GroundProfile, GroundState, Parameters, State, Surface, SurfacePoint,
 };
 use thrum_clouds::{GroundConfig, OpenSky};
 use thrum_render::atmosphere::Aerosol;
+use thrum_scene_kit::sky::{
+    Camera, ContentStatus, Controls, CookedMaterial, FixtureScene, Look, MeshPlacement,
+};
 use thrum_sea_model::{Cascade, Spectrum};
 use thrum_water::Water;
 use thrum_water_model::{Bed, Body, BodyKind, Map, Stage};
@@ -35,7 +35,7 @@ fn ridge_heights() -> Vec<f64> {
     clippy::cast_possible_truncation,
     reason = "bounded terrain coordinates submitted as f32"
 )]
-pub(crate) fn game(amount: f64) -> Result<SkyGame, String> {
+pub(crate) fn game(amount: f64) -> Result<FixtureScene, String> {
     let heights = ridge_heights();
     let origin = [-320., -500.];
     let nodes = heights
@@ -206,7 +206,7 @@ pub(crate) fn game(amount: f64) -> Result<SkyGame, String> {
         .sun_path_provider()
         .ok_or_else(|| "missing caustic provider".to_owned())?;
     let sun_optical_depth = shade.provider().map_err(|e| e.to_string())?;
-    SkyGame::new(controls, camera(73.6, 0.), move |controls, sky| {
+    FixtureScene::new(controls, camera(73.6, 0.), move |controls, sky| {
         sky.camera = camera(controls.get(station), controls.get(depth));
         sky.sun_elevation_degrees = 4.2;
         sky.sun_azimuth_degrees = 0.;

@@ -6,8 +6,8 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use thrum_app::sky::{Camera, ContentStatus, Controls, Look, MeshPlacement, SkyGame};
 use thrum_render::synthetic::SyntheticView;
+use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look, MeshPlacement};
 use thrum_sea_model::{Cascade, Component, GRID_SIZE, LongWaves, Spectrum};
 use thrum_water::{Optics, Profile, Water};
 use thrum_water_model::{
@@ -758,7 +758,11 @@ fn target([x, y, z]: [f32; 3]) -> [f32; 3] {
 /// Returns an error for invalid controls, cooked assets or clock setup.
 /// # Panics
 /// Panics if the authored impact fixture lacks its interaction capability.
-pub fn browser_game(case: &Case, underwater: bool, dry: bool) -> Result<SkyGame, Box<dyn Error>> {
+pub fn browser_game(
+    case: &Case,
+    underwater: bool,
+    dry: bool,
+) -> Result<FixtureScene, Box<dyn Error>> {
     let mut eye = case.eye();
     if matches!(case.name, "short-trough" | "mapped-trough") {
         if !dry {
@@ -772,7 +776,7 @@ pub fn browser_game(case: &Case, underwater: bool, dry: bool) -> Result<SkyGame,
         eye[1] += 3.0;
     }
     let camera = Camera::look_at(eye, target(eye), FOV.to_degrees());
-    let game = SkyGame::new(Controls::new(), camera, |_, sky| {
+    let game = FixtureScene::new(Controls::new(), camera, |_, sky| {
         sky.sun_elevation_degrees = 75.0;
     })
     .with_look(Look::reference())

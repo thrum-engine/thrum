@@ -35,7 +35,7 @@ thrum_test_support::macos_gpu_test! {
 fn a_ripple_moves_light_between_places_and_depths() {
     use std::time::Duration;
     use support::optics::{Rig, attach, camera, sun, water_with_spectrum};
-    use thrum_app::sky::StillWorld;
+    use thrum_scene_kit::sky::StillWorld;
     use thrum_sea_model::{Cascade, Spectrum};
     use thrum_test_support::readback::{Mip, texture};
     use thrum_water::Profile;

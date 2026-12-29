@@ -3,7 +3,6 @@
 //! each draw actually bound, on a fresh device and after a forced Portable recovery.
 use std::sync::{Arc, Mutex};
 
-use thrum_app::sky::StillWorld;
 use thrum_asset::{BrowserFetch, DevClient, Profile};
 use thrum_asset_gpu::{
     CookedAssets, CookedConfig, CookedDrawPath, CookedSource, CookedStats, CrownImpostorBatch,
@@ -17,6 +16,7 @@ use thrum_render::{
     runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
 };
+use thrum_scene_kit::sky::StillWorld;
 use wasm_bindgen::prelude::*;
 
 const EXTENT: [u32; 2] = [96, 96];

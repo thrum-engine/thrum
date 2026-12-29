@@ -44,10 +44,8 @@
 //! }
 //! ```
 //!
-//! In a `thrum_app` game the clock advances with the world's fixed step:
-//! `SkyGame::with_tick_duration(Duration::from_millis(10))` then
-//! `with_meshes_and_material(meshes, Some(("scroll.wgsl", SOURCE)))`. The default still world
-//! stays at tick zero, so the band does not move, and `StillWorld::pause` holds the source tick.
+//! The material clock follows the published world. The cooked-scroll test advances its
+//! source every ten milliseconds. A paused scene holds the source tick and the band stays still.
 //!
 //! [`MaterialReload::request`] prepares a replacement mesh pipeline outside frame recording. Natively
 //! one compile thread runs at a time per handle, and only the newest request waits behind it. In

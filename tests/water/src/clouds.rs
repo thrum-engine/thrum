@@ -41,12 +41,12 @@ use std::{
         atomic::{AtomicU32, Ordering},
     },
 };
-use thrum_app::sky::{Camera, ContentStatus, SkyGame};
 use thrum_cloud_model::{
     Affinity, Fog, Ground, GroundProfile, GroundState, Parameters, State, Surface, SurfacePoint,
 };
 use thrum_clouds::{GroundConfig, OpenSky, Shade, ShadeConfig, SkyProfile, WeatherInput};
 use thrum_render::{atmosphere::Aerosol, contribution::FeatureEntry};
+use thrum_scene_kit::sky::{Camera, ContentStatus, FixtureScene};
 use thrum_water_model::Map;
 
 use crate::{SharedMap, SharedReport, island::Wind};
@@ -113,7 +113,7 @@ pub struct Selection {
 /// A prepared water scene and its optional weather publication and ground model.
 pub struct Scene {
     /// The ordinary running sky kit scene.
-    pub game: SkyGame,
+    pub game: FixtureScene,
     /// Water pass report.
     pub report: SharedReport,
     /// Read-only handles for the scene's submitted cloud products.
@@ -304,7 +304,7 @@ impl Selection {
         }
     }
 
-    pub(crate) fn over_walk(self, game: SkyGame) -> Result<SkyGame, Box<dyn Error>> {
+    pub(crate) fn over_walk(self, game: FixtureScene) -> Result<FixtureScene, Box<dyn Error>> {
         if !matches!(
             self.weather,
             Weather::Fair | Weather::Broken | Weather::Front { .. }
@@ -318,19 +318,19 @@ impl Selection {
 
     fn install(
         self,
-        game: SkyGame,
+        game: FixtureScene,
         map: Option<&SharedMap>,
-    ) -> Result<(SkyGame, WeatherInput, Option<GroundConfig>), Box<dyn Error>> {
+    ) -> Result<(FixtureScene, WeatherInput, Option<GroundConfig>), Box<dyn Error>> {
         self.install_sky(game, map, OpenSky::default().config(), OpenSky::sky())
     }
 
     fn install_sky(
         self,
-        game: SkyGame,
+        game: FixtureScene,
         map: Option<&SharedMap>,
         config: ShadeConfig,
         sky: SkyProfile,
-    ) -> Result<(SkyGame, WeatherInput, Option<GroundConfig>), Box<dyn Error>> {
+    ) -> Result<(FixtureScene, WeatherInput, Option<GroundConfig>), Box<dyn Error>> {
         let ground = map
             .map(|map| {
                 let map = map.lock().map_err(|_| "water map")?;
@@ -353,12 +353,12 @@ impl Selection {
 
     fn install_layers(
         self,
-        game: SkyGame,
+        game: FixtureScene,
         map: Option<&SharedMap>,
         config: ShadeConfig,
         sky: SkyProfile,
         layers: Layers,
-    ) -> Result<(SkyGame, WeatherInput, Option<GroundConfig>), Box<dyn Error>> {
+    ) -> Result<(FixtureScene, WeatherInput, Option<GroundConfig>), Box<dyn Error>> {
         let Layers {
             mut state,
             ground,

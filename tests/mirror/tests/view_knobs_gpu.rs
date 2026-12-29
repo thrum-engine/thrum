@@ -14,8 +14,6 @@ use glam::{Mat4, Vec4};
 #[cfg(target_os = "macos")]
 use mirror_scene::{Pool, fixture};
 #[cfg(target_os = "macos")]
-use thrum_app::sky::{Camera, StillWorld};
-#[cfg(target_os = "macos")]
 use thrum_render::{
     capabilities::DeviceContext,
     contribution::{SecondaryViewRequest, ViewAir, ViewClipPlane},
@@ -23,6 +21,8 @@ use thrum_render::{
     runtime::{CaptureLimits, FrameConfig, FrameSample, RenderWorld, SurfaceOutput},
     synthetic::{CaptureSource, OUTPUT_FORMAT},
 };
+#[cfg(target_os = "macos")]
+use thrum_scene_kit::sky::{Camera, StillWorld};
 #[cfg(target_os = "macos")]
 use witness::{Observation, PoolWitness, VIEWPORT_REPORT_BYTES, read_viewport};
 

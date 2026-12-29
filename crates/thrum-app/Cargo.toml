@@ -11,13 +11,13 @@ exclude = ["/tests/", "/benches/", "/examples/"]
 description = "Application shells shared by Thrum games: the macOS window, UIKit app and WebGPU canvas"
 autotests = false
 
+[lib]
+doctest = false
+
 [features]
 # Native qualification captures use compressed spools. The SDK's window
 # and fixed-picture capture don't need them.
-default = ["qualification-compression", "scene-page", "panel"]
-# The page of an engine scene, opened by `sky::run`. A game has a page of its own, and without this
-# feature its program does not carry a second one.
-scene-page = ["dep:thrum-asset-gpu"]
+default = ["qualification-compression", "panel"]
 # The frame profiler among the controls that a maker works beside a running program. A finished game has
 # no such panel and declares nothing for one.
 panel = []
@@ -72,11 +72,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAp
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSNotification", "NSObject", "NSProcessInfo", "NSRunLoop", "NSString"] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CABase", "CADisplayLink", "CAFrameRateRange", "CALayer", "CAMetalLayer", "objc2-core-foundation"] }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-thrum-asset-gpu = { version = "=0.1.0", path = "../thrum-asset-gpu" }
-
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-thrum-asset-gpu = { version = "=0.1.0", path = "../thrum-asset-gpu", optional = true }
 thrum-asset = { version = "=0.1.0", path = "../thrum-asset" }
 wasm-bindgen = "0.2.129"
 js-sys = "0.3.106"

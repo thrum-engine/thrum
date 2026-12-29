@@ -13,7 +13,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame};
+use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look};
 use thrum_water_model::{Bed, SurfProfile};
 
 /// Shoreline to explore.
@@ -502,7 +502,7 @@ pub fn build(
     temporal: bool,
     store: Option<&std::path::Path>,
     clouds: Option<crate::clouds::Selection>,
-) -> Result<(SkyGame, crate::SharedReport), Box<dyn Error>> {
+) -> Result<(FixtureScene, crate::SharedReport), Box<dyn Error>> {
     let scene = shore(site, temporal, None, store)?;
     let game = match clouds {
         Some(sky) if matches!(site, Site::Valley(_)) => {
@@ -518,7 +518,7 @@ pub fn build(
 /// Water and the matching survey for on-demand point inspection.
 pub struct SurveyScene {
     /// Playable walk on the surveyed bed.
-    pub game: SkyGame,
+    pub game: FixtureScene,
     /// Receipt of submitted field evaluations.
     pub report: crate::SharedReport,
     /// The chart passed to the renderer.
@@ -681,7 +681,7 @@ fn walk_controls(
     site: Site,
     edit: Arc<Mutex<Walk>>,
     depth: Option<crate::quality::RiverControl>,
-) -> Result<impl Fn(&Controls, &mut thrum_app::sky::Sky) + use<>, Box<dyn Error>> {
+) -> Result<impl Fn(&Controls, &mut thrum_scene_kit::sky::Sky) + use<>, Box<dyn Error>> {
     let auto = panel.toggle("walk.auto", "Walk", true)?;
     let progress = panel
         .slider("walk.progress", "Position", 0.0..=1.0)
@@ -762,7 +762,7 @@ fn walk_controls(
     let watch = matches!(site, Site::River | Site::Lake | Site::Sea)
         .then(|| panel.toggle("walk.watch", "Look up and follow the sky", false))
         .transpose()?;
-    Ok(move |c: &Controls, sky: &mut thrum_app::sky::Sky| {
+    Ok(move |c: &Controls, sky: &mut thrum_scene_kit::sky::Sky| {
         if let Some(control) = &depth {
             control.apply(c);
         }
@@ -1022,7 +1022,7 @@ fn from_map(
             .as_ref()
             .filter(|_| pass.following())
             .map(|(craft, _)| craft.lookout(pass.quartering()));
-        SkyGame::new(panel, initial, |_, sky| {
+        FixtureScene::new(panel, initial, |_, sky| {
             sky.temporal_inputs = true;
             sky.exposure_compensation_ev = 0.0;
         })
@@ -1039,7 +1039,7 @@ fn from_map(
         })
     } else {
         let update = walk_controls(&mut panel, site, edit, depth)?;
-        let game = SkyGame::new(panel, initial, update).with_look(Look::reference());
+        let game = FixtureScene::new(panel, initial, update).with_look(Look::reference());
         let game = game.with_presentation_camera(move |alpha| {
             let mut walk = *path.lock().expect("walk");
             walk.seconds = (walk.seconds - (1.0 - f64::from(alpha)) / 60.0).max(0.0);

@@ -6,7 +6,7 @@ thrum_test_support::macos_gpu_test! {
 fn sheet_draws_before_the_gather_and_writes_temporal_inputs() {
     use glam::{Mat4, Vec3};
     use support::{Fixture, fall};
-    use thrum_app::sky::Camera;
+    use thrum_scene_kit::sky::Camera;
     use thrum_render::{runtime::FrameWorld, synthetic::{DisplayOverlay, SyntheticView}};
 
     let Some(gpu) = thrum_test_support::gpu("fall sheet", Some(wgpu::Backend::Metal)) else {
@@ -125,7 +125,7 @@ fn sheet_draws_before_the_gather_and_writes_temporal_inputs() {
 thrum_test_support::macos_gpu_test! {
 fn the_metal_gather_reads_translucent_water_over_the_unchanged_opaque_depth() {
     use support::{Fixture, fall};
-    use thrum_app::sky::Camera;
+    use thrum_scene_kit::sky::Camera;
 
     let Some(gpu) = thrum_test_support::gpu("fall gather input", Some(wgpu::Backend::Metal)) else {
         return;
@@ -171,7 +171,7 @@ thrum_test_support::macos_gpu_test! {
 fn a_uniform_sampled_chart_uses_the_single_current_resources() {
     use std::sync::{Arc, Mutex};
     use support::Fixture;
-    use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame};
+    use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, Look, FixtureScene};
     use thrum_water_model::{Bed, Body, BodyKind, Chart, ChartSamples, FlowSample, Gauge, Map, River, Stage};
 
     let Some(gpu) = thrum_test_support::gpu("uniform river opt-out", Some(wgpu::Backend::Metal)) else { return; };
@@ -208,7 +208,7 @@ fn a_uniform_sampled_chart_uses_the_single_current_resources() {
             },
         ).expect("water with interaction and no falls");
         let report = water.report();
-        let game = SkyGame::new(Controls::new(), Camera::look_at([0.0, 4.0, -0.5], [0.0; 3], 48.0), |_, _| {}).with_look(Look::reference())
+        let game = FixtureScene::new(Controls::new(), Camera::look_at([0.0, 4.0, -0.5], [0.0; 3], 48.0), |_, _| {}).with_look(Look::reference())
             .with_ground(None)
             .with_contribution(Box::new(water), || ContentStatus::Drawn(1));
         let mut fixture = Fixture::from_game(&gpu, [12, 8], game, report);
@@ -244,7 +244,7 @@ fn pixel(point: glam::Vec3, [width, height]: [u32; 2]) -> [usize; 2] {
 thrum_test_support::macos_gpu_test! {
 fn thin_stream_reaches_the_brink_over_the_drawn_bed() {
     use support::{Fixture, island};
-    use thrum_app::sky::Camera;
+    use thrum_scene_kit::sky::Camera;
     use water_scene::{island::Wind, river};
 
     let Some(gpu) = thrum_test_support::gpu("spring supply", Some(wgpu::Backend::Metal)) else {
@@ -296,7 +296,7 @@ fn thin_stream_reaches_the_brink_over_the_drawn_bed() {
 thrum_test_support::macos_gpu_test! {
 fn the_current_carries_whitewater_over_the_last_shelf() {
     use support::{Fixture, island};
-    use thrum_app::sky::Camera;
+    use thrum_scene_kit::sky::Camera;
     use water_scene::{island::Wind, river};
 
     let Some(gpu) = thrum_test_support::gpu("brink current", Some(wgpu::Backend::Metal)) else {

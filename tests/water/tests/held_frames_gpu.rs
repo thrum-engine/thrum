@@ -76,8 +76,8 @@ fn warm<const N: usize>(fixtures: &mut [Fixture; N], require_grass: bool) {
             for (fixture, seen) in fixtures.iter_mut().zip(&mut drawn) {
                 fixture.frame_without_timings(0.0);
                 match fixture.game.poll_status() {
-                    Some(thrum_app::sky::ContentStatus::Drawn(_)) => *seen = true,
-                    Some(thrum_app::sky::ContentStatus::Failed(error)) => panic!("{error}"),
+                    Some(thrum_scene_kit::sky::ContentStatus::Drawn(_)) => *seen = true,
+                    Some(thrum_scene_kit::sky::ContentStatus::Failed(error)) => panic!("{error}"),
                     _ => {}
                 }
             }

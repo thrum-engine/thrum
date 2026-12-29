@@ -5,14 +5,14 @@ use thrum_asset_gpu::RemoteFeed;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use super::{SkyBuildError, SkyGame, StillWorld};
-use crate::{
+use super::{FixtureScene, SkyBuildError, StillWorld};
+use thrum_app::{
     Config, GameError, InlineWorld,
     web::{ControlTiming, DeviceOptions, LiveStore, PageGame, PageRuntime, read_exported_store},
 };
 use thrum_render::capabilities::FIRST_DEVICE_GENERATION;
 
-type Builder = Box<dyn FnOnce() -> Result<SkyGame, SkyBuildError>>;
+type Builder = Box<dyn FnOnce() -> Result<FixtureScene, SkyBuildError>>;
 #[cfg(feature = "browser-capture")]
 type CaptureContribution = Box<dyn thrum_render::contribution::FeatureEntry>;
 thread_local! {
@@ -32,7 +32,7 @@ pub fn stage_capture_replacement(contribution: CaptureContribution) {
 }
 
 /// Register the scene's builder. The page fetches assets before invoking it.
-pub fn run(config: Config, build: impl FnOnce() -> Result<SkyGame, SkyBuildError> + 'static) {
+pub fn run(config: Config, build: impl FnOnce() -> Result<FixtureScene, SkyBuildError> + 'static) {
     BUILDER.with(|slot| *slot.borrow_mut() = Some((config, Box::new(build))));
 }
 
@@ -58,7 +58,7 @@ impl InlineWorld for StillWorld {
 /// One kit scene, sharing the native controls and sky model.
 #[wasm_bindgen]
 pub struct BrowserScene {
-    page: PageGame<SkyGame>,
+    page: PageGame<FixtureScene>,
     kept: Option<(u64, String)>,
     config: Config,
     transport_error: Rc<RefCell<Option<String>>>,
@@ -154,7 +154,7 @@ impl BrowserScene {
     }
 }
 
-crate::export_page_methods!(BrowserScene);
+thrum_app::export_page_methods!(BrowserScene);
 
 #[wasm_bindgen]
 impl BrowserScene {

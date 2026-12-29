@@ -47,6 +47,8 @@ pub(crate) struct Package {
     target: PathBuf,
     /// The program opens a window and does not answer the link, as its manifest says.
     window_only: bool,
+    /// A fixture uses the scene kit to answer the shell link.
+    link_feature: &'static str,
 }
 
 /// Every engine scene of the workspace that holds `directory`.
@@ -119,6 +121,11 @@ fn scenes(metadata: &Value) -> Result<Vec<Package>> {
                 folder,
                 workspace: workspace.clone(),
                 target: target.clone(),
+                link_feature: if uses(&|name| name == "thrum-scene-kit") {
+                    "thrum-scene-kit/dev-link"
+                } else {
+                    "thrum-app/dev-link"
+                },
                 window_only: package["metadata"]["thrum"]["window-only"] == true,
             });
         }
@@ -203,7 +210,7 @@ impl Package {
             .args([subcommand, "--config", "build.incremental=true"])
             .args(["--locked", "--release", "--message-format=json"])
             .args(["--package", &self.name, "--bin", &self.binary])
-            .args(["--features", "thrum-app/dev-link"]);
+            .args(["--features", self.link_feature]);
         if let Some(path) = path {
             cargo.env("PATH", path);
         }

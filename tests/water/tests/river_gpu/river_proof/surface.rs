@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame};
+use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look};
 use thrum_water::query::{BodyQuery, QueryAnswer, QueryLimits, QueryPoint};
 use thrum_water_model::{Field, Map, RiverFile};
 use water_scene::{channel, island::Wind, river};
@@ -107,7 +107,7 @@ impl TradeDepth {
         let camera = Arc::new(Mutex::new(initial));
         let display = Arc::clone(&camera);
         let tap = support::depth::DepthTap::default();
-        let game = SkyGame::new(Controls::new(), initial, |_, _| {})
+        let game = FixtureScene::new(Controls::new(), initial, |_, _| {})
             .with_look(Look::reference())
             .with_presentation_camera(move |_| *display.lock().expect("trade depth camera"))
             .with_tick_duration(STEP)
@@ -348,7 +348,7 @@ pub(crate) fn check_wetting(gpu: &thrum_test_support::Gpu) {
     let tap = support::depth::DepthTap::default();
     // With no opaque ground, an early water write cannot hide behind it.
     // The chart's own bed still determines which part of a ray is above ground.
-    let game = SkyGame::new(Controls::new(), initial, |_, _| {})
+    let game = FixtureScene::new(Controls::new(), initial, |_, _| {})
         .with_look(Look::reference())
         .with_presentation_camera(move |_| *on_tick.lock().expect("wetting camera"))
         .with_tick_duration(STEP)
@@ -458,7 +458,7 @@ pub(crate) fn check(gpu: &thrum_test_support::Gpu, upper: bool) {
     let camera = Arc::new(Mutex::new(river::VIEWS[0].1));
     let on_tick = Arc::clone(&camera);
     let tap = support::depth::DepthTap::default();
-    let game = SkyGame::new(Controls::new(), river::VIEWS[0].1, |_, _| {})
+    let game = FixtureScene::new(Controls::new(), river::VIEWS[0].1, |_, _| {})
         .with_look(Look::reference())
         .with_presentation_camera(move |_| *on_tick.lock().expect("proof camera"))
         .with_tick_duration(STEP)

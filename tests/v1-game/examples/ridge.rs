@@ -17,14 +17,14 @@ mod shared {
         sync::{Arc, Mutex},
         time::Duration,
     };
-    use thrum_app::sky::{
-        Camera, ContentStatus, Controls, CookedMaterial, Look, MeshPlacement, SkyGame,
-    };
     use thrum_cloud_model::{
         Affinity, Fog, Ground, GroundProfile, GroundState, Parameters, State, Surface, SurfacePoint,
     };
     use thrum_clouds::{GroundConfig, OpenSky};
     use thrum_render::atmosphere::Aerosol;
+    use thrum_scene_kit::sky::{
+        Camera, ContentStatus, Controls, CookedMaterial, FixtureScene, Look, MeshPlacement,
+    };
     use thrum_sea_model::{Cascade, Spectrum};
     use thrum_water::Water;
     use thrum_water_model::{Bed, Body, BodyKind, Map, Stage};
@@ -76,7 +76,7 @@ mod shared {
         amount: f64,
         forest: bool,
         crossing: bool,
-    ) -> Result<(SkyGame, thrum_clouds::WeatherInput), Failure> {
+    ) -> Result<(FixtureScene, thrum_clouds::WeatherInput), Failure> {
         let heights = ridge_heights();
         let origin = [-320., -500.];
         let nodes = heights
@@ -246,7 +246,7 @@ mod shared {
         let path = water
             .sun_path_provider()
             .ok_or("missing caustic provider")?;
-        let game = SkyGame::new(controls, camera(0., 0.), move |controls, sky| {
+        let game = FixtureScene::new(controls, camera(0., 0.), move |controls, sky| {
             sky.camera = camera(controls.get(station), controls.get(depth));
             sky.sun_elevation_degrees = 4.2;
             sky.sun_azimuth_degrees = 0.;
@@ -276,14 +276,12 @@ mod shared {
 mod macos {
     use super::shared::{self, Failure};
     use std::{path::PathBuf, time::Duration};
-    use thrum_app::{
-        offscreen::Offscreen,
-        sky::{ContentStatus, SkyGame},
-    };
+    use thrum_app::offscreen::Offscreen;
     use thrum_render::{
         capabilities::{DeviceProfile, DeviceRecipe},
         synthetic::CaptureSource,
     };
+    use thrum_scene_kit::sky::{ContentStatus, FixtureScene};
     pub(super) fn run() -> Result<(), Failure> {
         let mut args = std::env::args().skip(1);
         let dir = PathBuf::from(args.next().ok_or("output folder")?);
@@ -450,7 +448,7 @@ mod macos {
         Ok(())
     }
     fn crossing(
-        run: &mut Offscreen<SkyGame>,
+        run: &mut Offscreen<FixtureScene>,
         dir: &std::path::Path,
         near_trunk: bool,
     ) -> Result<(), Failure> {
@@ -516,7 +514,7 @@ mod macos {
     }
 
     fn crossing_motion_linear(
-        run: &mut Offscreen<SkyGame>,
+        run: &mut Offscreen<FixtureScene>,
         device: &wgpu::Device,
         dir: &std::path::Path,
         depth_z: f32,
@@ -556,14 +554,14 @@ mod macos {
         Ok(())
     }
 
-    fn completed(run: &mut Offscreen<SkyGame>) -> thrum_render::runtime::FrameSample {
+    fn completed(run: &mut Offscreen<FixtureScene>) -> thrum_render::runtime::FrameSample {
         thrum_test_support::wait::until("ridge frame", Duration::from_secs(30), || {
             run.completed().expect("frame timing")
         })
     }
 
     fn submitted(
-        run: &mut Offscreen<SkyGame>,
+        run: &mut Offscreen<FixtureScene>,
         device: &wgpu::Device,
     ) -> thrum_render::runtime::SubmittedImage {
         thrum_test_support::wait::until("ridge readback", Duration::from_secs(30), || {

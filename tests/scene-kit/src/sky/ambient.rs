@@ -1,4 +1,4 @@
-//! Ambient occlusion on a [`SkyGame`](super::SkyGame): the request, its Metal ray-query
+//! Ambient occlusion on a [`FixtureScene`](super::FixtureScene): the request, its Metal ray-query
 //! admission, and a read-only observation of the resolved method and its GPU cost.
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -8,7 +8,7 @@ use thrum_render::capabilities::{
 };
 use thrum_render::runtime::FrameSample;
 
-use crate::GameError;
+use thrum_app::GameError;
 
 /// The screen-space method's graph passes; the coarse depth mips run only when the extent has them.
 pub(super) const SCREEN_SPACE_PASSES: [&str; 5] = [
@@ -72,7 +72,7 @@ pub(super) fn sum_passes<'a>(
         .sum()
 }
 
-/// The newest ambient occlusion observation of a [`SkyGame`](super::SkyGame).
+/// The newest ambient occlusion observation of a [`FixtureScene`](super::FixtureScene).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AmbientOcclusionReport {
     /// The selection: prepared before the first completed frame, then the completed frame's.
@@ -88,7 +88,7 @@ pub struct AmbientOcclusionReport {
     pub frames: u64,
 }
 
-/// A shared read-only handle to a [`SkyGame`](super::SkyGame)'s ambient occlusion: clone it
+/// A shared read-only handle to a [`FixtureScene`](super::FixtureScene)'s ambient occlusion: clone it
 /// before the game moves into a shell and read [`Self::report`] from anywhere.
 #[derive(Clone, Debug, Default)]
 pub struct AmbientOcclusionObserver(Arc<Mutex<AmbientOcclusionReport>>);

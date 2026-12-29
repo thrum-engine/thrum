@@ -10,8 +10,8 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{ContentStatus, SkyBuildError, SkyGame, headless_device_for};
-use crate::offscreen::Offscreen;
+use super::{ContentStatus, FixtureScene, SkyBuildError, headless_device_for};
+use thrum_app::offscreen::Offscreen;
 
 /// Example launch setting for a fixed-clock motion review.
 pub const REPLAY_VARIABLE: &str = "THRUM_SCENE_REPLAY";
@@ -19,13 +19,9 @@ pub const REPLAY_VARIABLE: &str = "THRUM_SCENE_REPLAY";
 /// Apply timed panel edits from `replay.json` in the given directory, writing one
 /// submitted image per edit to `passage.rgba` and the submission record to `fixed.json`.
 /// Like the window runner, report failures on standard error and exit unsuccessfully.
-#[expect(
-    clippy::print_stderr,
-    reason = "report a refused capture to the caller"
-)]
 pub fn run_replay(
     name: &'static str,
-    build: impl FnOnce() -> Result<SkyGame, SkyBuildError>,
+    build: impl FnOnce() -> Result<FixtureScene, SkyBuildError>,
     directory: &Path,
 ) {
     if let Err(error) = record(name, build, directory) {
@@ -36,7 +32,7 @@ pub fn run_replay(
 
 fn record(
     name: &'static str,
-    build: impl FnOnce() -> Result<SkyGame, SkyBuildError>,
+    build: impl FnOnce() -> Result<FixtureScene, SkyBuildError>,
     directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
     let plan: Value = serde_json::from_reader(File::open(directory.join("replay.json"))?)?;
@@ -126,7 +122,7 @@ fn record(
 // The same input track with the image tap off. Answer the paired timing
 // exchange so two builds can take turns at identical simulation times.
 fn measure(
-    scene: &mut Offscreen<SkyGame>,
+    scene: &mut Offscreen<FixtureScene>,
     plan: &Value,
     edits: &[Value],
     rate: u64,

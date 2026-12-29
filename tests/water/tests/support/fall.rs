@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame};
+use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look};
 use thrum_water::{
     FallsProfile, Water, foam,
     interaction::{self, BodyPressure, Limits},
@@ -172,7 +172,7 @@ pub(crate) fn records() -> thrum_water_model::FallSamples {
 }
 
 pub(crate) struct Scene {
-    pub game: SkyGame,
+    pub game: FixtureScene,
     pub report: water_scene::SharedReport,
     pub map: Arc<Mutex<Map>>,
     pub foam: Option<foam::Tap>,
@@ -201,7 +201,7 @@ pub(crate) fn scene(gauge: f64, enabled: bool, interaction: bool, camera: Camera
     });
     let wake = interaction.then(|| water.tap_interaction());
     let gather = enabled.then(|| water.tap_fall_gather());
-    let mut game = SkyGame::new(Controls::new(), camera, |_, settings| {
+    let mut game = FixtureScene::new(Controls::new(), camera, |_, settings| {
         settings.temporal_inputs = true;
         settings.sun_elevation_degrees = 65.0;
     })

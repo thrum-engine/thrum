@@ -7,19 +7,17 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use thrum_app::{
-    offscreen::{
-        Offscreen,
-        clock::{OpportunityClock, Timebase},
-    },
-    sky::{ContentStatus, SkyGame, headless_device},
+use thrum_app::offscreen::{
+    Offscreen,
+    clock::{OpportunityClock, Timebase},
 };
 use thrum_asset_gpu::{CookedAssets, CookedConfig, MaterialHook, MaterialOutcome};
 use thrum_render::runtime::{CaptureLimits, SubmittedImage};
+use thrum_scene_kit::sky::{ContentStatus, FixtureScene, headless_device};
 
 use crate::scene::{self, Arm, EXTENT, WALK_SECONDS};
 
-type Host = Offscreen<SkyGame>;
+type Host = Offscreen<FixtureScene>;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const WAIT: Duration = Duration::from_secs(30);
 

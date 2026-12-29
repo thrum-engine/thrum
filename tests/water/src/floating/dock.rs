@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame};
+use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look};
 use thrum_water::liquid::{FreeJet, JetImpact};
 use thrum_water::query::{BodyQuery, QueryLimits, QueryPoint};
 use thrum_water_model::{Compartment, GRAVITY, Impulse, JetInlet, Opening, WATER_DENSITY};
@@ -317,7 +317,7 @@ impl Dock {
     clippy::cast_possible_truncation,
     reason = "bounded foam power in presentation precision"
 )]
-pub fn build(boat: bool) -> Result<(SkyGame, crate::SharedReport), Box<dyn Error>> {
+pub fn build(boat: bool) -> Result<(FixtureScene, crate::SharedReport), Box<dyn Error>> {
     let wind = Wind::Breeze;
     let spectrum = thrum_sea_model::Spectrum::build(&wind.forcing())?;
     let sea = super::scene::sea_over(wind, berth::cove().map_err(|e| format!("berth: {e:?}"))?)?;
@@ -381,7 +381,7 @@ pub fn build(boat: bool) -> Result<(SkyGame, crate::SharedReport), Box<dyn Error
     let input = Arc::clone(&commands);
     let heading = Arc::clone(&commands);
     let initial = camera(boat, *commands.lock().expect("initial controls"), 0.0);
-    let game = SkyGame::new(panel, initial, move |values, sky| {
+    let game = FixtureScene::new(panel, initial, move |values, sky| {
         *input.lock().expect("dock controls") = read(values);
         sky.sun_elevation_degrees = values.get(sun);
         sky.sun_azimuth_degrees = values.get(azimuth);

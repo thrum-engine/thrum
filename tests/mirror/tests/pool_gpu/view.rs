@@ -1,6 +1,5 @@
 use std::{cell::RefCell, fmt::Write, rc::Rc, time::Duration};
 
-use thrum_app::sky::StillWorld;
 use thrum_asset::{BrowserFetch, DevClient};
 use thrum_asset_gpu::{
     CookedAssets, CookedConfig, CookedDrawPath, CookedSource, MeshPlacement, RemoteFeed,
@@ -22,6 +21,7 @@ use thrum_render::{
         SyntheticView,
     },
 };
+use thrum_scene_kit::sky::StillWorld;
 
 use super::retire;
 

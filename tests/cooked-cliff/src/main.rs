@@ -18,7 +18,7 @@ fn main() {
     }
     let mut config = thrum_app::Config::new("cooked-cliff", "Cooked cliff");
     config.window_size = scene::EXTENT;
-    thrum_app::sky::run(config, scene::build);
+    thrum_scene_kit::sky::run(config, scene::build);
 }
 
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]

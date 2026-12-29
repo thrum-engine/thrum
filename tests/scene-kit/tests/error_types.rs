@@ -2,11 +2,9 @@
 
 use std::error::Error;
 
-use thrum_app::{
-    GameError,
-    sky::{CookedSetupError, ReloadError, SkyBuildError, WorldClockError},
-};
+use thrum_app::GameError;
 use thrum_render::runtime::FrameError;
+use thrum_scene_kit::sky::{CookedSetupError, ReloadError, SkyBuildError, WorldClockError};
 
 fn assert_error<E: Error>() {}
 
@@ -24,7 +22,7 @@ fn exported_errors_support_standard_reporting() {
         assert_error::<<thrum_app::DisplayOverride as std::str::FromStr>::Err>();
         assert_error::<thrum_app::offscreen::OffscreenError>();
         assert_error::<thrum_app::offscreen::clock::OpportunityRateError>();
-        assert_error::<thrum_app::sky::HeadlessDeviceError>();
+        assert_error::<thrum_scene_kit::sky::HeadlessDeviceError>();
     }
     #[cfg(target_arch = "wasm32")]
     assert_error::<thrum_app::web::WebHostError>();
@@ -68,7 +66,9 @@ fn callers_can_distinguish_device_loss_from_a_bad_scene_file() {
     assert!(lost.source().unwrap().is::<FrameError>());
     assert!(lost.to_string().contains("device retired"));
 
-    let bad_file = thrum_app::sky::Controls::new().apply_file("{").unwrap_err();
+    let bad_file = thrum_scene_kit::sky::Controls::new()
+        .apply_file("{")
+        .unwrap_err();
     let bad_scene = SkyBuildError::from(bad_file);
     assert!(matches!(bad_scene, SkyBuildError::Control(_)));
     assert!(
@@ -97,7 +97,9 @@ fn offscreen_preserves_device_loss_and_scene_refusal() {
     }
 
     let device = OffscreenError::Frame(FrameError::DeviceLost("device retired".into()));
-    let parameters = thrum_app::sky::Controls::new().apply_file("{").unwrap_err();
+    let parameters = thrum_scene_kit::sky::Controls::new()
+        .apply_file("{")
+        .unwrap_err();
     let scene = OffscreenError::Parameters(parameters);
     assert_eq!(classify(&device), "recover device");
     assert_eq!(classify(&scene), "fix scene input");

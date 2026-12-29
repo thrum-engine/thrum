@@ -1,5 +1,5 @@
 //! Mac evidence through the kit's ordinary offscreen presenter and submitted-image tap, opened
-//! on the device the game's window would open (`SkyGame::headless_device`).
+//! on the device the game's window would open (`FixtureScene::headless_device`).
 //!
 //! `fixed` saves exact stills at the named route times, `realtime` saves every submitted image
 //! of the route walked at real opportunities while the Sun sweeps, and `cost` walks the route
@@ -13,21 +13,19 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use thrum_app::{
-    offscreen::{
-        Offscreen,
-        clock::{OpportunityClock, Timebase},
-    },
-    sky::{
-        AmbientOcclusionObserver, AmbientOcclusionReport, ContentStatus, SkyGame,
-        ambient_occlusion_gpu_ns,
-    },
+use thrum_app::offscreen::{
+    Offscreen,
+    clock::{OpportunityClock, Timebase},
 };
 use thrum_render::runtime::{CaptureLimits, FrameSample, SubmittedImage};
+use thrum_scene_kit::sky::{
+    AmbientOcclusionObserver, AmbientOcclusionReport, ContentStatus, FixtureScene,
+    ambient_occlusion_gpu_ns,
+};
 
 use crate::scene::{self, Arm, EXTENT, ROUTE_SECONDS};
 
-type Host = Offscreen<SkyGame>;
+type Host = Offscreen<FixtureScene>;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const WAIT: Duration = Duration::from_secs(30);
 /// Route time and Sun sweep of the fixed stills; `source/chrome.mjs` uses the same ones.

@@ -38,7 +38,7 @@ fn main() {
     let config = thrum_app::Config::new("lighting-scene", "Lighting courtyard");
     let build = || {
         #[cfg(target_arch = "wasm32")]
-        let value = thrum_app::sky::browser_query_param("gi");
+        let value = thrum_scene_kit::sky::browser_query_param("gi");
         #[cfg(not(target_arch = "wasm32"))]
         let value = std::env::var("THRUM_LIGHTING_GI").ok();
         let mode = match value.as_deref() {
@@ -46,49 +46,49 @@ fn main() {
             Some("screen") | None => lighting_scene::Indirect::Screen,
             Some("probes") => lighting_scene::Indirect::Probes,
             _ => {
-                return Err(thrum_app::sky::SkyBuildError::Scene(
+                return Err(thrum_scene_kit::sky::SkyBuildError::Scene(
                     "expected off, screen or probes".into(),
                 ));
             }
         };
         #[cfg(target_arch = "wasm32")]
-        let trans = thrum_app::sky::browser_query_param("transmission");
+        let trans = thrum_scene_kit::sky::browser_query_param("transmission");
         #[cfg(not(target_arch = "wasm32"))]
         let trans = std::env::var("THRUM_LIGHTING_TRANSMISSION").ok();
         let transmission = match trans.as_deref() {
             Some("off") => false,
             Some("on") | None => true,
             _ => {
-                return Err(thrum_app::sky::SkyBuildError::Scene(
+                return Err(thrum_scene_kit::sky::SkyBuildError::Scene(
                     "expected transmission off or on".into(),
                 ));
             }
         };
         #[cfg(target_arch = "wasm32")]
-        let bloom_val = thrum_app::sky::browser_query_param("bloom");
+        let bloom_val = thrum_scene_kit::sky::browser_query_param("bloom");
         #[cfg(not(target_arch = "wasm32"))]
         let bloom_val = std::env::var("THRUM_LIGHTING_BLOOM").ok();
         let bloom = matches!(bloom_val.as_deref(), Some("1" | "on" | "true"));
         #[cfg(target_arch = "wasm32")]
-        let refl = thrum_app::sky::browser_query_param("reflections");
+        let refl = thrum_scene_kit::sky::browser_query_param("reflections");
         #[cfg(not(target_arch = "wasm32"))]
         let refl = std::env::var("THRUM_LIGHTING_REFLECTIONS").ok();
         let reflections = match refl.as_deref() {
-            Some("off") | None => thrum_app::sky::ReflectionsRequest::Off,
-            Some("screen") => thrum_app::sky::ReflectionsRequest::Screen,
+            Some("off") | None => thrum_scene_kit::sky::ReflectionsRequest::Off,
+            Some("screen") => thrum_scene_kit::sky::ReflectionsRequest::Screen,
             _ => {
-                return Err(thrum_app::sky::SkyBuildError::Scene(
+                return Err(thrum_scene_kit::sky::SkyBuildError::Scene(
                     "expected reflections off or screen".into(),
                 ));
             }
         };
         #[cfg(target_arch = "wasm32")]
-        let journey = thrum_app::sky::browser_query_param("journey");
+        let journey = thrum_scene_kit::sky::browser_query_param("journey");
         #[cfg(not(target_arch = "wasm32"))]
         let journey = std::env::var("THRUM_LIGHTING_JOURNEY").ok();
         if matches!(journey.as_deref(), Some("gloss" | "gloss-cloud")) {
             return lighting_scene::gloss::build(journey.as_deref() == Some("gloss-cloud"))
-                .map_err(thrum_app::sky::SkyBuildError::Scene);
+                .map_err(thrum_scene_kit::sky::SkyBuildError::Scene);
         }
         lighting_scene::build_journey(
             lighting_scene::SceneOptions {
@@ -99,11 +99,11 @@ fn main() {
             bloom,
             journey.as_deref(),
         )
-        .map_err(thrum_app::sky::SkyBuildError::Scene)
+        .map_err(thrum_scene_kit::sky::SkyBuildError::Scene)
     };
     #[cfg(target_os = "macos")]
-    if let Some(path) = std::env::var_os(thrum_app::sky::REPLAY_VARIABLE) {
-        return thrum_app::sky::run_replay(config.name, build, std::path::Path::new(&path));
+    if let Some(path) = std::env::var_os(thrum_scene_kit::sky::REPLAY_VARIABLE) {
+        return thrum_scene_kit::sky::run_replay(config.name, build, std::path::Path::new(&path));
     }
-    thrum_app::sky::run(config, build);
+    thrum_scene_kit::sky::run(config, build);
 }

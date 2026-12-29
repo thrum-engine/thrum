@@ -6,10 +6,12 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
-use thrum_app::sky::{Camera, Controls, CookedMaterial, Display, MeshPlacement, SkyGame};
 use thrum_rain_model::{
     Canopy, Ground, GroundClass, GroundStores, Profile, Rain, RainState, RingProfile, Shelter,
     TickReport, Tree,
+};
+use thrum_scene_kit::sky::{
+    Camera, Controls, CookedMaterial, Display, FixtureScene, MeshPlacement,
 };
 use thrum_water::{
     interaction::{BodyPressure, Mailbox},
@@ -330,13 +332,13 @@ impl Yard {
 
     pub(super) fn install(
         mut self,
-        game: SkyGame,
+        game: FixtureScene,
         water: &thrum_water::Water,
         map: crate::SharedMap,
         input: Arc<Mutex<Weather>>,
         marker: Option<crate::floating::YardWalk>,
         mut readout: impl FnMut(&mut Controls, f64) + 'static,
-    ) -> SkyGame {
+    ) -> FixtureScene {
         let game = match &self.wet_ground {
             Some(wet) => game.with_wetness(wet.provider()),
             None => game,

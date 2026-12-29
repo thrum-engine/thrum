@@ -5,7 +5,7 @@ use crate::support;
 thrum_test_support::macos_gpu_test! {
 fn water_governor_steps_down_and_recovers_without_changing_queries() {
     use std::{sync::Arc, time::Duration};
-    use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame};
+    use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, Look, FixtureScene};
     use thrum_render::{
         capabilities::Recipe,
         contribution::QualityInvalidation,
@@ -46,7 +46,7 @@ fn water_governor_steps_down_and_recovers_without_changing_queries() {
         water.enable_foam([8.0, 0.0]).expect("foam");
         let mailbox = water.query_mailbox().expect("query");
         let report = water.report();
-        let mut game = SkyGame::new(
+        let mut game = FixtureScene::new(
             Controls::new(),
             Camera::look_at([0.0, 8.0, 0.0], [4.0, 0.0, -20.0], 65.0),
             |_, _| {},

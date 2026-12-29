@@ -8,7 +8,7 @@ mod current_ladder {
         sync::{Arc, Mutex},
         time::Duration,
     };
-    use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame};
+    use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look};
     use thrum_sea_model::{Cascade, Spectrum};
     use thrum_water::{
         Water,
@@ -124,7 +124,7 @@ mod current_ladder {
         let tap = water.tap_interaction();
         let mailbox = water.interaction_mailbox().expect("interaction");
         let report = water.report();
-        let game = SkyGame::new(
+        let game = FixtureScene::new(
             Controls::new(),
             Camera::look_at([0.0, 8.0, -0.1], [0.0, 0.0, 0.0], 48.0),
             |_, _| {},

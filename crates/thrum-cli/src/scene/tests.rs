@@ -28,7 +28,7 @@ fn a_scene_uses_the_shell_without_the_sdk_and_has_one_program_and_assets() {
     window["metadata"] = json!({"thrum": {"window-only": true}});
     let packages = [
         window,
-        package(&root, "sea", &["thrum-app"], &["sea"]),
+        package(&root, "sea", &["thrum-app", "thrum-scene-kit"], &["sea"]),
         package(&root, "game", &["thrum-app", sdk], &["game"]),
         package(&root, "bare", &["thrum-app"], &["bare"]),
         package(&root, "two", &["thrum-app"], &["one", "two"]),
@@ -45,6 +45,8 @@ fn a_scene_uses_the_shell_without_the_sdk_and_has_one_program_and_assets() {
     let names: Vec<_> = found.iter().map(|scene| scene.name.as_str()).collect();
     assert_eq!(names, ["sea", "window"]);
     assert_eq!(found[0].path(), "sea");
+    assert_eq!(found[0].link_feature, "thrum-scene-kit/dev-link");
+    assert_eq!(found[1].link_feature, "thrum-app/dev-link");
     assert_eq!(found[0].listed()["window_only"], false);
     assert_eq!(found[1].listed()["window_only"], true);
     let environment = crate::ProcessEnvironment::from_vars(std::iter::empty());

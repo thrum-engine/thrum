@@ -296,7 +296,7 @@ fn check_yard_transitions(gpu: &thrum_test_support::Gpu) {
 #[cfg(target_os = "macos")]
 fn check_yard_depth(gpu: &thrum_test_support::Gpu) {
     use support::depth::DepthTap;
-    use thrum_app::sky::{Camera, ContentStatus};
+    use thrum_scene_kit::sky::{Camera, ContentStatus};
     use thrum_water_model::Map;
     use water_scene::island::{Wind, build_rain_yard_cost};
 

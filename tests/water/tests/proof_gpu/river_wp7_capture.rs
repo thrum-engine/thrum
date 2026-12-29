@@ -4,8 +4,8 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
-use thrum_app::sky::Camera;
 use thrum_render::runtime::{FrameWorld, SceneSource};
+use thrum_scene_kit::sky::Camera;
 use water_scene::{island::Wind, river};
 
 use super::{

@@ -7,7 +7,7 @@
 
 #[cfg(target_os = "macos")]
 fn main() {
-    thrum_app::sky::run(
+    thrum_scene_kit::sky::run(
         thrum_app::Config::new("thrum-lighthouse", "Thrum lighthouse"),
         scene::build,
     );
@@ -20,11 +20,11 @@ fn main() {}
 /// Everything Mac-only sits in this one module behind one `cfg`.
 #[cfg(target_os = "macos")]
 mod scene {
-    use thrum_app::sky::{
-        Camera, Controls, CookedMaterial, Display, MeshPlacement, SkyBuildError, SkyGame,
+    use thrum_scene_kit::sky::{
+        Camera, Controls, CookedMaterial, Display, FixtureScene, MeshPlacement, SkyBuildError,
     };
 
-    pub(crate) fn build() -> Result<SkyGame, SkyBuildError> {
+    pub(crate) fn build() -> Result<FixtureScene, SkyBuildError> {
         let mut controls = Controls::new();
         let elevation = controls
             .slider("sun.elevation", "Sun elevation", -8.0..=60.0)
@@ -74,7 +74,7 @@ mod scene {
         }));
 
         let camera = orbit_camera(200.0, 30.0);
-        let game = SkyGame::new(controls, camera, move |controls, sky| {
+        let game = FixtureScene::new(controls, camera, move |controls, sky| {
             sky.sun_elevation_degrees = controls.get(elevation);
             sky.sun_azimuth_degrees = controls.get(azimuth);
             sky.camera = orbit_camera(controls.get(orbit), controls.get(distance));

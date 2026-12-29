@@ -1,6 +1,6 @@
 //! The replay and manual actions feed the same persistent openings.
 use super::{Dock, Error, SIDE};
-use thrum_app::sky::{Controls, Display};
+use thrum_scene_kit::sky::{Controls, Display};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Focus {
@@ -183,7 +183,7 @@ pub(super) fn gauges(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use thrum_app::sky::Value;
+    use thrum_scene_kit::sky::Value;
     fn edit(panel: &mut Controls, id: &str, value: Value) {
         panel.edit_value(panel.lookup(id).unwrap(), value).unwrap();
     }

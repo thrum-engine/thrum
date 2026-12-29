@@ -42,8 +42,6 @@ pub use controls::ControlBinding;
 mod page;
 mod page_exports;
 pub use page::{ControlTiming, PageGame, PageRuntime, parameter_json};
-#[cfg(feature = "scene-page")]
-pub use page::{Page, create_page};
 mod pipelines;
 mod recovery;
 mod store;

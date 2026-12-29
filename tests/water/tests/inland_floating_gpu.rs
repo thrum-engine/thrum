@@ -7,7 +7,7 @@ use glam::DVec3;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 #[cfg(target_os = "macos")]
-use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame};
+use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look};
 use thrum_sea_model::{Cascade, LongWaves, Spectrum};
 #[cfg(target_os = "macos")]
 use thrum_water::{
@@ -79,7 +79,7 @@ fn query_scene(
         Water::mapped(Arc::new(Mutex::new(map)), spectrum, profile).expect("mapped contribution");
     let mailbox = contribution.query_mailbox().expect("query mailbox");
     let report = contribution.report();
-    let game = SkyGame::new(
+    let game = FixtureScene::new(
         Controls::new(),
         Camera::look_at([-4.0, 16.0, 6.0], [3.0, 10.0, 2.0], 60.0),
         |_, _| {},

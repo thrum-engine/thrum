@@ -46,7 +46,7 @@ thrum_test_support::macos_gpu_test! {
 fn a_dry_hollow_keeps_the_authored_shore_film_edge() {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
-    use thrum_app::sky::ContentStatus;
+    use thrum_scene_kit::sky::ContentStatus;
     use thrum_sea_model::Spectrum;
     use thrum_water::Water;
     use thrum_water_model::{BodyKind, Hollows, Map, Stage};

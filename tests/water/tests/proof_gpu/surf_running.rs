@@ -5,11 +5,11 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use thrum_app::sky::Camera;
 use thrum_render::{
     extract::SourceTick,
     runtime::{FrameWorld, SurfaceOutput},
 };
+use thrum_scene_kit::sky::Camera;
 use thrum_water::query::{BodyAnswers, QueryCutTap, QueryMailbox};
 use water_scene::{
     floating::{Body, fallback, sample_answer},

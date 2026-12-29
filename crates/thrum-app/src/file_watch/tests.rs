@@ -209,6 +209,8 @@ struct Recorder {
 }
 
 impl Reload for Recorder {
+    type Error = String;
+
     fn stopped(&self) -> bool {
         self.stopped
     }

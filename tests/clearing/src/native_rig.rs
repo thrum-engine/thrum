@@ -10,14 +10,14 @@ use std::time::Duration;
 use bytemuck::{Pod, Zeroable};
 use glam::{Quat, Vec3};
 use thrum_animation::Label;
-use thrum_app::sky::{
-    Camera, ContentStatus, Controls, CookedMaterial, MeshPlacement, SkinnedPlacement, SkyGame,
-};
 use thrum_asset_gpu::{Published as GpuPublished, SkinningRequest};
 use thrum_render::contribution::{
     ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface,
 };
 use thrum_render::runtime::FrameError;
+use thrum_scene_kit::sky::{
+    Camera, ContentStatus, Controls, CookedMaterial, FixtureScene, MeshPlacement, SkinnedPlacement,
+};
 
 use super::{Built, ControlState, TICK_RATE};
 
@@ -308,7 +308,7 @@ pub(super) fn build(
 
     let state = Arc::new(ControlState::default());
     let control = Arc::clone(&state);
-    let game = SkyGame::new(controls, camera(0), move |c, sky| {
+    let game = FixtureScene::new(controls, camera(0), move |c, sky| {
         sky.sun_elevation_degrees = 36.0;
         sky.sun_azimuth_degrees = 128.0;
         control

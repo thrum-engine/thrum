@@ -1,6 +1,6 @@
 //! The same fixed catalogue as the proving ground at its printed equinox.
 use glam::Vec3;
-use thrum_app::sky::SkyGame;
+use thrum_scene_kit::sky::FixtureScene;
 
 /// At the spring equinox the Sun itself supplies zero right ascension.
 /// The renderer supplies its direction each frame. Keep the pole fixed
@@ -13,8 +13,8 @@ pub(super) fn basis(noon: f32, sun: [f32; 3]) -> [[f32; 3]; 3] {
     [sun, tangent.to_array(), pole.to_array()]
 }
 
-pub(super) fn with_stars(game: SkyGame, noon: f32) -> SkyGame {
-    game.with_stars(&thrum_app::sky::HARVARD_1908, move |_, _, sun| {
+pub(super) fn with_stars(game: FixtureScene, noon: f32) -> FixtureScene {
+    game.with_stars(&thrum_scene_kit::sky::HARVARD_1908, move |_, _, sun| {
         basis(noon, sun)
     })
 }

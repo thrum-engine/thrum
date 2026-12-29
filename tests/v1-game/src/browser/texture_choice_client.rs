@@ -11,7 +11,6 @@ use std::{
 
 use thrum_app::{
     Edits, Game, GameError, Gpu, Prepared,
-    sky::StillWorld,
     web::{ControlTiming, DeviceOptions, DeviceProfiles, PageGame, PageRuntime},
 };
 use thrum_asset::{BrowserFetch, DevClient, Fetch, Profile, ProfileChoice, RemoteGeneration};
@@ -25,6 +24,7 @@ use thrum_render::{
     runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
 };
+use thrum_scene_kit::sky::StillWorld;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 

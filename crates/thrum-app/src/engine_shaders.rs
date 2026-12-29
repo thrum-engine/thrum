@@ -20,12 +20,12 @@ static INSTANCE: LazyLock<wgpu::Instance> =
     LazyLock::new(thrum_render::capabilities::metal_instance);
 
 /// Read the shader files as the program starts, before anything slow: a save from here on is shown.
-pub(crate) fn read() {
+pub fn read() {
     drop(files(&[]));
 }
 
 /// The files to watch, without the game's `own`, which it reloads itself.
-pub(crate) fn files(own: &[PathBuf]) -> impl Iterator<Item = (PathBuf, Kinds)> + use<> {
+pub fn files(own: &[PathBuf]) -> impl Iterator<Item = (PathBuf, Kinds)> + use<> {
     live_shaders::before_compiling(hurry);
     live_shaders::watch(own)
         .into_iter()
@@ -61,7 +61,7 @@ pub(crate) fn follow(own: &[PathBuf]) -> Option<FileWatch> {
     clippy::print_stderr,
     reason = "a saved shader's outcome is reported to the person editing the file"
 )]
-pub(crate) fn reload(name: &str) -> String {
+pub fn reload(name: &str) -> String {
     let said = match live_shaders::reload() {
         None => return String::new(),
         Some(Ok(reloaded)) => reloaded.to_string(),
@@ -76,7 +76,7 @@ pub(crate) fn reload(name: &str) -> String {
 ///
 /// # Errors
 /// The device could not be opened, or the scene not prepared on it. The host keeps the old one.
-pub(crate) fn remake<W: FrameWorld, V: SceneSource<W::Page>>(
+pub fn remake<W: FrameWorld, V: SceneSource<W::Page>>(
     host: &mut RenderWorld<W, V>,
     declare: impl FnOnce() -> crate::HostApp,
     surface: Option<SurfaceProfile>,

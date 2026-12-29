@@ -80,6 +80,7 @@ FEATURE_TREES = (
     ("headless", "thrum-game", "", HEADLESS),
     ("multiplayer", "thrum-game", "multiplayer", MATCH),
     ("flat", "thrum-game", "multiplayer,interface,sound", FLAT),
+    ("platform", "thrum-app", "interface,gamepad,browser-capture,pinned-metal", FLAT_SHELL),
     ("flat-shell", "thrum-app", "interface,gamepad,browser-capture,pinned-metal", FLAT_SHELL),
     ("indoor", "thrum-game", "play,ui,sound,multiplayer", INDOOR),
     ("weather", "thrum-game", "play,ui,sound,multiplayer,weather", INDOOR | WEATHER),
@@ -502,8 +503,11 @@ def check_platform_sources(root):
     adapter = source("thrum-app/src/web/store.rs")
     if adapter.count('"http://exported.store"') != 1 or adapter.count("DevClient::new(BrowserFetch") != 1:
         errors.append("thrum-app/src/web/store.rs must own both store transports")
-    for path in ("thrum-game/src/game/play/web.rs", "thrum-app/src/sky/browser.rs"):
-        text = source(path)
+    for path in ("crates/thrum-game/src/game/play/web.rs", "tests/scene-kit/src/sky/browser.rs"):
+        if not (root / path).is_file():
+            errors.append(f"{path}: missing web store consumer")
+            continue
+        text = (root / path).read_text(encoding="utf-8")
         if any(needle in text for needle in ('"http://exported.store"', "struct ExportedStore", "DevClient::new(BrowserFetch")):
             errors.append(f"{path}: use the app shell's store adapter")
     return errors

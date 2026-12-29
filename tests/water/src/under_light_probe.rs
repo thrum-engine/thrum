@@ -4,7 +4,7 @@ use std::{
     error::Error,
     sync::{Arc, Mutex},
 };
-use thrum_app::sky::{Camera, ContentStatus, Controls, Look, MeshPlacement, SkyGame};
+use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look, MeshPlacement};
 use thrum_sea_model::{Cascade, Spectrum};
 use thrum_water::{Optics, Profile, Water};
 use thrum_water_model::{Bed, Body, BodyKind, Map, Stage};
@@ -40,7 +40,7 @@ impl Probe {
         })
     }
 
-    pub(crate) fn game(self) -> Result<SkyGame, Box<dyn Error>> {
+    pub(crate) fn game(self) -> Result<FixtureScene, Box<dyn Error>> {
         let shafts = matches!(self, Self::ClearWater | Self::ShadowedWater);
         let shadowed = matches!(self, Self::ShadowedBed | Self::ShadowedWater);
         let ripple = matches!(self, Self::RippleWithNet | Self::RippleWithoutNet);
@@ -105,7 +105,7 @@ impl Probe {
             let eye = if ripple { 0.85 } else { 0.25 };
             Camera::look_at([x, eye, 0.0], [x, 0.0, 0.01], 38.0)
         };
-        let game = SkyGame::new(controls, camera(-9.0), move |controls, sky| {
+        let game = FixtureScene::new(controls, camera(-9.0), move |controls, sky| {
             sky.camera = camera(controls.get(station));
             sky.sun_elevation_degrees = if ripple { 75.0 } else { 20.0 };
             sky.sun_azimuth_degrees = 90.0;

@@ -90,8 +90,8 @@ fn cloud_factor_is_linear_in_direct_sun_and_keeps_sky_light() {
 fn foam_capture(gpu: &thrum_test_support::Gpu, tau: f32, foam: bool) -> Vec<[f32; 3]> {
     use std::time::Duration;
     use support::Fixture;
-    use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame};
     use thrum_render::{runtime::CaptureLimits, synthetic::CaptureSource};
+    use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look};
     use thrum_water::foam::Hull;
 
     let mut water = water(Some((-1000.0, [-2.0; 2], 4.0)), true);
@@ -106,7 +106,7 @@ fn foam_capture(gpu: &thrum_test_support::Gpu, tau: f32, foam: bool) -> Vec<[f32
         1,
     )
     .expect("uniform field");
-    let game = SkyGame::new(
+    let game = FixtureScene::new(
         Controls::new(),
         Camera::look_at([0.0, 2.0, 0.0], [0.0, 0.0, 5.0], 65.0),
         |_, sky| {

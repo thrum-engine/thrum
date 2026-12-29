@@ -1170,6 +1170,13 @@ impl<G: MobileGame> Shell<G> {
         self.deliver_scene_request()
     }
 
+    #[cfg_attr(
+        not(feature = "interface"),
+        expect(
+            clippy::unnecessary_wraps,
+            reason = "only the interface route can fail to send input after admission"
+        )
+    )]
     fn deliver_scene_request(&mut self) -> Result<(), String> {
         if !self.replacing_scene
             && let (Some(input), Some(request)) = (&mut self.input, &self.pending_scene)

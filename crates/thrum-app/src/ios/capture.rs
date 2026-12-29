@@ -186,7 +186,7 @@ impl Recorder {
                 .interface
                 .map(|output| json!({"density":output.density,"insets":output.insets}));
             #[cfg(not(feature = "interface"))]
-            let interface_output = serde_json::Value::Null;
+            let interface_output = Value::Null;
             fs::write(path.join("identity.json"), json!({"session":self.next,"adapter":format!("{:?}",adapter.get_info()),
                 "downlevel":format!("{:?}",adapter.get_downlevel_capabilities()),"backend":"Metal",
                 "interface_output":interface_output,"surface_extent":request.extent,"surface_epoch":request.surface_generation,"device_generation":generation,

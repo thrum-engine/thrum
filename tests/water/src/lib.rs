@@ -17,7 +17,9 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use thrum_app::sky::{Camera, Controls, CookedMaterial, Display, Look, MeshPlacement, SkyGame};
+use thrum_scene_kit::sky::{
+    Camera, Controls, CookedMaterial, Display, FixtureScene, Look, MeshPlacement,
+};
 use thrum_sea_model::{Forcing, Spectrum, Swell};
 use thrum_water::{Profile, Water};
 use thrum_water_model::{Bed, Body, BodyKind, Map, Stage};
@@ -146,7 +148,7 @@ fn open_water_with_spectrum(
 /// Build the running scene with a 60 Hz world and Sun controls.
 /// # Errors
 /// Returns invalid controls, water declarations or clock settings.
-pub fn build() -> Result<SkyGame, Box<dyn Error>> {
+pub fn build() -> Result<FixtureScene, Box<dyn Error>> {
     build_with_report(false).map(|(game, _)| game)
 }
 /// Build the same scene with a preparation report for cost diagnostics.
@@ -154,7 +156,7 @@ pub fn build() -> Result<SkyGame, Box<dyn Error>> {
 /// Returns the same authored-data failures as `build`.
 /// # Panics
 /// Panics if the scene's map lock is poisoned or its bounded stage control is rejected.
-pub fn build_with_report(draw_float: bool) -> Result<(SkyGame, SharedReport), Box<dyn Error>> {
+pub fn build_with_report(draw_float: bool) -> Result<(FixtureScene, SharedReport), Box<dyn Error>> {
     build_paired(draw_float, true)
 }
 /// Build one arm of the paired scene: only the water contribution differs.
@@ -165,7 +167,7 @@ pub fn build_with_report(draw_float: bool) -> Result<(SkyGame, SharedReport), Bo
 pub fn build_paired(
     draw_float: bool,
     draw_water: bool,
-) -> Result<(SkyGame, SharedReport), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport), Box<dyn Error>> {
     build_open_sea(draw_float, draw_water, None, None)
 }
 
@@ -176,7 +178,7 @@ pub fn build_optics_sea(
     wind: island::Wind,
     draw_float: bool,
     draw_water: bool,
-) -> Result<(SkyGame, SharedReport), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport), Box<dyn Error>> {
     build_open_sea(draw_float, draw_water, Some(wind), None)
 }
 
@@ -187,7 +189,7 @@ pub fn build_optics_shade(
     wind: island::Wind,
     draw_float: bool,
     draw_water: bool,
-) -> Result<(SkyGame, SharedReport), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport), Box<dyn Error>> {
     let (game, report) = build_optics_sea(wind, draw_float, draw_water)?;
     let field = thrum_render::atmosphere::SunOpticalDepth::new(
         [2, 128],
@@ -209,7 +211,7 @@ fn sea_pitch(
     controls: &mut Controls,
     clouds: Option<clouds::Selection>,
     drop: f32,
-) -> Result<thrum_app::sky::Slider, Box<dyn Error>> {
+) -> Result<thrum_scene_kit::sky::Slider, Box<dyn Error>> {
     let limits = match clouds {
         Some(sky) if sky.front() => -55.0..=85.0,
         Some(_) => -55.0..=0.0,
@@ -227,7 +229,7 @@ pub(crate) fn build_open_sea(
     draw_water: bool,
     wind: Option<island::Wind>,
     clouds: Option<clouds::Selection>,
-) -> Result<(SkyGame, SharedReport), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport), Box<dyn Error>> {
     let mut controls = Controls::new();
     let front = clouds.is_some_and(clouds::Selection::front);
     let sun = controls
@@ -341,7 +343,7 @@ pub(crate) fn build_open_sea(
         water.optics_bodies().publish(&bounds);
     }
     let report = water.report();
-    let game = SkyGame::new(
+    let game = FixtureScene::new(
         controls,
         Camera::look_at(
             sea_camera_position(2.0, 90.0),
@@ -398,7 +400,9 @@ pub(crate) fn build_open_sea(
         game
     };
     let game = if draw_water {
-        game.with_contribution(Box::new(water), || thrum_app::sky::ContentStatus::Drawn(1))
+        game.with_contribution(Box::new(water), || {
+            thrum_scene_kit::sky::ContentStatus::Drawn(1)
+        })
     } else {
         game
     };

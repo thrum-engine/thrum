@@ -2,12 +2,12 @@ use super::{Event, Passage, Scene, Selection};
 use crate::shore::Site;
 use std::time::Duration;
 use std::{error::Error, sync::Arc};
-use thrum_app::sky::ContentStatus;
 use thrum_cloud_model::{
     Affinity, AirMotion, Error as WeatherError, Fog, Ground, GroundProfile, State,
 };
 use thrum_clouds::{GroundConfig, Shade};
 use thrum_render::{atmosphere::Aerosol, extract::SourceTick};
+use thrum_scene_kit::sky::ContentStatus;
 
 mod broken;
 use broken::Station;

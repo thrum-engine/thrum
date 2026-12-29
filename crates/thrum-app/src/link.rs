@@ -25,12 +25,11 @@ use thrum_render::{
 };
 
 use crate::{
-    Game,
+    ContentStatus, Game,
     offscreen::{
         Offscreen, OffscreenError,
         pixel::{PixelError, RESTORE_WAIT, identity},
     },
-    sky::ContentStatus,
 };
 
 mod request;
@@ -712,6 +711,3 @@ fn say(link: &mut Link, answering: &mut Option<(u64, Instant)>, tick: u64, part:
         *heard = Instant::now();
     }
 }
-
-#[cfg(test)]
-mod tests;

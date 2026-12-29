@@ -4,7 +4,7 @@ use crate::support;
 #[cfg(target_os = "macos")]
 use crate::support::island;
 use std::sync::{Arc, Mutex};
-use thrum_app::sky::{Camera, ContentStatus, Controls, Look, MeshPlacement, SkyGame};
+use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look, MeshPlacement};
 use thrum_water_model::Map;
 
 thrum_test_support::macos_gpu_test! {
@@ -141,7 +141,7 @@ fn no_lower_sea_sheet_is_hidden_under_the_lake() {
         let eye = [183.0, 8.7, 5.0];
         let target = [183.0, 17.0, 4.999];
         let camera = Camera::look_at(eye, target, 50.0);
-        let game = SkyGame::new(Controls::new(), camera, |_, sky| {
+        let game = FixtureScene::new(Controls::new(), camera, |_, sky| {
             sky.temporal_inputs = true;
             sky.sun_elevation_degrees = 60.0;
         }).with_look(Look::reference())

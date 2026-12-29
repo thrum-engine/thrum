@@ -4,14 +4,12 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use thrum_app::{
-    offscreen::{
-        Offscreen,
-        writer::{ImageWriter, SpoolEncoding},
-    },
-    sky::SkyGame,
+use thrum_app::offscreen::{
+    Offscreen,
+    writer::{ImageWriter, SpoolEncoding},
 };
 use thrum_render::runtime::{CaptureLimits, FrameSample, FrameWorld, SceneSource};
+use thrum_scene_kit::sky::FixtureScene;
 
 // Even a stalled writer can retain this complete interval in its finite queue.
 // Keep ordinary elapsed-time stepping and pan speed; bound the observer, not time.
@@ -64,12 +62,12 @@ fn dive_view(route: &str) -> Option<(f64, f64)> {
 }
 
 fn fill_footfall_yard(
-    runtime: &mut Offscreen<SkyGame>,
+    runtime: &mut Offscreen<FixtureScene>,
     device: &wgpu::Device,
     map: &water_scene::SharedMap,
     route: &str,
 ) -> f64 {
-    let submit = |runtime: &mut Offscreen<SkyGame>, time| {
+    let submit = |runtime: &mut Offscreen<FixtureScene>, time| {
         runtime
             .step_at(Duration::from_secs_f64(time))
             .expect("advance yard preroll");
@@ -1509,7 +1507,7 @@ pub(super) fn capture(gpu: &thrum_test_support::Gpu, directory: &Path) -> Value 
     receipt
 }
 fn drain(
-    runtime: &mut Offscreen<SkyGame>,
+    runtime: &mut Offscreen<FixtureScene>,
     writer: &ImageWriter,
     frames: &mut Vec<Value>,
     completed: &mut BTreeMap<u64, FrameSample>,

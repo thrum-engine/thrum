@@ -91,7 +91,7 @@ thrum_test_support::macos_gpu_test! {
 fn an_omitted_wave_field_leaves_the_map_and_body_query_running() {
     use std::time::Duration;
     use support::optics::{Rig, camera, sun, water_with_spectrum};
-    use thrum_app::sky::StillWorld;
+    use thrum_scene_kit::sky::StillWorld;
     use thrum_render::{extract::SourceTick, runtime::FrameWorld};
     use thrum_water::{Optics, OpticsPaths, Profile, interaction, query::{BodyQuery, QueryLimits, QueryPoint}};
 

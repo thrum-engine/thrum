@@ -1,0 +1,48 @@
+[package]
+name = "thrum-scene-kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Frozen scene fixtures for host, material and store tests"
+autotests = false
+
+[lints]
+workspace = true
+
+[features]
+dev-link = ["thrum-app/dev-link", "live-shaders"]
+live-shaders = ["thrum-app/live-shaders"]
+browser-capture = ["thrum-app/browser-capture"]
+
+[dependencies]
+thrum-app = { path = "../../crates/thrum-app" }
+thrum-asset-gpu = { path = "../../crates/thrum-asset-gpu" }
+thrum-controls = { path = "../../crates/thrum-controls" }
+thrum-core = { path = "../../crates/thrum-core" }
+thrum-render = { path = "../../crates/thrum-render" }
+wgpu = { version = "=30.0.1", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+pollster = "=1.0.1"
+serde_json = "=1.0.154"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+thrum-asset = { path = "../../crates/thrum-asset" }
+wasm-bindgen = "=0.2.129"
+wasm-bindgen-futures = "=0.4.79"
+js-sys = "=0.3.106"
+web-sys = { version = "=0.3.106", features = ["HtmlCanvasElement", "Performance", "Window"] }
+
+[dev-dependencies]
+thrum-test-support = { path = "../../crates/thrum-test-support", features = ["render"] }
+pollster = "=1.0.1"
+thrum-asset = { path = "../../crates/thrum-asset" }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] }
+
+[[test]]
+name = "it"
+path = "tests/it.rs"

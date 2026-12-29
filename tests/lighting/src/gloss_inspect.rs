@@ -13,12 +13,12 @@ use thrum_app::{
         Offscreen,
         clock::{OpportunityClock, Timebase},
     },
-    sky::SkyGame,
 };
 use thrum_render::{
     governor::DisplayRecord,
     runtime::{CaptureLimits, SubmittedImage},
 };
+use thrum_scene_kit::sky::FixtureScene;
 
 const EXTENT: [u32; 2] = [1920, 1080];
 const SETTLE: usize = 24;
@@ -32,7 +32,7 @@ const HOURS: [(&str, f32, f32); 4] = [
     ("twilight", -3.0, 180.0),
     ("twilight-side", -3.0, 270.0),
 ];
-type Scene = Offscreen<SkyGame>;
+type Scene = Offscreen<FixtureScene>;
 type Failure = Box<dyn std::error::Error>;
 
 /// `only` limits the run to one sky, `clear` or `cloud`.

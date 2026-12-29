@@ -139,7 +139,12 @@ fn walk_clouds() -> Option<water_scene::clouds::Selection> {
 }
 
 #[cfg(target_os = "macos")]
-fn proof_game(water: bool) -> (thrum_app::sky::SkyGame, water_scene::SharedReport) {
+fn proof_game(
+    water: bool,
+) -> (
+    thrum_scene_kit::sky::FixtureScene,
+    water_scene::SharedReport,
+) {
     match settings() {
         Settings::Walk { site, temporal } => {
             water_scene::shore::build(site, temporal, Some(&support::river_store()), walk_clouds())
@@ -222,18 +227,18 @@ fn proof_game(water: bool) -> (thrum_app::sky::SkyGame, water_scene::SharedRepor
         }
         Settings::OpticsSea(wind) => water_scene::build_optics_sea(
             wind,
-            std::env::var_os(thrum_app::sky::STORE_VARIABLE).is_some(),
+            std::env::var_os(thrum_scene_kit::sky::STORE_VARIABLE).is_some(),
             water,
         )
         .expect("optics sea"),
         Settings::OpticsShade(wind) => water_scene::build_optics_shade(
             wind,
-            std::env::var_os(thrum_app::sky::STORE_VARIABLE).is_some(),
+            std::env::var_os(thrum_scene_kit::sky::STORE_VARIABLE).is_some(),
             water,
         )
         .expect("optics shade"),
         Settings::OpenSea => water_scene::build_paired(
-            std::env::var_os(thrum_app::sky::STORE_VARIABLE).is_some(),
+            std::env::var_os(thrum_scene_kit::sky::STORE_VARIABLE).is_some(),
             water,
         )
         .expect("open sea"),
@@ -242,7 +247,7 @@ fn proof_game(water: bool) -> (thrum_app::sky::SkyGame, water_scene::SharedRepor
 
 /// Keep the same authored mesh submissions in the wet and dry cost arms.
 #[cfg(target_os = "macos")]
-fn shadow_calibration() -> Vec<thrum_app::sky::MeshPlacement> {
+fn shadow_calibration() -> Vec<thrum_scene_kit::sky::MeshPlacement> {
     // The open sea has almost no opaque casters. Metal can return inverted
     // or zero counters for its empty Sun passes and discard the whole batch.
     // Submerged casters at several scales leave the real graph and timing
@@ -253,7 +258,7 @@ fn shadow_calibration() -> Vec<thrum_app::sky::MeshPlacement> {
     .into_iter()
     .map(|distance| {
         let scale = (distance * 0.06_f32).max(1.0);
-        thrum_app::sky::MeshPlacement::new("meshes/rock", "textures/white")
+        thrum_scene_kit::sky::MeshPlacement::new("meshes/rock", "textures/white")
             .at([150.0 + distance * 0.58, -2.0 * scale, 32.0 - distance * 0.8])
             .scale(scale)
     })
@@ -277,7 +282,7 @@ fn floating_game(
         ..
     } = floating;
     if let Some(route) = floating.wake {
-        let cooked = std::env::var_os(thrum_app::sky::STORE_VARIABLE).is_some();
+        let cooked = std::env::var_os(thrum_scene_kit::sky::STORE_VARIABLE).is_some();
         let demo = water_scene::settings::Wake {
             whitewater: foam,
             ..route
@@ -580,13 +585,13 @@ fn driver(gpu: &thrum_test_support::Gpu) {
         let (game, report) = proof_game(true);
         let game = if let Some(depth) = &surface_eye {
             game.with_contribution(Box::new(depth.contribution([2560, 1440])), || {
-                thrum_app::sky::ContentStatus::Drawn(1)
+                thrum_scene_kit::sky::ContentStatus::Drawn(1)
             })
         } else {
             game
         };
         let mut fixture = support::Fixture::from_game(gpu, extent, game, report);
-        if std::env::var_os(thrum_app::sky::STORE_VARIABLE).is_some() {
+        if std::env::var_os(thrum_scene_kit::sky::STORE_VARIABLE).is_some() {
             fixture.warm_cooked();
         }
         fixture
@@ -706,7 +711,8 @@ fn driver(gpu: &thrum_test_support::Gpu) {
                     }
                     let mut fixture =
                         support::Fixture::from_game(gpu, extent, scene.game, scene.report);
-                    if (foam || gale) && std::env::var_os(thrum_app::sky::STORE_VARIABLE).is_some()
+                    if (foam || gale)
+                        && std::env::var_os(thrum_scene_kit::sky::STORE_VARIABLE).is_some()
                     {
                         fixture.warm_cooked();
                     }
@@ -991,7 +997,7 @@ fn driver(gpu: &thrum_test_support::Gpu) {
                         let pitch = if name == "noon" { -33.024 } else { -18.004 };
                         (format!("{name}-{height}"), format!(r#"{{"camera.height":{height},"camera.bearing":90,"camera.pitch":{pitch},"sun.elevation":{sun}}}"#), 10.0)
                     })).collect();
-                if std::env::var_os(thrum_app::sky::STORE_VARIABLE).is_some() {
+                if std::env::var_os(thrum_scene_kit::sky::STORE_VARIABLE).is_some() {
                     views.push((
                         "submerged-noon-6".into(),
                         r#"{"camera.height":6,"camera.bearing":90,"camera.pitch":-33.024,"sun.elevation":60}"#.into(),

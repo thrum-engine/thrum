@@ -68,7 +68,7 @@ fn the_advected_water_row_keeps_the_island_shore_in_world_space() {
         let game = scene
             .game
             .with_contribution(Box::new(depth.contribution(extent)), || {
-                thrum_app::sky::ContentStatus::Drawn(1)
+                thrum_scene_kit::sky::ContentStatus::Drawn(1)
             });
         let mut scene = Fixture::from_game(&gpu, extent, game, scene.report);
         scene.warm_cooked();
@@ -99,7 +99,8 @@ fn the_advected_water_row_keeps_the_island_shore_in_world_space() {
 #[cfg(target_os = "macos")]
 fn accepted_lake_stage_updates_the_weather_surface_at_a_held_tick() {
     use support::Fixture;
-    use thrum_app::{Game, sky::SkyGame};
+    use thrum_app::Game;
+    use thrum_scene_kit::sky::FixtureScene;
     use water_scene::{clouds::Selection, island::Wind};
 
     {
@@ -138,14 +139,14 @@ fn accepted_lake_stage_updates_the_weather_surface_at_a_held_tick() {
         // the window has already accepted a newer value before these frames.
         for (stage, edits) in edits {
             map.set_stage(1, stage).expect("accepted stage");
-            SkyGame::apply(&mut fixture.host, edits.clone()).expect("apply frame request");
+            FixtureScene::apply(&mut fixture.host, edits.clone()).expect("apply frame request");
             assert_eq!(fixture.frame_without_timings(0.0).tick, 0);
             let current = weather.ground_surface().expect("published surface");
             let lake = [180.0, 5.0];
             let water = map.sample(lake).expect("water row").row.level;
             let [height, _, shore] = current.sample(lake);
             assert!((height - water).abs() < 1e-6 && shore > 0.0);
-            SkyGame::apply(&mut fixture.host, edits).expect("replay frame request");
+            FixtureScene::apply(&mut fixture.host, edits).expect("replay frame request");
             assert!(std::sync::Arc::ptr_eq(
                 &current,
                 &weather.ground_surface().expect("unchanged surface")

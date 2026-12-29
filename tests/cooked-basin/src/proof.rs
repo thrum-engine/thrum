@@ -11,19 +11,17 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use thrum_app::{
-    offscreen::{
-        Offscreen,
-        clock::{OpportunityClock, Timebase},
-    },
-    sky::{SkyGame, headless_device},
+use thrum_app::offscreen::{
+    Offscreen,
+    clock::{OpportunityClock, Timebase},
 };
 use thrum_asset_gpu::CookedStats;
 use thrum_render::runtime::{CaptureLimits, FrameSample, SubmittedImage};
+use thrum_scene_kit::sky::{FixtureScene, headless_device};
 
 use crate::scene::{self, Arm, EXTENT, ROUTE_SECONDS, SUN};
 
-type Host = Offscreen<SkyGame>;
+type Host = Offscreen<FixtureScene>;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type Stats = Arc<Mutex<CookedStats>>;
 const WAIT: Duration = Duration::from_secs(30);

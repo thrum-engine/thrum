@@ -43,6 +43,7 @@ members = [
     "examples/lighthouse",
     "tests/mirror",
     "tests/lighting",
+    "tests/scene-kit",
     "tests/cooked-cliff",
     "tests/cooked-basin",
     "tests/contact-grove",

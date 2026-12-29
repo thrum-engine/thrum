@@ -213,7 +213,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use thrum_app::sky::{Camera, ContentStatus, Controls, Look, MeshPlacement, SkyGame};
+use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look, MeshPlacement};
 
 /// The outlet float starts beyond the source join.
 pub const OUTLET_RELEASE: [f64; 2] = [218.0, 5.0];
@@ -292,7 +292,7 @@ pub const VIEWS: [(&str, Camera); 19] = [
 /// Selected river scene and the observations used by its target checks.
 pub struct Scene {
     /// The normal window and web scene.
-    pub game: SkyGame,
+    pub game: FixtureScene,
     /// Latest water resource report.
     pub report: crate::SharedReport,
     /// The shared map sampled by float queries and water.
@@ -499,11 +499,11 @@ fn build_selection(
 }
 
 fn spring_banks(
-    game: SkyGame,
+    game: FixtureScene,
     map: crate::SharedMap,
     wind: glam::DVec2,
     effect: &mut thrum_water::Water,
-) -> Result<SkyGame, thrum_water::WaterError> {
+) -> Result<FixtureScene, thrum_water::WaterError> {
     use crate::shore::BankFilm;
     let (mut line, mut revision, mut shore, film, contacts) = {
         let water = map.lock().expect("spring banks");
@@ -533,7 +533,7 @@ fn spring_banks(
 /// The river selection's controls over the smallest world that shows what they do.
 pub struct ControlsWorld {
     /// The selection's controls and update, drawing only the water.
-    pub game: SkyGame,
+    pub game: FixtureScene,
     /// Latest water resource report.
     pub report: crate::SharedReport,
     /// The shared map the controls edit.
@@ -595,7 +595,7 @@ fn selection_game(
     fall: Option<FallViews>,
     flow: bool,
     quality: thrum_water::quality::Control,
-) -> Result<SkyGame, Box<dyn Error>> {
+) -> Result<FixtureScene, Box<dyn Error>> {
     let falls = fall.is_some();
     let [low, high] = spring.gauge_range();
     let spring_samples = spring.gauges();
@@ -660,7 +660,7 @@ fn selection_game(
     let initial = fall.as_ref().map_or(VIEWS[0].1, |fall| fall.cameras[0]);
     let previous = std::cell::Cell::new(None::<(usize, bool)>);
     let epoch = std::cell::Cell::new(0_u64);
-    let game = SkyGame::new(controls, initial, move |values, sky| {
+    let game = FixtureScene::new(controls, initial, move |values, sky| {
         if let Some(control) = &depth {
             control.apply(values);
         }
@@ -973,7 +973,7 @@ fn scenery(bed: &Bed) -> Vec<MeshPlacement> {
                 MeshPlacement::new(mesh, "textures/white")
                     .at([x, height as f32, z])
                     .scale(scale)
-                    .material(thrum_app::sky::CookedMaterial {
+                    .material(thrum_scene_kit::sky::CookedMaterial {
                         base_colour: colour,
                         roughness: 0.9,
                         metalness: 0.0,
@@ -998,7 +998,7 @@ fn scenery(bed: &Bed) -> Vec<MeshPlacement> {
             MeshPlacement::new("meshes/rock", "textures/white")
                 .at([x, height as f32 - inset, z])
                 .scale(scale)
-                .material(thrum_app::sky::CookedMaterial {
+                .material(thrum_scene_kit::sky::CookedMaterial {
                     base_colour: [0.25, 0.235, 0.203, 1.0],
                     roughness: 0.97,
                     metalness: 0.0,

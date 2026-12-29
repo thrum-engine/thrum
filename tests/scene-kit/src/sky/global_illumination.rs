@@ -1,7 +1,7 @@
 //! LIGHTING: a sky game's global illumination request and what it resolved to.
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::GameError;
+use thrum_app::GameError;
 use thrum_render::capabilities::{
     GlobalIlluminationRequest, GlobalIlluminationSelection, ReflectionsSelection,
 };
@@ -21,7 +21,7 @@ pub(super) fn check(request: GlobalIlluminationRequest) -> Result<(), GameError>
     }
 }
 
-/// A shared read-only handle to a [`SkyGame`](super::SkyGame)'s global illumination: what
+/// A shared read-only handle to a [`FixtureScene`](super::FixtureScene)'s global illumination: what
 /// the scene asked for, what it resolved to and why. Clone it before the game moves into a
 /// shell; it reads `None` until a scene is prepared.
 #[derive(Clone, Debug, Default)]
@@ -40,7 +40,7 @@ impl GlobalIlluminationObserver {
     }
 }
 
-/// A shared read-only handle to a [`SkyGame`](super::SkyGame)'s reflections: what
+/// A shared read-only handle to a [`FixtureScene`](super::FixtureScene)'s reflections: what
 /// the scene asked for and what it resolved to.
 #[derive(Clone, Debug, Default)]
 pub struct ReflectionsObserver(Arc<Mutex<Option<ReflectionsSelection>>>);

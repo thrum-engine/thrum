@@ -178,7 +178,7 @@ pub fn end(program: &str, stop: &Stop) -> ! {
 
 /// Go on only if this process was started with what the program takes.
 #[cfg(target_os = "macos")]
-pub(crate) fn admit(config: &crate::Config, notes: &[&str]) {
+pub fn admit(config: &crate::Config, notes: &[&str]) {
     let Some(takes) = config.arguments else {
         return;
     };

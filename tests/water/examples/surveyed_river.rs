@@ -176,7 +176,9 @@ fn variances(spectrum: &thrum_sea_model::Spectrum) -> Result<[f64; 4], thrum_sea
 #[cfg(target_os = "macos")]
 fn main() -> Result<(), Box<dyn Error>> {
     use thrum_app::offscreen::Offscreen;
-    use thrum_app::sky::{Camera, ContentStatus, Controls, Look, SkyGame, headless_device_for};
+    use thrum_scene_kit::sky::{
+        Camera, ContentStatus, Controls, FixtureScene, Look, headless_device_for,
+    };
     const FRAMES: u32 = 120;
 
     let registered = !std::env::args().any(|a| a == "--unregistered");
@@ -189,7 +191,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         thrum_water::Water::mapped(Arc::clone(&map), spectrum, thrum_water::Profile::default())?;
     let report = water.report();
     let camera = Camera::look_at([0., 6., -24.], [0., 0., 4.], 60.);
-    let game = SkyGame::new(Controls::new(), camera, |_, _| {})
+    let game = FixtureScene::new(Controls::new(), camera, |_, _| {})
         .with_look(Look::reference())
         .with_ground(None)
         .with_tick_duration(Duration::from_secs(1) / 60)?

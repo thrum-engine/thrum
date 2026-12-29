@@ -8,7 +8,7 @@ use crate::support::{Fixture, island::with_cooked_island, river_store};
     reason = "a local XZ camera converted to render metres"
 )]
 fn observe(gpu: &thrum_test_support::Gpu, river: bool) {
-    use thrum_app::sky::Camera;
+    use thrum_scene_kit::sky::Camera;
     use thrum_test_support::readback::{Mip, texture};
     use water_scene::{
         island::{Wind, observe_rain},
@@ -139,7 +139,7 @@ fn river_skips_and_splits(){
 #[cfg(target_os = "macos")]
 fn cross_pool(gpu: &thrum_test_support::Gpu) {
     use std::sync::{Arc, Mutex};
-    use thrum_app::sky::Camera;
+    use thrum_scene_kit::sky::Camera;
     use thrum_test_support::readback::{Mip, texture};
     use water_scene::{island::Wind, river::observe_river};
     let tap = thrum_water::LensTap::default();

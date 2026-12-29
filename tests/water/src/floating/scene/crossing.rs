@@ -3,7 +3,7 @@
 
 use super::{Body, Hull};
 use glam::DVec3;
-use thrum_app::sky::Camera;
+use thrum_scene_kit::sky::Camera;
 
 pub(super) fn fleet(leader: Body, level: f64, heading: f64) -> [Body; 3] {
     let course = leader.rotation * DVec3::X;

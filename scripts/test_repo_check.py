@@ -26,12 +26,13 @@ class PlatformSources(unittest.TestCase):
             "thrum-cli/src/launch/ios.rs": "static OTHER_SOURCE: &str = unrelated;",
             "thrum-cli/src/export/ios.rs": "fs::write(out, OTHER_SOURCE)",
             "thrum-game/src/game/play/web.rs": "struct ExportedStore {}",
-            "thrum-app/src/sky/browser.rs": "DevClient::new(BrowserFetch, origin)",
+            "tests/scene-kit/src/sky/browser.rs": "DevClient::new(BrowserFetch, origin)",
         }
         original = Path.read_text
         for path, replacement in paths.items():
             def changed(file, *args, **kwargs):
-                return replacement if file == root / "crates" / path else original(file, *args, **kwargs)
+                target = root / path if path.startswith("tests/") else root / "crates" / path
+                return replacement if file == target else original(file, *args, **kwargs)
             with self.subTest(path=path), patch.object(Path, "read_text", changed):
                 self.assertEqual(len(repo_check.check_platform_sources(root)), 1)
 

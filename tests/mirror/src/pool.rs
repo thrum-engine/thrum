@@ -3,8 +3,8 @@ use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
 };
-use thrum_app::sky::Camera;
 use thrum_render::binding;
+#[cfg(not(target_arch = "wasm32"))]
 use thrum_render::contribution::FeatureEffects as _;
 use thrum_render::{
     atmosphere::EnvironmentProducts,
@@ -16,6 +16,7 @@ use thrum_render::{
     },
     synthetic::SyntheticView,
 };
+use thrum_scene_kit::sky::Camera;
 use wgpu::util::DeviceExt;
 
 const PASS: &str = "mirror pool";

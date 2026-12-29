@@ -1,5 +1,5 @@
 //! Player eye, heading and pitch on the same world clock as the rain.
-use thrum_app::sky::Camera;
+use thrum_scene_kit::sky::Camera;
 
 // Start of the crouch. Lean back another three centimetres at a time.
 const CROUCH_Z: f32 = 6.25;

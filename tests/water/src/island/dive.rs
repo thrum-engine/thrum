@@ -16,8 +16,8 @@ use std::{
     },
     time::Duration,
 };
-use thrum_app::sky::{
-    Camera, ContentStatus, Controls, CookedMaterial, Look, MeshPlacement, SkyGame,
+use thrum_scene_kit::sky::{
+    Camera, ContentStatus, Controls, CookedMaterial, FixtureScene, Look, MeshPlacement,
 };
 use thrum_sea_model::{Forcing, LongWaves, Spectrum};
 use thrum_water::{Optics, OverlaySelection, Water};
@@ -170,7 +170,7 @@ pub fn build_dive(
     wind: Wind,
     site: DiveSite,
     draw_water: bool,
-) -> Result<(SkyGame, SharedReport), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport), Box<dyn Error>> {
     build(wind, site, draw_water, true, true, DiveGeometry::Cooked)
 }
 
@@ -178,7 +178,7 @@ pub fn build_dive(
 /// # Errors
 /// Returns invalid map, spectrum, or control declarations.
 #[doc(hidden)]
-pub fn build_dive_controls(wind: Wind) -> Result<(SkyGame, SharedReport), Box<dyn Error>> {
+pub fn build_dive_controls(wind: Wind) -> Result<(FixtureScene, SharedReport), Box<dyn Error>> {
     controls_dive(wind, Run::Live(None))
 }
 
@@ -188,7 +188,7 @@ pub fn build_dive_controls(wind: Wind) -> Result<(SkyGame, SharedReport), Box<dy
 #[doc(hidden)]
 pub fn record_dive_controls(
     wind: Wind,
-) -> Result<(SkyGame, SharedReport, ForcingCapture), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport, ForcingCapture), Box<dyn Error>> {
     let capture = ForcingCapture::high_lake();
     let (game, report) = controls_dive(wind, Run::Live(Some(capture.clone())))?;
     Ok((game, report, capture))
@@ -202,7 +202,7 @@ pub fn record_dive_controls(
 pub fn record_dive_preparation(
     wind: Wind,
     delays: [u64; 3],
-) -> Result<(SkyGame, SharedReport, ForcingCapture), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport, ForcingCapture), Box<dyn Error>> {
     let capture = ForcingCapture::high_lake();
     let (game, report) = controls_dive(wind, Run::Scheduled(capture.clone(), delays))?;
     Ok((game, report, capture))
@@ -215,13 +215,13 @@ pub fn record_dive_preparation(
 pub fn replay_dive_controls(
     wind: Wind,
     recording: ForcingRecording,
-) -> Result<(SkyGame, SharedReport, ForcingCapture), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport, ForcingCapture), Box<dyn Error>> {
     let capture = ForcingCapture::high_lake();
     let (game, report) = controls_dive(wind, Run::Replay(recording, capture.clone()))?;
     Ok((game, report, capture))
 }
 
-fn controls_dive(wind: Wind, run: Run) -> Result<(SkyGame, SharedReport), Box<dyn Error>> {
+fn controls_dive(wind: Wind, run: Run) -> Result<(FixtureScene, SharedReport), Box<dyn Error>> {
     build(
         wind,
         DiveSite::HighLake,
@@ -238,7 +238,7 @@ fn controls_dive(wind: Wind, run: Run) -> Result<(SkyGame, SharedReport), Box<dy
 pub fn build_dive_cost(
     wind: Wind,
     site: DiveSite,
-) -> Result<(SkyGame, SharedReport), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport), Box<dyn Error>> {
     build(wind, site, true, false, false, DiveGeometry::Cooked)
 }
 
@@ -249,7 +249,7 @@ pub fn build_dive_light_cost(
     wind: Wind,
     site: DiveSite,
     under_light: bool,
-) -> Result<(SkyGame, SharedReport), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport), Box<dyn Error>> {
     build(wind, site, true, true, under_light, DiveGeometry::Cooked)
 }
 
@@ -259,7 +259,7 @@ pub fn build_dive_light_cost(
 pub fn build_dive_shade(
     wind: Wind,
     site: DiveSite,
-) -> Result<(SkyGame, SharedReport), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport), Box<dyn Error>> {
     let (game, report) = build_dive(wind, site, true)?;
     let shade = thrum_render::atmosphere::SunOpticalDepth::new(
         [2, 2],
@@ -284,7 +284,7 @@ fn build(
     draw_craft: bool,
     under_light: bool,
     geometry: DiveGeometry,
-) -> Result<(SkyGame, SharedReport), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport), Box<dyn Error>> {
     let (terrain, run) = match geometry {
         DiveGeometry::Cooked => (true, Run::Live(None)),
         DiveGeometry::CraftOnly(run) => (false, run),
@@ -457,7 +457,7 @@ fn dive_camera_game(
     meter_field: Option<Field>,
     optics: Optics,
     live: Option<(Wind, PreparedTarget, SharedField, OverlaySelection, Run)>,
-) -> Result<SkyGame, Box<dyn Error>> {
+) -> Result<FixtureScene, Box<dyn Error>> {
     let mut controls = Controls::new();
     let depth = controls
         .slider("camera.depth", "Depth (m)", -2.0..=max_depth)
@@ -522,7 +522,7 @@ fn dive_camera_game(
     let initial_camera = camera(eye_at_surface, initial_depth, 45.0, 90.0, 105.0);
     let presentation_camera = Arc::new(Mutex::new((initial_camera, 0.0)));
     let edited_camera = Arc::clone(&presentation_camera);
-    let game = SkyGame::new(controls, initial_camera, move |controls, sky| {
+    let game = FixtureScene::new(controls, initial_camera, move |controls, sky| {
         let heading = controls.get(bearing);
         let (east, south) = heading.to_radians().sin_cos();
         let distance = controls.get(setback);
@@ -608,13 +608,13 @@ fn dive_camera_game(
 }
 
 fn with_live_camera(
-    game: SkyGame,
+    game: FixtureScene,
     field: SharedField,
     camera: Arc<Mutex<(Camera, f32)>>,
     optics: Optics,
     step: Duration,
     initial_level: f32,
-) -> SkyGame {
+) -> FixtureScene {
     let camera_field = SharedField::clone(&field);
     let downwelling = optics.downwelling.map(f64::from);
     game.with_endpoint_camera(move |source, alpha| {

@@ -571,6 +571,7 @@ dependencies = [
  "pollster",
  "thrum-app",
  "thrum-render",
+ "thrum-scene-kit",
  "web-sys",
  "wgpu",
 ]
@@ -584,6 +585,7 @@ dependencies = [
  "thrum-app",
  "thrum-asset-gpu",
  "thrum-render",
+ "thrum-scene-kit",
  "web-sys",
  "wgpu",
 ]
@@ -596,6 +598,7 @@ dependencies = [
  "thrum-app",
  "thrum-asset-gpu",
  "thrum-render",
+ "thrum-scene-kit",
  "web-sys",
  "wgpu",
 ]
@@ -609,6 +612,7 @@ dependencies = [
  "thrum-app",
  "thrum-asset-gpu",
  "thrum-render",
+ "thrum-scene-kit",
  "web-sys",
  "wgpu",
 ]
@@ -916,6 +920,7 @@ dependencies = [
  "thrum-game",
  "thrum-link",
  "thrum-render",
+ "thrum-scene-kit",
  "thrum-test-support",
  "thrum-transport",
  "v1-game",
@@ -1074,6 +1079,7 @@ dependencies = [
  "thrum-asset-gpu",
  "thrum-core",
  "thrum-render",
+ "thrum-scene-kit",
  "thrum-sim3d",
  "wgpu",
 ]
@@ -1875,6 +1881,7 @@ dependencies = [
  "thrum-core",
  "thrum-dynamics3d",
  "thrum-render",
+ "thrum-scene-kit",
  "wgpu",
 ]
 
@@ -2076,6 +2083,7 @@ dependencies = [
  "thrum-asset",
  "thrum-asset-gpu",
  "thrum-render",
+ "thrum-scene-kit",
  "thrum-test-support",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -3177,6 +3185,7 @@ version = "0.1.0"
 dependencies = [
  "thrum-app",
  "thrum-asset",
+ "thrum-scene-kit",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -3810,7 +3819,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "thrum-asset",
- "thrum-asset-gpu",
  "thrum-controls",
  "thrum-core",
  "thrum-link",
@@ -4168,6 +4176,7 @@ name = "thrum-lighthouse"
 version = "0.1.0"
 dependencies = [
  "thrum-app",
+ "thrum-scene-kit",
 ]
 
 [[package]]
@@ -4320,6 +4329,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "thrum-scene-kit"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "pollster",
+ "serde_json",
+ "thrum-app",
+ "thrum-asset",
+ "thrum-asset-gpu",
+ "thrum-controls",
+ "thrum-core",
+ "thrum-render",
+ "thrum-test-support",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "thrum-scenery"
 version = "0.1.0"
 
@@ -4379,6 +4409,7 @@ name = "thrum-starter"
 version = "0.1.0"
 dependencies = [
  "thrum-app",
+ "thrum-scene-kit",
 ]
 
 [[package]]
@@ -4386,6 +4417,7 @@ name = "thrum-stones"
 version = "0.1.0"
 dependencies = [
  "thrum-app",
+ "thrum-scene-kit",
 ]
 
 [[package]]
@@ -4784,6 +4816,7 @@ dependencies = [
  "thrum-rain-model",
  "thrum-render",
  "thrum-river-model",
+ "thrum-scene-kit",
  "thrum-sea-model",
  "thrum-sim3d",
  "thrum-test-support",
@@ -5069,6 +5102,7 @@ dependencies = [
  "thrum-rain-model",
  "thrum-render",
  "thrum-river-model",
+ "thrum-scene-kit",
  "thrum-sea",
  "thrum-sea-model",
  "thrum-test-support",

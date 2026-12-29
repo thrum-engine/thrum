@@ -1,7 +1,6 @@
 //! CONTENT-LOOP WP24's browser probe: open the portable recipe with or without its texture
 //! compression opt-in, choose profiles from the enabled device before fetching, and report what
 //! was fetched, what the loader made resident and the colour a submitted draw sampled.
-use thrum_app::sky::StillWorld;
 use thrum_asset::{BrowserFetch, DevClient, Profile};
 use thrum_asset_gpu::{
     CookedAssets, CookedConfig, CookedDrawPath, CookedSource, LeaseRequest, MeshPlacement,
@@ -14,6 +13,7 @@ use thrum_render::{
     runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
 };
+use thrum_scene_kit::sky::StillWorld;
 use wasm_bindgen::prelude::*;
 
 const EXTENT: [u32; 2] = [64, 64];

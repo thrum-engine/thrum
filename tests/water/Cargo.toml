@@ -12,12 +12,13 @@ autotests = false
 doctest = false
 
 [features]
-browser-capture = ["thrum-app/browser-capture"]
+browser-capture = ["thrum-scene-kit/browser-capture"]
 
 [lints]
 workspace = true
 
 [dependencies]
+thrum-scene-kit = { path = "../scene-kit" }
 thrum-cloud-model = { path = "../../crates/thrum-cloud-model" }
 thrum-clouds = { path = "../../crates/thrum-clouds" }
 thrum-app = { path = "../../crates/thrum-app" }

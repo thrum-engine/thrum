@@ -290,9 +290,9 @@ fn standing_mirror_pair(gpu: &thrum_test_support::Gpu, directory: &Path) -> Valu
 pub(super) fn basin_film(gpu: &thrum_test_support::Gpu, directory: &Path, pond: bool) -> Value {
     let extent = BASIN_EXTENT;
     let camera = if pond {
-        thrum_app::sky::Camera::look_at([104.5, 11.3, 84.5], [105.425, 10.61, 81.075], 43.0)
+        thrum_scene_kit::sky::Camera::look_at([104.5, 11.3, 84.5], [105.425, 10.61, 81.075], 43.0)
     } else {
-        thrum_app::sky::Camera::look_at([164.5, 13.2, -12.5], [159.0, 12.0, -10.0], 50.0)
+        thrum_scene_kit::sky::Camera::look_at([164.5, 13.2, -12.5], [159.0, 12.0, -10.0], 50.0)
     };
     let capture = |label, wet, water| {
         let (game, report, _, _) = if wet {

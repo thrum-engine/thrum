@@ -242,48 +242,6 @@ impl<G: Game<World: InlineWorld>> PageRuntime for PageGame<G> {
     }
 }
 
-/// The page interface for any hosted game, ready to attach to the shared browser driver.
-#[cfg(feature = "scene-page")]
-#[wasm_bindgen]
-pub struct Page {
-    runtime: Box<dyn PageRuntime>,
-}
-
-/// Prepare a game for the shared browser driver without writing a wasm facade.
-/// A game exports only its launch function, returning this engine-owned value.
-/// # Errors
-/// Returns a device, surface or game preparation failure.
-#[cfg(feature = "scene-page")]
-pub async fn create_page<G>(canvas: HtmlCanvasElement, game: G) -> Result<Page, WebHostError>
-where
-    G: Game<World: InlineWorld> + 'static,
-{
-    let runtime = PageGame::new(
-        canvas,
-        thrum_render::capabilities::FIRST_DEVICE_GENERATION,
-        game,
-        ControlTiming::Immediate,
-    )
-    .await?;
-    Ok(Page {
-        runtime: Box::new(runtime),
-    })
-}
-
-#[cfg(feature = "scene-page")]
-impl Page {
-    fn page_runtime(&self) -> &dyn PageRuntime {
-        self.runtime.as_ref()
-    }
-
-    fn page_runtime_mut(&mut self) -> &mut dyn PageRuntime {
-        self.runtime.as_mut()
-    }
-}
-
-#[cfg(feature = "scene-page")]
-crate::export_page_methods!(Page);
-
 /// Format a model report for a page or an explicit capture driver.
 #[doc(hidden)]
 pub fn parameter_json(report: &thrum_controls::FileReport) -> Result<String, JsValue> {

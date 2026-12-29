@@ -25,6 +25,7 @@ thrum-cook = { path = "../../crates/thrum-cook", features = ["fault-probe"] }
 thrum-game = { path = "../../crates/thrum-game", features = ["multiplayer", "weather", "water"] }
 thrum-link = { path = "../../crates/thrum-link" }
 thrum-render = { path = "../../crates/thrum-render", features = ["creation-counters", "pinned-metal", "test-support", "weather"] }
+thrum-scene-kit = { path = "../../tests/scene-kit" }
 thrum-test-support = { path = "../../crates/thrum-test-support", features = ["creation-trace", "no-gpu", "render-registry"] }
 thrum-transport = { path = "../../crates/thrum-transport", features = ["native"] }
 v1-game = { path = "../../tests/v1-game" }
@@ -36,7 +37,7 @@ quote = "=1.0.47"
 
 [features]
 # The features of the lines of `.config/long-tests.txt`, which the workspace's own build leaves out.
-lines = ["thrum-asset-gpu/draw-probe", "thrum-game/dev", "thrum-transport/conditioner", "v1-game/creation-counters", "v1-game/draw-probe"]
+lines = ["thrum-asset-gpu/draw-probe", "thrum-game/dev", "thrum-scene-kit/dev-link", "thrum-transport/conditioner", "v1-game/creation-counters", "v1-game/draw-probe"]
 
 # A package needs a target. This one is never built, because nothing turns `never` on.
 never = []

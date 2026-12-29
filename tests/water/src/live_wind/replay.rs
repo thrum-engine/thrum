@@ -6,8 +6,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use thrum_app::sky::SkyGame;
 use thrum_render::extract::SourceTick;
+use thrum_scene_kit::sky::FixtureScene;
 use thrum_water::{
     LiveForcing,
     query::{BodyQuery, LiveFallback, QueryMailbox, QueryPoint},
@@ -98,7 +98,12 @@ impl ForcingCapture {
         self.0.lock().expect("water recording").clone()
     }
 
-    pub(crate) fn station(self, game: SkyGame, mailbox: QueryMailbox, point: [f32; 2]) -> SkyGame {
+    pub(crate) fn station(
+        self,
+        game: FixtureScene,
+        mailbox: QueryMailbox,
+        point: [f32; 2],
+    ) -> FixtureScene {
         game.and_fixed_update_endpoint(move |source, step| {
             drop(mailbox.drain(source, step));
             let before = mailbox.stats().unavailable;
@@ -188,7 +193,7 @@ impl PreparedSchedule {
 }
 
 pub(super) fn install(
-    game: SkyGame,
+    game: FixtureScene,
     recording: ForcingRecording,
     route: Route,
     initial: Target,
@@ -196,7 +201,7 @@ pub(super) fn install(
     field: SharedField,
     map: SharedMap,
     capture: ForcingCapture,
-) -> Result<SkyGame, Box<dyn Error>> {
+) -> Result<FixtureScene, Box<dyn Error>> {
     let mut entries = recording.entries.into_iter();
     let first = entries.next().ok_or("missing tick-zero forcing")?;
     if recording.route != route

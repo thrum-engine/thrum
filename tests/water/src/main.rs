@@ -29,11 +29,11 @@ fn main() {
         .find_map(|part| part.strip_prefix("ridge-crossing="))
         .and_then(|value| value.parse::<f64>().ok())
     {
-        thrum_app::sky::run(
+        thrum_scene_kit::sky::run(
             thrum_app::Config::new("water-scene", "Thrum forest mist crossing"),
             move || {
                 ridge_crossing::game(amount)
-                    .map_err(|error| thrum_app::sky::SkyBuildError::Scene(error.into()))
+                    .map_err(|error| thrum_scene_kit::sky::SkyBuildError::Scene(error.into()))
             },
         );
         return;
@@ -45,15 +45,19 @@ fn main() {
         .find_map(|part| part.strip_prefix("under-light-probe="))
         .and_then(under_light_probe::Probe::named)
     {
-        thrum_app::sky::run(
+        thrum_scene_kit::sky::run(
             thrum_app::Config::new("water-scene", "Thrum underwater Sun check"),
-            move || probe.game().map_err(thrum_app::sky::SkyBuildError::Scene),
+            move || {
+                probe
+                    .game()
+                    .map_err(thrum_scene_kit::sky::SkyBuildError::Scene)
+            },
         );
         return;
     }
     #[cfg(target_arch = "wasm32")]
     if let Some((name, underwater, dry)) = lens_probe() {
-        thrum_app::sky::run(
+        thrum_scene_kit::sky::run(
             thrum_app::Config::new("water-scene", "Thrum water lens check"),
             move || {
                 let fixture = water_scene::lens_probe::Case::new(
@@ -61,7 +65,7 @@ fn main() {
                     water_scene::lens_probe::BROWSER_DATUM,
                 );
                 water_scene::lens_probe::browser_game(&fixture, underwater, dry)
-                    .map_err(thrum_app::sky::SkyBuildError::Scene)
+                    .map_err(thrum_scene_kit::sky::SkyBuildError::Scene)
             },
         );
         return;
@@ -84,7 +88,7 @@ fn launch(settings: Settings) {
             .split('&')
             .any(|part| part == "history=transitions")
     {
-        thrum_app::sky::stage_capture_replacement(Box::new(
+        thrum_scene_kit::sky::stage_capture_replacement(Box::new(
             water_scene::water_with_scene_optics().expect("open sea with scene optics"),
         ));
     }
@@ -103,7 +107,7 @@ fn launch(settings: Settings) {
         move || {
             if let Some(take) = passage {
                 if weather.is_some() || !matches!(settings, Settings::OpenSea) {
-                    return Err(thrum_app::sky::SkyBuildError::Scene(
+                    return Err(thrum_scene_kit::sky::SkyBuildError::Scene(
                         "a weather passage selects its own site and cloud source".into(),
                     ));
                 }
@@ -124,7 +128,7 @@ fn launch(settings: Settings) {
                         }
                         presentation(scene.game)
                     })
-                    .map_err(thrum_app::sky::SkyBuildError::Scene);
+                    .map_err(thrum_scene_kit::sky::SkyBuildError::Scene);
             }
             if let Some(selection) = weather
                 && !matches!(settings, Settings::Walk { .. })
@@ -132,12 +136,12 @@ fn launch(settings: Settings) {
                 return selection
                     .build(draw_float, clouds_enabled)
                     .map(|scene| presentation(scene.game))
-                    .map_err(thrum_app::sky::SkyBuildError::Scene);
+                    .map_err(thrum_scene_kit::sky::SkyBuildError::Scene);
             }
             #[cfg(not(target_arch = "wasm32"))]
             let directory = water_scene::river::store_directory(
                 std::env::var_os("THRUM_WATER_RIVER_STORE").map(std::path::PathBuf::from),
-                std::env::var_os(thrum_app::sky::STORE_VARIABLE)
+                std::env::var_os(thrum_scene_kit::sky::STORE_VARIABLE)
                     .as_deref()
                     .map(std::path::Path::new),
             );
@@ -237,21 +241,23 @@ fn launch(settings: Settings) {
             };
             built
                 .map(presentation)
-                .map_err(thrum_app::sky::SkyBuildError::Scene)
+                .map_err(thrum_scene_kit::sky::SkyBuildError::Scene)
         },
     );
 }
 
 fn run_water(
     config: thrum_app::Config,
-    game: impl FnOnce() -> Result<thrum_app::sky::SkyGame, thrum_app::sky::SkyBuildError> + 'static,
+    game: impl FnOnce()
+        -> Result<thrum_scene_kit::sky::FixtureScene, thrum_scene_kit::sky::SkyBuildError>
+    + 'static,
 ) {
     #[cfg(target_os = "macos")]
-    if let Some(path) = std::env::var_os(thrum_app::sky::REPLAY_VARIABLE) {
+    if let Some(path) = std::env::var_os(thrum_scene_kit::sky::REPLAY_VARIABLE) {
         if std::env::var_os(water_scene::quality::COST_CONTROL_VARIABLE).is_some_and(|v| v == "1") {
             water_scene::quality::omit_water_draw();
         }
-        return thrum_app::sky::run_replay(config.name, game, std::path::Path::new(&path));
+        return thrum_scene_kit::sky::run_replay(config.name, game, std::path::Path::new(&path));
     }
     #[cfg(target_os = "macos")]
     if let Some(output) = std::env::var_os("THRUM_WATER_CADENCE") {
@@ -277,7 +283,7 @@ fn run_water(
         thrum_app::run_with_qualification(config, qualification, game);
         return;
     }
-    thrum_app::sky::run(config, game);
+    thrum_scene_kit::sky::run(config, game);
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "browser-capture"))]
@@ -446,7 +452,7 @@ fn passage() -> Option<water_scene::clouds::passage::Passage> {
     })
 }
 
-fn presentation(game: thrum_app::sky::SkyGame) -> thrum_app::sky::SkyGame {
+fn presentation(game: thrum_scene_kit::sky::FixtureScene) -> thrum_scene_kit::sky::FixtureScene {
     #[cfg(target_os = "macos")]
     if std::env::var("THRUM_WATER_PRESENTATION").as_deref() == Ok("recipe") {
         return game.with_apple_quality_governor();
@@ -456,7 +462,7 @@ fn presentation(game: thrum_app::sky::SkyGame) -> thrum_app::sky::SkyGame {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn draw_float(_settings: Settings) -> bool {
-    std::env::var_os(thrum_app::sky::STORE_VARIABLE).is_some()
+    std::env::var_os(thrum_scene_kit::sky::STORE_VARIABLE).is_some()
 }
 
 #[cfg(target_arch = "wasm32")]

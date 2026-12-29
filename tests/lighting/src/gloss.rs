@@ -1,10 +1,10 @@
 //! Seven metal spheres under the open sky, from glossy to fully rough. Each reads one
 //! level of the sky's reflection, and the last reads the roughest level alone.
-use super::{Camera, Controls, CookedMaterial, Look, MeshPlacement, SkyGame, camera, paint};
+use super::{Camera, Controls, CookedMaterial, FixtureScene, Look, MeshPlacement, camera, paint};
 use std::{error::Error, sync::Arc, time::Duration};
-use thrum_app::sky::ContentStatus;
 use thrum_cloud_model::{Parameters, State};
 use thrum_clouds::OpenSky;
+use thrum_scene_kit::sky::ContentStatus;
 
 const LEVELS: u8 = 7;
 const GLOSSIEST: f32 = 0.045;
@@ -40,7 +40,7 @@ fn placements() -> Vec<MeshPlacement> {
 ///
 /// # Errors
 /// Returns invalid control, scene, cloud or cooked placement data.
-pub fn build(clouds: bool) -> Result<SkyGame, Box<dyn Error>> {
+pub fn build(clouds: bool) -> Result<FixtureScene, Box<dyn Error>> {
     let mut controls = Controls::new();
     let x = controls
         .slider("camera.x", "Eye east", -20.0..=20.0)
@@ -70,7 +70,7 @@ pub fn build(clouds: bool) -> Result<SkyGame, Box<dyn Error>> {
         .slider("sun.azimuth", "Sun azimuth", 0.0..=360.0)
         .default(180.0)
         .add()?;
-    let game = SkyGame::new(controls, front(), move |c, sky| {
+    let game = FixtureScene::new(controls, front(), move |c, sky| {
         sky.camera = camera([c.get(x), c.get(y), c.get(z)], c.get(yaw), c.get(pitch));
         sky.sun_elevation_degrees = c.get(elevation);
         sky.sun_azimuth_degrees = c.get(azimuth);
@@ -84,7 +84,7 @@ pub fn build(clouds: bool) -> Result<SkyGame, Box<dyn Error>> {
     if clouds { broken_cloud(game) } else { Ok(game) }
 }
 
-fn broken_cloud(game: SkyGame) -> Result<SkyGame, Box<dyn Error>> {
+fn broken_cloud(game: FixtureScene) -> Result<FixtureScene, Box<dyn Error>> {
     let shade = OpenSky::default().shade()?;
     let provider = shade.provider()?;
     let publication = shade.input().publisher();

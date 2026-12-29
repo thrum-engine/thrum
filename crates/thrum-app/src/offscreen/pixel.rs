@@ -25,7 +25,7 @@ use thrum_render::{
 };
 
 use super::{FRAME_WAIT, Offscreen, OffscreenError};
-use crate::{Game, sky::SETTLE_FRAMES};
+use crate::{Game, frame::SETTLE_FRAMES};
 
 /// How long a scene may take to have its own materials back after it was prepared again.
 pub(crate) const RESTORE_WAIT: Duration = Duration::from_secs(30);

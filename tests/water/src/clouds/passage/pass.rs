@@ -2,7 +2,7 @@
 //! X crosses the ridge and Z runs along its spine.
 use super::{ContentStatus, Error, Passage};
 use std::time::Duration;
-use thrum_app::sky::{Camera, Controls, Look, SkyGame};
+use thrum_scene_kit::sky::{Camera, Controls, FixtureScene, Look};
 
 pub(crate) const SUMMIT: [f32; 2] = [880.0, -1680.0];
 pub(crate) const HALF_WIDTH: f32 = 860.0;
@@ -66,9 +66,9 @@ pub(super) fn eye(seconds: f32) -> [f32; 3] {
     clippy::cast_possible_truncation,
     reason = "twenty seconds of a local camera path"
 )]
-pub(super) fn game(take: Passage) -> Result<SkyGame, Box<dyn Error>> {
+pub(super) fn game(take: Passage) -> Result<FixtureScene, Box<dyn Error>> {
     let start = Camera::look_at(eye(0.0), [SUMMIT[0], 2680., SUMMIT[1]], 78.0);
-    let game = SkyGame::new(Controls::new(), start, |_, sky| {
+    let game = FixtureScene::new(Controls::new(), start, |_, sky| {
         sky.exposure_compensation_ev = 0.0;
         sky.temporal_inputs = true;
     })

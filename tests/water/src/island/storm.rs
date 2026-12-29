@@ -4,8 +4,8 @@ pub(super) mod bank;
 mod walk;
 
 use super::{
-    Arc, Bed, Body, BodyKind, ContentStatus, Controls, Duration, Error, Look, Map, MeshPlacement,
-    Mutex, SkyGame, Water, Wind, rain_yard,
+    Arc, Bed, Body, BodyKind, ContentStatus, Controls, Duration, Error, FixtureScene, Look, Map,
+    MeshPlacement, Mutex, Water, Wind, rain_yard,
 };
 use crate::{SharedMap, SharedReport, clouds::passage, quality};
 use thrum_cloud_model::{ColdPool, Front, Parameters, Sounding, State};
@@ -28,7 +28,7 @@ fn lake_forcing() -> thrum_sea_model::Forcing {
 /// Submitted rain sources retained for inspection and paired cost captures.
 pub struct Storm {
     /// Playable, cooked island scene.
-    pub game: SkyGame,
+    pub game: FixtureScene,
     /// Submitted water and rain work.
     pub report: SharedReport,
     /// Weather publication for the same tick.
@@ -147,7 +147,7 @@ pub fn build_slanted_shelter(draw_water: bool) -> Result<Storm, Box<dyn Error>> 
     let report = water.report();
     let mut meshes = super::placements(&map, true, 0.0);
     meshes.extend(bank::placements());
-    let game = SkyGame::new(Controls::new(), walk::camera(0, 0.0), |_, sky| {
+    let game = FixtureScene::new(Controls::new(), walk::camera(0, 0.0), |_, sky| {
         // The glancing reflection crosses the near rut as the player
         // crouches, revealing ring motion even against plain soil.
         sky.sun_elevation_degrees = 17.0;

@@ -10,7 +10,7 @@ fn craft_and_floats_appear_and_move_in_ray_structure_without_water_surface() {
         sync::{Arc, Mutex},
         time::Duration,
     };
-    use thrum_app::sky::StillWorld;
+    use thrum_scene_kit::sky::StillWorld;
     use thrum_render::{
         capabilities::{HardwareRequest, RayStructureSelection},
         contribution::FeatureTable,

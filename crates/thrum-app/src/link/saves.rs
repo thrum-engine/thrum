@@ -11,8 +11,8 @@ use thrum_render::live_shaders;
 
 use super::{LinkError, LinkedScene, Session, say};
 use crate::{
+    ContentStatus,
     offscreen::{OffscreenError, pixel::RESTORE_WAIT},
-    sky::ContentStatus,
 };
 
 /// How long a scene may take to say what became of a file it was told to read again, and to draw
@@ -226,6 +226,3 @@ impl<G: LinkedScene> Session<G> {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests;

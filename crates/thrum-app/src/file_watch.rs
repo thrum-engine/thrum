@@ -20,57 +20,63 @@ use thrum_render::live_shaders;
 
 /// Interval between metadata reads. A save is delivered after its bytes hold for one tick.
 #[cfg(not(live_shaders))]
-pub(crate) const TICK: Duration = Duration::from_millis(100);
+pub const TICK: Duration = Duration::from_millis(100);
 /// Interval between metadata reads in a build that also compiles what was saved, which takes the
 /// larger part of the time a person waits.
 #[cfg(live_shaders)]
-pub(crate) const TICK: Duration = Duration::from_millis(50);
+pub const TICK: Duration = Duration::from_millis(50);
 /// How long a file may stay missing, as in a delete-then-create save, before the reload runs
 /// and reports it.
 pub(crate) const MISSING_GRACE: Duration = Duration::from_millis(500);
 
 /// Which kinds of file changed since the event loop last took them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Kinds(u8);
+pub struct Kinds(u8);
 
 impl Kinds {
     /// The parameter file.
-    pub(crate) const PARAMS: Self = Self(1);
+    pub const PARAMS: Self = Self(1);
     /// The game's own files, which [`crate::Game::reload`] reads.
-    pub(crate) const GAME: Self = Self(2);
+    pub const GAME: Self = Self(2);
     /// The engine's own shader files, in a build that reloads them.
     #[cfg(live_shaders)]
     pub(crate) const SHADERS: Self = Self(4);
     /// Everything `L` reloads.
     pub(crate) const ALL: Self = Self(3);
 
-    pub(crate) const fn params(self) -> bool {
+    /// The parameter file changed.
+    pub const fn params(self) -> bool {
         self.0 & Self::PARAMS.0 != 0
     }
 
-    pub(crate) const fn game(self) -> bool {
+    /// A file owned by the game changed.
+    pub const fn game(self) -> bool {
         self.0 & Self::GAME.0 != 0
     }
 
     #[cfg(live_shaders)]
-    pub(crate) const fn shaders(self) -> bool {
+    /// A shader in the running engine changed.
+    pub const fn shaders(self) -> bool {
         self.0 & Self::SHADERS.0 != 0
     }
 
-    pub(crate) const fn is_empty(self) -> bool {
+    /// No watched file changed.
+    pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
 }
 
 /// What a reload acts on: the window's app or a live capture.
-pub(crate) trait Reload {
+pub trait Reload {
+    /// The host reports failures in its own error type.
+    type Error;
     /// The renderer has stopped or the run is exiting, so a late save is dropped.
     fn stopped(&self) -> bool;
     /// Read and apply the parameter file, reporting what happened; `saved` says a save, not
     /// `L`, asked for it.
     /// # Errors
     /// A failure that ends the run; a bad file is reported, not returned.
-    fn reload_params(&mut self, saved: bool) -> Result<(), String>;
+    fn reload_params(&mut self, saved: bool) -> Result<(), Self::Error>;
     /// Run the game's reload of its own files.
     fn reload_game(&mut self);
     /// Request a frame so the result is drawn.
@@ -79,7 +85,10 @@ pub(crate) trait Reload {
 
 /// The one reload body behind `L` and saved files: the parameter file if it changed, then the
 /// game's files if they changed, then a frame. A parameter-only save never reloads the game.
-pub(crate) fn deliver(host: &mut impl Reload, kinds: Kinds, saved: bool) -> Result<(), String> {
+///
+/// # Errors
+/// Returns any failure that prevents the host applying the parameter file.
+pub fn deliver<H: Reload>(host: &mut H, kinds: Kinds, saved: bool) -> Result<(), H::Error> {
     if host.stopped() || kinds.is_empty() {
         return Ok(());
     }
@@ -176,7 +185,7 @@ impl Watched {
 
 /// A running watch. Dropping it stops the thread and waits for it, after which the wake is
 /// never called again.
-pub(crate) struct FileWatch {
+pub struct FileWatch {
     pending: Arc<AtomicU8>,
     stop: Option<mpsc::Sender<()>>,
     thread: Option<JoinHandle<()>>,
@@ -188,7 +197,7 @@ impl FileWatch {
     /// delays only the next save. Returns `None` when there is nothing to watch.
     /// # Errors
     /// The thread could not be spawned.
-    pub(crate) fn start(
+    pub fn start(
         files: Vec<(PathBuf, Kinds)>,
         tick: Duration,
         wake: Box<dyn Fn(Kinds) + Send>,
@@ -237,7 +246,7 @@ impl FileWatch {
     }
 
     /// Take the kinds changed since the last call.
-    pub(crate) fn take(&self) -> Kinds {
+    pub fn take(&self) -> Kinds {
         Kinds(self.pending.swap(0, Ordering::AcqRel))
     }
 

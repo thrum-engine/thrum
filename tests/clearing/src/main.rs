@@ -10,10 +10,10 @@ use std::{
 };
 
 use mirror_scene::{Pool, PoolPlane};
-use thrum_app::sky::{
-    Camera, ContentStatus, Controls, CookedMaterial, MeshPlacement, SkinnedPlacement, SkyGame,
-};
 use thrum_asset_gpu::CookedStats;
+use thrum_scene_kit::sky::{
+    Camera, ContentStatus, Controls, CookedMaterial, FixtureScene, MeshPlacement, SkinnedPlacement,
+};
 
 #[cfg(target_os = "macos")]
 mod inspection;
@@ -72,22 +72,22 @@ fn main() {
     }
     let config = thrum_app::Config::new("fauna-clearing", "Roe clearing");
     let build = || {
-        let isolate = thrum_app::sky::browser_query_param("isolate").is_some();
+        let isolate = thrum_scene_kit::sky::browser_query_param("isolate").is_some();
         build(isolate)
             .map(|(game, _)| game)
-            .map_err(thrum_app::sky::SkyBuildError::Scene)
+            .map_err(thrum_scene_kit::sky::SkyBuildError::Scene)
     };
     #[cfg(target_os = "macos")]
-    if let Some(path) = std::env::var_os(thrum_app::sky::REPLAY_VARIABLE) {
-        return thrum_app::sky::run_replay(config.name, build, std::path::Path::new(&path));
+    if let Some(path) = std::env::var_os(thrum_scene_kit::sky::REPLAY_VARIABLE) {
+        return thrum_scene_kit::sky::run_replay(config.name, build, std::path::Path::new(&path));
     }
-    thrum_app::sky::run(config, build);
+    thrum_scene_kit::sky::run(config, build);
 }
 
-type Built = (SkyGame, Arc<Mutex<CookedStats>>);
+type Built = (FixtureScene, Arc<Mutex<CookedStats>>);
 
 fn requested_skinning() -> thrum_asset_gpu::SkinningRequest {
-    let raw = thrum_app::sky::browser_query_param("skinning")
+    let raw = thrum_scene_kit::sky::browser_query_param("skinning")
         .or_else(|| option_env!("THRUM_SKINNING").map(str::to_owned))
         .or_else(|| std::env::var("THRUM_SKINNING").ok());
     raw.as_deref()
@@ -152,7 +152,7 @@ fn build_on(
         .add()?;
     let state = Arc::new(ControlState::default());
     let control = Arc::clone(&state);
-    let game = SkyGame::new(controls, fixed_camera(Shot::Far), move |c, sky| {
+    let game = FixtureScene::new(controls, fixed_camera(Shot::Far), move |c, sky| {
         let shot = Shot::from_index(c.get(side).round() as u32);
         // The ground shots take a lower sun, which draws out the course's relief.
         let (elevation, azimuth) = match shot {

@@ -2,8 +2,8 @@
 //! integral through the weather at the two surveyed landmarks.
 use crate::support::{Fixture, half_value, receiver::receiver};
 use std::time::Duration;
-use thrum_app::sky::ContentStatus;
 use thrum_render::{runtime::CaptureLimits, synthetic::CaptureSource};
+use thrum_scene_kit::sky::ContentStatus;
 use water_scene::clouds::passage::{Passage, Survey};
 
 use super::Device;

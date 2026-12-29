@@ -211,7 +211,7 @@ impl FeatureEntry for DepthProbe {
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
 }
 
-pub(crate) fn matrix(camera: thrum_app::sky::Camera, extent: [u32; 2]) -> glam::Mat4 {
+pub(crate) fn matrix(camera: thrum_scene_kit::sky::Camera, extent: [u32; 2]) -> glam::Mat4 {
     let view = thrum_render::synthetic::SyntheticView::perspective(
         camera.position,
         camera.target,

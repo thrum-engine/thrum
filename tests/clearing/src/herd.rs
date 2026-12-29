@@ -1,13 +1,13 @@
 //! Seeded lanes of roe crossing the clearing. Each lane keeps its spacing.
 use super::{
     Arc, Built, Camera, ContentStatus, ControlState, Controls, CookedMaterial, Duration, Error,
-    LOCOMOTION, MeshPlacement, Ordering, Pool, PoolPlane, SkinnedPlacement, SkyGame, TICK_RATE,
-    coat,
+    FixtureScene, LOCOMOTION, MeshPlacement, Ordering, Pool, PoolPlane, SkinnedPlacement,
+    TICK_RATE, coat,
 };
 use thrum_asset_gpu::{Published, SkinningRequest};
 
 pub(super) fn enabled() -> bool {
-    thrum_app::sky::browser_query_param("herd").is_some()
+    thrum_scene_kit::sky::browser_query_param("herd").is_some()
         || option_env!("THRUM_HERD").is_some()
         || std::env::var_os("THRUM_HERD").is_some()
 }
@@ -92,7 +92,7 @@ pub(super) fn build(
         .add()?;
     let state = Arc::new(ControlState::default());
     let control = Arc::clone(&state);
-    let game = SkyGame::new(controls, camera(0, 0.), move |c, sky| {
+    let game = FixtureScene::new(controls, camera(0, 0.), move |c, sky| {
         sky.sun_elevation_degrees = 32.;
         sky.sun_azimuth_degrees = 130.;
         control

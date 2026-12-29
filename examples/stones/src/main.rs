@@ -5,7 +5,7 @@
 
 #[cfg(target_os = "macos")]
 fn main() {
-    thrum_app::sky::run(
+    thrum_scene_kit::sky::run(
         thrum_app::Config::new("thrum-stones", "Stone circle at dawn"),
         scene::build,
     );
@@ -17,8 +17,8 @@ fn main() {}
 
 #[cfg(target_os = "macos")]
 mod scene {
-    use thrum_app::sky::{
-        Camera, Controls, CookedMaterial, Display, MeshPlacement, SkyBuildError, SkyGame,
+    use thrum_scene_kit::sky::{
+        Camera, Controls, CookedMaterial, Display, FixtureScene, MeshPlacement, SkyBuildError,
     };
 
     /// Radius of the circle in metres, and the number of standing stones in it.
@@ -30,7 +30,7 @@ mod scene {
         metalness: 0.0,
     };
 
-    pub(crate) fn build() -> Result<SkyGame, SkyBuildError> {
+    pub(crate) fn build() -> Result<FixtureScene, SkyBuildError> {
         let mut controls = Controls::new();
         let mut degrees = |key: &str, label: &str, range, default| {
             let slider = controls.slider(key, label, range).default(default);
@@ -55,7 +55,7 @@ mod scene {
             .collect();
         stones.push(rock().yaw_degrees(23.0).scale(0.6));
 
-        let game = SkyGame::new(controls, orbit_camera(270.0), move |controls, sky| {
+        let game = FixtureScene::new(controls, orbit_camera(270.0), move |controls, sky| {
             sky.sun_elevation_degrees = controls.get(elevation);
             sky.sun_azimuth_degrees = controls.get(azimuth);
             sky.camera = orbit_camera(controls.get(orbit));

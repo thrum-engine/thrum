@@ -22,12 +22,12 @@ use thrum_app::{
         Offscreen,
         clock::{OpportunityClock, Timebase},
     },
-    sky::SkyGame,
 };
 use thrum_render::{
     present::SurfaceProfile,
     runtime::{CaptureLimits, SubmittedImage},
 };
+use thrum_scene_kit::sky::FixtureScene;
 
 use lighting_scene::Indirect;
 
@@ -37,7 +37,7 @@ const WAIT: Duration = Duration::from_secs(15);
 const SETTLE: usize = 40;
 const BLOOM_INTENSITY: f32 = 0.05;
 
-type Scene = Offscreen<SkyGame>;
+type Scene = Offscreen<FixtureScene>;
 
 struct Shot {
     name: &'static str,
@@ -114,7 +114,7 @@ impl std::str::FromStr for Reconstruction {
 fn courtyard(
     reconstruction: Reconstruction,
     bloom: bool,
-) -> Result<SkyGame, Box<dyn std::error::Error>> {
+) -> Result<FixtureScene, Box<dyn std::error::Error>> {
     let game = lighting_scene::build_with_bloom(Indirect::Screen, bloom)?;
     Ok(match reconstruction {
         Reconstruction::None => game,

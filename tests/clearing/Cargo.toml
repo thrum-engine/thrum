@@ -11,6 +11,7 @@ description = "A cooked articulated animal and a reflection-only animation witne
 workspace = true
 
 [dependencies]
+thrum-scene-kit = { path = "../scene-kit" }
 bytemuck = { version = "=1.25.2", features = ["derive"] }
 glam = { version = "=0.33.12", default-features = false, features = ["std"] }
 mirror-scene = { path = "../mirror" }

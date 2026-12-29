@@ -8,7 +8,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use thrum_app::sky::StillWorld;
 use thrum_render::{
     abi::{InstanceRecord, MaterialRecord},
     atmosphere::{Aerosol, AtmosphereFrame, SunOpticalDepth},
@@ -21,6 +20,7 @@ use thrum_render::{
     },
     synthetic::{CaptureSource, FrameLighting, OUTPUT_FORMAT, SyntheticScene, SyntheticView},
 };
+use thrum_scene_kit::sky::StillWorld;
 use thrum_water::{BodyBounds, Optics, OpticsBodies, Profile, Water};
 use thrum_water_model::{Bed, Body, BodyKind, Map, Stage};
 

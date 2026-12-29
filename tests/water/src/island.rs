@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use thrum_app::sky::{Camera, ContentStatus, Controls, Look, MeshPlacement, SkyGame};
+use thrum_scene_kit::sky::{Camera, ContentStatus, Controls, FixtureScene, Look, MeshPlacement};
 use thrum_sea_model::{Component, Forcing, SeaError, Spectrum};
 use thrum_water::Water;
 use thrum_water_model::{
@@ -450,7 +450,7 @@ pub const SURF_VIEWS: [Camera; 10] = [
 pub fn build(
     wind: Wind,
     draw_water: bool,
-) -> Result<(SkyGame, SharedReport, SharedMap), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport, SharedMap), Box<dyn Error>> {
     build_foam(wind, draw_water, false).map(|(game, report, map, _)| (game, report, map))
 }
 
@@ -463,7 +463,7 @@ pub struct FoamProbes {
 }
 
 /// Island game, its submitted report, map, and optional whitewater probes.
-pub type FoamScene = (SkyGame, SharedReport, SharedMap, Option<FoamProbes>);
+pub type FoamScene = (FixtureScene, SharedReport, SharedMap, Option<FoamProbes>);
 
 /// Build the island with optional transported whitewater.
 /// # Errors
@@ -662,7 +662,7 @@ pub fn build_optics_arm(wind: Wind, optics: bool) -> Result<FoamScene, Box<dyn E
 }
 
 /// The yard scene and its latest float/body-query reply.
-pub type RainYardScene = (SkyGame, SharedReport, SharedMap, RainYardReplies);
+pub type RainYardScene = (FixtureScene, SharedReport, SharedMap, RainYardReplies);
 
 /// The most recent batch consumed by the yard, including the dry test columns.
 pub type RainYardReplies = Arc<Mutex<Option<thrum_water::query::BodyAnswers>>>;
@@ -855,7 +855,7 @@ fn query_points(foam: bool, draw_water: bool, yard: Option<&rain_yard::Yard>) ->
 pub(crate) fn build_ground_river_view(
     wind: Wind,
     selection: crate::clouds::Selection,
-) -> Result<(SkyGame, SharedReport, SharedMap), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport, SharedMap), Box<dyn Error>> {
     build_island(
         wind,
         true,
@@ -873,7 +873,7 @@ pub(crate) fn build_cloud_view(
     wind: Wind,
     selection: crate::clouds::Selection,
     draw_craft: bool,
-) -> Result<(SkyGame, SharedReport, SharedMap), Box<dyn Error>> {
+) -> Result<(FixtureScene, SharedReport, SharedMap), Box<dyn Error>> {
     build_island(
         wind,
         true,
@@ -1236,7 +1236,7 @@ fn build_island(
         .transpose()?
         .map(Arc::new);
     let panel_quality = quality.clone();
-    let game = SkyGame::new(controls, initial_camera, move |c, sky| {
+    let game = FixtureScene::new(controls, initial_camera, move |c, sky| {
         if let Some(overlay) = &overlay {
             overlay.apply(c);
         }
@@ -1381,7 +1381,7 @@ fn build_island(
                 MeshPlacement::new("meshes/lens-panel", "textures/white")
                     .at([147.6, 18.92, 68.035])
                     .scale(0.82)
-                    .material(thrum_app::sky::CookedMaterial {
+                    .material(thrum_scene_kit::sky::CookedMaterial {
                         base_colour: [0.32, 0.30, 0.27, 1.0],
                         roughness: 0.49,
                         metalness: 1.0,
@@ -1392,7 +1392,7 @@ fn build_island(
                     MeshPlacement::new("meshes/rock", "textures/rain-yard-track")
                         .at(position)
                         .scale(0.145)
-                        .material(thrum_app::sky::CookedMaterial {
+                        .material(thrum_scene_kit::sky::CookedMaterial {
                             base_colour: [0.29, 0.24, 0.18, 1.0],
                             roughness: 0.94,
                             metalness: 0.0,
@@ -1478,13 +1478,13 @@ fn placements(map: &SharedMap, decorate: bool, vertical_offset: f32) -> Vec<Mesh
     }
     let map = map.lock().expect("island map");
     let asset = |name, at, colour| {
-        MeshPlacement::new(name, "textures/white")
-            .at(at)
-            .material(thrum_app::sky::CookedMaterial {
+        MeshPlacement::new(name, "textures/white").at(at).material(
+            thrum_scene_kit::sky::CookedMaterial {
                 base_colour: colour,
                 roughness: 0.9,
                 metalness: 0.0,
-            })
+            },
+        )
     };
     for (x, z, scale) in [
         (198.0, -18.95, 1.0),
