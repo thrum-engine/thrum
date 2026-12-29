@@ -68,6 +68,7 @@ static COUNTS: Mutex<BTreeMap<Place, u32>> = Mutex::new(BTreeMap::new());
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 static TOLD: AtomicBool = AtomicBool::new(false);
 /// A program that draws its game says the same things sixty times a second, and a test does not.
+#[cfg(thrum_play)]
 static OFTEN: AtomicBool = AtomicBool::new(false);
 #[cfg(thrum_play)]
 static SHOWN: std::sync::OnceLock<(crate::dev::Instant, Mutex<Quiet>)> = std::sync::OnceLock::new();
@@ -288,16 +289,14 @@ pub(crate) fn waiting() -> Vec<Said> {
 }
 
 fn show(said: &Said) {
-    if !OFTEN.load(Ordering::Relaxed) {
-        crate::notice::say(&said.to_string());
-        return;
-    }
     #[cfg(thrum_play)]
-    {
+    if OFTEN.load(Ordering::Relaxed) {
         let (since, quiet) = SHOWN.get_or_init(|| (crate::dev::Instant::now(), Mutex::default()));
         let mut quiet = quiet.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(line) = quiet.hear(said, since.elapsed()) {
             crate::notice::say(&line);
         }
+        return;
     }
+    crate::notice::say(&said.to_string());
 }

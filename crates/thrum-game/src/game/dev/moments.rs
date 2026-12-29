@@ -7,19 +7,24 @@ use crate::{Error, Result, TestGame};
 impl TestGame {
     /// Stand at another tick once the window is between two pictures.
     pub(super) fn dev_go(&mut self, id: u64, tick: u64) -> Result<Reply> {
+        let unavailable = || {
+            Error::invalid(
+                "go",
+                "it takes a solo game that a tool started, with no other tick on its way",
+            )
+        };
+        if !self.session.hosted {
+            return Err(unavailable());
+        }
         #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
-        if self.session.hosted
-            && let Some(link) = &mut self.session.dev_link
+        if let Some(link) = &mut self.session.dev_link
             && link.pending_go.is_none()
         {
             link.pending_go = Some((id, tick));
             return Ok(Reply::Defer);
         }
         let _ = (id, tick);
-        Err(Error::invalid(
-            "go",
-            "it takes a solo game that a tool started, with no other tick on its way",
-        ))
+        Err(unavailable())
     }
 
     /// Tell the person at the screen something.
