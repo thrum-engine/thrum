@@ -84,6 +84,8 @@ struct Held {
     ended_at: Option<u64>,
     /// How often it was started again.
     started: usize,
+    /// If this process hosts two games, a restart reopens both dev links.
+    beside: Option<thrum_link::BesideLaunch>,
     /// It ended for good, and why.
     over: Option<Ended>,
 }
@@ -115,6 +117,7 @@ impl Program {
             stands: false,
             ended_at: None,
             started: 0,
+            beside: None,
             over: None,
         }));
         bridge.watch_program(true);
@@ -138,6 +141,43 @@ impl Program {
         })
     }
 
+    /// Start the second world in this host. The owner alone reaps the process.
+    pub(super) fn alongside(
+        &self,
+        command: &Command,
+        library: &Path,
+        bridge: &Bridge,
+    ) -> Result<Self> {
+        let other = thrum_link::BesideLaunch {
+            library: library.to_owned(),
+            checked_host: command.get_program().into(),
+            arguments: command
+                .get_args()
+                .map(|arg| {
+                    arg.to_str()
+                        .map(str::to_owned)
+                        .ok_or("comparison arguments must be UTF-8")
+                })
+                .collect::<std::result::Result<_, _>>()?,
+        };
+        let mut held = lock(&self.held);
+        if held.beside.is_some() {
+            return Err("both sides of this comparison are running".into());
+        }
+        send_world(&mut held.child, &other)?;
+        held.beside = Some(other);
+        Ok(Self {
+            held: Arc::clone(&self.held),
+            stop: Arc::clone(&self.stop),
+            watch: None,
+            bridge: bridge.clone(),
+        })
+    }
+
+    pub(super) fn same_process(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.held, &other.held)
+    }
+
     /// How it ended, if it did for good, and why.
     pub(super) fn over(&self) -> Option<Ended> {
         lock(&self.held).over.clone()
@@ -150,9 +190,12 @@ impl Program {
 
     /// The code that it runs from now on, should it start again.
     pub(super) fn runs(&self, library: &Path) {
-        lock(&self.held)
-            .command
-            .env("THRUM_DEV_GAME_DYLIB", library);
+        let mut held = lock(&self.held);
+        if self.watch.is_none() {
+            library.clone_into(&mut held.beside.as_mut().expect("paired program").library);
+        } else {
+            held.command.env("THRUM_DEV_GAME_DYLIB", library);
+        }
     }
 
     /// Something was saved, which needs a program that listens. If a rule hangs it, start it again
@@ -187,10 +230,12 @@ impl Program {
 
 impl Drop for Program {
     fn drop(&mut self) {
+        let Some(watch) = self.watch.take() else {
+            lock(&self.held).beside = None;
+            return;
+        };
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(watch) = self.watch.take() {
-            let _ended = watch.join();
-        }
+        let _ended = watch.join();
         let held = &mut *lock(&self.held);
         let _stopped = held.child.kill();
         let _waited = held.child.wait();
@@ -200,6 +245,16 @@ impl Drop for Program {
 
 fn lock(held: &Mutex<Held>) -> MutexGuard<'_, Held> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The pipe is single use. Closing the writer delimits one complete invocation.
+fn send_world(child: &mut Child, launch: &thrum_link::BesideLaunch) -> io::Result<()> {
+    let mut pipe = child
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("the host has no comparison pipe"))?;
+    serde_json::to_writer(&mut pipe, launch).map_err(io::Error::other)?;
+    pipe.flush()
 }
 
 /// Start it, and hear what it writes.
@@ -396,6 +451,9 @@ impl Held {
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
         self.child = started(&mut self.command, bridge, &self.words)?;
+        if let Some(other) = &self.beside {
+            send_world(&mut self.child, other)?;
+        }
         Ok(())
     }
 }
@@ -431,6 +489,60 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(20), "it did not come");
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn a_comparison_uses_one_private_pipe_and_keeps_each_images_own_restart_path() {
+        let keep = std::env::temp_dir().join(format!("thrum-paired-{}", std::process::id()));
+        fs::create_dir_all(&keep).unwrap();
+        let reply = keep.join("arguments");
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", r#"cat > "$1"; exec sleep 60"#, "game"])
+            .arg(&reply)
+            .stdin(Stdio::piped());
+        let bridge = Bridge::default();
+        let a = Program::start(command, &keep, true, &bridge).unwrap();
+        let mut b_command = Command::new("other/checked_host");
+        b_command.args(["--thrum-crew-side", "second", "--thrum-scene", "two words"]);
+        let library = Path::new("other/game.dylib");
+        let b = a
+            .alongside(&b_command, library, &Bridge::default())
+            .unwrap();
+        assert!(a.same_process(&b));
+        assert!(
+            a.alongside(&b_command, library, &Bridge::default())
+                .is_err()
+        );
+        until(|| {
+            fs::read(&reply).is_ok_and(|bytes| {
+                serde_json::from_slice::<thrum_link::BesideLaunch>(&bytes).is_ok()
+            })
+        });
+        let peer: thrum_link::BesideLaunch =
+            serde_json::from_slice(&fs::read(&reply).unwrap()).unwrap();
+        assert_eq!(peer.arguments.last().unwrap(), "two words");
+        assert_eq!(peer.library, library);
+        assert_eq!(peer.checked_host, Path::new("other/checked_host"));
+        a.runs(Path::new("left.dylib"));
+        b.runs(Path::new("right.dylib"));
+        {
+            let held = lock(&a.held);
+            assert_eq!(
+                held.beside.as_ref().unwrap().library,
+                Path::new("right.dylib")
+            );
+            assert!(
+                held.command
+                    .get_envs()
+                    .any(|(key, value)| key == "THRUM_DEV_GAME_DYLIB"
+                        && value == Some("left.dylib".as_ref()))
+            );
+        }
+        drop(b);
+        assert!(lock(&a.held).child.try_wait().unwrap().is_none());
+        drop(a);
+        fs::remove_dir_all(keep).unwrap();
     }
 
     #[test]

@@ -14,6 +14,18 @@ use std::{
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
+/// One more checked Mac game in a comparison. Only the tool can send this to
+/// the host, on its inherited pipe. It is never a request on the dev link.
+#[derive(Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+pub struct BesideLaunch {
+    /// The other game's preflighted image, linked to the same engine.
+    pub library: std::path::PathBuf,
+    /// Look for this game's isolation and play receipts beside its own host.
+    pub checked_host: std::path::PathBuf,
+    /// A complete, independently parsed offscreen invocation including its own dev link.
+    pub arguments: Vec<String>,
+}
+
 /// A tool's edit to a control. The envelope's numeric id routes its reply.
 /// The wire keeps the original key/value spelling so an older client can still edit.
 #[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq)]

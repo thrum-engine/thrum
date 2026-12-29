@@ -66,7 +66,7 @@ pub(crate) fn run(
 ) -> Result<()> {
     let dev = development(cargo, command);
     if dev && editor(cargo, command) {
-        return launch_game(cargo, command, output, browser, true)?.run_edits();
+        return launch_game(cargo, command, output, browser, true, None)?.run_edits();
     }
     let digest = &crate::rules::check(cargo, output)?;
     let session = Session::new(output)?;
@@ -220,6 +220,13 @@ pub(super) struct AgentGame {
 }
 
 impl AgentGame {
+    pub(super) fn same_device(&self, other: &Self) -> bool {
+        self.program
+            .as_ref()
+            .zip(other.program.as_ref())
+            .is_some_and(|(a, b)| a.same_process(b))
+    }
+
     /// How its program ended, if it did for good, and why, if that is known.
     pub(super) fn exited(&mut self) -> io::Result<Option<Ended>> {
         if let Some(over) = self.program.as_ref().and_then(Program::over) {
@@ -287,6 +294,24 @@ pub(super) fn agent_game(
         output,
         &browser.for_agent(),
         editor(cargo, command),
+        None,
+    )
+}
+
+pub(super) fn beside_game(
+    cargo: &Cargo<'_>,
+    command: &GameCommand,
+    output: &Path,
+    browser: &tools_page::Browser,
+    first: &AgentGame,
+) -> Result<AgentGame> {
+    launch_game(
+        cargo,
+        command,
+        output,
+        &browser.for_agent(),
+        editor(cargo, command),
+        Some(first),
     )
 }
 
@@ -296,6 +321,7 @@ fn launch_game(
     output: &Path,
     browser: &tools_page::Browser,
     editor: bool,
+    first: Option<&AgentGame>,
 ) -> Result<AgentGame> {
     let session = Session::new(output)?;
     let slots = slots_of(command, &cargo.game["name"], output, &session);
@@ -386,7 +412,13 @@ fn launch_game(
         let tools = tools_page::Server::start(marker, false, browser)?.of(cargo.directory);
         let link = tools.link.as_ref();
         let entry = session.0.join("entry");
-        let command = if let Some(live) = &live {
+        let paired = command.mode == Mode::Offscreen
+            && command.mcp
+            && command
+                .game_args
+                .windows(2)
+                .any(|pair| pair[0] == "--thrum-crew-side" && pair[1] == "first");
+        let mut command = if let Some(live) = &live {
             // Validate the actual library before opening a device, as on
             // an engine restart. This avoids compiling and linking a second
             // copy of the game just to run its startup checks.
@@ -417,7 +449,24 @@ fn launch_game(
         };
         // A recording begins with its own world, so its game cannot go on in another program.
         let goes_on = live.is_some();
-        let program = Program::start(command, &session.0.join("kept"), goes_on, &tools.bridge)?;
+        // The second game has its own rules, files, saves, world and tools bridge.
+        // Its GPU work belongs to the first device only for the identical live engine.
+        let program = if let Some(first) = first
+            && let Some(owner) = &first.program
+            && let (Some(a), Some(b)) = (&first.native, &native_parts)
+            && a.engine.is_some()
+            && a.engine == b.engine
+            && let Some(library) = &b.game_dylib
+        {
+            owner.alongside(&command, library, &tools.bridge)?
+        } else {
+            if paired && native_parts.as_ref().is_some_and(|p| p.engine.is_some()) {
+                command
+                    .stdin(std::process::Stdio::piped())
+                    .args(["--thrum-beside-pipe", "stdin"]);
+            }
+            Program::start(command, &session.0.join("kept"), goes_on, &tools.bridge)?
+        };
         (tools, None, None, Some(program))
     };
     if !command.mcp && command.mode == Mode::Offscreen {

@@ -311,7 +311,8 @@ impl Session<'_> {
         }
         let mut names = [first.name.clone(), String::new()];
         let share = second.as_ref().is_some_and(|side| !side.has_no_files());
-        let mut answer = self.start_side(input, &first, &mut names[0], share.then_some("first"))?;
+        let mut answer =
+            self.start_side(input, &first, &mut names[0], share.then_some("first"), None)?;
         let Some(second) = second else {
             return Ok(answer);
         };
@@ -339,8 +340,12 @@ impl Session<'_> {
                 // Each side writes to its own.
                 fields.remove("slots");
             }
+            let device_owner = match &self.running {
+                Some(Connection::Owned(game)) => Some(game.as_ref()),
+                _ => None,
+            };
             other
-                .start_side(&input, &second, &mut names[1], Some("second"))
+                .start_side(&input, &second, &mut names[1], Some("second"), device_owner)
                 .map_err(|why| format!("the second version: {why}"))?;
             Other::Game(Box::new(other))
         };
@@ -372,6 +377,7 @@ impl Session<'_> {
         side: &Side,
         name: &mut String,
         crew_side: Option<&'static str>,
+        device_owner: Option<&crate::launch::AgentGame>,
     ) -> Result<Value> {
         match &side.files {
             Source::Saved => {}
@@ -388,6 +394,7 @@ impl Session<'_> {
         }
         let purpose = Purpose {
             crew_side,
+            device_owner,
             turn: side.turn.as_ref().map(|turn| turn.recording.as_path()),
             ..Purpose::default()
         };
@@ -773,6 +780,11 @@ impl Beside<'_> {
         }
         if let Other::Pictures(kept) = &self.other {
             rows["b"]["pictures_only"] = kept.why.as_str().into();
+        } else if let Other::Game(b) = &self.other
+            && let (Some(Connection::Owned(a)), Some(Connection::Owned(b))) =
+                (&first.running, &b.running)
+        {
+            rows["shared_device"] = a.same_device(b).into();
         }
         self.watch.tell(&mut rows);
         if !replies[1].is_empty() && self.offset(0) != self.offset(1) {

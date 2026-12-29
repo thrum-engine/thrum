@@ -39,6 +39,8 @@ use super::{PARTS, Session, changes::Edition};
 pub(super) struct MacParts {
     /// The program to start.
     pub(super) host: PathBuf,
+    /// Identity of the precompiled engine. Different Rust ABIs cannot share a process.
+    pub(super) engine: Option<PathBuf>,
     /// The game library the host loads. None is a whole program, which holds its game.
     pub(super) game_dylib: Option<PathBuf>,
     pub(super) units: Vec<String>,
@@ -107,6 +109,7 @@ fn whole(cargo: &Cargo<'_>, session: &Session, edition: &Edition) -> Result<MacP
     )?;
     Ok(MacParts {
         host: program,
+        engine: None,
         game_dylib: None,
         units,
         direct: None,
@@ -271,6 +274,7 @@ fn compile(
     }
     let game_rlib = game_rlib.ok_or("Cargo did not emit an .rlib for the game library")?;
     let host = linker.host(&target_dir, &set.mark)?;
+    let shared = linker.live.clone();
     let game_dylib = if let Some(game) = game_command {
         let engine = Engine {
             host: host.clone(),
@@ -293,6 +297,7 @@ fn compile(
     };
     Ok(MacParts {
         host,
+        engine: Some(shared),
         game_dylib: Some(game_dylib),
         units,
         direct: None,
@@ -366,6 +371,7 @@ impl Engine {
         let _removed = fs::remove_dir_all(output);
         Ok(Some(MacParts {
             host: self.host.clone(),
+            engine: Some(self.linker.live.clone()),
             game_dylib: Some(game_dylib),
             units: vec![self.library.clone()],
             direct: Some([compiled, link].map(|time| time.as_secs_f64() * 1000.0)),

@@ -245,6 +245,7 @@ fn plays_with_the_players(input: &Value) -> bool {
 #[derive(Default)]
 struct Purpose<'b> {
     crew_side: Option<&'static str>,
+    device_owner: Option<&'b AgentGame>,
     /// A recording to trace, and the running game whose build it may use.
     replay: Option<&'b Path>,
     owner: Option<&'b AgentGame>,
@@ -1310,7 +1311,11 @@ impl<'a> Session<'a> {
             let folder = self.copy.as_ref().map_or(self.game, |copy| copy.game());
             let mut game =
                 prepared_game(folder, &command, None, self.environment, |cargo, path| {
-                    launch::agent_game(cargo, &command, path, &self.environment.browser)
+                    if let Some(first) = purpose.device_owner {
+                        launch::beside_game(cargo, &command, path, &self.environment.browser, first)
+                    } else {
+                        launch::agent_game(cargo, &command, path, &self.environment.browser)
+                    }
                 })
                 .map_err(|error| self.or_a_scene(error))?;
             game.wait_for_link()?;

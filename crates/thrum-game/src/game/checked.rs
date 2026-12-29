@@ -164,9 +164,19 @@ impl Game {
                 serde_json::from_str(&raw).map_err(|_| missing_pass(&self.description.name))?;
             return self.verify_dev_rules(&pass);
         }
+        self.require_pass(has_local_pass)
+    }
+
+    /// The second game has a different target folder, even when both share one engine.
+    #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
+    pub(super) fn check_beside(&self, host: &std::path::Path) -> Result {
+        self.require_pass(|key| has_pass_near(host, key))
+    }
+
+    fn require_pass(&self, local: impl Fn(&str) -> bool) -> Result {
         let (digest, packaged_pass) = self.checked_digest()?;
         // Older checkout receipts are pinned to exact D1 bytes.
-        let passed = |key| packaged_pass == Some(key) || has_local_pass(key);
+        let passed = |key| packaged_pass == Some(key) || local(key);
         if passed(digest) || self.__rules_digest().is_some_and(passed) {
             return Ok(());
         }
@@ -302,11 +312,14 @@ fn missing_pass(game: &str) -> Error {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn has_local_pass(digest: &str) -> bool {
-    std::env::current_exe().is_ok_and(|executable| {
-        executable.ancestors().any(|directory| {
-            std::fs::read_to_string(directory.join("checked-rules").join(digest))
-                .is_ok_and(|receipt| receipt.trim_end() == digest)
-        })
+    std::env::current_exe().is_ok_and(|executable| has_pass_near(&executable, digest))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn has_pass_near(executable: &std::path::Path, digest: &str) -> bool {
+    executable.ancestors().any(|directory| {
+        std::fs::read_to_string(directory.join("checked-rules").join(digest))
+            .is_ok_and(|receipt| receipt.trim_end() == digest)
     })
 }
 

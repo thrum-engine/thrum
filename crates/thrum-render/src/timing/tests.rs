@@ -204,6 +204,7 @@ fn shadow_timing_feedback_refuses_a_cleared_pass_from_a_stale_generation() {
     let mut timings = super::GpuTimings {
         generation: 4,
         query: None,
+        _reservation: None,
         enabled: None,
         last_counter: 0,
         owners: super::TimedOwners::default(),
@@ -905,6 +906,7 @@ fn pass_ownership_discarded_batch_retired_device_and_unknown_contributors_cannot
     let mut timings = super::GpuTimings {
         generation: 7,
         query: None,
+        _reservation: None,
         enabled: None,
         last_counter: 0,
         owners: super::TimedOwners::default(),

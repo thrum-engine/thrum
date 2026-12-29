@@ -571,6 +571,7 @@ pub struct DeviceContext {
     /// shared by every clone of this record.
     site: PipelineDevice,
     pool: crate::device::DevicePool,
+    pub(crate) queries: crate::device::queries::QueryBudget,
     generation: u64,
     admitted: crate::device::DeviceCapabilities,
     recipe: Result<Recipe, RecipeError>,
@@ -787,6 +788,7 @@ impl DeviceContext {
             ray_failure: Arc::default(),
             reconstructor: Reconstructor::Taau,
             site,
+            queries: crate::device::queries::QueryBudget::default(),
             // Cache ownership only. An attached world holds leases independently.
             pool: crate::device::DevicePool::new(
                 if cfg!(any(target_arch = "wasm32", target_os = "ios")) {

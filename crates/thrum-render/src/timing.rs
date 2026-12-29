@@ -855,6 +855,8 @@ impl PassNames {
 pub struct GpuTimings {
     generation: u64,
     query: Option<wgpu::QuerySet>,
+    // Drop order matters. Release the Metal permit after its query set.
+    _reservation: Option<crate::device::queries::QuerySlot>,
     enabled: Option<Enabled>,
     last_counter: u64,
     /// The systems of the scene being recorded, by pass.
@@ -925,6 +927,7 @@ impl GpuTimings {
             return Ok(max_passes.map(|_| Self {
                 generation,
                 query: None,
+                _reservation: None,
                 enabled: None,
                 last_counter: 0,
                 owners: TimedOwners::default(),
@@ -936,6 +939,16 @@ impl GpuTimings {
         }
         let counts = max_passes.map(|passes| passes.checked_mul(2).unwrap_or(0));
         let device = capabilities.device();
+        let reservations = if capabilities.adapter().backend == wgpu::Backend::Metal {
+            capabilities
+                .queries
+                .claim::<N>()
+                .ok_or(TimingError::TimestampQuerySetsExhausted)?
+                .map(Some)
+        } else {
+            std::array::from_fn(|_| None)
+        };
+        let mut reservations = reservations.into_iter();
         let queries = query_sets::allocate(
             device,
             "thrum pass timestamps",
@@ -950,6 +963,7 @@ impl GpuTimings {
         Ok(queries.map(|query| Self {
             generation,
             query: Some(query),
+            _reservation: reservations.next().expect("one reservation per query set"),
             enabled: Some(Enabled::new(
                 device,
                 capacities.next().expect("one capacity per query set"),
@@ -965,6 +979,7 @@ impl GpuTimings {
         Self {
             generation: self.generation,
             query: None,
+            _reservation: None,
             enabled: self
                 .enabled
                 .as_ref()

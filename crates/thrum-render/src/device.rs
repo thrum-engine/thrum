@@ -12,6 +12,7 @@ pub(crate) mod audit;
 pub(crate) mod draws;
 mod observer;
 mod pool;
+pub(crate) mod queries;
 #[cfg(all(
     feature = "creation-counters",
     any(target_os = "macos", target_os = "ios")

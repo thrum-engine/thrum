@@ -353,6 +353,24 @@ mod metal {
             return;
         };
         let (device, queue, caps) = device(&gpu, 1);
+        // The two games of a comparison share one device and queue but reserve
+        // their own slots. Releasing either world leaves the other timed.
+        let mut a = host(&caps, &queue, false, false).expect("first compared host");
+        let other = caps.clone();
+        let mut b = host(&other, &queue, false, false).expect("second compared host");
+        assert_eq!(caps.pool().generation(), other.pool().generation());
+        assert_eq!(
+            device.get_internal_counters().hal.query_sets.read(),
+            isize::try_from(2 * SLOTS).expect("two slot rings"),
+        );
+        assert_timed(&draw(&mut b, &device, Duration::ZERO));
+        drop(b);
+        rays::wait(&device);
+        assert_timed(&draw(&mut a, &device, Duration::ZERO));
+        drop(a);
+        rays::wait(&device);
+        assert_eq!(device.get_internal_counters().hal.query_sets.read(), 0);
+
         for _ in 0..(64 / SLOTS) {
             let mut host = host(&caps, &queue, false, false).expect("prepare another timed host");
             assert_eq!(

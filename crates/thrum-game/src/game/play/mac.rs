@@ -390,8 +390,7 @@ fn offscreen(
     #[cfg(feature = "dev")]
     if options.dev_offscreen {
         return ControlFlow::Break(
-            dev_session::run(hosted, options.offscreen_extent(), options.shot_density)
-                .map_err(|error| error.to_string()),
+            dev_session::run(hosted, options).map_err(|error| error.to_string()),
         );
     }
     if let Some(costs) = options.costs.take() {
@@ -498,6 +497,8 @@ enum Costs {
 #[derive(Default)]
 struct LaunchOptions {
     crew_side: Option<crate::game::crew::Side>,
+    #[cfg(feature = "dev")]
+    comparison: dev_session::Comparison,
     #[cfg(feature = "multiplayer")]
     table: Option<TableMode>,
     /// Where to write what a player would hear.
@@ -679,6 +680,13 @@ impl LaunchOptions {
             "--thrum-dev-session" => {
                 options.dev_paused = true;
                 options.dev_offscreen = value == "offscreen";
+            }
+            #[cfg(feature = "dev")]
+            "--thrum-beside-pipe" => {
+                if value != "stdin" {
+                    return Err(Error::invalid(flag, "expected stdin"));
+                }
+                options.comparison = dev_session::Comparison::First;
             }
             #[cfg(feature = "dev")]
             "--thrum-crew-side" => {
@@ -975,6 +983,7 @@ mod tests {
                 "--thrum-log" => "warn",
                 "--thrum-sound" => "on",
                 "--thrum-crew-side" => "second",
+                "--thrum-beside-pipe" => "stdin",
                 "--thrum-host" | "--thrum-dev-link" => "127.0.0.1:0",
                 "--thrum-check-candidate" => "{}",
                 // A ticket is read whole, so this one is refused as a ticket.
