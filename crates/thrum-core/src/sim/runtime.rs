@@ -1374,6 +1374,15 @@ impl<G: TickGame> GameRuntime<G> {
         self.pages.can_capture()
     }
 
+    /// Reserve the worker's two publication pages on the first handoff.
+    /// Calling this again retains the same six pages and all reader leases.
+    pub fn prepare_worker_publication(&mut self) {
+        let world = &self.world;
+        self.pages.prepare_worker(world.component_count(), || {
+            PublicationPage::new(world.registry(), world.epoch(), world.capacity())
+        });
+    }
+
     /// Whether the latest immutable page represents the current authority tick.
     pub fn has_current_publication(&self) -> bool {
         matches!(self.publication_state, PublicationState::Current) && self.pages.has_latest()

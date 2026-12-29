@@ -245,6 +245,19 @@ impl<T> SnapshotRing<T> {
         }
     }
 
+    /// Add only cold pages. Existing reader leases, dirty unions and the
+    /// latest endpoint survive a transition from inline to threaded play.
+    pub(super) fn prepare_worker(&mut self, components: usize, mut make: impl FnMut() -> T) {
+        self.lane = PublicationLane::Worker;
+        while self.pages.len() < self.lane.pages() {
+            self.pages.push(Arc::new(make()));
+            self.changes.push(PageChanges {
+                dirty: DirtyUnion::new(self.capacity, components),
+                captured: false,
+            });
+        }
+    }
+
     /// Record a committed or reversed component change for every page and for
     /// the next publication's endpoint diff. Duplicate marks have no extra effect.
     ///
@@ -415,6 +428,40 @@ mod tests {
     use std::sync::Arc;
 
     use super::{PublicationBusy, SnapshotRing};
+
+    #[test]
+    fn upgrading_to_a_worker_keeps_old_leases_and_adds_exactly_two_cold_pages() {
+        let mut pages = SnapshotRing::new(8, 1, || 0_u64);
+        let mut held = Vec::new();
+        for value in 1..=4 {
+            pages.capture(|page, _, _, _, _| *page = value).unwrap();
+            held.push(pages.latest().unwrap());
+        }
+        assert!(!pages.can_capture());
+        pages.mark_component(0, 3);
+        pages.merge_changes();
+        pages.prepare_worker(1, || 0);
+        pages.prepare_worker(1, || panic!("duplicate reservation"));
+        assert_eq!(*pages.latest().unwrap(), 4);
+        for value in 5..=6 {
+            pages
+                .capture(|page, cold, _, changes, previous| {
+                    assert!(cold);
+                    assert_eq!(previous, Some(&(value - 1)));
+                    if value == 5 {
+                        assert_eq!(changes.component_slots(0).collect::<Vec<_>>(), [3]);
+                    }
+                    *page = value;
+                })
+                .unwrap();
+            held.push(pages.latest().unwrap());
+        }
+        assert!(!pages.can_capture());
+        assert_eq!(
+            held.iter().map(|v| **v).collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5, 6]
+        );
+    }
 
     #[test]
     fn dirty_union_words_cleared_after_spike_belong_to_one_union() {
