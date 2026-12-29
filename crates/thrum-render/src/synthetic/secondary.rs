@@ -975,14 +975,14 @@ impl SceneContext<'_> {
                 (request.cascades, request.shadow_reach),
                 self.contribution
                     .as_deref()
-                    .and_then(crate::contribution::SceneContribution::shadow_bounds),
+                    .and_then(crate::contribution::FeatureEntry::shadow_bounds),
             )?;
         }
         let ids = &self.graph_ids.secondary[index];
         let secondary_contrib = self
             .contribution
             .as_deref()
-            .is_some_and(crate::contribution::SceneContribution::secondary_views_enabled);
+            .is_some_and(crate::contribution::FeatureEntry::secondary_views_enabled);
         let owners = self.timings.as_ref().map(|_| {
             prepared.contribution_owners().resolve_fused(
                 crate::timing::FusedPassRole::SecondaryOpaque,

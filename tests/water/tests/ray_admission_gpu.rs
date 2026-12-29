@@ -14,8 +14,8 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
     use thrum_render::{
         capabilities::{DeviceCapabilities, HardwareRequest, RayStructureSelection},
         contribution::{
-            ContributionCandidate, ContributionFrame, ContributionPasses, SceneContribution,
-            SceneContributions, SceneSurface,
+            ContributionCandidate, ContributionFrame, ContributionPasses, FeatureEntry,
+            FeatureTable, SceneSurface,
         },
         extract::SourceTick,
         present::SurfaceProfile,
@@ -41,7 +41,21 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
         fail_on_ray_demand: bool,
     }
 
-    impl SceneContribution for Probe {
+    impl thrum_render::contribution::RenderFeature for Probe {
+        type ViewState = ();
+        fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+            use thrum_render::contribution::{FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport};
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Primary,
+                ray_instances: false,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    impl FeatureEntry for Probe {
         fn supports_candidate_preparation(&self) -> bool {
             true
         }
@@ -270,7 +284,7 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
     {
         let mut host = make_host(&caps, &queue, initial_extent, true);
         let (water, draw, report, mailbox) = make_water_and_fleet();
-        host.attach_scene_contribution(Box::new(SceneContributions::new(vec![
+        host.attach_scene_contribution(Box::new(FeatureTable::new(vec![
             draw,
             Box::new(water),
         ])))
@@ -422,7 +436,7 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
             hooks: Arc::clone(&hooks),
             fail_on_ray_demand: false,
         };
-        host.attach_scene_contribution(Box::new(SceneContributions::new(vec![
+        host.attach_scene_contribution(Box::new(FeatureTable::new(vec![
             draw,
             Box::new(water),
             Box::new(probe),
@@ -458,7 +472,7 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
             hooks: Arc::clone(&hooks),
             fail_on_ray_demand: true,
         };
-        host.attach_scene_contribution(Box::new(SceneContributions::new(vec![
+        host.attach_scene_contribution(Box::new(FeatureTable::new(vec![
             draw,
             Box::new(water),
             Box::new(fault),

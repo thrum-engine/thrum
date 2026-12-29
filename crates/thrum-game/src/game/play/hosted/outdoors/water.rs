@@ -11,7 +11,7 @@ use std::sync::{
 
 use thrum_app::GameError;
 use thrum_render::{
-    contribution::{SceneContribution, ScenePlace},
+    contribution::{FeatureEntry, FeaturePlace},
     runtime::FrameError,
     synthetic::SyntheticScene,
 };
@@ -50,7 +50,7 @@ const fn quality(detail: WaterDetail) -> Preset {
 
 /// The water that a picture shows, and where the next is put.
 pub(in super::super) struct Lakes {
-    place: ScenePlace,
+    place: FeaturePlace,
     shown: Mutex<Shown>,
 }
 
@@ -83,10 +83,10 @@ struct Waves {
 pub(super) fn prepare(
     game: &TestGame,
     scene: &mut SyntheticScene,
-) -> Result<(Lakes, ScenePlace), GameError> {
+) -> Result<(Lakes, FeaturePlace), GameError> {
     scene.sun_path = Some(thrum_water::dormant_sun_path());
     let lakes = Lakes {
-        place: ScenePlace::default(),
+        place: FeaturePlace::named(thrum_render::contribution::FeatureSlot::Water),
         shown: Mutex::default(),
     };
     let level = &game.session.world.authority.state.environment.level3d;
@@ -173,7 +173,7 @@ impl Lakes {
             self.place.put(None);
             return;
         };
-        let water: Option<Box<dyn SceneContribution>> =
+        let water: Option<Box<dyn FeatureEntry>> =
             match shown.pour(land, weather, game.presentation.look.water) {
                 Ok(water) => {
                     if let Err(why) = shown.heights(level) {

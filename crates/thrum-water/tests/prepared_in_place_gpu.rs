@@ -9,7 +9,7 @@ fn effects_prepared_in_place_leave_a_scene_its_rays_and_bounced_light() {
     use thrum_render::{
         atmosphere::AtmosphereFrame,
         capabilities::{GlobalIlluminationMethod, GlobalIlluminationRequest, HardwareRequest},
-        contribution::SceneContribution,
+        contribution::FeatureEntry,
         present::SurfaceProfile,
         runtime::{FrameConfig, FrameHost, SurfaceOutput},
         synthetic::{FrameLighting, OUTPUT_FORMAT, SyntheticScene, SyntheticView},
@@ -50,7 +50,7 @@ fn effects_prepared_in_place_leave_a_scene_its_rays_and_bounced_light() {
         view_formats: &[],
     });
     let output = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let liquid = |scene_paths| -> Box<dyn SceneContribution> {
+    let liquid = |scene_paths| -> Box<dyn FeatureEntry> {
         let empty = |_: &_, _, vertices: &mut Vec<Vertex>| vertices.clear();
         Box::new(Liquid::new(1, empty).with_scene_paths(scene_paths))
     };

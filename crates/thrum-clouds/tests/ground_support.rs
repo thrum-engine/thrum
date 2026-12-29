@@ -20,7 +20,7 @@ use thrum_render::{
     atmosphere::{AtmosphereFrame, EnvironmentProducts, SunOpticalDepth},
     capabilities::DeviceCapabilities,
     contribution::{
-        ContributionFrame, ContributionPasses, SceneContribution, SceneContributions, SceneSurface,
+        ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable, SceneSurface,
     },
     runtime::{FrameConfig, FrameError, FrameHost, SurfaceOutput},
     synthetic::SyntheticView,
@@ -170,7 +170,7 @@ pub(crate) fn render_ground(
     state: &State,
     elevation: f32,
     eye_y: f32,
-    depth_writer: Option<Box<dyn SceneContribution>>,
+    depth_writer: Option<Box<dyn FeatureEntry>>,
 ) -> (
     FrameHost<World, Source>,
     thrum_clouds::WeatherInput,
@@ -196,7 +196,7 @@ pub(crate) fn render_layer(
     [eye_y, look_y]: [f32; 2],
     model: Profile,
     kind: Type,
-    depth_writer: Option<Box<dyn SceneContribution>>,
+    depth_writer: Option<Box<dyn FeatureEntry>>,
 ) -> (
     FrameHost<World, Source>,
     thrum_clouds::WeatherInput,
@@ -263,10 +263,10 @@ pub(crate) fn render_layer(
     let a = elevation.to_radians();
     let provider = shade.provider().expect("ground band target");
     let witness = Arc::new(Mutex::new(None));
-    let members: [Box<dyn SceneContribution>; 2] =
+    let members: [Box<dyn FeatureEntry>; 2] =
         [Box::new(shade), Box::new(Receiver(Arc::clone(&witness)))];
     let members = depth_writer.into_iter().chain(members).collect();
-    let contribution = SceneContributions::new(members);
+    let contribution = FeatureTable::new(members);
     let mut host = pollster::block_on(prepare_ground(
         &gpu.capabilities,
         &gpu.queue,
@@ -320,7 +320,23 @@ pub(crate) fn render_layer(
 
 struct Receiver(Arc<Mutex<Option<EnvironmentProducts>>>);
 
-impl SceneContribution for Receiver {
+impl thrum_render::contribution::RenderFeature for Receiver {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Receiver {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }
@@ -360,7 +376,7 @@ async fn prepare_ground(
     queue: &wgpu::Queue,
     view: &SyntheticView,
     sun: [f32; 3],
-    contribution: Box<dyn SceneContribution>,
+    contribution: Box<dyn FeatureEntry>,
     sun_provider: SunOpticalDepth,
 ) -> FrameHost<World, Source> {
     let mut scene = SyntheticScene::grid(1).expect("fixture scene");

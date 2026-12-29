@@ -15,7 +15,7 @@ use super::super::{InstanceRecord, RenderError, mesh_arena::MeshRow};
 use super::faces::{self, Faces};
 use super::{FACES_OWNER, GROUP, MAPS, SIDE};
 use crate::binding;
-use crate::contribution::SceneContribution;
+use crate::contribution::FeatureEntry;
 use crate::graph::{
     Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
     ResourceId, ResourceScope,
@@ -382,7 +382,7 @@ impl Drawn {
         refresh: &LampMapRefresh,
         pass: &mut wgpu::RenderPass<'_>,
         (instances, indices): (&wgpu::BindGroup, &wgpu::Buffer),
-        contribution: Option<&dyn SceneContribution>,
+        contribution: Option<&dyn FeatureEntry>,
     ) {
         let recorded = self.recorded.lock().unwrap_or_else(PoisonError::into_inner);
         let mut from = 0;

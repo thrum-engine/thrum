@@ -206,7 +206,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let contributed = self
             .contribution
             .as_deref()
-            .map_or_default(crate::contribution::SceneContribution::memory);
+            .map_or_default(crate::contribution::FeatureEntry::memory);
         crate::memory::join(
             std::iter::once(targets.finish("targets", hidden))
                 .chain(scene.memory())

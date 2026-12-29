@@ -16,7 +16,7 @@ use std::{error::Error, fmt, rc::Rc, time::Duration};
 use crate::inline_lifecycle::InlineLifecycle;
 use thrum_render::{
     capabilities::{DeviceWatch, HardwareLaunchError, SurfaceConfigError, configure_surface},
-    contribution::SceneContribution,
+    contribution::FeatureEntry,
     governor::{DisplayRecord, Limit, ThermalState},
     present::SurfaceProfile,
     runtime::{
@@ -254,7 +254,7 @@ pub struct WebShell<W: InlineWorld, V: SceneSource<W::Page>> {
     unbroken: u32,
     /// The callback that last tried to record a picture which waits for its pipelines.
     tried_ms: f64,
-    held_contribution: Option<Box<dyn SceneContribution>>,
+    held_contribution: Option<Box<dyn FeatureEntry>>,
     attach_error: Option<String>,
     profiles: ProfileState,
     governor: Option<BrowserCadence>,
@@ -1155,7 +1155,7 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
     /// Returns the runtime's refusal of an immediate attach.
     pub fn set_scene_contribution(
         &mut self,
-        contribution: Box<dyn SceneContribution>,
+        contribution: Box<dyn FeatureEntry>,
     ) -> Result<(), FrameError> {
         if self.graphics.is_lost() {
             self.held_contribution = Some(contribution);

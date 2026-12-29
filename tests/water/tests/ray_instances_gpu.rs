@@ -13,7 +13,7 @@ fn craft_and_floats_appear_and_move_in_ray_structure_without_water_surface() {
     use thrum_app::sky::StillWorld;
     use thrum_render::{
         capabilities::{HardwareRequest, RayStructureSelection},
-        contribution::SceneContributions,
+        contribution::FeatureTable,
         present::SurfaceProfile,
         runtime::{FrameConfig, FrameHost, SurfaceOutput},
         synthetic::{DisplayOverlay, OUTPUT_FORMAT, SyntheticScene},
@@ -114,7 +114,7 @@ fn craft_and_floats_appear_and_move_in_ray_structure_without_water_surface() {
     let initial_positions = [craft0.position, float1.position, float2.position];
     let (fleet, draw) = CraftAndFloats::new(vec![craft0, float1, float2], water.optics_bodies());
 
-    host.attach_scene_contribution(Box::new(SceneContributions::new(vec![
+    host.attach_scene_contribution(Box::new(FeatureTable::new(vec![
         draw,
         Box::new(water),
     ])))

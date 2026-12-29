@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use thrum_render::{
     contribution::{
         AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses,
-        EffectAccess, EffectCadence, EffectGraph, SceneContribution, SceneSurface,
+        EffectAccess, EffectCadence, EffectGraph, FeatureEntry, SceneSurface,
     },
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
     runtime::FrameError,
@@ -20,7 +20,7 @@ struct Readout {
 }
 
 impl DepthTap {
-    pub(crate) fn contribution(&self, extent: [u32; 2]) -> impl SceneContribution + use<> {
+    pub(crate) fn contribution(&self, extent: [u32; 2]) -> impl FeatureEntry + use<> {
         DepthProbe {
             extent,
             output: self.clone(),
@@ -76,7 +76,23 @@ impl DepthProbe {
     }
 }
 
-impl SceneContribution for DepthProbe {
+impl thrum_render::contribution::RenderFeature for DepthProbe {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for DepthProbe {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: false,

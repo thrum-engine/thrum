@@ -5,7 +5,7 @@
 use super::super::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView};
 use super::*;
 use crate::capabilities::DeviceCapabilities;
-use crate::contribution::SceneContribution;
+use crate::contribution::FeatureEntry;
 use crate::visibility;
 
 /// Occlusion only: the prepass list's indirect arguments, for the Metal
@@ -558,7 +558,23 @@ const VEIL: &str = "
         return Targets(vec4f(0.2, 0.6, 1.0, 0.5), vec4f(0.0), 0.5);
     }";
 
-impl SceneContribution for Veil {
+impl crate::contribution::RenderFeature for Veil {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Veil {
     fn passes(&self) -> crate::contribution::ContributionPasses {
         crate::contribution::ContributionPasses::default()
     }
@@ -681,7 +697,7 @@ async fn veiled_frames(
             .expect("update");
         let mut readback = target.readback(device);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let contribution: Option<&mut (dyn SceneContribution + 'static)> =
+        let contribution: Option<&mut (dyn FeatureEntry + 'static)> =
             if veiled { Some(&mut veil) } else { None };
         prepared
             .encode_contributed(

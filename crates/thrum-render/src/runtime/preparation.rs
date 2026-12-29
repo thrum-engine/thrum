@@ -6,7 +6,7 @@ use super::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::contribution::ContributionCandidate;
-use crate::contribution::SceneContribution;
+use crate::contribution::FeatureEntry;
 use crate::{
     capabilities::{DeviceCapabilities, RayStructureSelection},
     contribution::ContributionPasses,
@@ -34,7 +34,7 @@ pub(super) struct PreparedScene<R = PreparedRenderer, S = Vec<FrameSlot>> {
 /// A new slot set is needed only when the graph or secondary views changed.
 pub(super) fn rebuild_3d_contribution(
     prepared: &mut PreparedRenderer,
-    contribution: &mut dyn SceneContribution,
+    contribution: &mut dyn FeatureEntry,
     queue: &wgpu::Queue,
     scene: &SyntheticScene,
     extent: [u32; 2],
@@ -401,7 +401,7 @@ impl PreparedScene {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn stage_contribution(
         &mut self,
-        contribution: &dyn SceneContribution,
+        contribution: &dyn FeatureEntry,
         queue: &wgpu::Queue,
         scene: &SyntheticScene,
         extent: [u32; 2],
@@ -485,7 +485,7 @@ pub(super) fn contribution_admission(
 
 /// Who refused a scene that traces rays, and why, for a tool to show.
 #[cfg(not(target_arch = "wasm32"))]
-fn refusal(contribution: &dyn SceneContribution, error: &FrameError) -> Arc<str> {
+fn refusal(contribution: &dyn FeatureEntry, error: &FrameError) -> Arc<str> {
     format!(
         "{} refused: {}",
         contribution.name(),
@@ -569,7 +569,7 @@ struct ScenePublicationTarget<'a, R, S, V> {
     prepared: &'a mut R,
     slots: &'a mut S,
     view: &'a mut V,
-    contribution: Option<&'a mut dyn SceneContribution>,
+    contribution: Option<&'a mut dyn FeatureEntry>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -663,7 +663,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::FrameHost<W, V
         &mut self,
         staged: SceneTransition,
         current: impl FnOnce() -> bool,
-        contribution: Option<&mut dyn SceneContribution>,
+        contribution: Option<&mut dyn FeatureEntry>,
     ) -> bool {
         let refusal = staged.refusal.clone();
         let committed = staged.commit(
@@ -695,7 +695,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::FrameHost<W, V
         selection: RayStructureSelection,
         mut detached: Option<PreparedScene>,
         inputs: TransitionInputs<'_>,
-        contribution: Option<&dyn SceneContribution>,
+        contribution: Option<&dyn FeatureEntry>,
     ) -> Result<SceneTransition, FrameError> {
         let refused = std::cell::RefCell::new(None);
         let refused = &refused;
@@ -1078,7 +1078,7 @@ impl TargetPreparation {
 impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::FrameHost<W, V> {
     pub(super) fn attach_ray_admitted_contribution(
         &mut self,
-        mut contribution: Box<dyn SceneContribution>,
+        mut contribution: Box<dyn FeatureEntry>,
     ) -> Result<(), FrameError> {
         let admission = self.scene.ray_admission(self.prepared.capabilities());
         self.prepare_scene_again(admission, Some(contribution.as_mut()))?;
@@ -1094,7 +1094,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::FrameHost<W, V
     pub(super) fn prepare_scene_again(
         &mut self,
         selection: RayStructureSelection,
-        mut contribution: Option<&mut dyn SceneContribution>,
+        mut contribution: Option<&mut dyn FeatureEntry>,
     ) -> Result<(), FrameError> {
         let capabilities = self.prepared.capabilities().clone();
         let extent = self.render_extent;
@@ -1150,7 +1150,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::FrameHost<W, V
     /// Prepare the scene without the rays that the contribution refused with `error`.
     pub(super) fn retry_without_rays(
         &mut self,
-        contribution: &mut dyn SceneContribution,
+        contribution: &mut dyn FeatureEntry,
         error: &FrameError,
     ) -> Result<(), FrameError> {
         let said = refusal(contribution, error);

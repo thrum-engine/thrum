@@ -1,13 +1,10 @@
 //! Run a fragment probe in the ordinary forward pass with its scene bindings.
 use thrum_render::{
-    contribution::{ContributionFrame, ContributionPasses, SceneContribution, SceneSurface},
+    contribution::{ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface},
     runtime::FrameError,
 };
 
-pub(crate) fn receiver(
-    label: &'static str,
-    fragment: impl Into<String>,
-) -> Box<dyn SceneContribution> {
+pub(crate) fn receiver(label: &'static str, fragment: impl Into<String>) -> Box<dyn FeatureEntry> {
     Box::new(Receiver {
         label,
         fragment: fragment.into(),
@@ -27,7 +24,23 @@ const VERTEX: &str = r"
     return vec4f(xy,1.,1.);
 }";
 
-impl SceneContribution for Receiver {
+impl thrum_render::contribution::RenderFeature for Receiver {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Receiver {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: false,

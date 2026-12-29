@@ -1,7 +1,7 @@
 //! GPU memory by the part of the engine that made it, for a tool that asks where it went.
 //!
 //! The renderer accounts for its own targets, and each scene contribution for its own resources
-//! through [`crate::contribution::SceneContribution::memory`]. Sizes are the texels and buffer
+//! through [`crate::contribution::FeatureEntry::memory`]. Sizes are the texels and buffer
 //! bytes asked for, without the driver's padding. What the parts add up to can be set against
 //! [`crate::capabilities::DeviceCapabilities::resident_device_bytes`], so what nobody counted shows.
 

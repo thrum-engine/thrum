@@ -32,7 +32,7 @@ impl Clearance {
     }
 }
 use thrum_render::contribution::{
-    CasterChanges, CasterTargets, SceneContribution, SceneSurface, ShadowBounds,
+    CasterChanges, CasterTargets, FeatureEntry, SceneSurface, ShadowBounds,
 };
 use thrum_render::{
     memory::{MemoryHeld, MemoryTally},
@@ -198,7 +198,26 @@ fn kind(records: &[ShorePose], group: &groups::Group) -> &'static str {
     }
 }
 
-impl SceneContribution for Landscape {
+impl thrum_render::contribution::RenderFeature for Landscape {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::Cast {
+                sun: true,
+                lamp: LampShadow::Exempt("this fixture exercises only the Sun path"),
+            },
+            views: ViewSupport::Secondary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Landscape {
     fn pass_owners(&self, _: ContributedPass) -> PassOwners {
         PassOwners::system("landscape")
     }

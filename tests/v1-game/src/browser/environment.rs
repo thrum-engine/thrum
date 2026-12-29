@@ -3,7 +3,7 @@ use super::BrowserGame;
 use std::{cell::RefCell, rc::Rc};
 use thrum_render::{
     atmosphere::EnvironmentProducts,
-    contribution::{ContributionFrame, ContributionPasses, SceneContribution, SceneSurface},
+    contribution::{ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface},
 };
 use wasm_bindgen::prelude::*;
 
@@ -12,7 +12,23 @@ struct EnvironmentContribution {
     products: Option<EnvironmentProducts>,
 }
 
-impl SceneContribution for EnvironmentContribution {
+impl thrum_render::contribution::RenderFeature for EnvironmentContribution {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for EnvironmentContribution {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: false,

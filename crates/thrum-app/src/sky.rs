@@ -98,7 +98,7 @@ use thrum_render::{
 };
 use thrum_render::{
     atmosphere::AtmosphereFrame,
-    contribution::SceneContribution,
+    contribution::FeatureEntry,
     error::RenderError,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{FrameError, FrameWorld, SceneFrame, SceneSource},
@@ -896,7 +896,7 @@ pub struct SkyGame {
     sun_optical_depth: Option<thrum_render::atmosphere::SunOpticalDepth>,
     wetness: Option<thrum_render::wetness::WetnessProvider>,
     sun_path: Option<thrum_render::sun_path::SunPathProvider>,
-    contribution: Option<Box<dyn SceneContribution>>,
+    contribution: Option<Box<dyn FeatureEntry>>,
     status: Option<StatusProbe>,
     #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
     readouts: Option<StatusReadouts>,
@@ -1834,11 +1834,11 @@ impl SkyGame {
     #[must_use]
     pub fn with_contribution(
         mut self,
-        contribution: Box<dyn SceneContribution>,
+        contribution: Box<dyn FeatureEntry>,
         mut status: impl FnMut() -> ContentStatus + 'static,
     ) -> Self {
         self.contribution = Some(match self.contribution.take() {
-            Some(existing) => Box::new(thrum_render::contribution::SceneContributions::new(vec![
+            Some(existing) => Box::new(thrum_render::contribution::FeatureTable::new(vec![
                 existing,
                 contribution,
             ])),

@@ -8,7 +8,7 @@ use glam::{Mat4, Vec3, Vec4};
 
 use super::MAPS;
 use crate::contribution::{
-    LampFace, SceneContribution, SceneShadowSurface, SecondaryShadowCascade, ShadowBounds,
+    FeatureEntry, LampFace, SceneShadowSurface, SecondaryShadowCascade, ShadowBounds,
 };
 use crate::graph::{
     Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
@@ -135,7 +135,7 @@ impl Faces {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         (refresh, lamps): (&LampMapRefresh, u32),
-        contribution: &dyn SceneContribution,
+        contribution: &dyn FeatureEntry,
         boxes: &[ShadowBounds],
     ) {
         for tile in 0..lamps * 6 {

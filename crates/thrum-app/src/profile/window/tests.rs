@@ -472,7 +472,23 @@ struct SeamMember {
     secondary: bool,
 }
 
-impl thrum_render::contribution::SceneContribution for SeamMember {
+impl thrum_render::contribution::RenderFeature for SeamMember {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Secondary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl thrum_render::contribution::FeatureEntry for SeamMember {
     fn passes(&self) -> thrum_render::contribution::ContributionPasses {
         thrum_render::contribution::ContributionPasses::default()
     }
@@ -507,10 +523,10 @@ impl thrum_render::contribution::SceneContribution for SeamMember {
 
 fn assert_scene_contributions_seam() {
     use crate::profile::attribute_submission;
-    use thrum_render::contribution::{SceneContribution as _, SceneContributions};
+    use thrum_render::contribution::{FeatureEntry as _, FeatureTable};
     use thrum_render::timing::{ContributedPass, PassOwners, TimingCategory};
 
-    let list = SceneContributions::new(vec![
+    let list = FeatureTable::new(vec![
         Box::new(SeamMember {
             system: "ground",
             draws_fused: true,
@@ -747,7 +763,7 @@ fn system_cost_rows_lone_fused_draw_adjacent_passes_and_missing_states() {
         "zero-median optional buckets are omitted rather than shown as below timer resolution"
     );
 
-    // End-to-end seam from thrum-render's SceneContributions pass_owners into attribute_submission
+    // End-to-end seam from thrum-render's FeatureTable pass_owners into attribute_submission
     // (fused ground + plants, opt-out secondary, and effect-only water returning PassOwners::none).
     assert_scene_contributions_seam();
 

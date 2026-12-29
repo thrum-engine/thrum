@@ -4,7 +4,7 @@
 
 use thrum_app::GameError;
 use thrum_render::{
-    contribution::{SceneContribution, SceneContributions, ScenePlace},
+    contribution::{FeatureEntry, FeaturePlace, FeatureTable},
     extract::SourceTick,
     runtime::{FrameError, FrameHost, FrameWorld, SceneSource},
     synthetic::SyntheticScene,
@@ -39,7 +39,7 @@ pub(super) fn attach<W: FrameWorld, V: SceneSource<W::Page>>(
     host: &mut FrameHost<W, V>,
     made: Made,
     parts: Option<Parts>,
-    late: [Option<Box<dyn SceneContribution>>; 3],
+    late: [Option<Box<dyn FeatureEntry>>; 3],
 ) -> Result<(), GameError> {
     let shapes = made
         .shaded
@@ -52,7 +52,7 @@ pub(super) fn attach<W: FrameWorld, V: SceneSource<W::Page>>(
     let mut members: Vec<_> = beside.chain(made.hills.map(member)).collect();
     if let Some(parts) = parts {
         // A wood hides much of the ground, which is then never lit.
-        let mut list = SceneContributions::new(Vec::new());
+        let mut list = FeatureTable::new(Vec::new());
         list.push_place(parts.wood);
         for part in members {
             list.push(part);
@@ -78,12 +78,12 @@ pub(super) fn attach<W: FrameWorld, V: SceneSource<W::Page>>(
     match members.len() {
         0 => {}
         1 => host.set_scene_contribution(members.remove(0))?,
-        _ => host.set_scene_contribution(Box::new(SceneContributions::new(members)))?,
+        _ => host.set_scene_contribution(Box::new(FeatureTable::new(members)))?,
     }
     Ok(())
 }
 
-fn member(part: impl SceneContribution + 'static) -> Box<dyn SceneContribution> {
+fn member(part: impl FeatureEntry + 'static) -> Box<dyn FeatureEntry> {
     Box::new(part)
 }
 
@@ -99,13 +99,13 @@ pub(super) struct Outdoors {
 }
 
 pub(super) struct Parts {
-    wood: ScenePlace,
+    wood: FeaturePlace,
     #[cfg(feature = "water")]
-    water: ScenePlace,
+    water: FeaturePlace,
     #[cfg(feature = "weather")]
     sky: Option<thrum_clouds::Shade>,
     #[cfg(feature = "weather")]
-    rain: ScenePlace,
+    rain: FeaturePlace,
 }
 
 /// Test the state too. A scene or an incoming image may add a lake after startup.
@@ -180,7 +180,7 @@ pub(super) fn prepare(
 }
 
 #[cfg(feature = "weather")]
-fn prepare_rain(game: &TestGame) -> (rain::Rains, ScenePlace) {
+fn prepare_rain(game: &TestGame) -> (rain::Rains, FeaturePlace) {
     rain::prepare(
         game.session.world.authority.state.weather(),
         game.session

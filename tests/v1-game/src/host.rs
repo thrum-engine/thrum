@@ -860,12 +860,12 @@ impl GameSetup {
             ))?;
         }
         if let Some(shade) = shade {
-            let contribution: Box<dyn thrum_render::contribution::SceneContribution> =
+            let contribution: Box<dyn thrum_render::contribution::FeatureEntry> =
                 if setup.clouds == crate::CloudSelection::Front {
                     crate::clouds::front_sky(shade, shapes.as_ref()).map_err(FrameError::Scene)?
                 } else if let Some(shapes) = shapes {
                     let (assets, shade) = shapes.shade(shade).map_err(FrameError::Scene)?;
-                    Box::new(thrum_render::contribution::SceneContributions::new(vec![
+                    Box::new(thrum_render::contribution::FeatureTable::new(vec![
                         Box::new(assets),
                         Box::new(shade),
                     ]))
@@ -1317,7 +1317,7 @@ pub trait GameHost {
     /// The contribution's refusal to draw into the current scene.
     fn set_game_contribution(
         &mut self,
-        contribution: Box<dyn thrum_render::contribution::SceneContribution>,
+        contribution: Box<dyn thrum_render::contribution::FeatureEntry>,
     ) -> Result<(), String>;
     /// Stage a quality change for the next frame boundary, keeping the game's cloud sky
     /// profile in step with the cloud knobs.
@@ -1430,7 +1430,7 @@ impl GameHost for Runtime {
     }
     fn set_game_contribution(
         &mut self,
-        contribution: Box<dyn thrum_render::contribution::SceneContribution>,
+        contribution: Box<dyn thrum_render::contribution::FeatureEntry>,
     ) -> Result<(), String> {
         let source = self.source();
         let contribution = crate::clouds::with_shade(
@@ -1450,7 +1450,7 @@ impl GameHost for Runtime {
         let contribution = source.with_rain(contribution)?;
         #[cfg(feature = "proving")]
         let contribution = match self.source_mut().alongside.take() {
-            Some(beside) => Box::new(thrum_render::contribution::SceneContributions::new(vec![
+            Some(beside) => Box::new(thrum_render::contribution::FeatureTable::new(vec![
                 contribution,
                 beside,
             ])),

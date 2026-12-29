@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use glam::{Mat4, Vec3};
 use thrum_render::contribution::{
-    CasterChanges, ContributionFrame, ContributionPasses, SceneContribution, SceneSurface,
+    CasterChanges, ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface,
     SecondaryShadowCascade, ShadowBounds,
 };
 use thrum_render::hook::Worn;
@@ -240,7 +240,26 @@ fn places(range: Range<usize>) -> Range<u32> {
     place(range.start)..place(range.end)
 }
 
-impl SceneContribution for ShadedShapes {
+impl thrum_render::contribution::RenderFeature for ShadedShapes {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Surfaces,
+            shadows: ShadowCapability::Cast {
+                sun: true,
+                lamp: LampShadow::Draw,
+            },
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for ShadedShapes {
     fn pass_owners(&self, _: ContributedPass) -> PassOwners {
         PassOwners::system(OWNER)
     }

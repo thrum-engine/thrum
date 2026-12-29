@@ -198,12 +198,28 @@ thrum_test_support::macos_gpu_test! {
 fn low_deck_placed() {
     use thrum_cloud_model::{Density, Field};
     use thrum_render::contribution::{
-        ContributionFrame, ContributionPasses, SceneContribution, SceneSurface,
+        ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface,
     };
     use v1_game::{CloudSelection, GameHost as _, GroundWeather, SceneCamera};
 
     struct OverlayProbe(std::sync::Arc<std::sync::Mutex<Option<wgpu::Texture>>>);
-    impl SceneContribution for OverlayProbe {
+    impl thrum_render::contribution::RenderFeature for OverlayProbe {
+        type ViewState = ();
+        fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+            use thrum_render::contribution::{
+                FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+            };
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Primary,
+                ray_instances: false,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    impl FeatureEntry for OverlayProbe {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses::default()
         }

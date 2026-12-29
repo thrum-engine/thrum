@@ -740,7 +740,23 @@ mod metal {
     /// leaves the image unchanged.
     struct Attached;
 
-    impl crate::contribution::SceneContribution for Attached {
+    impl crate::contribution::RenderFeature for Attached {
+        type ViewState = ();
+        fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+            use crate::contribution::{
+                FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+            };
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Primary,
+                ray_instances: false,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    impl crate::contribution::FeatureEntry for Attached {
         fn passes(&self) -> crate::contribution::ContributionPasses {
             crate::contribution::ContributionPasses::default()
         }
@@ -1676,7 +1692,23 @@ struct RecoveryContribution {
     refused_generation: Option<u64>,
 }
 
-impl crate::contribution::SceneContribution for RecoveryContribution {
+impl crate::contribution::RenderFeature for RecoveryContribution {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl crate::contribution::FeatureEntry for RecoveryContribution {
     fn passes(&self) -> crate::contribution::ContributionPasses {
         self.passes
     }

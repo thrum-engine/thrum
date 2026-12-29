@@ -7,8 +7,8 @@
 use super::*;
 use crate::capabilities::{DeviceCapabilities, DeviceProfile, Recipe};
 use crate::contribution::{
-    ContributionFrame, ContributionPasses, ForwardIdentityDemand, ForwardIdentityGrant,
-    ForwardIdentityPrimitiveKey, ForwardObservationRefusal, SceneContribution, SceneSurface,
+    ContributionFrame, ContributionPasses, FeatureEntry, ForwardIdentityDemand,
+    ForwardIdentityGrant, ForwardIdentityPrimitiveKey, ForwardObservationRefusal, SceneSurface,
 };
 use crate::runtime::FrameError;
 use glam::Vec3;
@@ -145,7 +145,23 @@ impl GeneratedContributor {
     }
 }
 
-impl SceneContribution for GeneratedContributor {
+impl crate::contribution::RenderFeature for GeneratedContributor {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for GeneratedContributor {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,

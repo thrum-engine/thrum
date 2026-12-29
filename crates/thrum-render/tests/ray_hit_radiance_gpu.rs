@@ -22,7 +22,7 @@ fn radiance_at_a_hit_matches_scene_geometry_lighting_motion_edits_and_mask() {
             AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionCandidate,
             ContributionFrame, ContributionPasses, EffectAccess, EffectCadence, EffectGraph,
             HitRadianceProducts, RAY_MASK_CAST_SHADOW, RAY_MASK_OCCLUDE_AMBIENT,
-            RAY_MASK_REFLECTED, RayInstances, RayNormals, SceneContribution, SceneSurface,
+            RAY_MASK_REFLECTED, RayInstances, RayNormals, FeatureEntry, SceneSurface,
         },
         abi::MaterialRecord,
         extract::{ExtractReport, RenderExtractor, RenderRow, SourceTick},
@@ -270,7 +270,21 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    impl SceneContribution for RadianceProbe {
+    impl thrum_render::contribution::RenderFeature for RadianceProbe {
+        type ViewState = ();
+        fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+            use thrum_render::contribution::{FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport};
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Primary,
+                ray_instances: true,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    impl FeatureEntry for RadianceProbe {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses {
                 upload: true,

@@ -3,7 +3,7 @@
 use super::{Lowered, Preset, Selection, Setting, Support, knob_value, resolve, shape};
 use crate::{Profile, Water, caustics, foam, optics, wave_quality};
 use std::sync::{Arc, Mutex};
-use thrum_render::contribution::{QualityKnob, QualitySettings, SceneContribution};
+use thrum_render::contribution::{FeatureEntry, QualityKnob, QualitySettings};
 use thrum_sea_model::{Forcing, Spectrum, Swell};
 use thrum_water_model::{Bed, Body, BodyKind, Map, Stage};
 

@@ -56,7 +56,7 @@ fn gather_admits_visible_bodies_and_preserves_the_waterless_graph() {
     }
     assert!(opaque.publish(&[]));
     assert_eq!(rig.scene_colour().1, empty, "no source may read the previous frame's capture");
-    rig.host.set_scene_contribution(Box::<thrum_render::contribution::SceneContributions>::default()).expect("detach");
+    rig.host.set_scene_contribution(Box::<thrum_render::contribution::FeatureTable>::default()).expect("detach");
     assert_eq!(graph(&rig), baseline);
     assert_eq!(rig.host.storage_report(), storage);
 }

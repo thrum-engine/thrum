@@ -214,7 +214,7 @@ fn history_refuses_partial_updates_duplicate_producers_and_early_result() {
 fn a_contribution_that_declares_nothing_adds_nothing_to_day_night_and_capture_graphs() {
     use crate::support::{sprite_fixture as fixture, sprite_graph_snapshot};
     use thrum_render::{
-        contribution::SceneContributions,
+        contribution::FeatureTable,
         runtime::{CaptureLimits, FrameConfig, FrameHost},
         synthetic::{CaptureSource, CullMode, DisplayOverlay, Reconstruction},
     };
@@ -250,7 +250,7 @@ fn a_contribution_that_declares_nothing_adds_nothing_to_day_night_and_capture_gr
         let mut graphs = Vec::new();
         for attached in [false, true] {
             if attached {
-                host.set_scene_contribution(Box::new(SceneContributions::default()))
+                host.set_scene_contribution(Box::new(FeatureTable::default()))
                     .expect("attach a contribution that declares nothing");
             }
             for capture in [

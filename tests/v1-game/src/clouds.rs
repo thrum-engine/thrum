@@ -404,7 +404,7 @@ pub(crate) fn prepare_shade(
 pub(crate) fn front_sky(
     shade: thrum_clouds::Shade,
     shapes: Option<&PlacedSky>,
-) -> Result<Box<dyn thrum_render::contribution::SceneContribution>, String> {
+) -> Result<Box<dyn thrum_render::contribution::FeatureEntry>, String> {
     if shapes.is_some() {
         return Err("placed clouds and a convective line require separate skies".into());
     }
@@ -433,13 +433,13 @@ pub(crate) fn front_sky(
 }
 
 pub(crate) fn with_shade(
-    contribution: Box<dyn thrum_render::contribution::SceneContribution>,
+    contribution: Box<dyn thrum_render::contribution::FeatureEntry>,
     input: Option<&thrum_clouds::WeatherInput>,
     sky: Option<thrum_clouds::SkyProfile>,
     shapes: Option<&PlacedSky>,
     ground: Option<&thrum_clouds::GroundConfig>,
     selection: CloudSelection,
-) -> Result<Box<dyn thrum_render::contribution::SceneContribution>, String> {
+) -> Result<Box<dyn thrum_render::contribution::FeatureEntry>, String> {
     let Some(input) = input else {
         return Ok(contribution);
     };
@@ -454,9 +454,9 @@ pub(crate) fn with_shade(
     } else {
         vec![contribution, Box::new(shade)]
     };
-    Ok(Box::new(
-        thrum_render::contribution::SceneContributions::new(members),
-    ))
+    Ok(Box::new(thrum_render::contribution::FeatureTable::new(
+        members,
+    )))
 }
 
 /// The clouds of the valley: the sky that every game stands under, raised clear of the ridges.

@@ -27,8 +27,8 @@ use thrum_render::{
     capabilities::DeviceCapabilities,
     contribution::{
         AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses,
-        EffectAccess, EffectCadence, EffectGraph, SceneContribution, SceneContributions,
-        SceneSurface, SecondaryView, SecondaryViewRequest, SecondaryViewSlot, ViewAir,
+        EffectAccess, EffectCadence, EffectGraph, FeatureEntry, FeatureTable, SceneSurface,
+        SecondaryView, SecondaryViewRequest, SecondaryViewSlot, ViewAir,
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
@@ -261,7 +261,23 @@ impl DualProbe {
     }
 }
 
-impl SceneContribution for DualProbe {
+impl thrum_render::contribution::RenderFeature for DualProbe {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Producer,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for DualProbe {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         self.mirror
             .iter()
@@ -804,7 +820,7 @@ fn run_still_arms(
             })
             .collect(),
     };
-    let mut members: Vec<Box<dyn SceneContribution>> = Vec::new();
+    let mut members: Vec<Box<dyn FeatureEntry>> = Vec::new();
     let mut arms = Vec::new();
     for (arm, kind) in ARMS.into_iter().enumerate() {
         let placements = match kind {
@@ -867,7 +883,7 @@ fn run_still_arms(
         prepared: Vec::new(),
         slot: None,
     }));
-    host.set_scene_contribution(Box::new(SceneContributions::new(members)))
+    host.set_scene_contribution(Box::new(FeatureTable::new(members)))
         .expect("attach");
     for (stats, _) in &arms {
         await_drawn(&mut host, stats, Drawn::Any).expect("resident card");
@@ -1178,7 +1194,7 @@ pub(super) fn a_hooked_windy_cutout_keeps_its_holes_and_restarts_motion(
             }),
     ];
     // The rigid meshes and the plant reload apart, so a wait covers one shadowed variant.
-    let mut members: Vec<Box<dyn SceneContribution>> = Vec::new();
+    let mut members: Vec<Box<dyn FeatureEntry>> = Vec::new();
     let [rigid, plant] = [rigid, plant].map(|placements| {
         let mut config = CookedConfig::new(store.clone(), placements);
         config.draw_path = CookedDrawPath::Direct;
@@ -1223,7 +1239,7 @@ pub(super) fn a_hooked_windy_cutout_keeps_its_holes_and_restarts_motion(
         prepared: Vec::new(),
         slot: None,
     }));
-    host.set_scene_contribution(Box::new(SceneContributions::new(members)))
+    host.set_scene_contribution(Box::new(FeatureTable::new(members)))
         .expect("attach");
     for (stats, _) in [&rigid, &plant] {
         await_drawn(&mut host, stats, Drawn::Any).expect("resident windy");

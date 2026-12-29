@@ -5,7 +5,7 @@
 use std::cell::Cell;
 use thrum_render::rain::{BOLT_MIN_INTENSITY, Falling, LAMPS, Lamp, Publication};
 use thrum_render::{
-    contribution::ScenePlace,
+    contribution::FeaturePlace,
     runtime::FrameError,
     synthetic::{Rain, SyntheticView},
 };
@@ -42,7 +42,7 @@ const CLOCK: f64 = 512.0;
 
 /// Brings each picture's weather to the scene surface state and to the airborne FX drawer.
 pub(super) struct Rains {
-    place: ScenePlace,
+    place: FeaturePlace,
     shared: Publication,
     /// Whether the airborne weather drawer was attached.
     drawn: Cell<bool>,
@@ -51,9 +51,9 @@ pub(super) struct Rains {
 }
 
 /// Make a place for airborne weather, and attach what draws it if the scene's weather uses it.
-pub(super) fn prepare(weather: Option<&Weather>, has_land: bool) -> (Rains, ScenePlace) {
+pub(super) fn prepare(weather: Option<&Weather>, has_land: bool) -> (Rains, FeaturePlace) {
     let rains = Rains {
-        place: ScenePlace::default(),
+        place: FeaturePlace::named(thrum_render::contribution::FeatureSlot::Rain),
         shared: Publication::default(),
         drawn: Cell::new(false),
         came: Cell::new([0.0, 1.0, 0.0]),

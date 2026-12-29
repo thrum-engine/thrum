@@ -19,7 +19,7 @@ use thrum_render::{
     abi::{InstanceRecord, MaterialRecord},
     atmosphere::{Aerosol, AtmosphereFrame, HARVARD_1908},
     capabilities::DeviceCapabilities,
-    contribution::SceneContribution,
+    contribution::FeatureEntry,
     extract::{Basis, ExtractReport, RenderExtractor, RenderRow, SourceTick},
     look::Look,
     runtime::{FrameError, SceneFrame},
@@ -644,7 +644,7 @@ impl Solids {
     }
 
     /// What draws the sea of cloud below a scene, for a game with one.
-    pub(super) fn cloud_sea(&self) -> Option<Box<dyn SceneContribution>> {
+    pub(super) fn cloud_sea(&self) -> Option<Box<dyn FeatureEntry>> {
         self.clouds_below.drawer()
     }
 

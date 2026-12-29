@@ -8,7 +8,7 @@ fn valid_sky_and_shapes_profiles_can_be_replaced_before_preparation() {
     use thrum_asset_gpu::ProductLease;
     use thrum_cloud_model::{PlacedLibrary, PlacedSlab, Shape};
     use thrum_clouds::{Shade, ShapesConfig, SkyProfile};
-    use thrum_render::contribution::SceneContribution;
+    use thrum_render::contribution::FeatureEntry;
 
     let sky = SkyProfile {
         extent: [64, 36],

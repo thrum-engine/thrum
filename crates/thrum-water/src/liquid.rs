@@ -11,7 +11,7 @@ use thrum_render::{
     atmosphere::EnvironmentProducts,
     contribution::{
         AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses,
-        EffectCadence, EffectGraph, EffectTime, SceneContribution, SceneSurface,
+        EffectCadence, EffectGraph, EffectTime, FeatureEntry, SceneSurface,
     },
     runtime::FrameError,
 };
@@ -152,7 +152,26 @@ fn pass(live: bool) -> AfterOpaquePass {
     }
 }
 
-impl<F> SceneContribution for Liquid<F>
+impl<F> thrum_render::contribution::RenderFeature for Liquid<F>
+where
+    F: FnMut(&ContributionFrame, f32, &mut Vec<Vertex>) + Send + 'static,
+{
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl<F> FeatureEntry for Liquid<F>
 where
     F: FnMut(&ContributionFrame, f32, &mut Vec<Vertex>) + Send + 'static,
 {

@@ -1394,7 +1394,7 @@ impl BrowserGame {
         let mut observation = None;
         let mut wp2_water_report = None;
         #[cfg(feature = "proving")]
-        let contribution: Box<dyn thrum_render::contribution::SceneContribution> = if preview {
+        let contribution: Box<dyn thrum_render::contribution::FeatureEntry> = if preview {
             let rows = self
                 .page
                 .shell
@@ -1411,13 +1411,13 @@ impl BrowserGame {
         } else if let Some(refraction) = effect_slab {
             let (effect, witness) = crate::effect::DiagnosticEffect::new();
             witness.lock().map_err(js_error)?.controls.slab_origin_scale = [0., 240., -6., 2.];
-            Box::new(thrum_render::contribution::SceneContributions::new(vec![
+            Box::new(thrum_render::contribution::FeatureTable::new(vec![
                 Box::new(assets),
                 Box::new(effect.with_slab(refraction)),
             ]))
         } else if let Some((water, report)) = wp2_water {
             wp2_water_report = Some(report);
-            Box::new(thrum_render::contribution::SceneContributions::new(vec![
+            Box::new(thrum_render::contribution::FeatureTable::new(vec![
                 Box::new(assets),
                 Box::new(water),
             ]))
@@ -1425,10 +1425,10 @@ impl BrowserGame {
             Box::new(assets)
         };
         #[cfg(not(feature = "proving"))]
-        let contribution: Box<dyn thrum_render::contribution::SceneContribution> =
+        let contribution: Box<dyn thrum_render::contribution::FeatureEntry> =
             if let Some((water, report)) = wp2_water {
                 wp2_water_report = Some(report);
-                Box::new(thrum_render::contribution::SceneContributions::new(vec![
+                Box::new(thrum_render::contribution::FeatureTable::new(vec![
                     Box::new(assets),
                     Box::new(water),
                 ]))
@@ -1597,7 +1597,7 @@ impl BrowserGame {
         let river_map = valley.prepare_river_map().map_err(js_error)?;
         let mut forest = crate::forest_terrain::LoadedForest::new(Arc::clone(&valley), &assets);
         let stats = Arc::clone(&forest.stats);
-        let mut contributions: Vec<Box<dyn thrum_render::contribution::SceneContribution>> =
+        let mut contributions: Vec<Box<dyn thrum_render::contribution::FeatureEntry>> =
             vec![Box::new(assets)];
         if let Some(map) = river_map {
             let water = crate::ForestValley::prepare_river_water(Arc::new(Mutex::new(map)))
@@ -1656,13 +1656,11 @@ impl BrowserGame {
             forest.fauna_stats = Some(fauna_assets.stats());
             contributions.push(Box::new(fauna_assets));
         }
-        let contribution: Box<dyn thrum_render::contribution::SceneContribution> =
+        let contribution: Box<dyn thrum_render::contribution::FeatureEntry> =
             if contributions.len() == 1 {
                 contributions.pop().expect("one contribution")
             } else {
-                Box::new(thrum_render::contribution::SceneContributions::new(
-                    contributions,
-                ))
+                Box::new(thrum_render::contribution::FeatureTable::new(contributions))
             };
         self.page
             .shell

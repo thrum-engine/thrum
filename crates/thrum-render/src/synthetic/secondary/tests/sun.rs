@@ -29,7 +29,26 @@ fn shifted_secondary_drawings_pass_their_own_clip_to_contributions() {
         local: Vec<SunLayer>,
     }
 
-    impl SceneContribution for Probe {
+    impl crate::contribution::RenderFeature for Probe {
+        type ViewState = ();
+        fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+            use crate::contribution::{
+                FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+            };
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::Cast {
+                    sun: true,
+                    lamp: LampShadow::Exempt("this fixture exercises only the Sun path"),
+                },
+                views: ViewSupport::Secondary,
+                ray_instances: false,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    impl FeatureEntry for Probe {
         fn rebuild(
             &mut self,
             surface: &SceneSurface<'_>,

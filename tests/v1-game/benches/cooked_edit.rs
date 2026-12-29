@@ -311,12 +311,9 @@ fn run(
         let attach = Instant::now();
         if scenario.leased {
             let (consumer, _) = v1_game::lent::LentDiagnostic::new(assets.lease());
-            host.set_game_contribution(Box::new(
-                thrum_render::contribution::SceneContributions::new(vec![
-                    Box::new(assets),
-                    Box::new(consumer),
-                ]),
-            ))
+            host.set_game_contribution(Box::new(thrum_render::contribution::FeatureTable::new(
+                vec![Box::new(assets), Box::new(consumer)],
+            )))
             .expect("attach leased scenario");
         } else {
             host.set_game_contribution(Box::new(assets))

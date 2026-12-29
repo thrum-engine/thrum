@@ -11,7 +11,7 @@ use thrum_cloud_model::{
 use thrum_clouds::{GroundConfig, Shade, ShadeConfig, SunLevel, SunProfile, WeatherProfile};
 use thrum_render::{
     atmosphere::{Aerosol, AtmosphereFrame},
-    contribution::SceneContributions,
+    contribution::FeatureTable,
     synthetic::FrameLighting,
 };
 
@@ -204,7 +204,7 @@ fn read(
         },
     )
     .expect("clear aloft");
-    let effects = SceneContributions::new(vec![
+    let effects = FeatureTable::new(vec![
         Box::new(shade.into_front(clear).expect("front")),
         Box::new(water),
     ]);

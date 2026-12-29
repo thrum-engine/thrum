@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use glam::{Mat4, Vec3};
 use thrum_render::contribution::{
-    ContributionFrame, EffectTime, QualityInvalidation, SceneContribution, SecondaryViewFrame,
+    ContributionFrame, EffectTime, FeatureEntry, QualityInvalidation, SecondaryViewFrame,
     ShadowBounds,
 };
 

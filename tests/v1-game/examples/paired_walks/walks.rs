@@ -98,7 +98,7 @@ impl Program for Game {
 }
 
 /// Extra GPU work, in the build that proves the timing finds it.
-fn added_work() -> Option<Box<dyn thrum_render::contribution::SceneContribution>> {
+fn added_work() -> Option<Box<dyn thrum_render::contribution::FeatureEntry>> {
     if ADDS_WORK {
         Some(Box::new(AddedWork::default()))
     } else {

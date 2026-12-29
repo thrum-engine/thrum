@@ -17,7 +17,7 @@ use thrum_asset::animation::{
 use thrum_asset::{AssetStore, Profile};
 use thrum_asset_gpu::{AnimationSample, Published as GpuPublished, SkinningRequest};
 use thrum_render::contribution::{
-    ContributionFrame, ContributionPasses, SceneContribution, SceneSurface,
+    ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface,
 };
 use thrum_render::runtime::FrameError;
 
@@ -468,7 +468,23 @@ impl RagdollOverlay {
     }
 }
 
-impl SceneContribution for RagdollOverlay {
+impl thrum_render::contribution::RenderFeature for RagdollOverlay {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for RagdollOverlay {
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
         let device = surface.device;
         let source = format!(

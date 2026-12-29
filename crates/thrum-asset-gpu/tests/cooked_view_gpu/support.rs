@@ -15,8 +15,8 @@ use thrum_render::{
     capabilities::DeviceCapabilities,
     contribution::{
         AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses, EffectAccess,
-        EffectCadence, EffectGraph, SceneContribution, SceneContributions, SceneSurface,
-        SecondaryView, SecondaryViewRequest, SecondaryViewSlot,
+        EffectCadence, EffectGraph, FeatureEntry, FeatureTable, SceneSurface, SecondaryView,
+        SecondaryViewRequest, SecondaryViewSlot,
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
@@ -305,7 +305,7 @@ impl Stage<'_> {
         let stats = cooked.stats();
         let output = Arc::new(Mutex::new(None));
         let before = host.pipeline_creation_count();
-        host.set_scene_contribution(Box::new(SceneContributions::new(vec![
+        host.set_scene_contribution(Box::new(FeatureTable::new(vec![
             Box::new(cooked),
             Box::new(Probe {
                 size: if matches!(witness, Witness::View(_)) {
@@ -388,7 +388,23 @@ impl Probe {
     }
 }
 
-impl SceneContribution for Probe {
+impl thrum_render::contribution::RenderFeature for Probe {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Producer,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Probe {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         match self.witness {
             Witness::Main => Vec::new(),

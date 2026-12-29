@@ -14,7 +14,7 @@ use std::{
 use thrum_core::sim::{WorldAdvance, WorldPublication};
 use thrum_render::{
     contribution::{
-        ContributionFrame, ContributionPasses, EffectGraph, SceneContribution, SceneDrawStage,
+        ContributionFrame, ContributionPasses, EffectGraph, FeatureEntry, SceneDrawStage,
         SceneSurface, TickPass,
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
@@ -108,7 +108,23 @@ impl SceneSource<SourceTick> for TestView {
 
 struct TickQuery(Arc<AtomicBool>);
 
-impl SceneContribution for TickQuery {
+impl thrum_render::contribution::RenderFeature for TickQuery {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for TickQuery {
     fn draw_stages(&self) -> Vec<SceneDrawStage> {
         Vec::new()
     }

@@ -6,7 +6,7 @@ use crate::{
     capabilities::{DeviceCapabilities, DeviceProfile, DeviceRestriction},
     contribution::{
         ContributionFrame, ContributionPasses, EffectAccess, EffectCadence, EffectDrawTarget,
-        EffectGraph, EffectPass, EffectState, SceneContribution, SceneContributions, SceneSurface,
+        EffectGraph, EffectPass, EffectState, FeatureEntry, FeatureTable, SceneSurface,
     },
     error::EffectGraphError,
     extract::{ExtractReport, RenderExtractor, SourceTick},
@@ -113,7 +113,23 @@ fn pipeline(
     })
 }
 
-impl SceneContribution for Field {
+impl crate::contribution::RenderFeature for Field {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Field {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }
@@ -675,7 +691,7 @@ fn simulate_draw_list_gpu_routes_each_members_view_draw_and_cadence() {
         let left = Field::new(0, 1, 0);
         let right = Field::new(1, 1, 0);
         let witnesses = [Arc::clone(&left.witness), Arc::clone(&right.witness)];
-        host.set_scene_contribution(Box::new(SceneContributions::new(vec![
+        host.set_scene_contribution(Box::new(FeatureTable::new(vec![
             Box::new(left),
             Box::new(right),
         ])))
@@ -727,7 +743,23 @@ impl PreparedDraws {
     }
 }
 
-impl SceneContribution for PreparedDraws {
+impl crate::contribution::RenderFeature for PreparedDraws {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for PreparedDraws {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }

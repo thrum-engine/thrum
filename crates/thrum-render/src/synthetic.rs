@@ -14,7 +14,7 @@ pub use crate::capabilities::{
     HitRadianceSelection, LampShadowMethod, ShadowSelection, SunShadowMethod,
 };
 use crate::contribution::{
-    ContributionFrame, ContributionPasses, SceneContribution, SceneSurface, SurfaceParts,
+    ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface, SurfaceParts,
 };
 use crate::graph::{
     CompiledPass, GraphColorAttachment, GraphDepthAttachment, GraphTextures, PipelineKey,
@@ -725,7 +725,7 @@ struct SceneContext<'a> {
     timings: Option<&'a mut GpuTimings>,
     generation: u64,
     readback: Option<&'a mut PixelReadback>,
-    contribution: Option<&'a mut (dyn SceneContribution + 'static)>,
+    contribution: Option<&'a mut (dyn FeatureEntry + 'static)>,
     contribution_frame: ContributionFrame,
     /// What this recording draws into the Sun's maps, chosen before the first pass that asks.
     sun: Option<shadow::Recording>,
@@ -1824,7 +1824,7 @@ impl PreparedSynthetic {
         target: &OffscreenTarget,
         timings: Option<&mut GpuTimings>,
         readback: Option<&mut PixelReadback>,
-        contribution: Option<&mut (dyn SceneContribution + 'static)>,
+        contribution: Option<&mut (dyn FeatureEntry + 'static)>,
         native: Option<&NativeFrame>,
         segments: &mut Vec<wgpu::CommandBuffer>,
         interface: Option<&crate::sprite::interface::PreparedInterface>,
@@ -1996,7 +1996,7 @@ impl PreparedSynthetic {
         target: &'a OffscreenTarget,
         mut timings: Option<&'a mut GpuTimings>,
         readback: Option<&'a mut PixelReadback>,
-        contribution: Option<&'a mut (dyn SceneContribution + 'static)>,
+        contribution: Option<&'a mut (dyn FeatureEntry + 'static)>,
         native: Option<&'a NativeFrame>,
         segments: Option<&'a mut Vec<wgpu::CommandBuffer>>,
         interface: Option<&'a crate::sprite::interface::PreparedInterface>,

@@ -4,7 +4,7 @@ use thrum_core::{
     WorldEpoch,
     sim::{SnapshotId, WorldAdvance, WorldPublication},
 };
-use thrum_render::contribution::SceneContribution;
+use thrum_render::contribution::FeatureEntry;
 use thrum_render::{
     atmosphere::{AtmosphereFrame, SunOpticalDepth},
     capabilities::DeviceCapabilities,
@@ -96,7 +96,7 @@ pub(super) async fn run(
     device: &wgpu::Device,
     caps: &DeviceCapabilities,
     queue: &wgpu::Queue,
-    shade: Box<dyn SceneContribution>,
+    shade: Box<dyn FeatureEntry>,
     camera: [f32; 3],
     target_point: [f32; 3],
     sun: [f32; 3],
@@ -112,7 +112,7 @@ pub(super) async fn run_frames(
     device: &wgpu::Device,
     caps: &DeviceCapabilities,
     queue: &wgpu::Queue,
-    shade: Box<dyn SceneContribution>,
+    shade: Box<dyn FeatureEntry>,
     camera: [f32; 3],
     target_point: [f32; 3],
     sun: [f32; 3],

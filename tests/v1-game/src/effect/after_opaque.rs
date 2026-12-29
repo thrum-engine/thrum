@@ -430,12 +430,9 @@ async fn shared_copy(caps: &DeviceCapabilities, queue: &wgpu::Queue) -> Result<S
     let mut host = host(caps, queue, false, false).await?;
     let (a, _) = DiagnosticEffect::new();
     let (b, _) = DiagnosticEffect::new();
-    host.set_scene_contribution(Box::new(
-        thrum_render::contribution::SceneContributions::new(vec![
-            Box::new(a.with_slab(true)),
-            Box::new(b.with_slab(true)),
-        ]),
-    ))?;
+    host.set_scene_contribution(Box::new(thrum_render::contribution::FeatureTable::new(
+        vec![Box::new(a.with_slab(true)), Box::new(b.with_slab(true))],
+    )))?;
     let graph = host.scene_graph().map_err(error)?;
     let names = graph.pass_names().collect::<Vec<_>>();
     if names

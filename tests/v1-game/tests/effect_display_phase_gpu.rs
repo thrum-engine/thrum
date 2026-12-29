@@ -9,7 +9,7 @@ use thrum_render::runtime::{FrameConfig, FrameHost, FrameSample, FrameWorld, Sce
 #[cfg(all(target_os = "macos", feature = "proving"))]
 use thrum_render::{
     contribution::{
-        ContributionFrame, ContributionPasses, EffectTime, SceneContribution, SceneDrawStage,
+        ContributionFrame, ContributionPasses, EffectTime, FeatureEntry, SceneDrawStage,
         SceneSurface, SpriteContributionSurface,
     },
     runtime::FrameError,
@@ -22,7 +22,24 @@ use v1_game::{GameHost, GameSetup, effect::DiagnosticEffect};
 struct EffectClock(Arc<Mutex<Option<EffectTime>>>);
 
 #[cfg(all(target_os = "macos", feature = "proving"))]
-impl SceneContribution for EffectClock {
+impl thrum_render::contribution::RenderFeature for EffectClock {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+#[cfg(all(target_os = "macos", feature = "proving"))]
+impl FeatureEntry for EffectClock {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,

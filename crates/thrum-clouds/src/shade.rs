@@ -8,8 +8,8 @@ use thrum_cloud_model::{Field, HeapedForm, Profile, State, Type};
 use thrum_render::{
     atmosphere::SunOpticalDepth,
     contribution::{
-        ContributionFrame, ContributionPasses, EffectGraph, QualityError, QualityInvalidation,
-        QualityKnob, QualitySettings, SceneContribution, SceneSurface,
+        ContributionFrame, ContributionPasses, EffectGraph, FeatureEntry, QualityError,
+        QualityInvalidation, QualityKnob, QualitySettings, SceneSurface,
     },
     runtime::FrameError,
 };
@@ -486,10 +486,7 @@ impl Shade {
     ///
     /// # Errors
     /// Requires a visible sky without a second set of cloud shapes.
-    pub fn into_front(
-        self,
-        source: thrum_cloud_model::Front,
-    ) -> Result<impl SceneContribution, Error> {
+    pub fn into_front(self, source: thrum_cloud_model::Front) -> Result<impl FeatureEntry, Error> {
         let sky = self
             .sky
             .filter(|_| self.shapes.is_none())
@@ -528,7 +525,23 @@ impl Shade {
     }
 }
 
-impl SceneContribution for Shade {
+impl thrum_render::contribution::RenderFeature for Shade {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Clouds,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Shade {
     fn pass_owners(
         &self,
         pass: thrum_render::timing::ContributedPass,

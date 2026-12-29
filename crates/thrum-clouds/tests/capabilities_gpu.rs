@@ -57,7 +57,7 @@ thrum_test_support::macos_gpu_test! {
 fn run(shapes_modes: &[bool], light_modes: &[(bool, bool)]) {
     use std::{sync::Arc, time::Duration};
     use thrum_clouds::{Shade, SkyProfile};
-    use thrum_render::{contribution::SceneContributions, runtime::FrameConfig};
+    use thrum_render::{contribution::FeatureTable, runtime::FrameConfig};
 
     let Some(gpu) = thrum_test_support::open(
         "cloud capability inventory",
@@ -118,13 +118,13 @@ fn run(shapes_modes: &[bool], light_modes: &[(bool, bool)]) {
                 input
                     .publish(Arc::clone(&fixture.state))
                     .expect("publish the same weather");
-                let mut members: Vec<Box<dyn thrum_render::contribution::SceneContribution>> =
+                let mut members: Vec<Box<dyn thrum_render::contribution::FeatureEntry>> =
                     Vec::new();
                 if shapes {
                     members.push(Box::new(assets));
                 }
                 members.push(Box::new(shade));
-                host.set_scene_contribution(Box::new(SceneContributions::new(members)))
+                host.set_scene_contribution(Box::new(FeatureTable::new(members)))
                     .expect("cloud capabilities");
                 let output = placed_fixture::output(&gpu);
                 let mut now = Duration::ZERO;

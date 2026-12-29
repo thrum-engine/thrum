@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use thrum_render::{
     contribution::{
         ContributionFrame, ContributionPasses, EffectAccess, EffectCadence as C, EffectGraph,
-        EffectPass, EffectState, EffectStep, HistoryBinding as H, SceneContribution, SceneSurface,
+        EffectPass, EffectState, EffectStep, FeatureEntry, HistoryBinding as H, SceneSurface,
         TickPass,
     },
     graph::{AccessKind as A, ResourceDescriptor as D, ResourceScope as S, TextureKind as K},
@@ -220,7 +220,23 @@ fn pass(name: &str, cadence: C, accesses: Vec<EffectAccess>) -> EffectPass {
     }
 }
 
-impl SceneContribution for DiagnosticEffect {
+impl thrum_render::contribution::RenderFeature for DiagnosticEffect {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for DiagnosticEffect {
     fn quality_knobs(&self) -> Vec<thrum_render::contribution::QualityKnob> {
         self.quality.knobs().to_vec()
     }

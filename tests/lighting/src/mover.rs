@@ -7,7 +7,7 @@ use std::sync::{
 };
 use thrum_render::binding;
 use thrum_render::contribution::{
-    CasterChanges, CasterTargets, ContributionFrame, ContributionPasses, SceneContribution,
+    CasterChanges, CasterTargets, ContributionFrame, ContributionPasses, FeatureEntry,
     SceneShadowSurface, SceneSurface, SecondaryShadowCascade, ShadowBounds,
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -83,7 +83,26 @@ impl Mover {
     }
 }
 
-impl SceneContribution for Mover {
+impl thrum_render::contribution::RenderFeature for Mover {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::Cast {
+                sun: true,
+                lamp: LampShadow::Exempt("this fixture exercises only the Sun path"),
+            },
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Mover {
     fn pass_owners(
         &self,
         _: thrum_render::timing::ContributedPass,

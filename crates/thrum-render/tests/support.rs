@@ -17,7 +17,7 @@ use thrum_render::{
     capabilities::DeviceCapabilities,
     contribution::{
         AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses, EffectAccess,
-        EffectCadence, EffectGraph, SceneContribution, SceneSurface, SecondaryView,
+        EffectCadence, EffectGraph, FeatureEntry, SceneSurface, SecondaryView,
         SecondaryViewRequest, SecondaryViewSlot,
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
@@ -61,7 +61,23 @@ impl MainObserver {
         pass
     }
 }
-impl SceneContribution for MainObserver {
+impl thrum_render::contribution::RenderFeature for MainObserver {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for MainObserver {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: false,
@@ -581,7 +597,23 @@ fn late(index: usize, bytes: u64) -> AfterOpaquePass {
         images: thrum_render::contribution::AfterOpaqueImages::None,
     }
 }
-impl SceneContribution for Observer {
+impl thrum_render::contribution::RenderFeature for Observer {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Producer,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Observer {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         vec![SecondaryViewSlot::new(1.0).expect("declaration"); self.slots]
     }
@@ -836,7 +868,23 @@ impl AirProbe {
         )
     }
 }
-impl SceneContribution for AirProbe {
+impl thrum_render::contribution::RenderFeature for AirProbe {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Both,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for AirProbe {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         if self.declared {
             vec![SecondaryViewSlot::new(1.0).expect("air slot")]

@@ -5,9 +5,8 @@ use super::*;
 use glam::{Mat4, Vec3};
 use thrum_render::{
     contribution::{
-        ContributionCandidate, ContributionFrame, ContributionPasses, SceneContribution,
-        SceneContributions, SceneSurface, SecondaryView, SecondaryViewRequest, SecondaryViewSlot,
-        ViewAir,
+        ContributionCandidate, ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable,
+        SceneSurface, SecondaryView, SecondaryViewRequest, SecondaryViewSlot, ViewAir,
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{FrameError, FrameHost as EngineHost, SceneFrame, SceneSource},
@@ -106,8 +105,8 @@ pub(crate) fn prove_contributions() {
                 .expect("own cascades"),
             traced: method == SunShadowMethod::Traced,
         };
-        let contribution: Box<dyn SceneContribution> = if sun {
-            Box::new(SceneContributions::new(vec![
+        let contribution: Box<dyn FeatureEntry> = if sun {
+            Box::new(FeatureTable::new(vec![
                 Box::new(view_observer),
                 Box::new(cooked),
             ]))
@@ -212,7 +211,23 @@ struct ObserveView {
     request: SecondaryViewRequest,
     traced: bool,
 }
-impl SceneContribution for ObserveView {
+impl thrum_render::contribution::RenderFeature for ObserveView {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Both,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for ObserveView {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         vec![SecondaryViewSlot::new(1.0).expect("slot")]
     }

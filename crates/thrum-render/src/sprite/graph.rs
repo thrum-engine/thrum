@@ -10,9 +10,7 @@ use super::{
 };
 use crate::{
     capabilities::DeviceCapabilities,
-    contribution::{
-        ContributionFrame, ContributionPasses, EffectGraph, EffectTime, SceneContribution,
-    },
+    contribution::{ContributionFrame, ContributionPasses, EffectGraph, EffectTime, FeatureEntry},
     graph::{
         Access, AccessKind, CompiledGraph, CompiledPass, FrameGraph, GraphColorAttachment,
         GraphTextures, PassBody, PassKind, PassScope, PipelineKey, ResourceDescriptor, ResourceId,
@@ -107,7 +105,7 @@ struct RecordContext<'a> {
     stats: Option<&'a mut SpriteFrameStats>,
     timings: Option<&'a mut GpuTimings>,
     readback: Option<&'a mut PixelReadback>,
-    contribution: Option<&'a mut (dyn SceneContribution + 'static)>,
+    contribution: Option<&'a mut (dyn FeatureEntry + 'static)>,
     frame: Option<ContributionFrame>,
     surface: Option<(
         &'a SurfacePresenter,
@@ -269,7 +267,7 @@ impl PreparedSprites {
         target: &'a SpriteTarget,
         mut timings: Option<&'a mut GpuTimings>,
         readback: Option<&'a mut PixelReadback>,
-        contribution: Option<&'a mut (dyn SceneContribution + 'static)>,
+        contribution: Option<&'a mut (dyn FeatureEntry + 'static)>,
         stats: Option<&'a mut SpriteFrameStats>,
         time: EffectTime,
         interface: Option<&'a PreparedInterface>,

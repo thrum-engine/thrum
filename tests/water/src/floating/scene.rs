@@ -1484,7 +1484,7 @@ impl CraftAndFloats {
     pub fn new(
         bodies: Vec<Body>,
         opaque: thrum_water::OpticsBodies,
-    ) -> (Self, Box<dyn thrum_render::contribution::SceneContribution>) {
+    ) -> (Self, Box<dyn thrum_render::contribution::FeatureEntry>) {
         let count = bodies.len();
         let fleet = Arc::new(Mutex::new(Fleet {
             stones: None,

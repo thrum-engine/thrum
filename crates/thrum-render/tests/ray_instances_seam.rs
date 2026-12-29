@@ -11,8 +11,8 @@ mod metal {
     use super::{ray_support, support};
     #[cfg(target_os = "macos")]
     use thrum_render::contribution::{
-        ContributionCandidate, ContributionFrame, ContributionPasses, RayInstances,
-        SceneContribution, SceneContributions, SceneSurface,
+        ContributionCandidate, ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable,
+        RayInstances, SceneSurface,
     };
     #[cfg(target_os = "macos")]
     use thrum_render::runtime::FrameError;
@@ -75,7 +75,24 @@ mod metal {
     }
 
     #[cfg(target_os = "macos")]
-    impl SceneContribution for Geometry {
+    impl thrum_render::contribution::RenderFeature for Geometry {
+        type ViewState = ();
+        fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+            use thrum_render::contribution::{
+                FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+            };
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Primary,
+                ray_instances: true,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    #[cfg(target_os = "macos")]
+    impl FeatureEntry for Geometry {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses {
                 upload: true,
@@ -189,11 +206,11 @@ mod metal {
             .await
             .expect("ray scene");
             let control = host.capture_pixels().expect("control");
-            host.set_scene_contribution(Box::new(SceneContributions::default()))
+            host.set_scene_contribution(Box::new(FeatureTable::default()))
                 .expect("attach empty");
             assert_eq!(host.capture_pixels().expect("empty contribution"), control);
             assert_eq!(host.ray_structure_instances().expect("list").len(), 1);
-            host.set_scene_contribution(Box::new(SceneContributions::new(vec![Box::new(
+            host.set_scene_contribution(Box::new(FeatureTable::new(vec![Box::new(
                 Geometry::new(vec![([12.0, 0.0, 0.0], 0b11), ([20.0, 0.0, 0.0], 0b10)]),
             )])))
             .expect("attach geometry");

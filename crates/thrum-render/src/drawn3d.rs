@@ -8,7 +8,7 @@ use std::{
     },
 };
 
-use crate::{contribution::SceneContribution, sprite::SpriteSheetPublication};
+use crate::{contribution::FeatureEntry, sprite::SpriteSheetPublication};
 use bytemuck::{Pod, Zeroable};
 
 mod gpu;
@@ -296,7 +296,7 @@ impl Drawing<'_> {
         reason = "the browser device is not Send; the browser host is single-threaded"
     )
 )]
-pub fn pair(capacity: u32, decals: usize) -> (Records, Box<dyn SceneContribution>) {
+pub fn pair(capacity: u32, decals: usize) -> (Records, Box<dyn FeatureEntry>) {
     let shared = Arc::new(Shared::default());
     let drawer = gpu::Drawer::new(Arc::clone(&shared), capacity, decals);
     (

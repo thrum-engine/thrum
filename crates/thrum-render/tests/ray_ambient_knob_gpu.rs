@@ -312,7 +312,7 @@ thrum_test_support::macos_gpu_test! {
 fn ambient_keeps_the_existing_forward_contributor_targets() {
     use ray_support::support as metal;
     use thrum_render::{
-        contribution::{ContributionCandidate, ContributionFrame, ContributionPasses, SceneContribution, SceneSurface},
+        contribution::{ContributionCandidate, ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface},
         runtime::{FrameConfig, FrameError, FrameHost},
         synthetic::{FrameLighting, SyntheticLight, SyntheticScene},
     };
@@ -320,7 +320,21 @@ fn ambient_keeps_the_existing_forward_contributor_targets() {
     #[derive(Default)]
     struct ForwardOnly(Option<thrum_render::runtime::RenderPipeline>);
 
-    impl SceneContribution for ForwardOnly {
+    impl thrum_render::contribution::RenderFeature for ForwardOnly {
+        type ViewState = ();
+        fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+            use thrum_render::contribution::{FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport};
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Primary,
+                ray_instances: false,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    impl FeatureEntry for ForwardOnly {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses::default()
         }

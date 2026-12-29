@@ -1,7 +1,7 @@
 //! Airborne weather for one view. Surface rain belongs to the scene.
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::contribution::SceneContribution;
+use crate::contribution::FeatureEntry;
 use bytemuck::{Pod, Zeroable};
 
 mod gpu;
@@ -142,7 +142,7 @@ pub struct Publication {
 
 impl Publication {
     /// Construct the pass once, when weather first needs it.
-    pub fn drawer(&self) -> Box<dyn SceneContribution> {
+    pub fn drawer(&self) -> Box<dyn FeatureEntry> {
         Box::new(gpu::Drawer::new(Arc::clone(&self.shared)))
     }
 

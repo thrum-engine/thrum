@@ -9,8 +9,8 @@ use std::{
 };
 use thrum_render::contribution::{
     AfterOpaqueKind as K, AfterOpaquePass, ContributionFrame, ContributionPasses, EffectAccess,
-    EffectCadence as C, EffectGraph, EffectState, EffectStep, HistoryBinding as H,
-    SceneContribution, SceneSurface,
+    EffectCadence as C, EffectGraph, EffectState, EffectStep, FeatureEntry, HistoryBinding as H,
+    SceneSurface,
 };
 use thrum_render::graph::{
     AccessKind as A, ResourceDescriptor as D, ResourceScope as S, TextureKind,
@@ -81,7 +81,23 @@ fn texture() -> D {
             | wgpu::TextureUsages::COPY_SRC,
     }
 }
-impl SceneContribution for Effect {
+impl thrum_render::contribution::RenderFeature for Effect {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Effect {
     fn effect_graph(&self) -> EffectGraph {
         EffectGraph {
             tick_passes: Vec::new(),

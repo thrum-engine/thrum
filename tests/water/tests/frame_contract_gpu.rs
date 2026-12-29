@@ -6,7 +6,7 @@ use crate::support;
 fn displayed_seconds(sample: &thrum_render::runtime::FrameSample) -> f64 {
     (sample.tick as f64 - 1.0 + f64::from(sample.presentation_alpha)) / 60.0
 }
-use thrum_render::{contribution::SceneContributions, synthetic::Reconstruction};
+use thrum_render::{contribution::FeatureTable, synthetic::Reconstruction};
 thrum_test_support::macos_gpu_test! {
 #[expect(
     clippy::cast_possible_truncation,
@@ -125,7 +125,7 @@ fn tick_and_repeat_motion_follow_the_cpu_surface() {
     );
     fixture
         .host
-        .set_scene_contribution(Box::<SceneContributions>::default())
+        .set_scene_contribution(Box::<FeatureTable>::default())
         .expect("absent");
     let before = fixture.host.storage_report();
     let names: Vec<_> = fixture

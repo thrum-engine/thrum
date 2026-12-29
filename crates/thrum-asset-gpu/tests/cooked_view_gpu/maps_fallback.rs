@@ -12,8 +12,8 @@ use thrum_asset_gpu::{COPY_UNIT, CookedAssets, CookedConfig, Drawn, MeshPlacemen
 use thrum_render::{
     capabilities::{HardwareRequest, RayStructureSelection},
     contribution::{
-        ContributionCandidate, ContributionFrame, ContributionPasses, SceneContribution,
-        SceneContributions, SceneSurface,
+        ContributionCandidate, ContributionFrame, ContributionPasses, FeatureEntry,
+        FeatureTable, SceneSurface,
     },
     present::SurfaceProfile,
     runtime::{FrameConfig, FrameError, FrameHost, SurfaceOutput},
@@ -25,7 +25,21 @@ struct PipelineFault {
     attempts: Arc<Mutex<Vec<bool>>>,
 }
 
-impl SceneContribution for PipelineFault {
+impl thrum_render::contribution::RenderFeature for PipelineFault {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport};
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for PipelineFault {
     fn supports_candidate_preparation(&self) -> bool {
         true
     }
@@ -148,7 +162,7 @@ impl SceneContribution for PipelineFault {
         let stats = cooked.stats();
         let attempts = Arc::new(Mutex::new(Vec::new()));
         let fault = PipelineFault { attempts: Arc::clone(&attempts) };
-        host.attach_scene_contribution(Box::new(SceneContributions::new(vec![
+        host.attach_scene_contribution(Box::new(FeatureTable::new(vec![
             Box::new(cooked),
             Box::new(fault),
         ])))

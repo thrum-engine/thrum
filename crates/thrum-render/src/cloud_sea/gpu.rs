@@ -5,7 +5,7 @@ use crate::{
     binding,
     contribution::{
         AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses,
-        EffectCadence, EffectGraph, SceneContribution, SceneDrawStage, SceneSurface,
+        EffectCadence, EffectGraph, FeatureEntry, SceneDrawStage, SceneSurface,
     },
     memory::MemoryHeld,
     runtime::{FrameError, RenderPipeline},
@@ -210,7 +210,23 @@ fn relief(surface: &SceneSurface<'_>) -> wgpu::TextureView {
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-impl SceneContribution for Drawer {
+impl crate::contribution::RenderFeature for Drawer {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::CloudSea,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Drawer {
     fn pass_owners(&self, pass: ContributedPass) -> PassOwners {
         match pass {
             ContributedPass::Upload | ContributedPass::AfterOpaque(_) => PassOwners::system("sky"),

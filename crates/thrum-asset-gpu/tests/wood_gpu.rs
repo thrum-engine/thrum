@@ -9,7 +9,7 @@ use thrum_asset_gpu::wood::{
 };
 use thrum_render::{
     abi::MaterialRecord,
-    contribution::SceneContribution as _,
+    contribution::FeatureEntry as _,
     extract::{ExtractReport, RenderExtractor, RenderRow, SourceTick},
     pick::{PickAsk, PickedThing, Thing},
     runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},

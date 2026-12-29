@@ -19,8 +19,8 @@ fn hit_radiance_selection_fallback_and_device_replacement() {
         atmosphere::AtmosphereFrame,
         capabilities::{HitRadianceSelection, RayStructureSelection as Reason},
         contribution::{
-            ContributionCandidate, ContributionFrame, ContributionPasses, SceneContribution,
-            SceneContributions, SceneSurface,
+            ContributionCandidate, ContributionFrame, ContributionPasses, FeatureEntry,
+            FeatureTable, SceneSurface,
         },
         present::SurfaceProfile,
         runtime::{FrameConfig, FrameHost, SurfaceOutput},
@@ -53,7 +53,21 @@ fn hit_radiance_selection_fallback_and_device_replacement() {
         }
     }
 
-    impl SceneContribution for AskingContribution {
+    impl thrum_render::contribution::RenderFeature for AskingContribution {
+        type ViewState = ();
+        fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+            use thrum_render::contribution::{FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport};
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Primary,
+                ray_instances: false,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    impl FeatureEntry for AskingContribution {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses::default()
         }
@@ -290,7 +304,7 @@ fn hit_radiance_selection_fallback_and_device_replacement() {
         let (able, saw, _) = AskingContribution::new(true, true);
         let (mut in_place, _, rebuilds) = AskingContribution::new(false, false);
         in_place.refuses_rays = refuses_rays;
-        let list = SceneContributions::new(vec![Box::new(able), Box::new(in_place)]);
+        let list = FeatureTable::new(vec![Box::new(able), Box::new(in_place)]);
         host.attach_scene_contribution(Box::new(list))
             .expect("attach a list with a member prepared in place");
         host.finish_preparation();

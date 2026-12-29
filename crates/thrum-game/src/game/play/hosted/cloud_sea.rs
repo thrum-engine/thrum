@@ -2,7 +2,7 @@
 use std::cell::Cell;
 
 use crate::Sky;
-use thrum_render::{cloud_sea::Bank, contribution::SceneContribution};
+use thrum_render::{cloud_sea::Bank, contribution::FeatureEntry};
 
 #[cfg(test)]
 mod tests;
@@ -33,7 +33,7 @@ impl CloudSea {
         }
     }
 
-    pub(super) fn drawer(&self) -> Option<Box<dyn SceneContribution>> {
+    pub(super) fn drawer(&self) -> Option<Box<dyn FeatureEntry>> {
         self.bank.as_ref().map(Bank::drawer)
     }
 

@@ -10,8 +10,8 @@ use thrum_render::{
     abi::InstanceRecord,
     capabilities::{DeviceCapabilities, DeviceProfile, DeviceRecipe, OpenedDevice},
     contribution::{
-        ContributionFrame, ContributionPasses, SceneContribution, SceneSurface,
-        SecondaryShadowCascade, ShadowBounds,
+        ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface, SecondaryShadowCascade,
+        ShadowBounds,
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
     governor::{DisplayRecord, ThermalState},
@@ -275,7 +275,26 @@ struct ProofContribution {
     cards: Option<wgpu::RenderPipeline>,
 }
 
-impl SceneContribution for ProofContribution {
+impl thrum_render::contribution::RenderFeature for ProofContribution {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::Cast {
+                sun: true,
+                lamp: LampShadow::Exempt("this fixture exercises only the Sun path"),
+            },
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for ProofContribution {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: false,

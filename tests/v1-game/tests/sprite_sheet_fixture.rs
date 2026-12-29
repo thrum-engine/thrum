@@ -161,9 +161,9 @@ impl Rig {
             SpriteSceneRequests::default(),
         ))
         .expect("2D host");
-        host.set_scene_contribution(Box::new(
-            thrum_render::contribution::SceneContributions::new(vec![Box::new(assets)]),
-        ))
+        host.set_scene_contribution(Box::new(thrum_render::contribution::FeatureTable::new(
+            vec![Box::new(assets)],
+        )))
         .expect("attach leases without 3D passes");
         host.enable_submitted_capture(1).expect("submitted capture");
         let drawable = drawable(&opened.device);

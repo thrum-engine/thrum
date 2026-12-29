@@ -14,9 +14,7 @@ use thrum_render::{
     abi::MaterialRecord,
     atmosphere::AtmosphereFrame,
     capabilities::{DeviceCapabilities, GlobalIlluminationRequest, HardwareRequest, RayProvider},
-    contribution::{
-        SceneContribution as _, SceneContributions, SecondaryViewRequest, ViewAir, ViewClipPlane,
-    },
+    contribution::{FeatureEntry as _, FeatureTable, SecondaryViewRequest, ViewAir, ViewClipPlane},
     extract::{ExtractReport, RenderExtractor, RenderRow, SourceTick},
     runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticScene, SyntheticView},
@@ -526,7 +524,7 @@ fn a_view_beside_the_picture_has_the_ground_above_its_plane() {
     let beside = Beside::default();
     let asked = Arc::clone(&beside.asked);
     let ground = Ground::new(stage.feed.clone());
-    let both = SceneContributions::new(vec![Box::new(ground), Box::new(beside)]);
+    let both = FeatureTable::new(vec![Box::new(ground), Box::new(beside)]);
     stage
         .host
         .set_scene_contribution(Box::new(both))

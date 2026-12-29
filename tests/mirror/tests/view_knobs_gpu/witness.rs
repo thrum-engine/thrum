@@ -4,9 +4,8 @@ use mirror_scene::Pool;
 use thrum_render::{
     contribution::{
         AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses, EffectAccess,
-        EffectCadence, EffectGraph, QualityError, QualityInvalidation, QualityKnob,
-        SceneContribution, SceneSurface, SecondaryView, SecondaryViewFrame, SecondaryViewRequest,
-        SecondaryViewSlot,
+        EffectCadence, EffectGraph, FeatureEntry, QualityError, QualityInvalidation, QualityKnob,
+        SceneSurface, SecondaryView, SecondaryViewFrame, SecondaryViewRequest, SecondaryViewSlot,
     },
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
 };
@@ -70,7 +69,23 @@ impl PoolWitness {
     }
 }
 
-impl SceneContribution for PoolWitness {
+impl thrum_render::contribution::RenderFeature for PoolWitness {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Both,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for PoolWitness {
     fn quality_knobs(&self) -> Vec<QualityKnob> {
         self.pool.quality_knobs()
     }

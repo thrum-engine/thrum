@@ -23,9 +23,8 @@ use thrum_render::{
     abi::{InstanceRecord, MaterialRecord},
     capabilities::DeviceCapabilities,
     contribution::{
-        ContributionCandidate, ContributionFrame, ContributionPasses, SceneContribution,
-        SceneContributions, SceneSurface, SecondaryView, SecondaryViewRequest, SecondaryViewSlot,
-        ViewAir,
+        ContributionCandidate, ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable,
+        SceneSurface, SecondaryView, SecondaryViewRequest, SecondaryViewSlot, ViewAir,
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
@@ -151,7 +150,23 @@ impl Observe {
         self.slot = Some(slot);
     }
 }
-impl SceneContribution for Observe {
+impl thrum_render::contribution::RenderFeature for Observe {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Both,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Observe {
     fn supports_candidate_preparation(&self) -> bool {
         true
     }
@@ -341,7 +356,7 @@ impl Fixture {
         let assets = CookedAssets::new(cooked).expect("prepare cooked assets");
         let stats = assets.stats();
         let secondary = SecondaryColour::default();
-        host.set_scene_contribution(Box::new(SceneContributions::new(vec![
+        host.set_scene_contribution(Box::new(FeatureTable::new(vec![
             Box::new(Observe {
                 request: SecondaryViewRequest::new(&camera(), EXTENT, None, ViewAir::Camera)
                     .expect("prepare same-camera secondary request"),

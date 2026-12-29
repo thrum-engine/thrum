@@ -491,7 +491,7 @@ impl PreparedSynthetic {
     /// shows nothing now.
     fn marked_box(
         &self,
-        contribution: Option<&dyn crate::contribution::SceneContribution>,
+        contribution: Option<&dyn crate::contribution::FeatureEntry>,
         thing: &Thing,
         drawn: [u32; 2],
     ) -> Option<[f32; 4]> {

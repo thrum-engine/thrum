@@ -84,12 +84,9 @@ fn a_contribution_reads_its_own_colour_depth_and_record_through_the_public_seam(
         host.capture_pixels().expect("old contribution retained");
         let (first, first_control) = Observer::new(1);
         let (second, second_control) = Observer::new(2);
-        host.set_scene_contribution(Box::new(
-            thrum_render::contribution::SceneContributions::new(vec![
-                Box::new(first),
-                Box::new(second),
-            ]),
-        ))
+        host.set_scene_contribution(Box::new(thrum_render::contribution::FeatureTable::new(
+            vec![Box::new(first), Box::new(second)],
+        )))
         .expect("three owner-scoped slots");
         let first = first_control.lock().expect("first owner");
         let second = second_control.lock().expect("second owner");
@@ -108,15 +105,31 @@ fn a_contribution_reads_its_own_colour_depth_and_record_through_the_public_seam(
 fn lists_forward_secondary_resize_through_both_public_hooks() {
     use thrum_render::{
         contribution::{
-            ContributionFrame, ContributionPasses, EffectGraph, SceneContribution,
-            SceneContributions, SceneSurface, SecondaryResize, SecondaryResizeJob,
+            ContributionFrame, ContributionPasses, EffectGraph, FeatureEntry, FeatureTable,
+            SceneSurface, SecondaryResize, SecondaryResizeJob,
         },
         runtime::FrameError,
     };
 
     struct Owner;
 
-    impl SceneContribution for Owner {
+    impl thrum_render::contribution::RenderFeature for Owner {
+        type ViewState = ();
+        fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+            use thrum_render::contribution::{
+                FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+            };
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Producer,
+                ray_instances: false,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    impl FeatureEntry for Owner {
         fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
             vec![SecondaryViewSlot::new(1.0).expect("slot")]
         }
@@ -142,9 +155,25 @@ fn lists_forward_secondary_resize_through_both_public_hooks() {
         fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
     }
 
-    struct Forwarder(SceneContributions);
+    struct Forwarder(FeatureTable);
 
-    impl SceneContribution for Forwarder {
+    impl thrum_render::contribution::RenderFeature for Forwarder {
+        type ViewState = ();
+        fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+            use thrum_render::contribution::{
+                FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+            };
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Producer,
+                ray_instances: false,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    impl FeatureEntry for Forwarder {
         fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
             self.0.secondary_view_slots()
         }
@@ -166,7 +195,7 @@ fn lists_forward_secondary_resize_through_both_public_hooks() {
         }
     }
 
-    let list = SceneContributions::new(vec![Box::new(Owner)]);
+    let list = FeatureTable::new(vec![Box::new(Owner)]);
     assert!(
         list.secondary_resize_job()
             .expect("list secondary job")

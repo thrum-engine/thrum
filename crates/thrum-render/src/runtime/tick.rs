@@ -177,7 +177,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
 
 fn record_tick_passes(
     device: &wgpu::Device,
-    contribution: &mut dyn crate::contribution::SceneContribution,
+    contribution: &mut dyn crate::contribution::FeatureEntry,
     passes: &[crate::contribution::TickPass],
     active: &[usize],
     mut timing: Option<&mut GpuTimings>,

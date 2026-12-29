@@ -6,7 +6,7 @@ use std::time::Duration;
 use thrum_render::{
     contribution::{
         AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses, EffectCadence,
-        EffectGraph, EffectPass, QualityError, QualityKnob, SceneContribution, SceneDrawStage,
+        EffectGraph, EffectPass, FeatureEntry, QualityError, QualityKnob, SceneDrawStage,
         SceneSurface, SpriteContributionSurface,
     },
     runtime::{FrameError, FrameHost, SceneKind, SpriteSceneRequests, SurfaceOutput},
@@ -520,7 +520,23 @@ fn assert_contribution_view(frame: &ContributionFrame) {
     );
 }
 
-impl SceneContribution for Contribution {
+impl thrum_render::contribution::RenderFeature for Contribution {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Contribution {
     fn draw_stages(&self) -> Vec<SceneDrawStage> {
         self.stage.into_iter().collect()
     }

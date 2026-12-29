@@ -11,7 +11,7 @@ use std::{
 use thrum_asset_gpu::{CookedStats, Drawn, await_drawn_on_surface};
 use thrum_render::{
     capabilities::DeviceCapabilities,
-    contribution::SceneContribution,
+    contribution::FeatureEntry,
     runtime::{FrameConfig, FrameHost, SurfaceOutput},
 };
 
@@ -126,7 +126,7 @@ pub async fn prepare(
     device: (&wgpu::Device, &wgpu::Queue, &DeviceCapabilities),
     config: FrameConfig,
     surface: &SurfaceOutput<'_>,
-    beside: Option<Box<dyn SceneContribution>>,
+    beside: Option<Box<dyn FeatureEntry>>,
 ) -> Result<Prepared, WalkError> {
     let selected = crate::content::launch_value("THRUM_SCENE");
     if selected.as_deref() != Ok(walk.scene()) {

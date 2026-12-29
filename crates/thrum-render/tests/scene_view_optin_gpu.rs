@@ -8,7 +8,7 @@ use std::sync::{
 use thrum_render::{
     capabilities::DeviceCapabilities,
     contribution::{
-        ContributionFrame, ContributionPasses, SceneContribution, SceneContributions, SceneSurface,
+        ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable, SceneSurface,
         SecondaryShadowCascade, SecondaryViewFrame, SecondaryViewRequest, ViewAir,
     },
     synthetic::SyntheticScene,
@@ -23,7 +23,26 @@ struct Calls {
 
 struct MainOnly(Arc<Calls>);
 
-impl SceneContribution for MainOnly {
+impl thrum_render::contribution::RenderFeature for MainOnly {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::Cast {
+                sun: true,
+                lamp: LampShadow::Exempt("this fixture exercises only the Sun path"),
+            },
+            views: ViewSupport::Secondary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for MainOnly {
     fn rebuild(
         &mut self,
         surface: &SceneSurface<'_>,
@@ -113,7 +132,7 @@ fn an_unopted_sibling_has_only_its_ordinary_pass() {
             SecondaryViewRequest::new(&view, [64, 64], None, ViewAir::Camera).expect("request"),
         );
         let joined = Arc::new(Calls::default());
-        host.set_scene_contribution(Box::new(SceneContributions::new(vec![
+        host.set_scene_contribution(Box::new(FeatureTable::new(vec![
             Box::new(MainOnly(Arc::clone(&joined))),
             Box::new(slot),
         ])))

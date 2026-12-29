@@ -9,7 +9,7 @@ use thrum_asset_gpu::{
 };
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
 use thrum_render::runtime::{FrameConfig, FrameHost, SurfaceOutput};
-use thrum_render::{capabilities::DeviceCapabilities, contribution::SceneContributions};
+use thrum_render::{capabilities::DeviceCapabilities, contribution::FeatureTable};
 use thrum_test_support::Scratch;
 use v1_game::{
     GameHost, GameScene, GameSetup, GameWorld,
@@ -276,12 +276,12 @@ fn attach(
     let lease = assets.lease();
     let stats = assets.stats();
     let (consumer, witness) = LentDiagnostic::new(lease.clone());
-    let entries: Vec<Box<dyn thrum_render::contribution::SceneContribution>> = if consumer_first {
+    let entries: Vec<Box<dyn thrum_render::contribution::FeatureEntry>> = if consumer_first {
         vec![Box::new(consumer), Box::new(assets)]
     } else {
         vec![Box::new(assets), Box::new(consumer)]
     };
-    host.set_game_contribution(Box::new(SceneContributions::new(entries)))
+    host.set_game_contribution(Box::new(FeatureTable::new(entries)))
         .expect("attach");
     (lease, stats, witness)
 }

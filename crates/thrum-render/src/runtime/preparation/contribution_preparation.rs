@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::contribution::{
-    ContributionFrame, EffectCadence, EffectGraph, EffectPass, SceneContributions, SceneSurface,
+    ContributionFrame, EffectCadence, EffectGraph, EffectPass, FeatureTable, SceneSurface,
 };
 use std::sync::{Arc, Mutex};
 
@@ -38,7 +38,23 @@ impl Legacy {
     }
 }
 
-impl SceneContribution for Legacy {
+impl crate::contribution::RenderFeature for Legacy {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Legacy {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }
@@ -50,7 +66,23 @@ impl SceneContribution for Legacy {
 
 struct Member(Legacy);
 
-impl SceneContribution for Member {
+impl crate::contribution::RenderFeature for Member {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Member {
     fn supports_candidate_preparation(&self) -> bool {
         true
     }
@@ -95,11 +127,11 @@ impl Staged {
 }
 
 fn mock_prepare(
-    member: &dyn SceneContribution,
+    member: &dyn FeatureEntry,
     failure: Option<u8>,
 ) -> Result<ContributionCandidate, FrameError> {
     let member: &dyn std::any::Any = member;
-    if let Some(list) = member.downcast_ref::<SceneContributions>() {
+    if let Some(list) = member.downcast_ref::<FeatureTable>() {
         return list.prepare_members(|child| mock_prepare(child, failure));
     }
     let member = member.downcast_ref::<Member>().expect("test member");
@@ -132,7 +164,7 @@ fn mock_prepare(
     ))
 }
 
-fn member(events: &Events, id: u8) -> Box<dyn SceneContribution> {
+fn member(events: &Events, id: u8) -> Box<dyn FeatureEntry> {
     Box::new(Member(Legacy {
         id,
         value: 0,
@@ -140,10 +172,10 @@ fn member(events: &Events, id: u8) -> Box<dyn SceneContribution> {
     }))
 }
 
-fn three_members(events: &Events) -> SceneContributions {
-    SceneContributions::new(vec![
+fn three_members(events: &Events) -> FeatureTable {
+    FeatureTable::new(vec![
         member(events, 1),
-        Box::new(SceneContributions::new(vec![member(events, 2)])),
+        Box::new(FeatureTable::new(vec![member(events, 2)])),
         member(events, 3),
     ])
 }
@@ -151,25 +183,27 @@ fn three_members(events: &Events) -> SceneContributions {
 #[test]
 fn a_nested_member_that_refuses_a_scene_is_named() {
     let events = Events::default();
-    let legacy = |id| -> Box<dyn SceneContribution> {
+    let legacy = |id| -> Box<dyn FeatureEntry> {
         Box::new(Legacy {
             id,
             value: 7,
             events: Arc::clone(&events),
         })
     };
-    let mut list = SceneContributions::new(vec![
+    let mut list = FeatureTable::new(vec![
         member(&events, 1),
-        Box::new(SceneContributions::new(vec![legacy(2)])),
+        Box::new(FeatureTable::new(vec![legacy(2)])),
         legacy(3),
     ]);
-    assert!(list.name().ends_with("SceneContributions"));
+    assert!(list.name().ends_with("FeatureTable"));
     let error = list
         .rebuild_entries(|entry| {
-            let entry: &mut dyn std::any::Any = entry;
-            entry
-                .downcast_mut::<SceneContributions>()
-                .map_or(Ok(()), |nested| nested.rebuild_entries(rebuild_legacy))
+            let item: &mut dyn std::any::Any = entry;
+            assert!(!item.is::<FeatureTable>(), "the owner table is flat");
+            if let Some(legacy) = item.downcast_mut::<Legacy>() {
+                return legacy.rebuild_state();
+            }
+            Ok(())
         })
         .expect_err("the second member refuses");
     let said = refusal(&list, &error);
@@ -179,21 +213,7 @@ fn a_nested_member_that_refuses_a_scene_is_named() {
     );
 }
 
-fn rebuild_legacy(member: &mut dyn SceneContribution) -> Result<(), FrameError> {
-    let member: &mut dyn std::any::Any = member;
-    if member.is::<SceneContributions>() {
-        return member
-            .downcast_mut::<SceneContributions>()
-            .expect("test list")
-            .rebuild_entries(rebuild_legacy);
-    }
-    member
-        .downcast_mut::<Legacy>()
-        .expect("legacy test member")
-        .rebuild_state()
-}
-
-fn assert_routing(list: &SceneContributions, routed: bool) {
+fn assert_routing(list: &FeatureTable, routed: bool) {
     let frame = ContributionFrame {
         time: crate::contribution::EffectTime {
             epoch: 1,
@@ -374,7 +394,7 @@ fn scene_and_list_commit_only_after_the_complete_attempt() {
 #[test]
 fn empty_list_and_standalone_member_admit_and_prepare() {
     let events = Events::default();
-    let empty: Box<dyn SceneContribution> = Box::new(SceneContributions::default());
+    let empty: Box<dyn FeatureEntry> = Box::new(FeatureTable::default());
     for mut owner in [empty, member(&events, 1)] {
         assert!(owner.supports_candidate_preparation());
         let (selection, candidate) = pollster::block_on(prepare_3d_transition(

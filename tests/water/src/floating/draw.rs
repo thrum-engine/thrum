@@ -20,7 +20,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use thrum_render::contribution::{
-    CasterChanges, CasterTargets, ContributionFrame, ContributionPasses, SceneContribution,
+    CasterChanges, CasterTargets, ContributionFrame, ContributionPasses, FeatureEntry,
     SceneSurface, SecondaryShadowCascade, ShadowBounds,
 };
 use thrum_water::{BodyBounds, OpticsBodies};
@@ -370,7 +370,26 @@ fn affine_transform(m: Matrix) -> [f32; 12] {
     ]
 }
 
-impl SceneContribution for Draw {
+impl thrum_render::contribution::RenderFeature for Draw {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::Cast {
+                sun: true,
+                lamp: LampShadow::Exempt("this fixture exercises only the Sun path"),
+            },
+            views: ViewSupport::Secondary,
+            ray_instances: true,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Draw {
     #[cfg(not(target_arch = "wasm32"))]
     fn supports_candidate_preparation(&self) -> bool {
         true

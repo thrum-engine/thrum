@@ -761,7 +761,7 @@ fn attach_selected(
         let river_map = valley.prepare_river_map().map_err(|e| e.to_string())?;
         let mut forest = crate::forest_terrain::LoadedForest::new(Arc::clone(&valley), &assets);
         let stats = Arc::clone(&forest.stats);
-        let mut contributions: Vec<Box<dyn thrum_render::contribution::SceneContribution>> =
+        let mut contributions: Vec<Box<dyn thrum_render::contribution::FeatureEntry>> =
             vec![Box::new(assets)];
         if let Some(map) = river_map {
             let water = crate::ForestValley::prepare_river_water(Arc::new(Mutex::new(map)))
@@ -820,13 +820,11 @@ fn attach_selected(
             forest.fauna_stats = Some(fauna_assets.stats());
             contributions.push(Box::new(fauna_assets));
         }
-        let contribution: Box<dyn thrum_render::contribution::SceneContribution> =
+        let contribution: Box<dyn thrum_render::contribution::FeatureEntry> =
             if contributions.len() == 1 {
                 contributions.pop().expect("one contribution")
             } else {
-                Box::new(thrum_render::contribution::SceneContributions::new(
-                    contributions,
-                ))
+                Box::new(thrum_render::contribution::FeatureTable::new(contributions))
             };
         host.set_game_contribution(contribution)?;
         host.set_scene_camera(camera)?;
@@ -847,10 +845,10 @@ fn attach_selected(
             let stats = assets.stats();
             host.source_mut().vegetation_wind = Some(prepared.wind);
             host.source_mut().vegetation_material = prepared.material;
-            let contribution: Box<dyn thrum_render::contribution::SceneContribution> =
+            let contribution: Box<dyn thrum_render::contribution::FeatureEntry> =
                 if let Some((water, report)) = prepared.water {
                     host.source_mut().vegetation_water = Some(report);
-                    Box::new(thrum_render::contribution::SceneContributions::new(vec![
+                    Box::new(thrum_render::contribution::FeatureTable::new(vec![
                         Box::new(assets),
                         Box::new(water),
                     ]))
@@ -935,14 +933,11 @@ fn attach_selected(
                 .slab_draw = !selection.ends_with("-empty");
             effect.with_slab(selection.starts_with("slab"))
         };
-        host.set_game_contribution(Box::new(
-            thrum_render::contribution::SceneContributions::new(vec![
-                Box::new(assets),
-                Box::new(effect),
-            ]),
-        ))?;
+        host.set_game_contribution(Box::new(thrum_render::contribution::FeatureTable::new(
+            vec![Box::new(assets), Box::new(effect)],
+        )))?;
     } else {
-        let contribution: Box<dyn thrum_render::contribution::SceneContribution> = Box::new(assets);
+        let contribution: Box<dyn thrum_render::contribution::FeatureEntry> = Box::new(assets);
         #[cfg(target_os = "macos")]
         let contribution = match launch_value("THRUM_GOVERNOR_LOAD") {
             Ok(rounds) => {

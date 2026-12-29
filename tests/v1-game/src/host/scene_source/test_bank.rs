@@ -4,7 +4,7 @@ use thrum_render::{
     binding,
     contribution::{
         ContributionFrame, ContributionPasses, EffectAccess, EffectCadence, EffectGraph,
-        EffectPass, SceneContribution, SceneContributions, SceneSurface, ViewVolumeResources,
+        EffectPass, FeatureEntry, FeatureTable, SceneSurface, ViewVolumeResources,
     },
     error::RenderError,
     graph::{AccessKind, ResourceDescriptor, ResourceScope, TextureKind},
@@ -31,8 +31,8 @@ pub(super) fn sun_path() -> Result<SunOpticalDepth, RenderError> {
     Ok(SunOpticalDepth::new([1, 1], &[0.0], 1_100.0, region, 0.001, 1)?.with_ground_band(band))
 }
 
-pub(crate) fn alongside(contribution: Box<dyn SceneContribution>) -> Box<dyn SceneContribution> {
-    Box::new(SceneContributions::new(vec![
+pub(crate) fn alongside(contribution: Box<dyn FeatureEntry>) -> Box<dyn FeatureEntry> {
+    Box::new(FeatureTable::new(vec![
         contribution,
         Box::new(TestBank::default()),
     ]))
@@ -69,7 +69,23 @@ fn uniform_resource(buffer: &wgpu::Buffer) -> (ResourceDescriptor, ResourceScope
     )
 }
 
-impl SceneContribution for TestBank {
+impl thrum_render::contribution::RenderFeature for TestBank {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for TestBank {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }

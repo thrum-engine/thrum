@@ -11,7 +11,7 @@ use thrum_asset_gpu::{CookedAssets, CookedConfig, LeaseRequest, RemoteFeed};
 use thrum_render::runtime::FrameConfig;
 use thrum_render::{
     capabilities::{DeviceProfile, DeviceRecipe, DeviceRestriction, OpenedDevice},
-    contribution::SceneContributions,
+    contribution::FeatureTable,
 };
 
 async fn complete(queue: &wgpu::Queue) {
@@ -186,7 +186,7 @@ pub(crate) async fn run(origin: String) -> Result<String, String> {
     let lease = assets.lease();
     let stats = assets.stats();
     let (consumer, witness) = LentDiagnostic::new(lease.clone());
-    host.set_game_contribution(Box::new(SceneContributions::new(vec![
+    host.set_game_contribution(Box::new(FeatureTable::new(vec![
         Box::new(consumer),
         Box::new(assets),
     ])))?;

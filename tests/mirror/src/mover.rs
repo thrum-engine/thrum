@@ -1,6 +1,6 @@
 use thrum_render::binding;
 use thrum_render::contribution::{
-    ContributionFrame, ContributionPasses, SceneContribution, SceneSurface, SecondarySceneSurface,
+    ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface, SecondarySceneSurface,
 };
 
 const BEACON_Z: f32 = -16.9;
@@ -14,7 +14,23 @@ pub(super) struct Mover {
     queue: Option<wgpu::Queue>,
 }
 
-impl SceneContribution for Mover {
+impl thrum_render::contribution::RenderFeature for Mover {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Secondary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Mover {
     fn pass_owners(
         &self,
         _: thrum_render::timing::ContributedPass,

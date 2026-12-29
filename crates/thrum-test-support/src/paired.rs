@@ -9,7 +9,7 @@ use thrum_render::{
     capabilities::{DeviceRecipe, HardwareLaunchError, OpenedDevice},
     contribution::{
         AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses,
-        EffectCadence, EffectGraph, SceneContribution, SceneSurface,
+        EffectCadence, EffectGraph, FeatureEntry, SceneSurface,
     },
     present::SurfaceProfile,
     runtime::{
@@ -524,7 +524,23 @@ impl AddedWork {
     }
 }
 
-impl SceneContribution for AddedWork {
+impl thrum_render::contribution::RenderFeature for AddedWork {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for AddedWork {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }

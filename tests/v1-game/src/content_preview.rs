@@ -5,7 +5,7 @@ use thrum_render::binding;
 
 use thrum_asset_gpu::{CookedAssets, CookedStats, LeaseRequest, ProductLease};
 use thrum_render::{
-    contribution::{ContributionFrame, ContributionPasses, SceneContribution, SceneSurface},
+    contribution::{ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface},
     runtime::DeviceSite,
     synthetic::mesh_rows::MeshRows,
 };
@@ -58,7 +58,7 @@ pub(crate) fn attach(
     assets: CookedAssets,
     rows: MeshRows,
     reconstruction: thrum_render::synthetic::Reconstruction,
-) -> (Box<dyn SceneContribution>, PreviewRecord) {
+) -> (Box<dyn FeatureEntry>, PreviewRecord) {
     let record = PreviewRecord {
         assets: assets.stats(),
         rows,
@@ -72,7 +72,7 @@ pub(crate) fn attach(
         recorded: None,
     };
     (
-        Box::new(thrum_render::contribution::SceneContributions::new(vec![
+        Box::new(thrum_render::contribution::FeatureTable::new(vec![
             Box::new(assets),
             Box::new(reader),
         ])),
@@ -94,7 +94,23 @@ struct PreviewSurface {
     sampler: wgpu::Sampler,
 }
 
-impl SceneContribution for PreviewReader {
+impl thrum_render::contribution::RenderFeature for PreviewReader {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for PreviewReader {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,

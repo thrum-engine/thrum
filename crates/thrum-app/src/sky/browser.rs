@@ -14,7 +14,7 @@ use thrum_render::capabilities::FIRST_DEVICE_GENERATION;
 
 type Builder = Box<dyn FnOnce() -> Result<SkyGame, SkyBuildError>>;
 #[cfg(feature = "browser-capture")]
-type CaptureContribution = Box<dyn thrum_render::contribution::SceneContribution>;
+type CaptureContribution = Box<dyn thrum_render::contribution::FeatureEntry>;
 thread_local! {
     static BUILDER: RefCell<Option<(Config, Builder)>> = RefCell::new(None);
     static FEED: RefCell<Option<RemoteFeed>> = const { RefCell::new(None) };

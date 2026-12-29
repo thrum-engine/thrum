@@ -12,7 +12,7 @@ pub(in crate::game::play) use thrum_render::drawn3d::DRAWN;
 pub(in crate::game::play) use thrum_render::drawn3d::Source;
 use thrum_render::drawn3d::{self, Drawing, Mark, Quad, Records, look};
 use thrum_render::{
-    contribution::SceneContribution,
+    contribution::FeatureEntry,
     sprite::{SpriteSheetPublication, SpriteSheetSource},
 };
 
@@ -47,7 +47,7 @@ fn made(lease: Option<ProductLease>, capacity: u32) -> Made {
     (Box::new(Writer::new(records, lease, capacity)), drawer)
 }
 
-pub(super) type Made = (Box<dyn Write>, Box<dyn SceneContribution>);
+pub(super) type Made = (Box<dyn Write>, Box<dyn FeatureEntry>);
 
 /// Writes one picture's records.
 pub(in crate::game::play) trait Write: wgpu::WasmNotSend {

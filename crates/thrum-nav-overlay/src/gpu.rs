@@ -7,7 +7,7 @@ use bytemuck::{Pod, Zeroable};
 use thrum_render::binding;
 use thrum_render::contribution::{
     AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses,
-    EffectCadence, EffectGraph, SceneContribution, SceneSurface,
+    EffectCadence, EffectGraph, FeatureEntry, SceneSurface,
 };
 use thrum_render::runtime::FrameError;
 
@@ -615,7 +615,23 @@ impl Job {
     }
 }
 
-impl SceneContribution for NavOverlay {
+impl thrum_render::contribution::RenderFeature for NavOverlay {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for NavOverlay {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,

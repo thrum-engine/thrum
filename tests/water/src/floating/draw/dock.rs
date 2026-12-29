@@ -4,7 +4,7 @@ use crate::floating::dock::{Dock, FLOOR};
 use glam::{Mat4, Vec3};
 use std::sync::{Arc, Mutex};
 use thrum_render::contribution::{
-    CasterChanges, CasterTargets, ContributionFrame, ContributionPasses, SceneContribution,
+    CasterChanges, CasterTargets, ContributionFrame, ContributionPasses, FeatureEntry,
     SceneSurface, SecondaryShadowCascade, ShadowBounds,
 };
 use thrum_water::{BodyBounds, Cavity, OpticsBodies};
@@ -80,7 +80,26 @@ impl DockDraw {
     }
 }
 
-impl SceneContribution for DockDraw {
+impl thrum_render::contribution::RenderFeature for DockDraw {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::Cast {
+                sun: true,
+                lamp: LampShadow::Exempt("this fixture exercises only the Sun path"),
+            },
+            views: ViewSupport::Secondary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for DockDraw {
     fn secondary_views_enabled(&self) -> bool {
         true
     }

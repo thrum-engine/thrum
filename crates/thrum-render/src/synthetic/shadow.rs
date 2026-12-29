@@ -17,7 +17,7 @@ use super::rain::Standing;
 use super::view::SyntheticView;
 use super::{InstanceRecord, RenderError};
 use crate::contribution::{
-    CasterChanges, SceneContribution, SceneShadowSurface, SecondaryShadowCascade, ShadowBounds,
+    CasterChanges, FeatureEntry, SceneShadowSurface, SecondaryShadowCascade, ShadowBounds,
     SunCasterVolume,
 };
 use crate::graph::{CompiledPass, GraphDepthAttachment, ResourceId};
@@ -353,8 +353,8 @@ pub(super) fn caster_command(draw: &CasterDraw, culled: bool) -> Option<CasterCo
 
 #[derive(Clone, Copy)]
 pub(super) enum CasterContribution<'a> {
-    Main(&'a dyn SceneContribution, SecondaryShadowCascade),
-    Secondary(&'a dyn SceneContribution, usize, SecondaryShadowCascade),
+    Main(&'a dyn FeatureEntry, SecondaryShadowCascade),
+    Secondary(&'a dyn FeatureEntry, usize, SecondaryShadowCascade),
 }
 
 #[derive(Clone)]
@@ -823,13 +823,13 @@ impl ShadowPrepared {
     pub(super) fn record(
         &self,
         rows: &kept::Rows<'_>,
-        contribution: Option<&dyn SceneContribution>,
+        contribution: Option<&dyn FeatureEntry>,
         receivers: &SunCasterVolume,
         cascades: bool,
         environment: &wgpu::Buffer,
     ) -> Recording {
         let inputs = self.inputs();
-        let bounds = contribution.and_then(SceneContribution::shadow_bounds);
+        let bounds = contribution.and_then(FeatureEntry::shadow_bounds);
         let contributed = bounds.and_then(|bounds| inputs.fit(Some(bounds)).ok());
         let contributes = contributed.is_some();
         let left_out = bounds.is_some() && !contributes;

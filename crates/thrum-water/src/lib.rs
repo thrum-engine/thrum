@@ -51,8 +51,8 @@ use std::sync::{
 };
 pub use surf::cache::{SurfTap, SurfWitness};
 use thrum_render::contribution::{
-    ContributionFrame, ContributionPasses, EffectGraph, QualityError, QualityInvalidation,
-    QualityKnob, QualitySettings, SceneContribution, SceneSurface,
+    ContributionFrame, ContributionPasses, EffectGraph, FeatureEntry, QualityError,
+    QualityInvalidation, QualityKnob, QualitySettings, SceneSurface,
 };
 use thrum_sea::display_seconds;
 use thrum_sea_model::Spectrum;
@@ -1314,7 +1314,23 @@ impl Water {
     }
 }
 
-impl SceneContribution for Water {
+impl thrum_render::contribution::RenderFeature for Water {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Water,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Producer,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Water {
     fn pass_owners(
         &self,
         pass: thrum_render::timing::ContributedPass,

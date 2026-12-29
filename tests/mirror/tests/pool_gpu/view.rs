@@ -10,8 +10,8 @@ use thrum_render::{
     capabilities::DeviceCapabilities,
     contribution::{
         AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses, EffectAccess,
-        EffectCadence, EffectGraph, SceneContribution, SceneContributions, SceneSurface,
-        SecondaryView, SecondaryViewRequest, SecondaryViewSlot, ViewAir, ViewClipPlane,
+        EffectCadence, EffectGraph, FeatureEntry, FeatureTable, SceneSurface, SecondaryView,
+        SecondaryViewRequest, SecondaryViewSlot, ViewAir, ViewClipPlane,
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
@@ -159,7 +159,23 @@ impl Probe {
     }
 }
 
-impl SceneContribution for Probe {
+impl thrum_render::contribution::RenderFeature for Probe {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Producer,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Probe {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: self.request.is_some(),
@@ -353,7 +369,7 @@ impl Fixture<'_> {
             .await
             .expect("host"),
         );
-        let mut parts: Vec<Box<dyn SceneContribution>> = Vec::new();
+        let mut parts: Vec<Box<dyn FeatureEntry>> = Vec::new();
         let stats = cooked.map(|remote| {
             let assets = CookedAssets::new(CookedConfig::new(
                 CookedSource::Remote(remote.clone()),
@@ -371,7 +387,7 @@ impl Fixture<'_> {
             pipeline: None,
             output: Rc::clone(&output),
         }));
-        host.set_scene_contribution(Box::new(SceneContributions::new(parts)))
+        host.set_scene_contribution(Box::new(FeatureTable::new(parts)))
             .expect("view and main fixture");
         host.set_timing_requested(false);
         let presenter = self

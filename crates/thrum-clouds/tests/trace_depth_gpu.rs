@@ -3,7 +3,7 @@ use crate::ground_support;
 
 use std::io::Write as _;
 use thrum_render::{
-    contribution::{ContributionFrame, ContributionPasses, SceneContribution, SceneSurface},
+    contribution::{ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface},
     runtime::FrameError,
 };
 use thrum_test_support::readback::Mip;
@@ -219,7 +219,23 @@ impl Default for DepthSteps {
     }
 }
 
-impl SceneContribution for DepthSteps {
+impl thrum_render::contribution::RenderFeature for DepthSteps {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for DepthSteps {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }

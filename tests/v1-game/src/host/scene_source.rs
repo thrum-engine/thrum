@@ -473,7 +473,7 @@ pub struct GameScene {
     pub(crate) vegetation_wind: Option<thrum_asset_gpu::FoliageWind>,
     /// Drawn beside the next game contribution, once.
     #[cfg(feature = "proving")]
-    pub(crate) alongside: Option<Box<dyn thrum_render::contribution::SceneContribution>>,
+    pub(crate) alongside: Option<Box<dyn thrum_render::contribution::FeatureEntry>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) vegetation_material: Option<thrum_asset_gpu::MaterialReload>,
     scene_aerosol: Option<thrum_render::atmosphere::Aerosol>,
@@ -554,17 +554,14 @@ impl GameScene {
 
     pub(crate) fn with_rain(
         &self,
-        contribution: Box<dyn thrum_render::contribution::SceneContribution>,
-    ) -> Result<Box<dyn thrum_render::contribution::SceneContribution>, String> {
+        contribution: Box<dyn thrum_render::contribution::FeatureEntry>,
+    ) -> Result<Box<dyn thrum_render::contribution::FeatureEntry>, String> {
         let Some(rain) = &self.rain else {
             return Ok(contribution);
         };
-        Ok(Box::new(
-            thrum_render::contribution::SceneContributions::new(vec![
-                contribution,
-                Box::new(rain.borrow_mut().water()?),
-            ]),
-        ))
+        Ok(Box::new(thrum_render::contribution::FeatureTable::new(
+            vec![contribution, Box::new(rain.borrow_mut().water()?)],
+        )))
     }
 
     /// The same resources the forward material and water surface read.

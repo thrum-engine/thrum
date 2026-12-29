@@ -4,7 +4,7 @@ use thrum_cloud_model::{Density, Field, Parameters, Profile, Sample, State, Type
 use thrum_clouds::{Shade, ShadeConfig, SkyProfile, SunLevel, SunProfile, WeatherProfile};
 use thrum_render::{
     capabilities::DeviceCapabilities,
-    contribution::{SceneContribution, SceneContributions},
+    contribution::{FeatureEntry, FeatureTable},
     runtime::{FrameConfig, FrameError},
 };
 
@@ -185,9 +185,9 @@ fn shade_device_limit_keeps_its_error_kind_in_a_contribution_list() {
         false,
     ));
     let shade = || Box::new(Shade::new(config.clone()).expect("valid Shade settings"));
-    let direct: Box<dyn SceneContribution> = shade();
-    let grouped = Box::new(SceneContributions::new(vec![
-        Box::new(SceneContributions::default()),
+    let direct: Box<dyn FeatureEntry> = shade();
+    let grouped = Box::new(FeatureTable::new(vec![
+        Box::new(FeatureTable::default()),
         shade(),
     ]));
     for (route, contribution) in [("direct", direct), ("grouped", grouped)] {

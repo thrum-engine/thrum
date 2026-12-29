@@ -1,7 +1,7 @@
 use super::*;
 use crate::contribution::{
     AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses,
-    EffectAccess, EffectCadence, EffectGraph, EffectPass, SceneContribution, SceneContributions,
+    EffectAccess, EffectCadence, EffectGraph, EffectPass, FeatureEntry, FeatureTable,
     SceneDrawStage, SceneSurface,
 };
 use crate::graph::{Access, AccessKind, CompiledGraph, FrameGraph, PassBody, PassScope};
@@ -759,7 +759,23 @@ fn forward_observation_graph_none_and_colour_only_preserve_original_passes_and_u
 
 struct LegacyOpaqueContribution;
 
-impl SceneContribution for LegacyOpaqueContribution {
+impl crate::contribution::RenderFeature for LegacyOpaqueContribution {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for LegacyOpaqueContribution {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }
@@ -773,7 +789,23 @@ struct ComputeOnlyContribution {
     grant_calls: Arc<Mutex<u32>>,
 }
 
-impl SceneContribution for ComputeOnlyContribution {
+impl crate::contribution::RenderFeature for ComputeOnlyContribution {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for ComputeOnlyContribution {
     fn draw_stages(&self) -> Vec<SceneDrawStage> {
         Vec::new()
     }
@@ -803,7 +835,23 @@ struct ParticipantContribution {
     grant_order: Arc<Mutex<Vec<(u64, u32, u32)>>>,
 }
 
-impl SceneContribution for ParticipantContribution {
+impl crate::contribution::RenderFeature for ParticipantContribution {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for ParticipantContribution {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }
@@ -991,11 +1039,11 @@ fn forward_observation_selection_nested_list_with_legacy_opaque_declines_identit
         received_base: Arc::new(Mutex::new(None)),
         grant_order: Arc::clone(&order),
     };
-    let inner = SceneContributions::new(vec![
+    let inner = FeatureTable::new(vec![
         Box::new(participant),
         Box::new(LegacyOpaqueContribution),
     ]);
-    let outer = SceneContributions::new(vec![Box::new(inner)]);
+    let outer = FeatureTable::new(vec![Box::new(inner)]);
     assert!(!outer.supports_forward_identity());
 
     let full_usages = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
@@ -1043,8 +1091,8 @@ fn forward_observation_selection_nested_list_forwards_code_ranges_in_order() {
         grant_order: Arc::clone(&grant_order),
     };
 
-    let inner = SceneContributions::new(vec![Box::new(participant_a), Box::new(compute_only)]);
-    let mut outer = SceneContributions::new(vec![Box::new(inner), Box::new(participant_b)]);
+    let inner = FeatureTable::new(vec![Box::new(participant_a), Box::new(compute_only)]);
+    let mut outer = FeatureTable::new(vec![Box::new(inner), Box::new(participant_b)]);
 
     assert!(outer.supports_forward_identity());
 

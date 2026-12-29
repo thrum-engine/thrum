@@ -29,7 +29,7 @@ pub enum Thing {
     Sky,
     /// A row of the scene's instance table, by its slot.
     Instance(u32),
-    /// A thing that a [contribution](crate::contribution::SceneContribution) numbers itself.
+    /// A thing that a [contribution](crate::contribution::FeatureEntry) numbers itself.
     Piece {
         /// The system that draws it, as its passes are named in a frame's costs.
         system: &'static str,
@@ -267,7 +267,7 @@ pub(crate) fn box_corners(bounds: ShadowBounds) -> [[f32; 3]; 8] {
 
 /// The forward pass of a pick, in which each thing is drawn between the ends of its own query.
 ///
-/// Bind and draw as [`SceneContribution::draw`](crate::contribution::SceneContribution::draw) does,
+/// Bind and draw as [`FeatureEntry::draw`](crate::contribution::FeatureEntry::draw) does,
 /// but give each thing its own [`Self::thing`]. The scene is drawn over a single pixel, so a thing
 /// that cannot [reach](PickView::reaches) it may be left out. A scene with more things than a query
 /// set holds is walked again for the rest, so the walk must be the same each time.

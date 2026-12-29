@@ -11,7 +11,7 @@ use thrum_clouds::{
 };
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, encode_volume};
 use thrum_render::{
-    contribution::SceneContributions,
+    contribution::FeatureTable,
     runtime::{FrameConfig, FrameHost, SurfaceOutput},
 };
 use thrum_test_support::{Opened, Scratch};
@@ -246,12 +246,12 @@ impl Fixture {
         input
             .publish(Arc::clone(&self.state))
             .expect("publish fixture state");
-        let mut members: Vec<Box<dyn thrum_render::contribution::SceneContribution>> = Vec::new();
+        let mut members: Vec<Box<dyn thrum_render::contribution::FeatureEntry>> = Vec::new();
         if resident {
             members.push(Box::new(assets));
         }
         members.push(Box::new(shade));
-        host.set_scene_contribution(Box::new(SceneContributions::new(members)))
+        host.set_scene_contribution(Box::new(FeatureTable::new(members)))
             .expect("attach shapes");
         let output = output(gpu);
         let mut now = Duration::ZERO;

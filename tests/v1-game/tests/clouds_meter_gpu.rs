@@ -5,14 +5,30 @@ use std::{
 };
 use thrum_render::{
     atmosphere::EnvironmentProducts,
-    contribution::{ContributionFrame, ContributionPasses, SceneContribution, SceneSurface},
+    contribution::{ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface},
     runtime::{FrameConfig, FrameError},
 };
 use v1_game::{CloudSelection, GameHost as _, GameSetup, SceneCamera, clouds::WeatherPreset};
 
 struct Meter(Arc<Mutex<Option<EnvironmentProducts>>>);
 
-impl SceneContribution for Meter {
+impl thrum_render::contribution::RenderFeature for Meter {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Meter {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }

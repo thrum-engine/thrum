@@ -39,7 +39,7 @@ pub async fn prepare_crowd_scene<W, S>(
     source: S,
     count: u32,
     band: f64,
-    contribution: Option<Box<dyn thrum_render::contribution::SceneContribution>>,
+    contribution: Option<Box<dyn thrum_render::contribution::FeatureEntry>>,
 ) -> Result<FrameHost<W, S>, GameError>
 where
     W: FrameWorld<Page = Arc<PublicationPage>>,
@@ -61,7 +61,7 @@ async fn prepare_configured<W, S>(
     world: W,
     source: S,
     sprites: thrum_render::sprite::SpriteScene,
-    contribution: Option<Box<dyn thrum_render::contribution::SceneContribution>>,
+    contribution: Option<Box<dyn thrum_render::contribution::FeatureEntry>>,
 ) -> Result<FrameHost<W, S>, GameError>
 where
     W: FrameWorld<Page = Arc<PublicationPage>>,

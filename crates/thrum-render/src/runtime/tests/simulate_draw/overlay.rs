@@ -34,7 +34,23 @@ struct OverlayDraw {
     )>,
 }
 
-impl SceneContribution for OverlayDraw {
+impl crate::contribution::RenderFeature for OverlayDraw {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for OverlayDraw {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }

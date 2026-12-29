@@ -19,7 +19,7 @@ pub use crate::command_recording::RecordingDiagnostic;
 pub use crate::command_recording::set_recording_diagnostic;
 use crate::command_recording::{self, Clock};
 pub use crate::command_recording::{CommandRecording, NativeRecording, RecordingSpan};
-use crate::contribution::{ContributionPasses, SceneContribution};
+use crate::contribution::{ContributionPasses, FeatureEntry};
 use crate::{
     capabilities::DeviceCapabilities,
     error::RenderError,
@@ -926,7 +926,7 @@ pub struct FrameHost<W: FrameWorld, V: SceneSource<W::Page>> {
     visual_lighting: Option<FrameLighting>,
     visual_revision: Option<[u8; 32]>,
     visual_owner: Arc<()>,
-    contribution: Option<Box<dyn SceneContribution>>,
+    contribution: Option<Box<dyn FeatureEntry>>,
     contribution_error: Option<String>,
     /// Which contribution refused the scene's rays, and why.
     ray_refusal: Option<Arc<str>>,
@@ -1014,7 +1014,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     /// fault. The current attachment is retained.
     pub fn set_scene_contribution(
         &mut self,
-        contribution: Box<dyn SceneContribution>,
+        contribution: Box<dyn FeatureEntry>,
     ) -> Result<(), FrameError> {
         self.attach_scene_contribution(contribution)
     }
@@ -1025,7 +1025,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     /// fault. The current attachment is retained.
     pub fn attach_scene_contribution(
         &mut self,
-        mut contribution: Box<dyn SceneContribution>,
+        mut contribution: Box<dyn FeatureEntry>,
     ) -> Result<(), FrameError> {
         if self.slots.iter().any(FrameSlot::is_pending) {
             return Err(FrameError::InvalidState(

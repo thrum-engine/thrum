@@ -1,6 +1,6 @@
 //! First integration proof of slot preparation, upload asks and the opaque pass.
 use super::*;
-use crate::contribution::{ContributionFrame, ContributionPasses, SceneContribution, SceneSurface};
+use crate::contribution::{ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface};
 use crate::synthetic::{OffscreenTarget, SyntheticLight, SyntheticScene};
 mod aerial;
 mod casters;
@@ -69,7 +69,23 @@ fn secondary_fragment_variants_validate_with_the_shared_shading_source() {
     }
 }
 
-impl SceneContribution for Asker {
+impl crate::contribution::RenderFeature for Asker {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Asker {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,

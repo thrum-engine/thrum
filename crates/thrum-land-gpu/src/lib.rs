@@ -31,8 +31,8 @@ pub use making::PicturesOnShapes;
 
 use thrum_render::{
     contribution::{
-        CasterChanges, ContributionFrame, ContributionPasses, QualityError, QualityInvalidation,
-        QualityKnob, QualitySettings, SceneContribution, SceneSurface, SecondaryShadowCascade,
+        CasterChanges, ContributionFrame, ContributionPasses, FeatureEntry, QualityError,
+        QualityInvalidation, QualityKnob, QualitySettings, SceneSurface, SecondaryShadowCascade,
         SecondaryViewFrame, SecondaryViewSlot, ShadowBounds,
     },
     memory::{MemoryHeld, MemoryTally},
@@ -467,7 +467,26 @@ impl Live {
     }
 }
 
-impl SceneContribution for Ground {
+impl thrum_render::contribution::RenderFeature for Ground {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Terrain,
+            shadows: ShadowCapability::Cast {
+                sun: true,
+                lamp: LampShadow::Exempt("the terrain is the receiving ground under each lamp"),
+            },
+            views: ViewSupport::Secondary,
+            ray_instances: true,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Ground {
     fn pass_owners(&self, _: ContributedPass) -> PassOwners {
         PassOwners::system(OWNER)
     }

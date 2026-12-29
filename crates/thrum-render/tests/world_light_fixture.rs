@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use thrum_render::{
     atmosphere::{AtmosphereFrame, EnvironmentProducts},
     capabilities::DeviceCapabilities,
-    contribution::{ContributionFrame, ContributionPasses, SceneContribution, SceneSurface},
+    contribution::{ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface},
     present::SurfaceProfile,
     runtime::FrameConfig,
     synthetic::{FrameLighting, SyntheticScene, SyntheticView},
@@ -21,7 +21,23 @@ struct Borrow {
     products: Arc<Mutex<Option<EnvironmentProducts>>>,
     overlay: Option<Overlay>,
 }
-impl SceneContribution for Borrow {
+impl thrum_render::contribution::RenderFeature for Borrow {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Borrow {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }
@@ -159,7 +175,7 @@ pub(super) type Products = Arc<Mutex<Option<EnvironmentProducts>>>;
 pub(super) fn observe(
     fill: fn(&SceneSurface<'_>),
     overlay: Option<Overlay>,
-) -> (Box<dyn SceneContribution>, Products) {
+) -> (Box<dyn FeatureEntry>, Products) {
     let products = Arc::new(Mutex::new(None));
     let observer = Borrow {
         fill,

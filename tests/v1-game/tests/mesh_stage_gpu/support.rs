@@ -17,7 +17,7 @@ use thrum_render::{
     atmosphere::{AtmosphereFrame, SunOpticalDepth},
     capabilities::{DeviceCapabilities, HardwareRequest},
     contribution::{
-        ContributionFrame, ContributionPasses, SceneContribution, SceneContributions, SceneSurface,
+        ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable, SceneSurface,
         SecondaryView, SecondaryViewRequest, SecondaryViewSlot,
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
@@ -445,18 +445,18 @@ impl Gpu {
         let cooked = CookedAssets::new(config).expect("cooked placements");
         let stats = cooked.stats();
         let reload = cooked.material();
-        let contribution: Box<dyn SceneContribution> =
-            if let Some(request) = &fixture.secondary_request {
-                Box::new(SceneContributions::new(vec![
-                    Box::new(cooked),
-                    Box::new(SelectionView {
-                        request: Arc::clone(request),
-                        slot: None,
-                    }),
-                ]))
-            } else {
-                Box::new(cooked)
-            };
+        let contribution: Box<dyn FeatureEntry> = if let Some(request) = &fixture.secondary_request
+        {
+            Box::new(FeatureTable::new(vec![
+                Box::new(cooked),
+                Box::new(SelectionView {
+                    request: Arc::clone(request),
+                    slot: None,
+                }),
+            ]))
+        } else {
+            Box::new(cooked)
+        };
         host.set_scene_contribution(contribution)
             .expect("cooked contribution");
         let initially_prepared_mesh_pipelines = host
@@ -530,7 +530,23 @@ struct SelectionView {
     slot: Option<SecondaryView>,
 }
 
-impl SceneContribution for SelectionView {
+impl thrum_render::contribution::RenderFeature for SelectionView {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Producer,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for SelectionView {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         vec![SecondaryViewSlot::new(1.0).expect("selection slot")]
     }

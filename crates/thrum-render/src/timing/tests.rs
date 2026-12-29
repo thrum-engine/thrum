@@ -371,7 +371,23 @@ struct StubContributor {
     secondary: bool,
 }
 
-impl crate::contribution::SceneContribution for StubContributor {
+impl crate::contribution::RenderFeature for StubContributor {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Secondary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl crate::contribution::FeatureEntry for StubContributor {
     fn passes(&self) -> crate::contribution::ContributionPasses {
         crate::contribution::ContributionPasses::default()
     }
@@ -406,7 +422,7 @@ impl crate::contribution::SceneContribution for StubContributor {
 
 /// The resolver a timing batch reserves its slots with, for a scene drawing `contribution`.
 fn timed_owners(
-    contribution: &dyn crate::contribution::SceneContribution,
+    contribution: &dyn crate::contribution::FeatureEntry,
     scene: super::ScenePassContext,
 ) -> super::TimedOwners {
     let mut timed = super::TimedOwners::default();
@@ -522,14 +538,14 @@ fn pass_ownership_two_batches_reusing_a_pass_name_keep_distinct_submissions_owne
         Collected, FrameCounters, PassEndpoints, PassOwners, RENDERER_SYSTEM, SKY_SYSTEM,
         ScenePassContext, TimingFrame, TimingRecords,
     };
-    use crate::contribution::{SceneContributions, SceneDrawStage};
+    use crate::contribution::{FeatureTable, SceneDrawStage};
 
-    let ground_only = SceneContributions::new(vec![Box::new(StubContributor {
+    let ground_only = FeatureTable::new(vec![Box::new(StubContributor {
         system: Some("ground"),
         stages: vec![SceneDrawStage::Opaque],
         secondary: false,
     })]);
-    let fused_ground_and_plants = SceneContributions::new(vec![
+    let fused_ground_and_plants = FeatureTable::new(vec![
         Box::new(StubContributor {
             system: Some("ground"),
             stages: vec![SceneDrawStage::Opaque],
@@ -714,7 +730,7 @@ fn pass_ownership_two_batches_reusing_a_pass_name_keep_distinct_submissions_owne
 #[test]
 fn pass_ownership_leaves_the_compiled_graph_unchanged_and_follows_the_recorded_scene() {
     use super::{ContributionOwners, PassOwners, RENDERER_SYSTEM, SKY_SYSTEM, ScenePassContext};
-    use crate::contribution::{SceneContribution as _, SceneDrawStage};
+    use crate::contribution::{FeatureEntry as _, SceneDrawStage};
     use crate::pass_key::PassKey;
 
     // A contributor that names no system, as an attached observer with nothing to draw.
@@ -778,7 +794,7 @@ fn pass_ownership_leaves_the_compiled_graph_unchanged_and_follows_the_recorded_s
 #[test]
 fn pass_ownership_discarded_batch_retired_device_and_unknown_contributors_cannot_falsify_owners() {
     use super::{Collected, FrameCounters, MAX_PASS_OWNERS, PassOwners};
-    use crate::contribution::{SceneContributions, SceneDrawStage};
+    use crate::contribution::{FeatureTable, SceneDrawStage};
     use crate::graph::{FrameGraph, PassScope, PipelineKey};
 
     // A Forward category alone never infers an owner; an undeclared pass stays unknown.
@@ -810,7 +826,7 @@ fn pass_ownership_discarded_batch_retired_device_and_unknown_contributors_cannot
     assert_eq!(raw[0].2, PassOwners::unknown());
 
     // A fused draw where one contributor leaves pass_owners at its unknown default stays unknown.
-    let mixed = SceneContributions::new(vec![
+    let mixed = FeatureTable::new(vec![
         Box::new(StubContributor {
             system: Some("ground"),
             stages: vec![SceneDrawStage::Opaque],
@@ -897,7 +913,23 @@ struct EffectOnlyWater {
     return_empty_for_fused: bool,
 }
 
-impl crate::contribution::SceneContribution for EffectOnlyWater {
+impl crate::contribution::RenderFeature for EffectOnlyWater {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl crate::contribution::FeatureEntry for EffectOnlyWater {
     fn passes(&self) -> crate::contribution::ContributionPasses {
         crate::contribution::ContributionPasses::default()
     }
@@ -950,7 +982,26 @@ impl crate::contribution::SceneContribution for EffectOnlyWater {
 
 struct ShadowCastingGround;
 
-impl crate::contribution::SceneContribution for ShadowCastingGround {
+impl crate::contribution::RenderFeature for ShadowCastingGround {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::Cast {
+                sun: true,
+                lamp: LampShadow::Exempt("this fixture exercises only the Sun path"),
+            },
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl crate::contribution::FeatureEntry for ShadowCastingGround {
     fn passes(&self) -> crate::contribution::ContributionPasses {
         crate::contribution::ContributionPasses::default()
     }
@@ -981,12 +1032,12 @@ fn pass_ownership_fused_shadow_horizon_ambient_secondary_and_inline_sky_match_ac
         ContributionOwners, FusedPassRole, PassOwners, RENDERER_SYSTEM, SKY_SYSTEM,
         ScenePassContext,
     };
-    use crate::contribution::{EffectGraph, SceneContributions, SceneDrawStage};
+    use crate::contribution::{EffectGraph, FeatureTable, SceneDrawStage};
     use crate::pass_key::{PassKey, SecondaryStage};
 
     // Standard 3D contributors with default draw_stages() = [Opaque] still draw into shadow,
     // horizon heights, ambient receiver and (when opted in) secondary views.
-    let fused = SceneContributions::new(vec![
+    let fused = FeatureTable::new(vec![
         Box::new(StubContributor {
             system: Some("ground"),
             stages: vec![SceneDrawStage::Opaque],
@@ -1166,9 +1217,7 @@ fn assert_mixed_scene_contributions(
     gp: &super::PassOwners,
 ) {
     use super::{ContributionOwners, FusedPassRole, PassOwners, SKY_SYSTEM};
-    use crate::contribution::{
-        EffectGraph, SceneContribution as _, SceneContributions, SceneDrawStage,
-    };
+    use crate::contribution::{EffectGraph, FeatureEntry as _, FeatureTable, SceneDrawStage};
     use crate::pass_key::{PassKey, SecondaryStage};
 
     // PassOwners::none() and PassOwners::of([]) are non-participating union identities, distinct
@@ -1192,9 +1241,9 @@ fn assert_mixed_scene_contributions(
             .has_unknown()
     );
 
-    // Mixed secondary_views_enabled() in SceneContributions excludes opt-out members from
+    // Mixed secondary_views_enabled() in FeatureTable excludes opt-out members from
     // SecondaryOpaque and SecondaryShadow while keeping them in main Opaque and Shadow.
-    let mixed_secondary = SceneContributions::new(vec![
+    let mixed_secondary = FeatureTable::new(vec![
         Box::new(StubContributor {
             system: Some("ground"),
             stages: vec![SceneDrawStage::Opaque],
@@ -1241,7 +1290,7 @@ fn assert_mixed_scene_contributions(
     // A 3D effect-only contributor (default draw_stages() = [Opaque], shadow_bounds = None)
     // alongside a geometry contributor is excluded from fused passes when returning
     // PassOwners::none() / PassOwners::of([]) and from live Shadow passes by shadow_bounds().
-    let composite_clean = SceneContributions::new(vec![
+    let composite_clean = FeatureTable::new(vec![
         Box::new(ShadowCastingGround),
         Box::new(EffectOnlyWater {
             return_empty_for_fused: true,
@@ -1280,7 +1329,7 @@ fn assert_mixed_scene_contributions(
 
     // Even if an effect-only contributor returns PassOwners::system("water") for Shadow,
     // live shadow_bounds() filtering excludes it when ShadowCastingGround provides bounds.
-    let composite_naive_water = SceneContributions::new(vec![
+    let composite_naive_water = FeatureTable::new(vec![
         Box::new(ShadowCastingGround),
         Box::new(EffectOnlyWater {
             return_empty_for_fused: false,
@@ -1297,8 +1346,8 @@ fn assert_mixed_scene_contributions(
         PassOwners::system("ground")
     );
 
-    // Empty SceneContributions does not poison fused passes with unknown.
-    let empty_list = SceneContributions::default();
+    // Empty FeatureTable does not poison fused passes with unknown.
+    let empty_list = FeatureTable::default();
     let empty_owners = ContributionOwners::of(&empty_list, &EffectGraph::default());
     assert_eq!(
         empty_owners.resolve(PassKey::Opaque, default_declared, no_synthetic_with_sky),

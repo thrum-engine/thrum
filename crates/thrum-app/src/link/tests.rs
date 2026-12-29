@@ -14,7 +14,7 @@ use std::{
 use serde_json::{Value, json};
 use thrum_render::{
     capabilities::OpenedDevice,
-    contribution::{ContributionFrame, ContributionPasses, SceneContribution, SceneSurface},
+    contribution::{ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface},
     runtime::FrameError,
     timing::{ContributedPass, PassOwners},
 };
@@ -219,7 +219,23 @@ struct Slow {
     plain: Arc<AtomicU32>,
 }
 
-impl SceneContribution for Slow {
+impl thrum_render::contribution::RenderFeature for Slow {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Slow {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }

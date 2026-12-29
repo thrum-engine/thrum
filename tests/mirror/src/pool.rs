@@ -9,9 +9,9 @@ use thrum_render::{
     atmosphere::EnvironmentProducts,
     contribution::{
         AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses, EffectCadence,
-        EffectGraph, QualityError, QualityInvalidation, QualityKnob, QualitySettings,
-        SceneContribution, SceneSurface, SecondaryView, SecondaryViewRequest, SecondaryViewSlot,
-        ViewAir, ViewClipPlane,
+        EffectGraph, FeatureEntry, QualityError, QualityInvalidation, QualityKnob, QualitySettings,
+        SceneSurface, SecondaryView, SecondaryViewRequest, SecondaryViewSlot, ViewAir,
+        ViewClipPlane,
     },
     synthetic::SyntheticView,
 };
@@ -160,7 +160,23 @@ fn declaration() -> AfterOpaquePass {
     }
 }
 
-impl SceneContribution for Pool {
+impl thrum_render::contribution::RenderFeature for Pool {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Producer,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Pool {
     fn pass_owners(
         &self,
         pass: thrum_render::timing::ContributedPass,

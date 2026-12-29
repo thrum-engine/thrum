@@ -13,14 +13,14 @@ use thrum_asset_gpu::{
     ModelInstances,
     wood::{PlantForm, PlantShape, Planted, Planting, WoodAir, WoodFeed},
 };
-use thrum_render::{contribution::ScenePlace, extract::SourceTick, synthetic::SyntheticMesh};
+use thrum_render::{contribution::FeaturePlace, extract::SourceTick, synthetic::SyntheticMesh};
 
 use super::super::{super::hosted_assets::AssetReader, lands, made, meshes::Mesh, props, solids};
 use crate::{LevelPiece, Model, Pose3d, TestGame, Transform3d, frame::model::Solid, level3d};
 
 /// The plants that a picture shows.
 pub(super) struct Woods {
-    place: ScenePlace,
+    place: FeaturePlace,
     feed: WoodFeed,
     shown: RefCell<Shown>,
 }
@@ -35,9 +35,9 @@ struct Shown {
 }
 
 /// Make a place for the woods, and what draws them if the level has some.
-pub(super) fn prepare(game: &TestGame) -> (Woods, ScenePlace) {
+pub(super) fn prepare(game: &TestGame) -> (Woods, FeaturePlace) {
     let woods = Woods {
-        place: ScenePlace::default(),
+        place: FeaturePlace::named(thrum_render::contribution::FeatureSlot::Woods),
         feed: WoodFeed::default(),
         shown: RefCell::default(),
     };

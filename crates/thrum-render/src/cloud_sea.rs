@@ -1,7 +1,7 @@
 //! A bank of moving cloud below a 3D scene, available with or without weather.
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::contribution::SceneContribution;
+use crate::contribution::FeatureEntry;
 use bytemuck::{Pod, Zeroable};
 
 mod billows;
@@ -34,7 +34,7 @@ pub struct Bank {
 
 impl Bank {
     /// Build the pass for this view.
-    pub fn drawer(&self) -> Box<dyn SceneContribution> {
+    pub fn drawer(&self) -> Box<dyn FeatureEntry> {
         Box::new(gpu::Drawer::new(Arc::clone(&self.shared)))
     }
 

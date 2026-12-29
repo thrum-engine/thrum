@@ -3,7 +3,7 @@
 //!
 //! `thrum-nav` lists what to draw ([`thrum_nav::OverlayGeometry`]) with no GPU. This crate turns that into one
 //! late scene pass, an [`AfterOpaqueKind::Render`](thrum_render::contribution::AfterOpaqueKind::Render) pass of
-//! a [`SceneContribution`](thrum_render::contribution::SceneContribution), drawn after the opaque scene, sky and
+//! a [`FeatureEntry`](thrum_render::contribution::FeatureEntry), drawn after the opaque scene, sky and
 //! stars and before temporal reconstruction and tone. It reads scene depth, so terrain and obstacles in front
 //! hide it, and it writes only scene colour. In draw order it shows (the tile grid in a pass of its own, below):
 //!
@@ -28,7 +28,7 @@
 //! depth, so they hide each other and the overlay behind them, and the grid's drape never lands on them.
 //!
 //! A game creates a [`NavOverlay`], keeps its [`OverlayFeed`] and adds the overlay to the scene, alone or in a
-//! [`SceneContributions`](thrum_render::contribution::SceneContributions) list. Each frame it hands the feed
+//! [`FeatureTable`](thrum_render::contribution::FeatureTable) list. Each frame it hands the feed
 //! the newest geometry. The feed keeps five parts (mesh, tiles, path, solids and marks) apart and rebuilds the
 //! vertex data of a part only when that part changed, on the caller's thread. The contribution copies a
 //! changed part to the GPU in bounded staged copies, at most [`OverlayStyle::upload_budget`] bytes a frame,
@@ -39,11 +39,11 @@
 //!
 //! ```no_run
 //! use thrum_nav_overlay::{NavOverlay, OverlayLayers, OverlaySolid, OverlayStyle};
-//! # fn frame(host: &mut dyn FnMut(Box<dyn thrum_render::contribution::SceneContribution>),
+//! # fn frame(host: &mut dyn FnMut(Box<dyn thrum_render::contribution::FeatureEntry>),
 //! #     mesh: &thrum_nav::NavMesh, path: Option<&thrum_nav::NavPath>) {
 //! let overlay = NavOverlay::new(OverlayStyle::default());
 //! let feed = overlay.feed();
-//! host(Box::new(overlay)); // or a member of `SceneContributions`
+//! host(Box::new(overlay)); // or a member of `FeatureTable`
 //! // Each frame, after the nav state ticks:
 //! feed.set(&mesh.overlay([-4, -4], [4, 4], path));
 //! # use thrum_core::profile::Number;

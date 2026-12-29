@@ -5,7 +5,7 @@ use support::*;
 use thrum_render::{
     abi::InstanceRecord,
     capabilities::DeviceCapabilities,
-    contribution::{SceneContributions, SecondaryViewRequest, ViewAir},
+    contribution::{FeatureTable, SecondaryViewRequest, ViewAir},
     synthetic::{
         CullMode, FrameLighting, SyntheticLight, SyntheticMeshChoice, SyntheticMeshes,
         SyntheticScene, SyntheticView,
@@ -89,7 +89,7 @@ fn views_draw_behind_the_main_camera_and_its_occluding_wall_on_both_routes() {
                     assert_eq!(host.camera_culling(), mode, "mode must be admitted");
                     let (observer, control) = Observer::new(1);
                     let (main, main_control) = MainObserver::new([64, 64]);
-                    host.set_scene_contribution(Box::new(SceneContributions::new(vec![
+                    host.set_scene_contribution(Box::new(FeatureTable::new(vec![
                         Box::new(observer),
                         Box::new(main),
                     ])))
@@ -252,7 +252,7 @@ fn a_view_shows_the_pattern_laid_on_a_box() {
         },
     ));
     let (observer, control) = Observer::new(1);
-    host.set_scene_contribution(Box::new(SceneContributions::new(vec![Box::new(observer)])))
+    host.set_scene_contribution(Box::new(FeatureTable::new(vec![Box::new(observer)])))
         .expect("observer");
     control.lock().expect("control").requests[0] = Some(
         SecondaryViewRequest::new(

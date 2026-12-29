@@ -5,7 +5,7 @@ use thrum_app::sky::StillWorld;
 use thrum_render::{
     abi::InstanceRecord,
     contribution::{
-        ContributionFrame, ContributionPasses, SceneContribution, SceneSurface, ShadowBounds,
+        ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface, ShadowBounds,
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
@@ -191,7 +191,26 @@ struct ProbeCasterContribution {
     pipeline: Option<wgpu::RenderPipeline>,
 }
 
-impl SceneContribution for ProbeCasterContribution {
+impl thrum_render::contribution::RenderFeature for ProbeCasterContribution {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::Cast {
+                sun: true,
+                lamp: LampShadow::Exempt("this fixture exercises only the Sun path"),
+            },
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for ProbeCasterContribution {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: false,

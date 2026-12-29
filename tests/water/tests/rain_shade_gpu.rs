@@ -7,7 +7,7 @@ mod witness {
     use thrum_render::{
         contribution::{
             AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionFrame,
-            ContributionPasses, EffectCadence, EffectGraph, SceneContribution, SceneSurface,
+            ContributionPasses, EffectCadence, EffectGraph, FeatureEntry, SceneSurface,
         },
         runtime::FrameError,
     };
@@ -28,7 +28,23 @@ mod witness {
         }
     }
 
-    impl SceneContribution for Probe {
+    impl thrum_render::contribution::RenderFeature for Probe {
+        type ViewState = ();
+        fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+            use thrum_render::contribution::{
+                FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+            };
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Primary,
+                ray_instances: false,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    impl FeatureEntry for Probe {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses {
                 upload: false,

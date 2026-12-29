@@ -1,52 +1,92 @@
-//! An ordered scene attachment, retaining the existing single-contribution API.
+//! One flat, ordered table of replaceable features. Each published slot has its own view lifetime.
 
 use super::{
-    ContributionFrame, ContributionPasses, SceneContribution, SceneSurface, SecondaryShadowCascade,
-    ShadowBounds,
+    ContributionFrame, ContributionPasses, FeatureCapabilities, FeatureEntry, FeatureSlot,
+    FeatureView, LampShadow, RenderFeature, SceneSurface, SecondaryShadowCascade, ShadowBounds,
+    ShadowCapability, ViewSupport,
 };
 use crate::runtime::FrameError;
 
 mod place;
-pub use place::ScenePlace;
+pub use place::FeaturePlace;
 
 /// Contributions in game-selected order. Empty lists add no graph passes.
 #[derive(Default)]
-pub struct SceneContributions {
-    entries: Vec<Box<dyn SceneContribution>>,
+pub struct FeatureTable {
+    entries: Vec<Box<dyn FeatureEntry>>,
+    slots: Vec<(FeatureSlot, u64)>,
     pass_counts: Vec<usize>,
     tick_counts: Vec<usize>,
     after_counts: Vec<usize>,
     staged: Option<Vec<bool>>,
     refused: std::cell::Cell<Option<&'static str>>,
     /// The places whose member changes while the scene runs, by their index.
-    places: Vec<(usize, ScenePlace)>,
+    places: Vec<(usize, FeaturePlace)>,
 }
 
-impl SceneContributions {
+impl FeatureTable {
     /// Construct an ordered attachment. Each member keeps its own GPU state.
-    pub fn new(entries: Vec<Box<dyn SceneContribution>>) -> Self {
-        Self {
-            entries,
-            pass_counts: Vec::new(),
-            tick_counts: Vec::new(),
-            after_counts: Vec::new(),
-            staged: None,
-            refused: std::cell::Cell::new(None),
-            places: Vec::new(),
+    pub fn new(entries: Vec<Box<dyn FeatureEntry>>) -> Self {
+        let mut table = Self::default();
+        for entry in entries {
+            table.push(entry);
         }
+        table
     }
 
     /// Add a place whose member the host changes while the scene runs, after the members there are.
     /// It starts with what has been put there, or empty.
-    pub fn push_place(&mut self, place: ScenePlace) {
+    pub fn push_place(&mut self, place: FeaturePlace) {
         let first = place.take().unwrap_or_else(|| Box::new(place::Vacant));
-        self.places.push((self.entries.len(), place));
-        self.entries.push(first);
+        let slot = place.slot();
+        let index = self.install(slot, first);
+        self.places.push((index, place));
     }
 
     /// Add a member after the others.
-    pub fn push(&mut self, member: Box<dyn SceneContribution>) {
+    pub fn push(&mut self, mut member: Box<dyn FeatureEntry>) {
+        if let Some(table) = (member.as_mut() as &mut dyn std::any::Any).downcast_mut::<Self>() {
+            // Composing two scene kits never wraps one forwarding table in another.
+            for (at, (entry, (slot, _))) in table
+                .entries
+                .drain(..)
+                .zip(table.slots.drain(..))
+                .enumerate()
+            {
+                let index = self.install(slot, entry);
+                if let Some((_, place)) = table.places.iter().find(|(i, _)| *i == at) {
+                    self.places.push((index, place.clone()));
+                }
+            }
+        } else {
+            self.install(member.declared().slot, member);
+        }
+    }
+
+    /// The stable world position of a named role, even while it is vacant.
+    #[must_use]
+    pub fn position(&self, slot: FeatureSlot) -> Option<usize> {
+        if slot == FeatureSlot::Additional {
+            return None;
+        }
+        self.slots.iter().position(|(id, _)| *id == slot)
+    }
+
+    fn install(&mut self, slot: FeatureSlot, member: Box<dyn FeatureEntry>) -> usize {
+        if let Some(index) = self.position(slot) {
+            self.places.retain(|(at, _)| *at != index);
+            self.replace(index, member);
+            return index;
+        }
+        let index = self.entries.len();
         self.entries.push(member);
+        self.slots.push((slot, 1));
+        index
+    }
+
+    fn replace(&mut self, index: usize, member: Box<dyn FeatureEntry>) {
+        self.entries[index] = member;
+        self.slots[index].1 = self.slots[index].1.wrapping_add(1);
     }
 
     fn rebuild_members(
@@ -91,7 +131,7 @@ impl SceneContributions {
 
     pub(crate) fn rebuild_entries(
         &mut self,
-        mut rebuild: impl FnMut(&mut dyn SceneContribution) -> Result<(), FrameError>,
+        mut rebuild: impl FnMut(&mut dyn FeatureEntry) -> Result<(), FrameError>,
     ) -> Result<(), FrameError> {
         self.pass_counts.clear();
         self.tick_counts.clear();
@@ -219,9 +259,7 @@ impl SceneContributions {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn prepare_members(
         &self,
-        mut prepare: impl FnMut(
-            &dyn SceneContribution,
-        ) -> Result<super::ContributionCandidate, FrameError>,
+        mut prepare: impl FnMut(&dyn FeatureEntry) -> Result<super::ContributionCandidate, FrameError>,
     ) -> Result<super::ContributionCandidate, FrameError> {
         let mut candidates = self
             .entries
@@ -290,7 +328,7 @@ impl SceneContributions {
     }
 
     /// Whose after-opaque pass has this number, and which of its own it is.
-    fn after_member(&self, mut index: usize) -> Option<(&dyn SceneContribution, usize)> {
+    fn after_member(&self, mut index: usize) -> Option<(&dyn FeatureEntry, usize)> {
         for (entry, &count) in self.entries.iter().zip(&self.after_counts) {
             if index < count {
                 return Some((entry.as_ref(), index));
@@ -414,7 +452,71 @@ impl SceneContributions {
     }
 }
 
-impl SceneContribution for SceneContributions {
+/// Retained state for one camera. A replaced slot cannot reuse the previous
+/// feature's history even when both features have the same Rust type.
+#[derive(Default)]
+pub struct TableViews(Vec<(u64, FeatureView)>);
+
+impl RenderFeature for FeatureTable {
+    type ViewState = TableViews;
+    fn capabilities(&self) -> FeatureCapabilities {
+        let mut sun = false;
+        let mut lamp = false;
+        let mut draws = false;
+        let mut requests = false;
+        let mut rays = false;
+        for entry in &self.entries {
+            let FeatureCapabilities {
+                slot: _,
+                shadows,
+                views,
+                ray_instances,
+            } = entry.declared();
+            sun |= shadows.sun();
+            lamp |= shadows.lamp();
+            draws |= matches!(views, ViewSupport::Secondary | ViewSupport::Both);
+            requests |= matches!(views, ViewSupport::Producer | ViewSupport::Both);
+            rays |= ray_instances;
+        }
+        let shadows = if sun || lamp {
+            ShadowCapability::Cast {
+                sun,
+                lamp: if lamp {
+                    LampShadow::Draw
+                } else {
+                    LampShadow::Exempt("no member casts into lamp faces")
+                },
+            }
+        } else {
+            ShadowCapability::None
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows,
+            views: match (draws, requests) {
+                (true, true) => ViewSupport::Both,
+                (true, false) => ViewSupport::Secondary,
+                (false, true) => ViewSupport::Producer,
+                (false, false) => ViewSupport::Primary,
+            },
+            ray_instances: rays,
+        }
+    }
+    fn exchange_view(&mut self, state: &mut TableViews) {
+        state.0.resize_with(self.entries.len(), Default::default);
+        for ((entry, (_, generation)), (saved, view)) in
+            self.entries.iter_mut().zip(&self.slots).zip(&mut state.0)
+        {
+            if *saved != *generation {
+                *view = FeatureView::default();
+                *saved = *generation;
+            }
+            entry.swap_view(view);
+        }
+    }
+}
+
+impl FeatureEntry for FeatureTable {
     /// The member that refused its last preparation, once one has.
     fn name(&self) -> &'static str {
         self.refused.get().unwrap_or(std::any::type_name::<Self>())
@@ -463,7 +565,9 @@ impl SceneContribution for SceneContributions {
 
     fn ray_instances(&self, instances: &mut super::RayInstances<'_>) {
         for entry in &self.entries {
-            entry.ray_instances(instances);
+            if entry.declared().ray_instances {
+                entry.ray_instances(instances);
+            }
         }
     }
 
@@ -580,6 +684,7 @@ impl SceneContribution for SceneContributions {
                     *provider = provider.disabled();
                 }
                 self.entries[*index] = member;
+                self.slots[*index].1 = self.slots[*index].1.wrapping_add(1);
                 posted[*index] = true;
             }
         }
@@ -956,13 +1061,17 @@ impl SceneContribution for SceneContributions {
     }
     fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
         for entry in &self.entries {
-            entry.draw_shadow(pass);
+            if entry.declared().shadows.sun() {
+                entry.draw_shadow(pass);
+            }
         }
     }
 
     fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
         for entry in &self.entries {
-            entry.draw_main_shadow(cascade, pass);
+            if entry.declared().shadows.sun() {
+                entry.draw_main_shadow(cascade, pass);
+            }
         }
     }
     fn casters_beyond_rays(&self, boxes: &mut Vec<ShadowBounds>) {
@@ -972,7 +1081,9 @@ impl SceneContribution for SceneContributions {
     }
     fn draw_lamp_shadow(&self, face: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
         for entry in &self.entries {
-            entry.draw_lamp_shadow(face, pass);
+            if entry.declared().shadows.lamp() {
+                entry.draw_lamp_shadow(face, pass);
+            }
         }
     }
     fn main_shadow_drew(&self) -> bool {
@@ -1139,7 +1250,7 @@ mod tests {
                     member.opaque_reads.push(read);
                 }
                 let combined =
-                    SceneContributions::combined_graph([member_graph(), member, member_graph()]);
+                    FeatureTable::combined_graph([member_graph(), member, member_graph()]);
                 assert_eq!(
                     combined.validate().is_ok(),
                     id == 0,
@@ -1153,8 +1264,7 @@ mod tests {
         for index in [0, 1, usize::MAX] {
             let mut member = member_graph();
             member.chained.push(index);
-            let graph =
-                SceneContributions::combined_graph([member_graph(), member, member_graph()]);
+            let graph = FeatureTable::combined_graph([member_graph(), member, member_graph()]);
             assert!(
                 graph.validate().is_err(),
                 "index {index} crossed a member boundary"
@@ -1175,8 +1285,7 @@ mod tests {
                 coefficients: index,
                 ground_band: Some(index),
             });
-            let graph =
-                SceneContributions::combined_graph([member_graph(), member, member_graph()]);
+            let graph = FeatureTable::combined_graph([member_graph(), member, member_graph()]);
             for id in [
                 graph.sky_overlays[0],
                 graph.sun_paths[0].optical_depth,
@@ -1198,7 +1307,23 @@ mod tests {
         use crate::contribution::{ContributionCandidate, EffectGraph};
         use crate::timing::{ContributedPass, ContributionOwners, PassOwners, ScenePassContext};
         struct Layer(&'static str, EffectGraph);
-        impl SceneContribution for Layer {
+        impl RenderFeature for Layer {
+            type ViewState = ();
+            fn capabilities(&self) -> FeatureCapabilities {
+                use crate::contribution::{
+                    FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+                };
+                FeatureCapabilities {
+                    slot: FeatureSlot::Additional,
+                    shadows: ShadowCapability::None,
+                    views: ViewSupport::Primary,
+                    ray_instances: false,
+                }
+            }
+            fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+        }
+
+        impl FeatureEntry for Layer {
             fn passes(&self) -> ContributionPasses {
                 ContributionPasses::default()
             }
@@ -1213,7 +1338,7 @@ mod tests {
                 PassOwners::system(self.0)
             }
         }
-        let mut group = SceneContributions::new(vec![
+        let mut group = FeatureTable::new(vec![
             Box::new(Layer("clouds", EffectGraph::default())),
             Box::new(Layer("lake", member_graph())),
         ]);
@@ -1284,10 +1409,10 @@ mod tests {
             ..EffectGraph::default()
         };
         assert_eq!(
-            SceneContributions::combined_graph([member(0), member(0)]).validate(),
+            FeatureTable::combined_graph([member(0), member(0)]).validate(),
             Ok(())
         );
-        let invalid = SceneContributions::combined_graph([member(1), member(0)]);
+        let invalid = FeatureTable::combined_graph([member(1), member(0)]);
         assert_eq!(invalid.resources.len(), 2);
         assert_eq!(
             invalid.validate(),
@@ -1327,11 +1452,11 @@ mod tests {
             }],
             ..EffectGraph::default()
         };
-        let nested = SceneContributions::combined_graph([member(0), member(0)]);
-        let valid = SceneContributions::combined_graph([member(0), nested.clone()]);
+        let nested = FeatureTable::combined_graph([member(0), member(0)]);
+        let valid = FeatureTable::combined_graph([member(0), nested.clone()]);
         assert_eq!(valid.tick_passes[2].reads[0].resource, 2);
         assert_eq!(valid.validate(), Ok(()));
-        let invalid = SceneContributions::combined_graph([member(1), nested]);
+        let invalid = FeatureTable::combined_graph([member(1), nested]);
         assert_eq!(
             invalid.validate(),
             Err(crate::error::EffectGraphError::UnknownEffectResource)
@@ -1404,8 +1529,8 @@ mod tests {
             }],
             ..EffectGraph::default()
         };
-        let nested = SceneContributions::combined_graph([prefix.clone(), provider.clone()]);
-        let graph = SceneContributions::combined_graph([prefix, nested]);
+        let nested = FeatureTable::combined_graph([prefix.clone(), provider.clone()]);
+        let graph = FeatureTable::combined_graph([prefix, nested]);
         assert_eq!(
             graph.sun_paths,
             [SunPathResources {
@@ -1417,7 +1542,7 @@ mod tests {
         assert_eq!(graph.opaque_reads[0].resource, 2);
         assert_eq!(graph.opaque_reads[1].resource, 3);
         graph.validate().expect("combined Sun path");
-        let duplicate = SceneContributions::combined_graph([provider, graph]);
+        let duplicate = FeatureTable::combined_graph([provider, graph]);
         assert_eq!(
             duplicate.validate(),
             Err(crate::error::EffectGraphError::DuplicateSunPath)
@@ -1432,7 +1557,23 @@ mod tests {
         }
     }
 
-    impl SceneContribution for Probe {
+    impl RenderFeature for Probe {
+        type ViewState = ();
+        fn capabilities(&self) -> FeatureCapabilities {
+            use crate::contribution::{
+                FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+            };
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Primary,
+                ray_instances: false,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    impl FeatureEntry for Probe {
         fn passes(&self) -> ContributionPasses {
             self.saw("passes");
             ContributionPasses {
@@ -1478,7 +1619,7 @@ mod tests {
         let result = call();
         assert!(
             seen.lock().expect("probe record").contains(&hook),
-            "SceneContributions did not forward `{hook}` to its member"
+            "FeatureTable did not forward `{hook}` to its member"
         );
         result
     }
@@ -1502,7 +1643,7 @@ mod tests {
                 .await
                 .expect("prepared");
             let seen = Seen::default();
-            let mut list = SceneContributions::new(vec![Box::new(Probe(Arc::clone(&seen)))]);
+            let mut list = FeatureTable::new(vec![Box::new(Probe(Arc::clone(&seen)))]);
             let frame = prepared.contribution_frame([1, 1]);
 
             let passes = reaches(&seen, "passes", || list.passes());
@@ -1561,5 +1702,70 @@ mod tests {
             queue.submit([encoder.finish()]);
             reaches(&seen, "submitted", || list.submitted(true));
         });
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    };
+
+    struct Pane(FeatureSlot, Arc<AtomicU32>);
+
+    impl RenderFeature for Pane {
+        type ViewState = u32;
+        fn capabilities(&self) -> FeatureCapabilities {
+            FeatureCapabilities {
+                slot: self.0,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Primary,
+                ray_instances: false,
+            }
+        }
+        fn exchange_view(&mut self, saved: &mut u32) {
+            *saved = self.1.swap(*saved, Ordering::Relaxed);
+        }
+    }
+    impl FeatureEntry for Pane {
+        fn rebuild(&mut self, _: &SceneSurface<'_>) -> Result<(), FrameError> {
+            Ok(())
+        }
+        fn passes(&self) -> ContributionPasses {
+            ContributionPasses::default()
+        }
+        fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
+    }
+
+    #[test]
+    fn tables_flatten_and_replacing_water_invalidates_only_its_camera_histories() {
+        let water = Arc::new(AtomicU32::new(10));
+        let trees = Arc::new(AtomicU32::new(20));
+        let mut table = FeatureTable::new(vec![
+            Box::new(Pane(FeatureSlot::Woods, Arc::clone(&trees))),
+            Box::new(FeatureTable::new(vec![Box::new(Pane(
+                FeatureSlot::Water,
+                Arc::clone(&water),
+            ))])),
+        ]);
+        assert_eq!(table.position(FeatureSlot::Water), Some(1));
+        assert_eq!(table.position(FeatureSlot::Woods), Some(0));
+        let mut first = TableViews::default();
+        let mut second = TableViews::default();
+        table.exchange_view(&mut first);
+        assert_eq!(water.swap(30, Ordering::Relaxed), 0);
+        assert_eq!(trees.swap(40, Ordering::Relaxed), 0);
+        table.exchange_view(&mut second);
+        table.exchange_view(&mut first);
+        assert_eq!(water.load(Ordering::Relaxed), 10);
+        assert_eq!(trees.load(Ordering::Relaxed), 20);
+        let fresh = Arc::new(AtomicU32::new(0));
+        table.push(Box::new(Pane(FeatureSlot::Water, Arc::clone(&fresh))));
+        assert_eq!(table.entries.len(), 2);
+        table.exchange_view(&mut second);
+        assert_eq!(fresh.load(Ordering::Relaxed), 0);
+        assert_eq!(trees.load(Ordering::Relaxed), 40);
     }
 }

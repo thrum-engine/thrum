@@ -2,7 +2,7 @@
 
 use super::{FrameHost, FrameTarget, FrameWorld, PreparedRenderer, SceneSource};
 use crate::{
-    contribution::SceneContribution,
+    contribution::FeatureEntry,
     error::RenderError,
     extract::SourceTick,
     pick::{
@@ -161,7 +161,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             probes.on(over, across(ask.pixel, extent, over));
             cut |= interface.pick(&mut probes, ask.interface);
         }
-        let contribution: Option<&dyn SceneContribution> = self.contribution.as_deref();
+        let contribution: Option<&dyn FeatureEntry> = self.contribution.as_deref();
         let (solids, view_proj, shaken) = match (&self.prepared, target) {
             (PreparedRenderer::ThreeD(scene), FrameTarget::ThreeD(target)) => {
                 let (pick, shaken) = scene.pick(

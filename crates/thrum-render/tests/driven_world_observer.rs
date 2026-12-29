@@ -14,7 +14,7 @@ use thrum_core::{
 use thrum_render::{
     capabilities::{DeviceRecipe, OpenedDevice},
     contribution::{
-        ContributionFrame, ContributionPasses, EffectTime, SceneContribution, SceneSurface,
+        ContributionFrame, ContributionPasses, EffectTime, FeatureEntry, SceneSurface,
         SpriteContributionSurface,
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
@@ -124,7 +124,23 @@ impl SceneSource<()> for Scene {
 
 struct EffectObserver(Arc<Mutex<Option<EffectTime>>>);
 
-impl SceneContribution for EffectObserver {
+impl thrum_render::contribution::RenderFeature for EffectObserver {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for EffectObserver {
     fn draw_stages(&self) -> Vec<thrum_render::contribution::SceneDrawStage> {
         Vec::new()
     }

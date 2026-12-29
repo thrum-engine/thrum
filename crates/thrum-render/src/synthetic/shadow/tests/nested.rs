@@ -631,7 +631,7 @@ fn sun_cascades_gpu_kept_maps_match_a_cold_frame() {
 #[test]
 fn sun_cascades_gpu_casters_left_out_of_one_picture_come_back() {
     use crate::contribution::{
-        CasterChanges, ContributionFrame, ContributionPasses, SceneContribution, SceneSurface,
+        CasterChanges, ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface,
         SecondaryShadowCascade, ShadowBounds,
     };
     use crate::synthetic::FrameLighting;
@@ -640,7 +640,26 @@ fn sun_cascades_gpu_casters_left_out_of_one_picture_come_back() {
     /// Something that says it never moves, and how many layers asked for it.
     struct Still(Option<ShadowBounds>, Cell<usize>);
 
-    impl SceneContribution for Still {
+    impl crate::contribution::RenderFeature for Still {
+        type ViewState = ();
+        fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+            use crate::contribution::{
+                FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+            };
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::Cast {
+                    sun: true,
+                    lamp: LampShadow::Exempt("this fixture exercises only the Sun path"),
+                },
+                views: ViewSupport::Primary,
+                ray_instances: false,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    impl FeatureEntry for Still {
         fn passes(&self) -> ContributionPasses {
             ContributionPasses {
                 upload: true,

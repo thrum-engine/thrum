@@ -12,7 +12,7 @@ use std::{
 };
 use thrum_render::{
     contribution::{
-        ContributionFrame, ContributionPasses, EffectGraph, SceneContribution, SceneContributions,
+        ContributionFrame, ContributionPasses, EffectGraph, FeatureEntry, FeatureTable,
         SceneSurface, SecondaryResize, SecondaryResizeJob, SecondaryView, SecondaryViewRequest,
         SecondaryViewSlot, ViewAir,
     },
@@ -152,7 +152,7 @@ fn prove_surface_stops(worker: bool) {
     });
     let replaced = Arc::new(AtomicBool::new(false));
     if worker {
-        host.set_game_contribution(Box::new(SceneContributions::new(vec![
+        host.set_game_contribution(Box::new(FeatureTable::new(vec![
             occluder,
             Box::new(SecondaryProbe {
                 view: None,
@@ -339,7 +339,23 @@ struct SecondaryProbe {
     replaced: Arc<AtomicBool>,
 }
 
-impl SceneContribution for SecondaryProbe {
+impl thrum_render::contribution::RenderFeature for SecondaryProbe {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Producer,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for SecondaryProbe {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,
@@ -554,7 +570,23 @@ struct Occluder {
     pipeline: Option<thrum_render::runtime::RenderPipeline>,
 }
 
-impl SceneContribution for Occluder {
+impl thrum_render::contribution::RenderFeature for Occluder {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Occluder {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }

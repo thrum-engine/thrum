@@ -13,7 +13,23 @@ struct Asks {
     order: [usize; 2],
 }
 
-impl SceneContribution for Asks {
+impl crate::contribution::RenderFeature for Asks {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Asks {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: true,

@@ -17,7 +17,7 @@ use glam::{Affine3A, Mat4, Vec3};
 use super::hit_radiance::{HitRadianceState, write_config};
 use super::{RayMotion, transform};
 use crate::contribution::{
-    ContributedShape, RAY_MASK_OPAQUE, RayInstances, RayReceiver, SceneContribution,
+    ContributedShape, FeatureEntry, RAY_MASK_OPAQUE, RayInstances, RayReceiver,
 };
 use crate::graph::{
     Access, AccessKind, FrameGraph, GraphError, PassBody, PassKind, PassScope, ResourceDescriptor,
@@ -111,7 +111,7 @@ impl SceneTree {
         &self,
         scene: &PreparedSynthetic,
         hits: &HitRadianceState,
-        contribution: Option<&dyn SceneContribution>,
+        contribution: Option<&dyn FeatureEntry>,
     ) -> Result<(), RenderError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let State {

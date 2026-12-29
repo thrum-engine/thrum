@@ -8,7 +8,7 @@ use super::{
     RenderError, SCENE_FORMAT, camera_culling, caster_box, forward::CameraDraw,
 };
 use crate::{
-    contribution::{AfterOpaqueKind, ContributionFrame, EffectCadence, SceneContribution},
+    contribution::{AfterOpaqueKind, ContributionFrame, EffectCadence, FeatureEntry},
     pick::{
         MOST_LAYERS, PickPass, PickView, QUERIES, Thing, across, box_corners, ndc,
         probe::{Probes, attachment},
@@ -57,7 +57,7 @@ impl PreparedSynthetic {
         &self,
         queue: &wgpu::Queue,
         target: &OffscreenTarget,
-        contribution: Option<&dyn SceneContribution>,
+        contribution: Option<&dyn FeatureEntry>,
         (pixel, extent): ([u32; 2], [u32; 2]),
         probes: &mut Probes<'_>,
     ) -> Result<(SolidPick, Shaken), RenderError> {
@@ -156,7 +156,7 @@ impl PreparedSynthetic {
     fn pick_solids(
         &self,
         target: &OffscreenTarget,
-        contribution: Option<&dyn SceneContribution>,
+        contribution: Option<&dyn FeatureEntry>,
         look: &Look,
         probes: &mut Probes<'_>,
     ) -> Result<Solids, RenderError> {
@@ -391,7 +391,7 @@ impl PreparedSynthetic {
     fn pick_layers(
         &self,
         target: &OffscreenTarget,
-        contribution: &dyn SceneContribution,
+        contribution: &dyn FeatureEntry,
         look: &Look,
         extent: [u32; 2],
         probes: &mut Probes<'_>,
@@ -441,7 +441,7 @@ impl PreparedSynthetic {
     fn draw_layer(
         &self,
         target: &OffscreenTarget,
-        contribution: &dyn SceneContribution,
+        contribution: &dyn FeatureEntry,
         look: &Look,
         (index, thing, clear): (usize, &Thing, wgpu::Color),
         probes: &mut Probes<'_>,
@@ -509,7 +509,7 @@ impl PreparedSynthetic {
     /// The box a thing fills on the last picture drawn, in its pixels.
     pub(crate) fn thing_box(
         &self,
-        contribution: Option<&dyn SceneContribution>,
+        contribution: Option<&dyn FeatureEntry>,
         thing: &Thing,
         extent: [u32; 2],
     ) -> Option<[f32; 4]> {

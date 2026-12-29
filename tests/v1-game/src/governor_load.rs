@@ -4,7 +4,7 @@ use std::ops::Range;
 use thrum_render::{
     contribution::{
         ContributionFrame, ContributionPasses, EffectAccess, EffectCadence, EffectGraph,
-        EffectPass, SceneContribution, SceneSurface,
+        EffectPass, FeatureEntry, SceneSurface,
     },
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
     runtime::FrameError,
@@ -31,15 +31,31 @@ impl DebugLoad {
     }
 
     #[cfg(target_os = "macos")]
-    pub(crate) fn alongside(self, scene: Box<dyn SceneContribution>) -> Box<dyn SceneContribution> {
-        Box::new(thrum_render::contribution::SceneContributions::new(vec![
+    pub(crate) fn alongside(self, scene: Box<dyn FeatureEntry>) -> Box<dyn FeatureEntry> {
+        Box::new(thrum_render::contribution::FeatureTable::new(vec![
             scene,
             Box::new(self),
         ]))
     }
 }
 
-impl SceneContribution for DebugLoad {
+impl thrum_render::contribution::RenderFeature for DebugLoad {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for DebugLoad {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }

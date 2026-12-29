@@ -13,7 +13,7 @@ use super::{
     SyntheticTargetInputs, TargetResources,
 };
 use crate::capabilities::{DeviceCapabilities, Recipe};
-use crate::contribution::SceneContribution;
+use crate::contribution::FeatureEntry;
 use crate::graph::{
     Access, AccessKind, CompiledGraph, FrameGraph, PassBody, PassScope, PipelineKey,
     ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
@@ -819,7 +819,7 @@ impl PreparedSynthetic {
     pub fn collect_forward_identity_demands(
         &self,
         target: &OffscreenTarget,
-        contribution: &dyn SceneContribution,
+        contribution: &dyn FeatureEntry,
     ) -> Vec<ForwardIdentityDemand> {
         let frame = self.contribution_frame(target.drawn);
         let mut demands = Vec::new();
@@ -846,7 +846,7 @@ impl PreparedSynthetic {
         target: &OffscreenTarget,
         timings: Option<&mut GpuTimings>,
         readback: Option<&mut PixelReadback>,
-        contribution: Option<&mut (dyn SceneContribution + 'static)>,
+        contribution: Option<&mut (dyn FeatureEntry + 'static)>,
         observation: Option<ForwardObservationFrame<'_>>,
     ) -> Result<ForwardObservationResult, RenderError> {
         self.encode_contributed_with_observation(
@@ -880,7 +880,7 @@ impl PreparedSynthetic {
         target: &OffscreenTarget,
         timings: Option<&mut GpuTimings>,
         readback: Option<&mut PixelReadback>,
-        mut contribution: Option<&mut (dyn SceneContribution + 'static)>,
+        mut contribution: Option<&mut (dyn FeatureEntry + 'static)>,
         native: Option<&super::NativeFrame>,
         segments: Option<&mut Vec<wgpu::CommandBuffer>>,
         interface: Option<&crate::sprite::interface::PreparedInterface>,

@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     contribution::{
         ContributionFrame, ContributionPasses, EffectAccess, EffectCadence, EffectGraph,
-        EffectPass, SceneContribution, SceneSurface,
+        EffectPass, FeatureEntry, SceneSurface,
     },
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
 };
@@ -119,7 +119,23 @@ impl OneOverlay {
     }
 }
 
-impl SceneContribution for OneOverlay {
+impl crate::contribution::RenderFeature for OneOverlay {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for OneOverlay {
     fn effect_runs(&self, _: usize, _: &ContributionFrame) -> bool {
         self.runs
     }

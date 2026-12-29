@@ -4,27 +4,27 @@
 //! device, queue, submission, lighting mode or frame clock. It records into the scene's own frame
 //! graph and may declare tick passes that answer the game independently of a view:
 //!
-//! 1. [`SceneContribution::rebuild`] whenever a scene is prepared or replaced (visual
+//! 1. [`FeatureEntry::rebuild`] whenever a scene is prepared or replaced (visual
 //!    republication or device reconstruction), with a read-only [`SceneSurface`]. Generation-bound
 //!    resources restart on a new generation. Effects retain owned state on a same-generation
 //!    rebuild unless their descriptors changed.
 //! 2. `contribution upload`, a graph Copy pass before forward, calls
-//!    [`SceneContribution::encode_upload`] for bounded staged copies in the frame's encoder.
+//!    [`FeatureEntry::encode_upload`] for bounded staged copies in the frame's encoder.
 //! 3. `contribution compute`, a timed graph Compute pass after the upload and before forward,
-//!    calls [`SceneContribution::encode_compute`] (for example GPU culling).
-//! 4. The forward pass calls [`SceneContribution::draw`] after the scene's own geometry, with the
+//!    calls [`FeatureEntry::encode_compute`] (for example GPU culling).
+//! 4. The forward pass calls [`FeatureEntry::draw`] after the scene's own geometry, with the
 //!    scene's view (group 0), light (group 1) and instance (group 3) bind groups still set.
 //! 5. Declared [`AfterOpaquePass`] callbacks draw after sky and stars, before temporal inputs
 //!    and tone. Depth and the shared refraction source are independent requests.
-//! 6. [`SceneContribution::submitted`] after the frame's encoder is submitted.
+//! 6. [`FeatureEntry::submitted`] after the frame's encoder is submitted.
 //! 7. Declared [`TickPass`] callbacks record separately, before any view of the advance.
 //!    They read only committed frame state and write only their own query resources.
-//!    [`SceneContribution::tick_submitted`] starts publication after the host submits.
+//!    [`FeatureEntry::tick_submitted`] starts publication after the host submits.
 //!
 //! **Recording is not publication.** A frame may be encoded and then discarded (no drawable, a
 //! timing or encode failure). Everything recorded in steps 2–5 is tentative: a contribution must
 //! commit upload progress, residency, history validity and readback state only in
-//! [`SceneContribution::submitted`], and restart from its last committed state at the next
+//! [`FeatureEntry::submitted`], and restart from its last committed state at the next
 //! upload. Hosts call `submitted` exactly once per submitted encoder and never for a discarded one.
 //!
 //! Lighting has one authority. A contribution that shades opaque surfaces compiles the scene's own
@@ -34,13 +34,13 @@
 //!
 //! Opaque casters can contribute bounds and draws to the scene’s existing Sun cascades.
 //!
-//! [`SceneContributions`] composes members in game-selected order without changing the legacy
+//! [`FeatureTable`] composes members in game-selected order without changing the legacy
 //! upload, compute, shadow or opaque callbacks. An effect additionally returns an [`EffectGraph`]
 //! of real resource descriptors and named simulate passes. Resource owner identities are local to
 //! each member. The graph validates the declarations against the prepared generation's capability
 //! record; physical resources and both sides' bind groups are created by the member in `rebuild`.
-//! A named simulate pass computes with [`SceneContribution::encode_effect`] or draws into one
-//! cleared mip and layer of its own colour texture with [`SceneContribution::draw_effect`]. The
+//! A named simulate pass computes with [`FeatureEntry::encode_effect`] or draws into one
+//! cleared mip and layer of its own colour texture with [`FeatureEntry::draw_effect`]. The
 //! executor opens the prepared view before the Sun and opaque passes and controls load, store and
 //! timing. A skippable draw targets retained state, and its owner runs it on the first frame of
 //! each epoch. A runtime skip creates no graph or pipeline.
@@ -57,7 +57,7 @@
 //! effect's shader responsibility; the diagnostic uses a world-addressed periodic integer field.
 
 impl crate::timing::ContributionOwners {
-    pub(crate) fn of(feature: &dyn SceneContribution, graph: &EffectGraph) -> Self {
+    pub(crate) fn of(feature: &dyn FeatureEntry, graph: &EffectGraph) -> Self {
         Self::collect(
             feature.secondary_views_enabled(),
             graph.passes.len(),
@@ -69,6 +69,11 @@ impl crate::timing::ContributionOwners {
 
 mod after_opaque;
 mod casters;
+mod features;
+pub use features::{
+    FeatureCapabilities, FeatureSlot, FeatureView, FeatureViews, LampShadow, RenderFeature,
+    ShadowCapability, ViewSupport,
+};
 mod graph;
 mod list;
 mod quality;
@@ -82,7 +87,7 @@ pub use graph::{
     EffectAccess, EffectCadence, EffectDrawTarget, EffectGraph, EffectPass, SunPathResources,
     TickPass, ViewVolumeResources,
 };
-pub use list::{SceneContributions, ScenePlace};
+pub use list::{FeaturePlace, FeatureTable, TableViews};
 pub use quality::{QualityError, QualityInvalidation, QualityKnob, QualitySettings};
 pub use state::{EffectState, EffectStep, EffectTime, HistoryBinding};
 pub use sun::{SunCasterVolume, SunLayer, SunLayerKey, SunLayers};
@@ -124,7 +129,7 @@ impl SecondaryResize {
     /// # Panics
     /// Publication panics if the job returned a replacement for a different
     /// contribution type than the owner that created the job.
-    pub fn new<T: SceneContribution>(
+    pub fn new<T: FeatureEntry>(
         graph: EffectGraph,
         publish: impl FnOnce(&mut T) + Send + 'static,
     ) -> Self {
@@ -147,7 +152,7 @@ impl SecondaryResize {
         self
     }
 
-    pub(crate) fn publish(self, owner: &mut dyn SceneContribution) -> EffectGraph {
+    pub(crate) fn publish(self, owner: &mut dyn FeatureEntry) -> EffectGraph {
         (self.publish)(owner);
         self.graph
     }
@@ -171,7 +176,7 @@ impl ContributionCandidate {
     ///
     /// # Panics
     /// Installation panics if given a member of a different type.
-    pub fn new<T: SceneContribution>(
+    pub fn new<T: FeatureEntry>(
         passes: ContributionPasses,
         graph: EffectGraph,
         commit: impl FnOnce(&mut T) + Send + 'static,
@@ -212,7 +217,7 @@ impl ContributionCandidate {
 
     /// Forward a wrapped member's candidate through an adapter.
     #[must_use]
-    pub fn map_owner<T: SceneContribution, M: SceneContribution>(
+    pub fn map_owner<T: FeatureEntry, M: FeatureEntry>(
         self,
         member: impl FnOnce(&mut T) -> &mut M + Send + 'static,
     ) -> Self {
@@ -235,16 +240,13 @@ impl ContributionCandidate {
         self
     }
 
-    pub(crate) fn owners(
-        &self,
-        source: &dyn SceneContribution,
-    ) -> crate::timing::ContributionOwners {
+    pub(crate) fn owners(&self, source: &dyn FeatureEntry) -> crate::timing::ContributionOwners {
         self.owners
             .clone()
             .unwrap_or_else(|| crate::timing::ContributionOwners::of(source, &self.graph))
     }
 
-    pub(crate) fn commit(self, owner: &mut dyn SceneContribution) {
+    pub(crate) fn commit(self, owner: &mut dyn FeatureEntry) {
         (self.commit)(owner);
     }
 }
@@ -354,7 +356,7 @@ pub struct SceneSurface<'a> {
     #[cfg(all(feature = "creation-counters", target_os = "macos"))]
     pub ray_build_probe: Option<crate::synthetic::RayBuildProbe>,
     /// Prepared pipeline surfaces for all slots, lent only to a contribution
-    /// that opts in through [`SceneContribution::secondary_views_enabled`].
+    /// that opts in through [`FeatureEntry::secondary_views_enabled`].
     pub secondary_surfaces: Vec<SecondarySceneSurface<'a>>,
     /// Only this contribution's declared slots, in declaration order. Clone a handle
     /// in `rebuild`, ask it in `encode_upload`, and bind its textures and record in
@@ -854,7 +856,7 @@ impl SecondaryShadowCascade {
     }
 
     /// Whether the scene's rays shade this lamp already, so that only what is offered to no ray is
-    /// to be drawn here ([`SceneContribution::casters_beyond_rays`]).
+    /// to be drawn here ([`FeatureEntry::casters_beyond_rays`]).
     #[must_use]
     pub fn beyond_rays(&self) -> bool {
         self.lamp.is_some_and(|lamp| lamp.beyond_rays)
@@ -1022,12 +1024,12 @@ pub struct SpriteContributionSurface<'a> {
 /// have default bodies that do nothing, so an implementation writes only the hooks it uses. Two
 /// rules follow from those defaults:
 ///
-/// - A wrapper that stands in front of other contributions, such as [`SceneContributions`], must
+/// - A wrapper that stands in front of other contributions, such as [`FeatureTable`], must
 ///   forward every hook, the defaulted ones included: a hook it leaves to its default never
 ///   reaches the contributions behind it, and nothing at compile time says so.
 /// - [`Self::encode_compute`] is called only in a frame where [`Self::computes`] returned true,
 ///   and [`Self::submitted`] is where the work [`Self::encode_upload`] staged is committed.
-pub trait SceneContribution: wgpu::WasmNotSend + std::any::Any {
+pub trait FeatureEntry: FeatureViews {
     /// What a tool calls this effect when it has to name one: its type, without what it is generic
     /// over.
     fn name(&self) -> &'static str {

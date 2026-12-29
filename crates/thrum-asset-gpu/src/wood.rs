@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use glam::{Mat4, Vec2};
 use thrum_render::contribution::{
-    CasterChanges, ContributionFrame, ContributionPasses, QualityError, QualityInvalidation,
-    QualityKnob, QualitySettings, SceneContribution, SceneSurface, SecondaryShadowCascade,
+    CasterChanges, ContributionFrame, ContributionPasses, FeatureEntry, QualityError,
+    QualityInvalidation, QualityKnob, QualitySettings, SceneSurface, SecondaryShadowCascade,
     SecondaryViewFrame, SecondaryViewSlot, ShadowBounds,
 };
 use thrum_render::memory::{MemoryHeld, MemoryTally};
@@ -669,7 +669,26 @@ impl Wood {
     }
 }
 
-impl SceneContribution for Wood {
+impl thrum_render::contribution::RenderFeature for Wood {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Woods,
+            shadows: ShadowCapability::Cast {
+                sun: true,
+                lamp: LampShadow::Draw,
+            },
+            views: ViewSupport::Secondary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Wood {
     fn pass_owners(&self, _: ContributedPass) -> PassOwners {
         PassOwners::system(OWNER)
     }

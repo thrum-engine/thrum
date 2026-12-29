@@ -15,7 +15,7 @@ use thrum_app::sky::{
 };
 use thrum_asset_gpu::{Published as GpuPublished, SkinningRequest};
 use thrum_render::contribution::{
-    ContributionFrame, ContributionPasses, SceneContribution, SceneSurface,
+    ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface,
 };
 use thrum_render::runtime::FrameError;
 
@@ -588,7 +588,23 @@ impl NativeRigOverlay {
     }
 }
 
-impl SceneContribution for NativeRigOverlay {
+impl thrum_render::contribution::RenderFeature for NativeRigOverlay {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for NativeRigOverlay {
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
         let device = surface.device;
         let source = format!(

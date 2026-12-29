@@ -8,7 +8,7 @@ use thrum_render::{
     capabilities::DeviceCapabilities,
     contribution::{
         ContributionFrame, ContributionPasses, EffectAccess, EffectCadence, EffectDrawTarget,
-        EffectGraph, EffectPass, SceneContribution, SceneSurface,
+        EffectGraph, EffectPass, FeatureEntry, SceneSurface,
     },
     extract::SourceTick,
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
@@ -37,7 +37,23 @@ struct Prepared {
     field: wgpu::BindGroup,
 }
 
-impl SceneContribution for DrawnField {
+impl thrum_render::contribution::RenderFeature for DrawnField {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for DrawnField {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }

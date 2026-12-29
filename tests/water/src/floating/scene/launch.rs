@@ -55,7 +55,7 @@ impl Launch {
         waves: interaction::Mailbox,
         foam: foam::Input,
         paired: bool,
-    ) -> (Self, Box<dyn thrum_render::contribution::SceneContribution>) {
+    ) -> (Self, Box<dyn thrum_render::contribution::FeatureEntry>) {
         let mut bodies = vec![underway(0)];
         if paired {
             bodies.push(underway(1));

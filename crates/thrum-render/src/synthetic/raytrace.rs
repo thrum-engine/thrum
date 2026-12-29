@@ -8,8 +8,7 @@ use super::mesh_arena::{ArenaBuffers, MeshArena, MeshId, MeshRow, VERTEX_BYTES};
 use super::{PreparedSynthetic, RenderError, SceneFamily, mesh_rows::LiveRows};
 use crate::capabilities::{DeviceCapabilities, LampShadowMethod};
 use crate::contribution::{
-    ContributedHit, RAY_MASK_OPAQUE, RayInstances, RayReceiver, SceneContribution,
-    StructureInstances,
+    ContributedHit, FeatureEntry, RAY_MASK_OPAQUE, RayInstances, RayReceiver, StructureInstances,
 };
 use crate::graph::{
     Access, AccessKind, FrameGraph, GraphError, PassKind, PassScope, ResourceDescriptor,
@@ -310,7 +309,7 @@ impl SceneStructure {
         scene: &PreparedSynthetic,
         arena: &MeshArena,
         encoder: &mut wgpu::CommandEncoder,
-        contribution: Option<&dyn SceneContribution>,
+        contribution: Option<&dyn FeatureEntry>,
     ) -> Result<(), RenderError> {
         let mut state = self
             .state
@@ -915,7 +914,7 @@ impl PreparedSynthetic {
     pub(super) fn record_ray_structure(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        contribution: Option<&dyn SceneContribution>,
+        contribution: Option<&dyn FeatureEntry>,
     ) -> Result<(), RenderError> {
         self.ray_structure
             .as_ref()

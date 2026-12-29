@@ -41,12 +41,12 @@ pub(super) fn check_tide(rig: &mut Rig, light: impl Fn(f32) -> FrameLighting) {
     let tide = thrum_water::Water::mapped(std::sync::Arc::clone(&map), spectrum, profile)
         .expect("tidal surface");
     rig.host
-        .set_scene_contribution(Box::new(
-            thrum_render::contribution::SceneContributions::new(vec![
+        .set_scene_contribution(Box::new(thrum_render::contribution::FeatureTable::new(
+            vec![
                 Box::new(tide),
                 receiver("bed below a sleeping caustic field", BED),
-            ]),
-        ))
+            ],
+        )))
         .expect("receiver in front of water");
     rig.host.continuous_source_mut().view = camera([0., 3., 0.], [0., 3., 1.], 0.7, 1.);
     let mut observe = |y| {

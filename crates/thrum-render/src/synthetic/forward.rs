@@ -6,8 +6,8 @@ use super::mesh_arena::MeshId;
 use crate::binding;
 mod light;
 use super::{
-    CompiledPass, GpuTimings, GraphColorAttachment, GraphDepthAttachment, OffscreenTarget,
-    PreparedSynthetic, Projection, RenderError, SceneContribution, TargetResources,
+    CompiledPass, FeatureEntry, GpuTimings, GraphColorAttachment, GraphDepthAttachment,
+    OffscreenTarget, PreparedSynthetic, Projection, RenderError, TargetResources,
 };
 pub(super) use light::{AerialBindings, LightBindings};
 
@@ -101,7 +101,7 @@ impl PreparedSynthetic {
         graph_ids: &TargetResources,
         compiled: &CompiledPass,
         timings: Option<&mut GpuTimings>,
-        contribution: Option<&dyn SceneContribution>,
+        contribution: Option<&dyn FeatureEntry>,
         exposure_side: usize,
         observing_depth: bool,
         defer_contribution_to_identity: bool,
@@ -135,7 +135,7 @@ impl PreparedSynthetic {
             CameraDraw::Forward,
         )?;
         self.draw_camera(&mut pass, target, CameraDraw::Forward)?;
-        if contribution.is_some_and(SceneContribution::shades) {
+        if contribution.is_some_and(FeatureEntry::shades) {
             self.light_shaded(
                 &mut pass,
                 target,
@@ -162,7 +162,7 @@ impl PreparedSynthetic {
         graph_ids: &TargetResources,
         compiled: &CompiledPass,
         timings: Option<&mut GpuTimings>,
-        contribution: Option<&dyn SceneContribution>,
+        contribution: Option<&dyn FeatureEntry>,
         exposure_side: usize,
     ) -> Result<(), RenderError> {
         let mut pass =

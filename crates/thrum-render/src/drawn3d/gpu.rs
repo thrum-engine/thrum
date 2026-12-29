@@ -6,8 +6,8 @@ use crate::{
     binding,
     contribution::{
         AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses,
-        EffectCadence, EffectGraph, QualityError, QualityInvalidation, QualityKnob,
-        QualitySettings, SceneContribution, SceneDrawStage, SceneSurface, ShadowBounds,
+        EffectCadence, EffectGraph, FeatureEntry, QualityError, QualityInvalidation, QualityKnob,
+        QualitySettings, SceneDrawStage, SceneSurface, ShadowBounds,
     },
     memory::MemoryHeld,
     pick::{PickView, Thing},
@@ -374,7 +374,23 @@ impl Gpu {
     }
 }
 
-impl SceneContribution for Drawer {
+impl crate::contribution::RenderFeature for Drawer {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Draw3d,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Drawer {
     fn pass_owners(&self, pass: ContributedPass) -> PassOwners {
         match pass {
             ContributedPass::Upload | ContributedPass::AfterOpaque(_) => {

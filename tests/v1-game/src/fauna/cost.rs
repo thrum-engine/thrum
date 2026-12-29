@@ -158,7 +158,7 @@ fn run_inner(
                 .map_err(|e| e.to_string())?;
         let fauna_stats = fauna_assets.stats();
 
-        let mut contributions: Vec<Box<dyn thrum_render::contribution::SceneContribution>> =
+        let mut contributions: Vec<Box<dyn thrum_render::contribution::FeatureEntry>> =
             vec![Box::new(terrain_assets), Box::new(fauna_assets)];
         if let Some(map) = river_map {
             let water = ForestValley::prepare_river_water(Arc::new(std::sync::Mutex::new(map)))
@@ -183,9 +183,7 @@ fn run_inner(
         .with_tick_duration(Duration::from_secs_f64(1.0 / 60.0))
         .map_err(|e| e.to_string())?
         .with_contribution(
-            Box::new(thrum_render::contribution::SceneContributions::new(
-                contributions,
-            )),
+            Box::new(thrum_render::contribution::FeatureTable::new(contributions)),
             || ContentStatus::Drawn(2),
         );
 

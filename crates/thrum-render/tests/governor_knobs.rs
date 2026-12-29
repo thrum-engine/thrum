@@ -10,8 +10,8 @@ use thrum_render::{
     atmosphere::AtmosphereFrame,
     capabilities::DeviceCapabilities,
     contribution::{
-        ContributionFrame, ContributionPasses, QualityError, QualityInvalidation, QualityKnob,
-        QualitySettings, SceneContribution, SceneContributions, SceneSurface,
+        ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable, QualityError,
+        QualityInvalidation, QualityKnob, QualitySettings, SceneSurface,
     },
     governor::{ChangeReason, DisplayRecord, GivesWay, Order, ThermalState},
     present::SurfaceProfile,
@@ -53,7 +53,23 @@ impl Effect {
     }
 }
 
-impl SceneContribution for Effect {
+impl thrum_render::contribution::RenderFeature for Effect {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Effect {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses::default()
     }
@@ -116,7 +132,7 @@ fn external_knobs_commit_by_tier_and_invalidate_only_their_owned_history() {
     let (changed, changed_history) = Effect::new("steps", [4, 3, 2], QualityInvalidation::EffectHistory);
     let (stable, stable_history) = Effect::new("unchanged", [3, 3, 3], QualityInvalidation::EffectHistory);
     let (cadenced, cadenced_history) = Effect::new("interval", [1, 2, 4], QualityInvalidation::Age);
-    host.set_scene_contribution(Box::new(SceneContributions::new(vec![changed, stable, cadenced]))).expect("external attachment");
+    host.set_scene_contribution(Box::new(FeatureTable::new(vec![changed, stable, cadenced]))).expect("external attachment");
     let nominal = DisplayRecord { interval: Duration::from_secs(1), thermal: ThermalState::Nominal };
     host.set_render_scale(RenderScale::Half).expect("a scale the order leaves alone");
     // The size is no part of this order, so it stays. Heat takes a step from every part that is.

@@ -2,7 +2,7 @@
 //!
 //! GPU residency for cooked G5 products, drawn inside the prepared scene.
 //!
-//! [`CookedAssets`] is a [`SceneContribution`]: a loader thread follows the store's `HEAD`, maps
+//! [`CookedAssets`] is a [`FeatureEntry`]: a loader thread follows the store's `HEAD`, maps
 //! and validates configured products, creates their destinations and fills a bounded staging
 //! ring. The frame host records copies under one per-frame byte budget in its own encoder.
 //! With placements alone it swaps the set in the frame that records its last copy. Configured
@@ -83,8 +83,8 @@ use web_time::Instant;
 
 use thrum_asset::{ContentHash, Profile, RemoteGeneration};
 use thrum_render::contribution::{
-    CasterChanges, ContributionFrame, ContributionPasses, QualityError, QualityInvalidation,
-    QualityKnob, QualitySettings, SceneContribution, SceneSurface, SecondaryShadowCascade,
+    CasterChanges, ContributionFrame, ContributionPasses, FeatureEntry, QualityError,
+    QualityInvalidation, QualityKnob, QualitySettings, SceneSurface, SecondaryShadowCascade,
     ShadowBounds,
 };
 use thrum_render::pick::{PickPass, Thing};
@@ -1969,7 +1969,26 @@ impl CookedAssets {
     }
 }
 
-impl SceneContribution for CookedAssets {
+impl thrum_render::contribution::RenderFeature for CookedAssets {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Models,
+            shadows: ShadowCapability::Cast {
+                sun: true,
+                lamp: LampShadow::Draw,
+            },
+            views: ViewSupport::Secondary,
+            ray_instances: true,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for CookedAssets {
     fn pass_owners(
         &self,
         _: thrum_render::timing::ContributedPass,

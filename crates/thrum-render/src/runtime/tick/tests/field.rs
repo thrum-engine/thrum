@@ -2,8 +2,7 @@ use super::{Answer, Event, Mailbox, Post};
 use crate::{
     contribution::{
         ContributionFrame, ContributionPasses, EffectAccess, EffectCadence, EffectGraph,
-        EffectPass, EffectState, EffectStep, HistoryBinding, SceneContribution, SceneSurface,
-        TickPass,
+        EffectPass, EffectState, EffectStep, FeatureEntry, HistoryBinding, SceneSurface, TickPass,
     },
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
     runtime::FrameError,
@@ -52,7 +51,23 @@ impl Field {
     }
 }
 
-impl SceneContribution for Field {
+impl crate::contribution::RenderFeature for Field {
+    type ViewState = ();
+    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
+        use crate::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Field {
     fn effect_graph(&self) -> EffectGraph {
         let access = |kind, history| EffectAccess {
             resource: 0,

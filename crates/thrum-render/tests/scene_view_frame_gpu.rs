@@ -14,7 +14,7 @@ use thrum_render::{
     capabilities::DeviceCapabilities,
     contribution::{
         AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses, EffectCadence,
-        EffectGraph, SceneContribution, SceneContributions, SceneSurface, SecondaryViewRecord,
+        EffectGraph, FeatureEntry, FeatureTable, SceneSurface, SecondaryViewRecord,
         SecondaryViewRequest, ViewAir,
     },
     present::SurfaceProfile,
@@ -38,7 +38,23 @@ fn tag_pass() -> AfterOpaquePass {
         images: thrum_render::contribution::AfterOpaqueImages::None,
     }
 }
-impl SceneContribution for Tag {
+impl thrum_render::contribution::RenderFeature for Tag {
+    type ViewState = ();
+    fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+        use thrum_render::contribution::{
+            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+        };
+        FeatureCapabilities {
+            slot: FeatureSlot::Additional,
+            shadows: ShadowCapability::None,
+            views: ViewSupport::Primary,
+            ray_instances: false,
+        }
+    }
+    fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+}
+
+impl FeatureEntry for Tag {
     fn passes(&self) -> ContributionPasses {
         ContributionPasses {
             upload: false,
@@ -271,7 +287,7 @@ fn the_first_asked_frame_is_whole_after_discard_capture_cut_resize_and_device_re
         .await;
         let (observer, control) = Observer::new(1);
         let draws = Arc::new(AtomicUsize::new(0));
-        host.set_scene_contribution(Box::new(SceneContributions::new(vec![
+        host.set_scene_contribution(Box::new(FeatureTable::new(vec![
             Box::new(observer),
             Box::new(Tag {
                 pipeline: None,
@@ -406,7 +422,23 @@ fn worker_resize_preserves_legacy_secondary_slot_admission() {
         refuse: bool,
     }
 
-    impl SceneContribution for Slot {
+    impl thrum_render::contribution::RenderFeature for Slot {
+        type ViewState = ();
+        fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
+            use thrum_render::contribution::{
+                FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
+            };
+            FeatureCapabilities {
+                slot: FeatureSlot::Additional,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Producer,
+                ray_instances: false,
+            }
+        }
+        fn exchange_view(&mut self, (): &mut Self::ViewState) {}
+    }
+
+    impl FeatureEntry for Slot {
         fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
             vec![SecondaryViewSlot::new(1.0).expect("full-sized slot")]
         }
@@ -464,8 +496,8 @@ fn worker_resize_preserves_legacy_secondary_slot_admission() {
             },
         ));
         let slot = Box::new(Slot { refuse });
-        let effect: Box<dyn SceneContribution> = if in_list {
-            Box::new(SceneContributions::new(vec![slot]))
+        let effect: Box<dyn FeatureEntry> = if in_list {
+            Box::new(FeatureTable::new(vec![slot]))
         } else {
             slot
         };

@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use thrum_core::profile::Number;
 use thrum_nav::OverlayPolygon;
 use thrum_nav_overlay::{NavOverlay, OverlayFeed, OverlayLayers, OverlaySolid, OverlayStyle};
-use thrum_render::{contribution::SceneContribution, extract::SourceTick};
+use thrum_render::{contribution::FeatureEntry, extract::SourceTick};
 
 use super::{DevFrames, Source, World};
 use crate::{
@@ -37,7 +37,7 @@ pub(super) struct Overlay {
 }
 
 /// What the tools can ask to see, to be drawn over the scene, when there are tools to ask.
-pub(super) fn over(game: &TestGame, world: &mut World) -> Option<Box<dyn SceneContribution>> {
+pub(super) fn over(game: &TestGame, world: &mut World) -> Option<Box<dyn FeatureEntry>> {
     world.overlay = None;
     let frames = world.dev_frames.as_ref()?;
     let mut made = Overlay {

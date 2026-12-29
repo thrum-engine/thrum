@@ -6,7 +6,7 @@ use super::{
     preparation,
 };
 use crate::{
-    contribution::{EffectTime, SceneContribution, SpriteContributionSurface},
+    contribution::{EffectTime, FeatureEntry, SpriteContributionSurface},
     sprite::SpriteTarget,
     synthetic::{CaptureSource, CullMode, PixelReadback, ShadowSelection},
 };
@@ -60,7 +60,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
 
     pub(super) fn attach_sprite_contribution(
         &mut self,
-        contribution: &mut dyn SceneContribution,
+        contribution: &mut dyn FeatureEntry,
     ) -> Result<(), FrameError> {
         let PreparedRenderer::TwoD(prepared) = &mut self.prepared else {
             unreachable!()
@@ -287,7 +287,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     }
 }
 
-fn check_stages(contribution: &dyn SceneContribution) -> Result<(), FrameError> {
+fn check_stages(contribution: &dyn FeatureEntry) -> Result<(), FrameError> {
     if let Some(reason) = contribution.sprite_stage_refusal() {
         return Err(FrameError::Scene(reason));
     }

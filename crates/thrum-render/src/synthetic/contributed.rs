@@ -189,7 +189,7 @@ impl super::SyntheticTargetInputs {
 }
 
 impl PreparedSynthetic {
-    /// The forward pass a [`SceneContribution`] draws into.
+    /// The forward pass a [`FeatureEntry`] draws into.
     pub(crate) fn scene_surface<'a>(&'a self, queue: &'a wgpu::Queue) -> SceneSurface<'a> {
         SceneSurface {
             render_capacity: None,
@@ -290,7 +290,7 @@ impl PreparedSynthetic {
         &'a self,
         queue: &'a wgpu::Queue,
         request: super::ForwardObservationRequest,
-        contribution: &dyn crate::contribution::SceneContribution,
+        contribution: &dyn crate::contribution::FeatureEntry,
     ) -> (SceneSurface<'a>, super::ForwardObservationSelection) {
         let selection =
             self.forward_observation_selection(request, contribution.supports_forward_identity());
