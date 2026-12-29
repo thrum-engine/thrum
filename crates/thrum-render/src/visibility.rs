@@ -101,9 +101,9 @@ pub(crate) enum Phase {
 #[derive(Clone)]
 pub(crate) struct VisibilityPrepared {
     layout: wgpu::BindGroupLayout,
-    count: crate::runtime::ComputePipeline,
-    offsets: crate::runtime::ComputePipeline,
-    scatter: crate::runtime::ComputePipeline,
+    count: crate::device::ComputePipeline,
+    offsets: crate::device::ComputePipeline,
+    scatter: crate::device::ComputePipeline,
     meshes: wgpu::Buffer,
     params: wgpu::Buffer,
     /// The camera's last-visible history, two sides of one bit per slot,
@@ -230,7 +230,7 @@ impl VisibilityPrepared {
 
     /// Prepare for at most `capacity` instance slots and a stable mesh table.
     pub(crate) fn new(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
         key: PipelineKey,
         capacity: u32,
@@ -245,7 +245,7 @@ impl VisibilityPrepared {
     /// member list replaces the slot range, and each bucket writes its own
     /// argument record. History follows logical slot identity.
     pub(crate) fn new_members(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
         key: PipelineKey,
         (capacity, active): (u32, u32),
@@ -265,7 +265,7 @@ impl VisibilityPrepared {
     }
 
     fn build(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
         key: PipelineKey,
         (capacity, active): (u32, u32),

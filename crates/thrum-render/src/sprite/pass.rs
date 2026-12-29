@@ -7,10 +7,10 @@ use super::{
 use crate::error::RenderError;
 use crate::{
     capabilities::DeviceContext,
-    extract::SourceTick,
+    command_recording::Instant,
     graph::{CompiledPass, GraphColorAttachment, PipelineKey, ResourceId},
     records::{SpriteFrameRecord as GpuRect, SpriteRow as GpuRow, SpriteView as GpuView},
-    runtime::Instant,
+    resources::columns::SourceTick,
     timing::GpuTimings,
 };
 use bytemuck::Zeroable;
@@ -48,7 +48,7 @@ mod tests;
 
 pub(super) struct SpritePass {
     pub(super) key: PipelineKey,
-    pub(super) pipeline: crate::runtime::RenderPipeline,
+    pub(super) pipeline: crate::device::RenderPipeline,
     pub(super) hooks: Option<Box<super::hook::Pipelines>>,
     pub(super) lights: Option<super::light::LightPass>,
     pub(super) rows: wgpu::Buffer,
@@ -308,10 +308,10 @@ impl SpritePass {
     /// draws plates and glyphs when the scene has a glyph page.
     pub(super) fn pipeline(
         glyphs: bool,
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         format: wgpu::TextureFormat,
         label: &str,
-    ) -> crate::runtime::RenderPipeline {
+    ) -> crate::device::RenderPipeline {
         if glyphs {
             typeset::pipeline(device, format, label)
         } else {
@@ -320,15 +320,15 @@ impl SpritePass {
     }
 
     pub(super) fn hook_pipeline(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         format: wgpu::TextureFormat,
         label: &str,
         layout: Option<&wgpu::PipelineLayout>,
         hook: Option<(&super::SpriteShader, u32)>,
         lit: bool,
     ) -> (
-        crate::runtime::RenderPipeline,
-        crate::runtime::PipelineInput<wgpu::ShaderModule>,
+        crate::device::RenderPipeline,
+        crate::device::PipelineInput<wgpu::ShaderModule>,
     ) {
         // A lit scene's variant adds an entry point and the light buffer's binding;
         // a scene that is not lit compiles the module and entry it always did.
@@ -360,14 +360,14 @@ impl SpritePass {
 
     /// The pipeline that draws rows as quads with one fragment entry of a sprite module.
     fn row_pipeline(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         format: wgpu::TextureFormat,
         label: &str,
         layout: Option<&wgpu::PipelineLayout>,
-        shader: &crate::runtime::PipelineInput<wgpu::ShaderModule>,
+        shader: &crate::device::PipelineInput<wgpu::ShaderModule>,
         entry: &str,
         constants: &[(&str, f64)],
-    ) -> crate::runtime::RenderPipeline {
+    ) -> crate::device::RenderPipeline {
         // The interface's module has a vertex entry of its own beside its fragments.
         let vertex = if entry == typeset::FRAGMENT {
             typeset::VERTEX
@@ -450,7 +450,7 @@ impl SpritePass {
     pub(super) fn bind_for_pipeline(
         &self,
         device: &wgpu::Device,
-        pipeline: &crate::runtime::RenderPipeline,
+        pipeline: &crate::device::RenderPipeline,
     ) -> SpriteBindings {
         assert!(
             self.lights.is_none(),
@@ -477,7 +477,7 @@ impl SpritePass {
         view: &wgpu::Buffer,
         light_buffer: Option<&wgpu::TextureView>,
         cooked_slots: usize,
-        pipeline: &crate::runtime::RenderPipeline,
+        pipeline: &crate::device::RenderPipeline,
     ) -> wgpu::BindGroup {
         let frames = self.table();
         let placeholder = &self.sheets.last().expect("at least one bound sheet").1;
@@ -603,7 +603,7 @@ impl SpritePass {
         device: &wgpu::Device,
         scene: &SpriteScene,
         bindings: &mut SpriteBindings,
-        pipeline: &crate::runtime::RenderPipeline,
+        pipeline: &crate::device::RenderPipeline,
     ) -> bool {
         if bindings.sheet_revision == self.cooked.revision {
             return false;
@@ -965,7 +965,7 @@ impl SpritePass {
 
     pub(super) fn draw_rows(
         pass: &mut wgpu::RenderPass<'_>,
-        pipeline: &crate::runtime::RenderPipeline,
+        pipeline: &crate::device::RenderPipeline,
         group: &wgpu::BindGroup,
         count: u32,
     ) {

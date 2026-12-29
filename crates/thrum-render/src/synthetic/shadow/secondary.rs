@@ -11,7 +11,7 @@ use super::{
 impl ShadowPrepared {
     pub(in crate::synthetic) fn secondary(
         &self,
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         maps: ShadowTarget,
     ) -> Self {
         let cascades = (0..SECONDARY_LAYERS)

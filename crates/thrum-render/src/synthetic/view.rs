@@ -1,9 +1,9 @@
 //! Checked view input for the synthetic scene. The game/V2 side creates this
 //! packet; V1 only packs and consumes it. Matrices stay column-major.
 
-use crate::apple_tile::NativeFrameValues;
 use crate::records::{ViewAuxRecord, ViewRecord};
 use crate::render_config::Reconstruction;
+use crate::resources::native::NativeFrameValues;
 use glam::{Mat3, Mat4, Vec3, Vec4};
 
 use super::{

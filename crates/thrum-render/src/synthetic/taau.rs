@@ -15,8 +15,8 @@ const PARAM_BYTES: u64 = size_of::<crate::records::ReconstructionParams>() as u6
 
 #[derive(Clone)]
 pub(super) struct Taau {
-    pipeline: crate::runtime::ComputePipeline,
-    full_scale: Option<crate::runtime::ComputePipeline>,
+    pipeline: crate::device::ComputePipeline,
+    full_scale: Option<crate::device::ComputePipeline>,
     /// One that blends between the texels of the history, and one for depths, which never blend.
     samplers: [wgpu::Sampler; 2],
     reference: bool,
@@ -55,7 +55,7 @@ impl Taau {
         }
     }
     pub(super) fn new(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         reference: bool,
         view_volume: bool,
     ) -> Self {
@@ -160,7 +160,7 @@ impl Taau {
         }
     }
 
-    fn pipeline_for(&self, drawn: [u32; 2], output: [u32; 2]) -> &crate::runtime::ComputePipeline {
+    fn pipeline_for(&self, drawn: [u32; 2], output: [u32; 2]) -> &crate::device::ComputePipeline {
         if drawn == output
             && let Some(specialized) = &self.full_scale
         {
@@ -299,7 +299,7 @@ impl super::SyntheticTargetInputs {
         textures: &crate::graph::GraphTextures,
         ids: &super::TargetResources,
         inputs: [&wgpu::TextureView; 4],
-        native: Option<&crate::apple_tile::NativeBinding>,
+        native: Option<&crate::resources::native::NativeBinding>,
     ) -> Result<Option<TaauTarget>, RenderError> {
         ids.taau
             .as_ref()
@@ -358,7 +358,7 @@ impl super::SyntheticTargetInputs {
             *usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
         }
         if native && let ResourceDescriptor::Texture { usage, .. } = &mut output_descriptor {
-            *usage |= crate::apple_tile::metalfx::OUTPUT_USAGE;
+            *usage |= crate::features::metalfx::OUTPUT_USAGE;
         }
         let output = graph.resource(
             output_descriptor,

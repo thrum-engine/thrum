@@ -44,11 +44,11 @@ pub(super) fn entry(buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
 }
 
 pub(super) fn compile(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     shader: Shader,
     label: &str,
     aerosol: Option<&wgpu::Buffer>,
-) -> crate::runtime::PipelineInput<wgpu::ShaderModule> {
+) -> crate::device::PipelineInput<wgpu::ShaderModule> {
     if aerosol.is_none() {
         return shader.compile(device, label);
     }

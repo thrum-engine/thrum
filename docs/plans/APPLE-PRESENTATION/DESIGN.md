@@ -119,7 +119,7 @@ nominal history weight of 0.97. These choices exist for reasons that are easy to
 ### MetalFX is a prepared option with TAAU behind it
 
 On the Apple tile recipe the same inputs go to Apple's temporal scaler through a
-[native segment](../APPLE-TILE/DESIGN.md#the-native-segment) (`render/apple_tile/metalfx.rs`). The TAAU twin is always
+[native segment](../APPLE-TILE/DESIGN.md#the-native-segment) (`render/features/metalfx.rs`). The TAAU twin is always
 prepared at the same extent. If the device refuses the scaler, or the simulator has no MetalFX, the twin runs without a
 stall and the frame report says why. It costs the twin's histories in memory.
 
@@ -149,7 +149,7 @@ picture that lies between two others can only be shown once the second is drawn.
 
 - **It works on the finished picture without its interface,** so no word on the screen is bent. The drawn picture goes into
   a texture, `MTLFXFrameInterpolator` makes the one before it from that and the last, and the interface is drawn over both
-  (`render/runtime/between.rs`, `apple_tile/metalfx/between.rs`).
+  (`render/runtime/between.rs`, `runtime/between/interpolate.rs`).
 - **The two go to the screen as two presents.** The made-up one waits for the drawable of its refresh and the drawn one
   for the next (`present_drawn` in `app/app/render_actor.rs`). The display link keeps the panel's rate while the game
   draws at half of it.

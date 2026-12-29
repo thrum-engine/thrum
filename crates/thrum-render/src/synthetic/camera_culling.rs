@@ -116,7 +116,7 @@ pub(super) struct CameraGraph {
 /// row for the legacy route, or member-indexed over the arena's rows for
 /// the bucket route.
 pub(super) fn prepare(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     queue: &wgpu::Queue,
     generation: u64,
     mode: CullMode,

@@ -10,8 +10,8 @@ use glam::{Mat4, Vec3, Vec4};
 use super::{LENS_BYTES, LensPicture, Text, Tone, lens};
 use crate::{
     binding,
+    device::PipelineDevice,
     hook::{PictureChange, PictureShader, PictureShaders},
-    runtime::PipelineDevice,
     shaders::wgsl,
     synthetic::SyntheticView,
 };

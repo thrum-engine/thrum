@@ -42,9 +42,9 @@ pub(crate) struct CasterList {
 #[derive(Clone)]
 pub(crate) struct CasterCulling {
     meshes: wgpu::Buffer,
-    count: crate::runtime::ComputePipeline,
-    offsets: crate::runtime::ComputePipeline,
-    scatter: crate::runtime::ComputePipeline,
+    count: crate::device::ComputePipeline,
+    offsets: crate::device::ComputePipeline,
+    scatter: crate::device::ComputePipeline,
     lists: Vec<CasterList>,
     shape: MemberShape,
     counts: MemberCounts,
@@ -62,7 +62,7 @@ impl CasterCulling {
     }
     /// Prepare one list per caster view over the route's member list.
     pub(crate) fn new(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
         meshes: &[MeshRecord],
         shape: MemberShape,

@@ -15,7 +15,7 @@ when the whole renderer would be written in Metal. Paths below are inside `crate
   `DeviceCapabilities` and never probe the device themselves.
 - **The frame graph** (`graph.rs`) is the same for both recipes. Passes declare what they read and write. The graph orders
   them, drops unused ones, shares memory between targets and decides which targets are memoryless.
-- **The native segment** (`apple_tile/segment.rs`, `graph/native.rs`) is the one place where raw Metal commands join a frame.
+- **The native segment** (`resources/native/segment.rs`, `graph/native.rs`) is the one place where raw Metal commands join a frame.
 - **The display pass** (`synthetic/display.rs`) turns the finished linear picture into the image that is shown.
 
 ### How a recipe is chosen
@@ -93,7 +93,7 @@ The rules it lives by:
 When recording a raw command buffer fails, the device has usually gone. Encoding returns normally with the segment marked as
 failed, and the host's device check right afterwards chooses recovery. Panicking there would lose the recovery path.
 
-MetalFX is the provider that ships. `apple_tile/witness.rs` is a small copy-and-select provider for tests, and it exercises
+MetalFX is the provider that ships. `synthetic/native_witness/metal.rs` is a small copy-and-select provider for tests, and it exercises
 ordering, refusal, reset and replacement without MetalFX.
 
 ### Everything before tone is one replaceable input

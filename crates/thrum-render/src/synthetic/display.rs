@@ -86,13 +86,13 @@ pub(crate) const DISPLAY_REFERRED_PASS: &str = PassKey::DisplayReferred.constant
 /// Fixed-exposure display output used when the scene publishes colour only.
 #[derive(Clone)]
 pub(crate) struct DisplayReferredStage {
-    sdr: crate::runtime::RenderPipeline,
+    sdr: crate::device::RenderPipeline,
     edr: Option<edr::EdrTone>,
 }
 
 impl DisplayReferredStage {
     /// The 8-bit transfer, dithered by less than half a code for a lit 2D scene only.
-    pub(crate) fn new(device: &crate::runtime::PipelineDevice, dither: bool) -> Self {
+    pub(crate) fn new(device: &crate::device::PipelineDevice, dither: bool) -> Self {
         let shader =
             crate::shaders::FlatShader::DisplayReferred.compile(device, DISPLAY_REFERRED_PASS);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -177,7 +177,7 @@ pub(crate) struct SdrToneStage {
 /// One way to turn the scene into a display's colours, for 8 bits and for an extended range.
 #[derive(Clone)]
 struct Tone {
-    pipeline: crate::runtime::RenderPipeline,
+    pipeline: crate::device::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     edr: Option<edr::EdrTone>,
 }
@@ -336,7 +336,7 @@ impl PreparedPreToneInput {
 impl Tone {
     /// The bindings of a lens follow the plain ones, those of the glow follow them, and those of a game's
     /// own hand come last.
-    fn new(device: &crate::runtime::PipelineDevice, text: &Text, glow: bool) -> Self {
+    fn new(device: &crate::device::PipelineDevice, text: &Text, glow: bool) -> Self {
         let filtered = !matches!(text, Text::Plain);
         let mut entries = vec![
             binding::texture(
@@ -456,7 +456,7 @@ impl Tone {
 
 impl SdrToneStage {
     pub(super) fn new(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         key: PipelineKey,
         lens: Option<LensShader>,
         (picture, marked): (Option<crate::hook::PictureShaders>, bool),
@@ -779,21 +779,21 @@ impl SdrToneStage {
 }
 
 fn display_pipeline(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     shader: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
     label: &str,
-) -> crate::runtime::RenderPipeline {
+) -> crate::device::RenderPipeline {
     display_pipeline_entry(device, shader, layout, label, "fragment")
 }
 
 fn display_pipeline_entry(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     shader: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
     label: &str,
     entry: &str,
-) -> crate::runtime::RenderPipeline {
+) -> crate::device::RenderPipeline {
     device.render(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),

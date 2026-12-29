@@ -1,7 +1,7 @@
 //! The engine's own shaders, reloaded in a running program.
 //!
 //! Present only with the `live-shaders` feature, which `./dev scene` and a game's development
-//! build select. An ordinary build has none of it: [`RenderPipeline`](crate::runtime::RenderPipeline)
+//! build select. An ordinary build has none of it: [`RenderPipeline`](crate::device::RenderPipeline)
 //! is then wgpu's own type.
 //!
 //! The program embeds its shaders, joined from many files. This module keeps, for each shader made

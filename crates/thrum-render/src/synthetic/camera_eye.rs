@@ -7,12 +7,12 @@
 
 use super::RenderError;
 use crate::binding;
+use crate::device::{ComputePipeline, PipelineDevice, PipelineInput};
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey, ResourceId,
 };
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::{Eye, EyeStep};
-use crate::runtime::{ComputePipeline, PipelineDevice, PipelineInput};
 use crate::shaders::Shader;
 
 /// Bytes of the settled reading and what it was held against.

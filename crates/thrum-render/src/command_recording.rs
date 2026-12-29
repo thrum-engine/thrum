@@ -1,9 +1,12 @@
 //! Prepared draw bodies. Attachment and viewport selection stays with the
 //! frame graph. The bound buffers and textures receive their usual live writes.
 
-use crate::runtime::Instant;
 #[cfg(all(target_os = "macos", any(test, feature = "creation-counters")))]
 use std::sync::OnceLock;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web_time::Instant;
 
 /// Explicit arm of a Mac command-recording diagnostic.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -176,7 +179,7 @@ pub(crate) fn fullscreen_bundle(
     label: &'static str,
     formats: &[Option<wgpu::TextureFormat>],
     depth: Option<wgpu::TextureFormat>,
-    pipeline: &crate::runtime::RenderPipeline,
+    pipeline: &crate::device::RenderPipeline,
     groups: &[&wgpu::BindGroup],
 ) -> wgpu::RenderBundle {
     let mut encoder = device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
@@ -203,7 +206,7 @@ pub(crate) fn fullscreen_bundle(
 pub(crate) fn draw_fullscreen(
     counts: &crate::device::draws::DrawCounts,
     pass: &mut wgpu::RenderPass<'_>,
-    pipeline: &crate::runtime::RenderPipeline,
+    pipeline: &crate::device::RenderPipeline,
     groups: &[&wgpu::BindGroup],
     bundle: Option<&wgpu::RenderBundle>,
 ) {

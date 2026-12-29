@@ -146,8 +146,8 @@ fn named_scene_timings_preserve_optional_pass_identity_and_unavailable_transfers
             nanoseconds: 0.0,
         },
         PassTiming {
-            name: crate::present::PASS_NAME.into(),
-            category: crate::pass_key::tests::timing_of(crate::present::PASS_NAME),
+            name: crate::resources::presentation::PASS_NAME.into(),
+            category: crate::pass_key::tests::timing_of(crate::resources::presentation::PASS_NAME),
             nanoseconds: 2.0,
         },
     ];

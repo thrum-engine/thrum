@@ -9,7 +9,7 @@ use super::{
 use crate::{
     capabilities::DeviceContext,
     contribution::ContributionPasses,
-    present::{SurfacePresenter, SurfaceProfile},
+    resources::presentation::{SurfacePresenter, SurfaceProfile},
     solid::Solid,
     sprite::{InterfaceConfig, interface::PreparedInterface},
     synthetic::{FrameLighting, SyntheticScene},

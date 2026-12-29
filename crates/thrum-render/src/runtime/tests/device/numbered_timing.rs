@@ -2,11 +2,11 @@
 use super::{Policy, StaticWorld, gpu, surface};
 #[cfg(target_os = "macos")]
 use crate::{
-    apple_tile::NativeOutcome,
     capabilities::{DeviceContext, DeviceProfile, DeviceRestriction},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     frame::TargetLeadStatus,
     governor::{DisplayRecord, ThermalState, TimingSource},
+    resources::native::NativeOutcome,
     runtime::{
         AdvancedFrame, FrameConfig, FrameError, FrameSample, NumberedFrameAdmission, RenderWorld,
         SceneFrame, SceneSource, SurfaceOutput,
@@ -74,7 +74,7 @@ async fn governed(caps: &DeviceContext, queue: &wgpu::Queue, metalfx: bool) -> H
         queue,
         FrameConfig {
             render_extent: [target::SIZE; 2],
-            surface: Some(crate::present::SurfaceProfile {
+            surface: Some(crate::resources::presentation::SurfaceProfile {
                 format: target::FORMAT,
                 extent: [target::SIZE; 2],
             }),

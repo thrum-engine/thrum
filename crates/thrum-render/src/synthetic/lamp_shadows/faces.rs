@@ -10,13 +10,13 @@ use super::MAPS;
 use crate::contribution::{
     FeatureEntry, LampFace, SceneShadowSurface, SecondaryShadowCascade, ShadowBounds,
 };
+use crate::device::{PipelineDevice, PipelineInput};
 use crate::graph::{
     Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
     ResourceId, ResourceScope,
 };
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::{LampMapRefresh, ShadowView};
-use crate::runtime::{PipelineDevice, PipelineInput};
 use crate::synthetic::{Carrier, RenderError, shadow};
 
 /// The image all the faces are drawn in. It holds the faces of eight lamps at the size that makes

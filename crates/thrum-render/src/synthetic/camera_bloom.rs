@@ -9,6 +9,7 @@ use wgpu::util::DeviceExt;
 
 use super::{GraphTextures, RenderError, SCENE_FORMAT};
 use crate::binding;
+use crate::device::{PipelineDevice, PipelineInput};
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, PassBody, PassScope,
     PipelineKey, ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
@@ -17,7 +18,6 @@ use crate::pass_key::{
     PassKey, PipelineRole,
     stages::{BloomStage, MAX_MIPS},
 };
-use crate::runtime::{PipelineDevice, PipelineInput};
 use crate::shaders::Shader;
 use crate::timing::GpuTimings;
 
@@ -59,9 +59,9 @@ fn inv_weight(levels: usize) -> f32 {
 /// Prepared device-lifetime pipelines and sampler for bloom.
 #[derive(Clone)]
 pub(crate) struct BloomPipelines {
-    prefilter: crate::runtime::RenderPipeline,
-    downsample: crate::runtime::RenderPipeline,
-    upsample: crate::runtime::RenderPipeline,
+    prefilter: crate::device::RenderPipeline,
+    downsample: crate::device::RenderPipeline,
+    upsample: crate::device::RenderPipeline,
     filter_layout: PipelineInput<wgpu::BindGroupLayout>,
     sampler: wgpu::Sampler,
 }
@@ -492,7 +492,7 @@ fn render_pipeline(
     label: &str,
     entry: &str,
     blend: Option<wgpu::BlendState>,
-) -> crate::runtime::RenderPipeline {
+) -> crate::device::RenderPipeline {
     device.render(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),

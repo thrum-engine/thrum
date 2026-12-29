@@ -104,14 +104,14 @@ impl Target {
 }
 
 pub(super) fn prepare_diffuse(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     uniform: &wgpu::Buffer,
     chart: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
     environment: &wgpu::Buffer,
     target: &Target,
     (directional, cloud): (&wgpu::Buffer, Option<&super::CloudPrepared>),
-) -> (crate::runtime::ComputePipeline, wgpu::BindGroup) {
+) -> (crate::device::ComputePipeline, wgpu::BindGroup) {
     let haze = target.lighting == Lighting::OverlayAndHaze;
     let variant = cloud.map_or(CloudVariant::Absent, super::CloudPrepared::variant);
     let diffuse = pipeline(
@@ -145,9 +145,9 @@ pub(super) fn prepare_diffuse(
 
 #[derive(Clone)]
 pub(super) struct ChartLightingPass {
-    classify: (crate::runtime::ComputePipeline, wgpu::BindGroup),
-    changed_haze: Option<(crate::runtime::ComputePipeline, wgpu::BindGroup)>,
-    cached_haze: Option<(crate::runtime::ComputePipeline, wgpu::BindGroup)>,
+    classify: (crate::device::ComputePipeline, wgpu::BindGroup),
+    changed_haze: Option<(crate::device::ComputePipeline, wgpu::BindGroup)>,
+    cached_haze: Option<(crate::device::ComputePipeline, wgpu::BindGroup)>,
 }
 
 impl ChartLightingPass {
@@ -155,7 +155,7 @@ impl ChartLightingPass {
         &self,
         classify: bool,
         haze: bool,
-    ) -> Option<(&crate::runtime::ComputePipeline, &wgpu::BindGroup)> {
+    ) -> Option<(&crate::device::ComputePipeline, &wgpu::BindGroup)> {
         let pair = match (classify, haze) {
             (true, true) => self.changed_haze.as_ref(),
             (true, false) => Some(&self.classify),
@@ -167,7 +167,7 @@ impl ChartLightingPass {
 }
 
 pub(super) fn prepare_chart_lighting(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     [snapshot, live]: [&wgpu::Buffer; 2],
     chart: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
@@ -415,11 +415,11 @@ pub(crate) fn aerial_source(lighting: Lighting) -> &'static str {
 }
 
 fn pipeline(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     name: &str,
     entry: &str,
     shader: Shader,
-) -> crate::runtime::ComputePipeline {
+) -> crate::device::ComputePipeline {
     let module = shader.compile(device, name);
     device.compute(&wgpu::ComputePipelineDescriptor {
         label: Some(name),

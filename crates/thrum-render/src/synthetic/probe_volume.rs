@@ -16,12 +16,12 @@ use glam::{Vec2, Vec3};
 use crate::atmosphere::EnvironmentProducts;
 use crate::binding;
 use crate::contribution::{QualityInvalidation, QualityKnob, QualitySettings};
+use crate::device::PipelineDevice;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey,
     ResourceDescriptor, ResourceId, ResourceScope,
 };
 use crate::pass_key::{PassKey, PipelineRole};
-use crate::runtime::PipelineDevice;
 use crate::shaders::{Shader, wgsl};
 use crate::synthetic::contributed::RayInputs;
 use crate::synthetic::raytrace::{
@@ -230,7 +230,7 @@ pub(in crate::synthetic) struct ProbeVolume {
 
 /// One of a step's own passes. Its first binding is the step's configuration.
 struct ComputeStep {
-    pipeline: crate::runtime::ComputePipeline,
+    pipeline: crate::device::ComputePipeline,
     group: wgpu::BindGroup,
 }
 

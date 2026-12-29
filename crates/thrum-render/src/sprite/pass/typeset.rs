@@ -69,10 +69,10 @@ pub(super) fn page(
 
 /// The sprite pipeline whose fragments also know plates and glyphs.
 pub(super) fn pipeline(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     format: wgpu::TextureFormat,
     label: &str,
-) -> crate::runtime::RenderPipeline {
+) -> crate::device::RenderPipeline {
     let shader = crate::shaders::FlatShader::SpriteInterface.compile(device, label);
     SpritePass::row_pipeline(device, format, label, None, &shader, FRAGMENT, &[])
 }

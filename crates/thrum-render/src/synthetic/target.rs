@@ -7,7 +7,7 @@ impl OffscreenTarget {
     pub(crate) fn bind_surface_graph(
         &mut self,
         prepared: &PreparedSynthetic,
-        profile: crate::present::SurfaceProfile,
+        profile: crate::resources::presentation::SurfaceProfile,
     ) -> Result<(), RenderError> {
         self.bind_surface_graph_with_inputs(&prepared.target_inputs(), profile)
     }
@@ -15,7 +15,7 @@ impl OffscreenTarget {
     pub(crate) fn bind_surface_graph_with_inputs(
         &mut self,
         prepared: &super::SyntheticTargetInputs,
-        profile: crate::present::SurfaceProfile,
+        profile: crate::resources::presentation::SurfaceProfile,
     ) -> Result<(), RenderError> {
         let compiled =
             prepared.compile_graph(self.width, self.height, self.capture_source, Some(profile))?;
@@ -99,7 +99,7 @@ impl TargetResources {
         &self,
         scene: &'a wgpu::TextureView,
         temporal: &'a temporal::TemporalTarget,
-        native: Option<&'a crate::apple_tile::NativeBinding>,
+        native: Option<&'a crate::resources::native::NativeBinding>,
         taau: Option<&'a super::taau::TaauTarget>,
     ) -> Result<&'a wgpu::TextureView, RenderError> {
         Ok(

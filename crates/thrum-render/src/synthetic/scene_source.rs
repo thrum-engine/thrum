@@ -6,7 +6,7 @@ use crate::atmosphere::overlay::{self, Lighting};
 use crate::capabilities::{
     AmbientOcclusionMethod, LampShadowMethod, ShadowSelection, SunShadowMethod,
 };
-use crate::runtime::{PipelineDevice, PipelineInput};
+use crate::device::{PipelineDevice, PipelineInput};
 use crate::shaders::wgsl;
 
 pub(crate) use crate::render_config::{MappedSunFilter, SunShadows};

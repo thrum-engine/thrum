@@ -14,6 +14,7 @@ use super::{
 use crate::{
     binding,
     contribution::{QualityError, QualityInvalidation, QualityKnob, QualitySettings},
+    device::PipelineDevice,
     error::RenderError,
     graph::{
         Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey,
@@ -21,7 +22,6 @@ use crate::{
     },
     pass_key::{PassKey, PipelineRole},
     records::AmbientFrame,
-    runtime::PipelineDevice,
     shaders::wgsl,
 };
 
@@ -51,8 +51,8 @@ impl Stage {
 
 #[derive(Clone)]
 pub(in crate::synthetic) struct Pipelines {
-    stages: [crate::runtime::ComputePipeline; 2],
-    inputs: [crate::runtime::PipelineInput<wgpu::BindGroupLayout>; 2],
+    stages: [crate::device::ComputePipeline; 2],
+    inputs: [crate::device::PipelineInput<wgpu::BindGroupLayout>; 2],
     structure: wgpu::BindGroupLayout,
     depth: wgpu::BindGroupLayout,
 }

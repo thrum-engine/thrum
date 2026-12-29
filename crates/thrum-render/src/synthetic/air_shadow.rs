@@ -132,14 +132,14 @@ pub(super) fn append_graph(
 
 #[derive(Clone)]
 pub(super) struct AirShadowPrepared {
-    pipeline: crate::runtime::RenderPipeline,
+    pipeline: crate::device::RenderPipeline,
     view: wgpu::TextureView,
     group: wgpu::BindGroup,
 }
 
 impl AirShadowPrepared {
     pub(super) fn new(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         shadow: &ShadowPrepared,
         light: &wgpu::Buffer,
         copy_heights: bool,

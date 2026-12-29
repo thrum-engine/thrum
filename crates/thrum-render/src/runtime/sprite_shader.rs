@@ -2,7 +2,19 @@
 use super::{
     FrameError, FrameWorld, PreparedRenderer, RenderWorld, SceneSource, creation::CreationPhase,
 };
-use crate::sprite::SpriteShaderUpdate;
+use crate::sprite::{SpriteShaderUpdate, SpriteUpdateError};
+
+impl From<SpriteUpdateError> for FrameError {
+    fn from(error: SpriteUpdateError) -> Self {
+        match error {
+            SpriteUpdateError::SlotLayout => {
+                Self::InvalidState("a sprite hook update must keep the prepared slots")
+            }
+            SpriteUpdateError::Hook(error) => Self::Scene(error.to_string()),
+            SpriteUpdateError::Gpu(error) => Self::Render(crate::error::RenderError::Gpu(error)),
+        }
+    }
+}
 use std::task::Poll;
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
@@ -23,7 +35,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .creations
             .region(CreationPhase::Transition, "sprite-shader");
         match prepared.apply_shader(update, &self.visual_owner) {
-            Poll::Ready(result) => result.map(|()| true),
+            Poll::Ready(result) => result.map(|()| true).map_err(FrameError::from),
             Poll::Pending => Ok(false),
         }
     }

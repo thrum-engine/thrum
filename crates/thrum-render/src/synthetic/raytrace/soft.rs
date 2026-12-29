@@ -9,13 +9,13 @@ use super::super::{
 use super::ambient;
 use crate::binding;
 use crate::contribution::{QualityInvalidation, QualityKnob, QualitySettings};
+use crate::device::PipelineDevice;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphTextures, PassBody, PassScope, PipelineKey,
     ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
 };
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::SoftSunFrame;
-use crate::runtime::PipelineDevice;
 use crate::shaders::wgsl;
 
 const TILE: u32 = 8;
@@ -51,10 +51,10 @@ impl Stage {
 
 #[derive(Clone)]
 pub(in crate::synthetic) struct SoftPipelines {
-    pipelines: [crate::runtime::ComputePipeline; 4],
+    pipelines: [crate::device::ComputePipeline; 4],
     inputs: [wgpu::BindGroupLayout; 4],
     structure: wgpu::BindGroupLayout,
-    combined: Option<crate::runtime::ComputePipeline>,
+    combined: Option<crate::device::ComputePipeline>,
 }
 
 pub(in crate::synthetic) struct SoftSun {
@@ -212,7 +212,7 @@ impl SoftPipelines {
         });
         Self {
             pipelines,
-            inputs: inputs.map(crate::runtime::PipelineInput::into_raw),
+            inputs: inputs.map(crate::device::PipelineInput::into_raw),
             structure: structure.into_raw(),
             combined,
         }

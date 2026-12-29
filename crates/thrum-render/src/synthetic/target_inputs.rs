@@ -21,7 +21,7 @@ pub(crate) struct SyntheticTargetInputs {
     pub(super) capabilities: DeviceContext,
     pub(super) key: PipelineKey,
     pub(super) owner: Arc<()>,
-    pub(super) native: Option<Arc<dyn crate::apple_tile::NativeProvider>>,
+    pub(super) native: Option<Arc<dyn crate::resources::native::NativeProvider>>,
     pub(super) temporal_inputs: bool,
     pub(super) temporal: temporal::TemporalInputs,
     pub(super) taau: Option<taau::Taau>,

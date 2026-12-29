@@ -459,13 +459,13 @@ pub(super) const FILTER_SAMPLER_BINDING: u32 = 8;
 /// Draws the scene's own casters, first without the faces turned from the light and then with.
 #[derive(Clone)]
 struct CasterPipelines {
-    rows: [crate::runtime::RenderPipeline; 2],
+    rows: [crate::device::RenderPipeline; 2],
     /// Fetch each instance from the member list, for scenes that select meshes.
-    members: Option<[crate::runtime::RenderPipeline; 2]>,
+    members: Option<[crate::device::RenderPipeline; 2]>,
 }
 
 impl CasterPipelines {
-    fn choose(&self, casters: &CasterDraws<'_>) -> Option<&crate::runtime::RenderPipeline> {
+    fn choose(&self, casters: &CasterDraws<'_>) -> Option<&crate::device::RenderPipeline> {
         let set = match casters.members {
             Some(_) => self.members.as_ref()?,
             None => &self.rows,
@@ -481,14 +481,14 @@ pub(super) struct ShadowPrepared {
     /// The same for the near view under water, which cuts casters off at both ends of its range.
     cut: Option<CasterPipelines>,
     /// Empties the part of a map that is drawn again.
-    blank: crate::runtime::RenderPipeline,
+    blank: crate::device::RenderPipeline,
     /// For scenes that select meshes: the member list's layout.
     member_layout: Option<wgpu::BindGroupLayout>,
     cascades: Vec<Cascade>,
     refracted: Option<Cascade>,
     rained: Option<Cascade>,
     queue: wgpu::Queue,
-    view_layout: crate::runtime::PipelineInput<wgpu::BindGroupLayout>,
+    view_layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
     pub(super) inputs: FitInputs,
     /// The last fit of the scene's own casters, for a contribution whose casters no map can hold.
     fitted: Box<FittedShadow>,
@@ -538,7 +538,7 @@ impl ShadowPrepared {
     /// prepares the member pipelines; `None` keeps the unit cube.
     /// `cascades` says whether anything will read the cascades.
     pub(super) fn new(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
         view: &SyntheticView,
         (instances, casters): (&[InstanceRecord], Option<&[CasterBox]>),
@@ -1005,7 +1005,7 @@ impl ShadowPrepared {
 
     fn draw_casters(
         pass: &mut wgpu::RenderPass<'_>,
-        pipeline: &crate::runtime::RenderPipeline,
+        pipeline: &crate::device::RenderPipeline,
         cascade: &Cascade,
         instances: &wgpu::BindGroup,
         SheetDraw {
@@ -1164,8 +1164,8 @@ pub(super) struct LayerPass<'a> {
 
 /// The group 0 every caster pipeline reads its light's view from, a contribution's included.
 pub(super) fn caster_view_layout(
-    device: &crate::runtime::PipelineDevice,
-) -> crate::runtime::PipelineInput<wgpu::BindGroupLayout> {
+    device: &crate::device::PipelineDevice,
+) -> crate::device::PipelineInput<wgpu::BindGroupLayout> {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("synthetic Sun cascade view"),
         entries: &[binding::uniform(

@@ -5,6 +5,7 @@ use std::sync::Arc;
 mod cooked;
 mod exported;
 mod hook;
+pub(crate) use hook::UpdateError as SpriteUpdateError;
 pub use hook::{SpriteShader, SpriteShaderUpdate};
 pub(crate) mod graph;
 pub(crate) mod interface;

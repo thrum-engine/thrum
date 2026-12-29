@@ -16,13 +16,13 @@ use super::faces::{self, Faces};
 use super::{FACES_OWNER, GROUP, MAPS, SIDE};
 use crate::binding;
 use crate::contribution::FeatureEntry;
+use crate::device::{ComputePipeline, PipelineDevice, RenderPipeline};
 use crate::graph::{
     Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
     ResourceId, ResourceScope,
 };
 use crate::pass_key::PassKey;
 use crate::records::{DrawnLampMaps, LampMapRefresh};
-use crate::runtime::{ComputePipeline, PipelineDevice, RenderPipeline};
 
 /// Bits of a caster's entry that hold its row. The lamp's row has the rest.
 pub(crate) const CASTER_BITS: u32 = 27;

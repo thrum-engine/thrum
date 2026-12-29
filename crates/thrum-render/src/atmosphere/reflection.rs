@@ -75,13 +75,13 @@ pub(super) struct ReflectionPrepared {
     cube_view: wgpu::TextureView,
     dfg_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
-    cube_pipeline: crate::runtime::ComputePipeline,
+    cube_pipeline: crate::device::ComputePipeline,
     #[cfg(target_os = "macos")]
-    governed_cube_pipeline: Option<crate::runtime::ComputePipeline>,
+    governed_cube_pipeline: Option<crate::device::ComputePipeline>,
     cube_groups: [wgpu::BindGroup; MIP_COUNT as usize],
-    dfg_pipeline: crate::runtime::ComputePipeline,
+    dfg_pipeline: crate::device::ComputePipeline,
     dfg_group: wgpu::BindGroup,
-    samples_pipeline: crate::runtime::ComputePipeline,
+    samples_pipeline: crate::device::ComputePipeline,
     samples_group: wgpu::BindGroup,
     samples: wgpu::Buffer,
     chain: Option<Box<chain::ReflectionChain>>,
@@ -89,7 +89,7 @@ pub(super) struct ReflectionPrepared {
 
 impl ReflectionPrepared {
     pub(super) fn new(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         uniform: &wgpu::Buffer,
         charts: &[wgpu::BindGroupEntry<'_>],
         sky_sampler: &wgpu::Sampler,
@@ -98,7 +98,7 @@ impl ReflectionPrepared {
     }
 
     pub(super) fn prepare(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         uniform: &wgpu::Buffer,
         charts: &[wgpu::BindGroupEntry<'_>],
         sky_sampler: &wgpu::Sampler,
@@ -279,7 +279,7 @@ impl ReflectionPrepared {
     /// between frames. `tags` holds each level's encoding when the sky has an overlay.
     pub(super) fn attach_chain(
         &mut self,
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         tags: Option<&wgpu::Buffer>,
     ) {
         self.chain = Some(Box::new(chain::ReflectionChain::new(device, self, tags)));
@@ -357,12 +357,12 @@ impl ReflectionPrepared {
 }
 
 fn pipeline_with_group(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     label: &str,
     entry: &str,
     source: crate::shaders::Shader,
     group: &wgpu::BindGroupLayout,
-) -> crate::runtime::ComputePipeline {
+) -> crate::device::ComputePipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(label),
         bind_group_layouts: &[Some(group)],
@@ -460,12 +460,12 @@ fn reflection_bindings(overlay: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
 }
 
 fn pipeline(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     label: &str,
     entry: &str,
     source: crate::shaders::Shader,
     entries: &[wgpu::BindGroupLayoutEntry],
-) -> crate::runtime::ComputePipeline {
+) -> crate::device::ComputePipeline {
     let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
         entries,

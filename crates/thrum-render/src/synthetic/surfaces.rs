@@ -18,13 +18,13 @@ use super::{
 };
 use crate::{
     binding,
+    device::{PipelineDevice, PipelineInput, RenderPipeline},
     graph::{
         Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
         ResourceId, ResourceScope, TextureKind,
     },
     hook::{Part, SurfaceShaders, Worn},
     pass_key::{PassKey, PipelineRole},
-    runtime::{PipelineDevice, PipelineInput, RenderPipeline},
     shaders::wgsl,
 };
 

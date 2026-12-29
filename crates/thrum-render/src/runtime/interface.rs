@@ -1,7 +1,7 @@
 //! Post-display paint preparation and per-frame sampling on the render owner.
 
 use super::{CreationPhase, FrameError, FrameTarget, FrameWorld, RenderWorld, SceneSource};
-use crate::{capabilities::DeviceContext, present::SurfacePresenter};
+use crate::{capabilities::DeviceContext, resources::presentation::SurfacePresenter};
 
 pub(super) async fn prepare_interface(
     capabilities: &DeviceContext,

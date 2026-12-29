@@ -1,14 +1,16 @@
 //! Labelled composition diagnostic, disabled for ordinary scene rendering.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod metal;
 use super::{RenderError, SCENE_FORMAT};
 use crate::{
-    apple_tile::{
+    capabilities::DeviceContext,
+    device::PipelineDevice,
+    graph::{FrameGraph, GraphTextures},
+    resources::native::{
         NativeBinding, NativeFrameValues, NativeGraph, NativeGraphInputs, NativePolicy,
         NativePreparation, NativeProvider, NativeProviderReport, NativeState, PreparedProvider,
         TwinReason,
     },
-    capabilities::DeviceContext,
-    graph::{FrameGraph, GraphTextures},
-    runtime::PipelineDevice,
 };
 use std::{
     collections::BTreeMap,
@@ -96,9 +98,9 @@ pub(super) struct Factory {
     device: PipelineDevice,
     queue: wgpu::Queue,
     selection: NativeWitness,
-    pipeline: crate::runtime::ComputePipeline,
+    pipeline: crate::device::ComputePipeline,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    metal: Option<crate::apple_tile::witness::Pipeline>,
+    metal: Option<metal::Pipeline>,
     preparation: NativePreparation,
     extents: Mutex<BTreeMap<[u32; 2], Weak<Provider>>>,
 }
@@ -112,7 +114,7 @@ struct Provider {
     stale: Option<wgpu::Texture>,
     groups: [wgpu::BindGroup; 2],
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    raw: Option<[crate::apple_tile::Texture; 3]>,
+    raw: Option<[crate::resources::native::Texture; 3]>,
     extent: [u32; 2],
     state: Arc<NativeState>,
     side: AtomicUsize,
@@ -123,16 +125,16 @@ struct Provider {
 
 struct Pipelines {
     selection: NativeWitness,
-    pipeline: crate::runtime::ComputePipeline,
+    pipeline: crate::device::ComputePipeline,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    metal: Option<crate::apple_tile::witness::Pipeline>,
+    metal: Option<metal::Pipeline>,
 }
 
 struct Binding {
     provider: Arc<Provider>,
     source: wgpu::Texture,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    raw_source: Option<crate::apple_tile::Texture>,
+    raw_source: Option<crate::resources::native::Texture>,
 }
 
 impl Factory {
@@ -169,7 +171,7 @@ impl Factory {
         let (preparation, metal) = {
             let mut preparation = preparation;
             let metal = preparation.prepare_metal(device, false, || {
-                crate::apple_tile::witness::Pipeline::prepare(device)
+                metal::Pipeline::prepare(device)
                     .map(|pipeline| (pipeline, std::time::Duration::ZERO))
             });
             (preparation, metal)
@@ -239,7 +241,7 @@ impl NativeProvider for Factory {
         let raw_source = provider
             .raw
             .as_ref()
-            .map(|_| crate::apple_tile::texture(&source).ok_or(RenderError::StaleTarget))
+            .map(|_| crate::resources::native::texture(&source).ok_or(RenderError::StaleTarget))
             .transpose()?;
         let state = Arc::clone(&provider.state);
         Ok(NativeBinding::new(
@@ -316,8 +318,9 @@ impl Provider {
         });
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let raw = if factory.metal.is_some() {
-            let [output, previous, next] = [&output, &histories[0], &histories[1]]
-                .map(|texture| crate::apple_tile::texture(texture).ok_or(RenderError::StaleTarget));
+            let [output, previous, next] = [&output, &histories[0], &histories[1]].map(|texture| {
+                crate::resources::native::texture(texture).ok_or(RenderError::StaleTarget)
+            });
             Some([output?, previous?, next?])
         } else {
             None
@@ -412,7 +415,7 @@ impl PreparedProvider for Binding {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     fn record_native(
         &self,
-        buffer: &crate::apple_tile::CommandBuffer,
+        buffer: &crate::resources::native::CommandBuffer,
         _: NativeFrameValues,
         reset: bool,
     ) {
@@ -427,7 +430,7 @@ impl PreparedProvider for Binding {
             .expect("native pipeline prepared")
             .encode(
                 buffer,
-                &crate::apple_tile::witness::Frame {
+                &metal::Frame {
                     source: self.raw_source.as_ref().expect("native source prepared"),
                     previous: &raw[1 + side],
                     output: &raw[0],

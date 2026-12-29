@@ -25,7 +25,10 @@ fn metal_both_recipes_prepare_one_graph_and_reuse_scene_textures_on_surface_resi
                         .pass_bindings()
                         .map(|(_, pass)| pass.name.as_ref())
                         .collect();
-                    assert_eq!(&names[boundary..], &[crate::present::PASS_NAME]);
+                    assert_eq!(
+                        &names[boundary..],
+                        &[crate::resources::presentation::PASS_NAME]
+                    );
                     assert!(names[..boundary].contains(&"synthetic tone encode"));
                     assert!(plan.surface_resource().is_some());
                     assert_eq!(plan.device_generation, selected.generation());

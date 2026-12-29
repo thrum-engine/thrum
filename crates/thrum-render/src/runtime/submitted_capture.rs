@@ -3,7 +3,7 @@
 use super::Instant;
 use super::{FrameError, FrameSample, FrameWorld, RenderWorld, SceneSource};
 use crate::extract::SourceTick;
-use crate::present::SurfacePresenter;
+use crate::resources::presentation::SurfacePresenter;
 use crate::synthetic::{CaptureSource, DepthPlane, PixelReadback, readback::CopyTiming};
 
 /// Operational capture working-set policy, validated before allocation.

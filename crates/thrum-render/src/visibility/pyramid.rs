@@ -12,8 +12,8 @@ use crate::shader_constants::PYRAMID_WORKGROUP_EDGE;
 /// Compute pipelines and layouts; independent of target size.
 #[derive(Clone)]
 pub(crate) struct PyramidPrepared {
-    first: crate::runtime::ComputePipeline,
-    down: crate::runtime::ComputePipeline,
+    first: crate::device::ComputePipeline,
+    down: crate::device::ComputePipeline,
     first_layout: wgpu::BindGroupLayout,
     down_layout: wgpu::BindGroupLayout,
 }
@@ -30,7 +30,7 @@ pub(crate) fn previous_pow2(n: u32) -> u32 {
 }
 
 impl PyramidPrepared {
-    pub(crate) fn new(device: &crate::runtime::PipelineDevice) -> Self {
+    pub(crate) fn new(device: &crate::device::PipelineDevice) -> Self {
         let storage = binding::storage_texture(
             1,
             wgpu::ShaderStages::COMPUTE,

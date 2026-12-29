@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    atmosphere::AtmosphereFrame, present::SurfaceProfile, runtime::FrameError, synthetic::CullMode,
+    atmosphere::AtmosphereFrame, resources::presentation::SurfaceProfile, runtime::FrameError,
+    synthetic::CullMode,
 };
 use std::{
     cell::Cell,

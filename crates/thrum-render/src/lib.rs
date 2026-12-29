@@ -20,7 +20,6 @@
 )]
 
 pub mod abi;
-mod apple_tile;
 pub mod atmosphere;
 pub mod binding;
 pub mod capabilities;
@@ -30,6 +29,7 @@ pub mod device;
 pub mod drawn3d;
 pub mod error;
 pub mod extract;
+mod features;
 pub mod frame;
 pub mod governor;
 pub mod graph;

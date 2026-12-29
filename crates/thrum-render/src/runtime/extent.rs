@@ -4,7 +4,7 @@ use super::{
     FrameError, FrameOutput, FrameWorld, RenderWorld, SceneSource, creation::CreationPhase,
     preparation,
 };
-use crate::present::SurfacePresenter;
+use crate::resources::presentation::SurfacePresenter;
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use {
@@ -15,7 +15,7 @@ use {
     },
     crate::{
         contribution::{ExtentResizeJob, SecondaryResize, SecondaryViewSlot},
-        present::PresenterInputs,
+        resources::presentation::PresenterInputs,
         synthetic::{CaptureSource, secondary::SecondarySet},
     },
     std::sync::atomic::{AtomicBool, Ordering},

@@ -18,7 +18,9 @@ use crate::{
     },
     graph_record::{ExecutableGraph, RecordBinding, RecordFamily},
     pass_key::{PassKey, PipelineRole},
-    present::{self, PresentationBinding, SurfacePresenter, SurfaceProfile},
+    resources::presentation::{
+        self as present, PresentationBinding, SurfacePresenter, SurfaceProfile,
+    },
     synthetic::{
         CaptureSource, PixelReadback,
         display::{DISPLAY_REFERRED_PASS, DisplayReferredStage},
@@ -196,7 +198,7 @@ impl PreparedSprites {
         &mut self,
         update: &mut super::SpriteShaderUpdate,
         owner: &Arc<()>,
-    ) -> std::task::Poll<Result<(), crate::runtime::FrameError>> {
+    ) -> std::task::Poll<Result<(), super::hook::UpdateError>> {
         update.poll(
             &self.capabilities,
             owner,
@@ -234,19 +236,19 @@ impl PreparedSprites {
 
     pub(crate) fn extract(
         &mut self,
-        source: crate::extract::SourceTick,
+        source: crate::resources::columns::SourceTick,
         visit: impl FnOnce(&mut SpriteSink<'_>),
     ) -> std::time::Duration {
         if self.world.source() == Some(source) {
             return std::time::Duration::ZERO;
         }
-        let start = crate::runtime::Instant::now();
+        let start = crate::command_recording::Instant::now();
         self.world
             .extract(&self.scene, source, self.sprites.picture_extents(), visit);
         self.select_shader();
         let extraction = start.elapsed();
         if self.scene.cooked.is_empty() {
-            let order_start = crate::runtime::Instant::now();
+            let order_start = crate::command_recording::Instant::now();
             self.world.order_tick(self.scene.order_band);
             self.ordering = order_start.elapsed();
         }

@@ -1,9 +1,9 @@
 //! Prepare and record the float present pass with the display headroom uniform.
 use crate::{
     binding,
+    device::PipelineDevice,
     graph::{CompiledPass, GraphColorAttachment},
-    present::{PresentationBinding, SurfacePresenter},
-    runtime::PipelineDevice,
+    resources::presentation::{PresentationBinding, SurfacePresenter},
     synthetic::RenderError,
     timing::GpuTimings,
 };
@@ -14,7 +14,7 @@ pub(crate) type Input<'a> = (u64, &'a wgpu::BindGroup, Option<&'a wgpu::RenderBu
 /// Prepared with the SDR stage so a display mode change needs no compilation.
 #[derive(Clone)]
 pub(crate) struct EdrTone {
-    pipeline: crate::runtime::RenderPipeline,
+    pipeline: crate::device::RenderPipeline,
     settings: wgpu::Buffer,
     group: wgpu::BindGroup,
 }

@@ -1,7 +1,6 @@
 //! Bounded committed-world presentation using the prepared V1 renderer.
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use std::time::Instant;
+use crate::command_recording::Instant;
 use std::{
     collections::VecDeque,
     sync::{
@@ -10,8 +9,6 @@ use std::{
     },
     time::Duration,
 };
-#[cfg(target_arch = "wasm32")]
-pub(crate) use web_time::Instant;
 
 #[cfg(target_os = "macos")]
 pub use crate::command_recording::RecordingDiagnostic;
@@ -25,7 +22,7 @@ use crate::{
     error::RenderError,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     history::RenderViewId,
-    present::{PresentError, PresentationBinding, SurfacePresenter},
+    resources::presentation::{PresentError, PresentationBinding, SurfacePresenter},
     synthetic::{
         CaptureSource, CullMode, CullingCounts, CullingReason, CullingSelection, FrameLighting,
         NativeFrame, OffscreenTarget, PictureRows, PixelReadback, PreparedSynthetic, RenderScale,
@@ -41,7 +38,6 @@ use crate::device::creation;
 mod account;
 mod admission_trace;
 mod between;
-pub(crate) use between::Drawn;
 mod completion;
 pub use admission_trace::{
     AdmissionEvent, CallbackOutcome, ReportStorage, ReportTiming, SlotPhase, SlotView,
@@ -65,8 +61,8 @@ mod pick;
 mod picture_part;
 pub use crate::device::PipelineInput;
 pub use crate::monitor::TemporalMode;
-pub use crate::present::output::{FrameConfig, SceneKind, SurfaceOutput, ViewPane};
 pub use crate::resources::materials::MaterialRows;
+pub use crate::resources::presentation::output::{FrameConfig, SceneKind, SurfaceOutput, ViewPane};
 pub use governor::GovernorFrame;
 use interface::prepare_interface;
 pub use picture_part::PicturePart;
@@ -116,7 +112,7 @@ pub use tokens::{AdvancedFrame, EncodedFrame};
 pub use visual::{PreparedVisual, VisualPrepareInputs};
 pub use world::{FrameWorld, IdleReadiness, PresentationActivity};
 
-pub(crate) const GPU_WAIT: Duration = Duration::from_secs(10);
+use crate::device::GPU_WAIT;
 use crate::graph::IN_FLIGHT;
 // A native governor can have one detached timing report per render slot.
 // Released browser targets can also have one stored report per render slot.
@@ -1245,7 +1241,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         match &self.prepared {
             PreparedRenderer::ThreeD(scene) => {
                 if self.native_provider_report().is_some_and(|report| {
-                    report.pass == crate::apple_tile::metalfx::PASS && report.twin.is_none()
+                    report.pass == crate::features::metalfx::PASS && report.twin.is_none()
                 }) {
                     crate::synthetic::Reconstruction::MetalFx
                 } else {

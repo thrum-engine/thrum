@@ -380,7 +380,7 @@ impl super::SyntheticTargetInputs {
         width: u32,
         height: u32,
         capture_source: CaptureSource,
-        profile: Option<crate::present::SurfaceProfile>,
+        profile: Option<crate::resources::presentation::SurfaceProfile>,
     ) -> Result<CompiledScene, RenderError> {
         self.compile_graph_with_observation(
             width,
@@ -400,7 +400,7 @@ impl super::SyntheticTargetInputs {
         width: u32,
         height: u32,
         capture_source: CaptureSource,
-        profile: Option<crate::present::SurfaceProfile>,
+        profile: Option<crate::resources::presentation::SurfaceProfile>,
         observation: ForwardObservationMode,
     ) -> Result<CompiledScene, RenderError> {
         self.validate_target_extent([width, height])?;
@@ -888,7 +888,7 @@ impl super::SyntheticTargetInputs {
             .map(|provider| {
                 provider.declare(
                     &mut graph,
-                    crate::apple_tile::NativeGraphInputs {
+                    crate::resources::native::NativeGraphInputs {
                         attachments,
                         exposure: &temporal.exposure,
                         reconstruction_twin: if use_native_reconstruction {
@@ -1244,7 +1244,7 @@ impl super::SyntheticTargetInputs {
         source: CaptureSource,
         output: &'a ResourceId,
         scene: &'a ResourceId,
-        native: Option<&'a crate::apple_tile::NativeGraph>,
+        native: Option<&'a crate::resources::native::NativeGraph>,
     ) -> Result<&'a ResourceId, RenderError> {
         Ok(match source {
             CaptureSource::Sdr => output,
@@ -1262,7 +1262,7 @@ impl super::SyntheticTargetInputs {
         (scene, motion, exposure): (&ResourceId, &ResourceId, &ResourceId),
         temporal: &super::temporal::TemporalResources,
         taau: Option<&super::taau::TaauResources>,
-        native: Option<&crate::apple_tile::NativeGraph>,
+        native: Option<&crate::resources::native::NativeGraph>,
         extent: [u32; 2],
     ) -> Result<PreToneInput, RenderError> {
         let colour = if let Some(native) = native {
@@ -1325,16 +1325,17 @@ impl super::SyntheticTargetInputs {
         pre_tone: &PreToneInput,
         generation: u64,
         prepared_keys: &mut BTreeSet<PipelineKey>,
-        profile: Option<crate::present::SurfaceProfile>,
+        profile: Option<crate::resources::presentation::SurfaceProfile>,
         interface_reads: &[Access],
     ) -> Result<Option<(ResourceId, PassBody)>, GraphError> {
         profile
             .map(|profile| {
-                prepared_keys.insert(crate::present::pipeline_key(generation));
+                prepared_keys.insert(crate::resources::presentation::pipeline_key(generation));
                 let edr = profile.format == wgpu::TextureFormat::Rgba16Float;
                 let source = if edr { &pre_tone.colour } else { output };
-                let (surface, mut pass) =
-                    crate::present::surface_pass(graph, source, profile, generation)?;
+                let (surface, mut pass) = crate::resources::presentation::surface_pass(
+                    graph, source, profile, generation,
+                )?;
                 if edr {
                     pass.accesses.extend([
                         Access::new(pre_tone.motion.clone(), 0..1, AccessKind::SampledRead),

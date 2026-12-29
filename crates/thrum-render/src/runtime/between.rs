@@ -4,27 +4,12 @@
 //! before, and that is shown first. The drawn one follows a refresh later, so whatever a player does is seen
 //! that much later too. The interface is laid over both and never made up.
 use super::{FrameError, FrameWorld, RenderWorld, SceneSource, SurfaceOutput};
+#[cfg(target_os = "macos")]
+mod interpolate;
+use crate::history::Drawn;
 
 #[cfg(target_os = "macos")]
 pub(super) use native::Between;
-
-/// What a picture was drawn from, as far as the one before it is made up from that.
-#[cfg_attr(
-    not(target_os = "macos"),
-    expect(dead_code, reason = "only MetalFX makes a picture up")
-)]
-pub(crate) struct Drawn<'a> {
-    pub(crate) depth: &'a wgpu::TextureView,
-    pub(crate) motion: &'a wgpu::TextureView,
-    /// How many pixels of both were drawn.
-    pub(crate) extent: [u32; 2],
-    /// How near the camera sees, its view from top to bottom in degrees and how much wider than high that is.
-    pub(crate) camera: Option<[f32; 3]>,
-    /// The seconds since the picture before.
-    pub(crate) seconds: f32,
-    /// Whether that one says nothing about this one.
-    pub(crate) reset: bool,
-}
 
 /// What a device without MetalFX has: nothing.
 #[cfg(not(target_os = "macos"))]
@@ -93,7 +78,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub fn can_make_up(&self) -> bool {
         #[cfg(target_os = "macos")]
         return matches!(self.prepared, super::PreparedRenderer::ThreeD(_))
-            && crate::apple_tile::metalfx::between::Interpolator::supported(&self.device);
+            && interpolate::Interpolator::supported(&self.device);
         #[cfg(not(target_os = "macos"))]
         false
     }
@@ -140,16 +125,15 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 mod native {
     use std::{collections::VecDeque, time::Duration};
 
-    use super::{Drawn, SurfaceOutput};
+    use super::{
+        Drawn, SurfaceOutput,
+        interpolate::{Between as Picture, Interpolator},
+    };
     use crate::{
-        apple_tile::{
-            Receipt, Texture,
-            metalfx::between::{Between as Picture, Interpolator},
-            record_after, texture,
-        },
         binding,
+        device::{PipelineDevice, RenderPipeline},
         memory::MemoryTally,
-        runtime::{PipelineDevice, RenderPipeline},
+        resources::native::{Receipt, Texture, record_after, texture},
         sprite::interface::PreparedInterface,
     };
 

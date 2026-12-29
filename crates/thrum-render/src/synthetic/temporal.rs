@@ -13,7 +13,7 @@ pub const TEMPORAL_WITNESS_JSON: &str = include_str!("temporal/witness.json");
 
 #[derive(Clone)]
 pub(super) struct TemporalInputs {
-    pipelines: [crate::runtime::RenderPipeline; 2],
+    pipelines: [crate::device::RenderPipeline; 2],
 }
 pub(super) struct TemporalTarget {
     exposure: wgpu::TextureView,
@@ -27,7 +27,7 @@ pub(super) struct TemporalResources {
 }
 
 impl TemporalInputs {
-    pub(super) fn new(device: &crate::runtime::PipelineDevice) -> Self {
+    pub(super) fn new(device: &crate::device::PipelineDevice) -> Self {
         let shader = crate::shaders::Shader::Temporal.compile(device, "temporal inputs");
         let exposure = [crate::binding::uniform(
             0,

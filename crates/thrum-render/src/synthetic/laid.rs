@@ -13,7 +13,7 @@ use wgpu::util::DeviceExt;
 
 use crate::{
     abi::MaterialRecord,
-    runtime::PipelineDevice,
+    device::PipelineDevice,
     shaders::{Shader, wgsl},
 };
 

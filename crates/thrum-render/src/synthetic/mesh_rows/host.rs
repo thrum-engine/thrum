@@ -12,7 +12,7 @@ impl PreparedSynthetic {
         let Some(rows) = self.row_updates.as_mut() else {
             return Ok(false);
         };
-        let start = crate::runtime::Instant::now();
+        let start = crate::command_recording::Instant::now();
         let switched = rows
             .record(&mut self.mesh_arena, self.capabilities.device(), queue)
             .map_err(RenderError::Arena)?;

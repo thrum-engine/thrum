@@ -106,7 +106,7 @@ pub struct Picked {
     /// The question.
     pub ask: PickAsk,
     /// The tick of the frame that was asked.
-    pub source: crate::extract::SourceTick,
+    pub source: crate::resources::columns::SourceTick,
     /// The number of the submission that drew it.
     pub submission: u64,
     /// The size of that picture.

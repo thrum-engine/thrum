@@ -240,7 +240,7 @@ impl SpritePass {
     pub(in crate::sprite) fn draw_place(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        pipeline: &crate::runtime::RenderPipeline,
+        pipeline: &crate::device::RenderPipeline,
         bindings: &SpriteBindings,
         place: u32,
     ) {

@@ -113,19 +113,19 @@ pub(crate) struct AtmospherePrepared {
     omit_reflection: bool,
     pub(super) aerosol: Option<wgpu::Buffer>,
     // The four chart stages, each under the chart it integrates.
-    chart_stages: Charts<(crate::runtime::ComputePipeline, wgpu::BindGroup)>,
-    aerosol_chart_stages: Option<Box<Charts<(crate::runtime::ComputePipeline, wgpu::BindGroup)>>>,
+    chart_stages: Charts<(crate::device::ComputePipeline, wgpu::BindGroup)>,
+    aerosol_chart_stages: Option<Box<Charts<(crate::device::ComputePipeline, wgpu::BindGroup)>>>,
     sky_motion: wgpu::Buffer,
     submitted_sky: Option<(SyntheticView, [f32; 3])>,
     pending_sky: Option<(SyntheticView, [f32; 3])>,
-    sky_pipeline: crate::runtime::RenderPipeline,
+    sky_pipeline: crate::device::RenderPipeline,
     sky_groups: [wgpu::BindGroup; 2],
     sky_draws: Option<[wgpu::RenderBundle; 2]>,
     pub(super) overlay: Option<super::overlay::Target>,
     chart_lighting: Option<super::overlay::ChartLightingPass>,
-    diffuse_pipeline: crate::runtime::ComputePipeline,
+    diffuse_pipeline: crate::device::ComputePipeline,
     diffuse_group: wgpu::BindGroup,
-    aerial_pipeline: crate::runtime::ComputePipeline,
+    aerial_pipeline: crate::device::ComputePipeline,
     aerial_group: wgpu::BindGroup,
     pub(crate) view_volume: Option<Box<view_volume::ViewVolume>>,
     pub(super) reflection: ReflectionPrepared,
@@ -216,7 +216,7 @@ impl AtmospherePrepared {
     }
 
     pub(crate) fn new(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
         generation: u64,
         frame: AtmosphereFrame,
@@ -241,7 +241,7 @@ impl AtmospherePrepared {
         reason = "one preparation owns all chart and reader bindings"
     )]
     pub(crate) fn prepare(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
         generation: u64,
         frame: AtmosphereFrame,
@@ -574,7 +574,7 @@ impl AtmospherePrepared {
 
     pub(crate) fn prepare_view_volume(
         &mut self,
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
         view: &SyntheticView,
         cascades: bool,
@@ -995,13 +995,13 @@ impl AtmospherePrepared {
 }
 
 fn prepare_charts(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     [live, snapshot]: [&wgpu::Buffer; 2],
     views: &Charts<wgpu::TextureView>,
     sampler: &wgpu::Sampler,
     night: &NightProfile,
     aerosol: Option<&wgpu::Buffer>,
-) -> Charts<(crate::runtime::ComputePipeline, wgpu::BindGroup)> {
+) -> Charts<(crate::device::ComputePipeline, wgpu::BindGroup)> {
     let shader = aerosol::compile(
         device,
         crate::shaders::Shader::AtmosphereLuts,
@@ -1030,12 +1030,12 @@ fn prepare_charts(
 }
 
 fn prepare_diffuse(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     uniform: &wgpu::Buffer,
     views: &Charts<wgpu::TextureView>,
     sampler: &wgpu::Sampler,
     environment_light: &wgpu::Buffer,
-) -> (crate::runtime::ComputePipeline, wgpu::BindGroup) {
+) -> (crate::device::ComputePipeline, wgpu::BindGroup) {
     let visibility = wgpu::ShaderStages::COMPUTE;
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("atmosphere diffuse irradiance"),
@@ -1088,14 +1088,14 @@ fn prepare_diffuse(
 }
 
 fn prepare_aerial(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     uniform: &wgpu::Buffer,
     views: &Charts<wgpu::TextureView>,
     aerial: &[wgpu::TextureView; 2],
     sampler: &wgpu::Sampler,
     night: &NightProfile,
     aerosol: Option<&wgpu::Buffer>,
-) -> (crate::runtime::ComputePipeline, wgpu::BindGroup) {
+) -> (crate::device::ComputePipeline, wgpu::BindGroup) {
     let visibility = wgpu::ShaderStages::COMPUTE;
     let output = |binding| {
         binding::storage_texture(
@@ -1204,14 +1204,14 @@ pub(super) fn chart_entries(
 }
 
 fn prepare_compute(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     stage: AtmosphereStage,
     uniform: &wgpu::Buffer,
     views: &Charts<wgpu::TextureView>,
     sampler: &wgpu::Sampler,
     shader: &wgpu::ShaderModule,
     optics: (&NightProfile, Option<&wgpu::Buffer>),
-) -> (crate::runtime::ComputePipeline, wgpu::BindGroup) {
+) -> (crate::device::ComputePipeline, wgpu::BindGroup) {
     let (night, aerosol) = optics;
     let visibility = wgpu::ShaderStages::COMPUTE;
     let output = stage
@@ -1311,13 +1311,13 @@ fn solar_rotation(from: [f32; 3], to: [f32; 3]) -> glam::Mat4 {
 }
 
 fn prepare_sky(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     uniform: &wgpu::Buffer,
     motion: &wgpu::Buffer,
     views: &Charts<wgpu::TextureView>,
     sampler: &wgpu::Sampler,
     sky_output: (&[wgpu::Buffer; 2], [Option<&wgpu::TextureView>; 2]),
-) -> (crate::runtime::RenderPipeline, [wgpu::BindGroup; 2]) {
+) -> (crate::device::RenderPipeline, [wgpu::BindGroup; 2]) {
     let (exposure_samples, volume) = sky_output;
     let visibility = wgpu::ShaderStages::FRAGMENT;
     let mut entries = vec![

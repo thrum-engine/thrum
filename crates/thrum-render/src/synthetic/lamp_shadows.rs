@@ -16,6 +16,7 @@ use crate::capabilities::LampShadowMethod;
 use crate::contribution::{
     LampsReached, QualityInvalidation, QualityKnob, QualitySettings, SceneShadowSurface,
 };
+use crate::device::{PipelineDevice, PipelineInput};
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphDepthAttachment, PassBody, PassScope,
     PipelineKey, ResourceDescriptor, ResourceId, ResourceScope,
@@ -23,7 +24,6 @@ use crate::graph::{
 use crate::light_group as slots;
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::{LampCarriers, LampMapRefresh, LampMaps};
-use crate::runtime::{PipelineDevice, PipelineInput};
 
 mod drawn;
 mod faces;
@@ -210,7 +210,7 @@ struct Traced {
     distances: wgpu::TextureView,
     sampler: wgpu::Sampler,
     layout: PipelineInput<wgpu::BindGroupLayout>,
-    trace: crate::runtime::ComputePipeline,
+    trace: crate::device::ComputePipeline,
 }
 
 /// A uniform buffer that holds one `T`.

@@ -7,7 +7,7 @@ use super::super::{
 };
 use super::SubmissionLease;
 use crate::{
-    capabilities::DeviceContext, extract::SourceTick, present::SurfaceProfile,
+    capabilities::DeviceContext, extract::SourceTick, resources::presentation::SurfaceProfile,
     synthetic::SyntheticScene,
 };
 use std::{

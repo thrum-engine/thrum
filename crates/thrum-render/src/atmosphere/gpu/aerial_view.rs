@@ -25,7 +25,7 @@ pub(crate) struct SecondaryAerial {
     textures: [wgpu::Texture; 2],
     views: [wgpu::TextureView; 2],
     sampler: wgpu::Sampler,
-    pipeline: crate::runtime::ComputePipeline,
+    pipeline: crate::device::ComputePipeline,
     group: wgpu::BindGroup,
     night: crate::SharedGpu<crate::atmosphere::night::NightProfile>,
 }

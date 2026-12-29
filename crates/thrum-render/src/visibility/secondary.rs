@@ -11,14 +11,14 @@ use crate::pass_key::{PassKey, SecondaryStage};
 pub(crate) const PASS: &str = "secondary view visibility";
 #[derive(Clone)]
 pub(crate) struct SecondaryVisibility {
-    pipelines: [crate::runtime::ComputePipeline; 3],
+    pipelines: [crate::device::ComputePipeline; 3],
     record: wgpu::BindGroup,
 }
 
 impl SecondaryVisibility {
     pub(crate) fn new(
         world: &VisibilityPrepared,
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         record: &wgpu::Buffer,
     ) -> Self {
         let record_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

@@ -1,7 +1,7 @@
 //! Slot-indexed tick endpoints and the retained back-to-front world order.
 
 use super::{SpriteAppearanceChange, SpriteRow, SpriteScene};
-use crate::extract::SourceTick;
+use crate::resources::columns::SourceTick;
 use std::cmp::Ordering;
 
 #[derive(Clone, Copy)]

@@ -99,3 +99,6 @@ impl DeviceCapabilities {
         }
     }
 }
+
+/// Bound a synchronous GPU wait for one operation.
+pub(crate) const GPU_WAIT: std::time::Duration = std::time::Duration::from_secs(10);

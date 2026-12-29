@@ -9,9 +9,9 @@ use crate::atmosphere::EnvironmentProducts;
 use crate::binding;
 use crate::capabilities::RayProvider;
 use crate::contribution::{QualityInvalidation, QualityKnob, QualitySettings};
+use crate::device::PipelineDevice;
 use crate::graph::{CompiledPass, GraphColorAttachment};
 use crate::records::{RayHitConfig, RayHitRecord, RayNode, RayThing};
-use crate::runtime::PipelineDevice;
 use crate::shaders::wgsl;
 use crate::synthetic::cluster::HIT_LAMP_LANES;
 use crate::synthetic::{RenderError, SCENE_FORMAT, SceneContext};
@@ -405,7 +405,7 @@ fn create_normal_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer 
 /// Primary-ray diagnostic view shaded by `ray_hit_radiance` into the pre-tone scene target.
 pub(in crate::synthetic) struct TracedReflectionView {
     environment: EnvironmentProducts,
-    pipeline: crate::runtime::RenderPipeline,
+    pipeline: crate::device::RenderPipeline,
 }
 
 impl TracedReflectionView {

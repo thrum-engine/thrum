@@ -1,7 +1,7 @@
 //! Map extracted physical world slots into the synthetic GPU instance table.
 
 use crate::abi::{Basis, InstanceRecord, LogicalPartId};
-use crate::extract::{RenderColumns, RenderRow};
+use crate::resources::columns::{RenderColumns, RenderRow};
 
 use super::SyntheticScene;
 

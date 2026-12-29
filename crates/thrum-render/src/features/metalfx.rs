@@ -1,5 +1,6 @@
 //! Temporal MetalFX provider. TAAU writes the same output on the twin path.
-use super::{
+use crate::render_config::display::MetalFxProbe;
+use crate::resources::native::{
     NativeBinding, NativeFrameValues, NativeGraph, NativeGraphInputs, NativePolicy,
     NativePreparation, NativeProvider, NativeState, PreparedProvider, TwinReason,
 };
@@ -15,8 +16,6 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-#[cfg(target_os = "macos")]
-pub(crate) mod between;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod scaler;
 
@@ -26,29 +25,6 @@ pub(crate) const OUTPUT_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::TEXTUR
     .union(wgpu::TextureUsages::RENDER_ATTACHMENT)
     .union(wgpu::TextureUsages::COPY_DST)
     .union(wgpu::TextureUsages::COPY_SRC);
-
-/// Deliberate control arms for MetalFX target qualification.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum MetalFxProbe {
-    /// Encode the production inputs and reset decision.
-    #[default]
-    None,
-    /// Reverse both motion axes without altering the scene.
-    #[cfg(feature = "creation-counters")]
-    ReverseMotion,
-    /// Reverse only the horizontal sampling offset.
-    #[cfg(feature = "creation-counters")]
-    ReverseJitterX,
-    /// Reverse only the vertical sampling offset.
-    #[cfg(feature = "creation-counters")]
-    ReverseJitterY,
-    /// Suppress resets after the first native encode.
-    #[cfg(feature = "creation-counters")]
-    SkipReset,
-    /// Suppress the reset on the first native encode of a new scaler.
-    #[cfg(feature = "creation-counters")]
-    SkipFirstReset,
-}
 
 type Scalers = BTreeMap<(RenderViewId, [u32; 2]), Weak<Extent>>;
 
@@ -85,8 +61,8 @@ struct Binding {
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 struct NativeTextures {
-    inputs: [super::Texture; 5],
-    output: super::Texture,
+    inputs: [crate::resources::native::Texture; 5],
+    output: crate::resources::native::Texture,
 }
 
 #[cfg(all(target_os = "macos", feature = "creation-counters"))]
@@ -257,7 +233,7 @@ impl NativeProvider for Factory {
                 .map(|id| {
                     textures
                         .texture(id)
-                        .and_then(super::texture)
+                        .and_then(crate::resources::native::texture)
                         .ok_or(RenderError::StaleTarget)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -265,7 +241,8 @@ impl NativeProvider for Factory {
                 inputs: handles
                     .try_into()
                     .map_err(|_| RenderError::GraphPassMismatch)?,
-                output: super::texture(&output).ok_or(RenderError::StaleTarget)?,
+                output: crate::resources::native::texture(&output)
+                    .ok_or(RenderError::StaleTarget)?,
             })
         } else {
             None
@@ -292,7 +269,12 @@ impl PreparedProvider for Binding {
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    fn record_native(&self, buffer: &super::CommandBuffer, values: NativeFrameValues, reset: bool) {
+    fn record_native(
+        &self,
+        buffer: &crate::resources::native::CommandBuffer,
+        values: NativeFrameValues,
+        reset: bool,
+    ) {
         let raw = self.raw.as_ref().expect("prepared MetalFX textures");
         self.extent
             .scaler

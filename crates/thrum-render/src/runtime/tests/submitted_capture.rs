@@ -1,7 +1,9 @@
 //! Real-Metal submitted-image identity, ordinary presenter and bounded leases.
 
 use super::*;
-use crate::{present::SurfaceProfile, runtime::SurfaceOutput, synthetic::CaptureSource};
+use crate::{
+    resources::presentation::SurfaceProfile, runtime::SurfaceOutput, synthetic::CaptureSource,
+};
 
 #[global_allocator]
 static ALLOCATOR: thrum_test_support::CountingAllocator = thrum_test_support::CountingAllocator;

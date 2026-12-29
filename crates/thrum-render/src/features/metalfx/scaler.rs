@@ -1,6 +1,6 @@
 //! Minimal binding for the classic MetalFX scaler from the Apple SDK.
-use super::super::{CommandBuffer, NativeFrameValues, Texture};
-use super::MetalFxProbe;
+use crate::render_config::display::MetalFxProbe;
+use crate::resources::native::{CommandBuffer, NativeFrameValues, Texture};
 use objc2::{
     msg_send,
     rc::Retained,

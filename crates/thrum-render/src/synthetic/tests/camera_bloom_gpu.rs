@@ -11,7 +11,7 @@ use crate::graph::{
     ResourceDescriptor, ResourceScope, TextureKind,
 };
 use crate::pass_key::PassKey;
-use crate::present::{SurfacePresenter, SurfaceProfile};
+use crate::resources::presentation::{SurfacePresenter, SurfaceProfile};
 use crate::synthetic::camera_bloom::{BloomPipelines, BloomResources, BloomTarget, Glow};
 use crate::test_device::Opened;
 use wgpu::util::DeviceExt;

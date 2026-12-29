@@ -9,6 +9,7 @@ use glam::{Mat4, Vec2, Vec3};
 use super::SyntheticView;
 use crate::atmosphere::overlay::ChartBindings;
 use crate::contribution::{QualityInvalidation, QualityKnob, QualitySettings};
+use crate::device::PipelineDevice;
 use crate::error::RenderError;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey,
@@ -16,7 +17,6 @@ use crate::graph::{
 };
 use crate::light_group as slots;
 use crate::pass_key::{PassKey, PipelineRole, stages::COPY_PASS};
-use crate::runtime::PipelineDevice;
 use crate::shaders::Shader;
 
 /// Maximum roughness at which a surface marches screen-space reflections.
@@ -381,8 +381,8 @@ pub(super) fn compose_reflections(mut source: String, charts: ChartBindings) -> 
 /// Prepared compute pipeline for keeping the view's last frame colour and depth.
 #[derive(Clone)]
 pub(super) struct Pipelines {
-    copy: crate::runtime::ComputePipeline,
-    layout: crate::runtime::PipelineInput<wgpu::BindGroupLayout>,
+    copy: crate::device::ComputePipeline,
+    layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
 }
 
 impl Pipelines {

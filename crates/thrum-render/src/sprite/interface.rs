@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     capabilities::DeviceContext,
+    command_recording::Instant,
     error::RenderError,
     graph::{
         Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, PassBody, PassScope,
@@ -15,7 +16,6 @@ use crate::{
     },
     pass_key::{PassKey, PipelineRole},
     render_config::SCENE_FORMAT,
-    runtime::Instant,
     timing::GpuTimings,
 };
 
@@ -296,7 +296,7 @@ pub(crate) fn sdr_view(texture: &wgpu::Texture) -> wgpu::TextureView {
 }
 
 pub(super) struct FloatStage {
-    pub(super) pipeline: crate::runtime::RenderPipeline,
+    pub(super) pipeline: crate::device::RenderPipeline,
     pub(super) bindings: SpriteBindings,
     extent: Option<[u32; 2]>,
 }

@@ -12,7 +12,7 @@ use crate::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     graph::{AccessKind, PassKind, ResourceDescriptor, ResourceScope},
     pass_key::PassKey,
-    present::SurfaceProfile,
+    resources::presentation::SurfaceProfile,
     runtime::{
         CaptureLimits, FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource, SurfaceOutput,
     },

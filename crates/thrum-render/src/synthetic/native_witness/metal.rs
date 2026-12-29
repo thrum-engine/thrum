@@ -6,7 +6,7 @@ use objc2_metal::{
     MTLComputePipelineState, MTLDevice, MTLLibrary, MTLOrigin, MTLSize,
 };
 
-use super::{CommandBuffer, Texture};
+use crate::resources::native::{CommandBuffer, Texture};
 
 #[derive(Clone)]
 pub(crate) struct Pipeline(Retained<ProtocolObject<dyn MTLComputePipelineState>>);

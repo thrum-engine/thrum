@@ -9,7 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use super::hit_radiance::HitRadianceProducts;
 use crate::atmosphere::EnvironmentProducts;
 use crate::binding;
-use crate::runtime::PipelineDevice;
+use crate::device::PipelineDevice;
 use crate::synthetic::{RenderError, SceneContext};
 
 /// Uniform header for one batch dispatch (16 bytes).
@@ -52,7 +52,7 @@ pub(crate) struct RayBatchResult {
 pub(in crate::synthetic) struct RayBatch {
     pub(in crate::synthetic) environment: EnvironmentProducts,
     batch_layout: wgpu::BindGroupLayout,
-    pipeline: crate::runtime::ComputePipeline,
+    pipeline: crate::device::ComputePipeline,
 }
 
 impl RayBatch {

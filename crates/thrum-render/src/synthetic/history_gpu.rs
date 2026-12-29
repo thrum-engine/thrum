@@ -19,7 +19,7 @@ pub(super) struct TransformHistory {
     read_groups: [wgpu::BindGroup; 2],
     write_groups: [wgpu::BindGroup; 2],
     serial_buffer: wgpu::Buffer,
-    pipeline: crate::runtime::ComputePipeline,
+    pipeline: crate::device::ComputePipeline,
     read_side: usize,
     next_serial: u64,
     submitted_serial: u64,
@@ -34,7 +34,7 @@ pub(super) struct TransformHistory {
 
 impl TransformHistory {
     pub(super) fn new(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
         instances: &wgpu::Buffer,
         mesh_vertices: &wgpu::Buffer,
@@ -71,7 +71,7 @@ impl TransformHistory {
     // One submission consumes the scene's serial uniform before the next
     // eye may write it. The two retained buffers themselves are per camera.
     fn with_serials(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
         instances: &wgpu::Buffer,
         mesh_vertices: &wgpu::Buffer,
@@ -179,7 +179,7 @@ impl TransformHistory {
     /// Keep this candidate's history/instance buffers, but sample the inherited arena.
     pub(super) fn rebind_mesh_vertices(
         &mut self,
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         instances: &wgpu::Buffer,
         vertices: &wgpu::Buffer,
     ) {
@@ -325,7 +325,7 @@ impl TransformHistory {
 }
 
 fn read_groups(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     layout: &wgpu::BindGroupLayout,
     instances: &wgpu::Buffer,
     buffers: &[wgpu::Buffer; 2],

@@ -74,7 +74,7 @@ use lighting::pack_frame_lighting;
 pub use lighting::{FrameLighting, PhotometricEnvironment, SyntheticLight};
 mod live_materials;
 mod look;
-use crate::runtime::RenderPipeline;
+use crate::device::RenderPipeline;
 mod mesh_arena;
 mod mesh_route;
 pub mod mesh_rows;
@@ -123,13 +123,13 @@ pub mod translucent;
 mod upload;
 mod view;
 mod view_storage;
-pub(crate) use crate::apple_tile::NativeFrame;
-pub use crate::apple_tile::metalfx::MetalFxProbe;
-use crate::apple_tile::{NativeBinding, NativeGraph, NativeProvider};
-pub use crate::apple_tile::{
+pub use crate::render_config::display::MetalFxProbe;
+pub use crate::render_config::display::{DisplayOverlay, Reconstruction, SdrToneMap};
+pub(crate) use crate::resources::native::NativeFrame;
+use crate::resources::native::{NativeBinding, NativeGraph, NativeProvider};
+pub use crate::resources::native::{
     NativeOutcome, NativeProviderReport, NativeSegment, NativeTwinSelection, TwinReason,
 };
-pub use crate::render_config::display::{DisplayOverlay, Reconstruction, SdrToneMap};
 pub use native_witness::{NativeWitness, NativeWitnessReport};
 pub use readback::{CaptureSource, PixelReadback};
 pub use temporal::TEMPORAL_WITNESS_JSON;
@@ -680,7 +680,7 @@ pub struct PreparedSynthetic {
     cube_draw: (std::ops::Range<u32>, i32),
     display: SdrToneStage,
     pub(crate) interface_inputs: Option<crate::sprite::interface::SpriteInputs>,
-    view_layout: crate::runtime::PipelineInput<wgpu::BindGroupLayout>,
+    view_layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
     view_entries: Vec<wgpu::BindGroupLayoutEntry>,
     view_buffer: wgpu::Buffer,
     view_stride: u32,
@@ -696,7 +696,7 @@ pub struct PreparedSynthetic {
     clusters: ClusterTable,
     cluster_compute: Option<ClusterCompute>,
     light: [wgpu::BindGroup; 2],
-    map_light_layout: crate::runtime::PipelineInput<wgpu::BindGroupLayout>,
+    map_light_layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
     materials: wgpu::BindGroup,
     laid: Option<laid::Grains>,
     /// For a scene whose things may wear a game's own shaders.
@@ -747,8 +747,8 @@ impl RecordFamily for SceneFamily {
 }
 
 type LateSurface<'a> = (
-    &'a crate::present::SurfacePresenter,
-    &'a crate::present::PresentationBinding,
+    &'a crate::resources::presentation::SurfacePresenter,
+    &'a crate::resources::presentation::PresentationBinding,
     &'a wgpu::TextureView,
     [u32; 2],
 );
@@ -2438,8 +2438,8 @@ impl OffscreenTarget {
     }
 
     /// What the last picture, of `view`, was drawn from.
-    pub(crate) fn drawn_from(&self, view: &SyntheticView) -> crate::runtime::Drawn<'_> {
-        crate::runtime::Drawn {
+    pub(crate) fn drawn_from(&self, view: &SyntheticView) -> crate::history::Drawn<'_> {
+        crate::history::Drawn {
             depth: &self.depth,
             motion: &self.motion_view,
             extent: self.drawn,

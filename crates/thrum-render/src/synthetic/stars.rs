@@ -33,7 +33,7 @@ pub(super) struct StarPrepared {
     catalogue: wgpu::Buffer,
     sampler: wgpu::Sampler,
     layout: wgpu::BindGroupLayout,
-    pipeline: crate::runtime::RenderPipeline,
+    pipeline: crate::device::RenderPipeline,
     count: u32,
     daylight: daylight::DaylightBound,
 }
@@ -45,7 +45,7 @@ pub(super) struct StarTarget {
 
 impl StarPrepared {
     pub(super) fn new(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         records: &[[f32; 4]],
         max_storage_bytes: u64,
         light: &DirectionalLight,

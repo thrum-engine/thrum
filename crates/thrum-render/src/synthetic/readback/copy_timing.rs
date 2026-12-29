@@ -10,7 +10,7 @@ const WORD_BYTES: u64 = 4;
 
 pub(crate) struct CopyTiming {
     pub(super) timings: GpuTimings,
-    pipeline: crate::runtime::ComputePipeline,
+    pipeline: crate::device::ComputePipeline,
     group: wgpu::BindGroup,
     input: wgpu::Buffer,
     output: wgpu::Buffer,
@@ -48,7 +48,7 @@ impl CopyTiming {
     fn new(
         cap: &DeviceContext,
         queue: &wgpu::Queue,
-        pipeline: &crate::runtime::ComputePipeline,
+        pipeline: &crate::device::ComputePipeline,
     ) -> Result<Self, TimingError> {
         let device = cap.site();
         let input = device.create_buffer(&wgpu::BufferDescriptor {

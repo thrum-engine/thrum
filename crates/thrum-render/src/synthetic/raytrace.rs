@@ -116,7 +116,7 @@ pub(super) async fn prepare(
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: Some(submitted),
-                timeout: Some(crate::runtime::GPU_WAIT),
+                timeout: Some(crate::device::GPU_WAIT),
             })
             .ok()?;
         Some(scene)

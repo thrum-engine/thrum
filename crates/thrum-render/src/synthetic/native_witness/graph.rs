@@ -1,4 +1,3 @@
-use crate::apple_tile::NativeGraph;
 use crate::error::RenderError;
 use crate::graph::PassBody;
 use crate::graph::{
@@ -6,6 +5,7 @@ use crate::graph::{
     TextureKind,
 };
 use crate::pass_key::PassKey;
+use crate::resources::native::NativeGraph;
 
 pub(super) fn append(
     graph: &mut FrameGraph,

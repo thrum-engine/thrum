@@ -112,13 +112,13 @@ impl SpriteScene {
     }
 }
 
-type Layout = crate::runtime::PipelineInput<wgpu::BindGroupLayout>;
-type Pipeline = crate::runtime::RenderPipeline;
+type Layout = crate::device::PipelineInput<wgpu::BindGroupLayout>;
+type Pipeline = crate::device::RenderPipeline;
 
 // Auto layouts bind inputs to one particular pipeline. Only scenes that
 // opt in need a common layout. Keep the resident textures and every frame
 // slot's bind group intact through changes and scene switches.
-fn shared_layout(device: &crate::runtime::PipelineDevice, lit: bool) -> Layout {
+fn shared_layout(device: &crate::device::PipelineDevice, lit: bool) -> Layout {
     use crate::{binding, records};
     use wgpu::ShaderStages as Stage;
     let mut entries: Vec<_> = (0..13)
@@ -173,13 +173,13 @@ struct Variant {
 }
 
 fn prepare_variant(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     format: wgpu::TextureFormat,
     label: &str,
     shared: &Layout,
     hook: Option<(&SpriteShader, u32)>,
     lit: bool,
-) -> (Variant, crate::runtime::PipelineInput<wgpu::ShaderModule>) {
+) -> (Variant, crate::device::PipelineInput<wgpu::ShaderModule>) {
     let extra = hook.and_then(|(shader, _)| shader.declared.prepare(device));
     let groups = [Some(&**shared), extra.as_ref().map(|(layout, _)| &**layout)];
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -208,7 +208,7 @@ pub(super) struct Pipelines {
 
 impl Pipelines {
     pub(super) fn prepare(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         format: wgpu::TextureFormat,
         label: &str,
         scene: &SpriteScene,
@@ -264,10 +264,16 @@ impl Pipelines {
             .map_or(&self.builtin, |variant| &variant.pipeline)
     }
 }
+pub(crate) enum UpdateError {
+    SlotLayout,
+    Hook(HookError),
+    Gpu(wgpu::Error),
+}
+
 #[cfg(target_arch = "wasm32")]
-type Validation = Pin<Box<dyn Future<Output = Option<crate::runtime::FrameError>>>>;
+type Validation = Pin<Box<dyn Future<Output = Option<UpdateError>>>>;
 #[cfg(not(target_arch = "wasm32"))]
-type Validation = Pin<Box<dyn Future<Output = Option<crate::runtime::FrameError>> + Send>>;
+type Validation = Pin<Box<dyn Future<Output = Option<UpdateError>> + Send>>;
 
 struct Candidate {
     owner: Arc<()>,
@@ -297,16 +303,13 @@ impl SpriteShaderUpdate {
         owner: &Arc<()>,
         pass: &mut SpritePass,
         scene: &mut SpriteScene,
-    ) -> Poll<Result<(), crate::runtime::FrameError>> {
-        use crate::runtime::FrameError;
+    ) -> Poll<Result<(), UpdateError>> {
         let Some(hooks) = pass
             .hooks
             .as_mut()
             .filter(|_| scene.shaders.len() == self.shaders.len())
         else {
-            return Poll::Ready(Err(FrameError::InvalidState(
-                "a sprite hook update must keep the prepared slots",
-            )));
+            return Poll::Ready(Err(UpdateError::SlotLayout));
         };
         if self
             .pending
@@ -339,10 +342,10 @@ impl SpriteShaderUpdate {
                     let error = validation.await?;
                     for (hook, module) in changed {
                         if let Some(why) = refusal(hook.declared.0.placed(), &module).await {
-                            return Some(FrameError::Scene(why.to_string()));
+                            return Some(UpdateError::Hook(why));
                         }
                     }
-                    Some(crate::error::RenderError::Gpu(error).into())
+                    Some(UpdateError::Gpu(error))
                 }),
             });
         }

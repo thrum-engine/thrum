@@ -5,7 +5,7 @@
 use super::{DevicePrepareInputs, FrameError, FrameSlot, FrameWorld, RenderWorld, SceneSource};
 use crate::{
     capabilities::DeviceContext,
-    present::{SurfacePresenter, SurfaceProfile},
+    resources::presentation::{SurfacePresenter, SurfaceProfile},
 };
 
 /// Predicted extra allocation. A shell can impose a smaller allowance than the

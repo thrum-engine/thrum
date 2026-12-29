@@ -1,7 +1,7 @@
 //! Coordinator admission and reporting for the optional native provider.
 use super::{FrameError, FrameSlot, FrameWorld, RenderWorld, SceneSource};
 use crate::{
-    apple_tile::{NativeFrame, NativeOutcome, NativeProviderReport},
+    resources::native::{NativeFrame, NativeOutcome, NativeProviderReport},
     synthetic::NativeWitnessReport,
 };
 
@@ -29,7 +29,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .three_d()?
             .native
             .as_ref()?;
-        crate::apple_tile::metalfx::last_encoded_reset(binding)
+        crate::features::metalfx::last_encoded_reset(binding)
     }
 
     /// Outcomes of the optional labelled native copy/select diagnostic.

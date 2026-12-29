@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     abi::InstanceRecord,
-    present::SurfaceProfile,
+    resources::presentation::SurfaceProfile,
     runtime::{PicturePart, SubmittedImage, SurfaceOutput},
 };
 

@@ -214,7 +214,7 @@ impl LightPacker {
 /// The light pass's prepared pipeline and light storage.
 pub(crate) struct LightPass {
     pub(crate) key: PipelineKey,
-    pipeline: crate::runtime::RenderPipeline,
+    pipeline: crate::device::RenderPipeline,
     buffer: wgpu::Buffer,
     packer: LightPacker,
     sharp: bool,
@@ -230,7 +230,7 @@ pub(crate) struct LightBindings {
 
 impl LightPass {
     pub(crate) fn prepare(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         lighting: SpriteLighting,
         key: PipelineKey,
         max_binding: u64,

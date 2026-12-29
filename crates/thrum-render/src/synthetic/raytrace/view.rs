@@ -2,12 +2,12 @@
 
 use super::super::{OUTPUT_FORMAT, RenderError, SceneContext};
 use crate::binding;
+use crate::device::PipelineDevice;
 use crate::graph::{CompiledPass, GraphColorAttachment};
-use crate::runtime::PipelineDevice;
 
 pub(in crate::synthetic) struct TracedView {
     layout: wgpu::BindGroupLayout,
-    pipeline: crate::runtime::RenderPipeline,
+    pipeline: crate::device::RenderPipeline,
 }
 
 impl TracedView {

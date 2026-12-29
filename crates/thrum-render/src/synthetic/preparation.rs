@@ -887,7 +887,7 @@ impl PreparedSynthetic {
             blend: None,
             write_mask: wgpu::ColorWrites::ALL,
         })];
-        let create_route_pipeline = |module: &crate::runtime::PipelineInput<wgpu::ShaderModule>,
+        let create_route_pipeline = |module: &crate::device::PipelineInput<wgpu::ShaderModule>,
                                      vertex_entry,
                                      primitive,
                                      draw| {
@@ -1252,7 +1252,7 @@ impl PreparedSynthetic {
         }
         Ok(Self {
             native: if scene.view.requests_metalfx() {
-                Some(crate::apple_tile::metalfx::Factory::new(
+                Some(crate::features::metalfx::Factory::new(
                     capabilities,
                     queue,
                     scene.view.metalfx_probe(),
@@ -1404,7 +1404,7 @@ impl PreparedSynthetic {
 // in the existing preparation transaction, and neither side can outlive it.
 #[cfg(native_pinned_metal)]
 fn prepare_pipeline_pair<A: Send, B: Send>(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     front: impl FnOnce() -> A + Send,
     two_sided: impl FnOnce() -> B + Send,
 ) -> Result<(A, B), RenderError> {
@@ -1429,7 +1429,7 @@ fn prepare_pipeline_pair<A: Send, B: Send>(
 
 #[cfg(native_pinned_metal)]
 fn run_pipeline_worker<T>(
-    device: &crate::runtime::PipelineDevice,
+    device: &crate::device::PipelineDevice,
     create: impl FnOnce() -> T,
 ) -> Result<T, RenderError> {
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);

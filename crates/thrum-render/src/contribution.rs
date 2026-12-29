@@ -378,7 +378,7 @@ pub struct SceneSurface<'a> {
     pub(crate) environment_light: &'a wgpu::Buffer,
     pub(crate) exposure: &'a [wgpu::Buffer; 2],
     /// The device every scene resource belongs to.
-    pub device: &'a crate::runtime::PipelineDevice,
+    pub device: &'a crate::device::PipelineDevice,
     /// Compare before reusing any GPU loan. The numeric generation alone is local to one host.
     pub device_key: &'a crate::capabilities::DeviceGeneration,
     /// Previously submitted products that this scene may reuse.
@@ -403,7 +403,7 @@ pub struct SceneSurface<'a> {
     /// Original material shader for a prepared field whose tick is dry.
     pub dry_shader_source: Option<&'a str>,
     /// The forward pipeline layout: view, light, material and instance groups.
-    pub pipeline_layout: &'a crate::runtime::PipelineInput<wgpu::PipelineLayout>,
+    pub pipeline_layout: &'a crate::device::PipelineInput<wgpu::PipelineLayout>,
     /// Group 0 (view) layout.
     pub view_layout: &'a wgpu::BindGroupLayout,
     /// The entries of [`Self::view_layout`], for counting a pipeline layout against the limits.
@@ -1806,9 +1806,9 @@ pub(crate) struct SurfaceParts {
     pub(crate) shader_config: crate::render_config::SceneShaderConfig,
     pub(crate) shader_source: String,
     pub(crate) dry_shader_source: Option<String>,
-    pub(crate) pipeline_layout: crate::runtime::PipelineInput<wgpu::PipelineLayout>,
-    pub(crate) light_layout: crate::runtime::PipelineInput<wgpu::BindGroupLayout>,
-    pub(crate) material_layout: crate::runtime::PipelineInput<wgpu::BindGroupLayout>,
+    pub(crate) pipeline_layout: crate::device::PipelineInput<wgpu::PipelineLayout>,
+    pub(crate) light_layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
+    pub(crate) material_layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
     pub(crate) fragment_entry: &'static str,
 }
 

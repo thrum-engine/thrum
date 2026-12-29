@@ -1,18 +1,18 @@
 //! A tiny second provider, driven through the real frame host and scene graph.
 use super::*;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-use crate::apple_tile::{self, CommandBuffer, Texture};
+use crate::resources::native::{CommandBuffer, Texture, texture as retain_texture};
 use crate::{
-    apple_tile::{
-        NativeBinding, NativeFrameValues, NativeGraph, NativeGraphInputs, NativePolicy,
-        NativePreparation, NativeProvider, NativeState, PreparedProvider,
-    },
     error::RenderError,
     graph::{
         Access, AccessKind, FrameGraph, GraphTextures, PassBody, PassScope, ResourceDescriptor,
         ResourceScope, TextureKind,
     },
     pass_key::PassKey,
+    resources::native::{
+        NativeBinding, NativeFrameValues, NativeGraph, NativeGraphInputs, NativePolicy,
+        NativePreparation, NativeProvider, NativeState, PreparedProvider,
+    },
     synthetic::{NativeOutcome, NativeSegment, NativeTwinSelection, TwinReason},
 };
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -120,7 +120,7 @@ impl Factory {
         let (prepared, raw) = {
             let mut prepared = prepared;
             let raw = prepared.prepare_metal(device, false, || {
-                let retain = |texture| apple_tile::texture(texture).ok_or(RenderError::StaleTarget);
+                let retain = |texture| retain_texture(texture).ok_or(RenderError::StaleTarget);
                 Ok::<_, RenderError>((
                     Raw {
                         source: retain(&source)?,

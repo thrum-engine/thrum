@@ -67,9 +67,9 @@ impl Declared {
 
     pub(super) fn prepare(
         &self,
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
     ) -> Option<(
-        crate::runtime::PipelineInput<wgpu::BindGroupLayout>,
+        crate::device::PipelineInput<wgpu::BindGroupLayout>,
         Box<ShaderValues>,
     )> {
         if self.size() == 0 {

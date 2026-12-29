@@ -148,3 +148,21 @@ impl ViewHistory {
         self.accepted
     }
 }
+
+/// What a picture was drawn from, as far as the one before it is made up from that.
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(dead_code, reason = "only MetalFX makes a picture up")
+)]
+pub(crate) struct Drawn<'a> {
+    pub(crate) depth: &'a wgpu::TextureView,
+    pub(crate) motion: &'a wgpu::TextureView,
+    /// How many pixels of both were drawn.
+    pub(crate) extent: [u32; 2],
+    /// How near the camera sees, its view from top to bottom in degrees and how much wider than high that is.
+    pub(crate) camera: Option<[f32; 3]>,
+    /// The seconds since the picture before.
+    pub(crate) seconds: f32,
+    /// Whether that one says nothing about this one.
+    pub(crate) reset: bool,
+}

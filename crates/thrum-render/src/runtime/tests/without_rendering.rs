@@ -4,7 +4,7 @@ use super::{
     FrameConfig, FrameWorld, RenderWorld, SourceTick, StaticScene, SyntheticScene, device,
 };
 use crate::{
-    present::SurfaceProfile,
+    resources::presentation::SurfaceProfile,
     runtime::{FrameError, SurfaceOutput},
 };
 use std::{num::NonZeroU32, time::Duration};

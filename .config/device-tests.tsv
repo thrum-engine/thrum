@@ -161,7 +161,6 @@ thrum-land-gpu::it	thick_grass_gpu::a_full_field_is_the_same_in_every_picture	wo
 thrum-land-gpu::it	thick_grass_gpu::flowers_stand_on_every_piece_of_a_field_that_has_them	workspace
 thrum-land-gpu::it	thick_grass_gpu::no_blade_comes_up_through_a_floor	workspace
 thrum-land-gpu::it	thick_grass_gpu::tall_grass_stands_round_who_walks_through_it_and_looks_up	workspace
-thrum-render	apple_tile::metalfx::tests::same_sized_player_views_must_not_share_a_temporal_scaler	workspace
 thrum-render	atmosphere::gpu::tests::aerial::aerial_storage_matches_float32_transport_and_consumer_units	feature:thrum-render:creation-counters, workspace
 thrum-render	atmosphere::gpu::tests::aerial::finite_night_radiance_survives_the_aerial_composite	feature:thrum-render:creation-counters, workspace
 thrum-render	atmosphere::gpu::tests::aerial_ground::above_ground_bytes_preserved	feature:thrum-render:creation-counters, workspace
@@ -201,6 +200,7 @@ thrum-render	atmosphere::tests::orthographic_sky_keeps_a_finite_solar_disk	featu
 thrum-render	atmosphere::tests::portable_lut_graph_renders_live_sun_and_rejects_mode_changes	feature:thrum-render:creation-counters, workspace
 thrum-render	binding::tests::a_device_accepts_a_layout_of_every_portable_kind	feature:thrum-render:creation-counters, workspace
 thrum-render	contribution::list::tests::every_hook_reaches_a_member_behind_the_list	feature:thrum-render:creation-counters, workspace
+thrum-render	features::metalfx::tests::same_sized_player_views_must_not_share_a_temporal_scaler	workspace
 thrum-render	runtime::tests::changing_mapping_at_a_fixed_world_source_reextracts_and_uploads_the_new_rows	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::a_missing_surface_binding_has_one_drop_and_one_scene_commit_on_both_routes	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::a_refused_contribution_keeps_the_prepared_replacement_usable	feature:thrum-render:creation-counters, workspace

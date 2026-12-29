@@ -11,6 +11,7 @@ use super::{
 use crate::{
     binding,
     contribution::{QualityInvalidation, QualityKnob, QualitySettings},
+    device::PipelineDevice,
     error::RenderError,
     graph::{
         Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey,
@@ -18,7 +19,6 @@ use crate::{
     },
     pass_key::{PassKey, PipelineRole},
     records::AmbientFrame,
-    runtime::PipelineDevice,
     shaders::Shader,
 };
 
@@ -54,12 +54,12 @@ pub(super) fn settings() -> QualitySettings {
 
 #[derive(Clone)]
 pub(super) struct Pipelines {
-    stages: [crate::runtime::ComputePipeline; 4],
-    layouts: [crate::runtime::PipelineInput<wgpu::BindGroupLayout>; 4],
+    stages: [crate::device::ComputePipeline; 4],
+    layouts: [crate::device::PipelineInput<wgpu::BindGroupLayout>; 4],
     /// LIGHTING's bounce resolve, present only when the scene selects the bounce.
     bounce: Option<(
-        crate::runtime::ComputePipeline,
-        crate::runtime::PipelineInput<wgpu::BindGroupLayout>,
+        crate::device::ComputePipeline,
+        crate::device::PipelineInput<wgpu::BindGroupLayout>,
     )>,
     /// Whether the occlusion value is the scene's ambient occlusion. A pass
     /// prepared for the bounce alone leaves the light step's contact at one.

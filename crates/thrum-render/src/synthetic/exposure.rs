@@ -161,7 +161,7 @@ pub(super) struct ExposureResolve {
     pub(super) policy: wgpu::Buffer,
     pub(super) samples: [wgpu::Buffer; 2],
     groups: [wgpu::BindGroup; 2],
-    pipeline: crate::runtime::ComputePipeline,
+    pipeline: crate::device::ComputePipeline,
     sun_path: Option<wgpu::BindGroup>,
     /// The camera's eye, which moves nothing until a scene prepares its meter.
     pub(super) eye: wgpu::Buffer,
@@ -184,7 +184,7 @@ impl ExposureResolve {
     }
 
     pub(super) fn new(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         directional: &wgpu::Buffer,
         environment_light: &wgpu::Buffer,
         serials: &wgpu::Buffer,
@@ -206,7 +206,7 @@ impl ExposureResolve {
     }
 
     pub(super) fn prepare(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         directional: &wgpu::Buffer,
         environment_light: &wgpu::Buffer,
         serials: &wgpu::Buffer,

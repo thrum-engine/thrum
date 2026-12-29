@@ -89,3 +89,26 @@ impl std::fmt::Display for CameraStage {
         f.write_str(self.name())
     }
 }
+
+/// Deliberate control arms for MetalFX target qualification.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MetalFxProbe {
+    /// Encode the production inputs and reset decision.
+    #[default]
+    None,
+    /// Reverse both motion axes without altering the scene.
+    #[cfg(feature = "creation-counters")]
+    ReverseMotion,
+    /// Reverse only the horizontal sampling offset.
+    #[cfg(feature = "creation-counters")]
+    ReverseJitterX,
+    /// Reverse only the vertical sampling offset.
+    #[cfg(feature = "creation-counters")]
+    ReverseJitterY,
+    /// Suppress resets after the first native encode.
+    #[cfg(feature = "creation-counters")]
+    SkipReset,
+    /// Suppress the reset on the first native encode of a new scaler.
+    #[cfg(feature = "creation-counters")]
+    SkipFirstReset,
+}

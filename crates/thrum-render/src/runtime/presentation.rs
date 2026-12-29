@@ -3,7 +3,7 @@ use super::{
     DriveReport, FrameSlot, FrameTarget, FrameWorld, PreparedRenderer, RenderWorld, SceneSource,
     SurfaceFault, SurfaceOutput,
 };
-use crate::{error::RenderError, present::SurfacePresenter};
+use crate::{error::RenderError, resources::presentation::SurfacePresenter};
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Headroom consumed by the current display mode, with 1.0 as SDR white.

@@ -9,13 +9,13 @@ use crate::timing::GpuTimings;
 
 pub(super) struct ClusterCompute {
     pub(super) bounds: wgpu::Buffer,
-    pipeline: crate::runtime::ComputePipeline,
+    pipeline: crate::device::ComputePipeline,
     group: wgpu::BindGroup,
 }
 
 impl ClusterCompute {
     pub(super) fn new(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         bounds: wgpu::Buffer,
         heads: &wgpu::Buffer,
         indices: &wgpu::Buffer,

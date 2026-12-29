@@ -1,6 +1,6 @@
 //! Minimal binding for the MetalFX frame interpolator from the Apple SDK, which makes a picture up
 //! between two that were drawn.
-use super::super::{CommandBuffer, Texture};
+use crate::resources::native::{CommandBuffer, Texture};
 use objc2::{
     msg_send,
     rc::Retained,

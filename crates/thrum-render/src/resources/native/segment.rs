@@ -2,7 +2,6 @@
 use crate::{
     capabilities::{DeviceContext, Recipe},
     error::RenderError,
-    graph::{FrameGraph, GraphTextures, PassBody, ResourceId},
 };
 use std::{
     any::Any,
@@ -95,52 +94,12 @@ impl NativeSegment {
     }
 }
 
-/// Scene routing for the provider's declared resources. The segment does not
-/// interpret this layout; the provider binds the resources it declared.
-pub(crate) struct NativeGraph {
-    pub(crate) pass: usize,
-    pub(crate) output: ResourceId,
-    pub(crate) history: Option<ResourceId>,
-    pub(crate) extent: [u32; 2],
-    /// Additional resources, in the provider's own bind order.
-    pub(crate) bindings: Vec<ResourceId>,
-}
-
 /// Values sampled for one candidate, independent of the prepared texture sizes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct NativeFrameValues {
     pub(crate) content_origin: [u32; 2],
     pub(crate) content_extent: [u32; 2],
     pub(crate) raster_jitter: [f32; 2],
-}
-
-/// Scene inputs and the portable reconstruction pass, when it supplies a twin.
-pub(crate) struct NativeGraphInputs<'a> {
-    pub(crate) attachments: [&'a ResourceId; 4],
-    pub(crate) exposure: &'a ResourceId,
-    pub(crate) reconstruction_twin: Option<(ResourceId, PassBody)>,
-}
-
-/// Provider configuration and graph declaration, shared by the view's slots.
-pub(crate) trait NativeProvider: wgpu::WasmNotSendSync {
-    /// The provider for pictures that are always drawn at their output's size, where it is another.
-    fn for_whole_pictures(&self) -> Option<Arc<dyn NativeProvider>> {
-        None
-    }
-
-    fn declare(
-        &self,
-        graph: &mut FrameGraph,
-        inputs: NativeGraphInputs<'_>,
-        extent: [u32; 2],
-    ) -> Result<NativeGraph, RenderError>;
-
-    fn bind(
-        &self,
-        textures: &GraphTextures,
-        graph: &NativeGraph,
-        view: crate::history::RenderViewId,
-    ) -> Result<Arc<NativeBinding>, RenderError>;
 }
 
 /// Prepared resources for one slot. A recording hook may only record on the
@@ -210,7 +169,7 @@ impl NativePreparation {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(crate) fn prepare_metal<T, E>(
         &mut self,
-        site: &crate::runtime::PipelineDevice,
+        site: &crate::device::PipelineDevice,
         counted: bool,
         prepare: impl FnOnce() -> Result<(T, std::time::Duration), E>,
     ) -> Option<T> {

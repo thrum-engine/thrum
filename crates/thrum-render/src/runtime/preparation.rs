@@ -10,7 +10,7 @@ use crate::contribution::FeatureEntry;
 use crate::{
     capabilities::{DeviceContext, RayStructureSelection},
     contribution::ContributionPasses,
-    present::{SurfacePresenter, SurfaceProfile},
+    resources::presentation::{SurfacePresenter, SurfaceProfile},
     solid::Solid,
     sprite::{PreparedSprites, SpriteTarget, interface::SpriteInputs},
     synthetic::{

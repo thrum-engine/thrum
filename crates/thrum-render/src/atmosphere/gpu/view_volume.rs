@@ -202,7 +202,7 @@ fn twilight_history_stale(previous: [f32; 3], current: [f32; 3]) -> bool {
 
 #[derive(Clone)]
 pub(crate) struct ViewVolume {
-    pipeline: crate::runtime::ComputePipeline,
+    pipeline: crate::device::ComputePipeline,
     scene_layout: wgpu::BindGroupLayout,
     groups: [wgpu::BindGroup; 2],
     compare: Option<wgpu::Sampler>,
@@ -447,7 +447,7 @@ impl ViewVolume {
     }
 
     pub(super) fn new(
-        device: &crate::runtime::PipelineDevice,
+        device: &crate::device::PipelineDevice,
         air: &super::AtmospherePrepared,
         cascades: bool,
         cloud: Option<(&SunOpticalDepth, &CloudPrepared)>,

@@ -17,13 +17,13 @@ use super::{
 };
 use crate::{
     binding,
+    device::{PipelineDevice, RenderPipeline},
     graph::{
         Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
         ResourceId, ResourceScope, TextureKind,
     },
     pass_key::{PassKey, PipelineRole},
     pick::{PickPass, PickView, Thing},
-    runtime::{PipelineDevice, RenderPipeline},
     shaders::Shader,
 };
 

@@ -5,7 +5,7 @@ use crate::binding;
 use std::sync::{Arc, Mutex};
 
 use super::PreparedSynthetic;
-use crate::runtime::PipelineDevice;
+use crate::device::PipelineDevice;
 
 /// Opt-in observer for mesh structure builds recorded on one device.
 #[derive(Clone)]
@@ -13,8 +13,8 @@ pub struct RayBuildProbe(Arc<Probe>);
 
 struct Probe {
     device: wgpu::Device,
-    marker: crate::runtime::ComputePipeline,
-    consumer: crate::runtime::ComputePipeline,
+    marker: crate::device::ComputePipeline,
+    consumer: crate::device::ComputePipeline,
     binding: wgpu::BindGroup,
     samples: Mutex<Vec<RayBuildSample>>,
 }

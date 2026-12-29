@@ -8,7 +8,7 @@ use super::{
 use crate::{
     capabilities::DeviceContext,
     contribution::ContributionPasses,
-    present::{SurfacePresenter, SurfaceProfile},
+    resources::presentation::{SurfacePresenter, SurfaceProfile},
     synthetic::{FrameLighting, RetainedRayMeshes, SyntheticScene},
 };
 use std::sync::Arc;

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     error::RenderError,
-    present::{PresentError, SurfacePresenter},
+    resources::presentation::{PresentError, SurfacePresenter},
     runtime::{FrameTarget, SpriteSceneRequests, SurfaceFault, SurfaceOutput},
     sprite::{EmbeddedSheet, SpriteRect, SpriteScene},
     timing::{GpuTimings, TimingError},
