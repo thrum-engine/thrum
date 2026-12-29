@@ -8,7 +8,6 @@ use super::super::{
 };
 use super::ambient;
 use crate::binding;
-use crate::contribution::{QualityInvalidation, QualityKnob, QualitySettings};
 use crate::device::PipelineDevice;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphTextures, PassBody, PassScope, PipelineKey,
@@ -16,6 +15,7 @@ use crate::graph::{
 };
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::SoftSunFrame;
+use crate::resources::quality::{QualityInvalidation, QualityKnob, QualitySettings};
 use crate::shaders::wgsl;
 
 const TILE: u32 = 8;

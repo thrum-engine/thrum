@@ -7,12 +7,12 @@ use crate::error::RenderError;
 use crate::graph::PassBody;
 use crate::pass_key::{AtmosphereStage, PassKey, SecondaryStage};
 use crate::{
+    atmosphere::camera::Camera,
     graph::{
         Access, AccessKind, CompiledPass, FrameGraph, PassScope, PipelineKey, ResourceDescriptor,
         ResourceScope,
     },
     shader_constants::AERIAL_WORKGROUP_EDGE,
-    synthetic::SyntheticView,
 };
 use std::collections::BTreeSet;
 
@@ -138,15 +138,13 @@ impl SecondaryAerial {
         &self,
         queue: &wgpu::Queue,
         world: &AtmospherePrepared,
-        view: &SyntheticView,
+        view: &Camera,
         observer_world_height: f32,
     ) {
         let camera_height = world
             .pending_sky
             .as_ref()
-            .map_or(world.frame.camera_altitude_m, |(camera, _)| {
-                camera.camera_position()[1]
-            });
+            .map_or(world.frame.camera_altitude_m, |camera| camera.height);
         let datum = world.frame.camera_altitude_m - camera_height;
         let mut frame = world.frame;
         frame.camera_altitude_m = (observer_world_height + datum).clamp(0.0, 100_000.0);

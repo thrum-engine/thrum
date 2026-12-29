@@ -45,7 +45,7 @@ impl Judged {
         let pictures: Vec<_> = pictures
             .iter()
             .map(|shader| {
-                let text = crate::synthetic::display::made::source(Some(shader), true);
+                let text = crate::shaders::display::made(Some(shader), true);
                 (shader.clone(), module(text))
             })
             .collect();

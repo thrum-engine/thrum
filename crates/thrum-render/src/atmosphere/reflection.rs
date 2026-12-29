@@ -56,13 +56,13 @@ impl ReflectionFilter {
     }
 
     /// The quality control that chooses the filter, holding the shipped choice.
-    pub(super) fn knob() -> crate::contribution::QualityKnob {
-        crate::contribution::QualityKnob {
+    pub(super) fn knob() -> crate::resources::quality::QualityKnob {
+        crate::resources::quality::QualityKnob {
             name: Self::KNOB.into(),
             effect: "Sky reflection filter: 0 reads a prepared mip chain, 1 sums the original full-resolution taps",
             value: u32::from(Self::default() == Self::Full),
             range: 0..=1,
-            invalidation: crate::contribution::QualityInvalidation::None,
+            invalidation: crate::resources::quality::QualityInvalidation::None,
             governor_steps: None,
         }
     }

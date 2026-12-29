@@ -45,7 +45,7 @@ impl Probe {
             queue,
             1,
             frame(45.0, 2.0),
-            &SyntheticView::default(),
+            &SyntheticView::default().atmosphere_camera(),
             &environment,
             &super::super::sky_samples(device),
         );
@@ -80,7 +80,7 @@ impl Probe {
         self.atmosphere.update(
             queue,
             frame(sun_degrees, height),
-            &SyntheticView::default(),
+            &SyntheticView::default().atmosphere_camera(),
             [1, 1],
             None,
         );
@@ -133,8 +133,13 @@ impl Probe {
     ) -> NightSky {
         let day = frame(45.0, height);
         let frame = if enabled { day.with_nightglow() } else { day };
-        self.atmosphere
-            .update(queue, frame, &SyntheticView::default(), [1, 1], None);
+        self.atmosphere.update(
+            queue,
+            frame,
+            &SyntheticView::default().atmosphere_camera(),
+            [1, 1],
+            None,
+        );
         let texture = &self.atmosphere.textures.sky_view;
         let snapshot = Snapshot::new(device, &self.reader, texture);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());

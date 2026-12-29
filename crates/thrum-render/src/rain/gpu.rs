@@ -444,7 +444,7 @@ fn prepare_main_pipeline(
             ),
         ],
     });
-    let module = crate::shaders::compile_effect(device, PASS, &source(light));
+    let module = crate::shaders::compile_effect(device, PASS, source(light));
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(PASS),
         bind_group_layouts: &[
@@ -515,7 +515,7 @@ fn prepare_blur_pipeline(surface: &SceneSurface<'_>) -> (wgpu::BindGroupLayout, 
             ),
         ],
     });
-    let module = crate::shaders::compile_effect(device, SHAFTS_BLUR_PASS, &shafts_blur_source());
+    let module = crate::shaders::compile_effect(device, SHAFTS_BLUR_PASS, shafts_blur_source());
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(SHAFTS_BLUR_PASS),
         bind_group_layouts: &[
@@ -634,7 +634,7 @@ fn prepare_shaft_trace(
             ],
         });
         let module =
-            crate::shaders::compile_effect(device, SHAFTS_PASS, &shafts_render_source(light));
+            crate::shaders::compile_effect(device, SHAFTS_PASS, shafts_render_source(light));
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(SHAFTS_PASS),
             bind_group_layouts: &[

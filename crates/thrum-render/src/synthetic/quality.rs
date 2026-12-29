@@ -1,7 +1,7 @@
 //! The quality controls of the parts of a prepared scene that keep settings of their own.
 
 use super::PreparedSynthetic;
-use crate::contribution::{QualityError, QualityKnob, QualitySettings};
+use crate::resources::quality::{QualityError, QualityKnob, QualitySettings};
 
 impl PreparedSynthetic {
     pub(crate) fn lamp_quality(&self) -> &[QualityKnob] {

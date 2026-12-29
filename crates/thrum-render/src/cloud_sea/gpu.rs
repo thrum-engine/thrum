@@ -86,7 +86,7 @@ impl Drawer {
         let light = surface.late_light_source().ok_or(FrameError::InvalidState(
             "a sea of cloud needs a scene with a sky",
         ))?;
-        let module = crate::shaders::compile_effect(device, PASS, &source(&light));
+        let module = crate::shaders::compile_effect(device, PASS, source(&light));
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(PASS),
             bind_group_layouts: &[

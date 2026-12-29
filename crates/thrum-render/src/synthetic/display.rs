@@ -11,7 +11,6 @@ use crate::graph::{
 use crate::pass_key::PassKey;
 use crate::render_config::{DisplayOverlay, SdrToneMap};
 use crate::shader_constants::DISPLAY_OVERLAY_SHIFT;
-use crate::shaders::wgsl;
 use crate::timing::GpuTimings;
 
 pub(crate) mod edr;
@@ -32,54 +31,8 @@ pub(super) fn display_selectors(tone_map: SdrToneMap, overlay: DisplayOverlay) -
     tone_map as u32 | (overlay as u32) << DISPLAY_OVERLAY_SHIFT
 }
 
-/// The text of a display pass. `$picture` says how it reads the scene and what film that lands on, and
-/// `glow` that the lens's glow is added.
-macro_rules! display_text {
-    ($picture:expr) => {
-        display_text!(@ $picture, wgsl!("synthetic/display/no_glow.wgsl"))
-    };
-    ($picture:expr, glow) => {
-        display_text!(
-            @ $picture,
-            concat!(
-                wgsl!("synthetic/camera_bloom/source.wgsl"),
-                "\n",
-                wgsl!("synthetic/display/glow.wgsl")
-            )
-        )
-    };
-    (@ $picture:expr, $glow:expr) => {
-        concat!(
-            wgsl!("synthetic/display/srgb.wgsl"),
-            "\n",
-            wgsl!("synthetic/display/neutral_highlights.wgsl"),
-            "\n",
-            wgsl!("synthetic/display/filmic.wgsl"),
-            "\n",
-            wgsl!("synthetic/display/standard.wgsl"),
-            "\n",
-            wgsl!("synthetic_display.wgsl"),
-            "\n",
-            $glow,
-            "\n",
-            $picture
-        )
-    };
-}
-use display_text;
-
-pub(crate) const SHADER: &str = display_text!(wgsl!("synthetic/display/plain.wgsl"));
-/// The same for a picture with a glow.
-pub(crate) const GLOW_SHADER: &str = display_text!(wgsl!("synthetic/display/plain.wgsl"), glow);
-
 /// The uniform record a lens reads.
 const LENS_BYTES: u64 = 32;
-
-pub(crate) const DISPLAY_REFERRED_SHADER: &str = concat!(
-    wgsl!("synthetic/display/srgb.wgsl"),
-    "\n",
-    wgsl!("synthetic/display/display_referred.wgsl"),
-);
 
 pub(crate) const DISPLAY_REFERRED_PASS: &str = PassKey::DisplayReferred.constant_name();
 

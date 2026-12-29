@@ -83,7 +83,7 @@ fn policy_shader_layouts_validate_without_a_device() {
             ][..],
         ),
         (
-            crate::synthetic::display::SHADER,
+            crate::shaders::display::SHADER,
             &[("ExposureSample", 32)][..],
         ),
     ] {

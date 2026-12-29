@@ -8,10 +8,10 @@ use super::normals::RayNormals;
 use crate::atmosphere::EnvironmentProducts;
 use crate::binding;
 use crate::capabilities::RayProvider;
-use crate::contribution::{QualityInvalidation, QualityKnob, QualitySettings};
 use crate::device::PipelineDevice;
 use crate::graph::{CompiledPass, GraphColorAttachment};
 use crate::records::{RayHitConfig, RayHitRecord, RayNode, RayThing};
+use crate::resources::quality::{QualityInvalidation, QualityKnob, QualitySettings};
 use crate::shaders::wgsl;
 use crate::synthetic::cluster::HIT_LAMP_LANES;
 use crate::synthetic::{RenderError, SCENE_FORMAT, SceneContext};
@@ -43,7 +43,7 @@ const OPEN_SKY: &str = "fn ray_hit_indirect_irradiance(_world_point: vec3<f32>, 
 impl HitRadianceProducts {
     /// WGSL extension directive that must appear at the top of any shader composing
     /// [`Self::shader_source`].
-    pub const SHADER_ENABLE: &'static str = "enable wgpu_ray_query;\n";
+    pub const SHADER_ENABLE: &'static str = crate::shaders::RAY_QUERY_ENABLE;
 
     /// Entries of [`Self::layout`], for checking pipeline layouts against device limits.
     #[must_use]

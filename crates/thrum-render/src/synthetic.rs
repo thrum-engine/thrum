@@ -68,7 +68,7 @@ pub(crate) mod frame_stats;
 mod history_gpu;
 pub mod laid;
 mod lamp_shadows;
-pub(crate) use lamp_shadows::{CASTER_BITS as LAMP_CASTER_BITS, MAPS as LAMP_MAPS};
+pub(crate) use lamp_shadows::MAPS as LAMP_MAPS;
 mod lighting;
 use lighting::pack_frame_lighting;
 pub use lighting::{FrameLighting, PhotometricEnvironment, SyntheticLight};
@@ -1362,7 +1362,7 @@ impl PreparedSynthetic {
 
     /// Runtime controls for the prepared Sun penumbra.
     #[must_use]
-    pub fn sun_penumbra_quality(&self) -> &[crate::contribution::QualityKnob] {
+    pub fn sun_penumbra_quality(&self) -> &[crate::resources::quality::QualityKnob] {
         self.soft_sun
             .as_ref()
             .map_or(&[], |soft| soft.settings.knobs())
@@ -1372,7 +1372,7 @@ impl PreparedSynthetic {
         &mut self,
         name: &str,
         value: u32,
-    ) -> Option<Result<(), crate::contribution::QualityError>> {
+    ) -> Option<Result<(), crate::resources::quality::QualityError>> {
         self.soft_sun
             .as_mut()
             .filter(|soft| soft.settings.knobs().iter().any(|knob| knob.name == name))
@@ -1393,14 +1393,14 @@ impl PreparedSynthetic {
     pub fn set_sun_penumbra_for_probe(
         &mut self,
         enabled: bool,
-    ) -> Result<(), crate::contribution::QualityError> {
+    ) -> Result<(), crate::resources::quality::QualityError> {
         self.set_sun_penumbra_quality(raytrace::soft::SoftSun::PENUMBRA, u32::from(enabled))
-            .ok_or(crate::contribution::QualityError::NoContribution)??;
+            .ok_or(crate::resources::quality::QualityError::NoContribution)??;
         self.commit_sun_penumbra_quality();
         Ok(())
     }
 
-    pub(crate) fn atmosphere_quality(&self) -> &[crate::contribution::QualityKnob] {
+    pub(crate) fn atmosphere_quality(&self) -> &[crate::resources::quality::QualityKnob] {
         self.atmosphere
             .as_ref()
             .map_or(&[], AtmospherePrepared::quality)
@@ -1410,7 +1410,7 @@ impl PreparedSynthetic {
         &mut self,
         name: &str,
         value: u32,
-    ) -> Option<Result<(), crate::contribution::QualityError>> {
+    ) -> Option<Result<(), crate::resources::quality::QualityError>> {
         self.atmosphere.as_mut()?.set_quality(name, value)
     }
 
@@ -1654,7 +1654,7 @@ impl PreparedSynthetic {
             atmosphere.update(
                 queue,
                 frame,
-                &view,
+                &view.atmosphere_camera(),
                 drawn,
                 scene
                     .sun_optical_depth

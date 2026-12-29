@@ -207,7 +207,11 @@ impl Prepared {
             immediate_size: 0,
         });
         let pipeline = |forward: &str| {
-            let module = crate::shaders::compile_surface_light(device, forward, in_shadow);
+            let module = crate::shaders::compile_effect(
+                device,
+                "light on shaded surfaces",
+                lit_source(forward, in_shadow),
+            );
             device.render(&wgpu::RenderPipelineDescriptor {
                 label: Some("light on shaded surfaces"),
                 layout: Some(&pipeline_layout),

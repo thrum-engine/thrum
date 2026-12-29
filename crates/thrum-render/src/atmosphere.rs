@@ -6,6 +6,7 @@ use glam::Vec3;
 
 use crate::error::RenderError;
 
+pub(crate) mod camera;
 mod catalogue;
 mod cloud;
 mod environment;

@@ -335,7 +335,12 @@ impl SpritePass {
         let shader = match (hook, lit) {
             (None, false) => crate::shaders::FlatShader::Sprite.compile(device, label),
             (None, true) => crate::shaders::FlatShader::SpriteLit.compile(device, label),
-            (Some((hook, _)), lit) => crate::shaders::compile_sprite_hook(device, label, hook, lit),
+            (Some((hook, _)), true) => {
+                crate::shaders::compile_effect(device, label, hook.lit_source())
+            }
+            (Some((hook, _)), false) => {
+                crate::shaders::compile_effect(device, label, hook.source())
+            }
         };
         // Retained world slots precede the per-frame rows even when their
         // draw order interleaves. Specialize only the optional hook pipeline.

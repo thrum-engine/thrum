@@ -946,7 +946,7 @@ impl SceneContext<'_> {
                     .atmosphere
                     .as_ref()
                     .ok_or(RenderError::GraphPassMismatch)?;
-                aerial.update(&slot.queue, world, &view, observer);
+                aerial.update(&slot.queue, world, &view.atmosphere_camera(), observer);
                 aerial.encode(
                     self.encoder,
                     self.generation,

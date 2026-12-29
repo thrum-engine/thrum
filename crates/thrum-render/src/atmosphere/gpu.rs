@@ -9,7 +9,10 @@ use crate::graph::{CompiledPass, PipelineKey};
 use crate::pass_key::{AtmosphereStage, PipelineRole, REFLECTION_MIPS};
 use crate::shaders::wgsl;
 use crate::timing::GpuTimings;
-use crate::{render_config::DEPTH_FORMAT, synthetic::SyntheticView};
+use crate::{
+    atmosphere::camera::{Camera, SkySample},
+    render_config::DEPTH_FORMAT,
+};
 
 use super::{
     AtmosphereFrame,
@@ -116,8 +119,8 @@ pub(crate) struct AtmospherePrepared {
     chart_stages: Charts<(crate::device::ComputePipeline, wgpu::BindGroup)>,
     aerosol_chart_stages: Option<Box<Charts<(crate::device::ComputePipeline, wgpu::BindGroup)>>>,
     sky_motion: wgpu::Buffer,
-    submitted_sky: Option<(SyntheticView, [f32; 3])>,
-    pending_sky: Option<(SyntheticView, [f32; 3])>,
+    submitted_sky: Option<SkySample>,
+    pending_sky: Option<SkySample>,
     sky_pipeline: crate::device::RenderPipeline,
     sky_groups: [wgpu::BindGroup; 2],
     sky_draws: Option<[wgpu::RenderBundle; 2]>,
@@ -136,7 +139,7 @@ pub(crate) struct AtmospherePrepared {
     resident_aerial_sun: [f32; 3],
     pending_aerial_dependencies: [[u32; 4]; 5],
     aerial_sky_dirty: bool,
-    aerial_quality: crate::contribution::QualitySettings,
+    aerial_quality: crate::resources::quality::QualitySettings,
     aerial_age: u32,
     pending_aerial_age: u32,
 }
@@ -165,7 +168,7 @@ impl AtmospherePrepared {
         }
     }
 
-    pub(crate) fn quality(&self) -> &[crate::contribution::QualityKnob] {
+    pub(crate) fn quality(&self) -> &[crate::resources::quality::QualityKnob] {
         self.aerial_quality.knobs()
     }
 
@@ -173,7 +176,7 @@ impl AtmospherePrepared {
         &mut self,
         name: &str,
         value: u32,
-    ) -> Option<Result<(), crate::contribution::QualityError>> {
+    ) -> Option<Result<(), crate::resources::quality::QualityError>> {
         self.quality()
             .iter()
             .any(|knob| knob.name == name)
@@ -220,7 +223,7 @@ impl AtmospherePrepared {
         queue: &wgpu::Queue,
         generation: u64,
         frame: AtmosphereFrame,
-        view: &SyntheticView,
+        view: &Camera,
         environment_light: &wgpu::Buffer,
         exposure_samples: &[wgpu::Buffer; 2],
     ) -> Self {
@@ -245,7 +248,7 @@ impl AtmospherePrepared {
         queue: &wgpu::Queue,
         generation: u64,
         frame: AtmosphereFrame,
-        view: &SyntheticView,
+        view: &Camera,
         environment_light: &wgpu::Buffer,
         exposure_samples: &[wgpu::Buffer; 2],
         world_light: Option<(&wgpu::Buffer, Option<&super::CloudPrepared>)>,
@@ -499,21 +502,21 @@ impl AtmospherePrepared {
             resident_aerial_sun: frame.toward_sun,
             pending_aerial_dependencies: [[0; 4]; 5],
             aerial_sky_dirty: false,
-            aerial_quality: crate::contribution::QualitySettings::new(vec![
-                crate::contribution::QualityKnob {
+            aerial_quality: crate::resources::quality::QualitySettings::new(vec![
+                crate::resources::quality::QualityKnob {
                     name: "atmosphere.aerial cadence".into(),
                     effect: "Primary aerial lookup update interval in submitted frames",
                     value: 1,
                     range: 1..=4,
-                    invalidation: crate::contribution::QualityInvalidation::Age,
+                    invalidation: crate::resources::quality::QualityInvalidation::Age,
                     governor_steps: Some([1, 2, 4]),
                 },
-                crate::contribution::QualityKnob {
+                crate::resources::quality::QualityKnob {
                     name: "atmosphere.chart cadence".into(),
                     effect: "Sun-following chart refresh interval in submitted frames",
                     value: 1,
                     range: 1..=8,
-                    invalidation: crate::contribution::QualityInvalidation::None,
+                    invalidation: crate::resources::quality::QualityInvalidation::None,
                     governor_steps: Some([4, 6, 8]),
                 },
                 ReflectionFilter::knob(),
@@ -576,7 +579,7 @@ impl AtmospherePrepared {
         &mut self,
         device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
-        view: &SyntheticView,
+        view: &Camera,
         cascades: bool,
         cloud: Option<(&super::SunOpticalDepth, &super::CloudPrepared)>,
         sky: &wgpu::Buffer,
@@ -601,7 +604,7 @@ impl AtmospherePrepared {
         &mut self,
         queue: &wgpu::Queue,
         frame: AtmosphereFrame,
-        view: &SyntheticView,
+        view: &Camera,
         extent: [u32; 2],
         sun_path_source_epoch: Option<u64>,
     ) {
@@ -657,9 +660,13 @@ impl AtmospherePrepared {
             self.validity &= !DIFFUSE_VALID;
             self.diffuse_dependencies = diffuse_dependencies;
         }
-        let (previous, sun) = self.submitted_sky.unwrap_or((*view, frame.toward_sun));
-        let prior = glam::Mat4::from_cols_array_2d(&previous.view_proj_columns());
-        let current = glam::Mat4::from_cols_array_2d(&view.view_proj_columns());
+        let sample = SkySample::observe(view, frame.toward_sun);
+        let current = sample.projection;
+        let SkySample {
+            projection: prior,
+            sun,
+            ..
+        } = self.submitted_sky.unwrap_or(sample);
         let rotation = solar_rotation(frame.toward_sun, sun);
         let motion = crate::records::SkyMotion {
             camera_delta: (prior - current).to_cols_array_2d(),
@@ -673,7 +680,7 @@ impl AtmospherePrepared {
             solar_delta: (prior * rotation - current).to_cols_array_2d(),
         };
         queue.write_buffer(&self.sky_motion, 0, bytemuck::bytes_of(&motion));
-        self.pending_sky = Some((*view, frame.toward_sun));
+        self.pending_sky = Some(sample);
         let mut record = AtmosphereUniform::new(frame, view, frame.camera_altitude_m);
         let [a, b, c, d] = record.inverse_view_projection;
         self.pending_aerial_dependencies =

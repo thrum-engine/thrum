@@ -44,45 +44,48 @@ pub(super) fn camera_atmosphere(
     let prepared_draws = crate::command_recording::prepares_draws(
         capabilities.recipe().map_err(RenderError::Recipe)?,
     );
-    let mut atmosphere = match lighting {
-        FrameLighting::Atmosphere(frame) if scene.sky_overlay => Some(AtmospherePrepared::prepare(
-            device,
-            queue,
-            generation,
-            frame,
-            &scene.view,
-            environment_light,
-            exposure_samples,
-            scene.sky_overlay.then_some((directional, cloud)),
-        )),
-        FrameLighting::Atmosphere(frame) => Some(AtmospherePrepared::new(
-            device,
-            queue,
-            generation,
-            frame,
-            &scene.view,
-            environment_light,
-            exposure_samples,
-        )),
-        _ => None,
+    let FrameLighting::Atmosphere(frame) = lighting else {
+        return if scene.sky_overlay {
+            Err(RenderError::GraphPassMismatch)
+        } else {
+            Ok(None)
+        };
     };
-    if scene.sky_overlay && atmosphere.is_none() {
-        return Err(RenderError::GraphPassMismatch);
-    }
-    if let Some(air) = &mut atmosphere {
-        air.prepare_view_volume(
+    let camera = scene.view.atmosphere_camera();
+    let mut air = if scene.sky_overlay {
+        AtmospherePrepared::prepare(
             device,
             queue,
-            &scene.view,
-            shadow_enabled,
-            scene.sun_optical_depth.as_ref().zip(cloud),
+            generation,
+            frame,
+            &camera,
             environment_light,
-        );
-        if prepared_draws {
-            air.prepare_draws(device);
-        }
+            exposure_samples,
+            Some((directional, cloud)),
+        )
+    } else {
+        AtmospherePrepared::new(
+            device,
+            queue,
+            generation,
+            frame,
+            &camera,
+            environment_light,
+            exposure_samples,
+        )
+    };
+    air.prepare_view_volume(
+        device,
+        queue,
+        &camera,
+        shadow_enabled,
+        scene.sun_optical_depth.as_ref().zip(cloud),
+        environment_light,
+    );
+    if prepared_draws {
+        air.prepare_draws(device);
     }
-    Ok(atmosphere)
+    Ok(Some(air))
 }
 
 impl PreparedSynthetic {

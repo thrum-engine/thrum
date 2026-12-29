@@ -2,11 +2,11 @@
 
 use super::{FrameError, FrameSample, FrameWorld, RenderWorld, SceneSource};
 use crate::{
-    contribution::QualityKnob,
     governor::{
         DisplayRecord, FrameCost, GivesWay, Governor, Limit, Order, QualityState, SampleMark,
         TimingSource,
     },
+    resources::quality::QualityKnob,
     synthetic::{NativeOutcome, NativeSegment, PreparedSynthetic},
     timing::TimingCategory,
 };
@@ -358,7 +358,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         &mut self,
         name: &str,
         value: u32,
-    ) -> Result<(), crate::contribution::QualityError> {
+    ) -> Result<(), crate::resources::quality::QualityError> {
         self.stage_quality_knob(name, value)?;
         if let Some(governor) = &mut self.governor {
             governor.knobs.snapshot_dirty = true;
@@ -370,7 +370,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         &mut self,
         name: &str,
         value: u32,
-    ) -> Result<(), crate::contribution::QualityError> {
+    ) -> Result<(), crate::resources::quality::QualityError> {
         if let Some(scene) = self.prepared.three_d_mut()
             && let Some(result) = scene
                 .set_part_quality(name, value)
@@ -393,7 +393,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         }
         self.contribution
             .as_mut()
-            .ok_or(crate::contribution::QualityError::NoContribution)?
+            .ok_or(crate::resources::quality::QualityError::NoContribution)?
             .set_quality_knob(name, value)
     }
     /// Enable dynamic quality on a prepared 3D scene with render-scale support, giving way in the

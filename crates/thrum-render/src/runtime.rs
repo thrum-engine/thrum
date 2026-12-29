@@ -2469,7 +2469,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             scene.commit_ambient_quality();
         }
         if self.contribution.as_mut().is_some_and(|entry| {
-            entry.commit_quality_knobs() == crate::contribution::QualityInvalidation::ViewHistory
+            entry.commit_quality_knobs()
+                == crate::resources::quality::QualityInvalidation::ViewHistory
         }) {
             self.request_history_reset(true);
         }

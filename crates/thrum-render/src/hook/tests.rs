@@ -74,10 +74,7 @@ fn the_checker_reserves_the_display_and_sprite_globals() {
     use crate::sprite::SpriteShader;
     use thrum_shader_check::{TAKEN_PICTURE, TAKEN_SPRITE, declared_in};
     for (expected, source) in [
-        (
-            TAKEN_PICTURE,
-            crate::synthetic::display::made::source(None, true),
-        ),
+        (TAKEN_PICTURE, crate::shaders::display::made(None, true)),
         (TAKEN_SPRITE, SpriteShader::compose_lit("")),
     ] {
         let names = declared_in(&source);
@@ -94,8 +91,8 @@ fn the_native_checker_and_the_composed_fragment_use_the_same_interface() {
     let picture = PictureShader::new("screen", own).unwrap();
     let sprite=crate::sprite::SpriteShader::new("sheet","struct Inputs { amount:f32 } fn shade_sprite(s: SpriteSample) -> vec4f {return s.color * inputs.amount;}").unwrap();
     for text in [
-        crate::synthetic::display::made::source(Some(&picture), true),
-        crate::synthetic::display::made::source(Some(&picture), false),
+        crate::shaders::display::made(Some(&picture), true),
+        crate::shaders::display::made(Some(&picture), false),
         sprite.source().to_owned(),
         sprite.lit_source(),
     ] {

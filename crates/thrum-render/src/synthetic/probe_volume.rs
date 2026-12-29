@@ -15,13 +15,13 @@ use glam::{Vec2, Vec3};
 
 use crate::atmosphere::EnvironmentProducts;
 use crate::binding;
-use crate::contribution::{QualityInvalidation, QualityKnob, QualitySettings};
 use crate::device::PipelineDevice;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey,
     ResourceDescriptor, ResourceId, ResourceScope,
 };
 use crate::pass_key::{PassKey, PipelineRole};
+use crate::resources::quality::{QualityInvalidation, QualityKnob, QualitySettings};
 use crate::shaders::{Shader, wgsl};
 use crate::synthetic::contributed::RayInputs;
 use crate::synthetic::raytrace::{

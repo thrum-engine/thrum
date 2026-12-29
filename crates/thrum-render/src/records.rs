@@ -351,3 +351,6 @@ records! {
         cone: [f32; 2],
     }
 }
+
+/// Bits of a caster's entry that hold its row. The lamp's row has the rest.
+pub(crate) const LAMP_CASTER_BITS: u32 = 27;

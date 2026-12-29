@@ -501,7 +501,7 @@ fn cache_lifecycle(fixture: &Fixture) {
         &fixture.queue,
         1,
         first,
-        &SyntheticView::default(),
+        &SyntheticView::default().atmosphere_camera(),
         &directional,
         &super::sky_samples(&fixture.device),
     );
@@ -517,7 +517,7 @@ fn cache_lifecycle(fixture: &Fixture) {
     prepared.update(
         &fixture.queue,
         rotated,
-        &SyntheticView::default(),
+        &SyntheticView::default().atmosphere_camera(),
         [20, 10],
         None,
     );
@@ -527,7 +527,7 @@ fn cache_lifecycle(fixture: &Fixture) {
     prepared.update(
         &fixture.queue,
         painted,
-        &SyntheticView::default(),
+        &SyntheticView::default().atmosphere_camera(),
         [20, 10],
         None,
     );
@@ -544,7 +544,7 @@ fn cache_lifecycle(fixture: &Fixture) {
     prepared.update(
         &fixture.queue,
         changed,
-        &SyntheticView::default(),
+        &SyntheticView::default().atmosphere_camera(),
         [10, 20],
         None,
     );
@@ -552,7 +552,7 @@ fn cache_lifecycle(fixture: &Fixture) {
     prepared.update(
         &fixture.queue,
         changed,
-        &SyntheticView::default(),
+        &SyntheticView::default().atmosphere_camera(),
         [10, 20],
         None,
     );

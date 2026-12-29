@@ -306,7 +306,7 @@ fn aerial_storage_matches_float32_transport_and_consumer_units() {
             &queue,
             1,
             frame,
-            &SyntheticView::default(),
+            &SyntheticView::default().atmosphere_camera(),
             &directional,
             &super::sky_samples(&device),
         );
@@ -529,7 +529,7 @@ fn finite_night_radiance_survives_the_aerial_composite() {
             &queue,
             1,
             frame,
-            &view,
+            &view.atmosphere_camera(),
             &directional,
             &super::sky_samples(&device),
         );
@@ -538,7 +538,7 @@ fn finite_night_radiance_survives_the_aerial_composite() {
         let night = frame.with_nightglow();
         let gained = night.with_night_aerial_gain(2.0).expect("aerial gain");
         let [off, on, deep, reset] = [frame, night, gained, night].map(|frame| {
-            atmosphere.update(&queue, frame, &view, [1, 1], None);
+            atmosphere.update(&queue, frame, &view.atmosphere_camera(), [1, 1], None);
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             {

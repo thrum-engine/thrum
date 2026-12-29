@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use crate::{
     capabilities::{LampShadowMethod, RayProvider, SunShadowMethod},
     device::PipelineInput,
-    synthetic::scene_source::SunShadows,
+    render_config::SunShadows,
 };
 
 #[cfg(any(test, target_os = "macos", target_os = "ios"))]
@@ -12,469 +12,11 @@ pub(crate) mod counted_loops;
 #[cfg(any(test, target_os = "macos", target_os = "ios"))]
 pub(crate) mod covered_edges;
 
-pub(crate) const CLUSTER_PROBE_WORKGROUP: u32 = 64;
+pub(crate) mod display;
+mod text;
+pub(crate) use text::wgsl;
 
-/// A source marker gives reflected declarations a file identity across compositions.
-macro_rules! wgsl {
-    (@lighting_constants) => {
-        include_str!(concat!(env!("OUT_DIR"), "/lighting_constants.wgsl"))
-    };
-    ("records/shadow_cascades.wgsl") => {
-        concat!(
-            include_str!(concat!(env!("OUT_DIR"), "/sun_cascade_layout.wgsl")),
-            $crate::shaders::wgsl!(@file "records/shadow_cascades.wgsl"),
-        )
-    };
-    ("present.wgsl") => {
-        concat!(
-            include_str!(concat!(env!("OUT_DIR"), "/srgb.wgsl")),
-            $crate::shaders::wgsl!(@file "present.wgsl"),
-        )
-    };
-    ("synthetic/display/srgb.wgsl") => {
-        concat!(
-            include_str!(concat!(env!("OUT_DIR"), "/srgb.wgsl")),
-            $crate::shaders::wgsl!(@file "synthetic/display/srgb.wgsl"),
-        )
-    };
-    ("atmosphere/common.wgsl") => {
-        $crate::shaders::wgsl!(@atmosphere_common $crate::shaders::wgsl!(@bytes "atmosphere/sky_azimuth.wgsl"))
-    };
-    (@atmosphere_common $azimuth:expr) => {
-        concat!("const ENVIRONMENT_GROUP: u32 = 0u;\n", $crate::shaders::wgsl!(@common_body $azimuth))
-    };
-    (@common_body $azimuth:expr) => {
-        concat!(
-            include_str!(concat!(env!("OUT_DIR"), "/atmosphere_luts.wgsl")),
-            $crate::shaders::wgsl!(@file "records/observer.wgsl"),
-            "\n// thrum-wgsl-source: atmosphere/common.wgsl\n",
-            $crate::shaders::wgsl!(@bytes "atmosphere/common.wgsl"),
-            $azimuth,
-            $crate::shaders::wgsl!(@bytes "atmosphere/sky_projection.wgsl"),
-            "\n// thrum-wgsl-end\n",
-        )
-    };
-    ("atmosphere/geometry.wgsl") => {
-        concat!(
-            include_str!(concat!(env!("OUT_DIR"), "/atmosphere_geometry.wgsl")),
-            $crate::shaders::wgsl!(@file "atmosphere/geometry.wgsl"),
-        )
-    };
-    ("atmosphere/products_aerial_far.wgsl") => {
-        concat!(
-            include_str!(concat!(env!("OUT_DIR"), "/sun.wgsl")),
-            $crate::shaders::wgsl!(@file "atmosphere/products_aerial_far.wgsl"),
-        )
-    };
-    ("atmosphere/sky.wgsl") => {
-        concat!(
-            $crate::shaders::wgsl!(@lighting_constants),
-            include_str!(concat!(env!("OUT_DIR"), "/sun.wgsl")),
-            "\n// thrum-wgsl-source: atmosphere/sky.wgsl\n",
-            $crate::shaders::wgsl!(@bytes "atmosphere/sky.wgsl"),
-            $crate::shaders::wgsl!(@bytes "atmosphere/sky_draw.wgsl"),
-            "\n// thrum-wgsl-end\n",
-        )
-    };
-    ("atmosphere/volume_sky.wgsl") => {
-        concat!(
-            $crate::shaders::wgsl!(@lighting_constants),
-            include_str!(concat!(env!("OUT_DIR"), "/sun.wgsl")),
-            $crate::shaders::wgsl!(@file "atmosphere/sky.wgsl"),
-            $crate::shaders::wgsl!(@file "atmosphere/volume_sky.wgsl"),
-        )
-    };
-    ("atmosphere/transport.wgsl") => {
-        concat!(
-            "\n// thrum-wgsl-source: atmosphere/transport.wgsl\n",
-            $crate::shaders::wgsl!(@transport "atmosphere/transport_extinction.wgsl", "atmosphere/transport_scattering.wgsl"),
-            "\n// thrum-wgsl-end\n",
-        )
-    };
-    (@transport $extinction:literal, $scattering:literal) => {
-        concat!(
-            $crate::shaders::wgsl!(@transport_core $extinction, $scattering),
-            $crate::shaders::wgsl!(@bytes "atmosphere/transport_lit.wgsl"),
-        )
-    };
-    (@transport_core $extinction:literal, $scattering:literal) => {
-        concat!(
-            $crate::shaders::wgsl!(@bytes "atmosphere/transport.wgsl"),
-            $crate::shaders::wgsl!(@bytes $extinction),
-            $crate::shaders::wgsl!(@bytes "atmosphere/transport_segments.wgsl"),
-            $crate::shaders::wgsl!(@bytes $scattering),
-        )
-    };
-    ("atmosphere/lut.wgsl") => {
-        concat!(
-            "\n// thrum-wgsl-source: atmosphere/lut.wgsl\n",
-            $crate::shaders::wgsl!(@lut "atmosphere/lut_multiple.wgsl", "atmosphere/lut_sky_view.wgsl"),
-            "\n// thrum-wgsl-end\n",
-        )
-    };
-    (@lut $multiple:literal, $sky_view:literal) => {
-        concat!(
-            $crate::shaders::wgsl!(@bytes "atmosphere/lut.wgsl"),
-            $crate::shaders::wgsl!(@bytes $multiple),
-            $crate::shaders::wgsl!(@bytes "atmosphere/lut_sky_transport.wgsl"),
-            $crate::shaders::wgsl!(@bytes "atmosphere/lut_open_sky.wgsl"),
-            $crate::shaders::wgsl!(@bytes $sky_view),
-        )
-    };
-    ("atmosphere/aerial.wgsl") => {
-        concat!(
-            "\n// thrum-wgsl-source: atmosphere/aerial.wgsl\n",
-            $crate::shaders::wgsl!(@bytes "atmosphere/aerial.wgsl"),
-            $crate::shaders::wgsl!(@bytes "atmosphere/aerial_main.wgsl"),
-            "\n// thrum-wgsl-end\n",
-        )
-    };
-    ("atmosphere/storage.wgsl") => {
-        concat!(
-            include_str!(concat!(env!("OUT_DIR"), "/atmosphere_storage.wgsl")),
-            $crate::shaders::wgsl!(@file "atmosphere/storage.wgsl"),
-        )
-    };
-    (@drawn $plane:literal) => {
-        concat!(
-            "\n// thrum-wgsl-source: synthetic/drawn.wgsl\n",
-            $crate::shaders::wgsl!(@bytes "synthetic/drawn.wgsl"),
-            $plane,
-            "}\n// thrum-wgsl-end\n"
-        )
-    };
-    ("synthetic.wgsl") => {
-        concat!(
-            $crate::shaders::wgsl!(@raw_surface),
-            $crate::shaders::wgsl!(@file "synthetic/forward/gather_mapped_sun.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/local_mapped_sun.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/flat_aperture.wgsl")
-        )
-    };
-    (@no_reflections) => {
-        concat!(
-            $crate::shaders::wgsl!(@file "synthetic/forward/no_motion.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/no_reflection.wgsl")
-        )
-    };
-    (@solid_light) => {
-        concat!(
-            $crate::shaders::wgsl!(@file "synthetic/forward/solid.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/no_back_light.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/front_sun.wgsl")
-        )
-    };
-    (@local_light) => {
-        concat!(
-            $crate::shaders::wgsl!(@file "synthetic/forward/sky_light.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/unmapped_lamps.wgsl"),
-            $crate::shaders::wgsl!(@no_reflections)
-        )
-    };
-    (@raw_surface) => {
-        concat!(
-            $crate::shaders::wgsl!(@local_light),
-            $crate::shaders::wgsl!(@solid_light),
-            $crate::shaders::wgsl!(@file "synthetic/forward/table.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/no_sheet.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/quad.wgsl"),
-            $crate::shaders::wgsl!(@drawn ""),
-            $crate::shaders::wgsl!(@file "synthetic/forward/mapped.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/clear_sky.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/height.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/no_field.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/dry_surface.wgsl"),
-            $crate::shaders::wgsl!(@opaque_forward dry, $crate::shaders::wgsl!(@bytes "synthetic/forward/default_sun.wgsl"), colour)
-        )
-    };
-    (@opaque_indirect colour) => { $crate::shaders::wgsl!(@indirect colour, "") };
-    (@opaque_indirect ambient) => { $crate::shaders::wgsl!(@indirect ambient, "") };
-    (@opaque_indirect lit) => { $crate::shaders::wgsl!(@indirect colour, " + (1.0 - clamp(transmission.w, 0.0, 1.0)) * screen_bounce_light(input, surface_base, metalness, surface_ao)") };
-    (@opaque_indirect contact) => { $crate::shaders::wgsl!(@indirect ambient, " + (1.0 - clamp(transmission.w, 0.0, 1.0)) * screen_bounce_light(input, surface_base, metalness, surface_ao)") };
-    (@opaque_output lit) => { $crate::shaders::wgsl!(@opaque_output colour) };
-    (@opaque_output contact) => { $crate::shaders::wgsl!(@opaque_output ambient) };
-    (@indirect colour, $extra:literal) => {
-        concat!(
-        "    let indirect = surface_indirect(surface_base,metalness,roughness,n,v,surface_ao,input.world_position,input.position,transmission)", $extra, ";\n")
-    };
-    (@indirect ambient, $extra:literal) => {
-        concat!(
-        "    let contact = ambient_contact(input);
-    let response = ambient_indirect(surface_base,metalness,roughness,n,v,surface_ao,input.world_position,input.position,contact,transmission);
-    let indirect = response.indirect", $extra, ";\n")
-    };
-    (@opaque_output colour) => {
-        "    return vec4(clamp(aerial*scene_storage_scale(),vec3(0.0),vec3(MAX_FINITE_HALF)),1.0);\n"
-    };
-    (@opaque_output ambient) => {
-        "    if contact == 1.0 {
-        return vec4(clamp(aerial*scene_storage_scale(),vec3(0.0),vec3(MAX_FINITE_HALF)),1.0);
-    }
-    return ambient_output(aerial, response.loss, input.world_position, input.position);
-"
-    };
-    (@opaque_air dry) => {
-        "    let aerial = aerial_colour(bounded, input.world_position, input.position);\n"
-    };
-    (@opaque_air wet) => {
-        "    let aerial = sun_path_aerial(bounded, input.world_position, input.position, submerged);\n"
-    };
-    // One opaque surface body with a Sun path and an optional occlusion loss.
-    (@opaque_forward $path:ident, $sun:expr, $store:ident) => {
-        concat!(
-            $crate::shaders::wgsl!(@lighting_constants),
-            include_str!(concat!(env!("OUT_DIR"), "/cluster.wgsl")),
-            include_str!(concat!(env!("OUT_DIR"), "/scene_shadows.wgsl")),
-            $crate::shaders::wgsl!(@file "records/view.wgsl"),
-            $crate::shaders::wgsl!(@file "records/view_aux.wgsl"),
-            $crate::shaders::wgsl!(@file "records/instance.wgsl"),
-            $crate::shaders::wgsl!(@file "records/serials.wgsl"),
-            $crate::shaders::wgsl!(@file "records/presented_instance.wgsl"),
-            $crate::shaders::wgsl!(@file "records/mesh_vertex.wgsl"),
-            $crate::shaders::wgsl!(@file "records/history.wgsl"),
-            $crate::shaders::wgsl!("records/shadow_cascades.wgsl"),
-            $crate::shaders::wgsl!(@file "records/cluster_head.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/plant_dissolve.wgsl"),
-            $crate::shaders::wgsl!(@file "records/material.wgsl"),
-            "\n// thrum-wgsl-source: synthetic.wgsl\n",
-            $crate::shaders::wgsl!(@bytes "synthetic.wgsl"),
-            $crate::shaders::wgsl!(@bytes "synthetic/forward/material_surface.wgsl"),
-            $sun,
-            $crate::shaders::wgsl!(@bytes "synthetic/forward/material_lighting.wgsl"),
-            $crate::shaders::wgsl!(@bytes "synthetic/forward/opaque_input.wgsl"),
-            $crate::shaders::wgsl!(@opaque_indirect $store),
-            $crate::shaders::wgsl!(@bytes "synthetic/forward/opaque_store.wgsl"),
-            $crate::shaders::wgsl!(@opaque_air $path),
-            $crate::shaders::wgsl!(@opaque_output $store),
-            "}\n",
-            $crate::shaders::wgsl!(@bytes "synthetic/forward/opaque_output.wgsl"),
-            "\n// thrum-wgsl-end\n",
-        )
-    };
-    (@diffuse_producer $body:expr) => {
-        concat!(
-                concat!(
-                    $crate::shaders::wgsl!("atmosphere/storage.wgsl"),
-                    "\n",
-                    concat!(
-                        $crate::shaders::wgsl!("atmosphere/geometry.wgsl"),
-                        "\n",
-                        $crate::shaders::wgsl!("atmosphere/common.wgsl")
-                    )
-                ),
-                "\n",
-                $crate::shaders::wgsl!("atmosphere/irradiance.wgsl"),
-                "\n",
-                $crate::shaders::wgsl!("environment_light.wgsl"),
-                "\n",
-                $body
-            )
-    };
-    (@reflection_product $decode:literal) => {
-        concat!(
-            "\n// thrum-wgsl-source: atmosphere/products_reflection.wgsl\n",
-            $crate::shaders::wgsl!(@bytes "atmosphere/products_reflection.wgsl"),
-            $decode,
-            $crate::shaders::wgsl!(@bytes "atmosphere/products_reflection_result.wgsl"),
-            "\n// thrum-wgsl-end\n",
-        )
-    };
-    (@environment_terms $decode:literal, $backface:literal) => {
-        concat!(
-            $crate::shaders::wgsl!(@bytes "synthetic/forward/environment_terms.wgsl"),
-            $backface,
-            $crate::shaders::wgsl!(@bytes "synthetic/forward/environment_reflection.wgsl"),
-            $decode,
-            $crate::shaders::wgsl!(@bytes "synthetic/forward/environment_surface.wgsl"),
-        )
-    };
-    ("synthetic_environment.wgsl") => {
-        $crate::shaders::wgsl!(@environment_surface "    let environment=decode_sky_light(encoded,aerial_frame.sun_lux.w*aerial_frame.colour_brightness.rgb*seen_brightness(aerial_frame,encoded.rgb/SKY_LUT_GAIN));\n")
-    };
-    (@environment_surface $decode:literal) => {
-        concat!(
-            "\n// thrum-wgsl-source: synthetic_environment.wgsl\n",
-            $crate::shaders::wgsl!(@bytes "synthetic_environment.wgsl"),
-            $crate::shaders::wgsl!(@environment_terms $decode, "    if nov<=0.0 || far_field.x>1e30 { return vec3(0.0); }\n"),
-            "    return ",
-            $crate::shaders::wgsl!(@unoccluded_environment),
-            ";\n}\n",
-            "\n// thrum-wgsl-end\n",
-        )
-    };
-    (@unoccluded_environment) => { "diffuse+ao*(env_share+hit_share)*ess" };
-    (@ambient_environment) => {
-        $crate::shaders::wgsl!(@ambient_environment_terms "    let environment=decode_sky_light(encoded,aerial_frame.sun_lux.w*aerial_frame.colour_brightness.rgb*seen_brightness(aerial_frame,encoded.rgb/SKY_LUT_GAIN));\n")
-    };
-    (@ambient_environment_terms $decode:literal) => {
-        concat!(
-            $crate::shaders::wgsl!(@bytes "synthetic/raytrace/ambient_environment_entry.wgsl"),
-            $crate::shaders::wgsl!(@environment_terms $decode, "    if nov<=0.0 || far_field.x>1e30 { return AmbientResponse(vec3(0.0), vec3(0.0)); }\n"),
-            "\n    let unoccluded = ",
-            $crate::shaders::wgsl!(@unoccluded_environment),
-            ";\n",
-            $crate::shaders::wgsl!(@bytes "synthetic/raytrace/ambient_environment_result.wgsl"),
-        )
-    };
-    ("synthetic/air_shadow.wgsl") => {
-        concat!(
-            include_str!(concat!(env!("OUT_DIR"), "/air_shadow.wgsl")),
-            $crate::shaders::wgsl!("records/shadow_cascades.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/air_shadow.wgsl"),
-        )
-    };
-    ("synthetic/cluster.wgsl") => {
-        concat!(
-            include_str!(concat!(env!("OUT_DIR"), "/cluster.wgsl")),
-            $crate::shaders::wgsl!(@file "records/cluster_head.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/cluster.wgsl"),
-        )
-    };
-    ("synthetic/exposure.wgsl") => {
-        $crate::shaders::wgsl!(@exposure_body "                ev = clamp(raw_ev, parameters.z, parameters.w);\n                inverse = CAMERA_EXPOSURE_NORMALIZATION * exp2(ev);\n                flags = 0u;\n")
-    };
-    (@exposure_body $resolve:literal) => {
-        concat!(
-            $crate::shaders::wgsl!(@lighting_constants),
-            include_str!(concat!(env!("OUT_DIR"), "/exposure_modes.wgsl")),
-            $crate::shaders::wgsl!(@file "records/serials.wgsl"),
-            $crate::shaders::wgsl!(@file "records/exposure.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/exposure_light.wgsl"),
-            "\n// thrum-wgsl-source: synthetic/exposure.wgsl\n",
-            $crate::shaders::wgsl!(@bytes "synthetic/exposure.wgsl"),
-            $resolve,
-            $crate::shaders::wgsl!(@bytes "synthetic/exposure_result.wgsl"),
-            "\n// thrum-wgsl-end\n",
-        )
-    };
-    ("synthetic/history_gpu.wgsl") => {
-        concat!(
-            include_str!(concat!(env!("OUT_DIR"), "/history.wgsl")),
-            $crate::shaders::wgsl!(@file "records/instance.wgsl"),
-            $crate::shaders::wgsl!(@file "records/history.wgsl"),
-            $crate::shaders::wgsl!(@file "records/serials.wgsl"),
-            $crate::shaders::wgsl!(@file "records/presented_instance.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/history_gpu.wgsl"),
-        )
-    };
-    ("synthetic/raytrace/view.wgsl") => {
-        concat!(
-            $crate::shaders::wgsl!(@file "synthetic/raytrace/view.wgsl"),
-            $crate::shaders::wgsl!(@file "records/view_aux.wgsl"),
-        )
-    };
-    ("synthetic/reference.wgsl") => {
-        concat!(
-            include_str!(concat!(env!("OUT_DIR"), "/reconstruction.wgsl")),
-            $crate::shaders::wgsl!(@file "records/reconstruction.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/reference.wgsl"),
-        )
-    };
-    ("synthetic/shadow.wgsl") => {
-        concat!(
-            $crate::shaders::wgsl!(@file "records/shadow_view.wgsl"),
-            $crate::shaders::wgsl!(@file "records/instance.wgsl"),
-            $crate::shaders::wgsl!(@file "records/serials.wgsl"),
-            $crate::shaders::wgsl!(@file "records/presented_instance.wgsl"),
-            $crate::shaders::wgsl!(@file "records/mesh_vertex.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/shadow.wgsl"),
-        )
-    };
-    ("synthetic/lamp_shadows/casters.wgsl") => {
-        concat!(
-            $crate::shaders::wgsl!(@file "records/shadow_view.wgsl"),
-            $crate::shaders::wgsl!(@file "records/instance.wgsl"),
-            $crate::shaders::wgsl!(@file "records/serials.wgsl"),
-            $crate::shaders::wgsl!(@file "records/presented_instance.wgsl"),
-            $crate::shaders::wgsl!(@file "records/mesh_vertex.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/lamp_shadows/casters.wgsl"),
-        )
-    };
-    ("synthetic/stars.wgsl") => {
-        concat!(
-            $crate::shaders::wgsl!(@lighting_constants),
-            $crate::shaders::wgsl!(@file "records/observer.wgsl"),
-            $crate::shaders::wgsl!(@file "records/exposure.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/stars.wgsl"),
-        )
-    };
-    ("synthetic/taau.wgsl") => {
-        $crate::shaders::wgsl!(@reconstruction "false")
-    };
-    (@reconstruction $volume:literal) => {
-        concat!(
-            "const VOLUME_RECONSTRUCTION: bool = ", $volume, ";\n",
-            $crate::shaders::wgsl!(@lighting_constants),
-            include_str!(concat!(env!("OUT_DIR"), "/reconstruction.wgsl")),
-            $crate::shaders::wgsl!(@file "records/reconstruction.wgsl"),
-            $crate::shaders::wgsl!(@file "records/exposure.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/taau/skyline.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/taau.wgsl"),
-        )
-    };
-    ("synthetic/temporal.wgsl") => {
-        concat!(
-            $crate::shaders::wgsl!(@file "records/exposure.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/temporal.wgsl"),
-        )
-    };
-    ("synthetic_aerial.wgsl") => {
-        $crate::shaders::wgsl!(@aerial_sample_and_decode "synthetic_aerial_decode.wgsl")
-    };
-    (@aerial_sample_and_decode $decode:literal) => {
-        concat!(
-            $crate::shaders::wgsl!(@file "records/observer.wgsl"),
-            "\n// thrum-wgsl-source: synthetic_aerial.wgsl\n",
-            $crate::shaders::wgsl!(@bytes "synthetic_aerial.wgsl"),
-            $crate::shaders::wgsl!(@file "atmosphere/aerial_record.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/aerial_uv.wgsl"),
-            $crate::shaders::wgsl!(@bytes "synthetic_aerial_sample.wgsl"),
-            $crate::shaders::wgsl!(@bytes "atmosphere/aerial_beyond.wgsl"),
-            $crate::shaders::wgsl!(@bytes $decode),
-            "\n// thrum-wgsl-end\n",
-        )
-    };
-    ("synthetic_display.wgsl") => {
-        concat!(
-            $crate::shaders::wgsl!(@lighting_constants),
-            include_str!(concat!(env!("OUT_DIR"), "/display_selectors.wgsl")),
-            $crate::shaders::wgsl!(@file "records/exposure.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic_display.wgsl"),
-        )
-    };
-    ("visibility.wgsl") => {
-        concat!(
-            $crate::shaders::wgsl!(@visibility_body),
-            "\nfn secondary_in_view(bounds: Bounds) -> bool { return true; }\n",
-        )
-    };
-    (@visibility_body) => {
-        concat!(
-            include_str!(concat!(env!("OUT_DIR"), "/visibility.wgsl")),
-            $crate::shaders::wgsl!(@file "records/view.wgsl"),
-            $crate::shaders::wgsl!(@file "records/instance.wgsl"),
-            $crate::shaders::wgsl!(@file "records/serials.wgsl"),
-            $crate::shaders::wgsl!(@file "records/presented_instance.wgsl"),
-            $crate::shaders::wgsl!(@file "visibility.wgsl"),
-        )
-    };
-    ("visibility/casters.wgsl") => {
-        concat!(
-            $crate::shaders::wgsl!(@file "records/shadow_view.wgsl"),
-            $crate::shaders::wgsl!(@file "visibility/casters.wgsl"),
-        )
-    };
-    ($path:literal) => {
-        $crate::shaders::wgsl!(@file $path)
-    };
-    (@file $path:literal) => {
-        concat!("\n// thrum-wgsl-source: ", $path, "\n", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/", $path)), "\n// thrum-wgsl-end\n")
-    };
-    (@bytes $path:literal) => {
-        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/", $path))
-    };
-}
-pub(crate) use wgsl;
+pub(crate) const CLUSTER_PROBE_WORKGROUP: u32 = 64;
 
 pub(crate) use crate::render_config::CloudVariant;
 
@@ -503,10 +45,7 @@ impl CloudVariant {
     }
 
     /// The light step's own source, which may lend the band's mapping.
-    pub(crate) fn forward_source(
-        self,
-        charts: crate::atmosphere::overlay::ChartBindings,
-    ) -> String {
+    pub(crate) fn forward_source(self, charts: crate::render_config::ChartBindings) -> String {
         let mapping = charts.space(crate::light_group::GROUND_BAND_MAPPING);
         self.source_with(1, "aerial_frame", mapping)
     }
@@ -685,7 +224,7 @@ macro_rules! flat_shaders {
             }
         }
 
-        fn flat_programs() -> impl Iterator<Item = (&'static str, FlatShader)> {
+        pub(crate) fn flat_programs() -> impl Iterator<Item = (&'static str, FlatShader)> {
             [$(stringify!($name),)*].into_iter().zip([$(FlatShader::$name,)*])
         }
     };
@@ -698,7 +237,7 @@ macro_rules! shader_catalog {
             $($name,)*
             Scene(SceneVariant),
             SecondaryScene(SceneVariant),
-            ViewVolume(bool, CloudVariant, Option<crate::atmosphere::gpu::view_volume::DepthGrid>, u32),
+            ViewVolume(bool, CloudVariant, Option<crate::render_config::DepthGrid>, u32),
             AtmosphereOverlayDiffuse(bool, CloudVariant),
             AtmosphereChartOverlay(bool, CloudVariant),
             GroundBandExposure(CloudVariant),
@@ -731,7 +270,7 @@ macro_rules! shader_catalog {
             }
         }
 
-        fn fixed_shaders() -> impl Iterator<Item = (&'static str, Shader)> {
+        pub(crate) fn fixed_shaders() -> impl Iterator<Item = (&'static str, Shader)> {
             [$(stringify!($name),)*].into_iter().zip([$(Shader::$name,)*])
         }
     };
@@ -741,14 +280,14 @@ flat_shaders! {
     Present => wgsl!("present.wgsl");
     Sprite => format!(
         "const SPRITE_MAX_MIP: f32 = {}.0;\nconst SPRITE_GUTTER: f32 = {}.0;\nconst SPRITE_PIXEL: u32 = {}u;\nconst SPRITE_DISC: u32 = {}u;\nconst SPRITE_BOX: u32 = {}u;\nconst SPRITE_PLATE: u32 = {}u;\nconst SPRITE_GLYPH: u32 = {}u;\nconst SPRITE_PIXEL_FILTER_RADIUS: f32 = {:?};\n{}{}",
-        crate::sprite::SHEET_MAX_MIP,
-        crate::sprite::SHEET_GUTTER,
-        crate::sprite::SpriteSampling::Pixel as u32,
-        crate::sprite::SPRITE_DISC_KIND,
-        crate::sprite::SPRITE_BOX_KIND,
-        crate::sprite::SPRITE_PLATE_KIND,
-        crate::sprite::SPRITE_GLYPH_KIND,
-        crate::sprite::PIXEL_FILTER_RADIUS,
+        crate::render_config::sprite::SHEET_MAX_MIP,
+        crate::render_config::sprite::SHEET_GUTTER,
+        crate::render_config::sprite::SpriteSampling::Pixel as u32,
+        crate::render_config::sprite::SPRITE_DISC_KIND,
+        crate::render_config::sprite::SPRITE_BOX_KIND,
+        crate::render_config::sprite::SPRITE_PLATE_KIND,
+        crate::render_config::sprite::SPRITE_GLYPH_KIND,
+        crate::render_config::sprite::PIXEL_FILTER_RADIUS,
         wgsl!("sprite/view.wgsl"),
         wgsl!("sprite/pass.wgsl")
     );
@@ -756,7 +295,7 @@ flat_shaders! {
     SpriteLit => format!("{}{}", FlatShader::Sprite.source(), wgsl!("sprite/lit.wgsl"));
     SpriteLights => format!("{}{}", wgsl!("sprite/view.wgsl"), wgsl!("sprite/light.wgsl"));
     CopyMarker => wgsl!("synthetic/readback/copy_marker.wgsl");
-    DisplayReferred => crate::synthetic::display::DISPLAY_REFERRED_SHADER;
+    DisplayReferred => display::DISPLAY_REFERRED_SHADER;
 }
 
 shader_catalog! {
@@ -777,7 +316,7 @@ shader_catalog! {
     RayView => wgsl!("synthetic/raytrace/view.wgsl");
     RayReflectionView => format!(
         "{}\n{}\n{}\n{}\n{}",
-        crate::synthetic::HitRadianceProducts::SHADER_ENABLE,
+        RAY_QUERY_ENABLE,
         wgsl!("records/view_aux.wgsl"),
         crate::atmosphere::products::library(false),
         crate::synthetic::HitRadianceProducts::shader_source_for(1, false),
@@ -785,7 +324,7 @@ shader_catalog! {
     );
     LampMaps => format!(
         "{}\n{}\n{}\n{}\n{}",
-        crate::synthetic::HitRadianceProducts::SHADER_ENABLE,
+        RAY_QUERY_ENABLE,
         wgsl!("synthetic/lamp_shadows/body.wgsl"),
         wgsl!("synthetic/lamp_shadows/map.wgsl"),
         wgsl!("synthetic/lamp_shadows/faces.wgsl"),
@@ -796,8 +335,8 @@ shader_catalog! {
         wgsl!("synthetic/lamp_shadows/body.wgsl"),
         wgsl!("synthetic/lamp_shadows/map.wgsl"),
         wgsl!("synthetic/lamp_shadows/casters.wgsl"),
-        bits = crate::synthetic::LAMP_CASTER_BITS,
-        slot = (1_u32 << crate::synthetic::LAMP_CASTER_BITS) - 1,
+        bits = crate::records::LAMP_CASTER_BITS,
+        slot = (1_u32 << crate::records::LAMP_CASTER_BITS) - 1,
     );
     LampFold => concat!(
         wgsl!("synthetic/lamp_shadows/map.wgsl"),
@@ -848,8 +387,8 @@ shader_catalog! {
     Reconstruction => wgsl!("synthetic/taau.wgsl");
     VolumeReconstruction => wgsl!(@reconstruction "true");
     Reference => wgsl!("synthetic/reference.wgsl");
-    Display => crate::synthetic::display::SHADER;
-    DisplayGlow => crate::synthetic::display::GLOW_SHADER;
+    Display => display::SHADER;
+    DisplayGlow => display::GLOW_SHADER;
     Marks => wgsl!("synthetic/marks.wgsl");
     DisplayPattern => wgsl!("synthetic/display/capture_pattern.wgsl");
     Stars => crate::synthetic::stars::shader_source();
@@ -1013,35 +552,13 @@ pub(crate) fn compile_saved(
     compile(device, "a saved shader", text.into())
 }
 
-pub(crate) fn compile_surface_light(
-    device: &impl ShaderDevice,
-    forward: &str,
-    in_shadow: bool,
-) -> PipelineInput<wgpu::ShaderModule> {
-    let source = crate::synthetic::surfaces::lit_source(forward, in_shadow);
-    compile(device, "light on shaded surfaces", source.into())
-}
-
 /// Compile the final composition of an effect or display lens through the same device catalog.
-pub(crate) fn compile_effect(
+pub(crate) fn compile_effect<'a>(
     device: &impl ShaderDevice,
     label: &str,
-    source: &str,
+    source: impl Into<Cow<'a, str>>,
 ) -> PipelineInput<wgpu::ShaderModule> {
     compile(device, label, source.into())
-}
-
-pub(crate) fn compile_sprite_hook(
-    device: &impl ShaderDevice,
-    label: &str,
-    hook: &crate::sprite::SpriteShader,
-    lit: bool,
-) -> PipelineInput<wgpu::ShaderModule> {
-    if lit {
-        compile(device, label, hook.lit_source().into())
-    } else {
-        compile(device, label, hook.source().into())
-    }
 }
 
 pub(crate) fn compile_ray_reflection_view(
@@ -1051,7 +568,7 @@ pub(crate) fn compile_ray_reflection_view(
 ) -> PipelineInput<wgpu::ShaderModule> {
     let source = format!(
         "{}\n{}\n{}\n{}\n{}",
-        crate::synthetic::HitRadianceProducts::SHADER_ENABLE,
+        RAY_QUERY_ENABLE,
         wgsl!("records/view_aux.wgsl"),
         environment_source,
         hit_radiance_source,
@@ -1068,7 +585,7 @@ fn ray_batch_source(
     format!(
         "{}\n{}\n{}\n{}\n{}",
         match provider {
-            RayProvider::Hardware => crate::synthetic::HitRadianceProducts::SHADER_ENABLE,
+            RayProvider::Hardware => RAY_QUERY_ENABLE,
             RayProvider::Compute => "",
         },
         environment_source,
@@ -1114,229 +631,21 @@ fn casters_source() -> String {
     )
 }
 
+pub(crate) const SECONDARY_RECORD: &str = wgsl!("contribution/views/record.wgsl");
+pub(crate) const RAY_QUERY_ENABLE: &str = "enable wgpu_ray_query;\n";
+
 fn secondary_visibility_source() -> String {
     let base = concat!(wgsl!(@visibility_body), wgsl!("visibility/occlusion.wgsl"));
     format!(
         "{base}\n{}\n{}",
-        crate::contribution::SecondaryView::record_wgsl(),
+        SECONDARY_RECORD,
         wgsl!("visibility/secondary.wgsl")
     )
 }
 
-/// Composed renderer WGSL for ABI reflection tooling.
-#[doc(hidden)]
-pub fn composed_sources() -> Vec<(&'static str, Cow<'static, str>)> {
-    let composed = recipes().into_iter();
-    composed.map(|(name, recipe)| (name, recipe())).collect()
-}
-
-/// The first of [`composed_sources`] with this name, and none of the others.
-///
-/// # Panics
-/// Fails when no source has the name.
-#[doc(hidden)]
-pub fn composed_source(wanted: &str) -> Cow<'static, str> {
-    let found = recipes().into_iter().find(|(name, _)| *name == wanted);
-    found.expect("a composed source of that name").1()
-}
-
-type Recipe = Box<dyn FnOnce() -> Cow<'static, str>>;
-
-fn recipes() -> Vec<(&'static str, Recipe)> {
-    fn of(shader: Shader) -> Recipe {
-        Box::new(move || shader.source())
-    }
-    let mut sources: Vec<(&'static str, Recipe)> = fixed_shaders()
-        .map(|(name, shader)| (name, of(shader)))
-        .collect();
-    for (name, shader) in flat_programs() {
-        sources.push((name, Box::new(move || shader.source())));
-    }
-    sources.push((
-        "SpriteHook",
-        Box::new(|| {
-            crate::sprite::SpriteShader::compose(
-                "fn shade_sprite(sample: SpriteSample) -> vec4<f32> { return sample.color; }",
-            )
-            .into()
-        }),
-    ));
-    sources.push((
-        "SpriteHookLit",
-        Box::new(|| {
-            crate::sprite::SpriteShader::compose_lit(
-                "fn shade_sprite(sample: SpriteSample) -> vec4<f32> { return sample.color; }",
-            )
-            .into()
-        }),
-    ));
-    sources.push((
-        "AtmosphereOverlayDiffuse",
-        of(Shader::AtmosphereOverlayDiffuse(
-            false,
-            CloudVariant::Absent,
-        )),
-    ));
-    for cloud in [
-        CloudVariant::Absent,
-        CloudVariant::Sampled,
-        CloudVariant::Gpu,
-        CloudVariant::SampledGround,
-        CloudVariant::GpuGround,
-    ] {
-        sources.push((
-            "AtmosphereOverlayDiffuse",
-            of(Shader::AtmosphereOverlayDiffuse(true, cloud)),
-        ));
-        sources.push(("WorldLightExposure", of(Shader::WorldLightExposure(cloud))));
-    }
-    for variant in [CloudVariant::SampledGround, CloudVariant::GpuGround] {
-        sources.push((
-            "GroundBandExposure",
-            of(Shader::GroundBandExposure(variant)),
-        ));
-    }
-    for cascades in [false, true] {
-        for cloud in [
-            CloudVariant::Absent,
-            CloudVariant::Sampled,
-            CloudVariant::Gpu,
-            CloudVariant::SampledGround,
-            CloudVariant::GpuGround,
-        ] {
-            use crate::atmosphere::gpu::view_volume::DepthGrid;
-            for medium in [
-                None,
-                Some(DepthGrid::Quadratic),
-                Some(DepthGrid::Logarithmic),
-            ] {
-                sources.push((
-                    "ViewVolume",
-                    of(Shader::ViewVolume(
-                        cascades,
-                        cloud,
-                        medium,
-                        crate::atmosphere::gpu::view_volume::NEAR_INTERVALS,
-                    )),
-                ));
-            }
-        }
-    }
-    for atmosphere in [
-        AtmosphereVariant::Absent,
-        AtmosphereVariant::Clear,
-        AtmosphereVariant::Shadowed,
-        AtmosphereVariant::ViewVolume(crate::atmosphere::gpu::view_volume::DepthGrid::Quadratic),
-        AtmosphereVariant::ViewVolume(crate::atmosphere::gpu::view_volume::DepthGrid::Logarithmic),
-    ] {
-        for cloud in [
-            CloudVariant::Absent,
-            CloudVariant::Sampled,
-            CloudVariant::Gpu,
-            CloudVariant::SampledGround,
-            CloudVariant::GpuGround,
-        ] {
-            if !atmosphere.present() && cloud.present() {
-                continue;
-            }
-            for shadows in [SunShadows::Disabled, SunShadows::Enabled] {
-                let variant = SceneVariant {
-                    lighting: crate::atmosphere::overlay::Lighting::Clear,
-                    charts: crate::atmosphere::overlay::ChartBindings::for_ground(cloud.ground()),
-                    atmosphere,
-                    cloud,
-                    wetness: None,
-                    sun_path: None,
-                    shadows,
-                    mapped_sun: crate::synthetic::scene_source::MappedSunFilter::WideGather,
-                    sun: SunShadowMethod::Maps,
-                    lamps: None,
-                    soft_sun: false,
-                    occlusion: None,
-                    bounce: false,
-                    probes: false,
-                    translucent: false,
-                    reflections: false,
-                    laid: false,
-                    view_sheet: false,
-                    rain: false,
-                };
-                sources.push(("SecondaryScene", of(Shader::SecondaryScene(variant))));
-                for sun in [SunShadowMethod::Maps, SunShadowMethod::Traced] {
-                    if sun == SunShadowMethod::Traced && shadows == SunShadows::Disabled {
-                        continue;
-                    }
-                    for lamps in [
-                        None,
-                        Some(LampShadowMethod::Traced),
-                        Some(LampShadowMethod::Drawn),
-                    ] {
-                        let variant = SceneVariant {
-                            sun,
-                            lamps,
-                            ..variant
-                        };
-                        for occlusion in [
-                            None,
-                            Some(crate::capabilities::AmbientOcclusionMethod::ScreenSpace),
-                            Some(crate::capabilities::AmbientOcclusionMethod::Traced),
-                        ] {
-                            let variant = SceneVariant {
-                                occlusion,
-                                ..variant
-                            };
-                            sources.push(("Scene", of(Shader::Scene(variant))));
-                            sources.push((
-                                "Scene bounce",
-                                of(Shader::Scene(SceneVariant {
-                                    bounce: true,
-                                    ..variant
-                                })),
-                            ));
-                            if atmosphere.present() {
-                                sources.push((
-                                    "Scene probes",
-                                    of(Shader::Scene(SceneVariant {
-                                        bounce: true,
-                                        probes: true,
-                                        ..variant
-                                    })),
-                                ));
-                            }
-                            if sun == SunShadowMethod::Traced {
-                                let soft = SceneVariant {
-                                    soft_sun: true,
-                                    ..variant
-                                };
-                                sources.push(("Scene soft Sun", of(Shader::Scene(soft))));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    sources.push((
-        "Scene surface light",
-        Box::new(|| {
-            let forward = Shader::Scene(light_variants()[0]).source();
-            crate::synthetic::surfaces::lit_source(&forward, false).into()
-        }),
-    ));
-    sources.push((
-        "GradedPicture",
-        Box::new(|| crate::synthetic::display::made::source(None, true).into()),
-    ));
-    for variant in light_variants() {
-        sources.push(("Scene", of(Shader::Scene(variant))));
-        sources.push(("SecondaryScene", of(Shader::SecondaryScene(variant))));
-    }
-    sources
-}
-
 // Exercise the provider seams without depending on the crates that implement them.
 pub(crate) fn light_variants() -> [SceneVariant; 6] {
-    use crate::atmosphere::overlay::Lighting;
+    use crate::render_config::Lighting;
     const PATH: &str = "fn sun_path(point: vec3<f32>, toward_sun: vec3<f32>) -> SunPathSample {
         let uv = point.xz * sun_path_mapping.window.w;
         let field = textureSampleLevel(sun_path_field, sun_path_sampler, uv, 0, 0.0);
@@ -1348,13 +657,13 @@ pub(crate) fn light_variants() -> [SceneVariant; 6] {
     }";
     let base = SceneVariant {
         lighting: Lighting::Clear,
-        charts: crate::atmosphere::overlay::ChartBindings::Uniform,
+        charts: crate::render_config::ChartBindings::Uniform,
         atmosphere: AtmosphereVariant::Shadowed,
         cloud: CloudVariant::Gpu,
         wetness: None,
         sun_path: None,
         shadows: SunShadows::Enabled,
-        mapped_sun: crate::synthetic::scene_source::MappedSunFilter::WideGather,
+        mapped_sun: crate::render_config::MappedSunFilter::WideGather,
         sun: SunShadowMethod::Maps,
         lamps: None,
         soft_sun: false,
@@ -1387,7 +696,7 @@ pub(crate) fn light_variants() -> [SceneVariant; 6] {
         SceneVariant {
             lighting: Lighting::OverlayAndHaze,
             cloud: CloudVariant::GpuGround,
-            charts: crate::atmosphere::overlay::ChartBindings::Storage,
+            charts: crate::render_config::ChartBindings::Storage,
             wetness: Some(crate::render_config::FieldProgram::Global(WET)),
             sun_path: Some(PATH),
             ..base
@@ -1428,7 +737,7 @@ mod tests {
     #[test]
     fn a_band_less_receiver_keeps_its_field_and_storage_charts() {
         use super::CloudVariant;
-        use crate::atmosphere::overlay::ChartBindings;
+        use crate::render_config::ChartBindings;
         // A receiver that drops the Ground band still samples the same plane field.
         assert!(matches!(
             CloudVariant::GpuGround.without_ground(),

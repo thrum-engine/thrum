@@ -10,7 +10,6 @@ use super::{
 };
 use crate::{
     binding,
-    contribution::{QualityInvalidation, QualityKnob, QualitySettings},
     device::PipelineDevice,
     error::RenderError,
     graph::{
@@ -19,6 +18,7 @@ use crate::{
     },
     pass_key::{PassKey, PipelineRole},
     records::AmbientFrame,
+    resources::quality::{QualityInvalidation, QualityKnob, QualitySettings},
     shaders::Shader,
 };
 

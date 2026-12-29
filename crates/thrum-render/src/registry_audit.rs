@@ -3,6 +3,7 @@
 //! Not part of the renderer's interface.
 
 pub(crate) mod layouts;
+pub(crate) mod programs;
 
 use crate::graph::{CompiledGraph, ResourceScope};
 #[cfg(feature = "test-support")]

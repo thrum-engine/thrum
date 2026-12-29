@@ -64,9 +64,9 @@ pub mod sprite;
 pub use records::{RecordLayout, RecordMember, RecordScalar};
 #[doc(hidden)]
 pub use registry_audit::layouts::layouts as record_layouts;
+pub use registry_audit::programs::{composed_source, composed_sources};
 #[doc(hidden)]
 pub use render_config::SceneShaderConfig;
-pub use shaders::{composed_source, composed_sources};
 mod command_recording;
 pub mod sun_path;
 pub mod synthetic;

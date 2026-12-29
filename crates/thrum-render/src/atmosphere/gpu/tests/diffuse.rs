@@ -648,7 +648,7 @@ fn shipping_sky_projection_separates_sampling_from_sh_truncation() {
             &gpu.queue,
             1,
             frame(45, 0),
-            &SyntheticView::default(),
+            &SyntheticView::default().atmosphere_camera(),
             &light,
             &super::sky_samples(&gpu.device),
         );
@@ -665,7 +665,7 @@ fn shipping_sky_projection_separates_sampling_from_sh_truncation() {
             prepared.update(
                 &gpu.queue,
                 frame(degrees, azimuth),
-                &SyntheticView::default(),
+                &SyntheticView::default().atmosphere_camera(),
                 [1, 1],
                 None,
             );

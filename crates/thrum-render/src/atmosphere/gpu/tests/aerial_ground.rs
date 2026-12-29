@@ -35,7 +35,7 @@ impl Fixture {
             AtmosphereFrame::new([1.0, 0.0, 0.0], 1.0, [1.0; 3], 3.0, 1)
                 .expect("valid M9 frame")
                 .with_nightglow(),
-            &SyntheticView::default(),
+            &SyntheticView::default().atmosphere_camera(),
             &directional,
             &super::sky_samples(&device),
         );

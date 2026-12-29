@@ -1,12 +1,12 @@
 //! The aerial and sky passes' shared observer record. Each observer owns one
 //! buffer; all use the same packing and transport shader.
 
-use super::{AtmosphereFrame, SyntheticView};
+use crate::atmosphere::{AtmosphereFrame, camera::Camera};
 
 pub(super) use crate::records::Atmosphere as AtmosphereUniform;
 
 impl AtmosphereUniform {
-    pub(super) fn new(frame: AtmosphereFrame, view: &SyntheticView, altitude: f32) -> Self {
+    pub(super) fn new(frame: AtmosphereFrame, view: &Camera, altitude: f32) -> Self {
         let [x, y, z] = view.camera_position();
         let [sx, sy, sz] = frame.toward_sun;
         let [r, g, b] = frame.solar_colour;
@@ -26,6 +26,7 @@ impl AtmosphereUniform {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::synthetic::SyntheticView;
 
     #[test]
     fn observer_record_matches_the_transport_shader_and_previous_bytes() {
@@ -91,7 +92,7 @@ mod tests {
         assert_eq!(
             bytemuck::bytes_of(&AtmosphereUniform::new(
                 frame,
-                &view,
+                &view.atmosphere_camera(),
                 frame.camera_altitude_m
             )),
             previous

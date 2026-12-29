@@ -566,7 +566,7 @@ fn assert_one_sky(schedule: &ChartSchedule) {
 #[test]
 fn reflection_filter_round_trip_rebuilds_every_level() {
     let mut knobs =
-        crate::contribution::QualitySettings::new(vec![ReflectionFilter::knob()]).unwrap();
+        crate::resources::quality::QualitySettings::new(vec![ReflectionFilter::knob()]).unwrap();
     let shipped = knobs.knobs()[0].value;
     assert_eq!(
         ReflectionFilter::from_knob(shipped),

@@ -1,10 +1,10 @@
 use crate::{
+    atmosphere::camera::Camera,
     atmosphere::{CloudPrepared, EnvironmentEpoch, SunOpticalDepth},
     binding,
     graph::{Access, AccessKind, FrameGraph, GraphError, ResourceDescriptor, ResourceScope},
     records::VolumeHistory,
     shaders::{CloudVariant, Shader, wgsl},
-    synthetic::SyntheticView,
 };
 use glam::{Mat4, Vec4};
 
@@ -177,7 +177,9 @@ const MOTION_BYTES: u64 = size_of::<VolumeHistory>() as u64;
 
 #[derive(Clone)]
 struct HistoryFrame {
-    view: SyntheticView,
+    projection: [[f32; 4]; 4],
+    eye: [f32; 3],
+    history_epoch: u64,
     environment_epoch: EnvironmentEpoch,
     provider_epochs: [Option<u64>; 2],
     toward_sun: [f32; 3],
@@ -690,32 +692,35 @@ impl ViewVolume {
         queue: &wgpu::Queue,
         environment_epoch: EnvironmentEpoch,
         provider_epochs: [Option<u64>; 2],
-        view: &SyntheticView,
+        view: &Camera,
         toward_sun: [f32; 3],
     ) {
         let previous = self.submitted.as_ref().filter(|frame| {
             frame.environment_epoch == environment_epoch
                 && frame.provider_epochs == provider_epochs
-                && frame.view.history_epoch() == view.history_epoch()
+                && frame.history_epoch == view.history_epoch()
                 && !view.history_reset()
                 && !(self.medium.is_some() && twilight_history_stale(frame.toward_sun, toward_sun))
         });
-        let previous_view = previous.map_or(view, |frame| &frame.view);
+        let projection = view.view_proj_columns();
         let eye = glam::Vec3::from_array(view.camera_position());
         let world = Mat4::from_cols_array_2d(&view.inverse_view_proj_columns())
             * Vec4::new(0.0, 0.0, 0.0, 1.0);
         let forward = (world.truncate() / world.w - eye).normalize_or_zero();
         let phase = if previous.is_some() { self.phase } else { 0 };
         let record = VolumeHistory {
-            previous_view_projection: previous_view.view_proj_columns(),
-            previous_eye_valid: glam::Vec3::from_array(previous_view.camera_position())
+            previous_view_projection: previous.map_or(projection, |frame| frame.projection),
+            previous_eye_valid: previous
+                .map_or(eye, |frame| glam::Vec3::from_array(frame.eye))
                 .extend(f32::from(previous.is_some()))
                 .to_array(),
             current_view_forward_phase: forward.extend(f32::from(phase)).to_array(),
         };
         queue.write_buffer(&self.motion, 0, bytemuck::bytes_of(&record));
         self.pending = Some(HistoryFrame {
-            view: *view,
+            projection,
+            eye: eye.to_array(),
+            history_epoch: view.history_epoch(),
             environment_epoch,
             provider_epochs,
             toward_sun,

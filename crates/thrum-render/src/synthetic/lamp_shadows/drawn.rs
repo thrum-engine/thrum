@@ -22,10 +22,9 @@ use crate::graph::{
     ResourceId, ResourceScope,
 };
 use crate::pass_key::PassKey;
+use crate::records::LAMP_CASTER_BITS as CASTER_BITS;
 use crate::records::{DrawnLampMaps, LampMapRefresh};
 
-/// Bits of a caster's entry that hold its row. The lamp's row has the rest.
-pub(crate) const CASTER_BITS: u32 = 27;
 /// Pictures a map is drawn again for after nothing round its lamp has changed. A recording that
 /// was never submitted cannot then leave an old map standing.
 const SETTLED: u8 = 4;

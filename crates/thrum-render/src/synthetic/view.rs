@@ -84,6 +84,20 @@ pub struct SyntheticView {
     sun_shadow_readback: SunShadowReadback,
 }
 
+impl SyntheticView {
+    /// Capture the projection and history facts used by a single atmosphere observer.
+    pub(crate) fn atmosphere_camera(&self) -> crate::atmosphere::camera::Camera {
+        crate::atmosphere::camera::Camera::new(
+            self.view_proj_columns(),
+            self.inverse_view_proj_columns(),
+            self.camera_position(),
+            self.history_epoch(),
+            self.history_reset(),
+            self.camera_cut(),
+        )
+    }
+}
+
 impl Default for SyntheticView {
     fn default() -> Self {
         // The historical orthographic GPU cards use clip-space coordinates

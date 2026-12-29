@@ -7,12 +7,12 @@
 use crate::records::MadePicture;
 use glam::{Mat4, Vec3, Vec4};
 
-use super::{LENS_BYTES, LensPicture, Text, Tone, lens};
+use super::{LENS_BYTES, LensPicture, Text, Tone};
 use crate::{
     binding,
     device::PipelineDevice,
     hook::{PictureChange, PictureShader, PictureShaders},
-    shaders::wgsl,
+    shaders::display::made,
     synthetic::SyntheticView,
 };
 
@@ -20,49 +20,6 @@ use crate::{
 const NOWHERE: f32 = 1e6;
 /// How wide an outline is, in pixels of a picture of 1,080 lines.
 const OUTLINE: f32 = 3.0;
-
-/// The text of a display that a game's file draws over, or none does.
-pub(crate) fn source(shader: Option<&PictureShader>, glow: bool) -> String {
-    let made = if let Some(shader) = shader {
-        let values = if shader.inputs().is_empty() {
-            ["", ""]
-        } else {
-            [
-                "@group(0) @binding(12) var<uniform> made_values: Inputs;\n",
-                "    inputs = made_values;\n",
-            ]
-        };
-        format!(
-            "{}const MADE_BY_THE_GAME: bool = true;\n\
-             fn made_by_the_game(colour: vec3<f32>, at: vec2<f32>) -> vec3<f32> {{\n\
-             \x20   thrum = ThrumClocks(made.clocks.x, made.clocks.y);\n{}\
-             \x20   let size = vec2<f32>(textureDimensions(scene));\n\
-             \x20   let uv = at / size;\n\
-             \x20   let behind = made_behind(uv);\n\
-             \x20   let metres = made_metres(made_depth_at(behind));\n\
-             \x20   let place = behind / made.drawn.xy * vec2(2.0, -2.0) + vec2(-1.0, 1.0);\n\
-             \x20   let ray = made.ahead.xyz + made.across.xyz * place.x + made.up.xyz * place.y;\n\
-             \x20   return shade_picture(PictureSample(colour, uv, size, metres, made.eye.xyz + ray * metres, thrum_tag(uv)));\n\
-             }}\n",
-            values[0], values[1],
-        )
-    } else {
-        "const MADE_BY_THE_GAME: bool = false;\n\
-         fn made_by_the_game(colour: vec3<f32>, at: vec2<f32>) -> vec3<f32> { return colour; }\n"
-            .to_owned()
-    };
-    // The game's file begins the module, so that its lines are one more than their own numbers.
-    format!(
-        "{}{}{}\n{made}",
-        shader.map_or("", PictureShader::head),
-        lens::library(glow),
-        [
-            wgsl!("synthetic/display/made.wgsl"),
-            wgsl!(@file "synthetic/display/edge.wgsl")
-        ]
-        .concat(),
-    )
-}
 
 const PICTURE_BYTES: u64 = size_of::<MadePicture>() as u64;
 const VALUES_BYTES: u64 = size_of::<crate::hook::Block>() as u64;
@@ -161,7 +118,7 @@ pub(super) struct MadeTone {
 }
 
 fn tone(device: &PipelineDevice, shader: Option<&PictureShader>, glow: bool) -> Tone {
-    Tone::new(device, &Text::Made(source(shader, glow)), glow)
+    Tone::new(device, &Text::Made(made(shader, glow)), glow)
 }
 
 impl MadeTone {

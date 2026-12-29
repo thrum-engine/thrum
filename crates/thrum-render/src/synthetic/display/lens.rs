@@ -3,17 +3,7 @@
 //! A program that puts no lens into a [`SyntheticScene`](crate::synthetic::SyntheticScene) links
 //! none of this text and prepares none of these pipelines, and a picture with nothing to change is
 //! drawn by the plain display.
-use super::display_text;
-use crate::shaders::wgsl;
-
-/// How much further out the scene is read in a corner than in the middle at full `bend`.
-const BEND: f32 = 0.25;
-/// How far red and blue part from green at full `fringe`.
-const FRINGE: f32 = 0.01;
-/// The size of a grain in pixels, in a picture of up to 1,080 lines.
-const GRAIN: f32 = 1.25;
-/// How far the strongest grain lifts a colour, in the square root of its light.
-const ROUGH: f32 = 0.1;
+use crate::shaders::display::{BEND, lens};
 
 /// The text a display pass draws a lens with.
 #[derive(Clone, Copy, Debug)]
@@ -23,31 +13,12 @@ impl LensShader {
     /// The engine's lens. Naming it is what links its text.
     #[must_use]
     pub const fn engine() -> Self {
-        Self(source)
+        Self(lens)
     }
 
     pub(super) fn source(self, glow: bool) -> String {
         (self.0)(glow)
     }
-}
-
-/// The text of a display through the lens, of a picture with a glow or without one.
-pub(crate) fn source(glow: bool) -> String {
-    let mut text = library(glow);
-    text.push_str("\nfn picture_film(colour: vec3<f32>, at: vec2<f32>, headroom: f32) -> vec3<f32> {\n    return lens_film(colour, at, headroom);\n}\n");
-    text
-}
-
-/// The same film stage is also the input to a game's own picture.
-pub(super) fn library(glow: bool) -> String {
-    let display = if glow {
-        display_text!(wgsl!("synthetic/display/lens.wgsl"), glow)
-    } else {
-        display_text!(wgsl!("synthetic/display/lens.wgsl"))
-    };
-    format!(
-        "const LENS_BEND: f32 = {BEND:?};\nconst LENS_FRINGE: f32 = {FRINGE:?};\nconst LENS_GRAIN: f32 = {GRAIN:?};\nconst LENS_ROUGH: f32 = {ROUGH:?};\n{display}",
-    )
 }
 
 /// What a lens does to one picture. Each part goes from 0 for nothing to 1.

@@ -28,7 +28,6 @@ use crate::records::{LampCarriers, LampMapRefresh, LampMaps};
 mod drawn;
 mod faces;
 mod kept;
-pub(crate) use drawn::CASTER_BITS;
 pub(super) use drawn::Caster;
 use faces::Faces;
 

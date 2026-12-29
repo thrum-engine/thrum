@@ -8,7 +8,6 @@ use glam::{Mat4, Vec2, Vec3};
 
 use super::SyntheticView;
 use crate::atmosphere::overlay::ChartBindings;
-use crate::contribution::{QualityInvalidation, QualityKnob, QualitySettings};
 use crate::device::PipelineDevice;
 use crate::error::RenderError;
 use crate::graph::{
@@ -17,6 +16,7 @@ use crate::graph::{
 };
 use crate::light_group as slots;
 use crate::pass_key::{PassKey, PipelineRole, stages::COPY_PASS};
+use crate::resources::quality::{QualityInvalidation, QualityKnob, QualitySettings};
 use crate::shaders::Shader;
 
 /// Maximum roughness at which a surface marches screen-space reflections.

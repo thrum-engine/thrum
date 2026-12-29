@@ -1,6 +1,5 @@
 //! Declaration and checked camera requests for opaque secondary views.
 
-use crate::shaders::wgsl;
 use crate::synthetic::SyntheticView;
 use glam::Vec3;
 use std::sync::{Arc, Mutex};
@@ -131,7 +130,7 @@ impl SecondaryView {
     /// WGSL declaration of the record. The consumer chooses its group and binding.
     #[must_use]
     pub fn record_wgsl() -> &'static str {
-        wgsl!("contribution/views/record.wgsl")
+        crate::shaders::SECONDARY_RECORD
     }
 
     /// Largest viewport and physical attachment extent.

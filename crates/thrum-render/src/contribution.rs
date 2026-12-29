@@ -74,7 +74,6 @@ mod features;
 pub use features::{FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport};
 mod graph;
 mod list;
-mod quality;
 mod state;
 mod sun;
 mod views;
@@ -89,7 +88,9 @@ pub use list::{FeaturePlace, FeatureTable, TableViews};
 
 // Import compatibility for the separately versioned V1 game. There is only one table and
 // one erased protocol. New platform code uses their declared names.
-pub use quality::{QualityError, QualityInvalidation, QualityKnob, QualitySettings};
+pub use crate::resources::quality::{
+    QualityError, QualityInvalidation, QualityKnob, QualitySettings,
+};
 pub use state::{EffectState, EffectStep, EffectTime, HistoryBinding};
 pub use sun::{SunCasterVolume, SunLayer, SunLayerKey, SunLayers};
 pub(crate) use views::ViewRequestState;
