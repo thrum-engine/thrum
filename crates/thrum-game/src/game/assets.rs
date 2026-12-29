@@ -533,7 +533,7 @@ impl Assets {
                 self.model(&Model::new(*model), &format!("scene {}", view.label))?;
             }
         }
-        for prefab in game.definition.program.prefabs.entries() {
+        for prefab in game.definition.program.prefabs.prepared() {
             self.prefab(prefab)?;
         }
         if let Some(page) = game.session.world.runtime.latest() {
@@ -647,9 +647,6 @@ impl Assets {
         #[cfg(not(thrum_flat))]
         if let Some(wheel) = wheel_of(prefab) {
             self.model(&wheel, &format!("the wheels of prefab {}", prefab.name()))?;
-        }
-        for child in &prefab.children {
-            self.prefab(&child.value)?;
         }
         Ok(())
     }

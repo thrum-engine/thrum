@@ -617,12 +617,10 @@ impl Program {
         if !prefabs.is_empty() {
             add(Column::of::<Origin>());
         }
-        for prefab in prefabs.entries() {
-            prefab.columns(&mut add);
-            for scene in &scenes {
-                for &(name, ref signature) in &scene.signatures {
-                    prefab.check_access(name, signature)?;
-                }
+        prefabs.columns(&mut add);
+        for scene in &scenes {
+            for &(name, ref signature) in &scene.signatures {
+                prefabs.check_access(name, signature)?;
             }
         }
         let registry = Self::registry_for(&columns, &scenes, epoch)?;

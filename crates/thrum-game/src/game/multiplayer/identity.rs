@@ -181,8 +181,9 @@ impl Identity {
     ) -> Result<RuleSetIdentity> {
         let prefabs = prefabs.entries();
         self.number(prefabs.len());
+        let mut visited = std::collections::HashMap::new();
         for prefab in prefabs {
-            self.prefab(prefab)?;
+            self.prefab(prefab, &mut visited)?;
         }
         let records = content.match_records();
         self.number(records.len());
@@ -200,7 +201,21 @@ impl Identity {
         Ok(RuleSetIdentity(self.0.finalize().into()))
     }
 
-    fn prefab(&mut self, prefab: &crate::prefab::Prepared) -> Result {
+    fn prefab(
+        &mut self,
+        prefab: &crate::prefab::Prepared,
+        visited: &mut std::collections::HashMap<usize, usize>,
+    ) -> Result {
+        // The first encounter writes the complete template. A repeated child
+        // writes a zero-length key (a real key has 16 bytes) and its first
+        // encounter number. Addresses never enter the handshake.
+        let address = std::ptr::from_ref(prefab).addr();
+        if let Some(&earlier) = visited.get(&address) {
+            self.field(&[]);
+            self.number(earlier);
+            return Ok(());
+        }
+        visited.insert(address, visited.len());
         self.data(&prefab.key());
         self.data(&prefab.disabled);
         let mut required: Vec<_> = prefab
@@ -223,7 +238,7 @@ impl Identity {
         self.number(prefab.children.len());
         for child in &prefab.children {
             self.data(&child.part);
-            self.prefab(&child.value)?;
+            self.prefab(&child.value, visited)?;
         }
         Ok(())
     }

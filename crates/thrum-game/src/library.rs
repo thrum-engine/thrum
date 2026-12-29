@@ -52,12 +52,14 @@ pub(crate) fn constructors(set: usize) -> Constructors {
 
 struct Registry {
     sets: Vec<Declarations>,
+    seen: std::collections::HashSet<(usize, usize)>,
 }
 
 impl Registry {
     fn new() -> Self {
         Self {
             sets: vec![Declarations::default()],
+            seen: std::collections::HashSet::new(),
         }
     }
 }
@@ -76,13 +78,23 @@ fn lock_registry() -> std::sync::MutexGuard<'static, Registry> {
 pub(crate) fn register_prefab(declaration: &'static Declaration) {
     let index = LOADING.with(Cell::get).unwrap_or(0);
     let mut registry = lock_registry();
-    registry.sets[index].prefabs.push(declaration);
+    if registry
+        .seen
+        .insert((index, std::ptr::from_ref(declaration).addr()))
+    {
+        registry.sets[index].prefabs.push(declaration);
+    }
 }
 
 pub(crate) fn register_id(declaration: &'static IdDeclaration) {
     let index = LOADING.with(Cell::get).unwrap_or(0);
     let mut registry = lock_registry();
-    registry.sets[index].ids.push(declaration);
+    if registry
+        .seen
+        .insert((index, std::ptr::from_ref(declaration).addr()))
+    {
+        registry.sets[index].ids.push(declaration);
+    }
 }
 
 pub(crate) fn begin_load() -> usize {

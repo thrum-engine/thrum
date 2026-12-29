@@ -2,10 +2,10 @@ pub(crate) mod staging;
 
 use std::{
     any::{Any, TypeId},
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     marker::PhantomData,
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
 
 use thrum_core::{
@@ -116,10 +116,8 @@ pub struct Declaration {
     name: &'static str,
     block: &'static str,
     constant: &'static str,
-    index: OnceLock<usize>,
     requirement: u128,
     requirement_name: &'static str,
-    registration: OnceLock<()>,
 }
 
 impl Prefab {
@@ -156,8 +154,6 @@ impl Declaration {
             constant,
             requirement,
             requirement_name: "()",
-            index: OnceLock::new(),
-            registration: OnceLock::new(),
         }
     }
 
@@ -190,9 +186,7 @@ impl Declaration {
     /// Only if the startup declaration lock is poisoned.
     #[doc(hidden)]
     pub fn __register(&'static self) {
-        self.registration.get_or_init(|| {
-            crate::library::register_prefab(self);
-        });
+        crate::library::register_prefab(self);
     }
 }
 
@@ -1253,14 +1247,6 @@ pub(crate) struct PreparedChild {
 }
 
 impl Prepared {
-    /// Visit this prefab and everything spawned under it.
-    pub(crate) fn visit(&self, look: &mut impl FnMut(&Self)) {
-        look(self);
-        for child in &self.children {
-            child.value.visit(look);
-        }
-    }
-
     #[cfg(feature = "multiplayer")]
     pub(crate) fn match_fields(&self) -> impl Iterator<Item = (u128, &dyn Value)> {
         self.fields
@@ -1320,15 +1306,12 @@ impl Prepared {
         self.name
     }
 
-    pub(crate) fn columns(&self, add: &mut impl FnMut(Column)) {
+    fn own_columns(&self, add: &mut impl FnMut(Column)) {
         for field in &self.fields {
             add(field.column());
         }
         for &column in &self.required {
             add(column);
-        }
-        for child in &self.children {
-            child.value.columns(add);
         }
     }
 
@@ -1361,39 +1344,13 @@ impl Prepared {
         crate::physics::bodies(&columns).find_map(|hooks| hooks.fault(&whole))
     }
 
-    fn check_content(&self, content: &ContentCatalog, owner: &str) -> Result {
-        for field in &self.fields {
-            content.check_value(field.value(), || {
-                format!("{owner} component {}", field.column().name)
-            })?;
-        }
-        for (index, child) in self.children.iter().enumerate() {
-            let owner = child.part.map_or_else(
-                || format!("{owner} child {index}"),
-                |part| format!("{owner} part {part:?}"),
-            );
-            child.value.check_content(content, &owner)?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn check_access(&self, name: &str, signature: &Signature) -> Result {
-        self.check_access_in(name, signature, false, self.name)
-    }
-
-    fn check_access_in(
+    fn check_access(
         &self,
         name: &str,
         signature: &Signature,
-        inherited: bool,
+        disabled: bool,
         owner: &str,
     ) -> Result {
-        let disabled = inherited || self.disabled;
-        let owner = if self.name.is_empty() {
-            owner
-        } else {
-            self.name
-        };
         signature.validate_projection(
             name,
             || format!("prefab {owner}"),
@@ -1403,13 +1360,7 @@ impl Prepared {
                     || self.required.iter().any(|column| column.key == key)
                     || key == Column::of::<Origin>().key
             },
-        )?;
-        for child in &self.children {
-            child
-                .value
-                .check_access_in(name, signature, disabled, owner)?;
-        }
-        Ok(())
+        )
     }
 
     fn set(&mut self, field: Arc<dyn Field>) {
@@ -1490,12 +1441,110 @@ pub(crate) fn missing_tweak(name: &str, column: Column) -> Error {
     )
 }
 
+/// The order is the first encounter from the sorted declarations, then child order.
+/// This is an index over the shared definitions. Spawning still visits every occurrence.
+struct Node {
+    prepared: Arc<Prepared>,
+    parent: Option<(usize, usize)>,
+    owner: &'static str,
+    /// Bit zero for enabled, bit one for disabled, including disabled ancestors.
+    contexts: u8,
+}
+
 #[derive(Default)]
-pub(crate) struct Catalog(Vec<Arc<Prepared>>);
+pub(crate) struct Catalog {
+    roots: Vec<Arc<Prepared>>,
+    by_key: HashMap<u128, usize>,
+    nodes: Vec<Node>,
+}
 
 impl Catalog {
+    fn index(roots: Vec<Arc<Prepared>>) -> Self {
+        let mut nodes: Vec<Node> = Vec::new();
+        // Addresses identify already visited shared subtrees only while constructing this catalog.
+        // Neither the addresses nor hash iteration order can escape into a match or a saved game.
+        let mut seen = HashMap::new();
+        let mut pending = Vec::new();
+        for root in &roots {
+            pending.push((root, None, false, root.name));
+            while let Some((prepared, parent, inherited, name)) = pending.pop() {
+                let owner = if prepared.name.is_empty() {
+                    name
+                } else {
+                    prepared.name
+                };
+                let index = *seen.entry(Arc::as_ptr(prepared).addr()).or_insert_with(|| {
+                    nodes.push(Node {
+                        prepared: Arc::clone(prepared),
+                        parent,
+                        owner,
+                        contexts: 0,
+                    });
+                    nodes.len() - 1
+                });
+                let disabled = inherited || prepared.disabled;
+                let bit = 1 << u8::from(disabled);
+                if nodes[index].contexts & bit != 0 {
+                    continue;
+                }
+                nodes[index].contexts |= bit;
+                for (offset, child) in prepared.children.iter().enumerate().rev() {
+                    pending.push((&child.value, Some((index, offset)), disabled, owner));
+                }
+            }
+        }
+        let by_key = roots
+            .iter()
+            .enumerate()
+            .map(|(index, root)| (root.key, index))
+            .collect();
+        Self {
+            roots,
+            by_key,
+            nodes,
+        }
+    }
+
+    pub(crate) fn prepared(&self) -> impl ExactSizeIterator<Item = &Prepared> {
+        self.nodes.iter().map(|node| node.prepared.as_ref())
+    }
+
+    pub(crate) fn columns(&self, add: &mut impl FnMut(Column)) {
+        for node in self.prepared() {
+            node.own_columns(add);
+        }
+    }
+
+    pub(crate) fn check_access(&self, name: &str, signature: &Signature) -> Result {
+        for node in &self.nodes {
+            for disabled in [false, true] {
+                if node.contexts & (1 << u8::from(disabled)) != 0 {
+                    node.prepared
+                        .check_access(name, signature, disabled, node.owner)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Build a path only for the value that failed validation.
+    fn path(&self, mut index: usize) -> String {
+        let mut steps = Vec::new();
+        while let Some((parent, offset)) = self.nodes[index].parent {
+            let child = &self.nodes[parent].prepared.children[offset];
+            steps.push(child.part.map_or_else(
+                || format!(" child {offset}"),
+                |part| format!(" part {part:?}"),
+            ));
+            index = parent;
+        }
+        let mut path = format!("prefab {:?}", self.nodes[index].prepared.name);
+        path.extend(steps.into_iter().rev());
+        path
+    }
+
     pub(crate) fn shape_entries(&self) -> Vec<(String, u128)> {
-        self.0
+        self.roots
             .iter()
             .map(|prepared| (prepared.name.to_owned(), prepared.key))
             .collect()
@@ -1510,7 +1559,7 @@ impl Catalog {
         let mut declarations = crate::library::prefabs(library_set);
         declarations.sort_unstable_by_key(|item| (item.name, item.block, item.constant));
         let mut names = BTreeMap::new();
-        for (index, &declaration) in declarations.iter().enumerate() {
+        for &declaration in &declarations {
             if names.insert(declaration.key, declaration).is_some() {
                 return Err(Error::refused(
                     "T0211",
@@ -1519,7 +1568,6 @@ impl Catalog {
                     "Give each prefab a unique name in the game.",
                 ));
             }
-            declaration.index.get_or_init(|| index);
         }
         let mut definitions = BTreeMap::new();
         for entry in authored {
@@ -1557,7 +1605,7 @@ impl Catalog {
         for &key in &resolver.definitions.keys().copied().collect::<Vec<_>>() {
             resolver.resolve(key)?;
         }
-        Ok(Self(
+        Ok(Self::index(
             declarations
                 .iter()
                 .map(|item| Arc::clone(&resolver.resolved[&item.key]))
@@ -1566,15 +1614,16 @@ impl Catalog {
     }
 
     pub(crate) fn named(&self, name: &str) -> Result<Arc<Prepared>> {
-        let mut matches = self.0.iter().filter(|value| value.name == name);
-        let value = matches.next().ok_or_else(|| {
-            let known = self.0.iter().map(|value| value.name);
-            crate::error::unknown_name("prefab", name, known)
-        })?;
-        if matches.next().is_some() {
-            return Err(Error::invalid(name, "prefab name is ambiguous"));
-        }
-        Ok(Arc::clone(value))
+        self.roots
+            .binary_search_by_key(&name, |value| value.name)
+            .map(|index| Arc::clone(&self.roots[index]))
+            .map_err(|_| {
+                crate::error::unknown_name(
+                    "prefab",
+                    name,
+                    self.roots.iter().map(|value| value.name),
+                )
+            })
     }
 
     #[cfg(feature = "dev")]
@@ -1588,31 +1637,35 @@ impl Catalog {
 
     #[cfg(feature = "dev")]
     pub(crate) fn keys_and_names(&self) -> impl Iterator<Item = (u128, &'static str)> {
-        self.0.iter().map(|value| (value.key, value.name))
+        self.roots.iter().map(|value| (value.key, value.name))
     }
 
+    #[cfg(any(feature = "dev", feature = "multiplayer"))]
     pub(crate) fn entries(&self) -> impl ExactSizeIterator<Item = &Prepared> {
-        self.0.iter().map(Arc::as_ref)
+        self.roots.iter().map(Arc::as_ref)
     }
 
     pub(crate) fn check_content(&self, content: &ContentCatalog) -> Result {
-        for prefab in self.entries() {
-            prefab.check_content(content, &format!("prefab {:?}", prefab.name))?;
+        for (index, prepared) in self.prepared().enumerate() {
+            for field in &prepared.fields {
+                content.check_value(field.value(), || {
+                    format!("{} component {}", self.path(index), field.column().name)
+                })?;
+            }
         }
         Ok(())
     }
 
     pub(crate) fn spawn(&self, spec: &SpawnSpec) -> Result<Arc<Prepared>> {
-        spec.declaration
-            .index
-            .get()
-            .and_then(|&index| self.0.get(index))
-            .map(Arc::clone)
-            .ok_or_else(|| unknown(spec.declaration.key))
+        let key = spec.declaration.key;
+        self.by_key
+            .get(&key)
+            .map(|&index| Arc::clone(&self.roots[index]))
+            .ok_or_else(|| unknown(key))
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.roots.is_empty()
     }
 }
 
@@ -1708,4 +1761,87 @@ fn unknown(key: u128) -> Error {
         "no linked prefab declaration with that identity",
         "Declare the name in prefabs! and define it with Game::prefab.",
     )
+}
+
+#[cfg(test)]
+mod dag {
+    use super::{Authored, Catalog, Declaration, Prefab, PrefabDef};
+    fn shared(levels: usize) -> Catalog {
+        crate::__library_load_scope(|| {
+            let mut authored = Vec::new();
+            let mut previous: Option<Prefab> = None;
+            for step in 0..=levels {
+                let name = Box::leak(format!("link{step:02}").into_boxed_str());
+                let item = Box::leak(Box::new(Declaration::new(
+                    name,
+                    "dag",
+                    name,
+                    Prefab::<()>::__requirement(),
+                )));
+                item.__register();
+                let next = Prefab::__declared(item);
+                let mut definition = PrefabDef::new((crate::Transform2d::at(0, 0),));
+                if let Some(known) = previous {
+                    definition = definition.child(known.at(1, 0)).child(known.at(2, 0));
+                }
+                authored.push(Authored::new(next, definition));
+                previous = Some(next);
+            }
+            Catalog::compile(authored, crate::library::current(), &|_| false).unwrap()
+        })
+    }
+
+    #[test]
+    fn a_shared_hierarchy_walks_the_prepared_graph_once() {
+        let levels = 30;
+        let catalog = shared(levels);
+        let visited = catalog.prepared().count();
+        let mut columns = 0;
+        catalog.columns(&mut |_| columns += 1);
+        catalog
+            .check_content(&super::ContentCatalog::default())
+            .unwrap();
+        catalog
+            .check_access("paint", &super::Signature::default())
+            .unwrap();
+        let base = catalog.named("link30").unwrap();
+        assert_eq!(base.children.len(), 2);
+        assert!(std::sync::Arc::ptr_eq(
+            &base.children[0].value.children[0].value,
+            &base.children[1].value.children[0].value
+        ));
+        let one = base.children[0].value.get::<crate::Transform2d>().unwrap();
+        let two = base.children[1].value.get::<crate::Transform2d>().unwrap();
+        assert_ne!(one, two);
+        let unique = 3 * levels + 1;
+        assert_eq!((visited, columns), (unique, unique));
+    }
+
+    #[test]
+    fn sorting_another_library_cannot_retarget_a_declaration() {
+        static FOX: Declaration =
+            Declaration::new("fox", "dag", "FOX", Prefab::<()>::__requirement());
+        static ANT: Declaration =
+            Declaration::new("ant", "dag", "ANT", Prefab::<()>::__requirement());
+        let fox: Prefab = Prefab::__declared(&FOX);
+        let catalog = |extra: bool| {
+            crate::__library_load_scope(|| {
+                FOX.__register();
+                FOX.__register();
+                let mut authored = vec![Authored::new(fox, PrefabDef::default())];
+                if extra {
+                    ANT.__register();
+                    authored.push(Authored::new(
+                        Prefab::<()>::__declared(&ANT),
+                        PrefabDef::default(),
+                    ));
+                }
+                Catalog::compile(authored, crate::library::current(), &|_| false).unwrap()
+            })
+        };
+        let old = catalog(false);
+        let fresh = catalog(true);
+        assert_eq!(old.spawn(&fox.spec()).unwrap().name(), "fox");
+        assert_eq!(fresh.spawn(&fox.spec()).unwrap().name(), "fox");
+    }
 }

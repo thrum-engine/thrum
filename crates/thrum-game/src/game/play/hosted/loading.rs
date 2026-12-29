@@ -68,17 +68,15 @@ impl Plan {
                 view.leads.iter().copied().chain(next).collect()
             });
         let mut anywhere = Set::new();
-        for prefab in game.definition.program.prefabs.entries() {
-            prefab.visit(&mut |prefab| {
-                let model = prefab
-                    .field(crate::__derive::Column::of::<Model>())
-                    .and_then(|field| field.read().downcast_ref::<Model>().copied());
-                for model in model.into_iter().chain(assets::wheel_of(prefab)) {
-                    if let Solid::Asset(asset) = model.solid {
-                        anywhere.extend(index(asset.name.id));
-                    }
+        for prefab in game.definition.program.prefabs.prepared() {
+            let model = prefab
+                .field(crate::__derive::Column::of::<Model>())
+                .and_then(|field| field.read().downcast_ref::<Model>().copied());
+            for model in model.into_iter().chain(assets::wheel_of(prefab)) {
+                if let Solid::Asset(asset) = model.solid {
+                    anywhere.extend(index(asset.name.id));
                 }
-            });
+            }
         }
         anywhere.retain(|model| !shows.iter().any(|named| named.contains(model)));
         Self {
