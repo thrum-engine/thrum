@@ -1393,7 +1393,7 @@ unsafe impl Param for LevelMut2d<'_> {
         {
             let candidate = &mut *context.candidate;
             let build = || {
-                candidate.level_cache.build(
+                candidate.derived.level_cache.build(
                     candidate.state.scene,
                     &recipe,
                     &candidate.tiles,
@@ -1406,10 +1406,14 @@ unsafe impl Param for LevelMut2d<'_> {
             if !Arc::ptr_eq(&built, &candidate.state.level_built.0) {
                 if candidate.state.level.used() {
                     candidate
+                        .derived
                         .level_cache
                         .retain_tick(state.tick, &candidate.state.level_built.0);
                 }
-                candidate.level_cache.retain_tick(state.tick, &built);
+                candidate
+                    .derived
+                    .level_cache
+                    .retain_tick(state.tick, &built);
                 candidate.state.level_built.0 = built;
             }
             candidate.state.level = Arc::new(recipe);

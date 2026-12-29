@@ -357,7 +357,7 @@ macro_rules! compile_rule {
                     let journal = Ok(());
                     $(let journal = journal.and($parameter::journal(&mut state.$index, context));)*
                     if tracks_paths {
-                        context.candidate.path_writes.clear();
+                        context.candidate.derived.path_writes.clear();
                     }
                     let output = output?;
                     journal?;

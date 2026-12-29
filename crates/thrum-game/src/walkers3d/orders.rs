@@ -8,8 +8,7 @@ use crate::{
 };
 
 use super::{
-    Going, Walker3d, WalkersGround3d, ground::STEP, notice, senses::Senses3d, told::Line,
-    walk::HELD,
+    Going, GroundWork, Walker3d, ground::STEP, notice, senses::Senses3d, told::Line, walk::HELD,
 };
 
 /// How many searchers choose where to look next in one tick. Others stand and look about a tick longer.
@@ -360,7 +359,7 @@ impl Walker3d {
     pub(super) fn look_round(
         &mut self,
         searcher: &Searcher<'_>,
-        ground: &WalkersGround3d,
+        ground: &GroundWork,
         level: &Level3d<'_>,
         random: &Random,
     ) -> Vec3 {

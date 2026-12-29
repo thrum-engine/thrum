@@ -1166,9 +1166,9 @@ impl TestGame {
     /// assert_eq!(game.level_builds(), 0);
     /// ```
     pub fn level_builds(&self) -> u64 {
-        let flat = self.session.world.candidate.level_cache.builds();
+        let flat = self.session.world.candidate.derived.level_cache.builds();
         #[cfg(not(thrum_flat))]
-        let flat = flat + self.session.world.candidate.level3d_cache.builds();
+        let flat = flat + self.session.world.candidate.derived.level3d_cache.builds();
         flat
     }
 
@@ -1678,6 +1678,7 @@ impl TestGame {
             .session
             .world
             .candidate
+            .derived
             .space
             .lock()
             .expect("test space")
@@ -1688,6 +1689,7 @@ impl TestGame {
                 .session
                 .world
                 .candidate
+                .derived
                 .space3d
                 .lock()
                 .expect("test space")
@@ -1726,6 +1728,7 @@ impl TestGame {
             .session
             .world
             .candidate
+            .derived
             .space
             .lock()
             .expect("test space")
@@ -1736,6 +1739,7 @@ impl TestGame {
                 .session
                 .world
                 .candidate
+                .derived
                 .space3d
                 .lock()
                 .expect("test space")

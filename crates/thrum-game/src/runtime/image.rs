@@ -394,7 +394,7 @@ impl super::State {
         let seed = u64::decode(reader)?;
         let entry_counts = match u8::decode(reader)? {
             0 => None,
-            counted @ (1 | 2) => Some(crate::game::restart::EntryCounts::read_image(
+            counted @ (1 | 2) => Some(super::EntryCounts::read_image(
                 reader,
                 space3d,
                 counted == 2,
@@ -575,6 +575,34 @@ fn read_list<T: crate::Data>(
     let count = read_count::<T>(reader, max)?;
     (0..count).map(|_| read_data(reader)).collect()
 }
+impl super::EntryCounts {
+    pub(crate) fn read_image(
+        reader: &mut StateReader<'_>,
+        space3d: bool,
+        wide: bool,
+    ) -> Result<Self, StateDecodeError> {
+        let mut counts = Self {
+            entity: read_data(reader)?,
+            piece: read_data(reader)?,
+            scene: read_data(reader)?,
+            stays: [0; super::SEAT_COUNT],
+            piece3d: 0,
+        };
+        let seats = if wide {
+            super::SEAT_COUNT
+        } else {
+            super::FIRST_SEATS
+        };
+        for stay in &mut counts.stays[..seats] {
+            *stay = read_data(reader)?;
+        }
+        if space3d {
+            counts.piece3d = read_data(reader)?;
+        }
+        Ok(counts)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use thrum_core::profile::StateBytes;

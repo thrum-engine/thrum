@@ -37,7 +37,7 @@ pub(crate) mod words;
 #[doc(hidden)]
 pub use crate::rule::workers::Workers;
 pub use ground::WalkersGround3d;
-pub(crate) use ground::take_over;
+pub(crate) use ground::{GroundWork, NavCache};
 pub use senses::{Noises3d, Noticed3d, Senses3d};
 pub use walkable::{Walkable3d, WalkableLoan};
 
@@ -502,7 +502,7 @@ impl Walker3d {
     #[cfg(all(feature = "dev", thrum_play))]
     pub(crate) fn way(
         &self,
-        ground: &WalkersGround3d,
+        ground: &GroundWork,
         collider: &Collider3d,
         at: &Transform3d,
     ) -> Option<Vec<thrum_sim3d::Vector3>> {
@@ -553,15 +553,6 @@ impl Default for Walkers3d {
 }
 
 impl Walkers3d {
-    /// Forget the ground this program has made in any scene, so that a measurement makes it anew.
-    /// ```
-    /// thrum::Walkers3d::__forget_ground();
-    /// ```
-    #[doc(hidden)]
-    pub fn __forget_ground() {
-        ground::forget();
-    }
-
     /// Steer this many walkers every tick, those nearest a player. The rest steer 15 times a second
     /// and glide between. It is 400 without this.
     /// ```
@@ -608,7 +599,7 @@ pub fn step(
     tick: Tick,
 ) -> Result {
     let Footing {
-        mut ground,
+        ground,
         mut noises,
         mut doors,
         mut used,
@@ -619,6 +610,7 @@ pub fn step(
         workers,
         ragdolls,
     } = footing;
+    let mut ground = ground.work();
     // Whoever has fallen goes nowhere, sees nothing and hears nothing until he is up again.
     let down = ragdolls.iter().filter(|(_, doll)| !doll.is_up());
     let mut down: Vec<Entity> = down.map(|(who, _)| who).collect();
@@ -699,7 +691,7 @@ type Watchers<'t, 'a, 'b, 'c> = Query<
 /// ```
 #[derive(Params)]
 pub struct Footing<'t> {
-    ground: crate::ResMut<'t, WalkersGround3d>,
+    ground: Walkable3d<'t>,
     noises: crate::ResMut<'t, Noises3d>,
     doors: Doors<'t>,
     used: Emit<'t, DoorUsed3d>,

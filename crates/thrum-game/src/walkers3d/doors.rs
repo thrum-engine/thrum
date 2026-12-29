@@ -15,7 +15,7 @@ use crate::{
 
 use super::{
     Walker3d,
-    ground::{Barred, WalkersGround3d},
+    ground::{Barred, GroundWork},
 };
 
 /// How far ahead on his way somebody looks for doors, in metres.
@@ -225,7 +225,7 @@ impl Gates {
     /// Take in the doors, and see to the ground in their doorways.
     pub(super) fn gather(
         doors: &Doors<'_>,
-        ground: &mut WalkersGround3d,
+        ground: &mut GroundWork,
         level: &crate::Level3d<'_>,
     ) -> Self {
         let mut gates: Vec<Gate> = doors

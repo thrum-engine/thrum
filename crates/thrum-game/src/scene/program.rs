@@ -946,6 +946,7 @@ impl Program {
         if invocation.signature.needs_entities() {
             call.candidate.list_entities(&world);
             call.candidate
+                .derived
                 .hierarchy_rows
                 .prepare(&call.candidate.entities, &call.candidate.state.tree);
         }
@@ -972,9 +973,10 @@ impl Program {
         }
         if call.world.system_id().0 == 0 && invocation.signature.checks_entity_overlap() {
             let mut validation = Ok(());
-            call.candidate
-                .hierarchy_rows
-                .visit(&call.candidate.entities, 3, |range, _, hidden| {
+            call.candidate.derived.hierarchy_rows.visit(
+                &call.candidate.entities,
+                3,
+                |range, _, hidden| {
                     for &(entity, handle) in range {
                         if validation.is_err() {
                             break;
@@ -986,7 +988,8 @@ impl Program {
                             |key| world.has_component(handle, key),
                         );
                     }
-                });
+                },
+            );
             validation.map_err(|error| error.failed(at))?;
         }
         let tick = Tick {
@@ -1097,6 +1100,7 @@ impl Program {
         let glyphs = std::mem::take(&mut candidate.glyphs);
         let tiles = Arc::clone(&candidate.tiles);
         candidate
+            .derived
             .hierarchy_rows
             .prepare(entities, &candidate.state.tree);
         changes.prepare_player_edits(candidate, entities, call.world.read().capacity());
@@ -1353,20 +1357,21 @@ impl Program {
                     .clear();
                 candidate.entities_valid = true;
                 candidate.entities_at = None;
-                candidate.hierarchy_rows.invalidate();
+                candidate.derived.hierarchy_rows.invalidate();
                 candidate.state.scene = *index;
                 candidate.state.offers.leave();
                 candidate.deal_names.clone_from(self.deals(*index));
                 candidate.state.space_cell = self.scenes[*index].space_cell;
                 if candidate.state.level.used() {
                     candidate
+                        .derived
                         .level_cache
                         .retain_tick(call.tick, &candidate.state.level_built.0);
                     Arc::make_mut(&mut candidate.state.level).leave();
                     candidate.state.level_built = crate::level::Derived::default();
                 }
                 #[cfg(not(thrum_flat))]
-                candidate.level3d_cache.enter(
+                candidate.derived.level3d_cache.enter(
                     call.tick,
                     &mut candidate.state,
                     self.space3d(*index),
@@ -1383,9 +1388,8 @@ impl Program {
                     .checked_add(1)
                     .expect("scene identity exhausted");
                 if candidate.state.entry_counts.is_some() {
-                    candidate.state.entry_counts = Some(
-                        crate::game::restart::EntryCounts::at_entry(&candidate.state),
-                    );
+                    candidate.state.entry_counts =
+                        Some(crate::runtime::EntryCounts::at_entry(&candidate.state));
                 }
                 candidate.state.scene_entered = candidate.state.tick_number(call.tick);
                 if let Some(pause) = &mut candidate.state.pause {
@@ -1866,6 +1870,7 @@ impl Program {
             call.candidate.list_entities(&world);
             if call.candidate.state.space_cell.is_some() {
                 call.candidate
+                    .derived
                     .space
                     .get_mut()
                     .expect("tick start space")
@@ -1881,6 +1886,7 @@ impl Program {
             if space3d {
                 let candidate = &mut *call.candidate;
                 candidate
+                    .derived
                     .space3d
                     .get_mut()
                     .expect("tick start space")

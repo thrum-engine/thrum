@@ -696,7 +696,8 @@ impl GameDefinition {
                         if let Some(restart) = &handoff.restart {
                             restart.counts.restore(&mut authority.state);
                         } else {
-                            authority.state.entry_counts = Some(restart::EntryCounts::default());
+                            authority.state.entry_counts =
+                                Some(crate::runtime::EntryCounts::default());
                         }
                         reload_outcome = Some(reload::ReloadOutcome {
                             kept_world: false,

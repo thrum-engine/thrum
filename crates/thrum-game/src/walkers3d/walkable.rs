@@ -10,7 +10,7 @@ use crate::{
     space3d::{from_point, point},
 };
 
-use super::{WalkersGround3d, Workers, ground::On};
+use super::{GroundWork, WalkersGround3d, Workers, ground::On};
 
 /// The ground walkers can walk on, for a rule that chooses places. In an `on_enter` rule after the
 /// one that builds the level, it makes the ground it is asked about. In play it knows what is made
@@ -39,7 +39,7 @@ use super::{WalkersGround3d, Workers, ground::On};
 /// Game::new("Square").scene(square).test().unwrap().step().unwrap();
 /// ```
 pub struct Walkable3d<'t> {
-    ground: &'t Mutex<WalkersGround3d>,
+    ground: &'t Mutex<GroundWork>,
     level: Level3d<'t>,
     workers: Workers,
     size: Option<(Num, Num)>,
@@ -50,6 +50,12 @@ pub struct Walkable3d<'t> {
 const NEAR: [Num; 2] = [crate::num(2.0), crate::num(2.0)];
 
 impl Walkable3d<'_> {
+    pub(super) fn work(&self) -> std::sync::MutexGuard<'_, GroundWork> {
+        self.ground
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Ask for a body of this radius and height, as its collider has them.
     /// ```
     /// use thrum::prelude::*;
@@ -78,12 +84,9 @@ impl Walkable3d<'_> {
     fn with<R>(
         &self,
         places: &[(Vec3, Num)],
-        ask: impl FnOnce(&mut WalkersGround3d, usize) -> Option<R>,
+        ask: impl FnOnce(&mut GroundWork, usize) -> Option<R>,
     ) -> Option<R> {
-        let mut ground = self
-            .ground
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut ground = self.work();
         let first = (ground.sorts() > 0).then(|| ground.sort(0));
         let (radius, height) = self
             .size
@@ -156,7 +159,7 @@ impl Walkable3d<'_> {
     }
 }
 
-fn spot(ground: &WalkersGround3d, sort: usize, place: Vec3) -> Option<Spot> {
+fn spot(ground: &GroundWork, sort: usize, place: Vec3) -> Option<Spot> {
     let near = NEAR.map(|reach| reach.0);
     ground.ground(sort).nearest(point(place), near, |_| true)
 }
@@ -169,7 +172,7 @@ fn spot(ground: &WalkersGround3d, sort: usize, place: Vec3) -> Option<Spot> {
 /// ```
 #[derive(Default)]
 pub struct WalkableLoan {
-    ground: Mutex<WalkersGround3d>,
+    ground: Mutex<GroundWork>,
     level: <Level3d<'static> as Param>::State,
     workers: Option<Workers>,
 }
@@ -186,7 +189,8 @@ unsafe impl Param for Walkable3d<'_> {
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
         let ground = context.candidate.state.resource::<WalkersGround3d>();
         let ground = ground.ok_or_else(|| super::unstepped(context.name))?;
-        *state.ground.get_mut().expect("the ground is not lent") = ground.clone();
+        *state.ground.get_mut().expect("the ground is not lent") =
+            context.candidate.derived.navigation.take(ground);
         Level3d::read(&mut state.level, context)?;
         state.workers = Some(Workers(context.executor));
         Ok(())
@@ -205,7 +209,8 @@ unsafe impl Param for Walkable3d<'_> {
     }
     fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
         let ground = std::mem::take(state.ground.get_mut().expect("the ground is not lent"));
-        context.candidate.state.resources.replace(ground);
+        let state = context.candidate.derived.navigation.finish(ground);
+        context.candidate.state.resources.replace(state);
         Ok(())
     }
 }

@@ -19,7 +19,7 @@ use super::{DevFrames, Source, World};
 use crate::{
     TestGame,
     dev::{Connection, Layers},
-    walkers3d::{WalkersGround3d, words::Around},
+    walkers3d::words::Around,
 };
 
 /// The colours of the minds: a cone is yellow, and red while he sees somebody.
@@ -92,25 +92,19 @@ impl Overlay {
 
     /// Show what everybody has in mind as the world stands. Returns whether the next frame draws it so.
     fn show_minds(feed: &OverlayFeed, game: &TestGame) -> bool {
-        let ground = game
-            .session
-            .world
-            .authority
-            .state
-            .resource::<WalkersGround3d>();
         let (mut mesh, mut ways) = (thrum_nav::OverlayGeometry::default(), Vec::new());
         let around = Around::new(
             game.dev_things(false),
             &game.session.world.authority.state.tree,
         );
-        if let Some(ground) = ground {
+        let stage = game.dev_stage(&around);
+        if let Some(ground) = stage.ground.as_ref() {
             mesh = ground.shown();
             ways.extend(around.things.iter().filter_map(|thing| {
                 let walker = thing.walker.as_ref()?;
                 walker.way(ground, thing.collider.as_ref()?, &thing.at)
             }));
         }
-        let stage = game.dev_stage(&around);
         let mut places = Vec::new();
         for thing in &around.things {
             let Some(looks) = stage.looks_at(thing) else {

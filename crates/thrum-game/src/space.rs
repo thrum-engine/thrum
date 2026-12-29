@@ -746,7 +746,12 @@ unsafe impl Param for Space2d<'_> {
 
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
         *state = SpaceLoan::default();
-        let mut rows = context.candidate.space.lock().expect("rule-entry space");
+        let mut rows = context
+            .candidate
+            .derived
+            .space
+            .lock()
+            .expect("rule-entry space");
         rows.update(context)?;
         state.current.clone_from(&rows.current);
         state.motion.clone_from(&rows.motion);

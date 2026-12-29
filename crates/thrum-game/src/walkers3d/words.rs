@@ -11,7 +11,7 @@ use crate::{
 };
 
 use super::{
-    Going, Walker3d, WalkersGround3d,
+    Going, GroundWork, Walker3d,
     notice::{Body, Hides, View, Watcher},
     orders::Order,
     senses::{How, Known},
@@ -54,7 +54,7 @@ pub(crate) struct Stage<'a, 't> {
     pub(crate) around: &'a Around,
     pub(crate) level: Level3d<'t>,
     pub(crate) tree: &'a Tree,
-    pub(crate) ground: Option<&'a WalkersGround3d>,
+    pub(crate) ground: Option<GroundWork>,
     pub(crate) tick: u64,
     pub(crate) rate: u32,
 }
@@ -235,7 +235,7 @@ impl Stage<'_, '_> {
     }
 
     fn no_way(&self, thing: &Thing, walker: &Walker3d) -> Option<String> {
-        let ground = self.ground?;
+        let ground = self.ground.as_ref()?;
         let (radius, height) = walk::size(walker, thing.collider.as_ref()?, &thing.at).ok()?;
         let sort = ground.known(radius, height, &walker.on)?;
         Some(walk::no_way(ground, sort, walker.goal, thing.at.position))

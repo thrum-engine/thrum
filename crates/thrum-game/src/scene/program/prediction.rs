@@ -112,12 +112,14 @@ impl ControllerRules {
             .cuts
             .gather(&candidate.state.tree, None, |cuts| {
                 candidate
+                    .derived
                     .space
                     .get_mut()
                     .expect("prediction paths")
                     .cuts(cuts);
                 #[cfg(not(thrum_flat))]
                 candidate
+                    .derived
                     .space3d
                     .get_mut()
                     .expect("prediction paths")

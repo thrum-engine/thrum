@@ -1,9 +1,9 @@
 //! The ground walkers walk on: which of its tiles are made, what is made next, the crates that have
 //! come to rest on it, and the ways over it.
 //!
-//! What the rules of a game must agree on is [`Memory`], which is part of the world. The tiles,
-//! the polygons joined across them and the trees follow from it and from the level, so copies of a
-//! world share them and a world read back makes them again.
+//! What the rules of a game must agree on is [`NavAuthorityState`], which is part of the world. The tiles,
+//! the polygons joined across them and the trees follow from it and from the level. A world makes them again
+//! from a restored image or on the first request after a rewind.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -72,7 +72,7 @@ struct Changed {
     sort: u8,
     tile: [i32; 2],
     id: TileId,
-    was: Arc<NavTile>,
+    was: Arc<[u8]>,
 }
 
 /// A box with a body, which is ground once it has lain still for a second.
@@ -101,7 +101,7 @@ struct Stands {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Memory {
+struct NavAuthorityState {
     sorts: Vec<Sort>,
     boxes: Vec<Box3d>,
     /// By entity.
@@ -134,12 +134,91 @@ struct Derived {
 /// }
 /// ```
 #[doc(hidden)]
+/// A snapshot refers only to the inputs and progress of deterministic work.
+/// Its Arc also serves as a per-world lease identity, never written on the wire.
 #[derive(Clone, Default)]
 pub struct WalkersGround3d {
-    memory: Memory,
-    derived: Vec<Option<Derived>>,
+    memory: Arc<NavAuthorityState>,
 }
 
+#[derive(Default)]
+pub(crate) struct GroundWork {
+    memory: NavAuthorityState,
+    derived: Vec<Option<Derived>>,
+    kept: Kept,
+    previous: std::sync::Weak<NavAuthorityState>,
+}
+
+/// One reusable cache in a world. A loan moves out of the cell before the
+/// scheduled rule runs. No lock is held over callbacks or crew work.
+#[derive(Default)]
+pub(crate) struct NavCache(Mutex<GroundWork>);
+
+impl NavCache {
+    fn slot(&self) -> std::sync::MutexGuard<'_, GroundWork> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn take(&self, source: &WalkersGround3d) -> GroundWork {
+        let mut work = std::mem::take(&mut *self.slot());
+        if !work.matches(source) {
+            work.derived.clear();
+        }
+        work.memory.clone_from(&source.memory);
+        work
+    }
+
+    pub(crate) fn finish(&self, mut work: GroundWork) -> WalkersGround3d {
+        let memory = Arc::new(std::mem::take(&mut work.memory));
+        work.previous = Arc::downgrade(&memory);
+        *self.slot() = work;
+        WalkersGround3d { memory }
+    }
+
+    /// The tools can inspect a frozen world without advancing a repair,
+    /// lending the worker a live cache or replacing another world's tiles.
+    pub(crate) fn snapshot(&self, source: &WalkersGround3d, level: &Level3d<'_>) -> GroundWork {
+        let slot = self.slot();
+        let derived = if slot.matches(source) {
+            slot.derived.clone()
+        } else {
+            Vec::new()
+        };
+        drop(slot);
+        let mut view = GroundWork {
+            memory: (*source.memory).clone(),
+            derived,
+            kept: Kept::default(),
+            previous: std::sync::Weak::new(),
+        };
+        view.ready(level, None);
+        view
+    }
+
+    pub(crate) fn take_over(&self, tiles: Vec<Vec<u8>>) {
+        let mut slot = self.slot();
+        let mut left = KEEPS;
+        for tile in tiles {
+            let Some(rest) = left.checked_sub(tile.len()) else {
+                break;
+            };
+            let Some(id) = tile.get(8..24) else { continue };
+            let half = |part: &[u8]| u64::from_le_bytes(part.try_into().expect("eight bytes"));
+            slot.kept
+                .stored
+                .insert(TileId([half(&id[..8]), half(&id[8..])]), tile);
+            left = rest;
+        }
+    }
+}
+
+impl GroundWork {
+    fn matches(&self, source: &WalkersGround3d) -> bool {
+        self.previous.as_ptr() == Arc::as_ptr(&source.memory)
+    }
+}
 impl std::fmt::Debug for WalkersGround3d {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.memory.fmt(f)
@@ -361,6 +440,7 @@ impl<'a> Land<'a> {
 /// code reloaded.
 #[derive(Default)]
 struct Kept {
+    builders: Vec<TileBuilder>,
     tiles: BTreeMap<TileId, (u64, MadeTile)>,
     /// Tiles handed over by other code of the same game, not yet read.
     stored: BTreeMap<TileId, Vec<u8>>,
@@ -369,8 +449,6 @@ struct Kept {
 }
 
 const KEEPS: usize = 16 << 20;
-
-static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
 fn size(tile: &NavTile) -> usize {
     // The tile, its corners in the world, its polygons' bounds and its sides.
@@ -405,40 +483,6 @@ impl Kept {
     }
 }
 
-fn with_kept<R>(run: impl FnOnce(&mut Kept) -> R) -> R {
-    let mut kept = KEPT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let kept = kept.get_or_insert_default();
-    let mut handed = HANDED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let named = handed.drain(..).filter_map(|tile| {
-        // A stored tile names itself after its form and version.
-        let half = |at: usize| Some(u64::from_le_bytes(tile.get(at..at + 8)?.try_into().ok()?));
-        Some((TileId([half(8)?, half(16)?]), tile))
-    });
-    kept.stored.extend(named);
-    drop(handed);
-    run(kept)
-}
-
-/// Tiles that other code of the same game handed over, not yet looked at. A game without walkers holds
-/// none and has no more of this than the lock.
-static HANDED: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
-
-/// Have the tiles that other code of the same game handed over, for when the level asks for them.
-pub(crate) fn take_over(tiles: Vec<Vec<u8>>) {
-    *HANDED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = tiles;
-}
-
-/// Forget every tile that is kept.
-pub(super) fn forget() {
-    with_kept(|kept| *kept = Kept::default());
-}
-
 struct Job {
     tile: [i32; 2],
     id: TileId,
@@ -447,43 +491,45 @@ struct Job {
 
 /// Take tiles from those made before, and make the others on every core there is.
 fn make(
+    kept: &mut Kept,
     land: &Land<'_>,
     agent: &NavAgent,
     tiles: impl IntoIterator<Item = ([i32; 2], TileId)>,
     executor: Option<Executor>,
 ) -> Vec<MadeTile> {
-    thread_local! {
-        static BUILDER: std::cell::RefCell<TileBuilder> = std::cell::RefCell::default();
-    }
-    let mut jobs: Vec<Job> = with_kept(|kept| {
-        let job = |(tile, id)| Job {
+    let mut jobs: Vec<Job> = tiles
+        .into_iter()
+        .map(|(tile, id)| Job {
             tile,
             id,
             made: kept.get(agent, tile, id),
-        };
-        tiles.into_iter().map(job).collect()
-    });
-    let run = |job: &mut Job| {
-        if job.made.is_none() {
-            let tile =
-                BUILDER.with_borrow_mut(|builder| builder.build(land.level, agent, job.tile));
-            job.made = Some(MadeTile::new(agent, tile));
+        })
+        .collect();
+    if jobs.iter().any(|job| job.made.is_none()) {
+        // The builder owns reusable voxel scratch. Work is divided into
+        // disjoint ranges, and installation always follows input order.
+        let chunk = jobs.len().div_ceil(16);
+        let count = jobs.len().div_ceil(chunk);
+        if kept.builders.len() < count {
+            kept.builders.resize_with(count, TileBuilder::default);
         }
-    };
-    if let Some(executor) = executor {
-        executor.for_each_mut(&mut jobs, run);
-    } else {
-        jobs.iter_mut().for_each(run);
+        let mut batches: Vec<_> = jobs.chunks_mut(chunk).zip(&mut kept.builders).collect();
+        executor
+            .unwrap_or_else(Executor::serial)
+            .for_each_mut(&mut batches, |(slice, builder)| {
+                for job in slice.iter_mut().filter(|job| job.made.is_none()) {
+                    let tile = builder.build(land.level, agent, job.tile);
+                    job.made = Some(MadeTile::new(agent, tile));
+                }
+            });
     }
-    with_kept(|kept| {
-        jobs.into_iter()
-            .filter_map(|job| {
-                let made = job.made?;
-                kept.put(job.id, &made);
-                Some(made)
-            })
-            .collect()
-    })
+    jobs.into_iter()
+        .filter_map(|job| {
+            let made = job.made?;
+            kept.put(job.id, &made);
+            Some(made)
+        })
+        .collect()
 }
 
 /// The tiles a box across the ground can change, for an agent.
@@ -495,7 +541,7 @@ fn reached(agent: &NavAgent, [min, max]: [Vector3; 2]) -> [[i32; 2]; 2] {
     ]
 }
 
-impl WalkersGround3d {
+impl GroundWork {
     fn stands(&self) -> Stands {
         let half = Number::literal(0.5);
         let gate = |door: &Doorway| {
@@ -665,6 +711,7 @@ impl WalkersGround3d {
             };
             let tiles = sort.made.iter().copied().map(turned);
             let mut made = make(
+                &mut self.kept,
                 &land,
                 &agent,
                 tiles
@@ -675,7 +722,12 @@ impl WalkersGround3d {
             made.extend(
                 (self.memory.changed.iter())
                     .filter(|it| usize::from(it.sort) == index)
-                    .map(|it| MadeTile::new(&agent, NavTile::clone(&it.was))),
+                    .map(|it| {
+                        MadeTile::new(
+                            &agent,
+                            NavTile::from_bytes(it.tile, &it.was).expect("a validated prior tile"),
+                        )
+                    }),
             );
             let mut ground = Ground::new(agent);
             ground.put(&made);
@@ -852,7 +904,12 @@ impl WalkersGround3d {
         // polygons from the old obstacles, even if the caller has already
         // recorded the new gates or boxes in memory.
         self.rebuild(before.0, before.1, None);
-        let Self { memory, derived } = self;
+        let Self {
+            memory,
+            derived,
+            kept: _,
+            previous: _,
+        } = self;
         for (index, sort) in memory.sorts.iter().enumerate() {
             let derived = derived[index].as_ref().expect("the ground is ready");
             let agent = sort.agent;
@@ -887,7 +944,7 @@ impl WalkersGround3d {
                         sort: u8::try_from(index).unwrap_or(0),
                         tile,
                         id: before,
-                        was: Arc::new(was.clone()),
+                        was: was.to_bytes().into(),
                     });
                 }
             }
@@ -896,7 +953,7 @@ impl WalkersGround3d {
 
     /// Take in an edit of the level the moment it stands, so that the tiles that wait are known
     /// in a world image taken before the next step.
-    pub(super) fn level_changed(&mut self, before: &Level3d<'_>, after: &Level3d<'_>) {
+    pub(crate) fn level_changed(&mut self, before: &Level3d<'_>, after: &Level3d<'_>) {
         let places = before.changed_places(after);
         if places.is_empty() {
             return;
@@ -1116,7 +1173,13 @@ impl WalkersGround3d {
         }
         let which = &self.memory.sorts[sort];
         let land = Land::new(level, &which.on, stands);
-        let made = make(&land, &which.agent, tiles.iter().copied(), executor);
+        let made = make(
+            &mut self.kept,
+            &land,
+            &which.agent,
+            tiles.iter().copied(),
+            executor,
+        );
         let mut touched: Vec<[i32; 2]> = tiles
             .iter()
             .flat_map(|&([x, z], _)| [[x, z], [x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]])
@@ -1332,11 +1395,20 @@ fn still(was: &[NavSolid], is: &[NavSolid]) -> bool {
         })
 }
 
-impl Memory {
+impl NavAuthorityState {
     fn write(&self, writer: &mut DataWriter<'_, '_>) {
+        let Self {
+            sorts,
+            boxes,
+            doors,
+            changed,
+            saved,
+            entered,
+            players,
+        } = self;
         let count = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
-        count(self.sorts.len()).write(writer);
-        for sort in &self.sorts {
+        count(sorts.len()).write(writer);
+        for sort in sorts {
             sort.radius.write(writer);
             sort.height.write(writer);
             sort.on.write(writer);
@@ -1356,8 +1428,8 @@ impl Memory {
                 settled.write(writer);
             }
         }
-        count(self.boxes.len()).write(writer);
-        for crated in &self.boxes {
+        count(boxes.len()).write(writer);
+        for crated in boxes {
             crated.entity.write(writer);
             crated.since.write(writer);
             crated.rests.write(writer);
@@ -1367,25 +1439,25 @@ impl Memory {
                 solid.half_edges.map(from_point).write(writer);
             }
         }
-        count(self.doors.len()).write(writer);
-        for door in &self.doors {
+        count(doors.len()).write(writer);
+        for door in doors {
             door.entity.write(writer);
             door.number.write(writer);
             door.corners.write(writer);
         }
-        count(self.changed.len()).write(writer);
-        for changed in &self.changed {
+        count(changed.len()).write(writer);
+        for changed in changed {
             changed.sort.write(writer);
             changed.tile.write(writer);
             changed.id.0.write(writer);
-            let bytes = changed.was.to_bytes();
+            let bytes = changed.was.as_ref();
             count(bytes.len()).write(writer);
-            writer.digest.bytes(&bytes);
+            writer.digest.bytes(bytes);
         }
-        self.saved.write(writer);
-        self.entered.write(writer);
-        count(self.players.len()).write(writer);
-        for player in &self.players {
+        saved.write(writer);
+        entered.write(writer);
+        count(players.len()).write(writer);
+        for player in players {
             player.write(writer);
         }
     }
@@ -1453,7 +1525,7 @@ impl Memory {
             let tile = <[i32; 2]>::read(reader)?;
             let id = TileId(<[u64; 2]>::read(reader)?);
             let bytes = many(reader, u8::read)?;
-            let was = NavTile::from_bytes(tile, &bytes).map_err(|_| InvalidData)?;
+            NavTile::from_bytes(tile, &bytes).map_err(|_| InvalidData)?;
             if usize::from(sort) >= sorts.len() {
                 return Err(InvalidData);
             }
@@ -1461,7 +1533,7 @@ impl Memory {
                 sort,
                 tile,
                 id,
-                was: Arc::new(was),
+                was: bytes.into(),
             })
         })?;
         Ok(Self {
@@ -1510,40 +1582,8 @@ impl Data for WalkersGround3d {
 
     fn read(reader: &mut DataReader<'_, '_>) -> Result<Self, InvalidData> {
         Ok(Self {
-            memory: Memory::read(reader)?,
-            derived: Vec::new(),
+            memory: Arc::new(NavAuthorityState::read(reader)?),
         })
-    }
-
-    /// The made tiles as other code of the same game reads them with `take_over`.
-    fn hand_over(&self, level: &Level3d<'_>) -> Vec<Vec<u8>> {
-        let stands = self.stands();
-        let mut tiles = Vec::new();
-        for (index, (sort, derived)) in self.memory.sorts.iter().zip(&self.derived).enumerate() {
-            let Some(derived) = derived else { continue };
-            let agent = sort.agent;
-            let land = Land::new(level, &sort.on, &stands);
-            tiles.extend(sort.made.iter().filter_map(|&made| {
-                let tile = turned(made);
-                // Pending repair already travels in the authority image.
-                // Its former shape must never be sold under the new key.
-                if self
-                    .memory
-                    .changed
-                    .iter()
-                    .any(|change| usize::from(change.sort) == index && change.tile == tile)
-                {
-                    return None;
-                }
-                let id = land.price(&agent, tile).1;
-                Some(derived.ground.tile(tile)?.to_stored(id))
-            }));
-        }
-        tiles
-    }
-
-    fn level3d_changed(&mut self, before: &Level3d<'_>, after: &Level3d<'_>) {
-        self.level_changed(before, after);
     }
 
     /// How much ground is made and what waits, for each sort of walker.
@@ -1571,12 +1611,41 @@ impl Data for WalkersGround3d {
     }
 }
 
+impl GroundWork {
+    /// The made tiles as other code of the same game reads them with `take_over`.
+    pub(crate) fn hand_over(&self, level: &Level3d<'_>) -> Vec<Vec<u8>> {
+        let stands = self.stands();
+        let mut tiles = Vec::new();
+        for (index, (sort, derived)) in self.memory.sorts.iter().zip(&self.derived).enumerate() {
+            let Some(derived) = derived else { continue };
+            let agent = sort.agent;
+            let land = Land::new(level, &sort.on, &stands);
+            tiles.extend(sort.made.iter().filter_map(|&made| {
+                let tile = turned(made);
+                // Pending repair already travels in the authority image.
+                // Its former shape must never be sold under the new key.
+                if self
+                    .memory
+                    .changed
+                    .iter()
+                    .any(|change| usize::from(change.sort) == index && change.tile == tile)
+                {
+                    return None;
+                }
+                let id = land.price(&agent, tile).1;
+                Some(derived.ground.tile(tile)?.to_stored(id))
+            }));
+        }
+        tiles
+    }
+}
+
 #[cfg(test)]
 mod repair_tests {
     use super::*;
     use crate::{Game, Ground as Floor, Scene, vec3};
-    fn made(level: &Level3d<'_>) -> WalkersGround3d {
-        let mut ground = WalkersGround3d::default();
+    fn made(level: &Level3d<'_>) -> GroundWork {
+        let mut ground = GroundWork::default();
         let sort = ground.sort_of(num(0.3), num(1.8), &[None; 4]).unwrap();
         ground.settle_doors(level, &[(Entity(42), [vec3(2, -1, 2), vec3(4, 3, 4)])]);
         ground.ready(level, None);
@@ -1601,9 +1670,9 @@ mod repair_tests {
         let game = courier();
         let level = game.level3d();
         let mut old = made(&level);
-        let mut restored = WalkersGround3d {
+        let mut restored = GroundWork {
             memory: old.memory.clone(),
-            derived: Vec::new(),
+            ..GroundWork::default()
         };
         for ground in [&mut old, &mut restored] {
             ground.settle_doors(&level, &[]);
@@ -1613,7 +1682,7 @@ mod repair_tests {
         for (a, b) in old.memory.changed.iter().zip(&restored.memory.changed) {
             assert_eq!(a.tile, b.tile);
             assert!(
-                a.id == b.id && a.was.to_bytes() == b.was.to_bytes(),
+                a.id == b.id && a.was == b.was,
                 "the old gate disappeared before the repair"
             );
         }
@@ -1633,10 +1702,40 @@ mod repair_tests {
         let current = land.price(&agent, tile).1;
         let expected = TileBuilder::default().build(land.level, &agent, tile);
         assert_ne!(current, changed.id);
-        assert!(expected.to_bytes() != changed.was.to_bytes());
+        assert!(expected.to_bytes().as_slice() != changed.was.as_ref());
         assert!(!ground.hand_over(&level).iter().any(|bytes| {
             NavTile::from_stored(&agent, tile, current, bytes)
                 .is_ok_and(|tile| tile.to_bytes() != expected.to_bytes())
         }));
+    }
+
+    #[test]
+    fn history_retains_the_repair_inputs_but_never_the_ground_or_tree() {
+        let game = courier();
+        let level = game.level3d();
+        let cache = NavCache::default();
+        let work = made(&level);
+        let mesh = Arc::downgrade(&work.derived(0).ground);
+        let state = cache.finish(work);
+        let saved = state.clone();
+        let work = cache.take(&state);
+        assert!(Arc::ptr_eq(
+            &mesh.upgrade().unwrap(),
+            &work.derived(0).ground
+        ));
+        let next = cache.finish(work);
+        assert!(
+            cache.take(&saved).derived.is_empty(),
+            "rewind kept the future mesh"
+        );
+        assert!(
+            mesh.upgrade().is_none(),
+            "history retained the old acceleration structure"
+        );
+        let independent = NavCache::default();
+        let mut work = independent.take(&next);
+        assert!(work.derived.is_empty());
+        work.ready(&level, None);
+        assert_eq!(independent.finish(work), saved);
     }
 }

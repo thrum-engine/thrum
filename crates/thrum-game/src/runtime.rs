@@ -13,8 +13,12 @@ use thrum_core::{
 };
 
 use crate::{
-    Data, Entity, Error, Event, PhaseClock, Result, Tick, data::DataWriter, names::type_name,
-    player::TickInputs, save::params::SaveRequest, time::PhaseTicks,
+    Data, Entity, Error, Event, PhaseClock, Result, Tick,
+    data::DataWriter,
+    names::type_name,
+    player::{FIRST_SEATS, SEAT_COUNT, TickInputs},
+    save::params::SaveRequest,
+    time::PhaseTicks,
 };
 
 pub(crate) mod image;
@@ -57,10 +61,6 @@ pub(crate) trait Value: Any + Send + Sync {
     fn visit_content_ids(&self, visit: &mut dyn FnMut(TypeId, u128, Option<&str>));
     fn equals(&self, other: &dyn Value) -> bool;
     fn update_players(&mut self, players: crate::Players<'_>, new_tick: bool);
-    #[cfg(not(thrum_flat))]
-    fn level3d_changed(&mut self, before: &crate::Level3d<'_>, after: &crate::Level3d<'_>);
-    #[cfg(not(thrum_flat))]
-    fn hand_over(&self, level: &crate::Level3d<'_>) -> Vec<Vec<u8>>;
 }
 
 impl<T: Data> Value for T {
@@ -148,14 +148,6 @@ impl<T: Data> Value for T {
     }
     fn update_players(&mut self, players: crate::Players<'_>, new_tick: bool) {
         Data::update_players(self, players, new_tick);
-    }
-    #[cfg(not(thrum_flat))]
-    fn level3d_changed(&mut self, before: &crate::Level3d<'_>, after: &crate::Level3d<'_>) {
-        Data::level3d_changed(self, before, after);
-    }
-    #[cfg(not(thrum_flat))]
-    fn hand_over(&self, level: &crate::Level3d<'_>) -> Vec<Vec<u8>> {
-        Data::hand_over(self, level)
     }
     fn encode_value(&self, digest: &mut Digest<'_>) {
         self.write(&mut DataWriter::new(digest));
@@ -392,27 +384,6 @@ impl Resources {
                     .update_players(crate::Players(roster), new_tick);
             }
         }
-    }
-
-    /// Tell the resources that follow the 3D level what a rule has done to it.
-    #[cfg(not(thrum_flat))]
-    pub(crate) fn level3d_changed(
-        &mut self,
-        before: &crate::Level3d<'_>,
-        after: &crate::Level3d<'_>,
-    ) {
-        for slot in self.0.iter_mut().filter(|slot| slot.active) {
-            slot.edit(None).level3d_changed(before, after);
-        }
-    }
-
-    /// What a reload of the code hands over besides the world.
-    #[cfg(not(thrum_flat))]
-    pub(crate) fn hand_over(&self, level: &crate::Level3d<'_>) -> Vec<Vec<u8>> {
-        let active = self.active();
-        active
-            .flat_map(|slot| slot.value.hand_over(level))
-            .collect()
     }
 
     pub(crate) fn active(&self) -> impl Iterator<Item = &ResourceSlot> {
@@ -874,7 +845,7 @@ impl PauseState {
 #[derive(Default, PartialEq)]
 pub(crate) struct State {
     pub(crate) restoring: Option<Arc<crate::game::save::Assembly>>,
-    pub(crate) entry_counts: Option<crate::game::restart::EntryCounts>,
+    pub(crate) entry_counts: Option<EntryCounts>,
     pub(crate) resources: Resources,
     pub(crate) scene_value: Option<SceneValue>,
     pub(crate) scene: usize,
@@ -1219,7 +1190,7 @@ impl StateEncode for State {
         self.roster.write(&mut DataWriter::new(digest));
         self.input.encode(digest, self.roster.is_wide());
         // Preserve the retained encoding for arrivals in seat order, at most one for each of the first seats.
-        let mut seats = [None; crate::player::FIRST_SEATS];
+        let mut seats = [None; FIRST_SEATS];
         for &event in &self.entry_characters {
             if let Some(seat) = seats.get_mut(event.player.seat()) {
                 *seat = Some(event);
@@ -1254,6 +1225,46 @@ pub(crate) struct Requests {
 // again before a barrier edits it, so the backing buffer stays reusable.
 pub(crate) type LiveDirectory = Arc<Vec<(Entity, Handle)>>;
 
+/// Acceleration owned by a single world alongside its candidate. It
+/// follows neither the authority into history nor a picture to a viewer.
+#[derive(Default)]
+pub(crate) struct DerivedCaches {
+    pub(crate) space: Mutex<crate::space::SpaceRows>,
+    #[cfg(not(thrum_flat))]
+    pub(crate) space3d: Mutex<crate::space3d::SpaceRows>,
+    pub(crate) path_writes: Arc<crate::space::path::Writes>,
+    pub(crate) level_cache: crate::level::Cache,
+    #[cfg(not(thrum_flat))]
+    pub(crate) level3d_cache: crate::level3d::Cache,
+    pub(crate) hierarchy_rows: crate::rule::query::HierarchyRows,
+    #[cfg(not(thrum_flat))]
+    pub(crate) navigation: crate::walkers3d::NavCache,
+}
+
+#[cfg(not(thrum_flat))]
+impl DerivedCaches {
+    pub(crate) fn level_changed(
+        &self,
+        resources: &mut Resources,
+        before: &crate::Level3d<'_>,
+        after: &crate::Level3d<'_>,
+    ) {
+        if let Some(source) = resources.get::<crate::walkers3d::WalkersGround3d>() {
+            let mut work = self.navigation.take(source);
+            work.level_changed(before, after);
+            resources.replace(self.navigation.finish(work));
+        }
+    }
+
+    pub(crate) fn ground(
+        &self,
+        resources: &Resources,
+        level: &crate::Level3d<'_>,
+    ) -> Option<crate::walkers3d::GroundWork> {
+        let source = resources.get::<crate::walkers3d::WalkersGround3d>()?;
+        Some(self.navigation.snapshot(source, level))
+    }
+}
 #[derive(Default)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -1266,13 +1277,7 @@ pub(crate) struct Candidate {
     pub(crate) trace: Option<Box<crate::scene::RuleTrace>>,
     pub(crate) execution: crate::rule::ExecutionScratch,
     pub(crate) state: State,
-    pub(crate) space: Mutex<crate::space::SpaceRows>,
-    #[cfg(not(thrum_flat))]
-    pub(crate) space3d: Mutex<crate::space3d::SpaceRows>,
-    pub(crate) path_writes: Arc<crate::space::path::Writes>,
-    pub(crate) level_cache: crate::level::Cache,
-    #[cfg(not(thrum_flat))]
-    pub(crate) level3d_cache: crate::level3d::Cache,
+    pub(crate) derived: DerivedCaches,
     pub(crate) content: Arc<crate::content::Catalog>,
     pub(crate) tiles: Arc<crate::Tileset>,
     pub(crate) level_limit: usize,
@@ -1309,7 +1314,6 @@ pub(crate) struct Candidate {
     pub(crate) entities_valid: bool,
     /// The world and its count of lives that `entities` lists, if it lists a whole world.
     pub(crate) entities_at: Option<(u64, u64)>,
-    pub(crate) hierarchy_rows: crate::rule::query::HierarchyRows,
     pub(crate) changed_entities: Vec<Entity>,
     // Whether this rule boundary has a world edit staged, so the runtime's
     // barrier (`after_rule_edits`) will check `changed_entities`. A rule that
@@ -1327,7 +1331,7 @@ pub(crate) struct Candidate {
     pub(crate) values: Arc<Mutex<SceneValues>>,
     pub(crate) edit_pool: Arc<Mutex<crate::entity::EditPool>>,
     pub(crate) player_edits: Vec<crate::player::PlayerEdit>,
-    pub(crate) reserved_seats: [bool; crate::player::SEAT_COUNT],
+    pub(crate) reserved_seats: [bool; SEAT_COUNT],
     pub(crate) seat_limit: Option<usize>,
 }
 
@@ -1341,7 +1345,7 @@ impl Candidate {
         if self.entities_at != now {
             let entities = Arc::get_mut(&mut self.entities).expect("directory loans ended");
             collect_entities(world, entities);
-            self.hierarchy_rows.invalidate();
+            self.derived.hierarchy_rows.invalidate();
             self.entities_at = now;
         }
     }
@@ -1353,9 +1357,17 @@ impl Candidate {
     }
 
     pub(crate) fn end_motion(&mut self) {
-        self.space.get_mut().expect("motion scratch").end_motion();
+        self.derived
+            .space
+            .get_mut()
+            .expect("motion scratch")
+            .end_motion();
         #[cfg(not(thrum_flat))]
-        self.space3d.get_mut().expect("motion scratch").end_motion();
+        self.derived
+            .space3d
+            .get_mut()
+            .expect("motion scratch")
+            .end_motion();
     }
 
     /// Whether this tick keeps the paths transforms take: for a space that asks after them, or
@@ -1366,9 +1378,9 @@ impl Candidate {
 
     /// Forget the built levels of ticks the game can no longer go back to.
     pub(crate) fn discard_levels_before(&mut self, oldest: u64) {
-        self.level_cache.discard_before(oldest);
+        self.derived.level_cache.discard_before(oldest);
         #[cfg(not(thrum_flat))]
-        self.level3d_cache.discard_before(oldest);
+        self.derived.level3d_cache.discard_before(oldest);
     }
 
     /// Say what made the things of a world that was read from an image.
@@ -1625,7 +1637,7 @@ impl TickGame for Authority {
             candidate.trace = Some(trace);
         }
         for &entity in &candidate.retired_entities {
-            for seat in 0..crate::player::SEAT_COUNT {
+            for seat in 0..SEAT_COUNT {
                 if let Some(occupant) = candidate.state.roster.occupant(seat)
                     && occupant.character == Some(entity)
                 {
@@ -1643,7 +1655,7 @@ impl TickGame for Authority {
         {
             let entities = Arc::get_mut(&mut candidate.entities).expect("directory loans ended");
             if !candidate.retired_entities.is_empty() {
-                candidate.hierarchy_rows.invalidate();
+                candidate.derived.hierarchy_rows.invalidate();
                 candidate.retired_entities.sort_unstable();
                 let mut gone = candidate.retired_entities.iter().peekable();
                 entities.retain(|(id, _)| {
@@ -1662,7 +1674,7 @@ impl TickGame for Authority {
             .entities_valid
             .then(|| (world.instance(), world.lives()));
         if candidate.state.space_cell.is_some() && !candidate.spawned_entities.is_empty() {
-            let mut space = candidate.space.lock().expect("space births");
+            let mut space = candidate.derived.space.lock().expect("space births");
             for &entity in &candidate.spawned_entities {
                 let handle = world
                     .handle(entity.stable())
@@ -1678,7 +1690,7 @@ impl TickGame for Authority {
         }
         #[cfg(not(thrum_flat))]
         if candidate.state.space3d && !candidate.spawned_entities.is_empty() {
-            let mut space = candidate.space3d.lock().expect("space births");
+            let mut space = candidate.derived.space3d.lock().expect("space births");
             for &entity in &candidate.spawned_entities {
                 let handle = world
                     .handle(entity.stable())
@@ -1729,9 +1741,9 @@ impl TickGame for Authority {
         let before = Arc::clone(&self.state.tree);
         self.state.clone_from(&candidate.state);
         self.state.tree_before = (!Arc::ptr_eq(&before, &self.state.tree)).then_some(before);
-        let mut space = candidate.space.lock().expect("motion scratch");
+        let mut space = candidate.derived.space.lock().expect("motion scratch");
         #[cfg(not(thrum_flat))]
-        let mut space3d = candidate.space3d.lock().expect("motion scratch");
+        let mut space3d = candidate.derived.space3d.lock().expect("motion scratch");
         if self.state.presentation {
             self.state.cuts.gather(
                 &self.state.tree,
@@ -1998,5 +2010,101 @@ impl TripOutputs {
             ranges.clear();
         }
         self.spare.push(record);
+    }
+}
+
+type SeatCounts = [u32; SEAT_COUNT];
+
+/// Every seat's count in a record: the first four, and the rest once one of them has been used.
+mod seat_counts {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    use super::{FIRST_SEATS, SEAT_COUNT, SeatCounts, used};
+
+    pub(super) fn serialize<S: Serializer>(
+        counts: &SeatCounts,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        counts[..used(counts)].serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<SeatCounts, D::Error> {
+        let kept = Vec::<u32>::deserialize(deserializer)?;
+        if kept.len() != FIRST_SEATS && kept.len() != SEAT_COUNT {
+            return Err(D::Error::custom("a record counts four seats or all"));
+        }
+        let mut counts = SeatCounts::default();
+        counts[..kept.len()].copy_from_slice(&kept);
+        Ok(counts)
+    }
+}
+
+/// How many seats a record of these counts names.
+fn used(counts: &SeatCounts) -> usize {
+    let further = counts[FIRST_SEATS..].iter().any(|count| *count != 0);
+    if further { SEAT_COUNT } else { FIRST_SEATS }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct EntryCounts {
+    entity: u128,
+    piece: u64,
+    scene: u64,
+    #[serde(with = "seat_counts")]
+    stays: SeatCounts,
+    /// Pieces of 3D levels. A record made before there were any holds none.
+    #[serde(default)]
+    piece3d: u64,
+}
+
+impl EntryCounts {
+    pub(crate) fn at_entry(state: &State) -> Self {
+        Self {
+            entity: state.next_entity,
+            piece: state.level.identity_count(),
+            scene: state.scene_entry,
+            stays: state.roster.identity_counts(),
+            #[cfg(not(thrum_flat))]
+            piece3d: state.level3d.recipe.identity_count(),
+            #[cfg(thrum_flat)]
+            piece3d: 0,
+        }
+    }
+
+    /// Whether anybody had taken a seat past the first four.
+    pub(crate) fn is_wide(&self) -> bool {
+        used(&self.stays) > FIRST_SEATS
+    }
+
+    pub(crate) fn write_image(self, writer: &mut DataWriter<'_, '_>, space3d: bool) {
+        let Self {
+            entity,
+            piece,
+            scene,
+            stays,
+            piece3d,
+        } = self;
+        entity.write(writer);
+        piece.write(writer);
+        scene.write(writer);
+        for stay in &stays[..used(&stays)] {
+            stay.write(writer);
+        }
+        if space3d {
+            piece3d.write(writer);
+        }
+    }
+
+    pub(crate) fn restore(self, state: &mut State) {
+        state.entry_counts = Some(self);
+        // Installation advances the count for the entry that is being rebuilt.
+        state.scene_entry = self.scene.saturating_sub(1);
+        state.next_entity = self.entity;
+        Arc::make_mut(&mut state.level).restore_identity_count(self.piece);
+        #[cfg(not(thrum_flat))]
+        Arc::make_mut(&mut state.level3d.recipe).restore_identity_count(self.piece3d);
+        state.roster = crate::player::Roster::restarting(self.stays);
     }
 }

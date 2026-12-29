@@ -19,7 +19,7 @@ use crate::{
 };
 
 use super::{
-    Goal3d, Going, Others, Walker3d, Walkers, WalkersGround3d, Workers,
+    Goal3d, Going, GroundWork, Others, Walker3d, Walkers, Workers,
     doors::{Comer, Crossed, Doors, Gates, Halt},
     ground::{self, Ask, Barred, Leads, STEP, Wanted},
     held,
@@ -176,7 +176,7 @@ pub(super) fn step(
     walkers: &mut Walkers<'_, '_, '_, '_, '_, '_>,
     others: &Others<'_, '_, '_, '_>,
     places: &Query<'_, &Transform3d, Without<Walker3d>>,
-    ground: &mut WalkersGround3d,
+    ground: &mut GroundWork,
     world: &World<'_, '_>,
     players: Players<'_>,
     hands: &mut Hands<'_, '_, '_>,
@@ -276,7 +276,7 @@ fn boxes<'a>(
 
 /// Everything that is neither a walker nor ground, as walkers go round it, and what each is.
 fn obstacles<'a>(
-    ground: &WalkersGround3d,
+    ground: &GroundWork,
     others: impl Iterator<Item = Other<'a>>,
     players: &[(Entity, Vec3, Vec3)],
 ) -> (Vec<Entity>, Vec<Obstacle>) {
@@ -366,7 +366,7 @@ impl Scratch {
     /// Take in who walks, and what each was told since the last step.
     fn gather(
         &mut self,
-        ground: &mut WalkersGround3d,
+        ground: &mut GroundWork,
         walkers: &mut Walkers<'_, '_, '_, '_, '_, '_>,
         places: &Query<'_, &Transform3d, Without<Walker3d>>,
         level: &Level3d<'_>,
@@ -446,7 +446,7 @@ impl Scratch {
     /// Choose where those look next who have looked about in a search for long enough.
     fn look_round(
         &mut self,
-        ground: &WalkersGround3d,
+        ground: &GroundWork,
         walkers: &mut Walkers<'_, '_, '_, '_, '_, '_>,
         level: &Level3d<'_>,
         random: &Random,
@@ -473,7 +473,7 @@ impl Scratch {
     /// then, as the line to where he goes was made before he set off.
     fn lay_ground(
         &mut self,
-        ground: &mut WalkersGround3d,
+        ground: &mut GroundWork,
         walkers: &Walkers<'_, '_, '_, '_, '_, '_>,
         level: &Level3d<'_>,
         workers: Workers,
@@ -542,7 +542,7 @@ impl Scratch {
     /// Find the ground under everybody, and who has left it.
     fn place(
         &mut self,
-        ground: &mut WalkersGround3d,
+        ground: &mut GroundWork,
         walkers: &Walkers<'_, '_, '_, '_, '_, '_>,
         level: &Level3d<'_>,
         down: &[Entity],
@@ -566,7 +566,7 @@ impl Scratch {
     /// Find where everybody goes and the way there.
     fn find_ways(
         &mut self,
-        ground: &mut WalkersGround3d,
+        ground: &mut GroundWork,
         walkers: &mut Walkers<'_, '_, '_, '_, '_, '_>,
         level: &Level3d<'_>,
         tick: Tick,
@@ -728,7 +728,7 @@ impl Scratch {
 
     fn steer(
         &mut self,
-        ground: &WalkersGround3d,
+        ground: &GroundWork,
         walkers: &mut Walkers<'_, '_, '_, '_, '_, '_>,
         obstacles: &[Obstacle],
         gates: &Gates,
@@ -774,13 +774,7 @@ impl Scratch {
 
     /// Have whoever something stands in the way of go past it on the nearer side that has room. When
     /// neither has, he walks up to it and waits.
-    fn go_round(
-        &mut self,
-        ground: &WalkersGround3d,
-        obstacles: &[Obstacle],
-        gates: &Gates,
-        dt: Number,
-    ) {
+    fn go_round(&mut self, ground: &GroundWork, obstacles: &[Obstacle], gates: &Gates, dt: Number) {
         let mut nearest: Vec<Option<(Num, Vec3)>> = Vec::new();
         // A leaf that stands open holds nobody up, and is gone round only where there is room.
         let leaves: Vec<(Entity, Obstacle)> = gates.leaves().collect();
@@ -988,7 +982,7 @@ impl Scratch {
 
     /// Find where the ground lets everybody go. Whoever a wall keeps from giving way to somebody
     /// pressed hard against him gives along the wall, as two do whom a crowd presses into one door.
-    fn land(&mut self, ground: &WalkersGround3d, gates: &Gates, dt: Num) {
+    fn land(&mut self, ground: &GroundWork, gates: &Gates, dt: Num) {
         self.places.clear();
         self.places
             .extend(self.rows.iter().zip(&self.moved).map(|(row, moved)| {
@@ -1055,7 +1049,7 @@ impl Scratch {
     /// Put everybody where the ground lets him go.
     fn write(
         &mut self,
-        ground: &WalkersGround3d,
+        ground: &GroundWork,
         walkers: &mut Walkers<'_, '_, '_, '_, '_, '_>,
         level: &Level3d<'_>,
         dt: Num,
@@ -1342,7 +1336,7 @@ fn floor(
     reason = "one walker's row and the world it falls through"
 )]
 fn fall(
-    ground: &WalkersGround3d,
+    ground: &GroundWork,
     walker: &mut Walker3d,
     at: &mut Transform3d,
     collider: &Collider3d,
@@ -1402,7 +1396,7 @@ fn say_no_way(entity: Entity, goal: Vec3, why: impl FnOnce() -> String) {
 }
 
 /// Why no way leads to a goal for somebody who can get as near to it as a place.
-pub(super) fn no_way(ground: &WalkersGround3d, sort: usize, goal: Vec3, place: Vec3) -> String {
+pub(super) fn no_way(ground: &GroundWork, sort: usize, goal: Vec3, place: Vec3) -> String {
     let any = ground.ground(sort).toward(point(goal), |_| true);
     let metres = |length: Num| (length.f32() * 100.0).round() / 100.0;
     let Some(any) = any.map(|spot| from_point(spot.at)) else {

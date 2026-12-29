@@ -1049,6 +1049,7 @@ fn read_rows<D: QueryData, F: Filter>(
     world.look_at(entities.len());
     context
         .candidate
+        .derived
         .hierarchy_rows
         .visit(entities, mask, |range, attached, _| {
             let first = rows.list.len();

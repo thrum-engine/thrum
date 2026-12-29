@@ -519,7 +519,12 @@ unsafe impl Param for Space3d<'_> {
 
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
         *state = Space3dLoan::default();
-        let mut rows = context.candidate.space3d.lock().expect("rule-entry space");
+        let mut rows = context
+            .candidate
+            .derived
+            .space3d
+            .lock()
+            .expect("rule-entry space");
         rows.update(context)?;
         state.current.clone_from(&rows.current);
         state.motion.clone_from(&rows.motion);

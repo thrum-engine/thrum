@@ -11,10 +11,7 @@ use thrum_core::sim::WorldRead;
 use super::{TestGame, lives};
 use crate::{
     Collider3d, Entity, Error, Player, Result, Senses3d, Transform3d, Walker3d,
-    walkers3d::{
-        WalkersGround3d,
-        words::{Around, Stage, Thing},
-    },
+    walkers3d::words::{Around, Stage, Thing},
 };
 
 /// The most minds one answer tells of.
@@ -57,7 +54,12 @@ impl TestGame {
             level: state
                 .level3d
                 .view(None, crate::Num::ratio(1, u64::from(rate))),
-            ground: state.resource::<WalkersGround3d>(),
+            ground: self
+                .session
+                .world
+                .candidate
+                .derived
+                .ground(&state.resources, &self.level3d()),
             tick: self.session.world.runtime.tick(),
             rate,
         }

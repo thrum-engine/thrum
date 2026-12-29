@@ -1472,7 +1472,7 @@ impl Changes {
                     TransformChange::Three(value) => self.set(entity, ComponentChange(value)),
                 },
                 FamilyEdit::Move(child, parent, how, part) => {
-                    candidate.hierarchy_rows.invalidate();
+                    candidate.derived.hierarchy_rows.invalidate();
                     let tree = Arc::make_mut(tree);
                     for entity in [Some(child), parent].into_iter().flatten() {
                         if !self.knows(entity) || self.retirement.applied.contains(&entity) {
@@ -1515,7 +1515,7 @@ impl Changes {
                 }
                 FamilyEdit::Disable(entity, disabled) => {
                     if !self.retirement.applied.contains(&entity) {
-                        candidate.hierarchy_rows.invalidate();
+                        candidate.derived.hierarchy_rows.invalidate();
                         let tree = Arc::make_mut(tree);
                         tree.disable(entity, disabled);
                         mark_changed_family(tree, entity, &mut candidate.changed_entities);
@@ -1528,7 +1528,7 @@ impl Changes {
                         .applied
                         .extend(&self.family_retired[start..]);
                     if !tree.empty() {
-                        candidate.hierarchy_rows.invalidate();
+                        candidate.derived.hierarchy_rows.invalidate();
                         if candidate.state.presentation {
                             // A part stood on what carried it, which is known only until here.
                             for &retired in &self.family_retired[start..] {

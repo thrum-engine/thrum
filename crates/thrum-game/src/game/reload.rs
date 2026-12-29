@@ -566,13 +566,15 @@ impl TestGame {
             #[cfg(feature = "dev")]
             weather: None,
             #[cfg(not(thrum_flat))]
-            made: self
-                .session
-                .world
-                .authority
-                .state
-                .resources
-                .hand_over(&self.level3d()),
+            made: {
+                let level = self.level3d();
+                let world = &self.session.world;
+                world
+                    .candidate
+                    .derived
+                    .ground(&world.authority.state.resources, &level)
+                    .map_or_else(Vec::new, |ground| ground.hand_over(&level))
+            },
             #[cfg(thrum_flat)]
             made: Vec::new(),
             #[cfg(feature = "dev")]
@@ -883,7 +885,7 @@ impl Game {
         }
         let seconds = handoff.seconds;
         #[cfg(not(thrum_flat))]
-        crate::walkers3d::take_over(std::mem::take(&mut handoff.made));
+        let ground = std::mem::take(&mut handoff.made);
         #[cfg(feature = "dev")]
         let (level, refused) = (handoff.level.take(), handoff.level_refused.take());
         #[cfg(feature = "dev")]
@@ -914,6 +916,13 @@ impl Game {
             game.presentation.tuned = tuned;
         }
         if outcome.kept_world {
+            #[cfg(not(thrum_flat))]
+            game.session
+                .world
+                .candidate
+                .derived
+                .navigation
+                .take_over(ground);
             game.presentation.screen.set_clock(seconds);
             #[cfg(feature = "dev")]
             {

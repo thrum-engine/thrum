@@ -420,7 +420,6 @@ fn a_code_reload_hands_the_made_ground_over() -> Result {
     game.step_ticks(20)?;
     let handoff = game.__take_reload_handoff()?;
     assert!(handoff.contains(r#""made":[["#), "no tile is handed over");
-    Walkers3d::__forget_ground();
     let (mut after, kept, refusal, ..) = new_game(&[WALL]).__start_for_reload(&handoff)?;
     assert!(kept, "{refusal:?}");
     for _ in 0..60 {

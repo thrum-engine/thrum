@@ -8,7 +8,6 @@ use std::time::Instant;
 use web_time::Instant;
 
 use serde_json::{Value, json};
-use thrum::prelude::*;
 
 thread_local! {
     static STARTED: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -54,7 +53,6 @@ pub fn costs(people: u32, ticks: u32) -> String {
         game.step().expect("the first tick");
         (since(start), game)
     };
-    Walkers3d::__forget_ground();
     let (entry, mut running) = enter();
     let (again, _) = enter();
     let run = |running: &mut thrum::TestGame, ticks: u32| {
@@ -74,7 +72,6 @@ pub fn costs(people: u32, ticks: u32) -> String {
     let (steps, whole) = run(&mut running, ticks);
     // New code starts with nothing made but what it is handed.
     let handoff = running.__take_reload_handoff().expect("a handoff");
-    Walkers3d::__forget_ground();
     let start = Instant::now();
     let (mut after_reload, kept, ..) = game().__start_for_reload(&handoff).expect("a reload");
     after_reload.step().expect("a tick");

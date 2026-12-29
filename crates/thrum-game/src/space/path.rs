@@ -57,7 +57,7 @@ impl Point for Vec2 {
         scope.two.as_deref()
     }
     fn rows(candidate: &Candidate) -> MutexGuard<'_, Self::Rows> {
-        candidate.space.lock().expect("transform paths")
+        candidate.derived.space.lock().expect("transform paths")
     }
 }
 
@@ -82,7 +82,7 @@ impl Point for Vec3 {
         scope.three.as_deref()
     }
     fn rows(candidate: &Candidate) -> MutexGuard<'_, Self::Rows> {
-        candidate.space3d.lock().expect("transform paths")
+        candidate.derived.space3d.lock().expect("transform paths")
     }
 }
 
@@ -256,7 +256,7 @@ impl Scope {
             (!paths.is_empty()).then(|| Arc::clone(paths))
         }
         Self {
-            writes: Arc::clone(&candidate.path_writes),
+            writes: Arc::clone(&candidate.derived.path_writes),
             two: prior(candidate),
             #[cfg(not(thrum_flat))]
             three: prior(candidate),
@@ -377,7 +377,7 @@ pub(crate) fn submit<T: Any>(value: &T, entity: Entity, candidate: &mut Candidat
 }
 
 fn submit_transform<P: Point>(at: &P::Transform, entity: Entity, candidate: &Candidate) {
-    let pending = P::pending(&candidate.path_writes);
+    let pending = P::pending(&candidate.derived.path_writes);
     if !pending.active.load(Ordering::Relaxed) {
         return;
     }

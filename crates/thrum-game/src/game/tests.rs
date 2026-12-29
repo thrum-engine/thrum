@@ -170,6 +170,7 @@ impl super::TestGame {
         self.session
             .world
             .candidate
+            .derived
             .space
             .lock()
             .expect("motion scratch")

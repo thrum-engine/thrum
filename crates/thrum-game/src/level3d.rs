@@ -2064,13 +2064,13 @@ unsafe impl Param for LevelMut3d<'_> {
                         terrain.check()?;
                         terrain.land().prepare(state.executor);
                     }
-                    candidate.level3d_cache.build(&recipe, &prior)
+                    candidate.derived.level3d_cache.build(&recipe, &prior)
                 },
             )?
         };
         let recipe = Arc::new(recipe);
         if !Arc::ptr_eq(&built, &prior) {
-            let cache = &mut candidate.level3d_cache;
+            let cache = &mut candidate.derived.level3d_cache;
             if held.used() {
                 cache.retain_tick(state.tick, &held, &prior);
             }
@@ -2083,7 +2083,9 @@ unsafe impl Param for LevelMut3d<'_> {
                 built: prior,
             };
             let [before, after] = [&before, &after].map(|held| held.view(None, Num::ZERO));
-            candidate.state.resources.level3d_changed(&before, &after);
+            candidate
+                .derived
+                .level_changed(&mut candidate.state.resources, &before, &after);
         }
         candidate.state.level3d = after;
         Ok(())
