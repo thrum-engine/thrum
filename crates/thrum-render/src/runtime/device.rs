@@ -359,6 +359,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 None,
             )
         };
+        self.device_capabilities().pool().retire();
         self.retire_device_timings();
         self.ticks.retire_device();
         let discarded = self.pending_frames().saturating_add(self.completed.len());

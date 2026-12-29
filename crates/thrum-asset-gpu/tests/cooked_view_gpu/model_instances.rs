@@ -597,3 +597,59 @@ fn replacing_a_device_retires_borrowed_models_with_their_resident_set() {
         );
     });
 }
+
+#[test]
+fn returning_to_a_scene_reuses_only_submitted_models_on_this_device() {
+    let Some(Opened {
+        gpu,
+        queue,
+        capabilities,
+        ..
+    }) = device("hot scenes")
+    else {
+        return;
+    };
+    let scratch = Scratch::new("hot-scenes");
+    let store = cooked(&scratch, |source| {
+        gate().write_glb(&source.join("gate.glb")).expect("gate");
+    });
+    let visit = |queue: &wgpu::Queue, caps: &thrum_render::capabilities::DeviceContext| {
+        let models = ModelInstances::new(vec![InstancedModel {
+            name: "gate".into(),
+            clips: vec!["Open".into(), "Away".into()],
+            walks: false,
+            cloths: Vec::new(),
+        }]);
+        let mut config = CookedConfig::new(store.root().to_path_buf(), Vec::new());
+        config.instances = Some(models.clone());
+        let mut scene = Models::open(queue, caps, [EXPOSURE, SUN_LUX], config);
+        models.show(vec![copy([0.0; 3], OWN, None)]);
+        let picture = scene.picture([0.0; 3], 14.0);
+        assert_eq!(hue(&picture, SHUT), "red");
+        assert_eq!(models.clips(0).len(), 2);
+        scene
+            .stats
+            .lock()
+            .expect("stats")
+            .swaps
+            .last()
+            .expect("swap")
+            .uploaded_bytes
+    };
+    let cold = visit(&queue, &capabilities);
+    let warm = visit(&queue, &capabilities);
+    let (_device, other, next) = gpu
+        .fresh_adapter()
+        .device_with_hardware(
+            thrum_test_support::Profile::Portable,
+            &thrum_test_support::Restriction::default(),
+            capabilities.generation(),
+            &[],
+        )
+        .expect("independent device");
+    let replaced = visit(&other, &next);
+    eprintln!("scene uploads in bytes: cold {cold}, warm {warm}, new device {replaced}");
+    assert!(cold > 0);
+    assert_eq!(warm, 0);
+    assert_eq!(replaced, cold);
+}

@@ -385,6 +385,8 @@ pub struct SceneSurface<'a> {
     pub device: &'a crate::runtime::PipelineDevice,
     /// Compare before reusing any GPU loan. The numeric generation alone is local to one host.
     pub device_key: &'a crate::capabilities::DeviceGeneration,
+    /// Previously submitted products that this scene may reuse.
+    pub pool: &'a crate::device::DevicePool,
     /// That device's queue. Contributions may create resources; they never submit.
     pub queue: &'a wgpu::Queue,
     /// Device generation; resources from another generation must not be used.

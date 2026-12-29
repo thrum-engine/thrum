@@ -803,6 +803,8 @@ pub struct CookedStats {
     pub drawn: Option<u64>,
     /// Manifest hash from the same publication as [`Self::drawn`], committed on submission.
     pub drawn_manifest_hash: Option<ContentHash>,
+    /// Changes on each submitted publication, including same-sized replacements.
+    pub product_serial: Option<thrum_render::device::ProductSerial>,
     /// Submitted products in placement order (rigid, then skinned), committed with the manifest.
     pub drawn_placements: Vec<PlacementProducts>,
     /// Logical mip bytes of distinct detail images in the submitted placement set.
@@ -903,7 +905,7 @@ fn publish_ground(stats: &Mutex<CookedStats>, accepted: Option<Arc<ground::Groun
 
 /// Loader thread and channels for one device generation.
 struct Live {
-    device_key: thrum_render::capabilities::DeviceGeneration,
+    residency: load::Residency,
     #[cfg(feature = "draw-probe")]
     sun_caster_draws: std::cell::RefCell<Vec<usize>>,
     generation: u64,
@@ -1098,7 +1100,7 @@ impl Live {
             shown.clone_from(&set.rows);
         }
         if let Some(copies) = bound.as_ref().and_then(|bound| bound.instances.as_ref()) {
-            copies.publish(Arc::clone(&set.demand.models), &self.device_key);
+            copies.publish(Arc::clone(&set.demand.models), self.residency.device());
         }
         self.current = Some((set, bound));
     }
@@ -1206,7 +1208,7 @@ pub mod draw_probe;
 mod sampled_bytes;
 
 struct PreparedCooked {
-    device_key: thrum_render::capabilities::DeviceGeneration,
+    pool: thrum_render::device::DevicePool,
     target: material::Target,
     pipelines: Solid<draw::Pipelines>,
     readback: Option<Readback>,
@@ -1559,7 +1561,7 @@ impl CookedAssets {
         &self,
         loader: load::Loader,
         generation: u64,
-        device_key: thrum_render::capabilities::DeviceGeneration,
+        pool: thrum_render::device::DevicePool,
         draw: Option<PreparedCooked>,
     ) -> Live {
         if let Ok(mut stats) = self.stats.lock() {
@@ -1581,11 +1583,10 @@ impl CookedAssets {
         let posting = Arc::clone(&mailbox);
         let (resident_tx, resident_rx) = channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let residency = load::Residency::new(pool, &loader);
         let confirmed = current
             .as_ref()
-            .map_or_else(load::Confirmed::default, |(set, _)| {
-                load::Loader::confirm(set)
-            });
+            .map_or_else(|| residency.start(), |(set, _)| load::Loader::confirm(set));
         let mut remote = None;
         let handle = match &self.config.source {
             #[cfg(target_arch = "wasm32")]
@@ -1634,7 +1635,7 @@ impl CookedAssets {
             }
         };
         Live {
-            device_key,
+            residency,
             #[cfg(feature = "draw-probe")]
             sun_caster_draws: std::cell::RefCell::default(),
             generation,
@@ -1697,7 +1698,7 @@ impl CookedAssets {
         let stages = pipelines.uses_mesh_stages();
         let rays = RayDemand::of(surface);
         let reuse = self.live.as_ref().filter(|live| {
-            live.device_key == *surface.device_key
+            live.residency.device() == surface.pool.generation()
                 && live.generation == surface.generation
                 && live
                     .pipelines
@@ -1723,7 +1724,7 @@ impl CookedAssets {
         let reuse_live = reuse.is_some() && !retiring_rays;
         let loader = (!reuse_live).then(|| self.prepare_loader(surface, &pipelines));
         PreparedCooked {
-            device_key: surface.device_key.clone(),
+            pool: surface.pool.clone(),
             target,
             pipelines: Solid::new(pipelines),
             readback,
@@ -1863,6 +1864,7 @@ impl CookedAssets {
                 }
                 if let Ok(mut stats) = self.stats.lock() {
                     (stats.drawn, stats.drawn_manifest_hash) = (None, None);
+                    stats.product_serial = None;
                     stats.drawn_placements.clear();
                     stats.resident_detail_bytes = 0;
                     stats.resident_font_bytes = 0;
@@ -1884,7 +1886,7 @@ impl CookedAssets {
             self.live = Some(self.start(
                 prepared.loader.take().expect("staged cooked loader"),
                 generation,
-                prepared.device_key.clone(),
+                prepared.pool.clone(),
                 Some(prepared),
             ));
         }
@@ -2344,13 +2346,16 @@ impl FeatureEntry for CookedAssets {
         };
         let mut held = thrum_render::memory::MemoryTally::default();
         held.bytes("textures", set.texture_bytes());
+        for skin in &set.skins {
+            skin.skin.tally(&mut held);
+        }
         if let Ok(stats) = self.stats.lock() {
             held.bytes("meshes", stats.mesh_buffer_bytes);
             held.bytes("upload staging", stats.staging_bytes);
         }
         vec![held.finish(
             owner,
-            (!set.skins.is_empty()).then_some("skinned meshes and their poses are not counted"),
+            (!set.skins.is_empty()).then_some("pose buffers are not counted"),
         )]
     }
 
@@ -2402,7 +2407,7 @@ impl FeatureEntry for CookedAssets {
         }
         let generation = surface.capabilities.generation();
         if self.live.as_ref().is_some_and(|live| {
-            live.device_key == *surface.capabilities.key() && live.generation == generation
+            live.residency.device() == surface.capabilities.key() && live.generation == generation
         }) {
             return Ok(());
         }
@@ -2413,13 +2418,19 @@ impl FeatureEntry for CookedAssets {
         self.config.retire_models();
         if let Ok(mut stats) = self.stats.lock() {
             (stats.drawn, stats.drawn_manifest_hash) = (None, None);
+            stats.product_serial = None;
             stats.drawn_placements.clear();
             stats.resident_detail_bytes = 0;
             stats.resident_font_bytes = 0;
             stats.drawn_device_generation = None;
             stats.draw_path = None;
         }
-        self.live = Some(self.start(loader, generation, surface.capabilities.key().clone(), None));
+        self.live = Some(self.start(
+            loader,
+            generation,
+            surface.capabilities.pool().clone(),
+            None,
+        ));
         Ok(())
     }
 
@@ -2825,7 +2836,9 @@ impl FeatureEntry for CookedAssets {
             if let Some(remote) = live.remote.as_mut() {
                 remote.confirmed = load::Loader::confirm(&set);
             }
+            let serial = live.residency.publish(&set);
             if let Ok(mut stats) = self.stats.lock() {
+                stats.product_serial = Some(serial);
                 if stats.drawn.is_none() {
                     stats.failures_before_first_draw = stats.failures;
                 }

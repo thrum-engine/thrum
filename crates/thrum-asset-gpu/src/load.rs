@@ -32,6 +32,8 @@ use thrum_asset::animation::Skin;
 
 mod model;
 mod placement;
+mod residency;
+pub(crate) use residency::Residency;
 
 pub(crate) use model::{ResidentMaterial, ResidentModel};
 use placement::{DetailUpload, OpenedLook, OpenedPlacement};

@@ -85,6 +85,16 @@ impl Bytes for Indices {
 }
 
 impl Resident {
+    pub(crate) fn tally(&self, held: &mut thrum_render::memory::MemoryTally) {
+        held.buffer("skin indices", &self.indices);
+        for vertices in std::iter::once(&self.vertices).chain(&self.worn) {
+            held.buffer("skin vertices", &vertices.plain);
+            if let Some(material) = &vertices.material {
+                held.buffer("skin vertices", material);
+            }
+        }
+    }
+
     pub(crate) fn stage(
         device: &wgpu::Device,
         plan: &mut StagingPlan,

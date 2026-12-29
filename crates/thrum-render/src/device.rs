@@ -8,6 +8,8 @@ pub(crate) mod creation_off;
 pub(crate) use creation_off as creation;
 
 mod observer;
+mod pool;
+pub use pool::{DeviceGeneration, DevicePool, PoolLease, ProductSerial};
 mod preparation_inputs;
 pub use creation::PipelineDevice;
 pub use preparation_inputs::PipelineInput;

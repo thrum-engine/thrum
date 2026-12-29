@@ -551,18 +551,7 @@ struct RayFailure {
     told: bool,
 }
 
-/// Identity survives clones. Independent wgpu instances can reuse both raw IDs and generation
-/// numbers, so neither of those alone can authorize reusing GPU objects.
-#[derive(Clone, Debug)]
-pub struct DeviceGeneration(Arc<()>);
-
-impl PartialEq for DeviceGeneration {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for DeviceGeneration {}
+pub use crate::device::DeviceGeneration;
 
 // A separate V1 checkout uses this older import path. Its values are the same device context.
 #[doc(hidden)]
@@ -574,7 +563,7 @@ pub struct DeviceContext {
     /// The generation's pipeline creation authority, minted once here and
     /// shared by every clone of this record.
     site: PipelineDevice,
-    identity: DeviceGeneration,
+    pool: crate::device::DevicePool,
     generation: u64,
     admitted: crate::device::DeviceCapabilities,
     recipe: Result<Recipe, RecipeError>,
@@ -603,7 +592,13 @@ impl DeviceContext {
     /// The unforgeable identity a consumer must match before reusing a device object.
     #[must_use]
     pub const fn key(&self) -> &DeviceGeneration {
-        &self.identity
+        self.pool.generation()
+    }
+
+    /// Residency shared across the worlds attached to this device.
+    #[must_use]
+    pub const fn pool(&self) -> &crate::device::DevicePool {
+        &self.pool
     }
 
     pub(crate) fn no_reconstructor(
@@ -759,7 +754,14 @@ impl DeviceContext {
             ray_failure: Arc::default(),
             reconstructor: Reconstructor::Taau,
             site,
-            identity: DeviceGeneration(Arc::new(())),
+            // Cache ownership only. An attached world holds leases independently.
+            pool: crate::device::DevicePool::new(
+                if cfg!(any(target_arch = "wasm32", target_os = "ios")) {
+                    64 << 20
+                } else {
+                    256 << 20
+                },
+            ),
             generation,
             hardware: Vec::new(),
             #[cfg(all(feature = "creation-counters", target_os = "macos"))]

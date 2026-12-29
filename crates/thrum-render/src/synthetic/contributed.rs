@@ -217,6 +217,7 @@ impl PreparedSynthetic {
             exposure: &self.exposure.samples,
             device: self.capabilities.device(),
             device_key: self.capabilities.key(),
+            pool: self.capabilities.pool(),
             queue,
             generation: self.key.device_generation,
             adapter: self.capabilities.adapter(),
