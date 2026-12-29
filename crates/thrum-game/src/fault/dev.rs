@@ -6,7 +6,7 @@ use std::{
     cell::{Cell, RefCell},
     panic::{self, Location, PanicHookInfo},
     sync::{
-        Mutex, Once, PoisonError,
+        Once,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -48,14 +48,10 @@ thread_local! {
     static PANIC: RefCell<Option<Panic>> = const { RefCell::new(None) };
 }
 
-/// A panic on a thread that worked for a rule. The rule's own thread is told of it, without its place.
-static LENT: Mutex<Option<Panic>> = Mutex::new(None);
-
 /// What a panic said, and where.
 struct Panic {
     words: String,
     line: String,
-    hands: [Option<Entity>; HANDS],
 }
 
 /// The rule or frame function that this thread is in, and the number of this call of it.
@@ -107,11 +103,7 @@ fn listen() {
         if Backtrace::capture().status() == BacktraceStatus::Captured {
             before(info);
         }
-        if LENDING.get() {
-            *LENT.lock().unwrap_or_else(PoisonError::into_inner) = Some(heard);
-        } else {
-            PANIC.replace(Some(heard));
-        }
+        PANIC.replace(Some(heard));
     }));
 }
 
@@ -126,24 +118,15 @@ impl Panic {
                     format!("in {place}")
                 }
             }),
-            hands: [None; HANDS],
         }
     }
 }
 
 /// Where the panic with these words began.
 pub(super) fn line_of(words: &str) -> Option<String> {
-    let own = PANIC.take();
-    let said = |panic: &mut Panic| panic.words == words;
-    let heard = own.or_else(|| {
-        let mut lent = LENT.lock().unwrap_or_else(PoisonError::into_inner);
-        lent.take_if(said)
-    })?;
+    let heard = PANIC.take()?;
     if heard.words != words {
         return None;
-    }
-    if heard.hands[0].is_some() {
-        IN_HAND.set(heard.hands);
     }
     Some(heard.line).filter(|line| !line.is_empty())
 }
@@ -224,69 +207,96 @@ fn left(entity: Entity) {
     }
 }
 
-thread_local! {
-    /// Whether this thread works for a rule of another.
-    static LENDING: Cell<bool> = const { Cell::new(false) };
+/// The context of the invocation that owns a batch of query rows.
+pub(crate) struct Lent {
+    at: Option<At>,
+    call: u64,
+    ear: super::said::Lent,
+    seen: Option<std::sync::Arc<crate::dev::seen::Seen>>,
 }
 
-/// What a rule tells the threads that work for it.
-pub(crate) struct Lent(
-    Option<At>,
-    u64,
-    super::said::Lent,
-    Option<std::sync::Arc<crate::dev::seen::Seen>>,
-);
+/// A worker can retire from one game and run another. Its temporary
+/// observations belong to the invocation, including on unwind.
+struct Observations {
+    hands: [Option<Entity>; HANDS],
+    missed: Option<(Entity, &'static Location<'static>)>,
+    refused: bool,
+    panic: Option<Panic>,
+}
 
-/// Tell the threads that work for this rule what they are part of.
-pub(crate) fn lend() -> Lent {
-    let (at, call) = here();
-    Lent(
-        at,
-        call,
-        super::said::Lent::here(),
-        crate::dev::seen::here(),
-    )
+impl Observations {
+    fn take() -> Self {
+        Self {
+            hands: IN_HAND.take(),
+            missed: MISSED.take(),
+            refused: REFUSED.take(),
+            panic: PANIC.take(),
+        }
+    }
+
+    fn restore(self) {
+        IN_HAND.set(self.hands);
+        MISSED.set(self.missed);
+        REFUSED.set(self.refused);
+        PANIC.set(self.panic);
+    }
+}
+
+/// The executor chooses one failure after joining the workers. Keep the
+/// exact observations with that payload, even when two panic texts match.
+struct WorkerFailure {
+    original: Box<dyn std::any::Any + Send>,
+    observed: Observations,
+}
+
+/// Deliver the selected failure on the rule's thread with its original
+/// payload, so even a caller catching a typed panic receives the same value.
+pub(crate) fn lend(run: impl FnOnce(&Lent)) {
+    let lent = Lent::here();
+    if let Err(payload) = panic::catch_unwind(panic::AssertUnwindSafe(|| run(&lent))) {
+        match payload.downcast::<WorkerFailure>() {
+            Ok(failure) => {
+                failure.observed.restore();
+                panic::resume_unwind(failure.original);
+            }
+            Err(original) => panic::resume_unwind(original),
+        }
+    }
 }
 
 impl Lent {
-    /// Work on one entity for the rule, on whichever thread this is.
-    #[inline]
-    pub(crate) fn on(&self, entity: Entity, run: impl FnOnce()) {
-        struct Holds(Entity);
-        impl Drop for Holds {
-            fn drop(&mut self) {
-                if std::thread::panicking() {
-                    left_working(self.0);
-                }
-            }
+    fn here() -> Self {
+        let (at, call) = here();
+        Self {
+            at,
+            call,
+            ear: super::said::Lent::here(),
+            seen: crate::dev::seen::here(),
         }
-        if CALL.get() != self.1 {
-            self.take();
-        }
-        let _holds = Holds(entity);
-        run();
     }
 
-    /// A thread that works for rules is told of each one once. What it did last is over by then.
-    #[cold]
-    fn take(&self) {
-        LENDING.set(true);
-        AT.set(self.0);
-        CALL.set(self.1);
-        self.2.take();
-        crate::dev::seen::stay(self.3.clone());
+    fn install(&self) {
+        AT.set(self.at);
+        CALL.set(self.call);
+        self.ear.take();
+        crate::dev::seen::stay(self.seen.clone());
     }
-}
 
-#[cold]
-fn left_working(entity: Entity) {
-    if !LENDING.get() {
-        #[cfg(not(target_arch = "wasm32"))]
-        left(entity);
-        return;
-    }
-    let mut lent = LENT.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(lent) = lent.as_mut() {
-        lent.hands[0] = Some(entity);
+    /// A serial share already has the rule's context. A worker borrows it
+    /// only for this batch and returns to the context it had on entry.
+    pub(crate) fn batch(&self, run: impl FnOnce()) {
+        if CALL.get() == self.call {
+            return run();
+        }
+        let before = Self::here();
+        let saved = Observations::take();
+        self.install();
+        let result = panic::catch_unwind(panic::AssertUnwindSafe(run));
+        let observed = Observations::take();
+        before.install();
+        saved.restore();
+        if let Err(original) = result {
+            panic::resume_unwind(Box::new(WorkerFailure { original, observed }));
+        }
     }
 }

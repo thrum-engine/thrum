@@ -208,3 +208,20 @@ fn borrowed_chunks_keep_the_last_partial_share_in_every_order() {
         }
     }
 }
+
+#[test]
+fn query_groups_cover_each_row_once_without_an_empty_tail() {
+    let _guard = reserve();
+    for executor in crews() {
+        for size in [0, 1, 63, 64, 65, 127, 128, 129, 513] {
+            let mut rows = vec![0_u8; size];
+            executor.for_each_query_chunk(&mut rows, |part| {
+                assert_ne!(part, []);
+                for row in part {
+                    *row += 1;
+                }
+            });
+            assert_eq!(rows, vec![1_u8; size]);
+        }
+    }
+}

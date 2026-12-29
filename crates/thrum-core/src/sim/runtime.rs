@@ -302,15 +302,27 @@ impl Executor {
 
     /// Independent borrowed query rows, with a minimum of 64 rows per hand.
     pub fn for_each_query_row<T: Send>(self, rows: &mut [T], run: impl Fn(&mut T) + Send + Sync) {
+        self.for_each_query_chunk(rows, |part| part.iter_mut().for_each(&run));
+    }
+
+    /// The same disjoint groups as row execution. A caller that lends
+    /// diagnostics or other scoped values can restore them once per group.
+    pub fn for_each_query_chunk<T: Send>(
+        self,
+        rows: &mut [T],
+        run: impl Fn(&mut [T]) + Send + Sync,
+    ) {
         const ROWS: usize = 64;
         let helpers = (rows.len() / ROWS).saturating_sub(1);
         if helpers == 0 || matches!(self.hands, Hands::World(CrewPolicy::Serial)) {
-            rows.iter_mut().for_each(run);
+            if !rows.is_empty() {
+                run(rows);
+            }
             return;
         }
         self.with_limit(helpers, |crew| {
             let most = rows.len().div_ceil(4 * crew.hands()).max(ROWS);
-            crew.each_mut(rows, most, |_, part| part.iter_mut().for_each(&run));
+            crew.each_mut(rows, most, |_, part| run(part));
         });
     }
 

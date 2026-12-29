@@ -244,17 +244,24 @@ impl<D: QueryData, F: Filter> Query<'_, D, F> {
             self.touched.all();
         }
         let columns = &self.columns;
-        #[cfg(feature = "dev")]
-        let run = {
-            let lent = fault::lend();
-            move |entity, item: D::Item<'_>| lent.on(entity, || run(item))
+        let batch = |rows: &mut [Row<D::Owned>]| {
+            for row in rows {
+                #[cfg(feature = "dev")]
+                let mut hand = fault::hand();
+                #[cfg(feature = "dev")]
+                hand.hold(Some(row.entity));
+                run(D::item(columns, row.entity, row.physical, &mut row.data));
+                #[cfg(feature = "dev")]
+                hand.hold(None);
+            }
         };
-        #[cfg(not(feature = "dev"))]
-        let run = |_: Entity, item: D::Item<'_>| run(item);
-        self.executor.for_each_query_row(self.rows, |row| {
-            let item = D::item(columns, row.entity, row.physical, &mut row.data);
-            run(row.entity, item);
+        #[cfg(feature = "dev")]
+        fault::lend(|lent| {
+            self.executor
+                .for_each_query_chunk(self.rows, |rows| lent.batch(|| batch(rows)));
         });
+        #[cfg(not(feature = "dev"))]
+        self.executor.for_each_query_chunk(self.rows, batch);
     }
 
     #[cfg_attr(feature = "dev", track_caller)]

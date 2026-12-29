@@ -688,7 +688,7 @@
       "files": {
         "crates/thrum-game/src/bin/dev_link/fixture.rs": 1,
         "crates/thrum-game/src/dev/seen.rs": 1,
-        "crates/thrum-game/src/fault/dev.rs": 2,
+        "crates/thrum-game/src/fault/dev.rs": 1,
         "crates/thrum-game/src/fault/dev/page.rs": 1,
         "crates/thrum-game/src/fault/dev/watch.rs": 1,
         "crates/thrum-game/src/fault/said.rs": 2,
