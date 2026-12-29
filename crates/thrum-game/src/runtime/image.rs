@@ -626,6 +626,34 @@ impl Clone for super::AuthorityState {
 
 impl StateEncode for super::AuthorityState {
     fn encode(&self, digest: &mut Digest<'_>) {
+        self.encode_with_resources(digest, Resources::encode);
+    }
+
+    fn is_finite(&self) -> bool {
+        PendingChecks(self).is_finite()
+    }
+}
+
+/// The part of the authority state that still needs a finite check.
+/// Saved bytes and digests always use every active resource.
+struct PendingChecks<'a>(&'a super::AuthorityState);
+
+impl StateEncode for PendingChecks<'_> {
+    fn encode(&self, digest: &mut Digest<'_>) {
+        self.0.encode_with_resources(digest, |resources, digest| {
+            for slot in resources.active().filter(|slot| !slot.verified) {
+                slot.value.encode_value(digest);
+            }
+        });
+    }
+}
+
+impl super::AuthorityState {
+    fn encode_with_resources(
+        &self,
+        digest: &mut Digest<'_>,
+        include: impl FnOnce(&Resources, &mut Digest<'_>),
+    ) {
         let Self {
             restoring,
             entry_counts: _,
@@ -685,14 +713,12 @@ impl StateEncode for super::AuthorityState {
         }
         next_entity.encode(digest);
         random.encode_digest(digest);
-        resources.encode(digest);
+        include(resources, digest);
         hierarchy.encode_digest(digest);
         environment.encode_digest(digest);
         players.encode_digest(digest);
     }
-}
 
-impl super::AuthorityState {
     pub(crate) fn write_image(&self, sink: &mut Digest<'_>) {
         let Self {
             restoring: _,

@@ -17,6 +17,8 @@
 mod cars;
 mod joints;
 mod ragdoll;
+#[cfg(test)]
+mod resource_tests;
 
 use thrum_core::{
     StableId,

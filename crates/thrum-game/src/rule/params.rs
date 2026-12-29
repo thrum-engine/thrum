@@ -663,7 +663,7 @@ unsafe impl<T: crate::Resource> Param for ResMut<'_, T> {
         ResMut(state.as_mut().expect("resource was prepared"))
     }
     fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        put_back(state.as_mut().expect("resource was prepared"), context)
+        put_back(state, context)
     }
 }
 
@@ -683,9 +683,10 @@ unsafe impl<T: crate::Resource> Param for Option<ResMut<'_, T>> {
         state.as_mut().map(ResMut)
     }
     fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        state
-            .as_mut()
-            .map_or(Ok(()), |value| put_back(value, context))
+        if state.is_some() {
+            put_back(state, context)?;
+        }
+        Ok(())
     }
 }
 
@@ -697,11 +698,11 @@ fn prepare_copy<T: Data>(place: &mut Option<T>, value: Option<&T>) {
     }
 }
 
-/// Keep what a rule made of a resource. Its scratch remains available for
-/// the next invocation, including the storage of any lists it contains.
-fn put_back<T: crate::Resource>(value: &mut T, context: &mut Context<'_, '_>) -> Result {
-    crate::runtime::check_value(value)?;
-    let any: &mut dyn std::any::Any = value;
+/// Return the rule's value by ownership, then keep the retired payload
+/// in this parameter's scratch for the next invocation.
+fn put_back<T: crate::Resource>(state: &mut Option<T>, context: &mut Context<'_, '_>) -> Result {
+    let mut value = state.take().expect("resource was prepared");
+    let any: &mut dyn std::any::Any = &mut value;
     let resources = &context.candidate.state.resources;
     if let Some(physics) = any.downcast_mut::<crate::Physics2d>()
         && let Some(current) = resources.get::<crate::Physics2d>()
@@ -717,9 +718,13 @@ fn put_back<T: crate::Resource>(value: &mut T, context: &mut Context<'_, '_>) ->
     if let Some(weather) = any.downcast_mut::<crate::Weather>()
         && let Some(current) = resources.get::<crate::Weather>()
     {
+        // Joining can replace fields. Refuse an invalid authored value
+        // even if the world's air would hide it.
+        crate::runtime::check_value(weather)?;
         weather.join(current.air());
     }
-    context.candidate.state.resources.update(value)
+    *state = context.candidate.state.resources.commit_rule(value)?;
+    Ok(())
 }
 
 /// Events sent by rules that finished earlier in this tick.

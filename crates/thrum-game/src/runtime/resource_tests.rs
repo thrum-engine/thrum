@@ -5,6 +5,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 
+use thrum_core::profile::{StateBytes, StateEncode, StateReader};
+
 use crate::{
     Data, Game, Res, ResMut, Resource, Result, Scene,
     data::{DataReader, DataWriter, InvalidData},
@@ -13,6 +15,7 @@ use crate::{
 #[derive(Debug, PartialEq)]
 struct Counted(u64);
 
+static ENCODED: AtomicUsize = AtomicUsize::new(0);
 static COPIES: AtomicUsize = AtomicUsize::new(0);
 static CREATED: AtomicUsize = AtomicUsize::new(0);
 
@@ -34,6 +37,7 @@ impl Data for Counted {
         self == other
     }
     fn write(&self, writer: &mut DataWriter<'_, '_>) {
+        ENCODED.fetch_add(1, Relaxed);
         self.0.write(writer);
     }
     fn read(reader: &mut DataReader<'_, '_>) -> std::result::Result<Self, InvalidData> {
@@ -74,18 +78,59 @@ fn shared_values_are_only_copied_for_writes_and_retired_slots_recycle() -> Resul
     let writes = (CREATED.load(Relaxed), COPIES.load(Relaxed));
     assert_eq!(held.get::<Counted>().unwrap().0, 520);
     let digest = changed.digest();
+    let mut state = changed.test_state().clone();
+    ENCODED.store(0, Relaxed);
+    assert!(state.is_finite());
+    let rechecked = ENCODED.load(Relaxed);
+    let mut bytes = StateBytes::new(4096);
+    bytes.record(|sink| state.resources.write_image(sink));
+    assert_eq!(
+        ENCODED.load(Relaxed),
+        rechecked + 1,
+        "image writes every field"
+    );
+    let bytes = bytes.into_bytes().expect("resource image fits");
+    let mut reader = StateReader::new(&bytes, 4096).expect("reader");
+    let restored = super::Resources::read_image(
+        &state.resources,
+        &mut reader,
+        &crate::content::Catalog::default(),
+    )
+    .expect("restored resources");
+    state.resources.get_mut::<Counted>().expect("active").0 += 1;
+    ENCODED.store(0, Relaxed);
+    assert!(state.is_finite());
+    assert_eq!(ENCODED.load(Relaxed), 1, "arbitrary mutation rechecks");
+    state.resources = restored;
+    ENCODED.store(0, Relaxed);
+    assert!(state.is_finite());
+    assert_eq!(ENCODED.load(Relaxed), 1, "images must be checked");
+    CREATED.store(0, Relaxed);
+    COPIES.store(0, Relaxed);
     changed.rewind(512)?;
-    assert_eq!(changed.resource::<Counted>()?.0, 520);
-    changed.step_ticks(512)?;
+    assert_eq!(
+        changed
+            .test_state()
+            .resources
+            .get::<Counted>()
+            .expect("active")
+            .0,
+        520
+    );
+    assert_eq!(CREATED.load(Relaxed) + COPIES.load(Relaxed), 0);
+    for _ in 0..4 {
+        assert!(changed.replay_next()?);
+    }
+    assert_eq!(CREATED.load(Relaxed) + COPIES.load(Relaxed), 4);
+    changed.step_ticks(508)?;
     assert_eq!(changed.digest(), digest);
     assert_eq!(held.get::<Counted>().unwrap().0, 520);
     eprintln!("read-only clones/updates {reads:?}, warm writer clones/updates {writes:?}");
     assert_eq!(reads, (0, 0));
     assert_eq!(writes.0, 0, "retired history should supply every slot");
-    assert!(
-        writes.1 <= 2 * 512,
-        "one scratch loan and one committed value"
-    );
+    eprintln!("already checked resource validations at commit {rechecked}");
+    assert_eq!(writes.1, 512, "one scratch loan per write");
+    assert_eq!(rechecked, 0, "a verified value needs no second scan");
     Ok(())
 }
 
@@ -125,4 +170,48 @@ fn one_slow_reader_does_not_pin_the_rest_of_a_writers_slots() {
         assert_eq!(state.get::<Counter>().unwrap().0, i);
         assert!(state.0[0].pool.is_none());
     }
+}
+
+#[test]
+fn an_optional_edit_validates_before_replacement_and_mutation_revokes_it() -> Result {
+    use crate::Num;
+
+    #[derive(crate::Resource)]
+    struct Speed(Num);
+    #[derive(crate::Resource)]
+    struct Absent;
+
+    let mut game = Game::new("Validated edits")
+        .resource(Speed(Num::ZERO))
+        .scene(|_: &mut Scene| {})
+        .test()?;
+    game.run(|empty: Option<ResMut<'_, Absent>>| assert!(empty.is_none()))?;
+    game.run(|speed: Option<ResMut<'_, Speed>>| speed.expect("speed").0 = Num::ONE)?;
+    let held = game.test_state().resources.clone();
+    let digest = game.digest();
+    let refusal = game.run(|speed: Option<ResMut<'_, Speed>>| {
+        speed.expect("speed").0 = Num::ONE / Num::ZERO;
+    });
+    assert!(
+        refusal
+            .expect_err("non-finite speed")
+            .to_string()
+            .contains("T0308")
+    );
+    assert_eq!(game.digest(), digest);
+    assert_eq!(held.get::<Speed>().expect("held").0, Num::ONE);
+    let mut edited = game.test_state().clone();
+    edited.resources.get_mut::<Speed>().expect("speed").0 = Num::ONE / Num::ZERO;
+    assert!(!edited.is_finite());
+    edited.clone_from(game.test_state());
+    edited.resources.replace(Speed(Num::ONE / Num::ZERO));
+    assert!(!edited.is_finite());
+    edited.clone_from(game.test_state());
+    edited.resources.update(&Speed(Num::ONE / Num::ZERO))?;
+    assert!(!edited.is_finite());
+    assert!(game.test_state().is_finite());
+    game.run(|mut speed: ResMut<'_, Speed>| speed.0 = Num::ZERO)?;
+    assert_eq!(game.resource::<Speed>()?.0, Num::ZERO);
+    assert_eq!(held.get::<Speed>().expect("held").0, Num::ONE);
+    Ok(())
 }

@@ -254,6 +254,9 @@ pub(crate) struct ResourceSlot {
     pub(crate) value: ValueRef,
     pub(crate) local: bool,
     active: bool,
+    // True only for a complete payload checked after its final edit.
+    // Copies can inherit this fact only by sharing that same immutable Arc.
+    verified: bool,
     // History and readers carry the value alone. Only a writer needs a pool.
     pool: Option<Box<ValuePool>>,
 }
@@ -268,15 +271,26 @@ struct ValuePool {
 }
 
 impl ValuePool {
-    fn copy(&mut self, value: &dyn Value) -> ValueRef {
+    fn retired(&mut self) -> Option<ValueRef> {
         // With ordered retirement the next free entry is at the front. A
         // reader may have held that page while newer pages were returned.
-        let Some(index) = self.values.iter().position(|v| Arc::strong_count(v) == 1) else {
+        let index = self.values.iter().position(|v| Arc::strong_count(v) == 1)?;
+        self.values.remove(index)
+    }
+
+    fn copy(&mut self, value: &dyn Value) -> ValueRef {
+        let Some(mut next) = self.retired() else {
             return value.copy_arc();
         };
-        let mut next = self.values.remove(index).expect("retired value");
         value.copy_to(Arc::get_mut(&mut next).expect("slot owns the only reference"));
         next
+    }
+
+    fn install(&mut self, current: &mut ValueRef, fresh: ValueRef) {
+        let old = std::mem::replace(current, fresh);
+        if std::mem::replace(&mut self.owns_current, true) {
+            self.values.push_back(old);
+        }
     }
 }
 
@@ -286,16 +300,18 @@ impl ResourceSlot {
             value,
             local,
             active: true,
+            verified: false,
             pool: None,
         }
     }
 
-    fn share(&mut self, source: &ValueRef) {
-        self.active = true;
-        if Arc::ptr_eq(&self.value, source) {
+    fn share(&mut self, source: &Self) {
+        self.active = source.active;
+        self.verified = source.verified;
+        if Arc::ptr_eq(&self.value, &source.value) {
             return;
         }
-        let old = std::mem::replace(&mut self.value, Arc::clone(source));
+        let old = std::mem::replace(&mut self.value, Arc::clone(&source.value));
         if let Some(pool) = &mut self.pool
             && std::mem::take(&mut pool.owns_current)
         {
@@ -305,6 +321,7 @@ impl ResourceSlot {
 
     /// Take a private value, optionally overwriting it in the same copy.
     fn edit(&mut self, replace: Option<&dyn Value>) -> &mut dyn Value {
+        self.verified = false;
         if Arc::strong_count(&self.value) == 1 {
             let value = Arc::get_mut(&mut self.value).expect("private value");
             if let Some(source) = replace {
@@ -314,11 +331,32 @@ impl ResourceSlot {
         }
         let pool = self.pool.get_or_insert_with(Box::default);
         let fresh = pool.copy(replace.unwrap_or(self.value.as_ref()));
-        let old = std::mem::replace(&mut self.value, fresh);
-        if std::mem::replace(&mut pool.owns_current, true) {
-            pool.values.push_back(old);
-        }
+        pool.install(&mut self.value, fresh);
         Arc::get_mut(&mut self.value).expect("unpublished value")
+    }
+
+    /// Move an owned payload into the current slot or a free one. Return
+    /// the previous payload so the next rule can reuse its buffers.
+    fn store<T: Data>(&mut self, value: T) -> Option<T> {
+        fn exchange<T: Data>(place: &mut dyn Value, value: T) -> T {
+            let target = place.any_mut().downcast_mut::<T>().expect("resource slot");
+            std::mem::replace(target, value)
+        }
+
+        self.verified = false;
+        if let Some(place) = Arc::get_mut(&mut self.value) {
+            return Some(exchange(place, value));
+        }
+        let pool = self.pool.get_or_insert_with(Box::default);
+        let (fresh, previous): (ValueRef, Option<T>) = if let Some(mut slot) = pool.retired() {
+            let place = Arc::get_mut(&mut slot).expect("retired resource");
+            let previous = exchange(place, value);
+            (slot, Some(previous))
+        } else {
+            (Arc::new(value), None)
+        };
+        pool.install(&mut self.value, fresh);
+        previous
     }
 }
 
@@ -362,8 +400,7 @@ impl Clone for Resources {
                 .all(|(a, b)| a.local == b.local && a.value.id() == b.value.id())
         {
             for (slot, from) in self.0.iter_mut().zip(&source.0) {
-                slot.share(&from.value);
-                slot.active = from.active;
+                slot.share(from);
             }
             return;
         }
@@ -376,10 +413,12 @@ impl Clone for Resources {
                 .iter_mut()
                 .find(|slot| slot.local == from.local && slot.value.id() == from.value.id())
             {
-                slot.share(&from.value);
+                slot.share(from);
             } else {
-                self.0
-                    .push(ResourceSlot::shared(Arc::clone(&from.value), from.local));
+                self.0.push(ResourceSlot {
+                    verified: from.verified,
+                    ..ResourceSlot::shared(Arc::clone(&from.value), from.local)
+                });
             }
         }
         self.sort_slots();
@@ -441,12 +480,22 @@ impl Resources {
             .iter_mut()
             .find(|slot| slot.active && slot.value.id() == TypeId::of::<T>())
         {
-            if let Some(place) = Arc::get_mut(&mut slot.value) {
-                *place.any_mut().downcast_mut::<T>().expect("resource slot") = value;
-            } else {
-                slot.edit(Some(&value));
-            }
+            drop(slot.store(value));
         }
+    }
+
+    /// Validate the exact value being published. A refusal leaves the
+    /// current value, including any outstanding snapshots, unchanged.
+    pub(crate) fn commit_rule<T: Data>(&mut self, value: T) -> Result<Option<T>> {
+        check_value(&value)?;
+        let slot = self
+            .0
+            .iter_mut()
+            .find(|slot| slot.active && slot.value.id() == TypeId::of::<T>())
+            .ok_or_else(|| Error::invalid(value.label(), "resource is not active"))?;
+        let previous = slot.store(value);
+        slot.verified = true;
+        Ok(previous)
     }
 
     pub(crate) fn update(&mut self, value: &dyn Value) -> Result {
