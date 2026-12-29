@@ -16,10 +16,10 @@ use crate::{
 impl WorldRun {
     pub(super) fn queries<'a>(&'a self, seats: &'a [RosterChange]) -> Queries<'a> {
         Queries {
-            state: &self.authority.state,
-            runtime: &self.runtime,
-            bindings: self.authority.bindings(),
-            program: &self.authority.program,
+            state: self.state(),
+            runtime: self.runtime(),
+            bindings: self.authority().bindings(),
+            program: &self.authority().program,
             seats,
         }
     }

@@ -109,7 +109,7 @@ impl TestGame {
         let begun = Instant::now();
         let at_entry = self
             .session
-            .record
+            .record()
             .recording
             .as_ref()
             .is_some_and(|run| run.0.image.is_none());
@@ -128,7 +128,7 @@ impl TestGame {
     }
 
     fn next_length(&self, image: Duration) -> usize {
-        stretch_length(image, self.definition.program.rate())
+        stretch_length(image, self.definition.program().rate())
     }
 
     /// Everything that is remembered, in order: what was played before, and what is under way or,
@@ -136,14 +136,14 @@ impl TestGame {
     pub(super) fn stretches(&self) -> impl DoubleEndedIterator<Item = Played<'_>> {
         let history = self
             .session
-            .record
+            .record()
             .trace_live
             .as_ref()
             .map(|live| &live.history);
         let ahead = history.map_or(&[][..], |history| &history.ahead);
         let from = ahead.first().map(|stretch| stretch.run.0.initial_tick());
         let earlier = history.into_iter().flat_map(|history| &history.earlier);
-        let under_way = history.zip(self.session.record.recording.as_ref());
+        let under_way = history.zip(self.session.record().recording.as_ref());
         earlier
             .filter(move |part| from.is_none_or(|from| part.run.0.initial_tick() < from))
             .chain(ahead)
@@ -163,7 +163,7 @@ impl TestGame {
 
     /// The first tick that can be asked about, and the last.
     pub(in crate::game) fn retained_range(&self) -> Option<(u64, u64)> {
-        self.session.record.trace_live.as_ref()?;
+        self.session.record().trace_live.as_ref()?;
         let mut entries = self.stretches().flat_map(|part| &part.run.ticks);
         let first = entries.next()?.tick;
         Some((first, entries.next_back().map_or(first, |last| last.tick)))
@@ -173,7 +173,7 @@ impl TestGame {
     /// screen had noted something by then. An image has no screen.
     pub(super) fn retained_run(&self, tick: u64) -> Result<Cow<'_, RecordedRun>> {
         self.session
-            .record
+            .record()
             .trace_live
             .as_ref()
             .ok_or_else(unavailable)?;
@@ -210,7 +210,7 @@ impl TestGame {
     /// `from` may be the root of a stretch that has no commit yet, as just after a code reload.
     pub(super) fn retained_span(&self, from: u64, tick: u64) -> Result<Cow<'_, RecordedRun>> {
         self.session
-            .record
+            .record()
             .trace_live
             .as_ref()
             .ok_or_else(unavailable)?;
@@ -236,7 +236,7 @@ impl TestGame {
     /// The stretch whose image is the last at or before `tick`.
     pub(super) fn stretch_of(&self, tick: u64) -> Result<Played<'_>> {
         self.session
-            .record
+            .record()
             .trace_live
             .as_ref()
             .ok_or_else(unavailable)?;
@@ -264,9 +264,10 @@ impl TestGame {
     /// Follow a commit: forget what was played after a tick that has now been played differently,
     /// and begin another stretch once this one is long.
     pub(in crate::game) fn rotate_history(&mut self, observations: usize) {
-        let tick = self.session.world.runtime.tick();
+        let tick = self.session.world().tick();
         let strayed = self.strayed_from_recording();
-        let Some(live) = &mut self.session.record.trace_live else {
+        let record = self.session.record_mut();
+        let Some(live) = &mut record.trace_live else {
             return;
         };
         let history = &mut live.history;
@@ -279,12 +280,7 @@ impl TestGame {
         {
             history.ahead.clear();
         }
-        let ticks = self
-            .session
-            .record
-            .recording
-            .as_ref()
-            .map_or(0, |run| run.0.ticks.len());
+        let ticks = record.recording.as_ref().map_or(0, |run| run.0.ticks.len());
         if ticks == 0 || history.observations < MOST_OBSERVATIONS && ticks < history.length {
             return;
         }
@@ -299,7 +295,12 @@ impl TestGame {
             restart: Restart::record_struct(self),
             seconds: self.presentation.primary().seconds_f64,
         };
-        let live = self.session.record.trace_live.as_mut().expect("retaining");
+        let live = self
+            .session
+            .record_mut()
+            .trace_live
+            .as_mut()
+            .expect("retaining");
         if image.is_none() && ticks < LONGEST && live.history.observations < MOST_OBSERVATIONS {
             live.history.length = LONGEST;
             return;
@@ -309,13 +310,13 @@ impl TestGame {
                 format: FORMAT,
                 rules: self
                     .definition
-                    .rules_digest
+                    .rules_digest()
                     .expect("recording has rules")
                     .into(),
                 start: None,
                 image: Some(image),
                 ended_at_reload: false,
-                actions: self.definition.program.input.frame_layout(),
+                actions: self.definition.program().input.frame_layout(),
                 restart: root.restart.clone(),
                 moved,
                 initial_digest: self.digest(),
@@ -326,9 +327,10 @@ impl TestGame {
                 sent: None,
             })
         });
-        let live = self.session.record.trace_live.as_mut().expect("retaining");
+        let record = self.session.record_mut();
+        let live = record.trace_live.as_mut().expect("retaining");
         let root = std::mem::replace(&mut live.history.root, root);
-        if let Some(run) = std::mem::replace(&mut self.session.record.recording, next) {
+        if let Some(run) = std::mem::replace(&mut record.recording, next) {
             live.history.earlier.push_back(Stretch { run, root });
         }
         live.history.trim();
@@ -345,16 +347,16 @@ impl TestGame {
         // A stream still needs the ordinary capture path even if the image
         // was too large. Discard its in-memory mirror, never its writer.
         #[cfg(all(thrum_play, target_os = "macos"))]
-        if self.session.record.recording.is_none() && self.session.record.recorded_file.is_some() {
-            self.session.record.recording = live.history.earlier.pop_back().map(|part| part.run);
-            self.session.record.trace_live = None;
+        if record.recording.is_none() && record.recorded_file.is_some() {
+            record.recording = live.history.earlier.pop_back().map(|part| part.run);
+            record.trace_live = None;
         }
     }
 
     /// Whether the inputs of a recording no longer make the world they made.
     fn strayed_from_recording(&self) -> bool {
         self.session
-            .record
+            .record()
             .carried
             .as_ref()
             .is_some_and(super::super::carried::Carried::strayed)
@@ -362,16 +364,17 @@ impl TestGame {
 
     /// Take up the recording again as it was at a tick this game was rewound to.
     pub(super) fn rewind_history(&mut self, tick: u64) {
-        let Some(live) = &mut self.session.record.trace_live else {
+        let record = self.session.record_mut();
+        let Some(live) = &mut record.trace_live else {
             return;
         };
         let after = |part: &Stretch| last(&part.run.0) > tick;
         while live.history.earlier.back().is_some_and(after) {
             let part = live.history.earlier.pop_back().expect("a later stretch");
             live.history.root = part.root;
-            self.session.record.recording = Some(part.run);
+            record.recording = Some(part.run);
         }
-        if let Some(recording) = &mut self.session.record.recording {
+        if let Some(recording) = &mut record.recording {
             recording.truncate(tick);
         }
     }
@@ -382,7 +385,7 @@ impl TestGame {
     pub(super) fn hand_history_on(&mut self, next: &mut Self, tick: u64) -> Result {
         let mut live = self
             .session
-            .record
+            .record_mut()
             .trace_live
             .take()
             .ok_or_else(unavailable)?;
@@ -390,7 +393,7 @@ impl TestGame {
         if live.history.ahead.is_empty() {
             let run = self
                 .session
-                .record
+                .record_mut()
                 .recording
                 .take()
                 .ok_or_else(unavailable)?;
@@ -419,11 +422,11 @@ impl TestGame {
             observations: observations.sum(),
             ahead,
         };
-        next.session.record.recording = Some(run);
+        next.session.record_mut().recording = Some(run);
         next.stand_before(entries)?;
         let live = next
             .session
-            .record
+            .record_mut()
             .trace_live
             .as_mut()
             .ok_or_else(unavailable)?;
@@ -436,13 +439,13 @@ impl TestGame {
     pub(super) fn know_the_turn(&mut self) {
         let Some((entries, recording)) = self
             .carried_entries()
-            .zip(self.session.record.recording.as_ref())
+            .zip(self.session.record().recording.as_ref())
         else {
             return;
         };
         let mut run = recording.0.clone();
         run.ticks = entries;
-        if let Some(live) = &mut self.session.record.trace_live {
+        if let Some(live) = &mut self.session.record_mut().trace_live {
             let root = live.history.root.clone();
             let run = Recording(run);
             live.history.ahead = vec![Stretch { run, root }];
@@ -451,7 +454,7 @@ impl TestGame {
 
     /// Forget what was played after this tick, and stand here with nothing to follow.
     pub(super) fn forget_ahead(&mut self) {
-        if let Some(live) = &mut self.session.record.trace_live {
+        if let Some(live) = &mut self.session.record_mut().trace_live {
             live.history.ahead.clear();
         }
     }

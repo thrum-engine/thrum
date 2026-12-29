@@ -1671,7 +1671,7 @@ impl crate::game::FrameDriver<'_> {
         let Some(mut host) = figures.host.take() else {
             return;
         };
-        let rate = self.definition.program.rate();
+        let rate = self.definition.program().rate();
         #[expect(clippy::cast_precision_loss, reason = "a rate is a small number")]
         let seconds = 1.0 / rate as f32;
         let holding = self.holding(found, sockets);

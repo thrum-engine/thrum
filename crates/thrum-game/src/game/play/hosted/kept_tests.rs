@@ -296,7 +296,7 @@ fn camp(records: Res<'_, Records>) -> Checkpoint {
 /// What the slots of a folder hold, by name, once every write has ended.
 #[cfg(feature = "dev")]
 fn slots(game: &mut RunningGame, folder: &std::path::Path) -> Vec<(String, Vec<u8>)> {
-    let Backend::Native(_, disk) = &game.session.saves.storage.hand_on().backend else {
+    let Backend::Native(_, disk) = &game.session.saves().storage.hand_on().backend else {
         panic!("a disk")
     };
     disk.wait();
@@ -356,7 +356,7 @@ fn going_back_leaves_the_slots_and_playing_on_keeps_what_came_later() {
     game.retain_inputs().expect("a new recording");
 
     // Played on, the game saves again. What the slots held is beside them.
-    game.session.hosted = false;
+    game.session.services_mut().hosted = false;
     game.step().expect("a tick of its own");
     let now = slots(&mut game, folder);
     assert_eq!(

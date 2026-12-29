@@ -114,18 +114,18 @@ impl PredictedController<MatchWorld> for Controller {
 
     fn read(world: &MatchWorld, slot: usize) -> Option<Snapshot> {
         let game = &world.game;
-        let confirmed = &game.session.world.authority.state;
+        let confirmed = game.session.world().state();
         let occupant = confirmed.players.roster.occupant(slot)?;
         let entity = occupant
             .character
             .filter(|_| occupant.status == PlayerStatus::Here)?;
-        let handle = game.session.world.runtime.handle(entity.stable())?;
+        let handle = game.session.world().runtime().handle(entity.stable())?;
         let reads = world
             .controller_rules
             .as_ref()?
             .reads(confirmed.stage.scene);
-        let bindings = game.session.world.authority.bindings();
-        let view = game.session.world.runtime.read();
+        let bindings = game.session.world().authority().bindings();
+        let view = game.session.world().read();
         let columns = Columns(
             reads
                 .columns
@@ -249,14 +249,14 @@ macro_rules! shown_pose {
                 let live = "an entity with a transform is alive";
                 let handle = game
                     .session
-                    .world
-                    .runtime
+                    .world()
+                    .runtime()
                     .handle(entity.stable())
                     .expect(live);
                 let whole = &game.presentation.primary().prediction.whole;
                 if whole.on()
-                    && let Some(page) = game.session.world.runtime.latest()
-                    && page.id().tick == game.session.world.runtime.tick()
+                    && let Some(page) = game.session.world().latest()
+                    && page.id().tick == game.session.world().tick()
                 {
                     // A page holds what its pictures draw, and a game can draw nothing that has a place.
                     let showing = game.standing(&page).showing(whole.alpha(), None);

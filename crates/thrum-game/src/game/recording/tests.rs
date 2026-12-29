@@ -99,8 +99,13 @@ fn a_recording_that_cannot_be_written_ends_and_play_goes_on() {
     played.record_to_file(&file).unwrap();
     played.step_ticks(2).unwrap();
     // A handle that takes no writes stands in for a disk with no room.
-    played.session.record.recorded_file.as_mut().unwrap().file =
-        std::fs::File::open(&file).unwrap();
+    played
+        .session
+        .record_mut()
+        .recorded_file
+        .as_mut()
+        .unwrap()
+        .file = std::fs::File::open(&file).unwrap();
     played.step_ticks(3).unwrap();
     assert_eq!(played.committed_tick(), 5);
     let said = played.screen().diagnostics().join("\n");
@@ -205,7 +210,7 @@ fn a_recorded_scene_is_found_by_the_name_the_game_writes() -> crate::Result {
     assert!(input.name.starts_with("thrum::"), "{}", input.name);
     let restored = game
         .definition
-        .program
+        .program()
         .read_scene(&input.name, &input.bytes)?;
     assert_eq!(restored.id(), std::any::TypeId::of::<Opening>());
     Ok(())

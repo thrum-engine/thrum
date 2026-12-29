@@ -48,8 +48,8 @@ fn one_program_serves_two_worlds_with_opposite_conditions_and_private_loans() {
         .unwrap();
     assert!(Arc::ptr_eq(&open.definition, &shut.definition));
     assert!(std::ptr::eq(
-        open.session.world.runtime.schedule(),
-        shut.session.world.runtime.schedule()
+        open.session.world().runtime().schedule(),
+        shut.session.world().runtime().schedule()
     ));
     shut.set_resource(Gate(false)).unwrap();
     std::thread::scope(|scope| {
@@ -160,16 +160,16 @@ fn a_water_content_field_is_a_declaration_even_without_a_pour_call_or_content_fi
 
 impl super::TestGame {
     pub(crate) fn test_state(&self) -> &super::AuthorityState {
-        &self.session.world.authority.state
+        self.session.world().state()
     }
     pub(crate) fn test_program(&self) -> &super::Program {
-        &self.definition.program
+        self.definition.program()
     }
 
     pub(crate) fn stored_paths(&self) -> usize {
         self.session
-            .world
-            .candidate
+            .world()
+            .candidate()
             .derived
             .space
             .lock()

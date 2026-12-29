@@ -38,7 +38,7 @@ impl super::Screen {
         let extent = self.extent.map(|axis| axis as f32);
         let looks = game.presentation.primary().looks.borrow();
         let showing = game.committed().showing(1.0, Some(&looks));
-        let world = game.session.world.runtime.read();
+        let world = game.session.world().read();
         let mut entities = Vec::new();
         crate::runtime::collect_entities(&world, &mut entities);
         for (entity, handle) in entities {
@@ -116,7 +116,7 @@ pub(super) fn prefab<'a>(
     handle: thrum_core::Handle,
 ) -> Option<&'a str> {
     let id = game.dev_origin(world, handle)?;
-    let prefabs = &game.definition.program.prefabs;
+    let prefabs = &game.definition.program().prefabs;
     prefabs
         .keys_and_names()
         .find_map(|(key, name)| (key == id).then_some(name))

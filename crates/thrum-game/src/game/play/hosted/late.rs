@@ -47,17 +47,17 @@ impl Done {
 }
 
 fn late(game: &mut TestGame) -> Option<&mut Late> {
-    game.session.dev_link.as_mut().map(|link| &mut link.late)
+    game.session.link_mut().as_mut().map(|link| &mut link.late)
 }
 
 /// Step the game, and remember how long the tick took.
 pub(super) fn step(game: &mut TestGame) -> crate::Result {
-    if game.session.dev_link.is_none() {
+    if game.session.link().is_none() {
         return game.step();
     }
     let start = Instant::now();
     let stepped = game.step();
-    let tick = game.session.world.runtime.tick();
+    let tick = game.session.world().tick();
     if let Some(late) = late(game) {
         late.ticked(tick, start.elapsed());
     }
@@ -67,21 +67,16 @@ pub(super) fn step(game: &mut TestGame) -> crate::Result {
 impl World {
     /// A call of the game begins.
     pub(super) fn late_begins(&self, game: &mut TestGame, now: Duration) {
-        let Some(link) = &mut game.session.dev_link else {
+        let Some((world, link)) = game.session.tool_profile() else {
             return;
         };
         let display = !link.has_no_display();
         // Retrospective hitch costs start with the first picture. They
         // never reactivate a closed profile or clear every rule's row.
-        game.session.world.authority.track_hitches();
-        let program = &game.definition.program;
+        world.track_hitches(&game.presentation.primary().notes);
+        let program = game.definition.program();
         let late = &mut link.late;
         late.follow(&game.presentation.primary().notes);
-        game.session
-            .world
-            .candidate
-            .notes
-            .clone_from(&game.presentation.primary().notes);
         if let Some(frames) = &self.dev_frames {
             let mut done = frames.done.lock().expect("done pictures");
             for (submission, stages) in done.stages.drain(..) {
@@ -98,18 +93,18 @@ impl World {
     /// The world has gone as far as it does for this picture. Keep what its rules did, for it and for whoever
     /// asked for the picture's costs.
     pub(super) fn late_advanced(&self, game: &mut TestGame, still: bool) {
-        let tick = game.session.world.runtime.tick();
-        let Some(link) = &mut game.session.dev_link else {
+        let Some((world, link)) = game.session.tool_profile() else {
             return;
         };
-        let Some(profile) = &game.session.world.authority.profile else {
+        let tick = world.tick();
+        let Some(profile) = &world.authority().profile else {
             return;
         };
         let (ticks, ran) = profile.take_call();
         if link.costs.armed()
             && let Some(frames) = &self.dev_frames
         {
-            let call = game.definition.program.call_costs(ticks, &ran);
+            let call = game.definition.program().call_costs(ticks, &ran);
             frames.costs.lock().expect("frame costs").call = Some(call);
         }
         link.late.advanced(tick, ran, still);

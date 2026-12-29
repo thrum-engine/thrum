@@ -324,7 +324,7 @@ fn check_bot_replacement<const LIMIT: usize>() {
     assert_eq!(client.slot(), Some(1));
     let host = table.host.world();
     let guest = client.world();
-    let recording = host.game.session.record.recording.as_ref().unwrap();
+    let recording = host.game.session.record().recording.as_ref().unwrap();
     assert_eq!(
         recording.digests().find(|&(tick, _)| tick == guest.tick()),
         Some((guest.tick(), guest.digest()))

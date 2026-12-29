@@ -146,13 +146,13 @@ impl TestGame {
     ))]
     pub(super) fn max_particle_capacity(&self) -> u32 {
         if self.presentation.effects().is_empty()
-            && !self.definition.views.iter().any(|v| v.has_max_particles)
+            && !self.definition.views().iter().any(|v| v.has_max_particles)
         {
             return 0;
         }
         let max = self
             .definition
-            .views
+            .views()
             .iter()
             .map(|v| v.max_particles)
             .max()
@@ -165,7 +165,7 @@ impl TestGame {
         !cfg!(thrum_flat)
             && self
                 .definition
-                .views
+                .views()
                 .iter()
                 .any(|view| view.camera3d.is_some())
     }
@@ -173,8 +173,8 @@ impl TestGame {
     /// The 3D camera the last picture was drawn through, in a scene that has one.
     #[cfg(all(thrum_play, feature = "dev"))]
     pub(super) fn seen_solid(&self) -> Option<crate::dev::costs::Seen> {
-        let state = &self.session.world.authority.state;
-        self.definition.views[state.stage.scene].camera3d?;
+        let state = self.session.world().state();
+        self.definition.views()[state.stage.scene].camera3d?;
         let view =
             self.presentation.primary().view3d.filter(|_| {
                 self.presentation.primary().shown_scene == Some(state.stage.scene_entry)
@@ -189,10 +189,10 @@ impl TestGame {
 
     pub(super) fn sync_input_state(&mut self) {
         self.presentation.discard_test_picture(false);
-        let state = &self.session.world.authority.state;
+        let state = self.session.world().state();
         self.presentation.primary_mut().input.paused(state.paused());
         let entry = state.stage.scene_entry;
-        if self.session.input_scene != Some(entry) {
+        if self.session.controls().input_scene != Some(entry) {
             self.presentation
                 .primary_mut()
                 .submission
@@ -200,7 +200,7 @@ impl TestGame {
                 .get_mut()
                 .take();
             *self.presentation.primary_mut().interface.get_mut() = Interface::default();
-            let view = &self.definition.views[state.stage.scene];
+            let view = &self.definition.views()[state.stage.scene];
             let context = view.context;
             self.presentation.primary_mut().set_value(context);
             self.presentation.primary_mut().input.context(context);
@@ -210,7 +210,7 @@ impl TestGame {
                 .primary_mut()
                 .input
                 .begin_scene(camera.and_then(crate::Camera3d::begins));
-            self.session.input_scene = Some(entry);
+            self.session.controls_mut().input_scene = Some(entry);
             self.presentation.primary_mut().seats.seating.enter_scene();
         }
         self.sync_touch_bindings();
@@ -219,10 +219,10 @@ impl TestGame {
     /// Keep this screen's aims for every map a rule or a frame function reads, and the maps
     /// themselves for the menu that lists them.
     pub(super) fn watch_actions(&mut self) {
-        let shared = self.definition.program.input.actions();
+        let shared = self.definition.program().input.actions();
         let local = self
             .definition
-            .frames
+            .frames()
             .iter()
             .flatten()
             .flat_map(|frame| &frame.actions);
@@ -252,12 +252,12 @@ impl TestGame {
             std::any::TypeId::of::<crate::Camera2d>(),
             std::any::TypeId::of::<crate::Camera3d>(),
         ];
-        let mut frames = self.definition.frames.iter().flatten();
+        let mut frames = self.definition.frames().iter().flatten();
         let window = self.presentation.primary_mut().window.get_mut();
         window.shakes = frames.any(|frame| cameras.iter().any(|kind| frame.takes_screen(*kind)));
         window.lit = self
             .definition
-            .views
+            .views()
             .iter()
             .any(|view| view.camera3d.is_some());
     }
@@ -270,21 +270,21 @@ impl TestGame {
     pub(super) fn sync_touch_bindings(&mut self) {
         let scene = self.published_view().state().stage.scene;
         self.presentation.primary_mut().sync_touch_bindings(
-            &self.definition.frames[scene],
-            self.definition.program.input.touch_bindings(),
+            &self.definition.frames()[scene],
+            self.definition.program().input.touch_bindings(),
         );
     }
 
     #[cfg(thrum_ui)]
     pub(super) fn has_touch_bindings(&self) -> bool {
         self.definition
-            .program
+            .program()
             .input
             .touch_bindings()
             .any(|(_, list)| !list.is_empty())
             || self
                 .definition
-                .frames
+                .frames()
                 .iter()
                 .flatten()
                 .any(|frame| !frame.touch.is_empty())
@@ -314,8 +314,8 @@ impl TestGame {
             return false;
         }
         self.presentation.primary().wants_capture(
-            &self.definition.frames[scene],
-            self.definition.program.input.capture_bindings(),
+            &self.definition.frames()[scene],
+            self.definition.program().input.capture_bindings(),
         )
     }
 
@@ -376,7 +376,12 @@ impl TestGame {
         use super::play::hosted::interface::Display;
         let interface = self.presentation.viewers()[viewer].interface.borrow();
         let extent = crate::frame::ViewRect::pixels(interface.submitted_viewport);
-        Display::ways(&self.definition.theme, (extent, 1.0), &interface.submitted).ok()
+        Display::ways(
+            &self.definition.theme(),
+            (extent, 1.0),
+            &interface.submitted,
+        )
+        .ok()
     }
 
     /// Take a reading of this screen's pad, and work a modal with its new presses.
@@ -396,7 +401,7 @@ impl TestGame {
     pub(super) fn picture_dt(&mut self, display: f32, viewport: [f32; 2]) -> f32 {
         let held = self.presentation.primary().tool_hold.is_some()
             && self.published_view().state().paused();
-        let Some(link) = &mut self.session.dev_link else {
+        let Some(link) = self.session.link_mut() else {
             return display;
         };
         link.viewport = Some(viewport);
@@ -413,7 +418,7 @@ impl TestGame {
     /// consume the previous tick's events and start its effect lifetimes here.
     #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn finish_unseen_tick(&mut self) -> Result {
-        let Some(link) = &mut self.session.dev_link else {
+        let Some(link) = self.session.link_mut() else {
             return Ok(());
         };
         let dt = std::mem::take(&mut link.pending_screen_dt);
@@ -435,7 +440,7 @@ impl TestGame {
             self.draw_sample(dt, Some(1.0), viewport)?;
             self.submit_screen_picture();
             #[cfg(target_os = "macos")]
-            if let Some(link) = &mut self.session.dev_link {
+            if let Some(link) = self.session.link_mut() {
                 link.unseen_ticks += 1;
             }
         }
@@ -452,7 +457,7 @@ impl TestGame {
         // A picture whose costs were asked for is the one its ticks were run for, so it does not wait.
         let link = self
             .session
-            .dev_link
+            .link_mut()
             .as_mut()
             .filter(|link| solid && !link.costs.armed());
         let Some(link) = link else {
@@ -477,7 +482,7 @@ impl TestGame {
                 self.dev_step(steps)?;
             }
         }
-        let link = self.session.dev_link.as_mut().expect("attached tool");
+        let link = self.session.link_mut().as_mut().expect("attached tool");
         if fresh || link.unseen_ticks >= MOST_UNSEEN {
             self.presentation.primary_mut().view3d_cuts += 1;
             link.settling = if builds_up { BUILT_UP } else { 0 };
@@ -519,7 +524,7 @@ impl TestGame {
             thrum_ui,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         ))]
-        if !self.session.hosted
+        if !self.session.services().hosted
             && self.presentation.viewers_mut()[viewer]
                 .interface
                 .get_mut()
@@ -589,13 +594,12 @@ impl TestGame {
     )]
     fn hold_player(&self) -> Option<crate::Player> {
         #[cfg(feature = "multiplayer")]
-        if self.session.match_screen.is_some() {
+        if self.session.network().match_screen.is_some() {
             use super::multiplayer::Pausing;
             let player = self.my_player().ok()?;
             let pausing = self
                 .definition
-                .multiplayer
-                .as_ref()
+                .multiplayer()
                 .map_or(Pausing::Nobody, |options| options.pausing);
             let may =
                 pausing == Pausing::Anyone || (pausing == Pausing::Host && player.seat() == 0);
@@ -613,7 +617,7 @@ impl TestGame {
         // A trip has already been recorded with its pause requests. Keep
         // the latest submitted wish for comparison with the returned world.
         #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
-        if self.session.world.present().is_none() {
+        if self.session.local().is_none() {
             self.presentation.viewers_mut()[viewer]
                 .submission
                 .pending_hold = Some(wish);
@@ -626,11 +630,12 @@ impl TestGame {
         }) else {
             return false;
         };
-        let held = self.session.world.authority.state.holds_pause(player);
+        let held = self.session.world().state().holds_pause(player);
         let tick = self.committed_tick();
         let ask = crate::runtime::PauseAsk::Hold(wish);
         let queued = self
             .session
+            .controls()
             .inputs
             .pause
             .iter()
@@ -667,14 +672,14 @@ impl TestGame {
         reason = "publish the game-maker diagnostic in the hosted game"
     )]
     fn record_pending_command_waits(&mut self) {
-        let state = &self.session.world.authority.state;
+        let state = self.session.world().state();
         let screen = self.presentation.primary_mut();
         if !state.paused() {
             screen.warned_commands.clear();
             return;
         }
         for command in &state.commands {
-            if self.definition.program.paused_command_reader(
+            if self.definition.program().paused_command_reader(
                 state.stage.scene,
                 state.stage.phase,
                 command.kind(),
@@ -690,7 +695,7 @@ impl TestGame {
                     "{}: the command is waiting for the game to resume. To read it during the pause, use .even_when_paused() on its rule.",
                     command.name()
                 );
-                if self.session.hosted {
+                if self.session.services().hosted {
                     eprintln!("{message}");
                 }
                 screen.diagnostics.push(message);
@@ -701,8 +706,8 @@ impl TestGame {
     /// Tell the maker once that a blow which stops the world stops a match for everybody.
     #[cfg(feature = "multiplayer")]
     fn tell_of_hit_stop(&mut self) {
-        let pause = self.session.world.authority.state.pause.as_ref();
-        if self.session.match_screen.is_none()
+        let pause = self.session.world().state().pause.as_ref();
+        if self.session.network().match_screen.is_none()
             || self.presentation.primary().prediction.whole.on()
             || !pause.is_some_and(|pause| pause.still > 0 || pause.stood)
             || !self.presentation.primary_mut().told.insert("hit stop")
@@ -710,7 +715,7 @@ impl TestGame {
             return;
         }
         let message = "stop.hold(..) holds the world for everybody in this match, and the others see it a round trip late, as a jerk. In a match, use a kick and a flash on the screens of the two who fight.";
-        if self.session.hosted {
+        if self.session.services().hosted {
             crate::notice::say(message);
         }
         self.presentation
@@ -725,7 +730,8 @@ impl TestGame {
     )]
     pub(super) fn record_offer_notices(&mut self) {
         use crate::input::offer::OfferNotice;
-        for notice in self.session.world.candidate.offer_notices.drain(..) {
+        let hosted = self.session.services().hosted;
+        for notice in self.session.world_mut().drain_offer_notices() {
             let message = match notice {
                 OfferNotice::Waiting(name) => format!(
                     "{name}: the answer is waiting for the game to resume. To read it during the pause, call accept on admission in an eligible rule marked .even_when_paused()."
@@ -734,7 +740,7 @@ impl TestGame {
                     "{name}: the choice was lost unread. Call accept in an unfiltered scene rule on resume or in an eligible rule marked .even_when_paused() on admission. Phase blocks, during, every and when still apply with .even_when_paused()."
                 ),
             };
-            if self.session.hosted {
+            if hosted {
                 eprintln!("{message}");
             }
             self.presentation.primary_mut().diagnostics.push(message);
@@ -756,7 +762,7 @@ impl TestGame {
             .requested_scene
             .borrow()
             .is_some()
-            || self.session.saves.restore.is_some()
+            || self.session.saves().restore.is_some()
             || !self
                 .presentation
                 .primary()
@@ -771,12 +777,12 @@ impl TestGame {
                 .replies
                 .borrow()
                 .is_empty()
-            || !self.session.inputs.roster.is_empty()
-            || !self.session.inputs.settings.is_empty()
+            || !self.session.controls().inputs.roster.is_empty()
+            || !self.session.controls().inputs.settings.is_empty()
     }
 
     pub(super) fn publish_screen_page(&mut self) -> bool {
-        if !self.session.world.publish_current() {
+        if !self.session.world_mut().publish_current() {
             return false;
         }
         self.observe_publication();
@@ -784,15 +790,11 @@ impl TestGame {
     }
 
     pub(super) fn observe_publication(&mut self) {
-        let Some(page) = self.session.world.runtime.latest() else {
+        let Some(page) = self.session.world().latest() else {
             return;
         };
         if !std::sync::Arc::ptr_eq(&page, &self.presentation.published().current().page) {
-            let world = self.session.outputs.seal(
-                &self.session.world.authority,
-                &self.session.world.runtime,
-                page,
-            );
+            let world = self.session.seal(page);
             self.presentation.accept_publication(world);
         }
     }
@@ -801,13 +803,7 @@ impl TestGame {
         self.observe_publication();
         #[cfg(feature = "multiplayer")]
         {
-            let confirmed = self
-                .session
-                .unconfirmed
-                .last_confirmed()
-                .and_then(|tick| self.session.world.state_at(tick));
-            self.presentation
-                .confirm(confirmed.map(|state| self.session.outputs.confirmed(state)));
+            self.presentation.confirm(self.session.confirmed_picture());
         }
     }
 
@@ -851,7 +847,7 @@ impl TestGame {
             .get_mut()
             .drain(..)
         {
-            self.session.saves.storage.fail(slot.name(), reason);
+            self.session.saves_mut().storage.fail(slot.name(), reason);
         }
         self.persist_settings()?;
         self.persist_bindings();
@@ -886,7 +882,7 @@ impl TestGame {
             self.presentation
                 .primary_mut()
                 .session
-                .observe(&self.session.connection);
+                .observe(&self.session.network().connection);
         }
     }
 
@@ -927,7 +923,7 @@ impl TestGame {
                 }
             }
             self.gather_submissions();
-            self.session.inputs.settings.append(
+            self.session.controls_mut().inputs.settings.append(
                 self.presentation
                     .primary_mut()
                     .submission
@@ -959,7 +955,7 @@ impl TestGame {
         #[cfg(feature = "dev")]
         let _listens = self.listen_to_picture();
         #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
-        if self.session.world.present().is_none() {
+        if self.session.local().is_none() {
             self.presentation.note_lent_picture();
             let alpha = self.draw_viewers(dt, sample_alpha, viewport, lend)?;
             self.move_camera_on(dt);
@@ -970,7 +966,7 @@ impl TestGame {
         self.seal_picture();
         let alpha = self.draw_viewers(dt, sample_alpha, viewport, lend)?;
         // What the menu changed about the world goes to its next tick.
-        self.session.inputs.settings = std::mem::take(
+        self.session.controls_mut().inputs.settings = std::mem::take(
             self.presentation
                 .primary_mut()
                 .submission
@@ -989,7 +985,7 @@ impl TestGame {
             viewer: 0,
             definition: &self.definition,
             presentation: &mut self.presentation,
-            hosted: self.session.hosted,
+            hosted: self.session.services().hosted,
         }
     }
 }
@@ -1009,13 +1005,9 @@ impl TestGame {
 
     /// The committed tool view is allowed to be ahead of the displayed page.
     pub(super) fn committed(&self) -> Standing<'_> {
-        let world = &self.session.world;
-        let state = &world.authority.state;
-        let source = Source::Committed(
-            world.authority.bindings(),
-            world.runtime.read(),
-            world.runtime.tick(),
-        );
+        let world = self.session.world();
+        let state = world.state();
+        let source = Source::Committed(world.authority().bindings(), world.read(), world.tick());
         self.presentation.primary().places_from(
             crate::frame::standing::Placement {
                 hierarchy: &state.hierarchy,
@@ -1042,22 +1034,22 @@ impl<'a> super::PublishedView<'a> {
 impl super::Presentation {
     pub(super) fn count_for(&self, definition: &super::GameDefinition) -> usize {
         let scene = self.published().current().context.stage.scene;
-        let view = &definition.views[scene];
+        let view = &definition.views()[scene];
         self.screen_count(view.players && view.split.per_player)
     }
 
     fn arrange(&mut self, definition: &super::GameDefinition) {
         let scene = self.published().current().context.stage.scene;
-        let view = &definition.views[scene];
+        let view = &definition.views()[scene];
         self.seat_viewers(
             view.players && view.split.per_player,
             view.context,
             |screen, events, tick| {
                 #[cfg(not(thrum_flat))]
-                screen.figures.know(&definition.assets, &definition.art);
+                screen.figures.know(definition.assets(), &definition.art());
                 if let Some(events) = events {
                     let before = events.counts_through(tick.checked_sub(1));
-                    for callback in &definition.frames[scene] {
+                    for callback in &definition.frames()[scene] {
                         callback.enter_scene(screen, tick, &before);
                     }
                 }
@@ -1076,7 +1068,7 @@ impl TestGame {
         self.presentation.advance_input(dt);
         self.presentation.arrange(&self.definition);
         lend(self.presentation.viewers_mut());
-        let attached = self.session.world.present().is_some();
+        let attached = self.session.local().is_some();
         if attached {
             for viewer in 0..self.presentation.viewers().len() {
                 #[cfg(not(thrum_flat))]
@@ -1085,7 +1077,7 @@ impl TestGame {
                     .submission
                     .asked_options
                     .get_mut()
-                    .clone_from(&self.session.inputs.settings);
+                    .clone_from(&self.session.controls().inputs.settings);
             }
         }
         let world_is_theirs = self.changes_the_world();

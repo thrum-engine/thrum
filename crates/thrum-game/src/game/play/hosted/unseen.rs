@@ -49,7 +49,7 @@ impl LiveHost {
         #[cfg(thrum_ui)]
         let interface = self
             .has_interface
-            .then(|| interface::Display::new(&game.definition.theme))
+            .then(|| interface::Display::new(&game.definition.theme()))
             .transpose()?
             .map(SceneState::new);
         let world = World {
@@ -125,7 +125,12 @@ impl Unseen {
 
     /// Whether the recording that plays the game has ended.
     pub(in crate::game::play) fn is_over(&self) -> bool {
-        self.world.game.borrow_mut().session.record.replay_finished
+        self.world
+            .game
+            .borrow_mut()
+            .session
+            .record()
+            .replay_finished
     }
 
     pub(in crate::game::play) fn world(&self) -> &World {

@@ -285,7 +285,7 @@ fn under<'a>(
     let before = columns.cars.previous(handle);
     let before = before.filter(|_| !showing.standing.cut(entity));
     #[expect(clippy::cast_precision_loss, reason = "a rate is a small number")]
-    let dt = 1.0 / game.definition.program.rate() as f32;
+    let dt = 1.0 / game.definition.program().rate() as f32;
     // The springs work along the body, which has one scale on all its axes.
     let rolling = car.rolling(
         before.map(|before| &before.0),
@@ -560,7 +560,7 @@ mod tests {
     }
 
     fn rows(game: &TestGame, share: f32) -> Vec<RenderRow> {
-        let page = game.session.world.runtime.latest().unwrap();
+        let page = game.session.world().latest().unwrap();
         let mut wheels = Wheels::new(Wheels::cars_in(game.render_setup().cars, 256), 1000, 50);
         let mut materials = vec![Covered::from(Material::matte(Color::WHITE)); 50];
         materials.extend(wheels.materials());
@@ -626,7 +626,7 @@ mod tests {
         }
         let (game, _) = moving(&Car::four_wheels(1.5, 2.6, 0.34).wheel(Model::new(HOOP)))?;
         assert_eq!(rows(&game, 1.0).len(), 0);
-        let page = game.session.world.runtime.latest().unwrap();
+        let page = game.session.world().latest().unwrap();
         let mut keys = Vec::new();
         let showing = game.standing(&page).showing(1.0, None);
         from_assets(game.published_view(), &page, showing, |_, shown| {
@@ -650,7 +650,7 @@ mod tests {
         let mut wheels = Wheels::new(Wheels::cars_in(game.render_setup().cars, 256), 1000, 50);
         let mut told = |game: &TestGame| {
             wheels.follow(
-                &game.session.world.runtime.latest().unwrap(),
+                &game.session.world().latest().unwrap(),
                 |_| 7,
                 &mut [],
                 |_| (),

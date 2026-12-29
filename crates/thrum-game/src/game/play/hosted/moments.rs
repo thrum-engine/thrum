@@ -8,12 +8,13 @@ fn prepare(source: &Source, tick: u64) -> crate::Result<(TestGame, Value)> {
     let handoff = current.inspect_loaded(|game| current.world_at(game, tick))?;
     let entry = current
         .session
+        .services()
         .dev_entry
         .ok_or_else(|| crate::Error::invalid("go", "a development entry is required"))?;
-    let set = current.definition.program.library_set;
+    let set = current.definition.program().library_set;
     let mut next = crate::library::with_set(set, entry);
     next.description.active_content =
-        Some(std::sync::Arc::clone(&current.definition.program.content));
+        Some(std::sync::Arc::clone(&current.definition.program().content));
     let (mut game, outcome) = content::start(&current, next, handoff)?;
     if let Some(why) = outcome.diagnostic {
         return Err(crate::Error::invalid("go", why));
@@ -29,7 +30,7 @@ pub(super) fn apply(host: &mut RenderWorld<World, Source>) {
         .game
         .borrow_mut()
         .session
-        .dev_link
+        .link_mut()
         .as_mut()
         .and_then(|link| link.pending_go.take());
     let Some((id, tick)) = asked else { return };

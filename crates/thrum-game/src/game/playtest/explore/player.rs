@@ -435,8 +435,8 @@ impl Player {
         // the game is somewhere else, and drawing it takes longer than a tick.
         let place = |game: &TestGame| {
             (
-                game.session.world.authority.state.stage.scene,
-                game.session.world.authority.state.stage.phase,
+                game.session.world().state().stage.scene,
+                game.session.world().state().stage.phase,
             )
         };
         let mut here = place(game);
@@ -755,8 +755,8 @@ impl Player {
     /// Whether what the screen shows depends on where the pointer is.
     pub(super) fn reads_pointer(&mut self, world: &World) -> Result<bool> {
         let game = self.at(world)?;
-        let scene = game.session.world.authority.state.stage.scene;
-        let needs = game.definition.frames[scene]
+        let scene = game.session.world().state().stage.scene;
+        let needs = game.definition.frames()[scene]
             .iter()
             .flat_map(|frame| &frame.needs);
         let mut needs = needs.map(|need| need.kind);
@@ -1027,7 +1027,7 @@ struct Bounds {
 
 impl Bounds {
     fn of(game: &TestGame, known: &Known) -> Self {
-        let state = &game.session.world.authority.state;
+        let state = game.session.world().state();
         let flat = game.level2d();
         let mut own = Self {
             low: [0.0; 3],

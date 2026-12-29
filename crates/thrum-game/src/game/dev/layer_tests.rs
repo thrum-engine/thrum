@@ -16,7 +16,7 @@ fn refusing_a_layer_edit_does_not_change_what_another_game_reads() -> Result {
         .scene(|_: &mut Scene| {})
         .test()?;
     let read = |game: &crate::TestGame| -> Result<serde_json::Value> {
-        let authority = &game.session.world.authority;
+        let authority = game.session.world().authority();
         authority
             .state
             .dev_resource("Surface")?
@@ -46,7 +46,7 @@ fn refusing_a_layer_edit_does_not_change_what_another_game_reads() -> Result {
         value: serde_json::json!(name),
     };
     drop(game.prepare_recorded_edit(&edit)?);
-    assert_eq!(layer.word(&game.session.world.authority.layers), before);
+    assert_eq!(layer.word(&game.session.world().authority().layers), before);
     game.dev_pause()?;
     game.dev_admit(edit)?;
     assert_eq!(read(&game)?, name);
@@ -88,7 +88,7 @@ fn an_edit_that_fails_on_a_retired_entity_discards_its_labels() -> Result {
     let digest = game.digest();
     let tick = game.committed_tick();
     let result = game.dev_step(1);
-    let label = Layer::new(name).word(&game.session.world.authority.layers);
+    let label = Layer::new(name).word(&game.session.world().authority().layers);
     assert!(
         result.is_err(),
         "a carried edit outlived its entity: {result:?}, tick {}, label {label}",
@@ -100,7 +100,7 @@ fn an_edit_that_fails_on_a_retired_entity_discards_its_labels() -> Result {
     game.dev_step(1)?;
     assert!(
         Layer::new(name)
-            .word(&game.session.world.authority.layers)
+            .word(&game.session.world().authority().layers)
             .starts_with("unnamed ")
     );
     Ok(())
@@ -128,7 +128,7 @@ fn a_recorded_nested_layer_is_published_only_when_the_tick_commits() -> Result {
             .scene(|_: &mut Scene| {})
     };
     let mut game = build().test()?;
-    let before = game.session.world.authority.layers.clone();
+    let before = game.session.world().authority().layers.clone();
     assert_eq!(Layer::new("source label").word(&before), "source label");
     let name = "recorded nested layer";
     game.start_recording()?;

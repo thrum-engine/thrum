@@ -131,7 +131,7 @@ fn a_replay_tells_them_as_the_game_did() -> Result {
     pictures(&mut game, &[0.0, 0.5])?;
     let run = game.finish_recording().expect("four ticks");
     let mut replay = forge(&again).open_recording(run)?;
-    while replay.session.record.playback.is_some() {
+    while replay.session.record().playback.is_some() {
         replay.replay_commit()?;
         for alpha in [0.0, 0.5] {
             replay.draw_sample(1.0 / 240.0, Some(alpha), None)?;
@@ -267,7 +267,7 @@ fn the_last_tick_of_a_scene_is_told_once_by_that_scene() -> Result {
             }
             let told = told.lock().unwrap().clone();
             // The new scene is not asked for a second time.
-            assert_eq!(game.session.world.authority.state.stage.scene_entry, 2);
+            assert_eq!(game.session.world().authority().state.stage.scene_entry, 2);
             let deaths: Vec<_> = told.iter().filter(|(_, died, ..)| *died > 0).collect();
             assert_eq!(
                 deaths,
@@ -378,7 +378,7 @@ fn frame_columns_resolved_depend_on_the_signature_not_the_population() -> Result
             })
             .test()?;
         #[cfg(debug_assertions)]
-        let page = game.session.world.runtime.latest().unwrap();
+        let page = game.session.world().latest().unwrap();
         #[cfg(debug_assertions)]
         let before = page.columns_resolved();
         game.screen().picture(true)?;
@@ -420,14 +420,7 @@ fn a_frame_cannot_see_a_rule_owners_unpublished_change() -> Result {
         .test()?;
     game.step()?;
     // The writer is between the preparation of two adjacent publications.
-    game.session
-        .world
-        .authority
-        .state
-        .resources
-        .get_mut::<Hue>()
-        .unwrap()
-        .0 = 91;
+    game.session.world_mut().replace_unpublished(Hue(91));
     game.screen().picture(true)?;
     game.screen().picture(false)?;
     assert_eq!(&*samples.lock().unwrap(), &[1, 1]);

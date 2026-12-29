@@ -228,7 +228,7 @@ pub(super) fn survey(
     let ground = entity.and_then(|entity| game.learn_ground(entity, &stood));
     let falls = ground.as_ref().is_some_and(|ground| ground.falls);
     let deep = entity.is_some_and(|entity| matches!(game.shape(entity), Some(Shape::Deep(_))))
-        || game.session.world.authority.state.environment.space3d;
+        || game.session.world().state().environment.space3d;
     for thing in &mut things {
         thing.reached = places.iter().any(|(at, ..)| touches(*at, thing.at, known));
     }
@@ -410,9 +410,8 @@ fn extent(game: &TestGame, deep: bool, level: &Level) -> ([f32; 3], [f32; 3]) {
     if deep
         && game
             .session
-            .world
-            .authority
-            .state
+            .world()
+            .state()
             .environment
             .level3d
             .recipe

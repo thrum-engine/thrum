@@ -71,12 +71,12 @@ impl LevelModels {
     pub(super) fn places_in(game: crate::game::PublishedView<'_>) -> u32 {
         let limits = game
             .definition
-            .views
+            .views()
             .iter()
             .enumerate()
             .filter_map(|(scene, view)| {
                 view.camera3d?;
-                Some(game.definition.program.level(scene).1)
+                Some(game.definition.program().level(scene).1)
             });
         u32::try_from(limits.max().unwrap_or(0)).unwrap_or(u32::MAX)
     }
@@ -568,7 +568,7 @@ mod tests {
         })?;
         let mut follow = |game: &TestGame, models: &mut LevelModels| {
             let mut changed = Vec::new();
-            let level = &game.session.world.authority.state.environment.level3d;
+            let level = &game.session.world().state().environment.level3d;
             models.follow(level, &mut materials, |material| changed.push(material));
             let rows: Vec<_> = models
                 .standing()
@@ -611,7 +611,7 @@ mod tests {
                 level.load(&hill(height).material(Color::GREEN), SOLID);
             })?;
             models.follow(
-                &game.session.world.authority.state.environment.level3d,
+                &game.session.world().state().environment.level3d,
                 &mut materials,
                 |_| (),
             );
@@ -647,7 +647,7 @@ mod tests {
             let mut models = LevelModels::new(game.published_view(), 1, 0, 1 << 27, soils);
             models.ground.held.clear();
             models.follow(
-                &game.session.world.authority.state.environment.level3d,
+                &game.session.world().state().environment.level3d,
                 &mut materials,
                 |_| (),
             );

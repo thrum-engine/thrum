@@ -53,7 +53,7 @@ pub(super) fn apply(host: &mut RenderWorld<World, Source>) {
     let capabilities = host.device_capabilities().clone();
     let source = host.continuous_source_mut();
     #[cfg(target_os = "macos")]
-    if let Some(link) = &mut source.game.borrow_mut().session.dev_link
+    if let Some(link) = source.game.borrow_mut().session.link_mut()
         && let Some(done) = link.start_engine_reload()
     {
         let session = capabilities.site().shaders().clone();
@@ -66,7 +66,7 @@ pub(super) fn apply(host: &mut RenderWorld<World, Source>) {
             .game
             .borrow_mut()
             .session
-            .dev_link
+            .link_mut()
             .as_mut()
             .and_then(|link| link.pending_shader.take());
         let Some((id, mut sources)) = request else {
@@ -120,8 +120,8 @@ pub(super) fn apply(host: &mut RenderWorld<World, Source>) {
 
 fn reply(source: &Source, id: u64, result: Result<(), String>) {
     let mut game = source.game.borrow_mut();
-    let tick = game.session.world.runtime.tick();
-    if let Some(link) = &mut game.session.dev_link {
+    let tick = game.session.world().tick();
+    if let Some(link) = game.session.link_mut() {
         link.send(&match result {
             Ok(()) => {
                 serde_json::json!({"id":id,"tick":tick,"result":{"world":"kept","tick":tick}})

@@ -157,13 +157,12 @@ impl Continue {
 
     pub(in crate::game) fn seed(
         &self,
-        authority: &mut Authority,
+        authority: &Authority,
         storage: &mut Storage,
         report: bool,
-    ) {
-        if authority.state.resources.get::<LobbyCheckpoint>().is_none() {
-            return;
-        }
+    ) -> Option<LobbyCheckpoint> {
+        authority.state.resources.get::<LobbyCheckpoint>()?;
+        let mut checkpoint = None;
         let message = match storage.slot_bytes(self.slot) {
             Ok(None) => format!("Lobby save {}: empty slot", self.slot.name()),
             Err(error) => format!("Lobby save {}: {error}", self.slot.name()),
@@ -179,7 +178,7 @@ impl Continue {
                         storage
                             .starting
                             .insert(self.slot.name().into(), bytes.clone());
-                        authority.state.resources.replace(LobbyCheckpoint {
+                        checkpoint = Some(LobbyCheckpoint {
                             bytes: bytes.0.into(),
                             schema: decoder_key(self.decoder),
                         });
@@ -200,6 +199,7 @@ impl Continue {
             use std::io::Write as _;
             let _reported = writeln!(std::io::stdout().lock(), "{message}");
         }
+        checkpoint
     }
 }
 

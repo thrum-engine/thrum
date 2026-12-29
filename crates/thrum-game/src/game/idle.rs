@@ -364,30 +364,31 @@ impl TestGame {
     /// Look at what was born since the last look, and say what nothing shows or moves.
     pub(super) fn idle_entities(&mut self) -> Vec<String> {
         let mut lines = Vec::new();
-        let Some(page) = self.session.world.runtime.latest() else {
+        let (live, idle, hosted) = self.session.idle_check();
+        let Some(page) = live.latest() else {
             return lines;
         };
         let endpoint = (page.id(), page.timeline());
-        let seen = self.session.idle.seen;
+        let seen = idle.seen;
         if seen == Some(endpoint) {
             return lines;
         }
-        let scene = self.session.world.authority.state.stage.scene;
+        let scene = live.state().stage.scene;
         let watch = Watch::of(
-            &self.session.world.authority,
-            &self.session.world.runtime,
+            live.authority(),
+            live.runtime(),
             scene,
-            &self.definition.views,
-            self.session.hosted,
+            self.definition.views(),
+            hosted,
         );
-        let idle = &mut self.session.idle;
+
         // A program built without `play`, such as a match's own host, has no picture to miss.
         #[cfg(not(thrum_flat))]
         if cfg!(thrum_play) && !(watch.deep && watch.aimed) {
-            let level = &self.session.world.authority.state.environment.level3d;
+            let level = &live.state().environment.level3d;
             let ground = self
                 .definition
-                .views
+                .views()
                 .get(scene)
                 .is_some_and(|view| view.ground.is_some());
             let drawn = level.drawn().next().is_some() || level.woods().next().is_some();
@@ -411,7 +412,7 @@ impl TestGame {
         #[cfg(not(thrum_flat))]
         let drawn = self
             .definition
-            .views
+            .views()
             .get(scene)
             .and_then(|view| view.ground.as_ref());
         #[cfg(not(thrum_flat))]
@@ -419,23 +420,20 @@ impl TestGame {
             && !idle.told.contains(&("Ground", scene))
         {
             let moved = page.dirty().component::<Stored<Transform3d>>();
-            let now = [
-                self.session.world.runtime.tick(),
-                u64::from(self.definition.program.rate()),
-            ];
+            let now = [live.tick(), u64::from(self.definition.program().rate())];
             let _told = moved
                 .iter()
                 .filter_map(|&slot| page.handle(slot))
                 .any(|handle| watch.fallen(handle, ground, now, idle, &mut lines));
         }
-        self.session.idle.seen = Some(endpoint);
+        self.session.services_mut().idle.seen = Some(endpoint);
         lines
     }
 
     /// Tell the maker once what this picture dressed, sent or holds that comes to nothing.
     pub(super) fn tell_idle(&mut self) {
         // A player's copy of the game has no maker to tell.
-        if self.session.hosted && !cfg!(feature = "dev") {
+        if self.session.services().hosted && !cfg!(feature = "dev") {
             return;
         }
         let mut lines = self.idle_entities();
@@ -443,7 +441,7 @@ impl TestGame {
         lines.extend(self.idle_commands());
         lines.extend(self.idle_controls());
         for line in lines {
-            if self.session.hosted {
+            if self.session.services().hosted {
                 crate::notice::say(&line);
             }
             self.presentation.primary_mut().diagnostics.push(line);
@@ -453,17 +451,18 @@ impl TestGame {
     /// Say what a frame function dresses that shows nothing to dress.
     fn idle_dressings(&mut self) -> Vec<String> {
         let mut lines = Vec::new();
-        let state = &self.session.world.authority.state;
+        let (live, idle, hosted) = self.session.idle_check();
+        let state = live.state();
         let watch = Watch::of(
-            &self.session.world.authority,
-            &self.session.world.runtime,
+            live.authority(),
+            live.runtime(),
             state.stage.scene,
-            &self.definition.views,
-            self.session.hosted,
+            self.definition.views(),
+            hosted,
         );
-        let world = self.session.world.runtime.read();
+        let world = live.read();
         let screen = self.presentation.primary();
-        let idle = &mut self.session.idle;
+
         let looks = screen.looks.borrow();
         let speaker = screen.speaker.borrow();
         let mut tell = |what: &'static str,
@@ -521,14 +520,14 @@ impl TestGame {
     /// with nearly the name of one that has controls.
     fn idle_controls(&mut self) -> Vec<String> {
         let mut lines = Vec::new();
-        let scene = self.session.world.authority.state.stage.scene;
-        let program = &self.definition.program;
+        let scene = self.session.world().state().stage.scene;
+        let program = self.definition.program();
         let frames = || {
-            let frames = self.definition.frames.iter().flatten();
+            let frames = self.definition.frames().iter().flatten();
             frames.flat_map(|frame| &frame.needs)
         };
         let screen = self.presentation.primary();
-        let idle = &mut self.session.idle;
+        let idle = &mut self.session.services_mut().idle;
         for &(map, name) in &screen.interface.borrow().prompted {
             let read = program
                 .input
@@ -547,10 +546,10 @@ impl TestGame {
         let Some(context) = self.presentation.primary().value::<InputContext>() else {
             return lines;
         };
-        if self.session.idle.context == Some(context) {
+        if self.session.services().idle.context == Some(context) {
             return lines;
         }
-        self.session.idle.context = Some(context);
+        self.session.services_mut().idle.context = Some(context);
         let rules = program
             .input
             .read_by_rules()
@@ -564,7 +563,7 @@ impl TestGame {
             .iter()
             .find(|known| crate::scene::check::unread::near(context, **known));
         if let Some(meant) = meant.filter(|_| !known.contains(&context)) {
-            lines.extend(self.session.idle.once(context.0, scene, || {
+            lines.extend(self.session.services_mut().idle.once(context.0, scene, || {
                 format!(
                     "InputContext: a screen entered {:?}, and no action map works in it. {:?} is nearly the same name.",
                     context.0, meant.0
@@ -577,10 +576,10 @@ impl TestGame {
     /// Say which commands this screen sent that no rule of the scene ever reads.
     fn idle_commands(&mut self) -> Vec<String> {
         let mut lines = Vec::new();
-        let scene = self.session.world.authority.state.stage.scene;
-        let program = &self.definition.program;
+        let scene = self.session.world().state().stage.scene;
+        let program = self.definition.program();
         let screen = self.presentation.primary();
-        let idle = &mut self.session.idle;
+        let idle = &mut self.session.services_mut().idle;
         for command in screen.submission.outbox.borrow().iter() {
             if !program.reads_command(scene, command.kind()) {
                 lines.extend(idle.once(command.name(), scene, || {

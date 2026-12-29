@@ -99,7 +99,7 @@ fn find_screens(
             .view3d
             .filter(|_| screen.shown_scene == Some(state.stage.scene_entry))
             .unwrap_or_else(|| {
-                game.definition.views[state.stage.scene]
+                game.definition.views()[state.stage.scene]
                     .camera3d
                     .unwrap_or_default()
                     .view()
@@ -318,7 +318,7 @@ mod tests {
             Model::cuboid(1, 1, 1).material(material),
         ))?;
         game.step()?;
-        let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
+        let capacity = u32::try_from(game.session.world().read().capacity()).unwrap();
         let solids = Solids::of(
             game.render_setup(),
             capacity,

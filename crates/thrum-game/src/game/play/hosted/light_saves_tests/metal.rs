@@ -36,7 +36,7 @@ impl Stage {
         let running = &self.host.host().source().game;
         let handoff = running.borrow_mut().take_code_handoff()?;
         let (mut next, outcome) = content::start(&running.borrow_mut(), game, handoff)?;
-        next.session.hosted = true;
+        next.session.services_mut().hosted = true;
         let kept = outcome.kept_world;
         Ok(install_program(
             self.host.host_mut(),
@@ -472,7 +472,7 @@ pub(super) fn shader_slots() -> Outcome {
     next.shaders.insert("spare".to_owned(), text.to_owned());
     let mut link = crate::dev::Connection::new(thrum_link::Link::default());
     link.pending_shader = Some((17, next.shaders.clone()));
-    host.host().source().game.borrow_mut().session.dev_link = Some(Box::new(link));
+    *host.host().source().game.borrow_mut().session.link_mut() = Some(Box::new(link));
     for _ in 0..10 {
         super::super::shaders::apply(host.host_mut());
         if host.host().source().assets.pending_shader.is_none() {
@@ -488,7 +488,7 @@ pub(super) fn shader_slots() -> Outcome {
     let handoff = running.borrow_mut().take_code_handoff()?;
     let (mut game, outcome) = content::start(&running.borrow_mut(), build("spare"), handoff)?;
     assert!(outcome.kept_world);
-    game.session.hosted = true;
+    game.session.services_mut().hosted = true;
     next.keep_shaders(&game);
     install_program(host.host_mut(), game, next, true)?;
     assert_eq!(host.host().source().assets.shader_names, ["spare", "tint"]);
@@ -515,7 +515,7 @@ pub(super) fn rejected_assembly() -> Outcome {
         current.start_recording()?;
         let mut link = crate::dev::Connection::new(thrum_link::Link::default());
         link.pending_go = Some((23, 700));
-        current.session.dev_link = Some(Box::new(link));
+        *current.session.link_mut() = Some(Box::new(link));
         let handoff = current.take_code_handoff()?;
         let (next, _) = content::start(&current, program(true), handoff)?;
         (
@@ -524,7 +524,7 @@ pub(super) fn rejected_assembly() -> Outcome {
             next,
         )
     };
-    next.session.hosted = true;
+    next.session.services_mut().hosted = true;
     let refused =
         super::super::reload::install_checked(host, next, Assets::default(), false, |candidate| {
             assert!(!std::sync::Arc::ptr_eq(
@@ -549,7 +549,7 @@ pub(super) fn rejected_assembly() -> Outcome {
         assert_eq!(
             current
                 .session
-                .dev_link
+                .link_mut()
                 .as_mut()
                 .expect("old connection")
                 .pending_go

@@ -657,6 +657,18 @@ macro_rules! profile_data {
 
 profile_data!(u8, u16, u32, u64, u128, i8, i16, i32, i64, i128, bool);
 
+impl crate::Entity {
+    /// Write its number, or what a writer that goes by who and what calls it.
+    pub(crate) fn write_fields(&self, writer: &mut DataWriter<'_, '_>) {
+        let who = writer.who;
+        who.map_or(self.0, |who| who(*self)).write(writer);
+    }
+
+    pub(crate) fn read_fields(reader: &mut DataReader<'_, '_>) -> Result<Self, InvalidData> {
+        Ok(Self(reader.field("0")?))
+    }
+}
+
 impl Data for () {
     const SCHEMA: &'static str = "()";
     const MAX_ENCODED_BYTES: usize = 0;

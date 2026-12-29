@@ -310,9 +310,8 @@ fn sampling(
     }
     let bindings = game
         .session
-        .world
-        .authority
-        .state
+        .world()
+        .state()
         .players
         .input
         .trace_bindings(input, |binding| {

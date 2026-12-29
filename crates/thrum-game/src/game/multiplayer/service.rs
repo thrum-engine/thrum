@@ -385,7 +385,7 @@ impl crate::TestGame {
         intent: &super::screen::Intent,
     ) -> Option<Asking> {
         use super::screen::Intent;
-        let (line, rule_set) = self.session.connection.service.as_ref()?;
+        let (line, rule_set) = self.session.network().connection.service.as_ref()?;
         let ask = match intent {
             Intent::Host => Ask::Create,
             Intent::Join(text) => Ask::Resolve(code_in(text)?),
@@ -397,7 +397,7 @@ impl crate::TestGame {
             body: ask.body(rule_set),
             ask,
         };
-        let session = &mut self.session.connection;
+        let session = &mut self.session.network_mut().connection;
         session.pending_lookup = Some(std::sync::Arc::clone(&asking.attempt));
         session.closed = None;
         session.last_ask = Some(intent.clone());
@@ -417,7 +417,7 @@ impl crate::TestGame {
         asking: &Asking,
         reply: Result<(u16, &[u8]), Unanswered>,
     ) -> Option<Found> {
-        let session = &mut self.session.connection;
+        let session = &mut self.session.network_mut().connection;
         if !session
             .pending_lookup
             .as_ref()
@@ -435,13 +435,13 @@ impl crate::TestGame {
                 return None;
             }
         };
-        let (line, _) = self.session.connection.service.as_ref()?;
+        let (line, _) = self.session.network().connection.service.as_ref()?;
         let invite = line.invite(&code);
         let token = self
             .kept_stay()
             .filter(|stay| stay.code == code)
             .map(|stay| stay.token);
-        let session = &mut self.session.connection;
+        let session = &mut self.session.network_mut().connection;
         session.invite = Some(invite);
         session.hosted = hosted;
         session.last_ask = None;
@@ -454,14 +454,14 @@ impl crate::TestGame {
     /// The stay this machine last kept in its storage.
     pub(in crate::game) fn kept_stay(&self) -> Option<Stay> {
         self.session
-            .saves
+            .saves()
             .storage
             .slot_bytes(STAY_SLOT)
             .ok()?
             // Older builds used a public name. Only read it as a migration source.
             .or_else(|| {
                 self.session
-                    .saves
+                    .saves()
                     .storage
                     .slot_bytes(crate::Slot::new("thrum-match-stay"))
                     .ok()
@@ -472,7 +472,7 @@ impl crate::TestGame {
 
     /// Keep the token of a stay in a match found by code, once it is issued.
     pub(in crate::game) fn keep_stay(&mut self, token: Option<PlayerToken>) {
-        let session = &self.session.connection;
+        let session = &self.session.network().connection;
         let (Some(token), Some(invite), Some(ticket)) =
             (token, &session.invite, &session.last_ticket)
         else {
@@ -487,9 +487,9 @@ impl crate::TestGame {
             token,
         };
         self.session
-            .saves
+            .saves_mut()
             .storage
             .keep_bytes(STAY_SLOT, stay.encode());
-        self.session.connection.kept_token = Some(token.to_bytes());
+        self.session.network_mut().connection.kept_token = Some(token.to_bytes());
     }
 }

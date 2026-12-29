@@ -9,9 +9,9 @@ impl TestGame {
     /// Scenes, prefabs, components, resources, action maps and settings, each by the name a
     /// request takes, with the shape of its fields and how many live entities it has.
     pub(super) fn dev_catalog(&self) -> Result<Value> {
-        let program = &self.definition.program;
-        let state = &self.session.world.authority.state;
-        let world = self.session.world.runtime.read();
+        let program = self.definition.program();
+        let state = self.session.world().state();
+        let world = self.session.world().read();
         let mut entities = Vec::new();
         collect_entities(&world, &mut entities);
         let (counts, unassigned) = self.dev_prefab_counts(None);

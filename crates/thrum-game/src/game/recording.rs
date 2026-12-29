@@ -244,7 +244,7 @@ impl TestGame {
     /// on the old branch, even if several rewinds interleaved with replays.
     pub(super) fn rejoin_recording(&mut self) {
         let tick = self.committed_tick();
-        let record = &mut self.session.record;
+        let record = self.session.record_mut();
         let Some(recording) = &mut record.recording else {
             return;
         };
@@ -256,11 +256,11 @@ impl TestGame {
             return;
         }
         // Recording began after the rewind. The retained input is authoritative.
-        match Input::capture(&self.session.world.authority.inputs) {
+        match Input::capture(&self.session.world().authority().inputs) {
             Ok(input) => self.record_commit(input),
             Err(error) => {
-                self.session.record.recording = None;
-                self.session.warnings.push(error.to_string());
+                self.session.record_mut().recording = None;
+                self.session.warnings().push(error.to_string());
             }
         }
     }
@@ -522,7 +522,7 @@ impl Input {
                 "invalid command budget or seat",
             ));
         }
-        let program = &game.definition.program;
+        let program = game.definition.program();
         let commands = self
             .commands
             .into_iter()
@@ -568,7 +568,7 @@ impl Input {
                 }
                 let setting = game
                     .definition
-                    .shared_settings
+                    .shared_settings()
                     .iter()
                     .find(|setting| crate::names::presented(setting.name) == portable.name)
                     .ok_or_else(|| {
@@ -589,7 +589,7 @@ impl Input {
             .replies
             .into_iter()
             .map(|(RecordedPlayer(player), RecordedOffer(id), choice)| {
-                game.session.world.authority.state.offers.replay_reply(
+                game.session.world().state().offers.replay_reply(
                     player,
                     id,
                     choice.schema,
@@ -852,14 +852,14 @@ impl TestGame {
     /// ```
     pub fn send(&mut self, command: impl Command) -> Delivery {
         if self.presentation.primary().submission.outbox_closed
-            || self.session.pending_commands.len() == COMMAND_LIMIT
+            || self.session.controls().pending_commands.len() == COMMAND_LIMIT
         {
             return Delivery::Closed;
         }
         let Some(message) = Message::new(Player::FIRST, command) else {
             return Delivery::Closed;
         };
-        self.session.pending_commands.push(message);
+        self.session.controls_mut().pending_commands.push(message);
         Delivery::Queued
     }
 
@@ -875,33 +875,33 @@ impl TestGame {
     /// # Errors
     /// The rules are not checkable or the world cannot be written as an image.
     pub fn start_recording(&mut self) -> Result {
-        let rules = self.definition.rules_digest.ok_or_else(unchecked)?;
+        let rules = self.definition.rules_digest().ok_or_else(unchecked)?;
         let digest = self.digest();
-        let at_entry = self.session.record.initial_digest == Some(digest)
-            && self.session.world.runtime.tick()
+        let at_entry = self.session.record().initial_digest == Some(digest)
+            && self.session.world().tick()
                 == self
                     .session
-                    .record
+                    .record()
                     .initial_image
                     .as_ref()
                     .map_or(0, |image: &super::reload::ReloadImage| image.tick);
         let (start, image) = match (
-            &self.session.record.initial_image,
-            &self.session.record.initial_entry,
+            &self.session.record().initial_image,
+            &self.session.record().initial_entry,
         ) {
             (Some(image), _) if at_entry => (None, Some(image.clone())),
             (None, Some(start)) if at_entry => (Some(start.clone()), None),
             _ => (None, Some(self.world_image("recording")?)),
         };
-        self.session.record.screen_events.clear();
-        self.session.record.displaced.clear();
-        self.session.record.recording = Some(Recording(RecordedRun {
+        self.session.record_mut().screen_events.clear();
+        self.session.record_mut().displaced.clear();
+        self.session.record_mut().recording = Some(Recording(RecordedRun {
             format: FORMAT,
             rules: rules.into(),
             start,
             image,
             ended_at_reload: false,
-            actions: self.definition.program.input.frame_layout(),
+            actions: self.definition.program().input.frame_layout(),
             restart: None,
             moved: Some(self.moved_settings()?),
             initial_digest: digest,
@@ -919,16 +919,16 @@ impl TestGame {
     pub(super) fn restart_recording_after_change(&mut self) -> Result {
         #[cfg(feature = "dev")]
         {
-            self.session.record.edits += 1;
+            self.session.record_mut().edits += 1;
         }
         #[cfg(any(
             all(thrum_play, target_os = "macos"),
             all(feature = "dev", not(target_arch = "wasm32"))
         ))]
-        if self.session.record.recorded_file.is_some() {
+        if self.session.record().recorded_file.is_some() {
             return Ok(());
         }
-        let Some(recording) = &self.session.record.recording else {
+        let Some(recording) = &self.session.record().recording else {
             return Ok(());
         };
         let image = self.world_image("recording")?;
@@ -950,9 +950,9 @@ impl TestGame {
             cut_off: false,
             sent: None,
         };
-        self.session.record.screen_events.clear();
-        self.session.record.displaced.clear();
-        self.session.record.recording = Some(Recording(restarted));
+        self.session.record_mut().screen_events.clear();
+        self.session.record_mut().displaced.clear();
+        self.session.record_mut().recording = Some(Recording(restarted));
         Ok(())
     }
 
@@ -964,7 +964,7 @@ impl TestGame {
     /// }
     /// ```
     pub const fn finish_recording(&mut self) -> Option<Recording> {
-        self.session.record.recording.take()
+        self.session.record_mut().recording.take()
     }
 
     /// End an active recording at a live code reload, marking it as ended at reload.
@@ -979,7 +979,7 @@ impl TestGame {
     }
 
     pub(crate) fn finish_recording_at_reload(&mut self) -> Option<Recording> {
-        let mut recording = self.session.record.recording.take()?;
+        let mut recording = self.session.record_mut().recording.take()?;
         recording.0.ended_at_reload = true;
         Some(recording)
     }
@@ -1003,20 +1003,20 @@ impl TestGame {
         stream.append(
             &self
                 .session
-                .record
+                .record()
                 .recording
                 .as_ref()
                 .expect("started recording")
                 .0,
         )?;
-        self.session.record.recorded_file = Some(stream);
+        self.session.record_mut().recorded_file = Some(stream);
         Ok(())
     }
 
     /// Flush admitted input before a rule can hang. A cancelled restore may
     /// replace that admission at the same endpoint. An ordinary refusal ends it.
     pub(super) fn write_admission(&mut self, input: Option<&Input>) {
-        if self.session.record.recording.is_none() {
+        if self.session.record().recording.is_none() {
             return;
         }
         #[cfg(any(
@@ -1027,7 +1027,7 @@ impl TestGame {
             let tick = self.committed_tick().saturating_add(1);
             #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
             self.keep_admission(tick, input);
-            if let Some(stream) = &mut self.session.record.recorded_file {
+            if let Some(stream) = &mut self.session.record_mut().recorded_file {
                 let sent = match input {
                     Some(input) => stream.begin(tick, input),
                     None => stream.refuse(tick),
@@ -1049,15 +1049,15 @@ impl TestGame {
         all(feature = "dev", not(target_arch = "wasm32"))
     ))]
     fn end_stream(&mut self, tick: u64, why: &Error) {
-        self.session.record.recorded_file = None;
+        self.session.record_mut().recorded_file = None;
         #[cfg(feature = "dev")]
-        let retained = self.session.record.trace_live.is_some();
+        let retained = self.session.record().trace_live.is_some();
         #[cfg(not(feature = "dev"))]
         let retained = false;
         if !retained {
-            self.session.record.recording = None;
+            self.session.record_mut().recording = None;
         }
-        self.session.warnings.push(format!(
+        self.session.warnings().push(format!(
             "T0905: the recording ends before tick {tick}, and play goes on: {}",
             why.why()
         ));
@@ -1070,8 +1070,8 @@ impl TestGame {
 
     pub(super) fn record_known(&mut self, input: Input, digest: Option<u64>) {
         let entry = Committed {
-            screen_events: std::mem::take(&mut self.session.record.screen_events),
-            tick: self.session.world.runtime.tick(),
+            screen_events: std::mem::take(&mut self.session.record_mut().screen_events),
+            tick: self.session.world().tick(),
             digest: digest.unwrap_or_else(|| self.digest()),
             input,
             tool_hold: self.presentation.primary().tool_hold,
@@ -1080,21 +1080,24 @@ impl TestGame {
             all(thrum_play, target_os = "macos"),
             all(feature = "dev", not(target_arch = "wasm32"))
         ))]
-        if let Some(stream) = &mut self.session.record.recorded_file {
-            #[cfg(feature = "dev")]
-            let retained = self.session.record.trace_live.is_some();
-            #[cfg(not(feature = "dev"))]
-            let retained = false;
-            if let Err(error) = stream.finish(&entry) {
-                self.end_stream(entry.tick, &error);
-            }
-            if !retained {
-                return;
+        {
+            let state = self.session.record_mut();
+            if let Some(stream) = &mut state.recorded_file {
+                #[cfg(feature = "dev")]
+                let retained = state.trace_live.is_some();
+                #[cfg(not(feature = "dev"))]
+                let retained = false;
+                if let Err(error) = stream.finish(&entry) {
+                    self.end_stream(entry.tick, &error);
+                }
+                if !retained {
+                    return;
+                }
             }
         }
         #[cfg(feature = "dev")]
         let observations = entry.screen_events.len();
-        if let Some(recording) = &mut self.session.record.recording {
+        if let Some(recording) = &mut self.session.record_mut().recording {
             recording.0.ticks.push(entry);
         }
         #[cfg(feature = "dev")]
@@ -1130,7 +1133,7 @@ impl Game {
     /// The rules are not checkable, an input is no longer compatible, or identical rules diverge.
     pub fn play_run(self, run: Recording) -> Result<TestGame> {
         let mut game = self.open_recording(run)?;
-        while game.session.record.playback.is_some() {
+        while game.session.record().playback.is_some() {
             game.replay_commit()?;
         }
         // The tool that held the clock is gone, and the switch is the game's again.
@@ -1147,14 +1150,14 @@ impl Game {
         let mut game = self.recording_root(run.start, run.image, compare, run.initial_digest)?;
         game.presentation.primary_mut().tool_hold = run.tool_hold;
         if run.sent.is_some() {
-            game.session.record.audience = Audience::Receiver;
+            game.session.record_mut().audience = Audience::Receiver;
         }
-        let maps = &game.definition.program.input;
+        let maps = &game.definition.program().input;
         let carry = reading(&run.actions, part.as_ref(), maps);
         // A recording with no commit is a playback too, so a trace of its root still knows which
         // rules made it.
-        game.session.mode = super::SessionMode::Replay;
-        game.session.record.playback = Some(Playback {
+        *game.session.mode_mut() = super::SessionMode::Replay;
+        game.session.record_mut().playback = Some(Playback {
             compare,
             rules: run.rules,
             carry,
@@ -1164,7 +1167,7 @@ impl Game {
             pending: run.pending,
         });
         if run.cut_off {
-            game.session.warnings.push(format!(
+            game.session.warnings().push(format!(
                 "T0904: the recording was cut off. The last verified tick is {last}. Any remaining complete input replays without a digest."
             ));
         }
@@ -1244,7 +1247,7 @@ pub(super) struct Playback {
 impl Playback {
     fn translate(&mut self, game: &TestGame, tick: u64, input: &mut Input) -> Result {
         if let Some((carry, before)) = &mut self.carry {
-            let maps = &game.session.world.authority.state.players.input;
+            let maps = &game.session.world().state().players.input;
             let gone = before.carry(carry, &mut input.frames, maps);
             if let Some(gone) = gone.first() {
                 return Err(Error::invalid(
@@ -1259,7 +1262,7 @@ impl Playback {
 
 impl TestGame {
     pub(super) fn replay_commit(&mut self) -> Result {
-        let Some(mut replay) = self.session.record.playback.take() else {
+        let Some(mut replay) = self.session.record_mut().playback.take() else {
             return Ok(());
         };
         if let Some(mut entry) = replay.remaining.next() {
@@ -1271,19 +1274,17 @@ impl TestGame {
             self.step_admitted(&input)?;
         }
         if replay.remaining.peek().is_some() || replay.pending.is_some() {
-            self.session.record.playback = Some(replay);
+            self.session.record_mut().playback = Some(replay);
         } else {
-            self.session
-                .sampler
-                .resume(&self.session.world.authority.state.players.input);
-            self.session.record.replay_finished = true;
-            self.session.mode = super::SessionMode::Solo;
+            self.session.resume_controls();
+            self.session.record_mut().replay_finished = true;
+            *self.session.mode_mut() = super::SessionMode::Solo;
         }
         Ok(())
     }
 
     fn replay_entry(&mut self, entry: Committed, compare: bool) -> Result {
-        if self.session.world.runtime.tick().saturating_add(1) != entry.tick {
+        if self.session.world().tick().saturating_add(1) != entry.tick {
             return Err(Error::invalid(
                 "recording",
                 "committed ticks are not consecutive",
@@ -1303,7 +1304,7 @@ impl TestGame {
     /// # Ok::<(), thrum::Error>(())
     /// ```
     pub fn committed_tick(&self) -> u64 {
-        self.session.world.runtime.tick()
+        self.session.world().tick()
     }
 }
 
@@ -1389,7 +1390,7 @@ impl Hands {
         let input = entry.input.decode(game)?;
         let again = game
             .session
-            .record
+            .record()
             .recording
             .is_some()
             .then(|| Input::capture(&input))

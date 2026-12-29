@@ -247,9 +247,12 @@ fn a_right_guess_is_kept_in_a_game_that_saves_progress() -> Result {
         let confirmed = table.peers[peer.0].replica.stepped();
         let guest = table.peer(peer);
         if guest.committed_tick() > confirmed {
-            assert_eq!(guest.session.unconfirmed.last_confirmed(), Some(confirmed));
+            assert_eq!(
+                guest.session.network().unconfirmed.last_confirmed(),
+                Some(confirmed)
+            );
             let player = guest.my_player()?;
-            let at = guest.session.world.state_at(confirmed).unwrap();
+            let at = guest.session.world().state_at(confirmed).unwrap();
             let value = at
                 .resources
                 .get::<PerPlayer<Patience>>()

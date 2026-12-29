@@ -21,7 +21,7 @@ impl TestGame {
                 "it has no Figure. Leave `entity` out for everybody who has",
             ));
         }
-        let names = self.dev_names(&self.session.world.runtime.read());
+        let names = self.dev_names(&self.session.world().read());
         let name = |who: Entity| names.get(&who).cloned().unwrap_or_default();
         let everybody = names
             .keys()

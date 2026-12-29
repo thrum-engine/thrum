@@ -36,7 +36,7 @@ pub(super) struct Queues {
 
 impl TestGame {
     pub(super) fn queues_before_frame(&mut self) -> Option<Queues> {
-        self.session.record.recording.as_ref()?;
+        self.session.record().recording.as_ref()?;
         Some(Queues {
             empty: self
                 .presentation
@@ -107,27 +107,27 @@ impl TestGame {
 
     /// Keep an event of the device of one person at this machine.
     pub(super) fn observe_input_at(&mut self, place: usize, event: impl FnOnce() -> ScreenEvent) {
-        if self.session.record.recording.is_some() {
+        if self.session.record().recording.is_some() {
             let time = f64::from(self.presentation.primary().seconds);
             #[cfg(all(
                 thrum_play,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
-            let time = if self.session.hosted {
+            let time = if self.session.services().hosted {
                 self.presentation.primary().observed.as_secs_f64()
             } else {
                 time
             };
             #[cfg(feature = "dev")]
-            if self.session.record.trace_live.is_some()
-                && self.session.record.screen_events.len() >= super::recording::live::MAX_PENDING
+            if self.session.record().trace_live.is_some()
+                && self.session.record().screen_events.len() >= super::recording::live::MAX_PENDING
             {
                 self.session
-                    .record
+                    .record_mut()
                     .screen_events
                     .drain(..super::recording::live::MAX_PENDING / 2);
             }
-            self.session.record.screen_events.push(Observation {
+            self.session.record_mut().screen_events.push(Observation {
                 time,
                 place,
                 event: event(),
@@ -144,7 +144,7 @@ impl TestGame {
     pub(super) fn observe_layout(&mut self, measured: Layout) {
         let draw = self
             .session
-            .record
+            .record_mut()
             .screen_events
             .iter_mut()
             .rev()

@@ -1226,8 +1226,8 @@ impl TestScreen<'_> {
         let theme = self
             .0
             .definition
-            .theme
-            .scale(self.0.definition.theme.scale * larger);
+            .theme()
+            .scale(self.0.definition.theme().scale * larger);
         Display::cut_text(&theme, (size, density), groups, touch.as_ref())
     }
 
@@ -1244,7 +1244,7 @@ impl TestScreen<'_> {
         if self.observe_interface().is_err() {
             return Vec::new();
         }
-        let theme = &self.0.definition.theme;
+        let theme = &self.0.definition.theme();
         let interface = self.0.presentation.primary().interface.borrow();
         let groups = interface.submitted.iter();
         let painted = groups
@@ -1378,8 +1378,10 @@ impl TestScreen<'_> {
     /// fn camera(screen: &thrum::TestScreen) -> thrum::Camera2d { screen.camera2d() }
     /// ```
     pub fn camera2d(&self) -> crate::Camera2d {
-        self.0.presentation.primary().value().unwrap_or(
-            self.0.definition.views[self.0.session.world.authority.state.stage.scene].camera,
-        )
+        self.0
+            .presentation
+            .primary()
+            .value()
+            .unwrap_or(self.0.definition.views()[self.0.session.world().state().stage.scene].camera)
     }
 }

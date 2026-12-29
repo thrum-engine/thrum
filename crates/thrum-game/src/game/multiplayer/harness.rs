@@ -471,7 +471,7 @@ impl TestMatch {
             .world()
             .game
             .session
-            .saves
+            .saves()
             .storage
             .local_profile_fixtures();
         let new = self.connect(

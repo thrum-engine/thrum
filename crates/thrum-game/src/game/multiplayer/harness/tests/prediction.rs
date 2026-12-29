@@ -171,21 +171,14 @@ fn late_join_uses_host_clocks_and_corrects_held_input_resource_and_same_phase() 
     table.step_for(seconds(0.25))?;
     table.host().start()?;
     table.step_for(seconds(0.25))?;
-    let entered = table
-        .host()
-        .session
-        .world
-        .authority
-        .state
-        .stage
-        .scene_entered;
+    let entered = table.host().session.world().state().stage.scene_entered;
     assert!(entered > 0);
     let peer = table.join(Link::delayed(seconds(0.06)))?;
     table.step_for(seconds(0.8))?;
     let hero = table.peer(peer).my_character()?;
     table.peer(peer).steer(Walk::DIRECTION, vec2(1, 0));
     // Advance to the exact authority tick at which the scene reaches 2 s.
-    let release = entered + seconds(2).ticks(table.host().definition.program.rate());
+    let release = entered + seconds(2).ticks(table.host().definition.program().rate());
     let mut equal = 0;
     while table.host().committed_tick() < release {
         assert_eq!(table.host().get::<Transform2d>(hero)?.position.x, Num::ZERO);

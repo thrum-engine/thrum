@@ -90,7 +90,7 @@ pub use data::{Component, Data, Event, PhaseType, Resource, SceneType};
 #[cfg(not(thrum_flat))]
 pub use doors3d::{Door3d, DoorUse, DoorUsed3d, Doors3d};
 pub use entity::family::{Family, Part};
-pub use entity::{Attach, Detach, Entities, Entity, Reparenting, Spawn};
+pub use entity::{Attach, Detach, Entities, Reparenting, Spawn};
 pub use error::{Diagnostic, Error, Result};
 pub use frame::SceneRequest;
 pub use frame::camera::Camera2d;
@@ -143,6 +143,7 @@ pub use game::{
     StandardLobby, TestMatch, TestMatchSetup, TestService,
 };
 pub use ids::ViewName;
+pub use ids::entity::Entity;
 pub use input::aim::Aim;
 pub use input::command::{Command, Commands, Delivery, Outbox};
 pub use input::offer::{

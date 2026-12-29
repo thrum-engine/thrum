@@ -8,7 +8,7 @@ fn only_a_game_that_starts_over_clouds_draws_them_and_another_is_told() {
         game.test().expect("a game")
     };
     let over = Sky::clear().over_clouds(-40.0);
-    let sea = CloudSea::of(game(over).definition.art.bank);
+    let sea = CloudSea::of(game(over).definition.art().bank);
     assert!(sea.drawer().is_some());
     sea.show(&over, 0, 60);
     assert_eq!(sea.bank.as_ref().expect("a sea").height(), Some(-40.0));
@@ -17,7 +17,7 @@ fn only_a_game_that_starts_over_clouds_draws_them_and_another_is_told() {
     assert!(sea.bank.as_ref().expect("a bank").height().is_none());
 
     let land = game(Sky::clear());
-    let none = CloudSea::of(land.definition.art.bank);
+    let none = CloudSea::of(land.definition.art().bank);
     assert!(none.drawer().is_none());
     none.show(&over, 0, 60);
     let told = none.take_notice().expect("a notice");

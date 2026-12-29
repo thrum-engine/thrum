@@ -74,7 +74,7 @@ impl super::PublishedView<'_> {
         });
         screened.or_else(|| {
             let tick = showing.standing.animation_tick();
-            let rate = self.definition.program.rate();
+            let rate = self.definition.program().rate();
             let played = model.played?;
             Some(played.pose(tick, showing.alpha, rate))
         })
@@ -107,7 +107,7 @@ impl super::TestScreen<'_> {
         let model = self.0.get::<Model>(entity).ok()?;
         let at = self.0.get::<Transform3d>(entity).ok()?;
         let looks = self.0.presentation.primary().looks.borrow();
-        let page = self.0.session.world.runtime.latest()?;
+        let page = self.0.session.world().latest()?;
         let alpha = self.0.presentation.primary().drawn_alpha.unwrap_or(1.0);
         let showing = self.0.standing(&page).showing(alpha, Some(&looks));
         let played = self.0.published_view().played_pose(showing, entity, &model);
@@ -134,7 +134,7 @@ impl super::TestScreen<'_> {
     /// assert_eq!(game.screen().model_pose(apple).unwrap().position, [2.0, 3.0, 0.0]);
     /// ```
     pub fn model_pose(&self, entity: Entity) -> Option<Pose3d> {
-        let page = self.0.session.world.runtime.latest()?;
+        let page = self.0.session.world().latest()?;
         let looks = self.0.presentation.primary().looks.borrow();
         let alpha = self.0.presentation.primary().drawn_alpha?;
         let showing = self.0.standing(&page).showing(alpha, Some(&looks));
@@ -158,7 +158,7 @@ impl super::TestScreen<'_> {
     /// assert_eq!(game.screen().spot(muzzle), Some([2.0, 1.0, -0.5]));
     /// ```
     pub fn spot(&self, spot: impl Into<Spot3d>) -> Option<[f32; 3]> {
-        let page = self.0.session.world.runtime.latest()?;
+        let page = self.0.session.world().latest()?;
         let looks = self.0.presentation.primary().looks.borrow();
         let alpha = self.0.presentation.primary().drawn_alpha?;
         let showing = self.0.standing(&page).showing(alpha, Some(&looks));

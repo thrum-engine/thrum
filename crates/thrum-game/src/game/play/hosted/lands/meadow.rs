@@ -54,7 +54,7 @@ pub(super) fn look(grown: Grown, soil: SoilAsset, far_colour: [f32; 3]) -> Grass
 /// Seconds of the game that a picture shows. They stand still while the rules do.
 fn seconds(game: crate::game::PublishedView<'_>, _source: SourceTick, alpha: f32) -> f64 {
     let state = game.state();
-    let rate = f64::from(game.definition.program.rate().max(1));
+    let rate = f64::from(game.definition.program().rate().max(1));
     #[expect(clippy::cast_precision_loss, reason = "a tick count fits")]
     let ticks = game.tick().saturating_sub(1) as f64;
     (ticks + f64::from(state.way_through(alpha))) / rate
@@ -502,7 +502,7 @@ mod tests {
             .spawn((Transform3d::ORIGIN, model.clone()))
             .expect("one");
         game.step().expect("a tick");
-        let page = game.session.world.runtime.latest().expect("a page");
+        let page = game.session.world().latest().expect("a page");
         let shown = game
             .published_view()
             .shown_model(game.standing(&page).showing(1.0, None), one);

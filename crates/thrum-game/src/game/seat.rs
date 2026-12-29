@@ -23,17 +23,12 @@ impl<T> WorldSeat<T> {
     }
 }
 
-impl<T> std::ops::Deref for WorldSeat<T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        self.0
-            .as_deref()
+impl<T> WorldSeat<T> {
+    pub(super) fn attached(&self) -> &T {
+        self.present()
             .expect("join the rules trip before querying live state")
     }
-}
-
-impl<T> std::ops::DerefMut for WorldSeat<T> {
-    fn deref_mut(&mut self) -> &mut T {
+    pub(super) fn attached_mut(&mut self) -> &mut T {
         self.0
             .as_deref_mut()
             .expect("join the rules trip before mutating live state")

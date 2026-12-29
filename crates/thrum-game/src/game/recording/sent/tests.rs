@@ -85,7 +85,7 @@ fn a_play_that_was_sent_ends_at_its_moment_and_goes_on_with_whoever_watched() {
     let here = game("climb", "one");
     assert_eq!(here.doubt(&run).expect("the same game"), None);
     let mut game = here.open_recording(run).expect("a watched play");
-    while game.session.record.playback.is_some() {
+    while game.session.record().playback.is_some() {
         assert!(!game.watched_to_the_end());
         game.replay_commit().expect("the same tick");
     }

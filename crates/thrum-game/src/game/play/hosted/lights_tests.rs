@@ -190,17 +190,12 @@ fn pictures(
                 .iter()
                 .find(|light| light.entity.is_some())
                 .map(|light| light.at);
-            let page = game
-                .session
-                .world
-                .runtime
-                .latest()
-                .ok_or("published pair")?;
+            let page = game.session.world().latest().ok_or("published pair")?;
             let mover = game.single::<crate::With<rules::Mover>>()?;
             let handle = game
                 .session
-                .world
-                .runtime
+                .world()
+                .runtime()
                 .handle(mover.stable())
                 .ok_or("live mover")?;
             let x = |at: Transform2d| at.position.x.float();

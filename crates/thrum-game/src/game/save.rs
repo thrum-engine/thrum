@@ -929,10 +929,10 @@ impl TestGame {
     /// fn look(game: &thrum::TestGame) -> Loaded<Checkpoint> { game.slot(Slot::AUTO) }
     /// ```
     pub fn slot<T: SaveType>(&self, slot: Slot) -> Loaded<T> {
-        match self.session.saves.storage.slot_bytes(slot) {
+        match self.session.saves().storage.slot_bytes(slot) {
             Ok(Some(bytes)) => bytes.read_at(
-                &self.definition.program.content,
-                Some(&self.definition.program.prefabs),
+                &self.definition.program().content,
+                Some(&self.definition.program().prefabs),
                 self.save_tick(),
             ),
             Ok(None) => Loaded::Missing,
@@ -952,7 +952,7 @@ impl TestGame {
     /// The slot name or the file could not be read.
     pub fn save_bytes(&self, slot: Slot) -> Result<Option<Vec<u8>>> {
         self.session
-            .saves
+            .saves()
             .storage
             .slot_bytes(slot)
             .map(|bytes| bytes.map(|bytes| bytes.0))
@@ -969,9 +969,8 @@ impl TestGame {
     /// The resource is not active.
     pub fn saved<T: SaveType + Resource>(&self) -> Result<&T> {
         self.session
-            .world
-            .authority
-            .state
+            .world()
+            .state()
             .resources
             .get::<T>()
             .ok_or_else(|| Error::invalid(type_name::<T>(), "resource is not active"))
@@ -988,9 +987,8 @@ impl TestGame {
     /// The profile is not registered, or the stay is not present.
     pub fn profile<T: SaveType + Resource + Default>(&self, player: Player) -> Result<&T> {
         self.session
-            .world
-            .authority
-            .state
+            .world()
+            .state()
             .resources
             .get::<PerPlayer<T>>()
             .and_then(|profiles| profiles.get(player))
@@ -1221,10 +1219,10 @@ captures!(NewGame, 0);
 
 impl TestGame {
     fn save_tick(&self) -> crate::Tick {
-        let state = &self.session.world.authority.state;
-        let rate = self.definition.program.rate();
+        let state = self.session.world().state();
+        let rate = self.definition.program().rate();
         crate::Tick {
-            number: crate::TickNumber(state.tick_number(self.session.world.runtime.tick())),
+            number: crate::TickNumber(state.tick_number(self.session.world().tick())),
             rate,
             scene_entered: crate::TickNumber(state.stage.scene_entered),
             phase_time: state.stage.phase_clock.time(rate),
@@ -1244,7 +1242,7 @@ impl TestGame {
     fn capture_for(&mut self, kind: TypeId, name: &'static str) -> Result<Captured> {
         let callback = self
             .definition
-            .captures
+            .captures()
             .iter()
             .find(|capture| capture.kind == kind)
             .map(|capture| Arc::clone(&capture.reader))
@@ -1272,17 +1270,17 @@ impl TestGame {
     }
 
     pub(super) fn prepare_save_picture(&mut self) {
-        self.session.saves.storage.poll();
+        self.session.saves_mut().storage.poll();
         self.report_notices();
-        self.presentation.saves_mut().slots = Arc::clone(&self.session.saves.storage.slots);
+        self.presentation.saves_mut().slots = Arc::clone(&self.session.saves().storage.slots);
         self.presentation.saves_mut().allowed.clear();
-        if self.session.saves.storage.is_replay() {
+        if self.session.saves().storage.is_replay() {
             return;
         }
-        for index in 0..self.definition.captures.len() {
+        for index in 0..self.definition.captures().len() {
             let Capture {
                 kind, condition, ..
-            } = &self.definition.captures[index];
+            } = &self.definition.captures()[index];
             let kind = *kind;
             if condition
                 .clone()
@@ -1296,7 +1294,7 @@ impl TestGame {
     /// Rebuild the test fixture at this exact endpoint. Replaying a retained
     /// tick has no permission to write an external file.
     pub(super) fn settle_replay(&mut self, saves: &[SaveRequest]) {
-        if matches!(self.session.saves.storage.backend, Backend::Memory) {
+        if matches!(self.session.saves().storage.backend, Backend::Memory) {
             self.settle_saves(saves);
             self.report_notices();
         }
@@ -1304,22 +1302,17 @@ impl TestGame {
 
     /// Write what the tick that was just made saved, unless that tick was made before.
     pub(super) fn settle_saves(&mut self, requests: &[SaveRequest]) {
-        let tick = self.session.world.runtime.tick();
+        let tick = self.session.world().tick();
         #[cfg(feature = "dev")]
         if self.went_as_it_did() {
-            self.session.saves.storage.poll();
-            return self
-                .session
-                .saves
-                .storage
-                .go_over(&self.session.world.authority.state, tick);
+            self.session.saves_mut().storage.poll();
+            let (live, storage) = self.session.checkpoint();
+            return storage.go_over(live.state(), tick);
         }
         self.save_committed_requests(requests);
-        let oldest = self.session.world.history.oldest_tick();
-        self.session
-            .saves
-            .storage
-            .confirmed(&self.session.world.authority.state, tick, oldest);
+        let oldest = self.session.world().oldest_tick();
+        let (live, storage) = self.session.checkpoint();
+        storage.confirmed(live.state(), tick, oldest);
     }
 
     pub(super) fn save_committed_requests(&mut self, requests: &[SaveRequest]) {
@@ -1327,22 +1320,22 @@ impl TestGame {
         if self.stands_in_the_past() {
             return;
         }
-        if self.session.saves.storage.is_replay() {
+        if self.session.saves().storage.is_replay() {
             return;
         }
-        let tick = self.session.world.runtime.tick();
+        let tick = self.session.world().tick();
         let clock = self.save_tick();
         for request in requests {
-            if let Err(why) = self.session.saves.storage.checkpoint(request.slot) {
+            if let Err(why) = self.session.saves().storage.checkpoint(request.slot) {
                 self.session
-                    .saves
+                    .saves_mut()
                     .storage
                     .fail(request.slot.name(), why.to_string());
                 continue;
             }
             let condition = self
                 .definition
-                .captures
+                .captures()
                 .iter()
                 .find(|capture| capture.kind == request.kind)
                 .and_then(|capture| capture.condition.clone());
@@ -1352,40 +1345,43 @@ impl TestGame {
             let encoded = self
                 .capture_for(request.kind, request.name)
                 .and_then(|captured| {
-                    let program = &self.definition.program;
+                    let program = self.definition.program();
                     (captured.encode)(&captured.value, &program.content, &program.prefabs, clock)
                 });
             let bytes = match encoded {
                 Ok(bytes) => bytes,
                 Err(why) => {
                     self.session
-                        .saves
+                        .saves_mut()
                         .storage
                         .fail(request.slot.name(), why.to_string());
                     continue;
                 }
             };
             // Any save type of the game may hold the slot: only what none of them can read is kept.
-            let (captures, program) = (&self.definition.captures, &self.definition.program);
-            self.session.saves.storage.look_at(request.slot, |held| {
-                let read = |capture: &Capture| {
-                    (capture.decoder.read)(held, &program.content, &program.prefabs, clock)
-                };
-                let (own, others): (Vec<_>, Vec<_>) = captures
-                    .iter()
-                    .partition(|capture| capture.kind == request.kind);
-                own.into_iter()
-                    .map(read)
-                    .next()
-                    .unwrap_or_else(|| Err(Error::invalid(request.name, "no capture reads it")))
-                    .map(drop)
-                    .or_else(|why| {
-                        let any = others.into_iter().any(|capture| read(capture).is_ok());
-                        if any { Ok(()) } else { Err(why) }
-                    })
-            });
+            let (captures, program) = (self.definition.captures(), self.definition.program());
             self.session
-                .saves
+                .saves_mut()
+                .storage
+                .look_at(request.slot, |held| {
+                    let read = |capture: &Capture| {
+                        (capture.decoder.read)(held, &program.content, &program.prefabs, clock)
+                    };
+                    let (own, others): (Vec<_>, Vec<_>) = captures
+                        .iter()
+                        .partition(|capture| capture.kind == request.kind);
+                    own.into_iter()
+                        .map(read)
+                        .next()
+                        .unwrap_or_else(|| Err(Error::invalid(request.name, "no capture reads it")))
+                        .map(drop)
+                        .or_else(|why| {
+                            let any = others.into_iter().any(|capture| read(capture).is_ok());
+                            if any { Ok(()) } else { Err(why) }
+                        })
+                });
+            self.session
+                .saves_mut()
                 .storage
                 .write(request.slot, Ok(bytes), tick);
         }
@@ -1535,7 +1531,7 @@ impl TestGame {
         }
         let budget = (thrum_transport::DATAGRAM_LIMIT - 96)
             .saturating_sub(actions.iter().map(Sample::wire_bytes).sum::<usize>());
-        let Some(restore) = self.session.saves.restore.as_mut() else {
+        let Some(restore) = self.session.saves_mut().restore.as_mut() else {
             if let Some(intent) = self
                 .presentation
                 .primary_mut()
@@ -1545,7 +1541,7 @@ impl TestGame {
                 .as_ref()
             {
                 let scene = &intent.target;
-                let action = Sample::scene_request(scene.as_ref(), &self.definition.program)
+                let action = Sample::scene_request(scene.as_ref(), self.definition.program())
                     .ok_or_else(|| {
                         Error::invalid(scene.label(), "scene does not fit a match action")
                     })?;
@@ -1569,19 +1565,19 @@ impl TestGame {
         let name = restore.save.slot.name();
         if restore.bytes.0.is_empty() || restore.save.slot.check().is_err() {
             self.session
-                .saves
+                .saves_mut()
                 .storage
                 .fail(name, "empty checkpoint or invalid slot name");
-            self.session.saves.restore = None;
+            self.session.saves_mut().restore = None;
             return Ok(());
         }
-        let program = &self.definition.program;
+        let program = self.definition.program();
         let Some(scene) = Sample::restore_scene(restore.scene.as_ref(), program) else {
-            self.session.saves.storage.fail(
+            self.session.saves_mut().storage.fail(
                 name,
                 "destination scene does not fit an ordered match action",
             );
-            self.session.saves.restore = None;
+            self.session.saves_mut().restore = None;
             return Ok(());
         };
         let room = Sample::restore_room(name, budget.saturating_sub(6));
@@ -1609,16 +1605,16 @@ impl TestGame {
         };
         let Some(action) = Sample::restore_piece(&piece, budget.saturating_sub(6), program) else {
             self.session
-                .saves
+                .saves_mut()
                 .storage
                 .fail(name, "restore type or piece does not fit a match action");
-            self.session.saves.restore = None;
+            self.session.saves_mut().restore = None;
             return Ok(());
         };
         actions.push(action);
         if finish {
             actions.push(scene);
-            self.session.saves.restore = None;
+            self.session.saves_mut().restore = None;
         } else {
             restore.offset = end;
         }
@@ -1634,7 +1630,7 @@ impl TestGame {
     ) {
         match bytes {
             Ok(Some(bytes)) => {
-                self.session.saves.restore = Some(Transfer {
+                self.session.saves_mut().restore = Some(Transfer {
                     from,
                     save,
                     scene,
@@ -1644,12 +1640,12 @@ impl TestGame {
             }
             Ok(None) => self
                 .session
-                .saves
+                .saves_mut()
                 .storage
                 .fail(save.slot.name(), "save slot is missing"),
             Err(error) => self
                 .session
-                .saves
+                .saves_mut()
                 .storage
                 .fail(save.slot.name(), error.to_string()),
         }
@@ -1657,18 +1653,18 @@ impl TestGame {
 
     fn request_scene(&mut self, intent: crate::runtime::SceneIntent) {
         if let Some(save) = intent.restore {
-            let storage = &self.session.saves.storage;
+            let storage = &self.session.saves().storage;
             let bytes = storage
                 .checkpoint(save.slot)
                 .and_then(|()| storage.slot_bytes(save.slot));
             self.queue_restore(intent.from, intent.target, save, bytes);
         } else {
-            self.session.inputs.scene = Some(intent.target);
+            self.session.controls_mut().inputs.scene = Some(intent.target);
         }
     }
 
     pub(super) fn admit_save_input(&mut self) {
-        self.session.inputs.scene = None;
+        self.session.controls_mut().inputs.scene = None;
         if let Some(intent) = self
             .presentation
             .primary_mut()
@@ -1679,12 +1675,11 @@ impl TestGame {
         {
             self.request_scene(intent);
         }
-        let Some(transfer) = &mut self.session.saves.restore else {
+        let (restore, input) = self.session.transfer();
+        let Some(transfer) = restore else {
             return;
         };
-        let budget = self
-            .session
-            .inputs
+        let budget = input
             .commands
             .iter()
             .map(|command| {
@@ -1692,13 +1687,13 @@ impl TestGame {
             })
             .sum::<usize>();
         let len = PIECE_BYTES.saturating_sub(budget);
-        if len == 0 || self.session.inputs.scene.is_some() {
+        if len == 0 || input.scene.is_some() {
             return;
         }
         let total = transfer.bytes.0.len();
         let offset = transfer.offset;
         let end = offset.saturating_add(len).min(total);
-        self.session.inputs.restore = Some(Piece {
+        input.restore = Some(Piece {
             name: crate::names::presented(transfer.save.name).into_owned(),
             slot: transfer.save.slot.name().into(),
             total,
@@ -1706,8 +1701,8 @@ impl TestGame {
             bytes: transfer.bytes.0[offset..end].to_vec(),
         });
         if end == total {
-            self.session.inputs.scene = Some(Arc::clone(&transfer.scene));
-            self.session.saves.restore = None;
+            input.scene = Some(Arc::clone(&transfer.scene));
+            *restore = None;
         } else {
             transfer.offset = end;
         }
@@ -1736,7 +1731,7 @@ impl TestGame {
             SaveRequest::for_type::<T>(Slot::AUTO),
             Ok(Some(bytes)),
         );
-        while self.session.saves.restore.is_some() {
+        while self.session.saves().restore.is_some() {
             self.step()?;
         }
         Ok(())
@@ -1748,7 +1743,7 @@ impl TestGame {
     /// fn save_status(game: &thrum::TestGame) -> thrum::SaveStatus { game.save_status(thrum::Slot::AUTO) }
     /// ```
     pub fn save_status(&self, slot: Slot) -> SaveStatus {
-        self.session.saves.storage.status(slot)
+        self.session.saves().storage.status(slot)
     }
 }
 

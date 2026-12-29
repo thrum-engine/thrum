@@ -7,7 +7,7 @@ use thrum_link::{EditReceipt, EditRequest};
 impl TestGame {
     fn live_connection(&mut self) -> Result<&mut Connection> {
         self.session
-            .dev_link
+            .link_mut()
             .as_deref_mut()
             .ok_or_else(|| Error::invalid("settings", "no attached tool"))
     }
@@ -55,7 +55,7 @@ impl TestGame {
         let owner = self.panel_edit(&key, &edit.requested)?;
         if matches!(owner, Owner::Shared(_)) {
             #[cfg(feature = "multiplayer")]
-            if !matches!(self.session.dev_access, super::Access::Solo) {
+            if !matches!(self.session.network().dev_access, super::Access::Solo) {
                 return Ok(Reply::Defer);
             }
             if self.carry_waits() {
@@ -80,7 +80,7 @@ impl TestGame {
         let receipt = EditReceipt {
             accepted,
             new_rev,
-            applied_tick: self.session.world.runtime.tick(),
+            applied_tick: self.session.world().tick(),
         };
         serde_json::to_value(receipt).map_err(|why| Error::invalid(key, why.to_string()))
     }
@@ -88,7 +88,7 @@ impl TestGame {
     pub(super) fn finish_setting(&mut self, id: u64, outcome: Result) {
         let Some((key, admitted)) = self
             .session
-            .dev_link
+            .link_mut()
             .as_mut()
             .and_then(|link| link.edits.take(id))
         else {
@@ -99,7 +99,7 @@ impl TestGame {
     }
 
     pub(in crate::game) fn finish_carried_settings(&mut self, failure: Option<&Error>) {
-        let Some(link) = &self.session.dev_link else {
+        let Some(link) = self.session.link() else {
             return;
         };
         for id in link.edits.carried().collect::<Vec<_>>() {
@@ -144,7 +144,7 @@ mod tests {
             .local_options::<Dial>()
             .scene(|_: &mut Scene| {})
             .test()?;
-        game.session.dev_link = Some(Box::new(Connection::new(thrum_link::Link::default())));
+        *game.session.link_mut() = Some(Box::new(Connection::new(thrum_link::Link::default())));
         let answer = set(&mut game, 0.15, 0)?;
         let receipt: EditReceipt = serde_json::from_value(answer).unwrap();
         assert_eq!(receipt.accepted, json!(0.2));

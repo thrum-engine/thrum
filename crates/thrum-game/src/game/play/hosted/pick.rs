@@ -122,8 +122,8 @@ impl Names {
 impl Source {
     /// Note what the picture that was just drawn is made of.
     fn names(&self, game: &TestGame) -> Option<Names> {
-        let page = game.session.world.runtime.latest()?;
-        let state = &game.session.world.authority.state;
+        let page = game.session.world().latest()?;
+        let state = game.session.world().state();
         let looks = game.presentation.primary().looks.borrow();
         let on = |spot: crate::Spot3d| match spot.0 {
             crate::frame::spot::Spot::On(entity, _) => Some(entity),
@@ -293,7 +293,7 @@ impl Source {
     /// The question for the picture that was just drawn.
     pub(super) fn next_pick(&mut self) -> Option<PickAsk> {
         let mut game = self.game.borrow_mut();
-        let pointing = &mut game.session.dev_link.as_mut()?.pointing;
+        let pointing = &mut game.session.link_mut().as_mut()?.pointing;
         let loading = self.assets.loading.as_ref();
         let mut ask = pointing.next(loading.is_none_or(|loading| !loading.borrow_mut().waits()))?;
         self.asked = self.names(&game);
@@ -310,7 +310,7 @@ impl Source {
         let mut game = self.game.borrow_mut();
         let Some(question) = game
             .session
-            .dev_link
+            .link_mut()
             .as_mut()
             .and_then(|link| link.pointing.answered(id))
         else {
@@ -448,7 +448,7 @@ impl Source {
 
     fn sprite_told(&self, game: &TestGame, names: &Names, slot: u32) -> Value {
         let retained = self.retained.borrow();
-        let maps = &game.definition.program.content.tiles;
+        let maps = &game.definition.program().content.tiles;
         let rows = |map: u128| maps.get(&map).map_or(0, |map| map.size().1 as usize);
         match retained.owner(slot, rows) {
             Some(extraction::Owner::Shape(slot)) => slot_told(game, names, slot),
@@ -479,7 +479,7 @@ impl Source {
                 cell,
             }) => {
                 let (tileset, _) =
-                    (game.definition.program).level(game.session.world.authority.state.stage.scene);
+                    (game.definition.program()).level(game.session.world().state().stage.scene);
                 let tile = maps.get(&map).and_then(|map| {
                     let [across, down] = cell.map(u32::try_from);
                     tileset.drawn(map.glyph_at((across.ok()?, down.ok()?)))
@@ -521,7 +521,8 @@ impl Source {
         let entity = entity
             .and_then(|id| u128::from_str_radix(id, 16).ok())
             .map(Entity);
-        let handle = entity.and_then(|entity| game.session.world.runtime.handle(entity.stable()));
+        let handle =
+            entity.and_then(|entity| game.session.world().runtime().handle(entity.stable()));
         let things = match (&front.thing, handle) {
             _ if whole => Vec::new(),
             (Thing::Instance(_), Some(handle)) => self.rows_of(handle.slot),
@@ -547,7 +548,7 @@ impl Source {
 
     /// Everything that an entity is drawn as.
     pub(super) fn things_of(&self, game: &TestGame, entity: Entity) -> Vec<Thing> {
-        let Some(handle) = game.session.world.runtime.handle(entity.stable()) else {
+        let Some(handle) = game.session.world().runtime().handle(entity.stable()) else {
             return Vec::new();
         };
         if self.solids.is_some() {
@@ -576,7 +577,7 @@ impl Source {
             return paint;
         };
         let game = self.game.borrow_mut();
-        let Some(link) = &game.session.dev_link else {
+        let Some(link) = game.session.link() else {
             return paint;
         };
         let pointing = &link.pointing;
@@ -589,7 +590,7 @@ impl Source {
     /// Everything that is marked in the window, in the order of [`Self::place_marks`].
     pub(super) fn list_marks(&self) -> Vec<Thing> {
         let mut game = self.game.borrow_mut();
-        let Some(link) = &mut game.session.dev_link else {
+        let Some(link) = game.session.link_mut() else {
             return Vec::new();
         };
         link.pointing.forget_words();
@@ -603,7 +604,7 @@ impl Source {
             mark.placed = true;
             things.extend(mark.things.iter().cloned());
         }
-        if let Some(link) = &mut game.session.dev_link {
+        if let Some(link) = game.session.link_mut() {
             link.pointing.marks = marks;
         }
         things
@@ -611,7 +612,7 @@ impl Source {
 
     pub(super) fn place_marks(&mut self, boxes: &[Option<[f32; 4]>]) {
         let mut game = self.game.borrow_mut();
-        let Some(link) = &mut game.session.dev_link else {
+        let Some(link) = game.session.link_mut() else {
             return;
         };
         let mut boxes = boxes.iter();
@@ -649,22 +650,22 @@ fn made(told: &mut Value, made: impl Into<Origin>) {
 /// An entity as every answer names it: itself, its prefab and the line that spawned it.
 pub(in crate::game) fn entity_told(game: &TestGame, entity: Entity) -> Value {
     let mut told = json!({"kind": "entity", "entity": format!("{:032x}", entity.0)});
-    let world = game.session.world.runtime.read();
+    let world = game.session.world().read();
     let Some(handle) = world.handle(entity.stable()) else {
         told["gone"] = true.into();
         return told;
     };
     if let Some(prefab) = game.dev_origin(&world, handle) {
-        let prefabs = &game.definition.program.prefabs;
+        let prefabs = &game.definition.program().prefabs;
         let name = prefabs.keys_and_names().find(|(key, _)| *key == prefab);
         if let Some((_, name)) = name {
             told["prefab"] = name.into();
         }
     }
     // A part of a prefab was made with the whole.
-    let pool = game.session.world.candidate.edit_pool.lock();
+    let pool = game.session.world().candidate().edit_pool.lock();
     let makers = &pool.expect("structural edit pool").makers;
-    let tree = &game.session.world.authority.state.hierarchy.tree;
+    let tree = &game.session.world().state().hierarchy.tree;
     if let Some(parent) = tree.parent(entity) {
         told["part_of"] = format!("{:032x}", parent.0).into();
     }
@@ -767,9 +768,8 @@ fn soil(told: &mut Value, game: &TestGame, of: &Picked) {
     };
     let level = game
         .session
-        .world
-        .authority
-        .state
+        .world()
+        .state()
         .environment
         .level3d
         .view(None, crate::Num::ZERO);
@@ -782,7 +782,7 @@ fn soil(told: &mut Value, game: &TestGame, of: &Picked) {
 
 /// The ground of the scene, which its rules did not put there.
 fn ground(game: &TestGame, of: &Picked) -> Value {
-    let view = &game.definition.views[game.session.world.authority.state.stage.scene];
+    let view = &game.definition.views()[game.session.world().state().stage.scene];
     let mut told = json!({"kind": "ground"});
     // A game with one scene need not name it.
     if view.label != "()" {
@@ -792,9 +792,8 @@ fn ground(game: &TestGame, of: &Picked) -> Value {
     // A terrain that a rule loaded lies in place of the scene's own.
     let loaded = game
         .session
-        .world
-        .authority
-        .state
+        .world()
+        .state()
         .environment
         .level3d
         .recipe
@@ -927,7 +926,7 @@ pub(in crate::game) fn label(told: &Value) -> String {
 
 /// Whether the person's pointer picks, and this event is its and not the game's.
 pub(super) fn takes(game: &mut TestGame, event: &DeviceEvent) -> bool {
-    let Some(link) = &mut game.session.dev_link else {
+    let Some(link) = game.session.link_mut() else {
         return false;
     };
     if link.pointing.on().is_none() {
@@ -956,7 +955,11 @@ pub(super) fn takes(game: &mut TestGame, event: &DeviceEvent) -> bool {
 #[cfg(thrum_ui)]
 fn takes_interface(game: &mut TestGame, event: &thrum_ui::Event<thrum_app::KeyCode>) -> bool {
     use thrum_ui::{Contact, Event};
-    let link = game.session.dev_link.as_mut().expect("a tool is attached");
+    let link = game
+        .session
+        .link_mut()
+        .as_mut()
+        .expect("a tool is attached");
     match event {
         Event::Hover(at) | Event::Move(_, at) => link.pointing.moved(pixel(*at)),
         Event::Press {
@@ -995,7 +998,7 @@ fn pixel(at: [f64; 2]) -> [u32; 2] {
 impl TestGame {
     /// Give an answer to whoever asked.
     fn pointed(&mut self, question: &Question, told: crate::Result<(Value, Option<Mark>)>) {
-        let Some(link) = &mut self.session.dev_link else {
+        let Some(link) = self.session.link_mut() else {
             return;
         };
         let pixel = question.ask.pixel;

@@ -21,7 +21,13 @@ pub(crate) struct AskedPixel {
 
 impl AskedPixel {
     pub(super) fn of(game: &SceneState<RunningGame>) -> Option<Self> {
-        let ask = game.borrow_mut().session.dev_link.as_mut()?.pixel.take()?;
+        let ask = game
+            .borrow_mut()
+            .session
+            .link_mut()
+            .as_mut()?
+            .pixel
+            .take()?;
         Some(Self {
             game: SceneState::clone(game),
             ask,

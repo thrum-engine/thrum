@@ -462,14 +462,14 @@ fn match_actions(ui: &mut Ui<'_>, panel: &mut Panel, session: &super::Session<'_
 impl TestGame {
     #[cfg(thrum_play)]
     pub(in crate::game) fn return_to_solo_lobby(&mut self) {
-        self.session.match_screen = None;
+        self.session.network_mut().match_screen = None;
         self.presentation.primary_mut().player = self.players().iter().next();
         self.presentation.primary_mut().submission.match_saves =
             crate::save::params::ScreenSaveAccess::default();
         self.presentation.primary_mut().set_value(Panel::default());
         #[cfg(feature = "dev")]
         {
-            self.session.dev_access = crate::game::dev::Access::Solo;
+            self.session.network_mut().dev_access = crate::game::dev::Access::Solo;
             self.clear_match_dev_state();
         }
     }
@@ -483,7 +483,7 @@ impl TestGame {
     /// fn start(game: &mut thrum::TestGame) -> thrum::Result { game.start() }
     /// ```
     pub fn start(&mut self) -> Result {
-        if self.session.match_screen.is_some() && self.in_scene::<Lobby>() {
+        if self.session.network().match_screen.is_some() && self.in_scene::<Lobby>() {
             return self.screen().click("Start");
         }
         Err(Error::invalid(
@@ -513,20 +513,18 @@ impl TestGame {
             .primary()
             .setting_clone::<Panel>()
             .unwrap_or_default();
-        panel.solo_start = if self.session.match_screen.is_none() {
+        panel.solo_start = if self.session.network().match_screen.is_none() {
             self.choose_start(panel.setup_requested.as_slice())
         } else {
             None
         };
         let required = self
             .definition
-            .multiplayer
-            .as_ref()
+            .multiplayer()
             .map_or(1, |options| *options.players.start());
         panel.seats = self
             .definition
-            .multiplayer
-            .as_ref()
+            .multiplayer()
             .map(|options| *options.players.end());
         let here = self
             .players()
@@ -535,13 +533,14 @@ impl TestGame {
             .count();
         panel.local = self
             .session
+            .network()
             .match_screen
             .and_then(|_| self.my_player().ok());
         panel.ready = self.resource::<ReadyMarks>().ok();
         panel.can_configure = self
             .my_player()
             .is_ok_and(|player| self.controls_lobby(player))
-            || self.session.match_screen.is_none();
+            || self.session.network().match_screen.is_none();
         let can_start = self.has_start()
             && here >= required
             && self
@@ -551,9 +550,8 @@ impl TestGame {
             Entry::Unavailable
         } else if self
             .session
-            .world
-            .authority
-            .state
+            .world()
+            .state()
             .resources
             .get::<LobbyCheckpoint>()
             .is_some_and(LobbyCheckpoint::held)
@@ -602,7 +600,7 @@ impl TestGame {
                 .is_some()
             && let Some(setup) = panel.setup_requested.take()
         {
-            self.session.inputs.settings.push(setup);
+            self.session.controls_mut().inputs.settings.push(setup);
             self.presentation.primary_mut().set_value(panel);
         }
     }
@@ -618,9 +616,8 @@ impl TestGame {
         }
         let Some(mut marks) = self
             .session
-            .world
-            .authority
-            .state
+            .world()
+            .state()
             .resources
             .get::<ReadyMarks>()
             .cloned()
@@ -649,8 +646,9 @@ impl TestGame {
             refused: Some(reason),
             ..Panel::default()
         });
-        self.session.match_screen = Some(MatchScreen::Loading);
+        self.session.network_mut().match_screen = Some(MatchScreen::Loading);
         self.session
+            .network_mut()
             .connection
             .close(super::closing::CloseReason::Refused(reason));
     }
@@ -682,9 +680,9 @@ impl TestGame {
     }
 
     fn choose_start(&self, setups: &[ValueRef]) -> Option<ValueRef> {
-        if let Some(selector) = &self.definition.lobby_selector {
+        if let Some(selector) = self.definition.lobby_selector() {
             let kind = selector.setup.kind;
-            let state = &self.session.world.authority.state;
+            let state = self.session.world().state();
             let staged = setups
                 .iter()
                 .rev()
@@ -692,11 +690,11 @@ impl TestGame {
                 .map(Arc::as_ref);
             return selector.pick(staged.or_else(|| state.resources.value(kind))?);
         }
-        self.definition.lobby_start.clone()
+        self.definition.lobby_start()
     }
 
     fn has_start(&self) -> bool {
-        self.definition.lobby_start.is_some() || self.definition.lobby_selector.is_some()
+        self.definition.lobby_start().is_some() || self.definition.lobby_selector().is_some()
     }
 
     /// Send a new host setup value through the lobby's ordered input path.
@@ -714,7 +712,7 @@ impl TestGame {
         let player = self.my_player()?;
         let wire = self
             .definition
-            .program
+            .program()
             .lobby_setup
             .ok_or_else(|| Error::invalid("lobby setup", "the game has no setup"))?;
         if !self.controls_lobby(player) || wire.kind != setup.id() {
@@ -724,7 +722,7 @@ impl TestGame {
             ));
         }
         self.definition
-            .program
+            .program()
             .content
             .check_value(&setup, || wire.name.to_owned())?;
         crate::runtime::check_value(&setup)?;
@@ -754,8 +752,7 @@ impl TestGame {
         }
         let required = self
             .definition
-            .multiplayer
-            .as_ref()
+            .multiplayer()
             .map_or(1, |options| *options.players.start());
         let players = self.players();
         let count = players

@@ -73,17 +73,18 @@ impl RulesWorker {
         if self.busy() {
             return Err(Error::invalid("rules", "a tick is already in flight"));
         }
-        game.session.world.runtime.prepare_worker_publication();
+        game.session.world_mut().prepare_worker_publication();
         game.prepare_lent_display();
         let admission = game.admit_tick()?;
         let session = &mut game.session;
         let mut input = self.input.take().expect("one free input per idle worker");
-        input.as_mut().clone_from(&session.inputs);
+        input.as_mut().clone_from(&session.controls().inputs);
+        let (world, outputs) = session.lend();
         let trip = Trip {
-            world: session.world.lend(),
+            world,
             input,
             policy: admission.policy,
-            outputs: std::mem::take(&mut session.outputs),
+            outputs,
         };
         match self.lane.try_send(trip) {
             Ok(()) => {
@@ -123,8 +124,7 @@ impl RulesWorker {
             elapsed,
         } = returned;
         self.input = Some(trip.input);
-        game.session.world.receive(trip.world);
-        game.session.outputs = trip.outputs;
+        game.session.receive(trip.world, trip.outputs);
         game.settle_tick(admission, result)?;
         game.settle_lent_display()?;
         Ok(elapsed)
@@ -184,12 +184,12 @@ mod tests {
         let mut direct = template()?;
         let mut hosted = template()?;
         let mut rules = RulesWorker::open().unwrap();
-        let world = std::ptr::from_ref(&*hosted.session.world);
+        let world = std::ptr::from_ref(hosted.session.world());
         for tick in 0..64 {
             direct.step()?;
             rules.send(&mut hosted)?;
             assert!(rules.busy());
-            assert!(hosted.session.world.present().is_none());
+            assert!(hosted.session.local().is_none());
             assert!(rules.send(&mut hosted).is_err());
             assert_eq!(hosted.published_view().tick(), tick);
             hosted
@@ -200,7 +200,7 @@ mod tests {
                 assert!(start.elapsed() < Duration::from_secs(10));
                 std::thread::yield_now();
             }
-            assert_eq!(std::ptr::from_ref(&*hosted.session.world), world);
+            assert_eq!(std::ptr::from_ref(hosted.session.world()), world);
             assert!(!rules.busy());
             assert_eq!(hosted.published_view().tick(), tick + 1);
             assert_eq!(hosted.digest(), direct.digest());
@@ -222,7 +222,7 @@ mod tests {
             direct.draw_sample(1.0 / 120.0, Some(1.0), Some([160.0, 90.0]))?;
             hosted.draw_sample(1.0 / 120.0, Some(1.0), Some([160.0, 90.0]))?;
         }
-        assert!(hosted.session.world.present().is_none());
+        assert!(hosted.session.local().is_none());
         let shown = |game: &TestGame| game.presentation.primary().input.pad.turned[2];
         assert!(shown(&direct) > 0.0);
         assert_eq!(
@@ -295,8 +295,8 @@ mod tests {
                 .input
                 .accepts_play_presses()
         };
-        assert_eq!(direct.session.inputs.pause.len(), 1);
-        assert_eq!(hosted.session.inputs.pause.len(), 1);
+        assert_eq!(direct.session.controls().inputs.pause.len(), 1);
+        assert_eq!(hosted.session.controls().inputs.pause.len(), 1);
         assert!(!playing(&direct));
         assert_eq!(
             playing(&hosted),

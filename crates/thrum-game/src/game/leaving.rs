@@ -34,7 +34,7 @@ impl Presentation {
             };
             #[cfg(not(feature = "multiplayer"))]
             let ahead = false;
-            let callbacks = &definition.frames[state.stage.scene];
+            let callbacks = &definition.frames()[state.stage.scene];
             let waiting: Vec<_> = callbacks
                 .iter()
                 .filter(|callback| {
@@ -45,13 +45,13 @@ impl Presentation {
                 continue;
             }
             let index = inputs.published().slots();
-            let rate = definition.program.rate();
+            let rate = definition.program().rate();
             let tick = state.shown_tick(tick, rate);
             let alpha = state.way_through(1.0);
             let picture = Picture {
                 world: state,
                 confirmed: None,
-                names: definition.program.names(),
+                names: definition.program().names(),
                 events,
                 reached: through,
                 frame: Frame::sample(tick, alpha, false, screen.seconds, 0.0),
@@ -60,12 +60,12 @@ impl Presentation {
                 alpha,
                 saves: (
                     inputs.saves(),
-                    &definition.program.content,
-                    &definition.program.prefabs,
+                    &definition.program().content,
+                    &definition.program().prefabs,
                 ),
                 offered: Offered {
                     local: inputs.local_settings(),
-                    shared: &definition.shared_settings,
+                    shared: definition.shared_settings(),
                     world_is_theirs: false,
                 },
             };

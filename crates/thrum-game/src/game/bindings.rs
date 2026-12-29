@@ -34,13 +34,13 @@ impl TestGame {
             Ok(None) => {}
             Err(error) => {
                 let kept = file.keep_aside();
-                self.session.warnings.push(format!(
+                self.session.warnings().push(format!(
                     "T0315: controls: this game cannot read what is kept, so it uses its own: {}. It is kept as {kept} when a control is next changed.",
                     error.why()
                 ));
             }
         }
-        self.session.bindings_store = file;
+        self.session.services_mut().bindings_store = file;
     }
 
     /// Take over the controls and local settings of the build this one replaces, as they are now, and the files
@@ -53,10 +53,11 @@ impl TestGame {
     pub(super) fn carry_choices(&mut self, from: &mut Self) {
         self.presentation.primary_mut().input.remap =
             std::mem::take(&mut from.presentation.primary_mut().input.remap);
-        self.session.bindings_store = std::mem::take(&mut from.session.bindings_store);
+        self.session.services_mut().bindings_store =
+            std::mem::take(&mut from.session.services_mut().bindings_store);
         if let Err(error) = self.carry_settings(from) {
             self.session
-                .warnings
+                .warnings()
                 .push(format!("T0316: settings could not be kept: {error}."));
         }
     }
@@ -66,7 +67,10 @@ impl TestGame {
         let input = &mut self.presentation.primary_mut().input;
         let remap = input.remap.get_mut();
         if std::mem::take(&mut remap.changed) {
-            self.session.bindings_store.write(remap.encode());
+            self.session
+                .services_mut()
+                .bindings_store
+                .write(remap.encode());
             // The controls are this machine's, so everybody at it has them.
             for friend in &mut input.friends {
                 let own = friend.input.remap.get_mut();
@@ -75,9 +79,9 @@ impl TestGame {
                 own.rumble = pulses;
             }
         }
-        if let Some(why) = self.session.bindings_store.failure() {
+        if let Some(why) = self.session.services().bindings_store.failure() {
             self.session
-                .warnings
+                .warnings()
                 .push(format!("T0316: controls could not be kept: {why}."));
         }
     }

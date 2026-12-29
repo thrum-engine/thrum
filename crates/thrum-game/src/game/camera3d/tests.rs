@@ -63,8 +63,8 @@ fn alike(view: View, other: View, metres: f32, degrees: f32) {
 /// The view has all that a chase adds: it is wide, the car is nearer for its brakes, and it is seen
 /// from its side.
 fn is_chase(game: &TestGame, view: View) {
-    let state = &game.session.world.authority.state;
-    let tick = state.tick_number(game.session.world.runtime.tick());
+    let state = game.session.world().state();
+    let tick = state.tick_number(game.session.world().tick());
     let car = way(Num::ratio(tick, 60));
     let [x, _, z] = view.forward();
     let looks = (-x).atan2(-z).to_degrees();

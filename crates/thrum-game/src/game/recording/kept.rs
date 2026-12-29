@@ -39,11 +39,9 @@ impl TestGame {
     /// automatic relaunch can resume the safe prefix without looping on a
     /// hanging rule. Explicit playback still has the input that caused it.
     pub(in crate::game) fn keep_admission(&mut self, tick: u64, input: Option<&super::Input>) {
+        let record = self.session.record_mut();
         let Some(folder) = FOLDER.get() else { return };
-        let (Some(live), Some(Recording(run))) = (
-            &mut self.session.record.trace_live,
-            &self.session.record.recording,
-        ) else {
+        let (Some(live), Some(Recording(run))) = (&mut record.trace_live, &record.recording) else {
             return;
         };
         let root = (run.initial_tick(), run.initial_digest);
@@ -67,13 +65,11 @@ impl TestGame {
     /// Bring the file up to the last tick. One that cannot be written leaves the game as it is: the
     /// session then starts anew when its program ends.
     pub(in crate::game) fn keep_run(&mut self) {
+        let record = self.session.record_mut();
         let Some(folder) = FOLDER.get() else {
             return;
         };
-        let (Some(live), Some(Recording(run))) = (
-            &mut self.session.record.trace_live,
-            &self.session.record.recording,
-        ) else {
+        let (Some(live), Some(Recording(run))) = (&mut record.trace_live, &record.recording) else {
             return;
         };
         let root = (run.initial_tick(), run.initial_digest);
@@ -147,7 +143,7 @@ impl Game {
         let drew = why["fault"]["frame_function"].as_str();
         let names = game
             .definition
-            .frames
+            .frames()
             .iter()
             .flatten()
             .map(|function| function.name);

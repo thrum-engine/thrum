@@ -101,12 +101,12 @@ impl Shades {
         let files = Files::checked(shaders)?;
         let graded = game
             .definition
-            .views
+            .views()
             .iter()
             .any(|view| view.finish.grade.is_some());
         let outlined = game
             .definition
-            .views
+            .views()
             .iter()
             .any(|view| view.finish.outlined);
         let pictures = (graded || !files.pictures.is_empty()).then(|| {
@@ -126,7 +126,7 @@ impl Shades {
     /// A fast reload cannot install targets or passes missing from the old scene.
     #[cfg(all(feature = "dev", target_os = "macos"))]
     pub(in crate::game::play) fn supports(&self, game: crate::game::PublishedView<'_>) -> bool {
-        game.definition.views.iter().all(|view| {
+        game.definition.views().iter().all(|view| {
             (!view.finish.outlined || self.marks.is_some())
                 && (view.finish.grade.is_none() || self.pictures.is_some())
         })
@@ -155,7 +155,7 @@ impl Shades {
             });
         }
         if let Some(pictures) = &self.pictures {
-            let named = game.definition.views[game.state().stage.scene].shader;
+            let named = game.definition.views()[game.state().stage.scene].shader;
             let shader =
                 named.and_then(|named| pictures.names.iter().position(|name| name == named.0));
             let grade = game

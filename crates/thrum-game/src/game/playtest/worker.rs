@@ -306,8 +306,8 @@ impl Trials {
             Vec::new()
         } else {
             shared_panel(
-                definition.defaults.clone(),
-                &definition.shared_settings,
+                definition.defaults(),
+                definition.shared_settings(),
                 settings,
             )?
             .0
@@ -315,7 +315,7 @@ impl Trials {
         let set = !overrides.is_empty();
         let value = test.scene.take().unwrap_or_else(self.first);
         definition
-            .program
+            .program()
             .content
             .check_value(value.as_ref(), || value.label().to_owned())?;
         let (entry, setup) = match hands {
@@ -332,7 +332,7 @@ impl Trials {
         let mut world = definition.start(launch, test.seed, NonZeroUsize::MIN, &entry)?;
         if set {
             // Settings are part of the world image. The default scene alone cannot recreate them.
-            world.session.record.initial_entry = None;
+            world.session.record_mut().initial_entry = None;
         }
         Ok(world)
     }
@@ -379,19 +379,13 @@ impl Playtest {
         if let Some(Bot::Turn(bot)) = &mut self.bot {
             let player = world.first_here();
             let session = &mut world.session;
-            bot(crate::BotTurn {
-                queries: session.world.queries(&session.inputs.roster),
-                controls: crate::TestPlayer::for_bot(&mut session.sampler, player),
-                inbox: &mut session.inbox,
-                random: chances,
-            })
-            .map_err(by("the bot"))?;
-            session.inbox.clear();
+            bot(session.bot_turn(player, chances)).map_err(by("the bot"))?;
+            session.inbox().clear();
         }
         if let Some(Bot::Legacy(bot)) = &mut self.bot {
-            let before = (world.committed_tick(), world.session.record.edits);
+            let before = (world.committed_tick(), world.session.record().edits);
             bot(world, chances).map_err(by("the bot"))?;
-            if (world.committed_tick(), world.session.record.edits) != before {
+            if (world.committed_tick(), world.session.record().edits) != before {
                 let why = Error::invalid(
                     "bot",
                     "it changed the world or stepped it. A bot only reads the game and works its controls",
@@ -453,7 +447,7 @@ impl PlaytestNumber {
         let value = match self.source {
             Source::Goal { reached, .. } => Some(f64::from(u8::from(reached))),
             Source::Last(read) => read(world).map_err(by(self.name.as_str()))?,
-            Source::Events(kind) => Some(world.session.mode.count(kind) as f64),
+            Source::Events(kind) => Some(world.session.mode().count(kind) as f64),
             Source::Times { count, .. } => Some(count as f64),
         };
         Ok(Measure {
@@ -541,7 +535,7 @@ fn run(
     test.check(&play.scenario)?;
     let mut hands = test.recording.as_deref().map(Hands::read).transpose()?;
     let trials = game.select(hands.as_ref())?;
-    let last = test.lasts.ticks(trials.definition.program.rate()).max(1);
+    let last = test.lasts.ticks(trials.definition.program().rate()).max(1);
     let started = trials.start_play(&mut test, &play.settings, hands.as_ref())?;
     let world = world.insert(started);
     #[cfg(feature = "sound")]
@@ -556,8 +550,8 @@ fn run(
             if tick == record.from + 1 {
                 world.record_to_file(&record.file)?;
             } else if record.until.is_some_and(|last| tick == last + 1) {
-                world.session.record.recording = None;
-                world.session.record.recorded_file = None;
+                world.session.record_mut().recording = None;
+                world.session.record_mut().recorded_file = None;
             }
         }
         if let Some(over) = test.step(world, &mut chances, &mut hands)? {
@@ -693,7 +687,7 @@ mod tests {
         let first = trials
             .start_play(&mut Playtest::bare(0), &settings, None)
             .unwrap();
-        let schedule = first.session.world.runtime.schedule();
+        let schedule = first.session.world().runtime().schedule();
         std::thread::scope(|scope| {
             let trials = &trials;
             let settings = &settings;
@@ -705,7 +699,7 @@ mod tests {
                         assert!(Arc::ptr_eq(&trials.definition, &world.definition));
                         assert!(std::ptr::eq(
                             schedule,
-                            world.session.world.runtime.schedule()
+                            world.session.world().runtime().schedule()
                         ));
                         assert_eq!(world.scene::<Round>().unwrap().0, seed);
                         world.step().unwrap();
@@ -726,7 +720,7 @@ mod tests {
             .start_play(&mut Playtest::bare(17), &Settings::new(), None)
             .unwrap();
         assert_eq!(
-            world.session.world.runtime.crew_policy(),
+            world.session.world().runtime().crew_policy(),
             thrum_core::sim::CrewPolicy::Serial
         );
     }

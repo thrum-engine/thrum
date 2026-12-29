@@ -127,7 +127,7 @@ impl Shown {
         let running = &host.source().game;
         let handoff = running.borrow_mut().take_code_handoff()?;
         let (mut next, outcome) = content::start(&running.borrow_mut(), game, handoff)?;
-        next.session.hosted = true;
+        next.session.services_mut().hosted = true;
         Ok(install_program(
             host,
             next,
@@ -249,7 +249,7 @@ pub(super) fn saves() -> Outcome {
     let mut running = running.borrow_mut();
     running
         .session
-        .dev_link
+        .link_mut()
         .as_mut()
         .expect("the tool")
         .offscreen_extent = Some(EXTENT);
@@ -351,13 +351,7 @@ fn a_mark_is_looked_through(shown: &mut Shown) -> Outcome {
     let bounds = {
         let source = shown.host.host().source();
         let game = source.game.borrow_mut();
-        let marks = &game
-            .session
-            .dev_link
-            .as_ref()
-            .expect("the tool")
-            .pointing
-            .marks;
+        let marks = &game.session.link().expect("the tool").pointing.marks;
         marks[0].bounds.expect("a frame round the pane")
     };
     let watch = shown.ask(json!({"request": "watch_pointing"}))?["id"].clone();
@@ -403,13 +397,7 @@ fn the_score_and_a_mark(shown: &mut Shown) -> Outcome {
     assert_eq!(shown.things(at)?, things);
     let source = shown.host.host().source();
     let game = source.game.borrow_mut();
-    let marks = &game
-        .session
-        .dev_link
-        .as_ref()
-        .expect("the tool")
-        .pointing
-        .marks;
+    let marks = &game.session.link().expect("the tool").pointing.marks;
     assert_eq!(marks.len(), 1);
     assert!(marks[0].bounds.is_some(), "{marks:?}");
     Ok(())
@@ -533,14 +521,7 @@ pub(super) fn wood() -> Outcome {
 fn names_a_tree(game: Game, of: &str, name: &str, line: u32) -> Outcome {
     let game = game.test()?;
     let near = |at: &&Transform3d| at.position.x.f32().hypot(at.position.z.f32());
-    let mut woods = game
-        .session
-        .world
-        .authority
-        .state
-        .environment
-        .level3d
-        .woods();
+    let mut woods = game.session.world().state().environment.level3d.woods();
     let (_, wood) = woods.next().ok_or("no wood")?;
     let place = wood
         .places()
@@ -655,7 +636,7 @@ pub(super) fn pick_identity() -> Outcome {
             .game
             .borrow_mut()
             .session
-            .dev_link
+            .link_mut()
             .as_mut()
             .unwrap()
             .pointing

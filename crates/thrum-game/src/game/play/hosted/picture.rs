@@ -64,7 +64,7 @@ pub(super) async fn prepare3d<V: SceneSource<Arc<PublicationPage>>>(
     let (look, reconstruction) = solids.look();
     let limit = solids.limit();
     let mut scene = solids.scene().map_err(FrameError::Render)?;
-    if source.game.borrow_mut().definition.weather {
+    if source.game.borrow_mut().definition.weather() {
         scene.rain = Some(solids.standing());
     }
     source.assets.shades.prepare(&mut scene);
@@ -162,7 +162,7 @@ fn report_rate(host: &RenderWorld<World, Source>, solids: &Solids) {
         budget: frame.budget,
     });
     let rate = rate(governed, hertz);
-    if let Some(link) = &mut host.source().game.borrow_mut().session.dev_link {
+    if let Some(link) = host.source().game.borrow_mut().session.link_mut() {
         link.rate = Some(rate);
     }
 }
@@ -178,7 +178,7 @@ pub(super) fn report_look(host: &RenderWorld<World, Source>) {
     let Some(parts) = solids.report(host.resolved_look()) else {
         return;
     };
-    if let Some(link) = &mut source.game.borrow_mut().session.dev_link {
+    if let Some(link) = source.game.borrow_mut().session.link_mut() {
         link.look = Some(parts);
     }
 }
@@ -221,7 +221,7 @@ impl Source {
             .written
             .take()
         {
-            game.session.connection.ticket_copy_result = Some(written);
+            game.session.network_mut().connection.ticket_copy_result = Some(written);
         }
         if game.frozen_trace() {
             // A replay on a page needs the rigs before it can continue.
@@ -253,7 +253,7 @@ impl Source {
         #[cfg(all(thrum_ui, feature = "multiplayer", target_arch = "wasm32"))]
         {
             if let Some(written) = self.clipboard_reply.borrow().take() {
-                game.session.connection.ticket_copy_result = Some(written);
+                game.session.network_mut().connection.ticket_copy_result = Some(written);
             }
             if let Some(text) = game
                 .presentation

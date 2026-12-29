@@ -12,7 +12,7 @@ pub(super) fn start(
     mut next: crate::Game,
     handoff: ReloadHandoff,
 ) -> crate::Result<(TestGame, ReloadOutcome)> {
-    next.description.save_setup = running.session.saves.storage.hand_on();
+    next.description.save_setup = running.session.saves().storage.hand_on();
     next.description.save_setup.options = running.options_now();
     next.start_for_reload(handoff)
 }
@@ -28,15 +28,15 @@ pub(super) fn ready(
     game.retain_inputs()?;
     // A structural fallback starts a new scene. Preserve the agent's pause
     // using the same recorded pause commit as an initial MCP start.
-    if game.session.record.initial_image.is_none()
-        && prior.session.world.authority.state.paused()
-        && !game.session.world.authority.state.paused()
+    if game.session.record().initial_image.is_none()
+        && prior.session.world().state().paused()
+        && !game.session.world().state().paused()
     {
         game.pause();
         game.step()?;
     }
-    game.session.hosted = true;
-    game.session.inbox.clear();
+    game.session.services_mut().hosted = true;
+    game.session.inbox().clear();
     Ok(())
 }
 
@@ -59,7 +59,7 @@ fn keep_sound(
 ) {
     let deep = next.is_3d();
     #[cfg(not(target_arch = "wasm32"))]
-    let rains = next.definition.weather;
+    let rains = next.definition.weather();
     let speaker = next.presentation.primary_mut().speaker.get_mut();
     speaker.carry_on(current.presentation.primary_mut().speaker.get_mut());
     #[cfg(not(target_arch = "wasm32"))]
@@ -111,14 +111,14 @@ pub(super) fn handoff(
     )))]
     let _ = assets;
     next.__walk_on_from(current);
-    next.session.dev_link = current.session.dev_link.take();
+    *next.session.link_mut() = current.session.link_mut().take();
     // It still knows what it holds.
-    next.session.held_before.clear();
+    next.session.services_mut().held_before.clear();
     // The maker's hand is still on what it tuned.
     *next.presentation.tuned_mut() = std::mem::take(current.presentation.tuned_mut());
     // What it draws next owes nothing to the last game's pictures.
     #[cfg(target_os = "macos")]
-    if let Some(link) = &mut next.session.dev_link {
+    if let Some(link) = next.session.link_mut() {
         link.unseen_ticks = crate::game::screen::MOST_UNSEEN;
     }
     next.presentation.primary_mut().tool_hold = current.presentation.primary().tool_hold;
@@ -135,17 +135,17 @@ pub(super) fn handoff(
         current.presentation.primary().input.touch.visible;
     next.presentation.primary_mut().input.device = current.presentation.primary().input.device;
     next.session
-        .saves
+        .saves_mut()
         .storage
-        .carry_on(&mut current.session.saves.storage);
-    next.session.warnings.append(&mut current.session.warnings);
+        .carry_on(&mut current.session.saves_mut().storage);
+    next.session.warnings().append(current.session.warnings());
     next.carry_choices(current);
 }
 
 pub(super) fn reply(source: &Source, id: u64, result: crate::Result<Value>) {
     let mut game = source.game.borrow_mut();
     let tick = game.committed_tick();
-    if let Some(link) = &mut game.session.dev_link {
+    if let Some(link) = game.session.link_mut() {
         link.send(&match result {
             Ok(value) => json!({"id":id,"tick":tick,"result":value}),
             Err(error) => crate::game::refusal(id, tick, &error),
@@ -159,9 +159,10 @@ fn prepare(source: &Source) -> crate::Result<(TestGame, ReloadOutcome)> {
     let handoff = current.take_content_handoff()?;
     let entry = current
         .session
+        .services()
         .dev_entry
         .ok_or_else(|| crate::Error::invalid("content", "a development entry is required"))?;
-    let candidate = crate::library::with_set(current.definition.program.library_set, entry);
+    let candidate = crate::library::with_set(current.definition.program().library_set, entry);
     let (mut game, outcome) = start(&current, candidate, handoff)?;
     ready(&mut game, &current, &source.assets.catalog)?;
     Ok((game, outcome))
@@ -173,7 +174,7 @@ pub(super) fn apply(host: &mut RenderWorld<World, Source>) {
         .game
         .borrow_mut()
         .session
-        .dev_link
+        .link_mut()
         .as_mut()
         .and_then(|link| link.pending_content.take());
     let Some(id) = id else { return };
@@ -204,10 +205,10 @@ pub(super) fn install(
     if let Some(display) = &host.source().interface {
         display
             .borrow_mut()
-            .clear_for_reload(&next.definition.theme);
+            .clear_for_reload(&next.definition.theme());
     }
-    let capacity = u32::try_from(next.session.world.runtime.read().capacity())
-        .expect("validated world capacity");
+    let capacity =
+        u32::try_from(next.session.world().read().capacity()).expect("validated world capacity");
     let device = host.device_capabilities().clone();
     let source = host.source_mut();
     if let Some(assets) = assets {

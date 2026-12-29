@@ -30,12 +30,12 @@ impl TestGame {
     /// # Errors
     /// The game has no sounds, or they are not cooked.
     pub fn listen(&mut self) -> Result {
-        let assets = match self.definition.rules_module {
+        let assets = match self.definition.rules_module() {
             Some(module) => super::assets::Assets::load(module)?,
             None => super::assets::Assets::default(),
         };
         let silent = assets.sounds.is_empty() && assets.tracks.is_empty();
-        if silent && self.definition.weather {
+        if silent && self.definition.weather() {
             // Its rain is heard with no recording.
             return self.listen_to(Box::new(Given::named(Vec::new())), &[], &[]);
         }
@@ -112,7 +112,7 @@ impl TestGame {
     /// Show the picture after a tick of a game that is listened to.
     pub(super) fn hear_tick(&mut self) -> Result {
         if self.presentation.listening() {
-            let tick = crate::Num::ratio(1, u64::from(self.definition.program.rate()));
+            let tick = crate::Num::ratio(1, u64::from(self.definition.program().rate()));
             // Only a tool steps a game that a tool holds.
             #[cfg(all(feature = "dev", thrum_play))]
             {
@@ -163,7 +163,7 @@ impl TestGame {
         }
         // The last tick's sounds are played by the picture after it.
         self.finish_unseen_tick()?;
-        let stepped = f64::from(ticks) / f64::from(self.definition.program.rate());
+        let stepped = f64::from(ticks) / f64::from(self.definition.program().rate());
         let stepped = if ticks == 0 { 10.0 } else { stepped };
         let seconds = seconds.unwrap_or(stepped);
         if seconds.is_nan() || seconds <= 0.0 {

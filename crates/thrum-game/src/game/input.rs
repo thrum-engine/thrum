@@ -154,11 +154,15 @@ impl TestGame {
         let first = self.first_here();
         let input = &self.presentation.primary().input;
         if input.speaks() {
-            self.session.sampler.poll_devices(first, input);
+            self.session
+                .controls_mut()
+                .sampler
+                .poll_devices(first, input);
         }
         for friend in &input.friends {
             if friend.input.speaks() {
                 self.session
+                    .controls_mut()
                     .sampler
                     .poll_devices(friend.player, &friend.input);
             }
@@ -174,15 +178,15 @@ impl TestGame {
     )]
     fn accepts_match_action(&self) -> bool {
         #[cfg(feature = "multiplayer")]
-        if self.session.match_screen.is_some() {
-            return !self.session.world.authority.state.paused();
+        if self.session.network().match_screen.is_some() {
+            return !self.session.world().state().paused();
         }
         true
     }
 
     fn local_controls(&mut self) -> TestPlayer<'_> {
         #[cfg(feature = "multiplayer")]
-        if self.session.match_screen.is_some() {
+        if self.session.network().match_screen.is_some() {
             return match self.my_player() {
                 Ok(player) => self.player(player),
                 Err(_) => TestPlayer {
@@ -200,7 +204,7 @@ impl TestGame {
         if self.is_carrying() {
             return true;
         }
-        self.session.record.playback.is_some()
+        self.session.record().playback.is_some()
     }
 
     /// Where this screen's player looks now, ahead of the tick that will admit it. A camera reads
@@ -222,14 +226,13 @@ impl TestGame {
         #[cfg(not(feature = "dev"))]
         let linked: Option<Aim> = None;
         linked
-            .or_else(|| self.session.sampler.steered(player, look))
+            .or_else(|| self.session.controls().sampler.steered(player, look))
             .or_else(|| {
                 (!self.presentation.primary().input.speaks() || self.is_playing_back())
                     .then(|| {
                         self.session
-                            .world
-                            .authority
-                            .state
+                            .world()
+                            .state()
                             .players
                             .input
                             .look(player, look.map, look.field)
@@ -254,8 +257,8 @@ impl TestGame {
             self.presentation.viewers()[viewer].player
         };
         if let Some(player) = player {
-            let maps = &self.session.world.authority.state.players.input;
-            let controls = &self.session.sampler.controls;
+            let maps = &self.session.world().state().players.input;
+            let controls = &self.session.controls().sampler.controls;
             let replay = self.is_playing_back();
             for map in maps.actions() {
                 for field in map.fields {
@@ -299,11 +302,10 @@ impl TestGame {
     /// peer.press(Controls::JUMP);
     /// ```
     pub fn player(&mut self, player: Player) -> TestPlayer<'_> {
-        let current = if self.session.inputs.roster.is_empty() {
+        let current = if self.session.controls().inputs.roster.is_empty() {
             self.session
-                .world
-                .authority
-                .state
+                .world()
+                .state()
                 .players
                 .roster
                 .get(player)
@@ -312,7 +314,7 @@ impl TestGame {
             self.input_roster().get(player).is_some()
         };
         TestPlayer {
-            sampler: current.then_some(&mut self.session.sampler),
+            sampler: current.then_some(&mut self.session.controls_mut().sampler),
             player,
         }
     }

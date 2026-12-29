@@ -220,7 +220,8 @@ pub(super) fn launch(game: Game) -> Result {
                     .verify_tracks(thrum_asset::Products::Remote(&generation))
                     .map_err(js)?;
             }
-            let mut warning = reload_warning.or_else(|| game.session.restart_warning.clone());
+            let mut warning =
+                reload_warning.or_else(|| game.session.services().restart_warning.clone());
             #[cfg(feature = "multiplayer")]
             let mut hosted = if let Some(ticket) = match_join {
                 use super::super::multiplayer::live::RunningGame;
@@ -309,7 +310,7 @@ fn join_tools(
     live: bool,
     paused: bool,
 ) -> std::result::Result<(), JsValue> {
-    if game.session.record.playback.is_some() || game.session.record.replay_finished {
+    if game.session.record().playback.is_some() || game.session.record().replay_finished {
         #[cfg(thrum_ui)]
         if paused {
             game.park_trace(super::super::assets::Assets::load(module).map_err(js)?);
@@ -319,15 +320,14 @@ fn join_tools(
     } else if !live {
         game.retain_inputs().map_err(js)?;
     }
-    if paused && !game.session.record.replay_finished {
-        let brought = game.session.world.authority.state.paused();
+    if paused && !game.session.record().replay_finished {
+        let brought = game.session.world().state().paused();
         // The page before was held, and its pause came along, unless it is the player's own.
         if !brought
             || !game
                 .session
-                .world
-                .authority
-                .state
+                .world()
+                .state()
                 .holds_pause(crate::Player::FIRST)
         {
             game.presentation.primary_mut().tool_hold = Some(false);
@@ -337,7 +337,7 @@ fn join_tools(
             game.step().map_err(js)?;
         }
     }
-    game.session.dev_link = Some(Box::new(crate::dev::Connection::browser()));
+    *game.session.link_mut() = Some(Box::new(crate::dev::Connection::browser()));
     Ok(())
 }
 
@@ -934,7 +934,7 @@ pub(super) fn copy_text(text: &str, result: Rc<std::cell::Cell<Option<bool>>>) {
 /// within the grace.
 #[cfg(feature = "multiplayer")]
 fn open_invite(window: &web_sys::Window, game: &mut crate::TestGame) {
-    if game.session.connection.service.is_some()
+    if game.session.network().connection.service.is_some()
         && let Ok(fragment) = window.location().hash()
         && super::super::multiplayer::service::code_in(&fragment).is_some()
     {

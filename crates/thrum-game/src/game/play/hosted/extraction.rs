@@ -611,8 +611,8 @@ impl TileRows {
         patch: bool,
     ) {
         let state = game.state();
-        let (set, _) = game.definition.program.level(state.stage.scene);
-        let content = &game.definition.program.content;
+        let (set, _) = game.definition.program().level(state.stage.scene);
+        let content = &game.definition.program().content;
         self.revision += 1;
         for (id, layer) in state.environment.level.drawn_layers(set) {
             if let Some(old) = self

@@ -771,12 +771,12 @@ fn a_refused_setting_leaves_no_value_or_ticket_in_the_next_batch() {
     use crate::game::session::settings::MatchSettings;
     use crate::settings::SettingValue;
     let game = pace_game().test().unwrap();
-    let declared = &game.definition.shared_settings;
+    let declared = game.definition.shared_settings();
     let group = *declared
         .iter()
         .find(|group| group.kind == std::any::TypeId::of::<Pace>())
         .unwrap();
-    let world = &game.session.world.authority.state.resources;
+    let world = &game.session.world().state().resources;
     let mut settings = MatchSettings::default();
     let mut batch = Vec::new();
     settings.queue(group, "walk", SettingValue::Number(6.0), 20);

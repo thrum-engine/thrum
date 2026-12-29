@@ -47,7 +47,7 @@ impl Plan {
         let index = |id: u128| models.iter().position(|model| model.id == id);
         let shows: Vec<Set> = game
             .definition
-            .views
+            .views()
             .iter()
             .map(|view| {
                 view.models
@@ -56,10 +56,10 @@ impl Plan {
                     .collect()
             })
             .collect();
-        let last = game.definition.views.len().saturating_sub(1);
+        let last = game.definition.views().len().saturating_sub(1);
         let leads = game
             .definition
-            .views
+            .views()
             .iter()
             .enumerate()
             .map(|(scene, view)| {
@@ -68,7 +68,7 @@ impl Plan {
                 view.leads.iter().copied().chain(next).collect()
             });
         let mut anywhere = Set::new();
-        for prefab in game.definition.program.prefabs.prepared() {
+        for prefab in game.definition.program().prefabs.prepared() {
             let model = prefab
                 .field(crate::__derive::Column::of::<Model>())
                 .and_then(|field| field.read().downcast_ref::<Model>().cloned());
@@ -99,7 +99,7 @@ impl Plan {
                 standing.extend(self.models.iter().position(|(known, _)| *known == id));
             }
         };
-        if let Some(page) = game.session.world.runtime.latest() {
+        if let Some(page) = game.session.world().latest() {
             page.visit(|handle, _| {
                 if let Some(model) = page.component::<Stored<Model>>(handle) {
                     add(&model.0);
@@ -110,28 +110,12 @@ impl Plan {
                 }
             });
         }
-        for (_, drawn) in game
-            .session
-            .world
-            .authority
-            .state
-            .environment
-            .level3d
-            .drawn()
-        {
+        for (_, drawn) in game.session.world().state().environment.level3d.drawn() {
             if let crate::level3d::Drawn::Model(model, _) = drawn {
                 add(model);
             }
         }
-        for (_, wood) in game
-            .session
-            .world
-            .authority
-            .state
-            .environment
-            .level3d
-            .woods()
-        {
+        for (_, wood) in game.session.world().state().environment.level3d.woods() {
             add(wood.model());
         }
         standing
@@ -193,7 +177,7 @@ impl Loading {
         stats: Arc<Mutex<CookedStats>>,
         opening: bool,
     ) -> Self {
-        let state = &game.session.world.authority.state;
+        let state = game.session.world().state();
         let mut loading = Self {
             plan: Plan::new(game, if list.is_some() { models } else { &[] }),
             list,
@@ -213,7 +197,7 @@ impl Loading {
     }
 
     fn enter(&mut self, game: &TestGame) {
-        let state = &game.session.world.authority.state;
+        let state = game.session.world().state();
         let from = self.entry.0;
         self.entry = (state.stage.scene, state.stage.scene_entry);
         if from != state.stage.scene {
@@ -289,7 +273,7 @@ impl Loading {
     pub(super) fn follow(&mut self, game: &TestGame) {
         self.see(game, self.seen());
         game.definition
-            .program
+            .program()
             .content
             .scenery
             .make_ready(&mut self.solids);
@@ -297,7 +281,7 @@ impl Loading {
 
     fn see(&mut self, game: &TestGame, seen: Seen) {
         self.held = seen.held;
-        let state = &game.session.world.authority.state;
+        let state = game.session.world().state();
         if self.entry != (state.stage.scene, state.stage.scene_entry) {
             self.opening = true;
             self.enter(game);

@@ -93,7 +93,7 @@ impl TestGame {
 
     /// Tell the maker and every tool, once.
     pub(in crate::game) fn say_stopped(&mut self) {
-        let tick = self.session.world.runtime.tick();
+        let tick = self.session.world().tick();
         let Some(stopped) = self
             .presentation
             .primary_mut()
@@ -109,7 +109,7 @@ impl TestGame {
             "{message}\nThe game waits after tick {tick}. Save a correction, and it goes on from there."
         ));
         let event = json!({"event": "fault", "tick": tick, "result": stopped.told});
-        if let Some(link) = &mut self.session.dev_link {
+        if let Some(link) = self.session.link_mut() {
             link.send(&event);
         }
     }
@@ -174,7 +174,7 @@ mod tests {
         game.set_resource(Left(0))?;
         game.again(|game| game.dev_step(1))?;
         assert!(game.dev_status_value().get("stopped").is_none());
-        assert!(game.session.world.authority.state.paused());
+        assert!(game.session.world().authority().state.paused());
         Ok(())
     }
 }

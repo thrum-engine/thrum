@@ -461,9 +461,10 @@ pub(super) fn launch(mut game: Game) -> Result {
         game.__dev_connect(addr)?;
     }
 
-    if let Some(warning) = reload_warning
-        .as_deref()
-        .or(game.session.restart_warning.as_deref())
+    if let Some(warning) =
+        reload_warning
+            .as_deref()
+            .or(game.session.services().restart_warning.as_deref())
     {
         use std::io::Write as _;
         // A simulator app's stdio never reaches `thrum run --ios`, which

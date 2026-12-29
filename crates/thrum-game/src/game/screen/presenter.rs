@@ -85,7 +85,7 @@ impl crate::game::FrameDriver<'_> {
         let entering = self.presentation.viewers()[self.viewer].shown_scene != Some(entry);
         #[cfg(not(thrum_flat))]
         let turn = if entering {
-            self.camera_turn(self.definition.views[state.stage.scene].camera3d.as_ref())
+            self.camera_turn(self.definition.views()[state.stage.scene].camera3d.as_ref())
         } else {
             self.camera_turn(self.presentation.viewers()[self.viewer].value().as_ref())
         };
@@ -98,7 +98,7 @@ impl crate::game::FrameDriver<'_> {
         let effective_viewport = viewport.or(screen.test_window);
         screen.interface.get_mut().draft_viewport = effective_viewport;
         if entering {
-            self.definition.views[state.stage.scene].start(screen, effective_viewport);
+            self.definition.views()[state.stage.scene].start(screen, effective_viewport);
             screen.shown_scene = Some(entry);
         } else if let Some(viewport) = effective_viewport
             && let Some(mut camera) = screen.value::<crate::Camera2d>()
@@ -110,7 +110,7 @@ impl crate::game::FrameDriver<'_> {
         if entering {
             self.presentation
                 .retune_scene(self.viewer, |tuned, screen, look| {
-                    tuned.again(&self.definition.program, state.stage.scene, screen, look);
+                    tuned.again(self.definition.program(), state.stage.scene, screen, look);
                 });
         }
         let (inputs, screens) = self.presentation.frame_inputs();
@@ -131,7 +131,7 @@ impl crate::game::FrameDriver<'_> {
             screen.since_tick = 0.0;
         }
         screen.clocks_go_on(dt);
-        let rate = self.definition.program.rate();
+        let rate = self.definition.program().rate();
         let tick = state.shown_tick(committed, rate);
         let adjacent = !state.rules_wait() && page.previous_id().is_some();
         let alpha = sample_alpha.unwrap_or_else(|| screen.way_through(tick));
@@ -146,7 +146,7 @@ impl crate::game::FrameDriver<'_> {
         #[cfg(feature = "multiplayer")]
         let frame_scene = if matches!(screen.session.state, crate::SessionState::Closed { .. }) {
             self.definition
-                .program
+                .program()
                 .names()
                 .scene::<crate::Lobby>()
                 .unwrap_or(frame_scene)
@@ -171,7 +171,7 @@ impl crate::game::FrameDriver<'_> {
         #[cfg(not(thrum_flat))]
         let went = screen.world_went(frame, page.timeline());
         #[cfg(not(thrum_flat))]
-        let view = &self.definition.views[state.stage.scene];
+        let view = &self.definition.views()[state.stage.scene];
         #[cfg(not(thrum_flat))]
         let picture3d = view.camera3d.map(|_| crate::game::camera3d::Picture {
             state,
@@ -203,11 +203,11 @@ impl crate::game::FrameDriver<'_> {
         let settled3d = picture3d
             .and_then(|picture| crate::game::camera3d::settle_before_frame(screen, picture));
         screen.draw(
-            &self.definition.frames[frame_scene],
+            &self.definition.frames()[frame_scene],
             crate::frame::Picture {
                 world: state,
                 confirmed,
-                names: self.definition.program.names(),
+                names: self.definition.program().names(),
                 events: inputs.events().unwrap_or(&empty),
                 reached: crate::frame::events::reached(committed, behind),
                 frame,
@@ -216,12 +216,12 @@ impl crate::game::FrameDriver<'_> {
                 alpha,
                 saves: (
                     inputs.saves(),
-                    &self.definition.program.content,
-                    &self.definition.program.prefabs,
+                    &self.definition.program().content,
+                    &self.definition.program().prefabs,
                 ),
                 offered: crate::frame::menu::Offered {
                     local: inputs.local_settings(),
-                    shared: &self.definition.shared_settings,
+                    shared: self.definition.shared_settings(),
                     world_is_theirs,
                 },
             },
@@ -250,7 +250,7 @@ impl crate::game::FrameDriver<'_> {
         // Before anything that is drawn in a hand or beside one.
         #[cfg(not(thrum_flat))]
         self.draw_figures(&page, alpha, tick.dt().float(), effective_viewport);
-        let max_particles = self.definition.views[frame_scene].max_particles;
+        let max_particles = self.definition.views()[frame_scene].max_particles;
         #[cfg(not(thrum_flat))]
         self.settle_drawn3d([alpha, dt], effective_viewport, max_particles);
         let (inputs, screens) = self.presentation.frame_inputs();
@@ -308,7 +308,7 @@ impl crate::game::FrameDriver<'_> {
     fn gather_lights(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32) {
         let (inputs, screens) = self.presentation.frame_inputs();
         let state = &inputs.published().current().context;
-        let view = &self.definition.views[state.stage.scene];
+        let view = &self.definition.views()[state.stage.scene];
         let screen = &mut screens[self.viewer];
         let ambient = screen
             .value::<crate::Lighting2d>()
@@ -423,7 +423,10 @@ impl crate::game::FrameDriver<'_> {
     fn gather_lamps(&mut self, page: &thrum_core::sim::PublicationPage, alpha: f32) {
         let (inputs, screens) = self.presentation.frame_inputs();
         let state = &inputs.published().current().context;
-        if self.definition.views[state.stage.scene].camera3d.is_none() {
+        if self.definition.views()[state.stage.scene]
+            .camera3d
+            .is_none()
+        {
             return;
         }
         let screen = &mut screens[self.viewer];
@@ -454,7 +457,7 @@ impl crate::game::FrameDriver<'_> {
         let drawn = looks.drawn3d.as_ref();
         let diagnostic = lamps.gather(
             &crate::frame::light3d::LightScene3d {
-                label: self.definition.views[state.stage.scene].label,
+                label: self.definition.views()[state.stage.scene].label,
                 page,
                 eye: screen.view3d.map_or([0.0; 3], |view| view.eye),
                 limit: inputs.look().lamps as usize,

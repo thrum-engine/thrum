@@ -477,7 +477,7 @@ impl Solids {
         let binding = retained.level.binding();
         let pictures = Shown::new(None, None);
         Self {
-            clouds_below: self.clouds_below.again(game.definition.art.bank),
+            clouds_below: self.clouds_below.again(game.definition.art().bank),
             ..Self::of(setup, capacity, reconstruction, binding, (lands, pictures))
         }
     }
@@ -501,7 +501,7 @@ impl Solids {
         self.override_base.is_some()
             == game
                 .definition
-                .views
+                .views()
                 .iter()
                 .any(|view| view.split.per_player)
             && retained.level.places() == LevelModels::places_in(game)
@@ -545,7 +545,9 @@ impl Solids {
         // The exposure is read for each picture.
         self.asked.exposure(0.0) == game.presentation.look().exposure(0.0)
             && self.lens.is_some() == glass(game).is_some()
-            && self.clouds_below.draws(game.definition.art.bank.is_some())
+            && self
+                .clouds_below
+                .draws(game.definition.art().bank.is_some())
     }
 
     /// Whether the picture gives way otherwise, or on another display, than at the last call.
@@ -613,7 +615,7 @@ impl Solids {
         }
         let split = game
             .definition
-            .views
+            .views()
             .iter()
             .any(|view| view.split.per_player);
         let override_base = split.then(|| 1 + capacity * POOLS + level.rows() + wheels.rows());
@@ -622,7 +624,7 @@ impl Solids {
             override_base,
             has_monitors: Self::needs_cameras(game.page()),
             asked: game.presentation.look(),
-            drawn_lamps: if game.definition.art.drawn.is_some() {
+            drawn_lamps: if game.definition.art().drawn.is_some() {
                 crate::frame::draw3d::MOST_LIGHTS
             } else {
                 0
@@ -630,8 +632,8 @@ impl Solids {
             look: game.presentation.look().drawn(),
             lens: glass(game),
             reconstruction,
-            weather: game.definition.weather,
-            clouds_below: CloudSea::of(game.definition.art.bank),
+            weather: game.definition.weather(),
+            clouds_below: CloudSea::of(game.definition.art().bank),
             #[cfg(feature = "dev")]
             reported: RefCell::new(None),
             #[cfg(feature = "dev")]
@@ -808,7 +810,7 @@ impl Solids {
         retained.level.settle();
         let pictured = retained
             .pictures
-            .follow(&assets.catalog, &game.definition.program.content.labels);
+            .follow(&assets.catalog, &game.definition.program().content.labels);
         let feeds = std::mem::take(&mut retained.pictures.changed_cameras);
         // A replaced table has no record of a previous screen's rows,
         // even if this source still has its extraction cache.
@@ -1007,7 +1009,7 @@ impl Solids {
     ) -> Result<SceneFrame, FrameError> {
         let state = game.state();
         let shown = game.presentation.eye().shown_scene == Some(state.stage.scene_entry);
-        let start = &game.definition.views[state.stage.scene];
+        let start = &game.definition.views()[state.stage.scene];
         let view = game
             .presentation
             .eye()
@@ -1104,7 +1106,7 @@ impl Solids {
                 .with_celestial_epoch(game.presentation.eye().view3d_cuts);
         }
         self.clouds_below
-            .show(&sky, game.tick(), game.definition.program.rate());
+            .show(&sky, game.tick(), game.definition.program().rate());
         let snow_cover = game
             .state()
             .weather()
@@ -1153,14 +1155,14 @@ fn elsewhere(looks: &Looks, showing: Showing<'_>, swinging: &[Entity]) -> Vec<En
 /// What draws the lens of a game that has one in some scene.
 fn glass(game: crate::game::PublishedView<'_>) -> Option<crate::frame::lens::Glass> {
     game.definition
-        .views
+        .views()
         .iter()
         .find_map(|view| Some(view.lens?.1))
 }
 
 /// What the scene's ground is made of, where it is level to the horizon.
 fn level_ground(game: crate::game::PublishedView<'_>) -> Option<Material> {
-    game.definition.views[game.state().stage.scene]
+    game.definition.views()[game.state().stage.scene]
         .ground
         .as_ref()?
         .level()
@@ -1414,7 +1416,7 @@ mod tests {
         }
         // Somebody who waits, and has not moved since the scene began.
         game.spawn((Transform3d::at(2, 0, 4), man))?;
-        let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
+        let capacity = u32::try_from(game.session.world().read().capacity()).unwrap();
         let lands = Lands::of(game.render_setup(), None);
         let solids = Solids::of(
             game.render_setup(),
@@ -1430,7 +1432,7 @@ mod tests {
             game.step()?;
             solids.extract(
                 &mut rows,
-                &game.session.world.runtime.latest().unwrap(),
+                &game.session.world().latest().unwrap(),
                 game.published_view(),
             );
             game.screen().picture(true)?;
@@ -1479,7 +1481,7 @@ mod tests {
                 game.spawn((Transform3d::at(i, 0, 0), Model::new(CART)))?;
             }
             game.step()?;
-            let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
+            let capacity = u32::try_from(game.session.world().read().capacity()).unwrap();
             let solids = Solids::of(
                 game.render_setup(),
                 capacity,
@@ -1529,7 +1531,7 @@ mod tests {
             for i in 0..64 {
                 game.spawn((Transform3d::at(i, 0, 0), Model::cuboid(1, 1, 1)))?;
             }
-            let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
+            let capacity = u32::try_from(game.session.world().read().capacity()).unwrap();
             let lands = Lands::of(meadow.render_setup(), None).unwrap();
             let solids = Solids::of(
                 game.render_setup(),
@@ -1544,7 +1546,7 @@ mod tests {
                 game.step()?;
                 solids.extract(
                     &mut into,
-                    &game.session.world.runtime.latest().unwrap(),
+                    &game.session.world().latest().unwrap(),
                     game.published_view(),
                 );
             }
@@ -1552,7 +1554,7 @@ mod tests {
             game.step()?;
             solids.extract(
                 &mut into,
-                &game.session.world.runtime.latest().unwrap(),
+                &game.session.world().latest().unwrap(),
                 game.published_view(),
             );
             assert_eq!(
@@ -1609,7 +1611,7 @@ mod tests {
         for i in 1..=30 {
             game.spawn((Transform3d::at(i, 0, 3), Model::cuboid(1, 2, 1)))?;
         }
-        let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
+        let capacity = u32::try_from(game.session.world().read().capacity()).unwrap();
         let solids = || {
             Solids::of(
                 game.render_setup(),
@@ -1628,13 +1630,12 @@ mod tests {
         let mut reordered = false;
         for ticks in [1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1] {
             game.step_ticks(ticks)?;
-            let page = game.session.world.runtime.latest().unwrap();
+            let page = game.session.world().latest().unwrap();
             // Ask the other extractor for its complete walk, preserving the previous frame.
             full.retained.borrow_mut().tree_stamp = game
                 .session
-                .world
-                .authority
-                .state
+                .world()
+                .state()
                 .hierarchy
                 .tree
                 .stamp()
@@ -1703,7 +1704,7 @@ mod tests {
             let mount = Transform3d::at(0, 1, 0);
             entities.attach(turret).to(hull).keep_local(mount);
         })?;
-        let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
+        let capacity = u32::try_from(game.session.world().read().capacity()).unwrap();
         let solids = Solids::of(
             game.render_setup(),
             capacity,
@@ -1716,7 +1717,7 @@ mod tests {
         let mut row = |game: &TestGame| {
             solids.extract(
                 &mut rows,
-                &game.session.world.runtime.latest().unwrap(),
+                &game.session.world().latest().unwrap(),
                 game.published_view(),
             );
             let frame = rows.frame();
@@ -1768,7 +1769,7 @@ mod tests {
             entities.attach(flag).to(runner).keep_local(ahead);
             flag
         })?;
-        let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
+        let capacity = u32::try_from(game.session.world().read().capacity()).unwrap();
         let solids = Solids::of(
             game.render_setup(),
             capacity,
@@ -1780,9 +1781,14 @@ mod tests {
         let mut rows = RenderExtractor::new(rows, rows);
         for ticks in [1, 1, 2, 3, 1] {
             game.step_ticks(ticks)?;
-            let page = game.session.world.runtime.latest().unwrap();
+            let page = game.session.world().latest().unwrap();
             let stands = |entity: Entity, alpha| {
-                let handle = game.session.world.runtime.handle(entity.stable()).unwrap();
+                let handle = game
+                    .session
+                    .world()
+                    .runtime()
+                    .handle(entity.stable())
+                    .unwrap();
                 let showing = game.standing(&page).showing(alpha, None);
                 let stood = showing.place::<Transform3d>(handle, entity).unwrap();
                 stood.pose.position
@@ -1839,7 +1845,7 @@ mod tests {
             }
         })?;
         game.step()?;
-        let page = game.session.world.runtime.latest().unwrap();
+        let page = game.session.world().latest().unwrap();
         let placed = |looks: &Looks| {
             let showing = game.standing(&page).showing(0.5, Some(looks));
             elsewhere(looks, showing, &[])
@@ -1921,7 +1927,7 @@ mod tests {
         let cart = game.spawn((Transform3d::ORIGIN, cube()))?;
         let load = game.spawn((Transform3d::at(0, 1, -2), cube()))?;
         game.set_resource(Pair(Some(cart), Some(load)))?;
-        let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
+        let capacity = u32::try_from(game.session.world().read().capacity()).unwrap();
         let solids = Solids::of(
             game.render_setup(),
             capacity,
@@ -1936,7 +1942,7 @@ mod tests {
             game.step()?;
             solids.extract(
                 &mut rows,
-                &game.session.world.runtime.latest().unwrap(),
+                &game.session.world().latest().unwrap(),
                 game.published_view(),
             );
             let frame = rows.frame();

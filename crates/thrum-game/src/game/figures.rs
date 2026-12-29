@@ -290,9 +290,9 @@ impl TestGame {
     #[doc(hidden)]
     #[cfg(any(feature = "dev", debug_assertions))]
     pub fn __walk_on_from(&mut self, running: &Self) {
-        let taken = self.session.record.initial_image.is_some()
-            && self.session.world.runtime.tick() == running.session.world.runtime.tick();
-        if taken && self.definition.program.rate() == running.definition.program.rate() {
+        let taken = self.session.record().initial_image.is_some()
+            && self.session.world().tick() == running.session.world().tick();
+        if taken && self.definition.program().rate() == running.definition.program().rate() {
             self.take_bodies(&running.copy_bodies());
         }
     }
@@ -307,7 +307,7 @@ impl TestGame {
     }
 
     pub(super) fn sample_figures(&mut self) {
-        if self.session.world.runtime.has_current_publication() {
+        if self.session.world().runtime().has_current_publication() {
             self.observe_publication();
         } else if self.presentation.primary().figures.host.is_none() || !self.publish_screen_page()
         {

@@ -92,7 +92,7 @@ impl Lands {
     pub(super) fn needed(game: crate::game::PublishedView<'_>) -> bool {
         let mut grounds = game
             .definition
-            .views
+            .views()
             .iter()
             .filter_map(|view| view.ground.as_ref());
         grounds.any(|ground| ground.land().is_some())

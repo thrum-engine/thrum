@@ -174,14 +174,14 @@ fn check_followed(device: &OpenedDevice, output: &Path) -> Outcome {
 fn lamp(host: &Host, flat: bool) -> Option<[f32; 2]> {
     let mut game = host.host().source().game.borrow_mut();
     let lamp = game.single::<With<rules::Lamp>>().expect("a lamp");
-    let page = game.session.world.runtime.latest().expect("a page");
+    let page = game.session.world().latest().expect("a page");
     let alpha = game.presentation.primary().drawn_alpha.expect("a picture");
     if flat {
         let looks = game.presentation.primary().looks.borrow();
         let handle = game
             .session
-            .world
-            .runtime
+            .world()
+            .runtime()
             .handle(lamp.stable())
             .expect("a live lamp");
         let showing = game.standing(&page).showing(alpha, Some(&looks));

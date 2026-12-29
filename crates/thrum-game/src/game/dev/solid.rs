@@ -214,21 +214,21 @@ impl Shape {
 impl TestGame {
     /// Keep what the next picture's frame functions mark, for a tool.
     pub(in crate::game) fn listen_to_picture(&self) -> Option<Listens> {
-        let link = self.session.dev_link.as_ref()?;
+        let link = self.session.link()?;
         Some(link.seen.listen_to_picture())
     }
 
     /// Everything that is solid in a picture of this page.
     pub(in crate::game) fn dev_solid(&self, page: &PublicationPage, showing: Showing<'_>) -> Solid {
         let mut solid = Solid {
-            layers: self.session.world.authority.layers.clone(),
+            layers: self.session.world().authority().layers.clone(),
             ..Solid::default()
         };
-        if let Some(link) = &self.session.dev_link {
+        if let Some(link) = self.session.link() {
             solid.left = link.seen.left(page.id().tick);
         }
-        let world = self.session.world.runtime.read();
-        let tree = &self.session.world.authority.state.hierarchy.tree;
+        let world = self.session.world().read();
+        let tree = &self.session.world().state().hierarchy.tree;
         let deep = self.is_3d();
         for (who, handle) in lives(&world) {
             if tree.is_disabled(who) {
@@ -310,7 +310,7 @@ impl TestGame {
         middle: [f32; 2],
         pixel: impl Fn(Place, f32) -> Option<[f32; 2]>,
     ) -> Value {
-        let names = self.dev_names(&self.session.world.runtime.read());
+        let names = self.dev_names(&self.session.world().read());
         let whole = |at: [f32; 2]| at.map(f32::round);
         let mut near: Vec<_> = solid
             .things

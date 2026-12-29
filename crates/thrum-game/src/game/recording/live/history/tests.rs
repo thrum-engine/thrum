@@ -132,7 +132,7 @@ fn a_long_play_forgets_its_beginning_and_no_more_than_that() -> Result {
     let length = super::stretch_length(std::time::Duration::ZERO, 10);
     for _ in 0..185 {
         live.session
-            .record
+            .record_mut()
             .trace_live
             .as_mut()
             .expect("retaining")

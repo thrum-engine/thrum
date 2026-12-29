@@ -63,58 +63,7 @@ pub trait ReadSceneField<T> {
     fn describe(self, name: Option<&'static str>, kind: &'static str) -> AuthoredField;
 }
 
-/// One field of a scene, as somebody who names the scene has to write it.
-///
-/// ```
-/// use thrum::{Scene, SceneType};
-/// #[derive(Scene, Default)] struct Ended { score: u32 }
-/// assert_eq!(Ended::__fields()[0].kind, "u32");
-/// ```
-#[doc(hidden)]
-#[derive(Debug)]
-pub struct AuthoredField {
-    /// Its name, or none in a tuple.
-    ///
-    /// ```
-    /// fn name(field: &thrum::__derive::AuthoredField) -> Option<&str> { field.name }
-    /// ```
-    pub name: Option<&'static str>,
-    /// Its type, as the game's Rust writes it.
-    ///
-    /// ```
-    /// fn kind(field: &thrum::__derive::AuthoredField) -> &str { field.kind }
-    /// ```
-    pub kind: &'static str,
-    /// A value of it, where any value can be shown.
-    ///
-    /// ```
-    /// fn value(field: &thrum::__derive::AuthoredField) -> Option<&str> { field.sample.as_deref() }
-    /// ```
-    pub sample: Option<String>,
-    /// Whether it may be left out.
-    ///
-    /// ```
-    /// fn optional(field: &thrum::__derive::AuthoredField) -> bool { field.optional }
-    /// ```
-    pub optional: bool,
-}
-
-impl AuthoredField {
-    /// It may be left out as well where the scene itself has a default.
-    ///
-    /// ```
-    /// use thrum::__derive::{ReadSceneField, SceneField};
-    /// let field = (&&SceneField::<thrum::Side>::default()).describe(Some("side"), "Side");
-    /// assert!(!field.optional && field.or(true).optional);
-    /// ```
-    #[must_use]
-    pub fn or(self, scene_has_a_default: bool) -> Self {
-        Self {
-            optional: self.optional || scene_has_a_default,
-            ..self
-        }
-    }
-}
+pub use crate::ids::AuthoredField;
 
 /// What a scene's own `Default` says, or nothing for a scene without one.
 ///

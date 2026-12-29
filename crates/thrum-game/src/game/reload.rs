@@ -523,15 +523,15 @@ pub(super) fn restore_reload_image(
 impl TestGame {
     pub(crate) fn world_shape(&self) -> WorldShape {
         WorldShape::from_parts(
-            self.definition.capacity,
-            &self.definition.program,
-            &self.session.world.global_resources,
+            self.definition.capacity(),
+            self.definition.program(),
+            self.session.world().global_resources(),
         )
     }
 
     pub(crate) fn take_reload_handoff(&self) -> Result<ReloadHandoff> {
         #[cfg(feature = "multiplayer")]
-        if self.session.match_screen.is_some() {
+        if self.session.network().match_screen.is_some() {
             return Err(Error::refused(
                 "T0312",
                 "code reload",
@@ -540,7 +540,7 @@ impl TestGame {
             ));
         }
         #[cfg(all(feature = "dev", feature = "multiplayer"))]
-        if !matches!(self.session.dev_access, super::dev::Access::Solo) {
+        if !matches!(self.session.network().dev_access, super::dev::Access::Solo) {
             return Err(Error::refused(
                 "T0312",
                 "code reload",
@@ -550,7 +550,7 @@ impl TestGame {
         }
         let image = self.world_image("code reload")?;
         let restart = restart::Restart::record_struct(self);
-        let beside = match self.session.world.runtime.crew_policy() {
+        let beside = match self.session.world().runtime().crew_policy() {
             thrum_core::sim::CrewPolicy::Interactive { beside, .. } => {
                 beside.map(|side| match side {
                     thrum_core::sim::CrewSide::First => super::crew::Side::First,
@@ -570,11 +570,11 @@ impl TestGame {
             #[cfg(not(thrum_flat))]
             made: {
                 let level = self.level3d();
-                let world = &self.session.world;
+                let world = self.session.world();
                 world
-                    .candidate
+                    .candidate()
                     .derived
-                    .ground(&world.authority.state.resources, &level)
+                    .ground(&world.state().resources, &level)
                     .map_or_else(Vec::new, |ground| ground.hand_over(&level))
             },
             #[cfg(thrum_flat)]
@@ -584,7 +584,7 @@ impl TestGame {
             #[cfg(feature = "dev")]
             tuned: self.presentation.tuned().clone(),
             #[cfg(feature = "dev")]
-            saved_later: self.session.saves.storage.saved_later(),
+            saved_later: self.session.saves().storage.saved_later(),
             seconds: self.presentation.primary().seconds_f64,
         })
     }
@@ -602,9 +602,10 @@ impl TestGame {
     #[cfg(feature = "dev")]
     pub(crate) fn take_content_handoff(&mut self) -> Result<ReloadHandoff> {
         let mut handoff = self.take_reload_handoff()?;
-        let entry = self.session.world.authority.state.stage.scene_entry;
+        let entry = self.session.world().state().stage.scene_entry;
         let behind = self
             .session
+            .services()
             .level_behind
             .clone()
             .filter(|(at, _)| *at == entry);
@@ -623,9 +624,8 @@ impl TestGame {
             Err(error)
                 if self
                     .session
-                    .world
-                    .authority
-                    .state
+                    .world()
+                    .state()
                     .environment
                     .level3d
                     .recipe
@@ -642,7 +642,7 @@ impl TestGame {
     /// None when the scene has none.
     #[cfg(feature = "dev")]
     fn entry_level(&mut self) -> Result<Option<crate::level3d::Recipe>> {
-        if !self.session.world.authority.state.environment.space3d {
+        if !self.session.world().state().environment.space3d {
             return Ok(None);
         }
         let built = std::sync::Arc::default();
@@ -664,8 +664,8 @@ impl TestGame {
     fn follow_level(&mut self, before: Vec<u8>) -> Result {
         let followed = self.bring_level_up(&before);
         if followed.is_err() {
-            self.session.level_behind =
-                Some((self.session.world.authority.state.stage.scene_entry, before));
+            self.session.services_mut().level_behind =
+                Some((self.session.world().state().stage.scene_entry, before));
         }
         followed
     }
@@ -673,8 +673,8 @@ impl TestGame {
     /// The weather that this code opens the running scene under, and its image.
     #[cfg(feature = "dev")]
     fn opening_weather(&self) -> Option<(crate::Weather, Vec<u8>)> {
-        let state = &self.session.world.authority.state;
-        let resources = self.definition.program.scene_resources(state.stage.scene);
+        let state = self.session.world().state();
+        let resources = self.definition.program().scene_resources(state.stage.scene);
         let weather = resources
             .iter()
             .find_map(|value| value.any().downcast_ref::<crate::Weather>())?;
@@ -699,9 +699,9 @@ impl TestGame {
     /// Let the recording begin with the world as it is now.
     #[cfg(feature = "dev")]
     fn begin_here(&mut self) -> Result {
-        self.session.record.initial_image = Some(self.world_image("code reload")?);
-        if self.session.record.initial_digest.is_some() {
-            self.session.record.initial_digest = Some(self.digest());
+        self.session.record_mut().initial_image = Some(self.world_image("code reload")?);
+        if self.session.record().initial_digest.is_some() {
+            self.session.record_mut().initial_digest = Some(self.digest());
         }
         Ok(())
     }
@@ -713,21 +713,14 @@ impl TestGame {
         let (Ok(before), Some(after)) = (before, self.entry_level()?) else {
             return Ok(());
         };
-        let standing = &self
-            .session
-            .world
-            .authority
-            .state
-            .environment
-            .level3d
-            .recipe;
+        let standing = &self.session.world().state().environment.level3d.recipe;
         let Some(level) = standing.brought_up(&before, &after) else {
             return Ok(());
         };
         let limit = self
             .definition
-            .program
-            .level(self.session.world.authority.state.stage.scene)
+            .program()
+            .level(self.session.world().state().stage.scene)
             .1;
         if level.piece_count() > limit {
             return Err(crate::level3d::full(limit, "piece slots"));
@@ -742,34 +735,35 @@ impl TestGame {
         let shape = self.world_shape();
         let mut buffer = StateBytes::new(IMAGE_LIMIT);
         self.session
-            .world
-            .runtime
+            .world()
+            .runtime()
             .write_world_image_with(RELOAD_IDENTITY, &mut buffer, |sink| {
-                self.session.world.authority.state.write_image(sink);
+                self.session.world().state().write_image(sink);
             })
             .map_err(|why| Error::invalid(subject, why.to_string()))?;
         let bytes = buffer
             .into_bytes()
             .ok_or_else(|| Error::invalid(subject, "world image exceeds the size limit"))?;
         Ok(ReloadImage {
-            tick: self.session.world.runtime.tick(),
+            tick: self.session.world().tick(),
             shape,
-            solid_layouts: solid_layouts(
-                &self.session.world.authority.state,
-                &self.definition.program,
-            ),
+            solid_layouts: solid_layouts(self.session.world().state(), self.definition.program()),
             input: Some(crate::input::frame::carry::Part::of(
-                &self.session.world.authority.state.players.input,
-                &self.session.world.authority.state.players.roster,
+                &self.session.world().state().players.input,
+                &self.session.world().state().players.roster,
             )),
             #[cfg(feature = "dev")]
             made: {
-                let pool = self.session.world.candidate.edit_pool.lock();
+                let pool = self.session.world().candidate().edit_pool.lock();
                 let makers = &pool.expect("structural edit pool").makers;
                 let lives = |entity: crate::Entity| {
-                    self.session.world.runtime.handle(entity.stable()).is_some()
+                    self.session
+                        .world()
+                        .runtime()
+                        .handle(entity.stable())
+                        .is_some()
                 };
-                crate::run::makers::Carried::of(&self.session.world.authority.state, makers, lives)
+                crate::run::makers::Carried::of(self.session.world().state(), makers, lives)
             },
             bytes,
         })
@@ -927,6 +921,7 @@ impl Game {
         )]
         let mut outcome = game
             .session
+            .services_mut()
             .reload_outcome
             .take()
             .expect("reload entry records outcome");
@@ -937,19 +932,17 @@ impl Game {
         if outcome.kept_world {
             #[cfg(not(thrum_flat))]
             game.session
-                .world
-                .candidate
+                .world()
+                .candidate()
                 .derived
                 .navigation
                 .take_over(ground);
             game.presentation.primary_mut().set_clock(seconds);
             #[cfg(feature = "dev")]
             {
-                game.session.held_before = held;
-                game.session
-                    .saves
-                    .storage
-                    .go_on_with(saved_later, &game.session.world.authority.state);
+                game.session.services_mut().held_before = held;
+                let (live, storage) = game.session.checkpoint();
+                storage.go_on_with(saved_later, live.state());
             }
         }
         #[cfg(feature = "dev")]
@@ -1066,10 +1059,7 @@ mod level_tests {
         game.step_ticks(5)?;
         let handoff = game.take_code_handoff()?;
         let (next, outcome) = field(Weather::storm(), 1).start_for_reload(handoff)?;
-        assert!(
-            outcome.kept_world
-                && next.session.world.runtime.tick() == game.session.world.runtime.tick()
-        );
+        assert!(outcome.kept_world && next.session.world().tick() == game.session.world().tick());
         let now = next.resource::<Weather>()?;
         assert_eq!(now.rain_now(), Weather::storm().rain_now());
         assert_eq!(
@@ -1093,9 +1083,8 @@ mod level_tests {
         // Play takes the middle post out and puts a wall in.
         let pieces: Vec<_> = game
             .session
-            .world
-            .authority
-            .state
+            .world()
+            .state()
             .environment
             .level3d
             .drawn()
@@ -1117,10 +1106,10 @@ mod level_tests {
         assert!(outcome.kept_world && outcome.restart_warning.is_none());
         assert_eq!(
             (
-                next.session.world.runtime.tick(),
+                next.session.world().tick(),
                 next.count::<With<Transform3d>>()
             ),
-            (game.session.world.runtime.tick(), 1)
+            (game.session.world().tick(), 1)
         );
         let height = |game: &crate::TestGame, x: i32, z: i32| game.level3d().ground_height(x, z);
         assert_eq!(
@@ -1138,9 +1127,8 @@ mod level_tests {
         assert_eq!(height(&next, 0, 8), Some(num(9.0)), "and what play put in");
         let shown: Vec<_> = next
             .session
-            .world
-            .authority
-            .state
+            .world()
+            .state()
             .environment
             .level3d
             .drawn()
@@ -1207,7 +1195,7 @@ mod level_tests {
             let handoff = game.take_code_handoff()?;
             game = posts(color, balls).start_for_reload(handoff)?.0;
             let solids = |game: &crate::TestGame| {
-                let level = &game.session.world.authority.state.environment.level3d;
+                let level = &game.session.world().state().environment.level3d;
                 let drawn = level.drawn().map(|(_, drawn)| format!("{drawn:?}"));
                 let mut drawn: Vec<_> = drawn.collect();
                 drawn.sort();

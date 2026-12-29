@@ -105,9 +105,9 @@ impl Shown {
         let address = listener.local_addr().expect("its address");
         game.__dev_connect(address).expect("a link");
         let (tool, _) = listener.accept().expect("the game");
-        game.session.hosted = true;
+        game.session.services_mut().hosted = true;
         let mut shown = Self {
-            display: Display::replay(&game.definition.theme).expect("a display"),
+            display: Display::replay(&game.definition.theme()).expect("a display"),
             game,
             tool: BufReader::new(tool),
             now: Duration::ZERO,
@@ -130,7 +130,7 @@ impl Shown {
         game.screen().__picture_submitted();
         if let Some(hands) = game
             .session
-            .dev_link
+            .link_mut()
             .as_mut()
             .and_then(|link| link.hands.as_mut())
         {
@@ -334,7 +334,7 @@ fn a_trace_draws_the_screen_that_the_tool_held() {
     shows(&mut shown, running, "running");
 
     // Pressing a key that turns the game's own pause on does so in the trace too.
-    shown.game.session.dev_entry = Some(describe);
+    shown.game.session.services_mut().dev_entry = Some(describe);
     let press = |shown: &Shown, tick| shown.game.inspect_input(tick, Some("key:P"), EXTENT);
     let report = press(&shown, running).expect("a report");
     assert_eq!(report["routing"]["pause"], json!(["switch on by player 0"]));

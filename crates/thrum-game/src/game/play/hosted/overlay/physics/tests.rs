@@ -36,7 +36,7 @@ fn yard() -> Result<(TestGame, [Entity; 4])> {
 }
 
 fn seen(game: &TestGame) -> Seen {
-    let page = game.session.world.runtime.latest().unwrap();
+    let page = game.session.world().latest().unwrap();
     Seen::of(game, &page, game.standing(&page).showing(1.0, None))
 }
 

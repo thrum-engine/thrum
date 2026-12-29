@@ -302,13 +302,14 @@ impl TestMatch {
         let game = &guest.replica.world().game;
         let code = game
             .session
+            .network()
             .connection
             .invite
             .as_ref()
             .map(|invite| invite.code().to_owned())
             .ok_or_else(|| session_error("the peer did not find its match by code"))?;
-        let mut held = game.session.saves.storage.local_profile_fixtures();
-        if let Ok(Some(stay)) = game.session.saves.storage.slot_bytes(service::STAY_SLOT) {
+        let mut held = game.session.saves().storage.local_profile_fixtures();
+        if let Ok(Some(stay)) = game.session.saves().storage.slot_bytes(service::STAY_SLOT) {
             held.push((service::STAY_SLOT, stay));
         }
         let (factory, conditions) = (guest.factory, guest.conditions.clone());
@@ -348,7 +349,10 @@ impl TestMatch {
             .attempt
             .take()
             .ok_or_else(|| session_error("no machine is waiting at its lobby"))?;
-        let label = if matches!(machine.session.connection.last_ask, Some(Intent::Host)) {
+        let label = if matches!(
+            machine.session.network().connection.last_ask,
+            Some(Intent::Host)
+        ) {
             "Host again"
         } else {
             "Join again"
@@ -376,7 +380,7 @@ impl TestMatch {
             .fixtures
             .extend(self.shared_fixtures.iter().cloned());
         let machine = game.test()?;
-        if machine.session.connection.service.is_none() {
+        if machine.session.network().connection.service.is_none() {
             return Err(session_error("the game names no match service"));
         }
         Ok(machine)
@@ -422,7 +426,7 @@ impl TestMatch {
                 .map(|(s, b)| (*s, b.as_slice()))
                 .ok_or(service::Unanswered::Unreachable),
         ) else {
-            let line = match &machine.session.connection.state {
+            let line = match &machine.session.network().connection.state {
                 crate::SessionState::Closed { reason } => reason.clone(),
                 _ => service::UNREADABLE.to_owned(),
             };
@@ -439,14 +443,19 @@ impl TestMatch {
             ));
         };
         self.attempt = None;
-        let mut held = machine.session.saves.storage.local_profile_fixtures();
-        if let Ok(Some(stay)) = machine.session.saves.storage.slot_bytes(service::STAY_SLOT) {
+        let mut held = machine.session.saves().storage.local_profile_fixtures();
+        if let Ok(Some(stay)) = machine
+            .session
+            .saves()
+            .storage
+            .slot_bytes(service::STAY_SLOT)
+        {
             held.push((service::STAY_SLOT, stay));
         }
         let mut guest = self.connect(factory, conditions, found.token, held)?;
         let game = &mut guest.replica.world_mut().game;
-        let from = &mut machine.session.connection;
-        let session = &mut game.session.connection;
+        let from = &mut machine.session.network_mut().connection;
+        let session = &mut game.session.network_mut().connection;
         session.invite = from.invite.take();
         session.hosted = from.hosted;
         session.last_ticket = Some(found.ticket);

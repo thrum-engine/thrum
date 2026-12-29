@@ -123,11 +123,11 @@ fn verify_picture(
     let hero = game.character(Player::FIRST)?;
     let handle = game
         .session
-        .world
-        .runtime
+        .world()
+        .runtime()
         .handle(hero.stable())
         .expect("live character");
-    let page = game.session.world.runtime.latest().expect("published pair");
+    let page = game.session.world().latest().expect("published pair");
     let from = super::sprite_pose(
         page.previous_component::<super::Stored<Transform2d>>(handle)
             .unwrap()
@@ -148,7 +148,7 @@ fn verify_picture(
         .primary()
         .value::<Witness>()
         .expect("proof frame function ran");
-    let state = &game.session.world.authority.state;
+    let state = game.session.world().state();
     let scene_tick = state
         .tick_number(tick)
         .saturating_sub(state.stage.scene_entered);

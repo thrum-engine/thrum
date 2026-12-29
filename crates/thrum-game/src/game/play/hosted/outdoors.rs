@@ -122,7 +122,7 @@ fn missing(game: crate::game::PublishedView<'_>) -> Result<(), String> {
         .to_string()
     };
     #[cfg(not(feature = "weather"))]
-    if game.definition.weather {
+    if game.definition.weather() {
         return Err(refusal("scene.weather", "weather"));
     }
     #[cfg(not(feature = "water"))]
@@ -232,7 +232,8 @@ impl Outdoors {
             return false;
         }
         #[cfg(feature = "weather")]
-        return outside.is_some_and(|drawing| drawing.clouds.is_some() == game.definition.weather);
+        return outside
+            .is_some_and(|drawing| drawing.clouds.is_some() == game.definition.weather());
         #[cfg(not(feature = "weather"))]
         outside.is_some()
     }

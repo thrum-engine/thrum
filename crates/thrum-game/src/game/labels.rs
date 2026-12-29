@@ -55,7 +55,7 @@ impl super::FrameDriver<'_> {
         #[cfg(not(thrum_flat))]
         let extent = viewport.unwrap_or(DEFAULT_VIEWPORT);
         #[cfg(not(thrum_flat))]
-        let view = &self.definition.views[state.stage.scene];
+        let view = &self.definition.views()[state.stage.scene];
         let sight = match screen.view3d {
             #[cfg(not(thrum_flat))]
             Some(seen) if view.camera3d.is_some() => Sight::Deep {

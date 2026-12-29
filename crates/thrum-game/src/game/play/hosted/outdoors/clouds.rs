@@ -30,7 +30,7 @@ pub(super) fn prepare(
     game: crate::game::PublishedView<'_>,
     scene: &mut SyntheticScene,
 ) -> Result<Option<(Clouds, Shade)>, GameError> {
-    if !game.definition.weather {
+    if !game.definition.weather() {
         return Ok(None);
     }
     let refuse = |error: thrum_clouds::Error| FrameError::Scene(error.to_string());

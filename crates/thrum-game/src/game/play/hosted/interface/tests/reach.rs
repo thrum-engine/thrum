@@ -56,8 +56,8 @@ impl Shown {
     /// One that has shown nothing yet.
     pub(super) fn fresh(game: Game, extent: [u32; 2], density: f64) -> Self {
         let mut game = game.test().expect("test fixture");
-        game.session.hosted = true;
-        let mut display = Display::new(&game.definition.theme).expect("interface");
+        game.session.services_mut().hosted = true;
+        let mut display = Display::new(&game.definition.theme()).expect("interface");
         display.output(OutputMetrics {
             extent,
             density,

@@ -27,7 +27,7 @@ impl TestGame {
     ))]
     pub(super) fn has_settings(&self) -> bool {
         !self.presentation.local_settings().is_empty()
-            || !self.definition.shared_settings.is_empty()
+            || !self.definition.shared_settings().is_empty()
     }
 
     pub(super) fn initialize_settings(&mut self) -> Result {
@@ -58,9 +58,9 @@ impl TestGame {
             })?;
         }
         if shared {
-            for setting in &self.definition.shared_settings {
+            for setting in self.definition.shared_settings() {
                 panel.register(Owner::Shared(*setting), |panel| {
-                    setting.declare(&self.session.world.authority.state.resources, &[], panel)
+                    setting.declare(&self.session.world().state().resources, &[], panel)
                 })?;
             }
         }
@@ -72,7 +72,7 @@ impl TestGame {
     pub(super) fn settings_moved(&self) -> Result<Vec<(String, [serde_json::Value; 2])>> {
         let values = |resources: &crate::runtime::Resources| -> Result<Vec<serde_json::Value>> {
             let mut panel = Panel::collecting_clamps();
-            for setting in &self.definition.shared_settings {
+            for setting in self.definition.shared_settings() {
                 panel.register(Owner::Shared(*setting), |panel| {
                     setting.declare(resources, &[], panel)
                 })?;
@@ -83,8 +83,8 @@ impl TestGame {
             let rows = list["controls"].as_array_mut();
             Ok(rows.map_or_default(std::mem::take))
         };
-        let now = values(&self.session.world.authority.state.resources)?;
-        let started = values(&self.session.world.global_resources)?;
+        let now = values(&self.session.world().state().resources)?;
+        let started = values(self.session.world().global_resources())?;
         let moved = now
             .into_iter()
             .zip(started)
@@ -109,8 +109,8 @@ impl TestGame {
             return Err(crate::Error::invalid(key, "no shared setting at that key"));
         };
         let next = (setting.edit)(
-            &self.session.world.authority.state.resources,
-            &self.session.inputs.settings,
+            &self.session.world().state().resources,
+            &self.session.controls().inputs.settings,
             field,
             SettingValue::Number(value),
         )?;
@@ -134,13 +134,13 @@ impl TestGame {
 
     /// Keep this player's options in a file, and take up what it holds.
     pub(crate) fn use_settings(&mut self, file: KeptFile) -> Result {
-        self.session.settings_storage.file = file;
+        self.session.services_mut().settings_storage.file = file;
         let options = self.chosen();
         if options.local.is_empty() && options.shared.is_empty() {
             // The file belongs to a build that has some. This one neither reads nor writes it.
             return Ok(());
         }
-        let held = self.session.settings_storage.read();
+        let held = self.session.services().settings_storage.read();
         self.restore_settings(held, Owner::is_option)
     }
 
@@ -154,8 +154,9 @@ impl TestGame {
         let panel = from.settings_panel(false)?;
         let values = self
             .session
+            .services_mut()
             .settings_storage
-            .carry_on(&mut from.session.settings_storage, &panel);
+            .carry_on(&mut from.session.services_mut().settings_storage, &panel);
         // The world comes over whole, or begins with its options, so only what stands on this
         // screen is taken up here.
         self.restore_settings(Ok(values), |owner| matches!(owner, Owner::Local(_)))
@@ -192,7 +193,7 @@ impl TestGame {
     fn chosen(&self) -> Chosen<'_> {
         let own_world = self.changes_the_world();
         let local = self.presentation.local_settings().iter().copied();
-        let shared = self.definition.shared_settings.iter().copied();
+        let shared = self.definition.shared_settings().iter().copied();
         Chosen {
             local: local
                 .filter(|setting| Owner::Local(*setting).is_option())
@@ -201,8 +202,8 @@ impl TestGame {
                 .filter(|setting| own_world && Owner::Shared(*setting).is_option())
                 .collect(),
             screen: self.presentation.primary(),
-            world: &self.session.world.authority.state.resources,
-            queued: &self.session.inputs.settings,
+            world: &self.session.world().state().resources,
+            queued: &self.session.controls().inputs.settings,
         }
     }
 
@@ -218,7 +219,11 @@ impl TestGame {
             Ok(stored) => {
                 for (key, value) in stored {
                     let Some(owner) = panel.owner(&key) else {
-                        self.session.settings_storage.carried.insert(key, value);
+                        self.session
+                            .services_mut()
+                            .settings_storage
+                            .carried
+                            .insert(key, value);
                         continue;
                     };
                     if !takes(owner) {
@@ -244,8 +249,8 @@ impl TestGame {
             Err(error) => unread.push(error.why()),
         }
         if !unread.is_empty() {
-            let kept = self.session.settings_storage.file.keep_aside();
-            self.session.warnings.push(format!(
+            let kept = self.session.services().settings_storage.file.keep_aside();
+            self.session.warnings().push(format!(
                 "T0315: settings: this game cannot read what is kept, so it uses its defaults there: {}. It is kept as {kept} when the settings are next written.",
                 unread.join("; ")
             ));
@@ -254,8 +259,8 @@ impl TestGame {
     }
 
     pub(super) fn persist_settings(&mut self) -> Result {
-        if self.session.settings_storage.file.is_kept() {
-            let mut storage = std::mem::take(&mut self.session.settings_storage);
+        if self.session.services().settings_storage.file.is_kept() {
+            let mut storage = std::mem::take(&mut self.session.services_mut().settings_storage);
             let options = self.chosen();
             let kept = if storage.changed(&options) {
                 storage.checkpoint(&options);
@@ -263,12 +268,12 @@ impl TestGame {
             } else {
                 Ok(())
             };
-            self.session.settings_storage = storage;
+            self.session.services_mut().settings_storage = storage;
             kept?;
         }
-        if let Some(why) = self.session.settings_storage.file.failure() {
+        if let Some(why) = self.session.services().settings_storage.file.failure() {
             self.session
-                .warnings
+                .warnings()
                 .push(format!("T0316: settings could not be kept: {why}."));
         }
         Ok(())
@@ -277,6 +282,7 @@ impl TestGame {
     pub(super) fn queue_setting(&mut self, value: ValueRef) {
         if let Some(waiting) = self
             .session
+            .controls_mut()
             .inputs
             .settings
             .iter_mut()
@@ -284,7 +290,7 @@ impl TestGame {
         {
             *waiting = value;
         } else {
-            self.session.inputs.settings.push(value);
+            self.session.controls_mut().inputs.settings.push(value);
         }
     }
 
@@ -320,7 +326,7 @@ impl TestGame {
             Owner::Local(setting) => {
                 #[cfg(feature = "multiplayer")]
                 if matches!(
-                    self.session.match_screen,
+                    self.session.network().match_screen,
                     Some(super::multiplayer::MatchScreen::NoWindow)
                 ) {
                     return Err(crate::Error::invalid(
@@ -336,13 +342,16 @@ impl TestGame {
                 self.check_shared_setting_authority(key)?;
                 #[cfg(all(feature = "dev", feature = "multiplayer"))]
                 if let Some(id) = dev_id
-                    && !matches!(self.session.dev_access, crate::game::dev::Access::Solo)
+                    && !matches!(
+                        self.session.network().dev_access,
+                        crate::game::dev::Access::Solo
+                    )
                 {
                     // Validate the request now, then resolve the rest of the
                     // group against the state available when the action is sent.
                     drop((setting.edit)(
-                        &self.session.world.authority.state.resources,
-                        &self.session.inputs.settings,
+                        &self.session.world().state().resources,
+                        &self.session.controls().inputs.settings,
                         field,
                         value,
                     )?);
@@ -357,16 +366,19 @@ impl TestGame {
                         .find(|row| row["key"] == key)
                         .ok_or_else(|| crate::Error::invalid(key, "no such control"))?["value"]
                         .clone();
-                    if let Some(link) = &mut self.session.dev_link {
+                    if let Some(link) = self.session.link_mut() {
                         link.edits.wait(id, key.to_owned(), Some(accepted));
                     }
-                    self.session.match_settings.queue(setting, field, value, id);
+                    self.session
+                        .network_mut()
+                        .match_settings
+                        .queue(setting, field, value, id);
                     return Ok(owner);
                 }
                 let _ = dev_id;
                 let value = (setting.edit)(
-                    &self.session.world.authority.state.resources,
-                    &self.session.inputs.settings,
+                    &self.session.world().state().resources,
+                    &self.session.controls().inputs.settings,
                     field,
                     value,
                 )?;
@@ -378,7 +390,7 @@ impl TestGame {
 
     #[cfg(feature = "multiplayer")]
     pub(super) fn check_shared_setting_authority(&self, key: &str) -> Result {
-        match self.session.match_screen {
+        match self.session.network().match_screen {
             None => Ok(()),
             Some(super::multiplayer::MatchScreen::NoWindow) => Err(crate::Error::invalid(
                 key,
@@ -396,9 +408,8 @@ impl TestGame {
                 if windowless {
                     let lowest = self
                         .session
-                        .world
-                        .authority
-                        .state
+                        .world()
+                        .state()
                         .players
                         .roster
                         .iter()

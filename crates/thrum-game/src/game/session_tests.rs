@@ -94,9 +94,13 @@ fn rewind_disposes_of_uncommitted_requests() -> Result {
         .outbox
         .get_mut()
         .push_back(mark(Player::FIRST));
-    game.session.inputs.settings.push(Arc::new(Score(88)));
+    game.session
+        .controls_mut()
+        .inputs
+        .settings
+        .push(Arc::new(Score(88)));
     game.rewind(1)?;
-    assert!(game.session.inputs.settings.is_empty());
+    assert!(game.session.controls().inputs.settings.is_empty());
     assert!(
         game.presentation
             .primary_mut()
@@ -245,46 +249,41 @@ fn one_trip_keeps_successes_in_order_and_never_takes_a_guests_checkpoint() -> Re
         .save(|| Score(0))
         .scene(|scene: &mut Scene| scene.rules(make_one))
         .test()?;
-    let run = &mut game.session;
-    let input = || AdmittedInput::check(&run.inputs);
+    let session = &mut game.session;
+    let inputs = session.controls().inputs.clone();
+    let input = || AdmittedInput::check(&inputs);
     let policy = CommitPolicy {
         checkpoints: true,
         digest: true,
     };
-    let first = run
-        .world
-        .advance(input()?, true, policy, &mut run.outputs)?;
-    let next = run.world.advance(
+    let first = session.advance(input()?, true, policy)?;
+    let next = session.advance(
         input()?,
         false,
         CommitPolicy {
             checkpoints: false,
             digest: false,
         },
-        &mut run.outputs,
     )?;
-    assert_eq!(run.world.candidate.save_requests.len(), 1);
-    let digest = run
-        .world
-        .runtime
-        .world_digest(&run.world.authority.state, |_, _| {})
+    assert_eq!(session.world().candidate().save_requests.len(), 1);
+    let digest = session
+        .world()
+        .runtime()
+        .world_digest(&session.world().authority().state, |_, _| {})
         .unwrap();
-    assert!(
-        run.world
-            .advance(input()?, false, policy, &mut run.outputs)
-            .is_err()
-    );
-    assert_eq!(run.world.runtime.endpoint(), next);
+    assert!(session.advance(input()?, false, policy).is_err());
+    assert_eq!(session.world().runtime().endpoint(), next);
     assert_eq!(
-        run.world
-            .runtime
-            .world_digest(&run.world.authority.state, |_, _| {})
+        session
+            .world()
+            .runtime()
+            .world_digest(&session.world().authority().state, |_, _| {})
             .unwrap(),
         digest
     );
-    assert_eq!(run.outputs.pending(), 2);
+    assert_eq!(session.outputs().pending(), 2);
     for (endpoint, saved) in [(first, true), (next, false)] {
-        let record = run.outputs.take();
+        let record = session.outputs().take();
         assert_eq!(record.endpoint, endpoint);
         assert_eq!(record.digest.is_some(), saved);
         assert_eq!(record.published.is_some(), saved);
@@ -292,9 +291,9 @@ fn one_trip_keeps_successes_in_order_and_never_takes_a_guests_checkpoint() -> Re
         let pulses = record.fresh_emissions.read::<Pulse>();
         assert_eq!(pulses.len(), 1);
         assert_eq!(pulses[0].0, endpoint.tick());
-        run.outputs.recycle(record);
+        session.outputs().recycle(record);
     }
-    assert_eq!(run.outputs.pending(), 0);
+    assert_eq!(session.outputs().pending(), 0);
     Ok(())
 }
 
@@ -387,12 +386,17 @@ fn a_reconnect_stay_cannot_occupy_a_public_slot() -> Result {
         .with_saved(Score(6))
         .start()?;
     game.session
-        .saves
+        .saves_mut()
         .storage
         .keep_bytes(STAY_SLOT, b"stay".to_vec());
     assert_eq!(game.slot::<Score>(slot), Loaded::Ready(Score(6)));
     assert_eq!(
-        game.session.saves.storage.slot_bytes(STAY_SLOT)?.unwrap().0,
+        game.session
+            .saves()
+            .storage
+            .slot_bytes(STAY_SLOT)?
+            .unwrap()
+            .0,
         b"stay"
     );
     assert!(Slot::new(STAY_SLOT.name()).check().is_err());
@@ -518,13 +522,13 @@ fn a_rejected_image_cannot_lend_its_tick_or_entities_to_fallback() -> Result {
     let mut previous = room().test()?;
     previous.step_ticks(5)?;
     // The column directory is intact. Only the SDK allocator's counter is inconsistent.
-    previous.session.world.authority.state.next_entity = 0;
+    previous.session.world_mut().corrupt_identity_counter();
     let transfer = previous.__take_reload_handoff()?;
     let (fallback, kept, reason, _, _) = room().__start_for_reload(&transfer)?;
     assert!(!kept);
     assert!(reason.is_some_and(|why| why.contains("identity counter")));
     assert_eq!(fallback.committed_tick(), 0);
-    assert_eq!(fallback.session.world.runtime.len(), 1);
+    assert_eq!(fallback.session.world().runtime().len(), 1);
     assert_eq!(fallback.digest(), fresh.digest());
     Ok(())
 }

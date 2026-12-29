@@ -13,7 +13,7 @@ impl Source {
             return game.trace_paint().cloned();
         }
         let mut interface = interface.borrow_mut();
-        if game.session.record.recording.is_some()
+        if game.session.record().recording.is_some()
             && let Some(layout) = interface.recorded_layout()
         {
             game.observe_layout(layout);
@@ -31,7 +31,7 @@ impl Source {
         #[cfg(not(thrum_flat))]
         let cover = self.assets.loading.as_ref();
         #[cfg(not(thrum_flat))]
-        let cover = cover.and_then(|loading| loading.borrow_mut().cover(&game.definition.name));
+        let cover = cover.and_then(|loading| loading.borrow_mut().cover(game.definition.name()));
         #[cfg(not(thrum_flat))]
         let groups = cover
             .as_ref()

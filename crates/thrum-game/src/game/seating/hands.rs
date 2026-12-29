@@ -34,7 +34,7 @@ impl TestGame {
     )]
     fn in_a_match(&self) -> bool {
         #[cfg(feature = "multiplayer")]
-        return self.session.match_screen.is_some();
+        return self.session.network().match_screen.is_some();
         #[cfg(not(feature = "multiplayer"))]
         false
     }
@@ -55,7 +55,7 @@ impl TestGame {
         let seat = || self.free_seat().is_some() || self.nobodys(&self.input_roster()).is_some();
         Room {
             alone,
-            menus: !self.definition.views[self.session.world.authority.state.stage.scene].players,
+            menus: !self.definition.views()[self.session.world().state().stage.scene].players,
             seat: !alone && seat(),
             own: self.presentation.primary().seats.own.get(),
             modal: self.presentation.primary().interface.borrow().modal(),
@@ -66,8 +66,8 @@ impl TestGame {
     fn free_seat(&self) -> Option<usize> {
         let limit = self
             .session
-            .world
-            .candidate
+            .world()
+            .candidate()
             .seat_limit
             .unwrap_or(FIRST_SEATS);
         self.input_roster().person_seat(limit)
@@ -97,7 +97,7 @@ impl TestGame {
                 return;
             };
             let join = RosterChange::Join { seat, bot: false };
-            self.session.inputs.roster.push(join);
+            self.session.controls_mut().inputs.roster.push(join);
             roster.enter(seat, false)
         };
         let input = self.presentation.primary().input.for_a_friend();
@@ -135,7 +135,11 @@ impl TestGame {
                 Wish::Join(pad) => self.sit_down(pad),
                 Wish::Leave(player) => {
                     if !self.in_a_match() && self.stand_up(player) {
-                        self.session.inputs.roster.push(RosterChange::Leave(player));
+                        self.session
+                            .controls_mut()
+                            .inputs
+                            .roster
+                            .push(RosterChange::Leave(player));
                     }
                 }
             }
@@ -239,9 +243,8 @@ impl TestGame {
             let seat = self.presentation.primary().input.friends.len() + 1;
             let occupant = self
                 .session
-                .world
-                .authority
-                .state
+                .world()
+                .state()
                 .players
                 .roster
                 .occupant(seat.min(PLACES - 1));
@@ -301,7 +304,8 @@ impl TestGame {
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(in crate::game) fn carry_seats(&mut self, from: &mut Self) {
-        self.session.pretended = std::mem::take(&mut from.session.pretended);
+        self.session.controls_mut().pretended =
+            std::mem::take(&mut from.session.controls_mut().pretended);
         if self.in_a_match() || from.in_a_match() {
             return;
         }
@@ -331,12 +335,13 @@ impl TestGame {
     pub(in crate::game) fn pretend_pad(&mut self, id: PadId, reading: PadReading) {
         let known = self
             .session
+            .controls_mut()
             .pretended
             .iter_mut()
             .find(|(known, _)| *known == id);
         match known {
             Some((_, known)) => *known = reading,
-            None => self.session.pretended.push((id, reading)),
+            None => self.session.controls_mut().pretended.push((id, reading)),
         }
     }
 
@@ -358,9 +363,9 @@ impl TestGame {
     }
 
     fn hand_test_pads(&mut self) {
-        let pads = std::mem::take(&mut self.session.pretended);
+        let pads = std::mem::take(&mut self.session.controls_mut().pretended);
         self.hand_pads(&pads, &mut bare);
-        self.session.pretended = pads;
+        self.session.controls_mut().pretended = pads;
     }
 
     /// Plug one more pad into this machine. Nobody plays with it until something on it is pressed.
@@ -379,8 +384,8 @@ impl TestGame {
     /// }
     /// ```
     pub fn plug_in_pad(&mut self) -> PadId {
-        self.session.pads_made += 1;
-        let id = PadId::new(PadId::PRETENDED + 64 + self.session.pads_made);
+        self.session.controls_mut().pads_made += 1;
+        let id = PadId::new(PadId::PRETENDED + 64 + self.session.controls().pads_made);
         self.pretend_pad(
             id,
             PadReading {
@@ -401,7 +406,10 @@ impl TestGame {
     /// game.unplug(pad);
     /// ```
     pub fn unplug(&mut self, pad: PadId) {
-        self.session.pretended.retain(|(id, _)| *id != pad);
+        self.session
+            .controls_mut()
+            .pretended
+            .retain(|(id, _)| *id != pad);
         self.hand_test_pads();
     }
 
@@ -436,7 +444,7 @@ pub struct TestPad<'t> {
 
 impl TestPad<'_> {
     fn change(&mut self, change: impl FnOnce(&mut PadReading)) {
-        let pads = &mut self.game.session.pretended;
+        let pads = &mut self.game.session.controls_mut().pretended;
         if let Some((_, reading)) = pads.iter_mut().find(|(id, _)| *id == self.id) {
             change(reading);
             self.game.hand_test_pads();

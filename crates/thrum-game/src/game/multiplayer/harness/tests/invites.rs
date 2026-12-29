@@ -80,7 +80,7 @@ fn table(factory: fn() -> Game, service: &TestService) -> TestMatch {
 }
 
 fn hosted_code(table: &mut TestMatch, peer: Peer) -> String {
-    match table.peer(peer).session.connection.state.clone() {
+    match table.peer(peer).session.network().connection.state.clone() {
         SessionState::Hosting {
             invite: Some(invite),
             ..
@@ -115,7 +115,7 @@ fn host_yields_a_code_and_two_peers_join_by_it() {
     assert_eq!(table.host().players().count(), 3);
     for peer in [first, second] {
         assert!(matches!(
-            table.peer(peer).session.connection.state,
+            table.peer(peer).session.network().connection.state,
             SessionState::Playing
         ));
         assert!(table.peer(peer).screen().has_text(&code));
@@ -293,12 +293,20 @@ fn without_a_service_the_game_hosts_and_joins_by_ticket() {
     let peer = table.join(Link::default()).unwrap();
     table.step_for(seconds(0.5)).unwrap();
     assert_eq!(table.host().players().count(), 2);
-    assert!(table.peer(peer).session.connection.service.is_none());
+    assert!(
+        table
+            .peer(peer)
+            .session
+            .network()
+            .connection
+            .service
+            .is_none()
+    );
     assert!(table.digests_agree());
     let error = table.host_by_service(Link::default()).unwrap_err();
     assert!(error.to_string().contains("no service"), "{error}");
     let solo = no_service().test().unwrap();
-    assert!(solo.session.connection.service.is_none());
+    assert!(solo.session.network().connection.service.is_none());
     println!("With no service named the match hosts and joins by ticket");
 }
 
@@ -315,7 +323,7 @@ fn invite_links_keep_the_page_path_and_without_a_page_the_button_copies_the_code
         let SessionState::Hosting {
             invite: Some(invite),
             ..
-        } = game.session.connection.state.clone()
+        } = game.session.network().connection.state.clone()
         else {
             unreachable!()
         };

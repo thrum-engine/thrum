@@ -4,23 +4,24 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use thrum_core::sim::{CrewPolicy, GameRuntime, RuntimeHistory};
+use crate::run::WorldRun;
+use thrum_core::sim::{CrewPolicy, GameRuntime};
 
 use crate::{
     Component, Data, Entities, Entity, Error, Event, Filter, PhaseType, ResMut, Resource, Result,
     Scene, SceneType, Seconds, Spawn,
-    frame::{FrameTable, events::Keep},
+    frame::events::Keep,
     names::type_name,
     player::{AdmittedInput, FIRST_SEATS, Roster, RosterChange, SEAT_COUNT, TickInputs},
     prefab::{Authored, Fields},
     rule::{
-        Invocation, ReadContextParts, RuleFunction, RuleNames, RuleOrigin, RuleShape,
+        Invocation, ReadContextParts, RuleFunction, RuleOrigin, RuleShape,
         access::{Bindings, Column},
         params::Context,
     },
     runtime::{
-        Authority, AuthorityState, Candidate, CommitPolicy, CommittedTickRecord, EventBuffers,
-        Operation, Transition, TripOutputs, ValueRef, history_error, operation_result,
+        Authority, AuthorityState, CommitPolicy, CommittedTickRecord, EventBuffers, Operation,
+        Transition, ValueRef,
     },
     scene::{Definition, Program, SceneDescription, SceneNames},
     settings::For,
@@ -30,12 +31,14 @@ const DEFAULT_HISTORY: NonZeroUsize = NonZeroUsize::new(512).expect("positive hi
 
 mod admission;
 mod assets;
+mod definition;
+use definition::GameDefinition;
 mod host;
 mod seat;
 mod session;
 #[cfg(test)]
 mod session_tests;
-use session::SessionMode;
+use session::{RunSession, SessionMode};
 #[cfg(not(thrum_flat))]
 pub(crate) mod figures;
 #[doc(hidden)]
@@ -296,12 +299,6 @@ pub trait GamePart<G> {
 impl<G, F: FnOnce(G) -> G> GamePart<G> for F {
     fn apply(self, game: G) -> G {
         self(game)
-    }
-}
-
-impl GameDefinition {
-    fn rule_schedule(&self) -> serde_json::Value {
-        self.program.rule_schedule()
     }
 }
 
@@ -876,17 +873,6 @@ impl TestSetup {
     }
 }
 
-/// One deterministic world. A history always belongs to the runtime and permissions that produced it.
-struct WorldRun {
-    global_resources: crate::runtime::Resources,
-    runtime: GameRuntime<Authority>,
-    authority: Authority,
-    candidate: Candidate,
-    history: RuntimeHistory<AuthorityState, TickInputs>,
-    manual_names: RuleNames,
-    history_ticks: NonZeroUsize,
-}
-
 /// Immutable facts shared by a test and a bot. No edit, history or advance capability.
 struct Queries<'a> {
     state: &'a AuthorityState,
@@ -974,127 +960,6 @@ struct SaveCoordinator {
     restore: Option<save::Transfer>,
 }
 
-/// Owns admission, rewind, persistence and the mode in which a world advances.
-struct RunSession {
-    /// Output failures belong to the run even when no picture is requested.
-    warnings: Vec<String>,
-    outputs: TripOutputs,
-    #[cfg(feature = "multiplayer")]
-    unconfirmed: session::UnconfirmedGuessRing<EventBuffers>,
-    mode: SessionMode,
-    inbox: EventBuffers,
-    restart_warning: Option<String>,
-    /// The scene entry whose standing 3D level this code's own was refused in place of, and the
-    /// level the standing one was last brought up to.
-    #[cfg(feature = "dev")]
-    level_behind: Option<(u64, Vec<u8>)>,
-    /// What a tool held in the game before this one, until its link attaches here.
-    #[cfg(feature = "dev")]
-    held_before: Vec<dev::holds::Held>,
-    #[cfg(all(
-        feature = "dev",
-        thrum_play,
-        any(target_os = "macos", target_arch = "wasm32")
-    ))]
-    dev_entry: Option<fn() -> Game>,
-    reload_outcome: Option<reload::ReloadOutcome>,
-    pending_commands: Vec<crate::input::command::Message>,
-    inputs: TickInputs,
-    sampler: input::Sampler,
-    input_scene: Option<u64>,
-    /// The pads a test or a tool plugged in, beside those of the machine.
-    pretended: Vec<(crate::PadId, crate::__derive::PadReading)>,
-    pads_made: u64,
-    hosted: bool,
-    settings_storage: crate::settings::Storage,
-    bindings_store: crate::save::file::KeptFile,
-    #[cfg(feature = "multiplayer")]
-    match_screen: Option<multiplayer::MatchScreen>,
-    #[cfg(feature = "multiplayer")]
-    connection: multiplayer::screen::MatchConnection,
-    #[cfg(feature = "dev")]
-    dev_link: Option<Box<crate::dev::Connection>>,
-    #[cfg(all(feature = "dev", feature = "multiplayer"))]
-    dev_access: dev::Access,
-    #[cfg(all(feature = "dev", feature = "multiplayer"))]
-    match_settings: session::settings::MatchSettings,
-    #[cfg(all(feature = "dev", feature = "multiplayer"))]
-    pending_match_edits: std::collections::VecDeque<(recording::DevEdit, u64)>,
-    #[cfg(all(feature = "dev", feature = "multiplayer"))]
-    in_flight_edit_replies: std::collections::VecDeque<u64>,
-    #[cfg(all(feature = "dev", feature = "multiplayer"))]
-    match_network: dev::MatchNetworkState,
-    #[cfg(feature = "dev")]
-    dev_key: Option<crate::Key>,
-    world: seat::WorldSeat<WorldRun>,
-    record: RecordingState,
-    saves: SaveCoordinator,
-    /// Suppress repeated diagnostics about the running world.
-    idle: idle::Idle,
-}
-
-/// Validated declarations and stateless callbacks shared by runs of one installed game.
-struct GameDefinition {
-    program: Arc<Program>,
-    blueprint: thrum_core::sim::RuntimeBlueprint<Authority>,
-    defaults: crate::runtime::Resources,
-    persisted: Arc<[save::Persisted]>,
-    #[cfg(feature = "multiplayer")]
-    lobby_checkpoint: Option<multiplayer::lobby::Continue>,
-    #[cfg(not(thrum_flat))]
-    assets: assets::Assets,
-    #[cfg(feature = "dev")]
-    dev_key: Option<crate::Key>,
-    local_settings: Vec<crate::settings::Local>,
-    effects: Arc<std::collections::BTreeMap<u128, thrum_schema::effect::EffectSpec>>,
-    players: LocalPlayers,
-    look: crate::Look,
-    visible: bool,
-    reads_events: bool,
-    /// Includes every registered scene and the globals, even before a scene is entered.
-    #[cfg(any(
-        feature = "sound",
-        all(
-            thrum_play,
-            any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-        )
-    ))]
-    weather: bool,
-    #[cfg(not(thrum_flat))]
-    art: Art,
-    /// What startup diagnostics, the loading screen and match messages call the game.
-    name: String,
-    /// The line that names the game's look.
-    #[cfg(feature = "dev")]
-    look_made: crate::ids::location::Made,
-    rules_digest: Option<&'static str>,
-    /// Entry points for this build, including the files a listener can load.
-    #[cfg(any(
-        feature = "sound",
-        all(
-            feature = "dev",
-            thrum_play,
-            any(target_os = "macos", target_arch = "wasm32")
-        )
-    ))]
-    rules_module: Option<RulesModule>,
-    capacity: usize,
-    captures: Vec<save::Capture>,
-    frames: FrameTable,
-    views: Vec<screen::SceneView>,
-    /// How the interface looks.
-    theme: crate::Theme,
-    shared_settings: Vec<crate::settings::Shared>,
-    #[cfg(feature = "multiplayer")]
-    multiplayer: Option<Multiplayer>,
-    #[cfg(feature = "multiplayer")]
-    match_identity: Option<thrum_core::sim::RuleSetIdentity>,
-    #[cfg(feature = "multiplayer")]
-    lobby_start: Option<ValueRef>,
-    #[cfg(feature = "multiplayer")]
-    lobby_selector: Option<multiplayer::lobby::SetupSelector>,
-}
-
 /// What an extractor may see. The index, page, hierarchy, resources and
 /// animation clock all belong to one publication, even while the world runs.
 #[derive(Clone, Copy)]
@@ -1141,8 +1006,8 @@ impl TestGame {
     fn render_setup(&self) -> RenderSetup<'_> {
         RenderSetup {
             view: self.published_view(),
-            crew: self.session.world.runtime.crew_policy(),
-            cars: self.definition.art.cars,
+            crew: self.session.world().runtime().crew_policy(),
+            cars: self.definition.art().cars,
         }
     }
 }
@@ -1210,13 +1075,13 @@ impl TestGame {
     /// assert_eq!(game.level2d().piece_count(), 0);
     /// ```
     pub fn level2d(&self) -> crate::Level2d<'_> {
-        let state = &self.session.world.authority.state;
+        let state = self.session.world().state();
         crate::Level2d::view(
             &state.environment.level_built.0,
             &[],
             state.environment.level.count(),
             None,
-            crate::Num::ratio(1, u64::from(self.definition.program.rate())),
+            crate::Num::ratio(1, u64::from(self.definition.program().rate())),
         )
     }
 
@@ -1233,8 +1098,8 @@ impl TestGame {
     #[cfg(not(thrum_flat))]
     pub fn level3d(&self) -> crate::Level3d<'_> {
         self.session
-            .world
-            .queries(&self.session.inputs.roster)
+            .world()
+            .queries(&self.session.controls().inputs.roster)
             .level3d()
     }
 
@@ -1246,9 +1111,22 @@ impl TestGame {
     /// assert_eq!(game.level_builds(), 0);
     /// ```
     pub fn level_builds(&self) -> u64 {
-        let flat = self.session.world.candidate.derived.level_cache.builds();
+        let flat = self
+            .session
+            .world()
+            .candidate()
+            .derived
+            .level_cache
+            .builds();
         #[cfg(not(thrum_flat))]
-        let flat = flat + self.session.world.candidate.derived.level3d_cache.builds();
+        let flat = flat
+            + self
+                .session
+                .world()
+                .candidate()
+                .derived
+                .level3d_cache
+                .builds();
         flat
     }
 
@@ -1264,7 +1142,7 @@ impl TestGame {
     /// ```
     pub fn content<T: crate::ContentType>(&self, id: crate::Id<T>) -> Result<&T> {
         self.definition
-            .program
+            .program()
             .content
             .read()
             .by_id(id)
@@ -1329,10 +1207,11 @@ impl TestGame {
 
     fn request_pause_for(&mut self, player: crate::Player, ask: crate::runtime::PauseAsk) {
         // Keep one overflow request so admission can report the refusal once.
-        if self.session.inputs.pause.len() > TickInputs::MAX_PAUSES {
+        if self.session.controls().inputs.pause.len() > TickInputs::MAX_PAUSES {
             return;
         }
         self.session
+            .controls_mut()
             .inputs
             .pause
             .push(crate::runtime::PauseRequest { player, ask });
@@ -1353,7 +1232,7 @@ impl TestGame {
     /// # Ok::<(), thrum::Error>(())
     /// ```
     pub fn offer<T: Data>(&self, player: crate::Player) -> Option<crate::Pending<T>> {
-        self.session.world.authority.state.offers.pending(player)
+        self.session.world().state().offers.pending(player)
     }
 
     /// Read the current players.
@@ -1364,7 +1243,7 @@ impl TestGame {
     /// assert_eq!(game.players().host(), Player::FIRST);
     /// ```
     pub fn players(&self) -> crate::Players<'_> {
-        crate::Players(&self.session.world.authority.state.players.roster)
+        crate::Players(&self.session.world().state().players.roster)
     }
 
     /// Admit a person in the next tick and return the reserved identity.
@@ -1403,8 +1282,8 @@ impl TestGame {
         let mut roster = self.input_roster();
         let limit = self
             .session
-            .world
-            .candidate
+            .world()
+            .candidate()
             .seat_limit
             .unwrap_or(FIRST_SEATS);
         let seat = if bot {
@@ -1421,6 +1300,7 @@ impl TestGame {
             )
         })?;
         self.session
+            .controls_mut()
             .inputs
             .roster
             .push(RosterChange::Join { seat, bot });
@@ -1428,8 +1308,8 @@ impl TestGame {
     }
 
     fn input_roster(&self) -> Roster {
-        let mut roster = self.session.world.authority.state.players.roster.clone();
-        for change in &self.session.inputs.roster {
+        let mut roster = self.session.world().state().players.roster.clone();
+        for change in &self.session.controls().inputs.roster {
             change.preview(&mut roster);
         }
         roster
@@ -1445,7 +1325,11 @@ impl TestGame {
     /// assert_eq!(game.players().status(Player::FIRST), PlayerStatus::Gone);
     /// ```
     pub fn leave(&mut self, player: crate::Player) {
-        self.session.inputs.roster.push(RosterChange::Leave(player));
+        self.session
+            .controls_mut()
+            .inputs
+            .roster
+            .push(RosterChange::Leave(player));
     }
 
     /// Have this player go away in the next tick, retaining their seat.
@@ -1458,7 +1342,11 @@ impl TestGame {
     /// assert!(matches!(game.players().status(Player::FIRST), PlayerStatus::Away { .. }));
     /// ```
     pub fn away(&mut self, player: crate::Player) {
-        self.session.inputs.roster.push(RosterChange::Away(player));
+        self.session
+            .controls_mut()
+            .inputs
+            .roster
+            .push(RosterChange::Away(player));
     }
 
     /// Have this player return to their seat in the next tick.
@@ -1473,7 +1361,11 @@ impl TestGame {
     /// assert_eq!(game.players().status(Player::FIRST), PlayerStatus::Here);
     /// ```
     pub fn back(&mut self, player: crate::Player) {
-        self.session.inputs.roster.push(RosterChange::Back(player));
+        self.session
+            .controls_mut()
+            .inputs
+            .roster
+            .push(RosterChange::Back(player));
     }
 
     /// Read this player's current character.
@@ -1488,8 +1380,8 @@ impl TestGame {
     /// ```
     pub fn character(&self, player: crate::Player) -> Result<Entity> {
         self.session
-            .world
-            .queries(&self.session.inputs.roster)
+            .world()
+            .queries(&self.session.controls().inputs.roster)
             .character(player)
     }
 
@@ -1508,17 +1400,15 @@ impl TestGame {
     /// assert_eq!(game.digest(), before);
     /// ```
     pub fn replay_next(&mut self) -> Result<bool> {
-        let stepped = self.session.world.replay_next(&mut self.session.outputs)?;
+        let stepped = self.session.replay_next()?;
         if stepped {
-            let mut committed = self.session.outputs.take();
+            let mut committed = self.session.outputs().take();
             self.collect_step_events(&mut committed);
             self.settle_seats();
             self.settle_replay(&committed.save_requests);
-            self.session.outputs.recycle(committed);
+            self.session.outputs().recycle(committed);
             self.rejoin_recording();
-            self.session
-                .sampler
-                .resume(&self.session.world.authority.state.players.input);
+            self.session.resume_controls();
             self.sync_input_state();
             #[cfg(feature = "dev")]
             self.publish_dev_tick();
@@ -1534,24 +1424,23 @@ impl TestGame {
         #[cfg(not(feature = "multiplayer"))]
         let publish = true;
         #[cfg(feature = "multiplayer")]
-        let checkpoints = matches!(self.session.mode, SessionMode::MatchHost { .. });
+        let checkpoints = matches!(self.session.mode(), SessionMode::MatchHost { .. });
         #[cfg(not(feature = "multiplayer"))]
         let checkpoints = false;
-        self.session.world.advance(
+        self.session.advance(
             AdmittedInput::check(input)?,
             publish,
             CommitPolicy {
                 checkpoints,
                 digest: false,
             },
-            &mut self.session.outputs,
         )?;
-        let mut committed = self.session.outputs.take();
+        let mut committed = self.session.outputs().take();
         self.collect_step_events(&mut committed);
         if checkpoints {
             self.save_committed_requests(&committed.save_requests);
         }
-        self.session.outputs.recycle(committed);
+        self.session.outputs().recycle(committed);
         self.sync_input_state();
         Ok(())
     }
@@ -1568,7 +1457,7 @@ impl TestGame {
         } else {
             if committed.entering {
                 self.presentation
-                    .finish_scene(&self.definition, self.session.hosted);
+                    .finish_scene(&self.definition, self.session.services().hosted);
             }
             if let Some(published) = committed.published.take() {
                 self.presentation.accept_publication(published);
@@ -1580,23 +1469,16 @@ impl TestGame {
         }
         let read = self
             .session
-            .mode
+            .mode_mut()
             .deliver(committed.fresh_emissions.lengths());
-        if !self.session.hosted && read {
-            self.session.inbox.collect(&mut committed.fresh_emissions);
+        if !self.session.services().hosted && read {
+            self.session.inbox().collect(&mut committed.fresh_emissions);
         }
     }
 
     fn record_pose_cuts(&mut self) {
-        self.presentation.accept_pose_cuts(
-            self.session
-                .world
-                .authority
-                .state
-                .hierarchy
-                .cuts
-                .identities(),
-        );
+        self.presentation
+            .accept_pose_cuts(self.session.world().state().hierarchy.cuts.identities());
     }
 
     fn collect_frame_events(&mut self, sent: &CommittedTickRecord) {
@@ -1608,15 +1490,14 @@ impl TestGame {
             #[cfg(feature = "multiplayer")]
             screens[0].predicted_events.reset();
             let before = events.counts_through(tick.checked_sub(1));
-            for callback in &self.definition.frames[self.session.world.authority.state.stage.scene]
-            {
+            for callback in &self.definition.frames()[self.session.world().state().stage.scene] {
                 for screen in screens.iter_mut() {
                     callback.enter_scene(screen, tick, &before);
                 }
             }
         }
         let skip = sent.unseen_from();
-        let capacity = self.definition.program.rate() as usize;
+        let capacity = self.definition.program().rate() as usize;
         #[cfg(feature = "multiplayer")]
         if let Some(ranges) = &sent.control_emissions {
             let ahead = &screens[0].predicted_events;
@@ -1661,7 +1542,7 @@ impl TestGame {
     /// # Errors
     /// A rule or transition refused one of the ticks.
     pub fn step_for(&mut self, time: Seconds) -> Result {
-        self.step_ticks(time.ticks(self.definition.program.rate()))
+        self.step_ticks(time.ticks(self.definition.program().rate()))
     }
 
     #[doc = harness_example!("Advance to the first state accepted by the predicate, within the time limit.", "let start = game.digest();", "game.step_until(seconds(2), |game| Ok(game.digest() != start)).unwrap();")]
@@ -1675,7 +1556,7 @@ impl TestGame {
         if condition(self)? {
             return Ok(());
         }
-        for _ in 0..limit.ticks(self.definition.program.rate()) {
+        for _ in 0..limit.ticks(self.definition.program().rate()) {
             self.step()?;
             if condition(self)? {
                 return Ok(());
@@ -1683,7 +1564,7 @@ impl TestGame {
         }
         Err(Error::refused(
             "T0501",
-            format!("tick {}", self.session.world.runtime.tick()),
+            format!("tick {}", self.session.world().tick()),
             "the step_until predicate was false at the time limit",
             "Check the predicate or allow more simulated time.",
         ))
@@ -1693,43 +1574,39 @@ impl TestGame {
     /// # Errors
     /// The requested tick is outside the retained history.
     pub fn rewind(&mut self, ticks: usize) -> Result {
-        self.session.saves.storage.check_rewind()?;
+        self.session.saves().storage.check_rewind()?;
         #[cfg(any(
             all(thrum_play, target_os = "macos"),
             all(feature = "dev", not(target_arch = "wasm32"))
         ))]
-        if self.session.record.recorded_file.is_some() {
+        if self.session.record().recorded_file.is_some() {
             return Err(Error::invalid(
                 "recording",
                 "cannot rewind a live recording",
             ));
         }
-        crate::fault::quietly(|| self.session.world.rewind(ticks))?;
-        let tick = self.session.world.runtime.tick();
-        if let Some(recording) = &mut self.session.record.recording {
+        crate::fault::quietly(|| self.session.world_mut().rewind(ticks))?;
+        let tick = self.session.world().tick();
+        let window = self.session.world().history_ticks().get();
+        let record = self.session.record_mut();
+        if let Some(recording) = &mut record.recording {
             if recording.first_tick() > tick {
                 self.restart_recording_after_change()?;
             } else {
-                self.session.record.displaced.rewind(
-                    recording,
-                    tick,
-                    self.session.world.history_ticks.get(),
-                );
+                record.displaced.rewind(recording, tick, window);
             }
         }
-        self.session.pending_commands.clear();
-        self.session.inputs = TickInputs::default();
-        self.session.record.screen_events.clear();
+        self.session.controls_mut().pending_commands.clear();
+        self.session.controls_mut().inputs = TickInputs::default();
+        self.session.record_mut().screen_events.clear();
         let screen = self.presentation.primary_mut();
         screen.submission.outbox.get_mut().clear();
         screen.submission.replies.get_mut().clear();
         screen.submission.asked_options.get_mut().clear();
         screen.submission.requested_pause.set(None);
-        self.session
-            .saves
-            .storage
-            .rewind(&self.session.world.authority.state, tick)?;
-        self.session.saves.restore = None;
+        let (live, storage) = self.session.checkpoint();
+        storage.rewind(live.state(), tick)?;
+        self.session.saves_mut().restore = None;
         self.presentation.primary_mut().reset_pose_cuts();
         self.presentation
             .primary_mut()
@@ -1739,12 +1616,12 @@ impl TestGame {
         self.presentation.primary_mut().drop_kicks();
         self.publish_screen_page();
         self.record_pose_cuts();
-        self.session.inbox.clear();
+        self.session.inbox().clear();
         if let Some(events) = self.presentation.events_mut() {
-            let tick = self.session.world.runtime.tick();
+            let tick = self.session.world().tick();
             let lost_counts = events.truncate(tick);
             let restored = events.counts_through(Some(tick));
-            for callback in self.definition.frames.iter().flatten() {
+            for callback in self.definition.frames().iter().flatten() {
                 for screen in self.presentation.viewers_mut() {
                     callback.rewind(screen, tick, &restored, lost_counts);
                 }
@@ -1756,9 +1633,7 @@ impl TestGame {
             .submission
             .requested_scene
             .get_mut() = None;
-        self.session
-            .sampler
-            .resume(&self.session.world.authority.state.players.input);
+        self.session.resume_controls();
         self.settle_seats();
         self.sync_input_state();
         Ok(())
@@ -1770,8 +1645,8 @@ impl TestGame {
     pub fn space_index_builds(&self) -> u64 {
         let flat = self
             .session
-            .world
-            .candidate
+            .world()
+            .candidate()
             .derived
             .space
             .lock()
@@ -1781,8 +1656,8 @@ impl TestGame {
         let flat = flat
             + self
                 .session
-                .world
-                .candidate
+                .world()
+                .candidate()
                 .derived
                 .space3d
                 .lock()
@@ -1820,8 +1695,8 @@ impl TestGame {
     pub fn space_layer_builds(&self, layer: crate::Layer) -> u64 {
         let flat = self
             .session
-            .world
-            .candidate
+            .world()
+            .candidate()
             .derived
             .space
             .lock()
@@ -1831,8 +1706,8 @@ impl TestGame {
         let flat = flat
             + self
                 .session
-                .world
-                .candidate
+                .world()
+                .candidate()
                 .derived
                 .space3d
                 .lock()
@@ -1846,9 +1721,9 @@ impl TestGame {
     /// Only if an engine registration invariant is broken.
     pub fn digest(&self) -> u64 {
         self.session
-            .world
-            .runtime
-            .world_digest(&self.session.world.authority.state, |_, _| {})
+            .world()
+            .runtime()
+            .world_digest(self.session.world().state(), |_, _| {})
             .expect("all SDK columns have canonical encoding")
     }
 
@@ -1889,8 +1764,8 @@ impl TestGame {
     /// The entity is gone or the component is absent.
     pub fn get<T: Component>(&self, entity: Entity) -> Result<T> {
         self.session
-            .world
-            .queries(&self.session.inputs.roster)
+            .world()
+            .queries(&self.session.controls().inputs.roster)
             .get::<T>(entity)
     }
 
@@ -1899,8 +1774,8 @@ impl TestGame {
     /// The resource is absent.
     pub fn resource<T: Data>(&self) -> Result<T> {
         self.session
-            .world
-            .queries(&self.session.inputs.roster)
+            .world()
+            .queries(&self.session.controls().inputs.roster)
             .resource::<T>()
     }
 
@@ -1918,14 +1793,18 @@ impl TestGame {
 
     #[doc = harness_example!("Whether this entity is still alive.", "let entity = game.spawn((Health(3),)).unwrap();", "assert!(game.alive(entity));")]
     pub fn alive(&self, entity: Entity) -> bool {
-        self.session.world.runtime.handle(entity.stable()).is_some()
+        self.session
+            .world()
+            .runtime()
+            .handle(entity.stable())
+            .is_some()
     }
 
     #[doc = harness_example!("Find all matching live entities in spawn order.", "let a = game.spawn((Health(3),)).unwrap();", "let b = game.spawn((Health(5),)).unwrap();", "assert_eq!(game.find::<With<Health>>(), [a, b]);")]
     pub fn find<F: Filter>(&self) -> Vec<Entity> {
         self.session
-            .world
-            .queries(&self.session.inputs.roster)
+            .world()
+            .queries(&self.session.controls().inputs.roster)
             .find::<F>()
     }
 
@@ -1939,8 +1818,8 @@ impl TestGame {
     /// The filter matches zero entities or more than one.
     pub fn single<F: Filter>(&self) -> Result<Entity> {
         self.session
-            .world
-            .queries(&self.session.inputs.roster)
+            .world()
+            .queries(&self.session.controls().inputs.roster)
             .single::<F>()
     }
 
@@ -1948,13 +1827,13 @@ impl TestGame {
     /// # Errors
     /// The running scene has no phase of this type.
     pub fn phase<P: PhaseType>(&self) -> Result<P> {
-        let state = &self.session.world.authority.state;
+        let state = self.session.world().state();
         state
             .stage
             .phase
             .and_then(|phase| {
                 self.definition
-                    .program
+                    .program()
                     .names()
                     .phase_value(state.stage.scene, phase)
             })
@@ -1974,9 +1853,8 @@ impl TestGame {
     /// The requested scene is not the running scene.
     pub fn scene<S: SceneType>(&self) -> Result<S> {
         self.session
-            .world
-            .authority
-            .state
+            .world()
+            .state()
             .stage
             .scene_value
             .as_ref()
@@ -1994,8 +1872,8 @@ impl TestGame {
 
     #[doc = harness_example!("Whether a scene of this type is running.", "assert!(game.in_scene::<()>());", "assert!(!game.in_scene::<Finished>());")]
     pub fn in_scene<S: SceneType>(&self) -> bool {
-        self.definition.program.names().scene::<S>()
-            == Some(self.session.world.authority.state.stage.scene)
+        self.definition.program().names().scene::<S>()
+            == Some(self.session.world().state().stage.scene)
     }
 
     #[doc = harness_example!("Enter the named scene immediately, without advancing a tick.", "game.go_to(Finished(8)).unwrap();", "assert_eq!(game.scene::<Finished>().unwrap().0, 8);")]
@@ -2004,7 +1882,7 @@ impl TestGame {
     pub fn go_to<S: SceneType>(&mut self, value: S) -> Result {
         let index = self
             .definition
-            .program
+            .program()
             .names()
             .scene::<S>()
             .ok_or_else(|| {
@@ -2031,9 +1909,9 @@ impl TestGame {
     pub fn go_to_phase<P: PhaseType>(&mut self, phase: P) -> Result {
         let index = self
             .definition
-            .program
+            .program()
             .names()
-            .phase(self.session.world.authority.state.stage.scene, &phase)
+            .phase(self.session.world().state().stage.scene, &phase)
             .ok_or_else(|| {
                 Error::refused(
                     "T0503",
@@ -2047,7 +1925,7 @@ impl TestGame {
 
     #[doc = harness_example!("Read events of this type since the preceding read.", "game.step().unwrap();", "assert_eq!(game.events::<Point>(), [Point]);", "assert!(game.events::<Point>().is_empty());")]
     pub fn events<E: Event>(&mut self) -> Vec<E> {
-        self.session.inbox.take::<E>()
+        self.session.inbox().take::<E>()
     }
 
     #[doc = harness_example!("Run one rule or closure immediately at the current tick.", "game.run(|mut score: ResMut<Score>| score.0 += 1).unwrap();", "assert_eq!(game.resource::<Score>().unwrap().0, 1);")]
@@ -2071,19 +1949,18 @@ impl TestGame {
         invocation.name_sdk_step();
         let random_identity = invocation.random_identity()?;
         if let Some(identity) = random_identity {
-            self.definition.program.rule_names.check(
+            self.definition.program().rule_names.check(
                 invocation.name,
                 identity,
                 RuleOrigin::Manual,
             )?;
             self.session
-                .world
-                .manual_names
-                .check(invocation.name, identity, RuleOrigin::Manual)?;
+                .world()
+                .check_manual(invocation.name, identity, RuleOrigin::Manual)?;
         }
         self.definition
-            .program
-            .prepare_manual(&invocation, &self.session.world.authority.state)?;
+            .program()
+            .prepare_manual(&invocation, self.session.world().state())?;
         let output = Arc::new(Mutex::new(None));
         let result = Arc::clone(&output);
         let name = invocation.name;
@@ -2108,9 +1985,8 @@ impl TestGame {
         }))?;
         if let Some(identity) = random_identity {
             self.session
-                .world
-                .manual_names
-                .remember(name, identity, RuleOrigin::Manual);
+                .world_mut()
+                .remember_manual(name, identity, RuleOrigin::Manual);
         }
         Ok(output
             .lock()
@@ -2120,13 +1996,10 @@ impl TestGame {
     }
 
     fn edit(&mut self, operation: Operation) -> Result {
-        let changed = self
-            .session
-            .world
-            .apply_edit(operation, &self.session.inputs)?;
+        let changed = self.session.apply_edit(operation)?;
         self.record_offer_notices();
         if matches!(
-            self.session.world.candidate.transition,
+            self.session.world().candidate().transition,
             Some(Transition::Scene(..))
         ) {
             *self
@@ -2140,26 +2013,19 @@ impl TestGame {
                 .submission
                 .requested_pause
                 .set(None);
-            self.session.inputs.pause.clear();
+            self.session.controls_mut().inputs.pause.clear();
             self.presentation
-                .finish_scene(&self.definition, self.session.hosted);
+                .finish_scene(&self.definition, self.session.services().hosted);
         }
-        self.session.world.emit(
-            false,
-            CommitPolicy {
-                digest: false,
-                checkpoints: false,
-            },
-            &mut self.session.outputs,
-        );
-        let mut edit = self.session.outputs.take();
+        self.session.emit_edit();
+        let mut edit = self.session.outputs().take();
         if edit.entering {
             self.collect_frame_events(&edit);
         }
-        self.session.inbox.collect(&mut edit.fresh_emissions);
-        self.session.outputs.recycle(edit);
+        self.session.inbox().collect(&mut edit.fresh_emissions);
+        self.session.outputs().recycle(edit);
         if changed {
-            self.session.world.rebaseline();
+            self.session.world_mut().rebaseline();
             self.sync_input_state();
             // The ring can be fully leased by readers. In that case the
             // next draw seals the same baseline when a page becomes free.
@@ -2168,114 +2034,6 @@ impl TestGame {
             self.restart_recording_after_change()?;
         }
         Ok(())
-    }
-}
-
-impl WorldRun {
-    /// A guest may already be showing a later tick. Read the confirmed
-    /// resources directly, without restoring, sampling or running a rule.
-    #[cfg(feature = "multiplayer")]
-    fn state_at(&self, tick: u64) -> Option<&AuthorityState> {
-        let behind = self.history.latest_tick().checked_sub(tick)?;
-        self.history.state_behind(usize::try_from(behind).ok()?)
-    }
-
-    /// All runs, including predictions, commit through the same history.
-    /// A failed attempt can recycle scratch but cannot displace the future.
-    fn advance(
-        &mut self,
-        input: AdmittedInput<'_>,
-        publish: bool,
-        policy: CommitPolicy,
-        out: &mut TripOutputs,
-    ) -> Result<thrum_core::sim::RuntimeEndpoint> {
-        let input = input.value();
-        self.candidate
-            .discard_levels_before(self.history.oldest_tick());
-        let result = if publish {
-            self.history.step(
-                &mut self.runtime,
-                &mut self.authority,
-                &mut self.candidate,
-                input,
-            )
-        } else {
-            self.history.step_unpublished(
-                &mut self.runtime,
-                &mut self.authority,
-                &mut self.candidate,
-                input,
-            )
-        };
-        self.candidate.end_motion();
-        result.map_err(history_error)?;
-        self.emit(publish, policy, out);
-        Ok(self.runtime.endpoint())
-    }
-
-    fn emit(&mut self, publish: bool, policy: CommitPolicy, out: &mut TripOutputs) {
-        out.commit(
-            &self.runtime,
-            &self.authority,
-            &mut self.candidate,
-            publish,
-            policy,
-        );
-    }
-
-    fn replay_next(&mut self, out: &mut TripOutputs) -> Result<bool> {
-        self.candidate
-            .discard_levels_before(self.history.oldest_tick());
-        let stepped =
-            self.history
-                .replay_next(&mut self.runtime, &mut self.authority, &mut self.candidate);
-        self.candidate.end_motion();
-        let committed = stepped.map_err(history_error)?;
-        if committed {
-            self.emit(
-                true,
-                CommitPolicy {
-                    checkpoints: true,
-                    digest: false,
-                },
-                out,
-            );
-        }
-        Ok(committed)
-    }
-
-    fn apply_edit(&mut self, operation: Operation, input: &TickInputs) -> Result<bool> {
-        // Between-tick rules can see only the committed roster, but they
-        // cannot take a seat already promised for the next tick.
-        for change in &input.roster {
-            if let RosterChange::Join { seat, .. } = *change {
-                self.candidate.reserved_seats[seat] = true;
-            }
-        }
-        self.authority.operation = operation;
-        let result = self.runtime.edit_current_if_changed(
-            &mut self.authority,
-            &mut self.candidate,
-            |authority, candidate| authority.state != candidate.state,
-        );
-        self.authority.operation = Operation::Tick;
-        self.candidate.reserved_seats.fill(false);
-        result.map_err(operation_result)
-    }
-
-    fn rewind(&mut self, ticks: usize) -> Result {
-        self.history
-            .rewind(&mut self.runtime, &mut self.authority, ticks)
-            .map_err(history_error)
-    }
-
-    fn publish_current(&mut self) -> bool {
-        self.runtime
-            .publish_current_if_available(&mut self.authority, &mut self.candidate)
-    }
-
-    fn rebaseline(&mut self) {
-        self.history = RuntimeHistory::new(&self.runtime, &self.authority, self.history_ticks);
     }
 }
 

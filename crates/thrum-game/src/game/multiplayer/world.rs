@@ -2,7 +2,7 @@ use crate::game::SessionMode;
 use thrum_core::{
     WorldEpoch,
     profile::StateBytes,
-    sim::{InputFrame, RuleSetIdentity, RuntimeHistory},
+    sim::{InputFrame, RuleSetIdentity},
 };
 use thrum_network::session::{Host, RosterEvents, SLOTS, Settings, World};
 
@@ -11,7 +11,7 @@ use crate::{
     Error, TestGame,
     input::frame::session::{Sample, Wire},
     player::TickInputs,
-    runtime::{AuthorityState, Candidate},
+    runtime::AuthorityState,
     save::params::ScreenSaveRole,
 };
 
@@ -61,19 +61,18 @@ impl Role {
 
 impl MatchWorld {
     pub(super) fn epoch(&self) -> WorldEpoch {
-        self.game.session.world.runtime.epoch()
+        self.game.session.world().runtime().epoch()
     }
 
     /// The bounds of a match of this game, at its tick rate.
     pub(super) fn settings(&self) -> Result<Settings> {
         self.game
             .definition
-            .multiplayer
-            .as_ref()
+            .multiplayer()
             .ok_or_else(|| {
                 Error::invalid("match host", "declare Multiplayer::players before hosting")
             })?
-            .settings(self.game.definition.program.rate())
+            .settings(self.game.definition.program().rate())
     }
 
     pub(super) fn host(
@@ -82,7 +81,7 @@ impl MatchWorld {
         id: [u8; 16],
         now: u64,
     ) -> Result<Host<Self, Wire>> {
-        let SessionMode::MatchHost { listen } = self.game.session.mode else {
+        let &SessionMode::MatchHost { listen } = self.game.session.mode() else {
             return Err(Error::invalid(
                 "match host",
                 "a replica cannot host a match",
@@ -92,12 +91,11 @@ impl MatchWorld {
         let player_limit = self
             .game
             .definition
-            .multiplayer
-            .as_ref()
+            .multiplayer()
             .map_or(1, super::Multiplayer::seat_limit);
         settings.tick_us = own.tick_us;
         settings.grace = own.grace;
-        let seed = self.game.session.world.authority.state.random.seed;
+        let seed = self.game.session.world().state().random.seed;
         let wire = self.wire();
         Host::with_player_limit(self, wire, settings, id, seed, listen, now, player_limit)
             .map_err(|why| Error::invalid("match host", why.to_string()))
@@ -105,14 +103,14 @@ impl MatchWorld {
 
     pub(super) fn wire(&self) -> Wire {
         Wire::registered(
-            &self.game.definition.program,
-            &self.game.definition.shared_settings,
+            self.game.definition.program(),
+            self.game.definition.shared_settings(),
         )
     }
 
     pub(super) fn new(game: TestGame, identity: RuleSetIdentity, limit: usize, role: Role) -> Self {
         let controller_rules = matches!(role, Role::Replica { .. })
-            .then(|| game.definition.program.controller_rules());
+            .then(|| game.definition.program().controller_rules());
         let waits = controller_rules
             .as_ref()
             .and_then(|rules| rules.waits().cloned());
@@ -128,19 +126,19 @@ impl MatchWorld {
             profile_send: None,
             guesses: super::ahead::Guesses::default(),
         };
-        world.game.session.mode = match role {
+        *world.game.session.mode_mut() = match role {
             Role::Listen | Role::Headless => SessionMode::MatchHost {
                 listen: matches!(role, Role::Listen),
             },
             Role::Replica { windowed_host } => SessionMode::MatchGuest { windowed_host },
         };
         world.guesses.waits = waits;
-        world.game.session.match_screen = Some(match role {
+        world.game.session.network_mut().match_screen = Some(match role {
             Role::Listen => super::MatchScreen::Seated(0),
             Role::Headless => super::MatchScreen::NoWindow,
             Role::Replica { .. } => super::MatchScreen::Loading,
         });
-        world.game.session.connection.state = match role {
+        world.game.session.network_mut().connection.state = match role {
             Role::Listen => super::SessionState::Hosting {
                 ticket: None,
                 invite: None,
@@ -158,17 +156,17 @@ impl MatchWorld {
             .submission
             .match_saves
             .role = role.screen_saves();
-        if !role.is_authority() {
-            world.game.session.world.candidate.newborns =
-                Some(super::prediction::births::Newborns::default());
-        }
+        world
+            .game
+            .session
+            .world_mut()
+            .track_prediction(!role.is_authority(), world.controller_rules.is_some());
         if world.controller_rules.is_some() {
-            world.game.session.world.candidate.control_emissions = Some(Vec::new());
             world.game.presentation.primary_mut().predicted_events.early = true;
         }
         #[cfg(feature = "dev")]
         {
-            world.game.session.dev_access = match role {
+            world.game.session.network_mut().dev_access = match role {
                 Role::Listen => crate::game::dev::Access::MatchListenHost,
                 Role::Headless => crate::game::dev::Access::MatchHeadlessHost,
                 Role::Replica { windowed_host } => {
@@ -184,16 +182,15 @@ impl MatchWorld {
         let progress = self
             .game
             .session
-            .world
-            .authority
-            .state
+            .world()
+            .state()
             .resources
             .get::<Intake>()?
             .offset(seat)?;
         let ProfileSend { bytes, next } = self.profile_send.get_or_insert_with(|| ProfileSend {
             bytes: packed(
-                &self.game.definition.program.profiles,
-                &self.game.session.saves.storage,
+                &self.game.definition.program().profiles,
+                &self.game.session.saves().storage,
             ),
             next: None,
         });
@@ -241,9 +238,8 @@ impl MatchWorld {
             .and_then(|seat| {
                 self.game
                     .session
-                    .world
-                    .authority
-                    .state
+                    .world()
+                    .state()
                     .players
                     .roster
                     .occupant(seat)
@@ -262,17 +258,13 @@ impl MatchWorld {
     }
 
     pub(super) const fn is_authority(&self) -> bool {
-        matches!(self.game.session.mode, SessionMode::MatchHost { .. })
+        matches!(self.game.session.mode(), SessionMode::MatchHost { .. })
     }
 
     fn confirm_owned_saves(&mut self) {
-        self.game.session.saves.storage.confirmed_match(
-            &self.game.session.world.authority.state,
-            self.game.session.world.runtime.tick(),
-            self.game.session.world.history.oldest_tick(),
-            self.is_authority(),
-            self.local_stay,
-        );
+        self.game
+            .session
+            .confirm_match_saves(self.is_authority(), self.local_stay);
         self.game.report_notices();
     }
 }
@@ -282,7 +274,7 @@ impl TestGame {
         if let Some(events) = self.presentation.events_mut() {
             *events = crate::frame::events::EventRing::default();
             let baseline = events.counts_through(None);
-            for callback in self.definition.frames.iter().flatten() {
+            for callback in self.definition.frames().iter().flatten() {
                 callback.rewind(
                     self.presentation.primary_mut(),
                     baseline_tick,
@@ -292,10 +284,10 @@ impl TestGame {
             }
         }
         self.presentation.primary_mut().shown_scene = None;
-        self.session.input_scene = None;
-        self.session.inputs = TickInputs::default();
-        self.session.saves.restore = None;
-        self.session.pending_commands.clear();
+        self.session.controls_mut().input_scene = None;
+        self.session.controls_mut().inputs = TickInputs::default();
+        self.session.saves_mut().restore = None;
+        self.session.controls_mut().pending_commands.clear();
         self.presentation
             .primary_mut()
             .submission
@@ -330,9 +322,7 @@ impl TestGame {
         self.presentation.primary_mut().prediction = super::prediction::Presentation::default();
         self.presentation.primary_mut().predicted_events.reset();
         self.presentation.remember_places(None);
-        self.session
-            .sampler
-            .resume(&self.session.world.authority.state.players.input);
+        self.session.resume_controls();
         self.sync_input_state();
     }
 }
@@ -375,7 +365,7 @@ impl World for MatchWorld {
     }
 
     fn guessed_digest(&self, tick: u64) -> Option<u64> {
-        self.game.session.unconfirmed.digest(tick)
+        self.game.session.network().unconfirmed.digest(tick)
     }
 
     fn take_back(&mut self, ticks: u64) -> Result {
@@ -396,24 +386,21 @@ impl World for MatchWorld {
     ) -> u64 {
         self.game
             .session
-            .world
-            .runtime
-            .world_digest(
-                &self.game.session.world.authority.state,
-                |schema, digest| {
-                    partial((schema.0, digest));
-                },
-            )
+            .world()
+            .runtime()
+            .world_digest(self.game.session.world().state(), |schema, digest| {
+                partial((schema.0, digest));
+            })
             .expect("the SDK only registers portable columns")
     }
 
     fn image(&self, destination: &mut StateBytes) -> Result {
         self.game
             .session
-            .world
-            .runtime
+            .world()
+            .runtime()
             .write_world_image_with(self.identity, destination, |sink| {
-                self.game.session.world.authority.state.write_image(sink);
+                self.game.session.world().state().write_image(sink);
             })
             .map_err(|why| Error::invalid("match baseline", why.to_string()))
     }
@@ -432,7 +419,7 @@ impl MatchWorld {
         #[cfg(feature = "dev")]
         self.game.__dev_pump();
         let windowed = matches!(
-            self.game.session.mode,
+            self.game.session.mode(),
             SessionMode::MatchHost { listen: true }
                 | SessionMode::MatchGuest {
                     windowed_host: true
@@ -449,7 +436,7 @@ impl MatchWorld {
     #[cfg(thrum_play)]
     pub(super) fn go_home(mut self, tick: u64, image: &[u8]) -> Result<TestGame> {
         self.install_image(tick, image, crate::game::save::Storage::bring_progress)?;
-        self.game.session.mode = SessionMode::Solo;
+        *self.game.session.mode_mut() = SessionMode::Solo;
         Ok(self.game)
     }
 
@@ -466,17 +453,17 @@ impl MatchWorld {
                 .ok_or_else(|| Error::invalid("match baseline", "world epochs exhausted"))?,
         );
         let game = &mut self.game;
-        let capacity = game.session.world.runtime.read().capacity();
+        let capacity = game.session.world().read().capacity();
         let mut runtime = game
             .definition
-            .blueprint
+            .blueprint()
             .start_with_rule_boundaries(epoch, capacity, thrum_core::sim::PublicationLane::Inline)
             .map_err(|why| Error::invalid("match baseline", why.to_string()))?;
-        runtime.set_crew_policy(game.session.world.runtime.crew_policy());
+        runtime.set_crew_policy(game.session.world().runtime().crew_policy());
         let mut state = game
             .session
-            .world
-            .authority
+            .world()
+            .authority()
             .incoming_image(self.identity, tick, image, self.limit)
             .restore(&mut runtime, None, |_, _| Ok(()))
             .map_err(|why| Error::invalid("match baseline", why))?;
@@ -484,23 +471,10 @@ impl MatchWorld {
         // Change no live state until the fresh runtime and every reference
         // into it have been validated. Keep the existing compiled game,
         // local screen values, settings backend, slots and dev connection.
-        adjust(&mut game.session.saves.storage, &mut state);
-        game.session.world.authority.bound = game.definition.program.bind(&runtime);
-        let world = &mut *game.session.world;
-        world.authority.state = state;
-        game.session.unconfirmed.clear();
-        game.session.inbox.clear();
-        world.authority.inputs = TickInputs::default();
-        world.candidate = Candidate {
-            notes: thrum_core::noted::Notes::default(),
-            control_emissions: world.candidate.control_emissions.take(),
-            newborns: world.candidate.newborns.take(),
-            seat_limit: world.candidate.seat_limit,
-            ..Candidate::for_program(&game.definition.program, capacity)
-        };
-        runtime.publish_initial(&mut world.authority, &mut world.candidate);
-        world.history = RuntimeHistory::new(&runtime, &world.authority, world.history_ticks);
-        world.runtime = runtime;
+        adjust(&mut game.session.saves_mut().storage, &mut state);
+        game.session.world_mut().install_image(runtime, state);
+        game.session.network_mut().unconfirmed.clear();
+        game.session.inbox().clear();
         game.reset_match_screen(tick);
         Ok(())
     }

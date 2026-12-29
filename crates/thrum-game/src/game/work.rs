@@ -19,6 +19,6 @@ impl TestGame {
     /// assert_eq!(game.things_looked_at(), before);
     /// ```
     pub fn things_looked_at(&self) -> u64 {
-        self.session.world.runtime.looked()
+        self.session.world().runtime().looked()
     }
 }

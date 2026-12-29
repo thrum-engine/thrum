@@ -3,56 +3,12 @@ mod newborn;
 
 use std::{
     any::{Any, TypeId},
-    fmt,
     sync::{Arc, Mutex},
 };
 
-use thrum_core::StableId;
-
 #[cfg(feature = "dev")]
 use crate::ids::location::Made;
-use crate::{Data, physics::Change as BodyChange, save::kept::component};
-
-/// The handle for one spawned entity.
-///
-/// It prints as the tools write it, so what a game prints can be asked for with `entity`.
-/// ```
-/// use thrum::Entity;
-/// fn remember(entity: Entity) -> Option<Entity> { Some(entity) }
-/// ```
-#[derive(Data, Copy, Eq, Hash, PartialOrd, Ord)]
-#[thrum_schema("thrum::Entity", "entity")]
-#[data(own_debug)]
-#[data(codec = Self)]
-pub struct Entity(pub(crate) u128);
-
-impl fmt::Display for Entity {
-    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(output, "{:x}", self.0)
-    }
-}
-
-impl fmt::Debug for Entity {
-    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(output, "Entity({:x})", self.0)
-    }
-}
-
-impl Entity {
-    /// Write its number, or what a writer that goes by who and what calls it.
-    fn write_fields(&self, writer: &mut DataWriter<'_, '_>) {
-        let who = writer.who;
-        who.map_or(self.0, |who| who(*self)).write(writer);
-    }
-
-    fn read_fields(reader: &mut DataReader<'_, '_>) -> std::result::Result<Self, InvalidData> {
-        Ok(Self(reader.field("0")?))
-    }
-
-    pub(crate) fn stable(self) -> StableId {
-        StableId(self.0)
-    }
-}
+use crate::{Data, Entity, physics::Change as BodyChange, save::kept::component};
 
 use thrum_core::{
     Handle,
@@ -64,7 +20,7 @@ use thrum_core::{
 
 use crate::{
     Component, Error, Part, Result, Transform2d, Transform3d,
-    data::{DataReader, DataWriter, InvalidData, Stored, WritableComponent},
+    data::{Stored, WritableComponent},
     prefab::{
         Catalog, Pose, Prepared, SpawnPatches,
         staging::{SpawnPatch, Staging},

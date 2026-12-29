@@ -131,7 +131,7 @@ impl Restart {
     }
 
     pub(super) fn record_struct(game: &TestGame) -> Option<Self> {
-        let state = &game.session.world.authority.state;
+        let state = game.session.world().state();
         let restart = Self::at_start(state, EntryCounts::at_entry(state))?;
         Some(Self {
             entered: state.entry_counts,
@@ -148,7 +148,7 @@ impl Restart {
     }
 
     pub(super) fn record(game: &TestGame) -> Option<String> {
-        let state = &game.session.world.authority.state;
+        let state = game.session.world().state();
         let data = Self::at_start(state, state.entry_counts?)?;
         serde_json::to_string(&data).ok()
     }
@@ -300,7 +300,7 @@ mod tests {
             .start_for_tool(None, Restart::read(&record))
             .expect("restart");
         assert_eq!(next.scene::<bonus::First>().unwrap().0, Gift::Kept);
-        assert!(next.session.restart_warning.is_none());
+        assert!(next.session.services().restart_warning.is_none());
     }
 
     fn entered<S: SceneType>(value: S) -> TestGame {
@@ -326,7 +326,7 @@ mod tests {
             next.scene::<Award>().expect("returned to Award").0,
             Gift::Kept
         );
-        assert!(next.session.restart_warning.is_none());
+        assert!(next.session.services().restart_warning.is_none());
     }
 
     #[test]
@@ -340,7 +340,12 @@ mod tests {
             .start_for_tool(None, Some(restart))
             .expect("fallback starts");
         assert!(next.in_scene::<First>());
-        let line = next.session.restart_warning.expect("fallback is reported");
+        let line = next
+            .session
+            .services()
+            .restart_warning
+            .as_deref()
+            .expect("fallback is reported");
         assert!(
             line.contains("Award: its fields changed") && line.contains("First instead"),
             "{line}"
@@ -382,7 +387,7 @@ mod tests {
         let mut previous = game().start_for_tool(None, None)?;
         previous.step()?;
         let carried = previous.scene::<Results>()?.0;
-        let entry = previous.session.world.authority.state.stage.scene_entry;
+        let entry = previous.session.world().state().stage.scene_entry;
         let record = Restart::record(&previous).expect("an entered Results scene");
         let mut restored = game().start_for_tool(None, Restart::read(&record))?;
         assert_eq!(restored.scene::<Results>()?.0, carried);
@@ -400,7 +405,7 @@ mod tests {
         )?;
         assert_eq!((stale, awards), (false, 0));
         assert_eq!(
-            restored.session.world.authority.state.stage.scene_entry,
+            restored.session.world().authority().state.stage.scene_entry,
             entry
         );
         assert_ne!(restored.resource::<Score>()?.0, carried);
@@ -440,7 +445,7 @@ mod tests {
                 .test()
                 .unwrap();
             (
-                Arc::clone(&game.definition.program.content),
+                Arc::clone(&game.definition.program().content),
                 encode(&coin).unwrap(),
             )
         });

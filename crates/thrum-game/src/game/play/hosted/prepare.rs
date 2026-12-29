@@ -67,8 +67,7 @@ pub(super) struct SceneRequirements {
 impl SceneRequirements {
     pub(super) fn of(game: &super::TestGame, assets: &super::Assets) -> crate::Result<Self> {
         let full = || crate::Error::invalid("scene capacity", "too many world sprite slots");
-        let capacity =
-            u32::try_from(game.session.world.runtime.read().capacity()).map_err(|_| full())?;
+        let capacity = u32::try_from(game.session.world().read().capacity()).map_err(|_| full())?;
         // A shape and a cooked sprite can occupy the same entity.
         let sprite_capacity = if assets.frames.is_empty() {
             0
@@ -98,7 +97,7 @@ impl SceneRequirements {
             interface: assets.has_pictures()
                 || game
                     .definition
-                    .frames
+                    .frames()
                     .iter()
                     .flatten()
                     .any(|frame| frame.uses_ui)
@@ -130,7 +129,7 @@ impl SceneRequirements {
                 u64::from(self.capacity) * size_of::<thrum_render::abi::InstanceRecord>() as u64;
             estimated =
                 estimated.saturating_add((48 + 4 * eyes) * 1024 * 1024 + instances * (2 + eyes));
-            if game.definition.weather {
+            if game.definition.weather() {
                 estimated = estimated
                     .saturating_add(pixels.saturating_mul(8).saturating_add(32 * 1024 * 1024));
             }
@@ -228,7 +227,7 @@ impl LiveHost {
         } = requirements;
         let game = SceneState::new(game);
         #[cfg(feature = "dev")]
-        if let Some(link) = &mut game.borrow_mut().session.dev_link {
+        if let Some(link) = game.borrow_mut().session.link_mut() {
             link.adapter = Some(adapter_told(gpu.capabilities));
         }
         #[cfg(thrum_ui)]
@@ -244,7 +243,7 @@ impl LiveHost {
         let interface = (self.has_interface || bare)
             .then(|| {
                 let game = game.borrow_mut();
-                let theme = &game.definition.theme;
+                let theme = &game.definition.theme();
                 #[cfg(all(feature = "dev", target_os = "macos"))]
                 if !opening {
                     return interface::Display::for_reload(Some(theme), output)
@@ -263,7 +262,7 @@ impl LiveHost {
             entry.publish(&game.borrow_mut());
         }
         let mut scene = shape_sprite_scene(frame_capacity);
-        scene.set_lighting(scene_lighting(&game.borrow_mut().definition.views));
+        scene.set_lighting(scene_lighting(game.borrow_mut().definition.views()));
         scene.world_capacity = world_capacity;
         #[cfg(not(thrum_flat))]
         let source_store = cooked.clone();
@@ -275,7 +274,7 @@ impl LiveHost {
         #[cfg(not(thrum_flat))]
         world.loading.clone_from(&assets.loading);
         #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
-        if let Some(link) = &mut game.borrow_mut().session.dev_link {
+        if let Some(link) = game.borrow_mut().session.link_mut() {
             link.cooked = products.map(thrum_asset_gpu::CookedAssets::stats);
             if let Some(frames) = &self.dev_frames {
                 frames.costs.lock().expect("frame costs").lease =

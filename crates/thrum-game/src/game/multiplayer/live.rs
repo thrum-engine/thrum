@@ -103,8 +103,8 @@ impl Opening {
     /// The game's settings do not fit a match, or the machine cannot start one. A socket that does not open is
     /// known only later, in the carrier.
     fn new(game: &TestGame, address: std::net::SocketAddr) -> Result<Self> {
-        let settings = match &game.definition.multiplayer {
-            Some(options) => options.settings(game.definition.program.rate())?,
+        let settings = match game.definition.multiplayer() {
+            Some(options) => options.settings(game.definition.program().rate())?,
             None => Settings::default(),
         };
         // The session answers everybody it has room to answer, so nobody hears less from the carrier.
@@ -185,7 +185,7 @@ impl RunningGame {
         windowed: bool,
     ) -> Result<Self> {
         #[cfg(thrum_play)]
-        if windowed && game.session.connection.home.is_none() {
+        if windowed && game.session.network().connection.home.is_none() {
             game.save_session_home(mode_identity(identity, true))?;
         }
         let _ = &mut game;
@@ -254,7 +254,8 @@ impl RunningGame {
         now: u64,
     ) -> Self {
         let mode = if ticket.windowed { "listen" } else { "serve" };
-        game.session.connection.last_ticket = Some(format!("{mode}/{}", ticket.carrier));
+        game.session.network_mut().connection.last_ticket =
+            Some(format!("{mode}/{}", ticket.carrier));
         let world = MatchWorld::new(
             game,
             mode_identity(identity, ticket.windowed),
@@ -485,7 +486,7 @@ impl Guest {
                 world.relink();
                 #[cfg(feature = "dev")]
                 let link = {
-                    let net = &world.game.session.match_network;
+                    let net = &world.game.session.network().match_network;
                     let cond = thrum_transport::memory::Conditioner {
                         delay_ms: net.delay_ms,
                         jitter_ms: net.jitter_ms,
@@ -510,6 +511,7 @@ impl Guest {
                 .world_mut()
                 .game
                 .session
+                .network_mut()
                 .match_network
                 .pending_recondition
                 .take()
@@ -537,6 +539,7 @@ impl Guest {
                 .world_mut()
                 .game
                 .session
+                .network_mut()
                 .match_network
                 .pending_recondition
                 .take()
@@ -555,7 +558,13 @@ impl Guest {
                 } else {
                     (lost as f64 / sent as f64).clamp(0.0, 1.0)
                 };
-                let net = &mut self.session_mut().world_mut().game.session.match_network;
+                let net = &mut self
+                    .session_mut()
+                    .world_mut()
+                    .game
+                    .session
+                    .network_mut()
+                    .match_network;
                 net.rtt_ms = rtt_ms;
                 net.loss_rate = loss_rate;
             }
@@ -572,7 +581,14 @@ impl Guest {
         } else {
             super::closing::RETURNING
         };
-        let state = &mut self.session_mut().world_mut().game.session.connection.state;
+        let state = &mut self
+            .session_mut()
+            .world_mut()
+            .game
+            .session
+            .network_mut()
+            .connection
+            .state;
         if asking || (returning && matches!(state, super::SessionState::Joining { .. })) {
             *state = super::SessionState::Joining { progress };
         }
@@ -590,7 +606,7 @@ impl Listen {
         {
             self.trace = None;
             let game = &mut self.session.world_mut().game;
-            game.session.warnings.push(format!(
+            game.session.warnings().push(format!(
                 "The match trace stopped after a write error. {error}"
             ));
             game.report_notices();
@@ -626,7 +642,13 @@ impl Listen {
                 writeln!(std::io::stdout().lock(), "Match ticket {ticket}")
                     .map_err(drive::link_error)?;
             }
-            self.session.world_mut().game.session.connection.state = super::SessionState::Hosting {
+            self.session
+                .world_mut()
+                .game
+                .session
+                .network_mut()
+                .connection
+                .state = super::SessionState::Hosting {
                 ticket: Some(ticket),
                 invite: None,
                 players: self.session.world().game.players().count(),
@@ -640,7 +662,7 @@ impl Listen {
         while let Some(link) = self.carrier.accept() {
             #[cfg(feature = "dev")]
             let (link, driver) = {
-                let net = &self.session.world().game.session.match_network;
+                let net = &self.session.world().game.session.network().match_network;
                 let cond = thrum_transport::memory::Conditioner {
                     delay_ms: net.delay_ms,
                     jitter_ms: net.jitter_ms,
@@ -685,8 +707,14 @@ impl Listen {
         #[cfg(feature = "dev")]
         self.pump_conditioned(now / 1_000);
         let players = self.session.world().game.players().count();
-        if let super::SessionState::Hosting { players: count, .. } =
-            &mut self.session.world_mut().game.session.connection.state
+        if let super::SessionState::Hosting { players: count, .. } = &mut self
+            .session
+            .world_mut()
+            .game
+            .session
+            .network_mut()
+            .connection
+            .state
         {
             *count = players;
         }
@@ -728,6 +756,7 @@ impl Listen {
             .world_mut()
             .game
             .session
+            .network_mut()
             .match_network
             .pending_recondition
             .take()
@@ -769,7 +798,13 @@ impl Listen {
         }
         self.conditioned
             .retain(|(_, driver)| driver.outer().is_open() || driver.inner().is_open());
-        let net = &mut self.session.world_mut().game.session.match_network;
+        let net = &mut self
+            .session
+            .world_mut()
+            .game
+            .session
+            .network_mut()
+            .match_network;
         net.rtt_ms = max_rtt_ms;
         net.loss_rate = max_loss_rate;
         net.peers = peers;

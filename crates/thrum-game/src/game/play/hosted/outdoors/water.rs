@@ -860,9 +860,8 @@ mod tests {
             .test()?;
         let land = game
             .session
-            .world
-            .authority
-            .state
+            .world()
+            .state()
             .environment
             .level3d
             .flooded()
@@ -912,9 +911,8 @@ mod tests {
                 .test()?;
             let land = game
                 .session
-                .world
-                .authority
-                .state
+                .world()
+                .state()
                 .environment
                 .level3d
                 .flooded()
@@ -923,9 +921,8 @@ mod tests {
             let mut map = super::chart(&land).expect("a map");
             let (changed, levels) = game
                 .session
-                .world
-                .authority
-                .state
+                .world()
+                .state()
                 .environment
                 .level3d
                 .stage_heights();
@@ -1143,9 +1140,8 @@ mod tests {
             .test()?;
         let land = game
             .session
-            .world
-            .authority
-            .state
+            .world()
+            .state()
             .environment
             .level3d
             .flooded()

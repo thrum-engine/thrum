@@ -29,7 +29,7 @@ const LONGEST: usize = 50;
 impl TestGame {
     /// Every action that rules read, in the order of its declaration.
     pub(super) fn controls(&self) -> Vec<Hands> {
-        let maps = self.definition.program.input.dev_actions();
+        let maps = self.definition.program().input.dev_actions();
         let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
         maps.as_array()
             .into_iter()
@@ -85,7 +85,10 @@ impl TestGame {
             edit,
             ticks: None,
         };
-        self.session.sampler.work_control(player, &action)
+        self.session
+            .controls_mut()
+            .sampler
+            .work_control(player, &action)
     }
 
     /// Do something on the game's screen, as it stands at this tick.

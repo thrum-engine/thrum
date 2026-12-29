@@ -15,7 +15,7 @@ use crate::{
 impl TestGame {
     /// Say what a pixel is, what an entity is, or what the person points at.
     pub(super) fn ask_pixel(&mut self, id: u64, pointed: &Pointed) -> Result<Reply> {
-        if !self.session.hosted {
+        if !self.session.services().hosted {
             return Err(Error::invalid("pixel", "this game draws no picture"));
         }
         if let Some(entity) = &pointed.entity {
@@ -27,7 +27,7 @@ impl TestGame {
             }
             return self.show_entity(entity, pointed.show).map(Reply::Now);
         }
-        let link = self.session.dev_link.as_mut().expect("attached tool");
+        let link = self.session.link_mut().as_mut().expect("attached tool");
         let pixel = match [pointed.x, pointed.y] {
             [Some(x), Some(y)] => [x, y],
             [None, None] if pointed.show => {
@@ -56,13 +56,13 @@ impl TestGame {
     fn explains_light(&self) -> core::result::Result<(), &'static str> {
         #[cfg(target_os = "macos")]
         {
-            let offscreen = self.session.dev_link.as_ref();
+            let offscreen = self.session.link();
             let offscreen = offscreen.is_some_and(|link| link.offscreen_extent.is_some());
             if !self.is_3d() {
                 Err("a 2D game's pixel has no scene light, exposure or depth")
             } else if !offscreen {
                 Err("only a solo game started with target offscreen explains a pixel's light")
-            } else if !self.session.world.authority.state.paused() {
+            } else if !self.session.world().state().paused() {
                 Err("pause the game first: light is explained while its clock is held")
             } else {
                 Ok(())
@@ -77,7 +77,7 @@ impl TestGame {
 
     /// Have the person's pointer pick, and the subscription `id` hear what it finds.
     pub(super) fn watch_pointing(&mut self, id: u64) -> Result<Reply> {
-        if !self.session.hosted {
+        if !self.session.services().hosted {
             return Err(Error::invalid("pointing", "this game draws no picture"));
         }
         self.point(Some(id));
@@ -86,7 +86,7 @@ impl TestGame {
 
     /// End a subscription to what the person's pointer finds.
     pub(super) fn unwatch_pointing(&mut self, id: u64) {
-        let link = self.session.dev_link.as_ref().expect("attached tool");
+        let link = self.session.link().expect("attached tool");
         if link.pointing.on() == Some(id) {
             self.point(None);
         }
@@ -105,7 +105,7 @@ impl TestGame {
             placed: false,
         });
         if show {
-            let link = self.session.dev_link.as_mut().expect("attached tool");
+            let link = self.session.link_mut().as_mut().expect("attached tool");
             link.pointing.show(mark);
         }
         Ok(json!({"identity": {"known": true, "things": [told]}, "marked": show}))
@@ -113,7 +113,7 @@ impl TestGame {
 
     /// What the person points at and chose, and whether the chosen thing is still there.
     fn person_points(&self) -> Value {
-        let link = self.session.dev_link.as_ref().expect("attached tool");
+        let link = self.session.link().expect("attached tool");
         let mut read = link.pointing.read();
         if !link.pointing.has_pointed() {
             read["says"] =
@@ -122,7 +122,7 @@ impl TestGame {
                     .into();
             return read;
         }
-        let tick = self.session.world.runtime.tick();
+        let tick = self.session.world().tick();
         for which in ["chosen", "under_pointer"] {
             let answer = &mut read[which];
             let Some(then) = answer["tick"].as_u64() else {
@@ -133,9 +133,13 @@ impl TestGame {
             let entity = id
                 .and_then(|id| u128::from_str_radix(id, 16).ok())
                 .map(Entity);
-            if entity
-                .is_some_and(|entity| self.session.world.runtime.handle(entity.stable()).is_none())
-            {
+            if entity.is_some_and(|entity| {
+                self.session
+                    .world()
+                    .runtime()
+                    .handle(entity.stable())
+                    .is_none()
+            }) {
                 answer["things"][0]["gone"] = true.into();
             }
         }
@@ -147,7 +151,7 @@ impl TestGame {
     /// `watcher` is the subscription that hears what it finds. The one before it is told that its
     /// turn is over.
     pub(in crate::game) fn point(&mut self, watcher: Option<u64>) {
-        let Some(link) = &mut self.session.dev_link else {
+        let Some(link) = self.session.link_mut() else {
             return;
         };
         if let Some(before) = link.pointing.on().filter(|_| link.pointing.on() != watcher) {
@@ -159,7 +163,7 @@ impl TestGame {
 
     /// Whether the person's pointer picks things and does not play.
     pub(in crate::game) fn points(&self) -> bool {
-        let link = self.session.dev_link.as_ref();
+        let link = self.session.link();
         link.is_some_and(|link| link.pointing.on().is_some())
     }
 
@@ -175,7 +179,7 @@ impl TestGame {
             Ok(told) => told,
             Err(error) => return self.dev_answer(id, Err(error)),
         };
-        let link = self.session.dev_link.as_ref().expect("attached tool");
+        let link = self.session.link().expect("attached tool");
         if let (Some(tick), Some(pictured)) = (told["tick"].as_u64(), link.pictured)
             && tick > pictured
         {
@@ -189,7 +193,7 @@ impl TestGame {
         let explains = light.map(|parts| self.explains_light().map(|()| parts));
         #[cfg(target_os = "macos")]
         if let Some(Ok(parts)) = explains
-            && let Some(link) = &mut self.session.dev_link
+            && let Some(link) = self.session.link_mut()
             && link.pixel.is_none()
             && link.picture.is_none()
         {

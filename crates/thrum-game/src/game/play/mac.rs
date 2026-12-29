@@ -235,14 +235,14 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
         play_alone(game, &mut options, output.is_some())?
     };
     if let Some(tick) = options.replay_start {
-        if game.session.record.playback.is_none() {
+        if game.session.record().playback.is_none() {
             return Err(Error::invalid(
                 "replay start",
                 "choose a recording before seeking",
             ));
         }
         while game.committed_tick() < tick {
-            if game.session.record.playback.is_none() {
+            if game.session.record().playback.is_none() {
                 return Err(Error::invalid(
                     "replay start",
                     "the recording ends before that tick",
@@ -266,14 +266,14 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
             game.park_trace(super::super::assets::Assets::load(module)?);
         } else if options.dev_link.is_some()
             && live_local.is_none()
-            && game.session.record.playback.is_none()
-            && !game.session.record.replay_finished
+            && game.session.record().playback.is_none()
+            && !game.session.record().replay_finished
         {
             game.retain_inputs()?;
         }
         if options.dev_paused
             && live_local.is_none()
-            && !game.session.record.replay_finished
+            && !game.session.record().replay_finished
             && !game.is_carrying()
             && !game.is_stopped()
         {
@@ -285,14 +285,14 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
             game.__dev_connect(address)?;
             if options.dev_offscreen
                 && live_local.is_none()
-                && let Some(link) = &mut game.session.dev_link
+                && let Some(link) = game.session.link_mut()
             {
                 link.offscreen_extent = Some(options.offscreen_extent());
             }
         }
         game
     };
-    let warning = game.session.restart_warning.as_deref();
+    let warning = game.session.services().restart_warning.as_deref();
     if let Some(warning) = warning {
         use std::io::Write as _;
         let _reported = writeln!(std::io::stderr().lock(), "{warning}");

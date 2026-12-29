@@ -820,7 +820,7 @@ impl Display {
             };
             place = whose;
         }
-        if game.session.record.recording.is_some()
+        if game.session.record().recording.is_some()
             && let Some(raw) =
                 crate::game::observation::ScreenEvent::from_interface(&event, super::key)
         {

@@ -68,7 +68,7 @@ impl Overlay {
     /// Begin a frame with what the tools want to see now. Returns whether the picture that they
     /// asked for can be taken of it, or has to wait for the ground to be on its way.
     pub(super) fn begin(&self, game: &mut TestGame) -> crate::Result<bool> {
-        let link = game.session.dev_link.as_deref();
+        let link = game.session.link();
         let wanted = link.map_or_default(Connection::shows);
         let Some(feed) = &self.feed else {
             return Ok(true);
@@ -94,7 +94,7 @@ impl Overlay {
         let (mut mesh, mut ways) = (thrum_nav::OverlayGeometry::default(), Vec::new());
         let around = Around::new(
             game.dev_things(false),
-            &game.session.world.authority.state.hierarchy.tree,
+            &game.session.world().state().hierarchy.tree,
         );
         let stage = game.dev_stage(&around);
         if let Some(ground) = stage.ground.as_ref() {
@@ -142,17 +142,13 @@ impl Overlay {
 
     /// Show what is solid, and what holds and carries the bodies, each where this picture has it.
     fn show_bodies(&self, game: &TestGame, source: SourceTick, alpha: f32, extent: [u32; 2]) {
-        let wanted = game
-            .session
-            .dev_link
-            .as_deref()
-            .map_or_default(Connection::shows);
+        let wanted = game.session.link().map_or_default(Connection::shows);
         let mut painted = self.solid.lock().unwrap_or_else(PoisonError::into_inner);
         if !(wanted.physics || wanted.solid) {
             painted.clear();
             return;
         }
-        let Some(page) = game.session.world.runtime.latest() else {
+        let Some(page) = game.session.world().latest() else {
             return;
         };
         if page.id().tick != source.tick || page.timeline() != source.timeline {

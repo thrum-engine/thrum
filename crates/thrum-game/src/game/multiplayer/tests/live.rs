@@ -106,15 +106,7 @@ mod reconnecting {
         }
 
         fn uploaded(&self) -> Option<usize> {
-            let resources = &self
-                .host
-                .world()
-                .game
-                .session
-                .world
-                .authority
-                .state
-                .resources;
+            let resources = &self.host.world().game.session.world().state().resources;
             resources.get::<Intake>().unwrap().offset(1)
         }
     }
@@ -167,11 +159,19 @@ mod reconnecting {
     /// The link goes, and then the host does, so nobody tells the guest that the match is over.
     #[test]
     fn a_guest_nobody_answers_is_told_so_and_gives_up() {
-        let joining =
-            |table: &Table| match &table.guest.session().world().game.session.connection.state {
-                SessionState::Joining { progress } => *progress,
-                _ => "",
-            };
+        let joining = |table: &Table| match &table
+            .guest
+            .session()
+            .world()
+            .game
+            .session
+            .network()
+            .connection
+            .state
+        {
+            SessionState::Joining { progress } => *progress,
+            _ => "",
+        };
         let mut table = Table::new(with_books(seconds(0.5)), with_books(seconds(0.5)));
         table.pulses(60);
         table.memory.cut(true);
@@ -183,7 +183,15 @@ mod reconnecting {
         table.pulses(10 * 60);
         assert!(joining(&table).starts_with("The host does not answer."));
         table.pulses(14 * 60);
-        let state = &table.guest.session().world().game.session.connection.state;
+        let state = &table
+            .guest
+            .session()
+            .world()
+            .game
+            .session
+            .network()
+            .connection
+            .state;
         let SessionState::Closed { reason } = state else {
             panic!("still asks after 25 seconds: {state:?}")
         };
@@ -297,7 +305,7 @@ mod hosting {
     };
 
     fn reason(game: &RunningGame) -> Option<&str> {
-        match &game.session.connection.state {
+        match &game.session.network().connection.state {
             SessionState::Closed { reason } => Some(reason),
             _ => None,
         }
@@ -311,7 +319,7 @@ mod hosting {
         assert_eq!(game.committed_tick(), tick + 1);
         game.screen().click("Return to lobby").unwrap();
         assert_eq!(game.advance_match(Duration::from_millis(1)).unwrap(), None);
-        assert_eq!(game.session.connection.state, SessionState::Alone);
+        assert_eq!(game.session.network().connection.state, SessionState::Alone);
         assert!(game.screen().has_text("Host a match"));
     }
 

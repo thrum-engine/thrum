@@ -17,7 +17,7 @@ pub(super) fn apply_pending(host: &mut RenderWorld<World, Source>) {
     let pending = {
         let mut game = host.source().game.borrow_mut();
         game.session
-            .dev_link
+            .link_mut()
             .as_mut()
             .and_then(|link| link.pending_code_reload.take())
     };
@@ -141,18 +141,18 @@ pub(super) fn install_checked(
         && source.assets.shades.supports(new_test_game.published_view())
         && source.assets.catalog.matches_prepared(&new_assets)
         && (source.solids.is_some()||source.assets.shader_names.iter().eq(new_assets.shaders.keys()))
-        && scene_lighting(&source.game.borrow_mut().definition.views) == scene_lighting(&new_test_game.definition.views)
+        && scene_lighting(source.game.borrow_mut().definition.views()) == scene_lighting(new_test_game.definition.views())
         && source.solids.as_ref().is_none_or(|solids| {
             solids.holds_levels_of(new_test_game.render_setup())
                 && solids.holds_lands_of(new_test_game.published_view())
                 && solids.draws(new_test_game.published_view())
         })
-        && source.drawn3d.is_some() == new_test_game.definition.art.drawn.is_some()
+        && source.drawn3d.is_some() == new_test_game.definition.art().drawn.is_some()
         && (source.solids.is_none()
             || outdoors::Outdoors::draws(source.outdoors.as_ref(), new_test_game.published_view()))
         // The maps of the clouds turn with the ticks, and a save can change a paused game's sky.
         && source.game.borrow_mut().published_view().state().weather() == new_test_game.published_view().state().weather()
-        && u32::try_from(source.game.borrow_mut().session.world.runtime.read().capacity()) == Ok(new_capacity)
+        && u32::try_from(source.game.borrow_mut().session.world().read().capacity()) == Ok(new_capacity)
         && new_test_game.max_particle_capacity() <= source.game.borrow_mut().max_particle_capacity()
     {
         content::install(host, new_test_game, Some(new_assets));
@@ -218,7 +218,7 @@ fn transfer(world: &mut World, source: &mut Source, prepared: &mut World, next: 
             &mut game,
             &next.assets.catalog,
         );
-        if let Some(link) = &mut game.session.dev_link {
+        if let Some(link) = game.session.link_mut() {
             link.cooked = next
                 .assets
                 .report

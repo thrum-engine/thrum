@@ -13,11 +13,11 @@ impl TestGame {
                 "it takes a solo game that a tool started, with no other tick on its way",
             )
         };
-        if !self.session.hosted {
+        if !self.session.services().hosted {
             return Err(unavailable());
         }
         #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
-        if let Some(link) = &mut self.session.dev_link
+        if let Some(link) = self.session.link_mut()
             && link.pending_go.is_none()
         {
             link.pending_go = Some((id, tick));
@@ -30,19 +30,19 @@ impl TestGame {
     /// Tell the person at the screen something.
     pub(super) fn tell_person(&mut self, text: String) -> Value {
         #[cfg(thrum_play)]
-        if let Some(link) = &mut self.session.dev_link {
+        if let Some(link) = self.session.link_mut() {
             link.pointing.say(text);
         }
         #[cfg(not(thrum_play))]
         drop(text);
-        json!({"said": self.session.hosted})
+        json!({"said": self.session.services().hosted})
     }
 
     /// Have the tool keep what was just played, up to this tick. The person pressed the key for it.
     #[cfg(thrum_play)]
     pub(in crate::game) fn dev_keep_moment(&mut self) {
-        let tick = self.session.world.runtime.tick();
-        if let Some(link) = &mut self.session.dev_link {
+        let tick = self.session.world().tick();
+        if let Some(link) = self.session.link_mut() {
             link.send(&json!({"event": "keep_moment", "tick": tick}));
         }
     }

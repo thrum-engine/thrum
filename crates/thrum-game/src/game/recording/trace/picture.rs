@@ -63,7 +63,7 @@ impl Screen {
             extent,
             density,
         };
-        let state = &game.session.world.authority.state;
+        let state = game.session.world().state();
         let mut items = json!({"camera":{"centre":camera.centre,"pixels_per_unit":density,"exact":exact},
             "scene":state.stage.scene,"phase":state.stage.phase,"focus":self.display.focus_node(),"context":game.presentation.primary().input.context.0});
         let interface = game.presentation.primary().interface.borrow();
@@ -140,15 +140,15 @@ impl Screen {
     }
 
     fn drawn_world(&self, game: &TestGame, projection: &Projection, items: &mut Value) {
-        let state = &game.session.world.authority.state;
-        let world = game.session.world.runtime.read();
+        let state = game.session.world().state();
+        let world = game.session.world().read();
         let mut entities = Vec::new();
         crate::runtime::collect_entities(&world, &mut entities);
         let looks = game.presentation.primary().looks.borrow();
         let showing = game.committed().showing(1.0, Some(&looks));
         let elapsed = crate::Seconds::from_ticks(
             state.tick_number(game.committed_tick()),
-            game.definition.program.rate(),
+            game.definition.program().rate(),
         )
         .num()
         .float();
@@ -216,7 +216,7 @@ impl Screen {
             let (world, screen)=projection.bounds(pose,size,size.map(|v|v*0.5));
             json!({"effect":format!("{:?}",burst.effect),"position":position,"color":burst.color.dev_read(),"world_bounds":world,"bounds":screen})
         }).collect::<Vec<_>>());
-        let program = &game.definition.program;
+        let program = game.definition.program();
         let (tiles, _) = program.level(state.stage.scene);
         for (piece, layer) in state.environment.level.drawn_layers(tiles) {
             layer.visit(tiles,&program.content,|sheet,tile,at,size,top|{

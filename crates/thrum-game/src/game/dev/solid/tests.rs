@@ -12,13 +12,13 @@ fn attached(mut game: TestGame) -> (TestGame, std::net::TcpListener) {
     let tool = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     game.__dev_connect(tool.local_addr().unwrap()).unwrap();
     for label in ["walls of the yard", "guards of the yard"] {
-        game.session.world.authority.layers.keep(label);
+        game.session.world_mut().label_layer(label);
     }
     (game, tool)
 }
 
 fn solid(game: &TestGame) -> Solid {
-    let page = game.session.world.runtime.latest().unwrap();
+    let page = game.session.world().latest().unwrap();
     game.dev_solid(&page, game.standing(&page).showing(1.0, None))
 }
 

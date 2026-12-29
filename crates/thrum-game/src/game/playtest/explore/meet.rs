@@ -194,7 +194,7 @@ pub(super) const fn resting(ticks: u32) -> Stretch {
 impl TestGame {
     /// How far the level, or everything in the world, reaches across.
     fn how_far(&self) -> f32 {
-        let state: &AuthorityState = &self.session.world.authority.state;
+        let state: &AuthorityState = self.session.world().state();
         if self.level2d().piece_count() > 0 {
             let bounds = self.level2d().bounds();
             return (bounds.max.x - bounds.min.x)

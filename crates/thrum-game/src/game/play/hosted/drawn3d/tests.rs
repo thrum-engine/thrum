@@ -121,7 +121,7 @@ fn a_picture_is_written_from_far_to_near_with_nothing_from_behind_the_eye() {
         })
         .test()
         .expect("a game");
-    game.session.hosted = true;
+    game.session.services_mut().hosted = true;
     game.draw_sample(0.0, None, Some([320.0, 180.0]))
         .expect("a picture");
     let (records, _drawer) = drawn3d::pair(64, DECALS);
@@ -138,7 +138,7 @@ fn a_picture_is_written_from_far_to_near_with_nothing_from_behind_the_eye() {
         assert!(red(&quads[3]) > red(&quads[1]));
         assert_eq!(quads[3].light[0] >> 16, 0);
     });
-    assert!(game.definition.art.drawn.is_some());
+    assert!(game.definition.art().drawn.is_some());
 }
 
 /// The effects of one file of this text, named `dust`.
@@ -175,7 +175,7 @@ fn a_tall_picture_is_drawn_while_any_of_it_shows() -> crate::Result<()> {
             });
         })
         .test()?;
-    game.session.hosted = true;
+    game.session.services_mut().hosted = true;
     game.install_effects(saved(
         "Effect3d(sprite: Frame(\"marks/tall\"), count: 1, life: 0.001, speed: 0.0, size: [(0.0, 0.5)])",
     )?);

@@ -16,8 +16,9 @@ impl Keys {
     pub(super) fn of(game: &TestGame) -> Self {
         let tools = game
             .session
+            .services()
             .dev_key
-            .filter(|_| game.session.dev_link.is_some());
+            .filter(|_| game.session.link().is_some());
         Self(tools.map_or_else(Vec::new, |tools| {
             // The key beside it, or the first when the tools have moved there. A key that the game
             // has an action on is the game's.
@@ -27,7 +28,7 @@ impl Keys {
                 (Key::F2, "Key::F2")
             };
             let mut keys = vec![(tools, Work::OpenTools, false)];
-            if !game.session.world.authority.state.players.input.binds(name) {
+            if !game.session.world().state().players.input.binds(name) {
                 keys.push((keep, Work::KeepMoment, false));
             }
             keys
