@@ -1,5 +1,5 @@
 //! Late effects share one refraction source and independently request scene depth.
-use super::{RenderError, SceneContext, SyntheticTargetInputs, TargetResources};
+use super::{RenderError, SceneContext, SyntheticTargetInputs};
 use crate::features::effect::EffectResources;
 use crate::features::effect::access::EffectCadence;
 use crate::features::effect::after_opaque::{AfterOpaqueImages, AfterOpaqueKind};
@@ -12,10 +12,6 @@ use crate::graph::{
 use crate::pass_key::{PassKey, PipelineRole};
 use std::{collections::BTreeSet, sync::Arc};
 
-pub(super) struct TargetEffects {
-    pub(super) groups: Vec<wgpu::BindGroup>,
-    pub(super) names: Vec<Arc<str>>,
-}
 pub(super) struct LateGraph {
     pub(super) copy: Option<ResourceId>,
     pub(super) images: Vec<Vec<ResourceId>>,
@@ -69,7 +65,7 @@ impl LateGraph {
 
 impl super::OffscreenTarget {
     pub(crate) fn first_late_pass(&self) -> Option<&Arc<str>> {
-        if self.effects.groups.is_empty() {
+        if !self.effects.has_late_pass() {
             return None;
         }
         self.graph(false)
@@ -214,7 +210,7 @@ pub(super) fn append_after_opaque_passes(
         images.push(writes);
         let pass = graph.declare_named(
             PassKey::AfterOpaque(crate::pass_key::pass_index(index)),
-            format!("effect after {index}: {}", declaration.name),
+            declaration.label(index),
             PassBody {
                 scope: PassScope::View(1),
                 pipeline: Some(key),
@@ -304,107 +300,6 @@ impl SyntheticTargetInputs {
         }
         Ok(producer)
     }
-
-    pub(super) fn late_bindings(
-        &self,
-        device: &wgpu::Device,
-        textures: &crate::graph::GraphTextures,
-        ids: &TargetResources,
-        depth: &wgpu::TextureView,
-    ) -> Result<TargetEffects, RenderError> {
-        let copy = ids
-            .refraction
-            .as_ref()
-            .map(|id| {
-                textures
-                    .texture(id)
-                    .ok_or(RenderError::GraphPassMismatch)
-                    .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()))
-            })
-            .transpose()?;
-        let groups = self
-            .effect_graph
-            .after_opaque
-            .iter()
-            .enumerate()
-            .map(|(index, declaration)| {
-                let layout = declaration.input_layout(device);
-                let (source, images) = match declaration.images {
-                    AfterOpaqueImages::None => (None, &[][..]),
-                    AfterOpaqueImages::Capture(_) => (
-                        Some(texture_view(textures, &ids.scene)?),
-                        ids.after_opaque_images[index].as_slice(),
-                    ),
-                    AfterOpaqueImages::Sample { producer, .. } => {
-                        (None, ids.after_opaque_images[producer].as_slice())
-                    }
-                };
-                let views = images
-                    .iter()
-                    .map(|id| texture_view(textures, id))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let mut entries = Vec::new();
-                if declaration.depth {
-                    entries.push(wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(depth),
-                    });
-                }
-                if declaration.refraction {
-                    entries.push(wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(
-                            copy.as_ref().ok_or(RenderError::GraphPassMismatch)?,
-                        ),
-                    });
-                }
-                if let Some(view) = &source {
-                    entries.push(wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(view),
-                    });
-                }
-                entries.extend((AfterOpaqueImages::FIRST_IMAGE..).zip(&views).map(
-                    |(binding, view)| wgpu::BindGroupEntry {
-                        binding,
-                        resource: wgpu::BindingResource::TextureView(view),
-                    },
-                ));
-                Ok(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some(&declaration.name),
-                    layout: &layout,
-                    entries: &entries,
-                }))
-            })
-            .collect::<Result<_, RenderError>>()?;
-        let names = self
-            .effect_graph
-            .passes
-            .iter()
-            .enumerate()
-            .map(|(index, pass)| format!("effect {index}: {}", pass.name))
-            .chain(
-                self.effect_graph
-                    .after_opaque
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, pass)| pass.kind == AfterOpaqueKind::Compute)
-                    .map(|(index, pass)| format!("effect after {index}: {}", pass.name)),
-            )
-            .map(Arc::from)
-            .collect();
-        Ok(TargetEffects { groups, names })
-    }
-}
-
-fn texture_view(
-    textures: &crate::graph::GraphTextures,
-    id: &ResourceId,
-) -> Result<wgpu::TextureView, RenderError> {
-    textures
-        .texture(id)
-        .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()))
-        .ok_or(RenderError::GraphPassMismatch)
 }
 
 fn capture_images(
@@ -533,10 +428,10 @@ impl SceneContext<'_> {
             self.prepared
                 .bind_forward_lighting(&mut pass, self.target, self.exposure_side)?;
             if declaration.depth {
-                pass.set_bind_group(2, &self.target.effects.groups[index], &[]);
+                pass.set_bind_group(2, self.target.effects.inputs(index)?, &[]);
             }
         } else {
-            pass.set_bind_group(1, &self.target.effects.groups[index], &[]);
+            pass.set_bind_group(1, self.target.effects.inputs(index)?, &[]);
         }
         if let Some(contribution) = self.contribution.as_deref() {
             contribution.draw_after_opaque(index, &mut pass, &self.contribution_frame);
@@ -562,7 +457,7 @@ impl SceneContext<'_> {
                 1
             };
             pass.set_bind_group(0, &self.target.view_bind_group, &offsets[..count]);
-            pass.set_bind_group(1, &self.target.effects.groups[index], &[]);
+            pass.set_bind_group(1, self.target.effects.inputs(index)?, &[]);
             contribution.encode_after_opaque(index, &mut pass, &self.contribution_frame);
             drop(pass);
             contribution.encode_after_opaque_readback(index, self.encoder);

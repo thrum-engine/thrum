@@ -32,7 +32,6 @@ use crate::visibility::{
     MeshRecord, OcclusionTarget, VisibilityIds, VisibilityPrepared, VisibilityTarget,
 };
 mod prepass;
-pub(crate) use prepass::DEPTH_PREPASS_PASS;
 pub(super) use prepass::{PrepassCulling, prepass_view_group};
 pub use stats::{CountedFrame, CullingCounts};
 pub(super) use stats::{CountedSun, CullingStats};

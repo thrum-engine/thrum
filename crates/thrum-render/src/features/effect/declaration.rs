@@ -19,6 +19,10 @@ pub struct EffectPass {
 }
 
 impl EffectPass {
+    pub(crate) fn label(&self, index: usize) -> String {
+        format!("effect {index}: {}", self.name)
+    }
+
     pub(crate) fn attachments(&self) -> impl Iterator<Item = &EffectAccess> {
         self.accesses.iter().filter(|access| {
             matches!(

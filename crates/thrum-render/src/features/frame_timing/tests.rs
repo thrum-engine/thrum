@@ -143,8 +143,10 @@ fn a_contribution_compute_pass_is_reported_apart_from_the_scene_sequence() {
     passes.insert(
         1,
         PassTiming {
-            name: super::super::CONTRIBUTION_COMPUTE.into(),
-            category: crate::pass_key::tests::timing_of(super::super::CONTRIBUTION_COMPUTE),
+            name: PassKey::ContributionCompute.constant_name().into(),
+            category: crate::pass_key::tests::timing_of(
+                PassKey::ContributionCompute.constant_name(),
+            ),
             nanoseconds: 3.0,
         },
     );
@@ -254,7 +256,7 @@ fn occlusion_passes_are_required_once_each_and_counted_in_forward() {
     let mut passes = timings(&["atmosphere sky view"]);
     let culling = [
         crate::visibility::PREPASS_LIST_PASS,
-        crate::synthetic::camera_culling::DEPTH_PREPASS_PASS,
+        PassKey::DepthPrepass.constant_name(),
         crate::visibility::PYRAMID_PASS,
         crate::visibility::FINAL_PASS,
     ];
@@ -279,12 +281,12 @@ fn occlusion_passes_are_required_once_each_and_counted_in_forward() {
     assert!(pass_durations(&passes, false, TRANSFORMS).is_none());
     let mut night = passes.clone();
     night.push(PassTiming {
-        name: super::super::stars::PASS_NAME.into(),
-        category: crate::pass_key::tests::timing_of(super::super::stars::PASS_NAME),
+        name: PassKey::Stars.constant_name().into(),
+        category: crate::pass_key::tests::timing_of(PassKey::Stars.constant_name()),
         nanoseconds: 3.0,
     });
     let night_layout = SceneTimingLayout {
-        star_pass: Some(super::super::stars::PASS_NAME),
+        star_pass: Some(PassKey::Stars.constant_name()),
         ..OCCLUDED
     };
     assert!(pass_durations(&night, false, OCCLUDED).is_none());
@@ -353,7 +355,7 @@ fn the_caster_cull_is_required_once_and_counted_in_the_near_shadow_bucket() {
     let sun: Vec<Arc<str>> = [crate::visibility::casters::PASS]
         .iter()
         .chain(&scene[..3])
-        .chain(&[super::super::AIR_SHADOW_PASS])
+        .chain(&[PassKey::AirShadow.constant_name()])
         .map(|&name| name.into())
         .collect();
     let valid = |cleared: &[Arc<str>], layout| {

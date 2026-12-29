@@ -4,6 +4,7 @@ pub(crate) mod capabilities;
 pub(crate) mod effect;
 pub(crate) mod entry;
 pub(crate) mod frame;
+pub(crate) mod frame_timing;
 pub(crate) mod metalfx;
 pub(crate) mod observation;
 pub(crate) mod programs;

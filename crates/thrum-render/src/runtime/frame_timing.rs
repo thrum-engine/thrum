@@ -42,8 +42,8 @@ impl NumberedFrameAdmission {
     }
 }
 use crate::{
+    features::frame_timing::validate_pass_timings,
     sprite::graph::validate_sprite_timings,
-    synthetic::{SceneTimingLayout, validate_pass_timings},
     timing::{FrameCounters, TimingError, TimingFrame, TimingRecords, TimingRefusal, TimingStats},
 };
 
@@ -349,8 +349,7 @@ impl FrameSlot {
         {
             target.map_culling_stats(scene);
             if timed {
-                self.timing.layout =
-                    Some(SceneTimingLayout::from(&**scene).for_target(target, readback));
+                self.timing.layout = Some(target.timing_layout(scene.timing_layout(), readback));
                 if let Some(metadata) = &mut self.timing.metadata {
                     metadata.capture(target, readback, presented);
                 }

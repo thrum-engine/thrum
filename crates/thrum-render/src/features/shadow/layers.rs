@@ -1,6 +1,16 @@
 //! The active Sun passes for one upload, in their draw order.
 use super::{bounds::ShadowBounds, sun::SunLayerKey};
 
+/// Additional shifted drawings per cascade with a resolved Sun outline.
+pub(crate) const OUTLINE_EXTRA: u32 = crate::shader_constants::SUN_OUTLINE_SAMPLES - 1;
+
+/// Layers of the Sun's cascades, in graph and timing order. The height map
+/// occupies its own slot between the base cascades and their outline samples.
+pub(crate) fn cascade_layers(count: u32, outlines: u32) -> impl Iterator<Item = u32> + Clone {
+    let first = crate::shader_constants::SHADOW_MAP_LAYERS;
+    (0..count).chain(first..first + outlines * OUTLINE_EXTRA)
+}
+
 /// Orthographic footprint available before contributions choose caster depth.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SunLayer {

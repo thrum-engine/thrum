@@ -800,7 +800,8 @@ pub(crate) fn validate_sprite_timings(
         .iter()
         .find(|pass| pass.category == TimingCategory::Surface)
         .map(|pass| pass.nanoseconds);
-    (present.is_some() == presented).then(|| (present, get(crate::synthetic::CONTRIBUTION_COMPUTE)))
+    (present.is_some() == presented)
+        .then(|| (present, get(PassKey::ContributionCompute.constant_name())))
 }
 
 fn contribution_passes(

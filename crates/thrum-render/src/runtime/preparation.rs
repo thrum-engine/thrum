@@ -7,6 +7,7 @@ use super::{
 #[cfg(not(target_arch = "wasm32"))]
 use crate::contribution::ContributionCandidate;
 use crate::contribution::FeatureEntry;
+use crate::features::frame_timing::SceneTimingLayout;
 use crate::{
     capabilities::{DeviceContext, RayStructureSelection},
     contribution::ContributionPasses,
@@ -16,8 +17,8 @@ use crate::{
     sprite::{PreparedSprites, SpriteTarget, interface::SpriteInputs},
     synthetic::{
         ForwardObservationRequest, ForwardObservationSelection, FrameLighting, OffscreenTarget,
-        PreparedSynthetic, RetainedRayMeshes, SceneTimingLayout, SyntheticScene,
-        SyntheticTargetInputs, select_forward_observation_for_capabilities,
+        PreparedSynthetic, RetainedRayMeshes, SyntheticScene, SyntheticTargetInputs,
+        select_forward_observation_for_capabilities,
     },
     timing::{GpuTimings, TimingRecords},
 };
@@ -229,7 +230,7 @@ impl TargetPreparation {
         let (inputs, timing) = match prepared {
             PreparedRenderer::ThreeD(scene) => (
                 TargetInputs::ThreeD(Solid::new(scene.target_inputs())),
-                Some(SceneTimingLayout::from(&**scene)),
+                Some(scene.timing_layout()),
             ),
             PreparedRenderer::TwoD(scene) => {
                 (TargetInputs::TwoD(Box::new(scene.target_inputs())), None)
@@ -1017,7 +1018,9 @@ impl TargetPreparation {
                     if let Some((first, _, _)) = targets.first() {
                         target.share_view_history(prepared, first);
                     }
-                    let timing_layout = self.timing.map(|layout| layout.for_target(&target, false));
+                    let timing_layout = self
+                        .timing
+                        .map(|layout| target.timing_layout(layout, false));
                     let tick_passes = u32::try_from(prepared.effect_graph.tick_passes.len())
                         .map_err(|_| {
                             FrameError::Render(crate::error::RenderError::EffectPassCount)

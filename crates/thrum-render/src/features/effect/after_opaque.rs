@@ -66,6 +66,10 @@ pub struct AfterOpaquePass {
 }
 
 impl AfterOpaquePass {
+    pub(crate) fn label(&self, index: usize) -> String {
+        format!("effect after {index}: {}", self.name)
+    }
+
     pub(super) fn skippable_composite(&self) -> bool {
         use crate::graph::AccessKind;
 

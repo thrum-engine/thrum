@@ -12,7 +12,7 @@ pub(in crate::synthetic) const HEIGHT_LAYER: usize = SHADOW_HEIGHT_LAYER as usiz
 /// The same layer count for graph ranges and pipeline roles.
 pub(in crate::synthetic) use crate::shader_constants::SHADOW_MAP_LAYERS as LAYERS;
 
-pub(in crate::synthetic) const OUTLINE_EXTRA: u32 = SUN_OUTLINE_SAMPLES - 1;
+pub(in crate::synthetic) use crate::features::shadow::layers::OUTLINE_EXTRA;
 pub(in crate::synthetic) const SECONDARY_CASCADES: u32 = 2;
 pub(in crate::synthetic) const SECONDARY_LAYERS: u32 = SECONDARY_CASCADES * SUN_OUTLINE_SAMPLES;
 
@@ -29,8 +29,7 @@ pub(in crate::synthetic) fn layer_sample(index: usize, base: usize) -> (usize, u
 }
 
 pub(in crate::synthetic) fn drawing_layers(count: u32, outlines: u32) -> impl Iterator<Item = u32> {
-    (0..count)
-        .chain(LAYERS..LAYERS + outlines * OUTLINE_EXTRA)
+    crate::features::shadow::layers::cascade_layers(count, outlines)
         .chain(std::iter::once(SHADOW_HEIGHT_LAYER))
 }
 

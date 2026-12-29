@@ -3,12 +3,9 @@
 use crate::{
     error::RenderError,
     graph::{GraphDepthAttachment, ResourceId},
-    pass_key::PassKey,
     synthetic::{forward::bindings::VISIBLE_BINDING, recording::PassRecording},
     visibility::{OcclusionTarget, VisibilityTarget},
 };
-/// Graph and timing name of Occlusion's depth-only prepass.
-pub(crate) const DEPTH_PREPASS_PASS: &str = PassKey::DepthPrepass.constant_name();
 
 /// One frame slot's prepass list, its pyramid, the private depth the
 /// prepass draws, and the view group that reads the prepass list.

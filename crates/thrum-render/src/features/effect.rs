@@ -5,6 +5,7 @@ pub(crate) mod after_opaque;
 pub(crate) mod declaration;
 pub(crate) mod draw;
 pub(crate) mod state;
+pub(crate) mod target;
 
 use crate::error::EffectGraphError;
 use crate::graph::PassBody;
@@ -557,7 +558,7 @@ impl EffectGraph {
             }
             let id = graph.declare_named(
                 PassKey::Effect(crate::pass_key::pass_index(index)),
-                format!("effect {index}: {}", pass.name),
+                pass.label(index),
                 PassBody {
                     scope: PassScope::View(1),
                     pipeline: Some(key),

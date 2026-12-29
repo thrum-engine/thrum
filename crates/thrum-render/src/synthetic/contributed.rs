@@ -21,9 +21,6 @@ use crate::graph::{
     Access, AccessKind, FrameGraph, PassScope, PipelineKey, ResourceDescriptor, ResourceScope,
 };
 
-/// Timed graph pass that runs the scene contribution's compute work.
-pub(crate) const CONTRIBUTION_COMPUTE: &str = PassKey::ContributionCompute.constant_name();
-/// Graph name of the contribution's staged-copy pass.
 /// Extent of each contribution token resource. Tokens only order the contribution passes before
 /// forward for resources the contribution owns; they are not those resources' extent, memory or
 /// hazard evidence.

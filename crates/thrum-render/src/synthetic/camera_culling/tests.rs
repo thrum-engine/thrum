@@ -683,7 +683,7 @@ async fn veiled_frames(
         let forward = at("synthetic forward opaque");
         for name in [
             visibility::PREPASS_LIST_PASS,
-            DEPTH_PREPASS_PASS,
+            PassKey::DepthPrepass.constant_name(),
             visibility::PYRAMID_PASS,
             visibility::FINAL_PASS,
         ] {

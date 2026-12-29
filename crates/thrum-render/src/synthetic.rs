@@ -67,7 +67,7 @@ pub use crate::features::observation::{
     select_forward_observation_for_capabilities,
 };
 use forward_observation::{ActiveForwardObservation, ForwardObservationTarget, ObservationVariant};
-pub(crate) mod frame_stats;
+mod frame_stats;
 mod history_gpu;
 pub mod laid;
 mod lamp_shadows;
@@ -137,15 +137,12 @@ pub use native_witness::{NativeWitness, NativeWitnessReport};
 pub use temporal::TEMPORAL_WITNESS_JSON;
 pub use view::JITTER_FRAMES;
 
-pub(crate) use air_shadow::AIR_SHADOW_PASS;
-
 pub use crate::lighting::lamps::{
     CarriedLight, Carrier, LightCone, MAX_CANDELA, MAX_LIGHT_RADIUS, SyntheticPointLight,
 };
 use air_shadow::AirShadowPrepared;
 use cluster::ClusterTable;
 use cluster_gpu::ClusterCompute;
-pub(crate) use contributed::CONTRIBUTION_COMPUTE;
 #[cfg(target_os = "macos")]
 pub use display::mac_backing_grid_requested;
 pub use display::{LensPicture, LensShader};
@@ -153,7 +150,6 @@ pub(crate) use display::{
     PreToneInput, PreToneViews, PreparedPreToneInput, SdrToneStage, ToneOutput,
 };
 use exposure::ExposureResolve;
-pub(crate) use frame_stats::{SceneTimingLayout, validate_pass_timings};
 use history_gpu::TransformHistory;
 use mesh_arena::{ArenaLimits, MeshArena};
 use mesh_route::{BucketRoute, MeshSelection, admit_meshes};
@@ -1920,7 +1916,7 @@ pub struct OffscreenTarget {
     pub(crate) draws: crate::device::draws::DrawCounts,
     secondary: Vec<wgpu::BindGroup>,
     pub(crate) native: Option<Arc<NativeBinding>>,
-    effects: after_opaque::TargetEffects,
+    effects: crate::features::effect::target::TargetEffects,
     soft_sun: Option<raytrace::soft::SoftTarget>,
     ambient: Option<raytrace::ambient::Target>,
     screen_occlusion: Option<screen_occlusion::Target>,
@@ -2156,7 +2152,15 @@ impl OffscreenTarget {
         let scene_view = texture_view(&ids.scene)?;
         let motion_view = texture_view(&ids.motion)?;
         let reactive_view = texture_view(&ids.reactive)?;
-        let effects = prepared.late_bindings(device, &textures, &ids, &depth)?;
+        let effects = crate::features::effect::target::TargetEffects::new(
+            device,
+            &prepared.effect_graph,
+            &textures,
+            &ids.scene,
+            &depth,
+            ids.refraction.as_ref(),
+            &ids.after_opaque_images,
+        )?;
         let soft_sun = prepared.prepare_soft_target(
             device,
             &textures,

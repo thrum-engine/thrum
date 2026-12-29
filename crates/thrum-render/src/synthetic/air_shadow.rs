@@ -14,8 +14,6 @@ use crate::graph::{
 use crate::pass_key::PassKey;
 use crate::timing::GpuTimings;
 
-/// Timed name of the Sun air shadow heights pass.
-pub(crate) const AIR_SHADOW_PASS: &str = PassKey::AirShadow.constant_name();
 /// Output columns per side: two caster height texels each, the same footprint.
 pub(super) use crate::shader_constants::AIR_SHADOW_SIZE as SIZE;
 pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;

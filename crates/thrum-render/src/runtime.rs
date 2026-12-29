@@ -17,6 +17,7 @@ pub use crate::command_recording::set_recording_diagnostic;
 use crate::command_recording::{self, Clock};
 pub use crate::command_recording::{CommandRecording, NativeRecording, RecordingSpan};
 use crate::contribution::{ContributionPasses, FeatureEntry};
+use crate::features::frame_timing::SceneTimingLayout;
 use crate::{
     capabilities::DeviceContext,
     capabilities::culling::{CullMode, CullingReason, CullingSelection},
@@ -31,8 +32,7 @@ use crate::{
     },
     synthetic::{
         CullingCounts, FrameLighting, OffscreenTarget, PictureRows, PreparedSynthetic,
-        SceneApplyReport, SceneTimingLayout, SyntheticScene, SyntheticView, ViewDiscontinuity,
-        ViewStorage,
+        SceneApplyReport, SyntheticScene, SyntheticView, ViewDiscontinuity, ViewStorage,
     },
     timing::{FrameCounters, GpuTimings, TimingFrame, TimingRecords, TimingStats},
 };

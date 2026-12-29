@@ -498,10 +498,10 @@ impl PreparedSynthetic {
             if declaration.kind == AfterOpaqueKind::LitRender {
                 self.bind_forward_lighting(&mut pass, target, look.frame.exposure_side)?;
                 if declaration.depth {
-                    pass.set_bind_group(2, &target.effects.groups[index], &[]);
+                    pass.set_bind_group(2, target.effects.inputs(index)?, &[]);
                 }
             } else {
-                pass.set_bind_group(1, &target.effects.groups[index], &[]);
+                pass.set_bind_group(1, target.effects.inputs(index)?, &[]);
             }
             contribution.draw_late_thing(index, thing, &mut pass, &look.frame);
         }
