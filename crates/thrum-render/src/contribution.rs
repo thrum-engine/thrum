@@ -99,8 +99,6 @@ pub use views::{
     SecondarySceneSurface, SecondaryView, SecondaryViewError, SecondaryViewFrame,
     SecondaryViewRecord, SecondaryViewRequest, SecondaryViewSlot, ViewAir, ViewClipPlane,
 };
-#[doc(hidden)]
-pub use {FeatureEntry as SceneContribution, FeatureTable as SceneContributions};
 
 /// Worker-side binding of replacement secondary view attachments, in slot order.
 #[cfg(not(target_arch = "wasm32"))]

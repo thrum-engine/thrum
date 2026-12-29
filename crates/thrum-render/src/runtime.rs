@@ -910,10 +910,6 @@ impl RenderView {
     }
 }
 
-// Source compatibility for the separately versioned showcase game.
-#[doc(hidden)]
-pub use RenderWorld as FrameHost;
-
 /// One fixed-clock simulation and prepared GPU scene. The device and queue
 /// belong to the caller's executor; this host creates no independent GPU owner.
 /// The prepared target ring bounds in-flight work and defers GPU timing readback.
