@@ -20,6 +20,7 @@ mod ragdoll;
 #[cfg(test)]
 mod resource_tests;
 
+use crate::space3d::coordinates::turn_of;
 use thrum_core::{
     StableId,
     profile::{Number as N, StateDecode, StateEncode},
@@ -489,22 +490,6 @@ fn shape_id(collider: &Collider3d, scale: Num) -> u64 {
     collider.is_sensor().write(&mut writer);
     scale.write(&mut writer);
     digest.finish().max(1)
-}
-
-pub(crate) fn turn_of(rotation: Rot3) -> Turn {
-    let (vector, real) = rotation.to_quaternion();
-    let turn = Turn {
-        w: real.0,
-        x: vector.x.0,
-        y: vector.y.0,
-        z: vector.z.0,
-    };
-    // A turn the step gave comes back as it was, bit for bit.
-    if turn.is_unit() {
-        turn
-    } else {
-        Turn::new(turn.w, turn.x, turn.y, turn.z).unwrap_or(turn)
-    }
 }
 
 fn rotation_of(turn: Turn) -> Rot3 {

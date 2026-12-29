@@ -4,7 +4,7 @@ use std::fmt;
 
 use thrum_sim3d::{ConvexHull, PartShape, Vector3};
 
-use super::collider::{from_point, point};
+use super::coordinates::{from_point, point};
 use crate::{
     Data, Num, Rot3, Vec3,
     data::{DataReader, DataWriter, InvalidData, schema_id},

@@ -1,9 +1,30 @@
 //! Developer labels for the hash a layer carries in worlds, digests and saves.
-use crate::{
-    Layer,
-    ids::layer::{EditNames, LayerNames},
-};
+/// A stable name for a collision layer.
+#[derive(thrum_derive::Data, Copy, Eq, Ord, PartialOrd)]
+#[thrum_schema("thrum::Layer", "space")]
+#[data(own_word)]
+/// ```
+/// use thrum::prelude::*;
+/// const WALLS: Layer = Layer::new("walls");
+/// assert_eq!(WALLS, Layer::new("walls"));
+/// ```
+pub struct Layer(u128);
 
+impl Layer {
+    /// Name a collision layer.
+    /// ```
+    /// use thrum::prelude::*;
+    /// assert_ne!(Layer::new("walls"), Layer::new("coins"));
+    /// ```
+    pub const fn new(name: &str) -> Self {
+        Self(crate::data::schema_id(name, &[]))
+    }
+}
+
+#[cfg(feature = "dev")]
+use crate::ids::layer::{EditNames, LayerNames};
+
+#[cfg(feature = "dev")]
 impl Layer {
     pub(crate) fn word(self, layers: &LayerNames) -> String {
         if let Some(name) = layers.get(self.0) {

@@ -27,12 +27,14 @@ use crate::{
 };
 
 mod collider;
+pub(crate) mod coordinates;
 mod hull;
 mod movement;
 mod query;
 
 pub use collider::Collider3d;
-pub(crate) use collider::{MAX_PARTS, Part, Solid, from_point, point};
+pub(crate) use collider::{MAX_PARTS, Part, Solid};
+pub(crate) use coordinates::{from_point, point};
 pub(crate) use movement::walkable;
 pub use movement::{Move3d, Moved3d};
 pub(crate) use query::Contact;

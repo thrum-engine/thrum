@@ -46,6 +46,13 @@ const MOVED: &[(&str, &str)] = &[
         "thrum::space::path::edit::Moving3d",
         "thrum::transform::Moving3d",
     ),
+    ("thrum::space::layer::Layer", "thrum::space::Layer"),
+    ("thrum::space::collider::Geometry", "thrum::space::Geometry"),
+    (
+        "thrum::space::collider::Collider2d",
+        "thrum::space::Collider2d",
+    ),
+    ("thrum::space::collider::CellSize", "thrum::space::CellSize"),
 ];
 
 /// Apply relocations at complete path boundaries. A move of Entity does

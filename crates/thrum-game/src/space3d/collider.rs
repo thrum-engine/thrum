@@ -1,13 +1,15 @@
 use std::fmt;
 
-use thrum_core::profile::{Number, StateEncode};
-use thrum_sim3d::{ConvexHull, Shape, Vector3};
+use thrum_core::profile::StateEncode;
+use thrum_sim3d::{ConvexHull, Shape};
 
-use super::hull::HullPart;
+use super::{
+    coordinates::{point, turn_of},
+    hull::HullPart,
+};
 use crate::{
     Component, Data, Layer, Num, Rot3, Transform3d, Vec3,
     data::{DataReader, DataWriter, FrameComponent, InvalidData, WritableComponent, schema_id},
-    physics3d::turn_of,
     vec3,
 };
 
@@ -128,15 +130,6 @@ impl Part {
 
 fn edges(half: Vec3) -> [Vec3; 3] {
     [vec3(half.x, 0, 0), vec3(0, half.y, 0), vec3(0, 0, half.z)]
-}
-
-pub(crate) fn point(at: Vec3) -> Vector3 {
-    Vector3::new(at.x.0, at.y.0, at.z.0)
-}
-
-pub(crate) fn from_point(at: Vector3) -> Vec3 {
-    let axis = |value: Number| Num(value);
-    vec3(axis(at.x), axis(at.y), axis(at.z))
 }
 
 /// The solids of a collider. The count can pass the eight held, so that the first query to
