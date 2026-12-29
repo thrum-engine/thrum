@@ -34,7 +34,7 @@ impl TestGame {
             Ok(None) => {}
             Err(error) => {
                 let kept = file.keep_aside();
-                self.session.saves.storage.notices.push(format!(
+                self.session.warnings.push(format!(
                     "T0315: controls: this game cannot read what is kept, so it uses its own: {}. It is kept as {kept} when a control is next changed.",
                     error.why()
                 ));
@@ -56,9 +56,7 @@ impl TestGame {
         self.session.bindings_store = std::mem::take(&mut from.session.bindings_store);
         if let Err(error) = self.carry_settings(from) {
             self.session
-                .saves
-                .storage
-                .notices
+                .warnings
                 .push(format!("T0316: settings could not be kept: {error}."));
         }
     }
@@ -79,9 +77,7 @@ impl TestGame {
         }
         if let Some(why) = self.session.bindings_store.failure() {
             self.session
-                .saves
-                .storage
-                .notices
+                .warnings
                 .push(format!("T0316: controls could not be kept: {why}."));
         }
     }

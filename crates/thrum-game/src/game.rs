@@ -964,6 +964,8 @@ struct SaveCoordinator {
 
 /// Owns admission, rewind, persistence and the mode in which a world advances.
 struct RunSession {
+    /// Output failures belong to the run even when no picture is requested.
+    warnings: Vec<String>,
     outputs: TripOutputs,
     #[cfg(feature = "multiplayer")]
     unconfirmed: session::UnconfirmedGuessRing<EventBuffers>,

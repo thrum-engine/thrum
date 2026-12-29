@@ -590,7 +590,7 @@ impl Listen {
         {
             self.trace = None;
             let game = &mut self.session.world_mut().game;
-            game.session.saves.storage.notices.push(format!(
+            game.session.warnings.push(format!(
                 "The match trace stopped after a write error. {error}"
             ));
             game.report_notices();

@@ -245,7 +245,7 @@ impl TestGame {
         }
         if !unread.is_empty() {
             let kept = self.session.settings_storage.file.keep_aside();
-            self.session.saves.storage.notices.push(format!(
+            self.session.warnings.push(format!(
                 "T0315: settings: this game cannot read what is kept, so it uses its defaults there: {}. It is kept as {kept} when the settings are next written.",
                 unread.join("; ")
             ));
@@ -268,9 +268,7 @@ impl TestGame {
         }
         if let Some(why) = self.session.settings_storage.file.failure() {
             self.session
-                .saves
-                .storage
-                .notices
+                .warnings
                 .push(format!("T0316: settings could not be kept: {why}."));
         }
         Ok(())

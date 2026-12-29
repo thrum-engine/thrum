@@ -6,10 +6,10 @@
 
 use serde_json::{Value, json};
 
-use super::{Committed, Recording, Terms, unchecked};
+use super::{Committed, DevEdit, Recording, Terms, unchecked};
 use crate::{
     Error, Players, Result,
-    game::{Game, TestGame, reload::ReloadHandoff},
+    game::{Game, RecordingState, TestGame, reload::ReloadHandoff},
     input::frame::carry::{Before, Carry, Part},
 };
 
@@ -36,6 +36,9 @@ pub(in crate::game) struct Carried {
     parted: Option<u64>,
     /// Whether the world waits for a tool between ticks.
     held: bool,
+    /// The tool owns an intent while the turn waits. A cloned component would
+    /// overwrite unrelated changes made before the admitting tick.
+    waiting_edit: Option<DevEdit>,
 }
 
 /// A setting that stands elsewhere in the turn's first world than these rules start it.
@@ -46,6 +49,20 @@ struct Setting {
     /// The rules' start was edited since, and the turn had it where they put it. So it starts where
     /// they put it now, or the edit would not show.
     anew: bool,
+}
+
+impl RecordingState {
+    pub(in crate::game) fn has_waiting_edit(&self) -> bool {
+        self.carried
+            .as_ref()
+            .is_some_and(|turn| turn.waiting_edit.is_some())
+    }
+
+    pub(in crate::game) fn hold_edit(&mut self, edit: DevEdit) {
+        let turn = self.carried.as_mut().expect("a held turn");
+        debug_assert!(turn.waiting_edit.is_none());
+        turn.waiting_edit = Some(edit);
+    }
 }
 
 impl Carried {
@@ -166,6 +183,7 @@ impl Game {
             settings,
             parted: None,
             held: true,
+            waiting_edit: None,
         });
         game.start_settings_anew()?;
         Ok(game)
@@ -239,6 +257,7 @@ impl TestGame {
             settings: Vec::new(),
             parted: None,
             held: true,
+            waiting_edit: None,
         });
         Ok(())
     }
@@ -310,6 +329,20 @@ impl TestGame {
     /// Add the recorded turn's next inputs to what the coming tick admits. Its hands stand in for
     /// the devices of this machine, and a tool's own actions come on top.
     pub(in crate::game) fn admit_carried(&mut self) -> Result<bool> {
+        // Resolve against this tick's world, before moving the recording
+        // cursor. A refusal consumes only the bad edit. The turn can retry.
+        if let Some(edit) = self
+            .session
+            .record
+            .carried
+            .as_mut()
+            .and_then(|turn| turn.waiting_edit.take())
+        {
+            self.session.inputs.edit = Some(self.prepare_recorded_edit(&edit)?);
+            if self.session.record.recording.is_some() {
+                self.session.inputs.recorded_edit = Some(edit);
+            }
+        }
         let tick = self.session.world.runtime.tick();
         let Some(mut carried) = self.session.record.carried.take() else {
             return Ok(false);

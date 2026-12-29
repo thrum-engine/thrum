@@ -43,6 +43,55 @@ use crate::{
     settings::Owner,
 };
 
+#[cfg(all(test, thrum_play, target_os = "macos"))]
+#[test]
+fn a_lost_shader_worker_is_distinct_from_a_completed_no_change() -> Result {
+    use crate::{Game, Scene};
+    let mut game = Game::new("In-memory shader link")
+        .scene(|_: &mut Scene| {})
+        .test()?;
+    game.session.hosted = true;
+    game.session.dev_link = Some(Box::new(Connection::new(thrum_link::Link::in_page())));
+    for (id, completes) in [(12, true), (13, false), (14, true)] {
+        assert!(matches!(
+            game.dev_request(id, Request::ReloadEngineShaders)?,
+            Reply::Defer
+        ));
+        assert!(game.dev_request(99, Request::ReloadEngineShaders).is_err());
+        let link = game.session.dev_link.as_mut().unwrap();
+        assert!(link.waits_for_a_frame());
+        let worker = link.start_engine_reload().unwrap();
+        assert!(link.start_engine_reload().is_none());
+        assert!(!link.waits_for_a_frame());
+        assert!(link.engine_worker_busy());
+        game.answer_engine_shaders();
+        assert_eq!(
+            game.session.dev_link.as_mut().unwrap().take_test_reply(),
+            ""
+        );
+        if completes {
+            worker.send(None).unwrap();
+        }
+        drop(worker);
+        game.answer_engine_shaders();
+        game.answer_engine_shaders();
+        let body = game.session.dev_link.as_mut().unwrap().take_test_reply();
+        let answer: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(answer["id"], id);
+        assert_eq!(answer["tick"], game.committed_tick());
+        if completes {
+            assert_eq!(answer["result"], Value::Null);
+            assert!(answer.get("error").is_none());
+        } else {
+            assert!(
+                answer["error_code"].is_string(),
+                "a lost worker must not be a successful no-op: {answer}"
+            );
+        }
+    }
+    Ok(())
+}
+
 const MAX_PENDING_ACTIONS: usize = 1024;
 /// The most ticks one request runs.
 const MOST_TICKS: u32 = 120;
@@ -900,9 +949,8 @@ impl TestGame {
     fn dev_reload_engine_shaders(&mut self, id: u64) -> Result<Reply> {
         if self.session.hosted
             && let Some(link) = &mut self.session.dev_link
-            && link.pending_engine_shaders.is_none()
+            && link.queue_engine_reload(id)
         {
-            link.pending_engine_shaders = Some((id, None));
             Ok(Reply::Defer)
         } else {
             Err(Error::invalid(
@@ -915,36 +963,35 @@ impl TestGame {
     /// Answer a finished [`Self::dev_reload_engine_shaders`]. The next frame draws the result.
     #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
     fn answer_engine_shaders(&mut self) {
-        use std::sync::mpsc::TryRecvError;
         let Some(link) = &mut self.session.dev_link else {
             return;
         };
-        let Some((id, Some(outcome))) = &link.pending_engine_shaders else {
+        let Some((id, outcome)) = link.take_engine_reply() else {
             return;
         };
-        let outcome = match outcome.try_recv() {
-            Ok(outcome) => outcome,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => None,
-        };
-        let mut response =
-            json!({"id": id, "tick": self.session.world.runtime.tick(), "result": Value::Null});
+        let tick = self.session.world.runtime.tick();
+        let mut response = json!({"id": id, "tick": tick, "result": Value::Null});
         match outcome {
-            None => {}
-            Some(Ok(reloaded)) => {
+            dev::EngineReply::Unchanged => {}
+            dev::EngineReply::Interrupted => {
+                let refused = Error::invalid(
+                    "engine shaders",
+                    "the shader worker stopped before reporting an outcome",
+                );
+                response = stopped::refusal(id, tick, &refused);
+            }
+            dev::EngineReply::Reloaded(reloaded) => {
                 response["result"] =
                     json!({"files": reloaded.files, "outcome": reloaded.to_string()});
             }
-            Some(Err(error)) => {
+            dev::EngineReply::Refused(error) => {
                 let refused = Error::invalid("engine shaders", error.to_string());
-                response["error"] = refused.to_string().into();
-                response["error_code"] = refused.code().into();
+                response = stopped::refusal(id, tick, &refused);
                 if let Some((file, line, column)) = error.place() {
                     response["place"] = json!({"file": file, "line": line, "column": column});
                 }
             }
         }
-        link.pending_engine_shaders = None;
         link.send(&response);
     }
 
@@ -1831,13 +1878,17 @@ impl TestGame {
     }
 
     fn dev_admit(&mut self, edit: DevEdit) -> Result<Value> {
-        if self.session.inputs.edit.is_some() {
+        if self.session.inputs.edit.is_some() || self.session.record.has_waiting_edit() {
             return Err(Error::invalid(
                 "dev edit",
                 "an edit waits for the recorded turn's next tick; step it first",
             ));
         }
         let prepared = self.prepare_recorded_edit(&edit)?;
+        if self.carry_waits() {
+            self.session.record.hold_edit(edit);
+            return self.commit_change();
+        }
         // A live input log keeps the admitting tick so replay can apply the
         // change at the same point. A carried turn waits for its own tick.
         // Otherwise replace the paused world without sampling any devices.
@@ -1845,11 +1896,7 @@ impl TestGame {
         let streaming = self.session.record.recorded_file.is_some();
         #[cfg(target_arch = "wasm32")]
         let streaming = false;
-        if self.session.world.authority.state.paused()
-            && !streaming
-            && !self.carry_waits()
-            && !self.is_carrying()
-        {
+        if self.session.world.authority.state.paused() && !streaming && !self.is_carrying() {
             self.edit(crate::runtime::Operation::Edit(prepared))?;
             return Ok(Value::Null);
         }
@@ -2163,6 +2210,62 @@ mod paused_edit_tests {
             );
             Ok(())
         })
+    }
+
+    #[test]
+    fn carried_field_edits_patch_the_admitting_world_and_refuse_a_retired_target() -> Result {
+        #[derive(crate::Component)]
+        struct Ground {
+            grip: u32,
+            depth: u32,
+        }
+        let build = || {
+            Game::new("Ground")
+                .add(crate::RulesModule::declared(
+                    module_path!(),
+                    "crate::game::dev::paused_edit_tests",
+                    Some("ground"),
+                    None,
+                    (None, None, "thrum", None),
+                ))
+                .component::<Ground>()
+                .scene(|_: &mut Scene| {})
+        };
+        let mut recorded = build().test()?;
+        recorded.start_recording()?;
+        recorded.step_ticks(3)?;
+        let mut game = build().carry(recorded.finish_recording().unwrap())?;
+        let ground = game.spawn((Ground { grip: 1, depth: 2 },))?;
+        let change = |grip: u32| super::DevEdit::Component {
+            entity: format!("{:x}", ground.0),
+            name: "Ground".into(),
+            field: vec!["grip".into()],
+            value: grip.into(),
+        };
+        assert!(game.carry_waits());
+        let reply = game.dev_admit(change(7))?;
+        assert_eq!(reply["waits_for_the_next_tick"], true);
+        assert!(game.dev_admit(change(8)).is_err(), "only one pending edit");
+        game.set(ground, Ground { grip: 1, depth: 19 })?;
+        game.dev_step(1)?;
+        let value = game.get::<Ground>(ground)?;
+        assert_eq!(
+            (value.grip, value.depth),
+            (7, 19),
+            "only the requested field changes"
+        );
+        game.dev_admit(change(11))?;
+        assert!(game.despawn(ground)?);
+        let before = (game.committed_tick(), game.digest());
+        assert!(game.dev_step(1).is_err());
+        assert_eq!((game.committed_tick(), game.digest()), before);
+        game.dev_step(1)?;
+        assert_eq!(
+            game.committed_tick(),
+            before.0 + 1,
+            "the bad edit was consumed once"
+        );
+        Ok(())
     }
 
     #[test]

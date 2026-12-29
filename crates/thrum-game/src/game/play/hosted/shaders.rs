@@ -54,13 +54,10 @@ pub(super) fn apply(host: &mut RenderWorld<World, Source>) {
     let source = host.continuous_source_mut();
     #[cfg(target_os = "macos")]
     if let Some(link) = &mut source.game.borrow_mut().session.dev_link
-        && let Some((_, outcome)) = &mut link.pending_engine_shaders
-        && outcome.is_none()
+        && let Some(done) = link.start_engine_reload()
     {
         let session = capabilities.site().shaders().clone();
-        let (done, answer) = std::sync::mpsc::channel();
         std::thread::spawn(move || drop(done.send(session.report())));
-        *outcome = Some(answer);
     }
     let mut candidate = if let Some(active) = source.assets.pending_shader.take() {
         active

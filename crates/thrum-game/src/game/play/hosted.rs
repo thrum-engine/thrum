@@ -2305,13 +2305,9 @@ impl SceneSource<Arc<PublicationPage>> for Source {
                 let mut game = self.game.borrow_mut();
                 solids.follow_shades(self.assets.shades.surfaces.as_ref());
                 let report = solids.extract(into, page, game.published_view());
-                game.session
-                    .saves
-                    .storage
-                    .notices
-                    .extend(solids.take_notice());
+                game.session.warnings.extend(solids.take_notice());
                 #[cfg(any(feature = "weather", feature = "water"))]
-                game.session.saves.storage.notices.extend(
+                game.session.warnings.extend(
                     self.outdoors
                         .as_ref()
                         .and_then(outdoors::Outdoors::take_notice),
@@ -2402,11 +2398,7 @@ impl SceneSource<Arc<PublicationPage>> for Source {
         }
         let mut retained = self.retained.borrow_mut();
         retained.extract(sink, page, game, &self.assets);
-        held.session
-            .saves
-            .storage
-            .notices
-            .extend(retained.take_tile_notice());
+        held.session.warnings.extend(retained.take_tile_notice());
     }
 
     fn sprite_view(

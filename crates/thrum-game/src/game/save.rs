@@ -318,7 +318,7 @@ pub(crate) struct Storage {
     /// Slots already looked at for contents this game cannot read.
     looked_at: BTreeSet<&'static str>,
     /// What to say, each once, of player files that could not be read or written.
-    pub(super) notices: Vec<String>,
+    notices: Vec<String>,
     #[cfg(feature = "dev")]
     gone_back: gone_back::GoneBack,
 }
@@ -478,6 +478,10 @@ fn unreadable(backend: &Backend, slot: Slot, why: &str) -> String {
 }
 
 impl Storage {
+    pub(super) fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
+    }
+
     /// The slots for the next build of the running game to start on, with writes still on their way.
     #[cfg(all(
         feature = "dev",
@@ -1286,24 +1290,6 @@ impl TestGame {
             {
                 self.presentation.saves_mut().allowed.push(kind);
             }
-        }
-    }
-
-    /// Say what became of the player's files, on standard error or the page's console of a game that runs, and
-    /// on a test's screen.
-    pub(super) fn report_notices(&mut self) {
-        #[cfg(feature = "multiplayer")]
-        let serves = matches!(
-            self.presentation.primary().submission.match_saves.role,
-            crate::save::params::ScreenSaveRole::WindowlessMatch
-        );
-        #[cfg(not(feature = "multiplayer"))]
-        let serves = false;
-        for notice in self.session.saves.storage.notices.drain(..) {
-            if self.session.hosted || serves || cfg!(not(thrum_play)) {
-                crate::notice::say(&notice);
-            }
-            self.presentation.primary_mut().diagnostics.push(notice);
         }
     }
 

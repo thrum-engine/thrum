@@ -260,7 +260,7 @@ impl TestGame {
             Ok(input) => self.record_commit(input),
             Err(error) => {
                 self.session.record.recording = None;
-                self.session.saves.storage.notices.push(error.to_string());
+                self.session.warnings.push(error.to_string());
             }
         }
     }
@@ -1057,7 +1057,7 @@ impl TestGame {
         if !retained {
             self.session.record.recording = None;
         }
-        self.session.saves.storage.notices.push(format!(
+        self.session.warnings.push(format!(
             "T0905: the recording ends before tick {tick}, and play goes on: {}",
             why.why()
         ));
@@ -1164,7 +1164,7 @@ impl Game {
             pending: run.pending,
         });
         if run.cut_off {
-            game.session.saves.storage.notices.push(format!(
+            game.session.warnings.push(format!(
                 "T0904: the recording was cut off. The last verified tick is {last}. Any remaining complete input replays without a digest."
             ));
         }

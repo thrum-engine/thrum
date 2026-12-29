@@ -843,6 +843,7 @@ impl GameDefinition {
                 idle: super::idle::Idle::default(),
                 #[cfg(feature = "multiplayer")]
                 connection: multiplayer::screen::MatchConnection::default(),
+                warnings: Vec::new(),
                 outputs,
                 #[cfg(feature = "multiplayer")]
                 unconfirmed: session::UnconfirmedGuessRing::default(),

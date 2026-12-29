@@ -140,8 +140,10 @@ impl World {
     /// Whether another thread still works for a tool, whose answer the next frames give.
     pub(in crate::game::play) fn tool_works(&self) -> bool {
         let game = self.game.borrow_mut();
-        let link = game.session.dev_link.as_ref();
-        link.is_some_and(|link| link.pending_engine_shaders.is_some())
+        game.session
+            .dev_link
+            .as_deref()
+            .is_some_and(crate::dev::Connection::engine_worker_busy)
     }
 
     /// Whether the next frame only builds a picture up, so that it can be prepared while the graphics

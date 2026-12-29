@@ -362,7 +362,7 @@ pub(crate) mod seen;
 mod wire;
 pub(crate) use wire::VERSION;
 #[cfg(all(thrum_play, target_os = "macos"))]
-pub(crate) use wire::{PendingCodeReload, PixelAsk};
+pub(crate) use wire::{EngineReply, PendingCodeReload, PixelAsk};
 
 pub(crate) use wire::{
     Address, Connection, CostOperation, CostsAsked, EntityWatch, Envelope, Group, Layers,

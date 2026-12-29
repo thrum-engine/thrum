@@ -411,8 +411,73 @@ pub(crate) struct EntityWatch {
 }
 
 #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
-pub(crate) type EngineShaders =
+type EngineShaders =
     Option<Result<thrum_render::live_shaders::Reloaded, thrum_render::live_shaders::ReloadError>>;
+
+#[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
+#[derive(Default)]
+enum EngineReload {
+    #[default]
+    Idle,
+    Queued {
+        id: u64,
+    },
+    Running {
+        id: u64,
+        reply: std::sync::mpsc::Receiver<EngineShaders>,
+    },
+}
+
+/// A missing worker is a terminal reply. A completed check that read the
+/// same shaders is a different, successful reply.
+#[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
+pub(crate) enum EngineReply {
+    Unchanged,
+    Reloaded(thrum_render::live_shaders::Reloaded),
+    Refused(thrum_render::live_shaders::ReloadError),
+    Interrupted,
+}
+
+#[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
+impl Connection {
+    pub(crate) fn queue_engine_reload(&mut self, id: u64) -> bool {
+        if !matches!(self.engine_reload, EngineReload::Idle) {
+            return false;
+        }
+        self.engine_reload = EngineReload::Queued { id };
+        true
+    }
+
+    /// The frame with the device takes the job exactly once.
+    pub(crate) fn start_engine_reload(&mut self) -> Option<std::sync::mpsc::Sender<EngineShaders>> {
+        let EngineReload::Queued { id } = self.engine_reload else {
+            return None;
+        };
+        let (worker, reply) = std::sync::mpsc::channel();
+        self.engine_reload = EngineReload::Running { id, reply };
+        Some(worker)
+    }
+
+    pub(crate) const fn engine_worker_busy(&self) -> bool {
+        matches!(self.engine_reload, EngineReload::Running { .. })
+    }
+
+    pub(crate) fn take_engine_reply(&mut self) -> Option<(u64, EngineReply)> {
+        use std::sync::mpsc::TryRecvError;
+        let EngineReload::Running { id, ref reply } = self.engine_reload else {
+            return None;
+        };
+        let outcome = match reply.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => EngineReply::Interrupted,
+            Ok(None) => EngineReply::Unchanged,
+            Ok(Some(Ok(reloaded))) => EngineReply::Reloaded(reloaded),
+            Ok(Some(Err(refused))) => EngineReply::Refused(refused),
+        };
+        self.engine_reload = EngineReload::Idle;
+        Some((id, outcome))
+    }
+}
 
 /// A picture that a tool asked for.
 #[derive(Clone, Copy)]
@@ -491,8 +556,7 @@ pub(crate) struct Connection {
     pub(crate) pending_shader: Option<(u64, BTreeMap<String, String>)>,
     /// The request that waits for the engine's shaders, and where a helper thread reports them.
     #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
-    pub(crate) pending_engine_shaders:
-        Option<(u64, Option<std::sync::mpsc::Receiver<EngineShaders>>)>,
+    engine_reload: EngineReload,
     pub(crate) adapter: Option<Value>,
     /// What each part of a 3D game's look became on this device.
     pub(crate) look: Option<Value>,
@@ -607,7 +671,7 @@ impl Connection {
             #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             pending_shader: None,
             #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
-            pending_engine_shaders: None,
+            engine_reload: EngineReload::default(),
             adapter: None,
             look: None,
             rate: None,
@@ -695,6 +759,7 @@ impl Connection {
             || self.pending_content.is_some()
             || self.pending_go.is_some()
             || self.pending_shader.is_some()
+            || matches!(self.engine_reload, EngineReload::Queued { .. })
             || self.pending_code_reload.is_some()
     }
 }
@@ -704,6 +769,13 @@ mod tests {
     use super::Request;
     use serde_json::Value;
     use thrum_link::Link;
+
+    #[cfg(all(thrum_play, target_os = "macos"))]
+    impl super::Connection {
+        pub(crate) fn take_test_reply(&mut self) -> String {
+            self.link.take_output()
+        }
+    }
 
     #[test]
     fn a_request_that_misses_a_part_is_told_which() {

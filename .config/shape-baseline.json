@@ -319,7 +319,7 @@
         "crates/thrum-game/src/game/reload.rs": 16,
         "crates/thrum-game/src/game/restart.rs": 8,
         "crates/thrum-game/src/game/rules_module.rs": 3,
-        "crates/thrum-game/src/game/save.rs": 18,
+        "crates/thrum-game/src/game/save.rs": 17,
         "crates/thrum-game/src/game/save/profile.rs": 7,
         "crates/thrum-game/src/game/screen.rs": 57,
         "crates/thrum-game/src/game/seating.rs": 4,

@@ -138,6 +138,7 @@ pub(super) fn handoff(
         .saves
         .storage
         .carry_on(&mut current.session.saves.storage);
+    next.session.warnings.append(&mut current.session.warnings);
     next.carry_choices(current);
 }
 

@@ -159,6 +159,45 @@ fn a_recording_splices_its_replayed_ticks_before_branching() -> Result {
     Ok(())
 }
 
+#[cfg(all(feature = "sound", not(target_arch = "wasm32")))]
+#[test]
+fn hearing_a_tick_cannot_hide_a_binding_warning_from_its_report() -> Result {
+    let dir = thrum_test_support::Scratch::new("report-bindings");
+    let path = dir.join("bindings.json");
+    std::fs::write(&path, b"incomplete settings").unwrap();
+    for listen in [false, true] {
+        let mut game = arena().test()?;
+        if listen {
+            game.__listen_to(Vec::new())?;
+        }
+        game.use_bindings(crate::save::file::KeptFile::at(path.clone()).in_a_test());
+        let warnings = game.step_report()?.output_warnings;
+        let binding = |line: &&String| line.contains("T0315: controls");
+        assert_eq!(
+            warnings.iter().filter(binding).count(),
+            1,
+            "listening={listen}, warnings={warnings:?}"
+        );
+        assert_eq!(
+            game.screen().diagnostics().iter().filter(binding).count(),
+            1
+        );
+        assert_eq!(
+            game.step_report()?
+                .output_warnings
+                .iter()
+                .filter(binding)
+                .count(),
+            0
+        );
+        assert_eq!(
+            game.screen().diagnostics().iter().filter(binding).count(),
+            1
+        );
+    }
+    Ok(())
+}
+
 #[cfg(feature = "sound")]
 #[test]
 fn a_failed_picture_cannot_make_a_committed_tick_look_refused() -> Result {

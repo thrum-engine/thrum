@@ -24,7 +24,38 @@ pub(super) struct Admission {
     tool_stepped: bool,
 }
 
+impl super::RunSession {
+    /// File writes can complete between ticks. Give their notices and the
+    /// other output failures to one consumer at a time.
+    fn take_output_warnings(&mut self) -> Vec<String> {
+        let mut warnings = self.saves.storage.take_notices();
+        warnings.append(&mut self.warnings);
+        warnings
+    }
+}
+
 impl TestGame {
+    pub(super) fn report_notices(&mut self) {
+        let warnings = self.session.take_output_warnings();
+        self.show_notices(warnings);
+    }
+
+    fn show_notices(&mut self, warnings: impl IntoIterator<Item = String>) {
+        #[cfg(feature = "multiplayer")]
+        let serves = matches!(
+            self.presentation.primary().submission.match_saves.role,
+            crate::save::params::ScreenSaveRole::WindowlessMatch
+        );
+        #[cfg(not(feature = "multiplayer"))]
+        let serves = false;
+        for notice in warnings {
+            if self.session.hosted || serves || cfg!(not(thrum_play)) {
+                crate::notice::say(&notice);
+            }
+            self.presentation.primary_mut().diagnostics.push(notice);
+        }
+    }
+
     /// Validate the full identity at admission. A new stay in the same chair
     /// does not inherit replies, scene changes or part of someone else's save.
     pub(super) fn retire_requests(&mut self, roster: &Roster) {
@@ -325,12 +356,15 @@ impl TestGame {
                 });
         }
         self.session.outputs.recycle(committed);
+        // Hearing this tick can draw a picture. Take this commit's warnings
+        // before that picture polls file writes and reports its own notices.
+        let mut output_warnings = self.session.take_output_warnings();
         #[cfg(feature = "sound")]
         if let Err(error) = self.hear_tick() {
-            self.session.saves.storage.notices.push(error.to_string());
+            output_warnings.push(error.to_string());
         }
-        let output_warnings = self.session.saves.storage.notices.clone();
-        self.report_notices();
+        output_warnings.extend(self.session.take_output_warnings());
+        self.show_notices(output_warnings.iter().cloned());
         Ok(StepReport {
             committed: endpoint.tick(),
             output_warnings,
