@@ -4,7 +4,7 @@ use crate::data::Stored;
 
 use super::{
     TestGame,
-    screen_events::{Contact, ScreenEvent as Raw},
+    observation::{Contact, ScreenEvent as Raw},
 };
 use crate::frame::{
     standing::{Source, Standing},

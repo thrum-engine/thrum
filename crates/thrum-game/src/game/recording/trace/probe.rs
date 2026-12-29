@@ -1,5 +1,5 @@
 use super::{Error, Raw, Result};
-use crate::{Key, Pad, game::screen_events::Contact};
+use crate::{Key, Pad, game::observation::Contact};
 
 pub(super) fn bad() -> Error {
     Error::refused(

@@ -2,7 +2,7 @@
 use super::{Contact, Display, Duration, Event, TestGame, Theme, UiKey};
 use crate::{
     Error, Result,
-    game::screen_events::{Contact as RawContact, Layout, ScreenEvent as Raw},
+    game::observation::{Contact as RawContact, Layout, ScreenEvent as Raw},
 };
 use serde_json::{Value, json};
 

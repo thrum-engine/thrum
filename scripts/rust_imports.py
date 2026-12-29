@@ -9,7 +9,7 @@ import tempfile
 
 # Each row can import the rows above it. Intermediate modules can stay at the same level if acyclic.
 GAME = (
-    "support ids data number time error names made logging choice list entity fault input notice player space space3d transform",
+    "support ids data observation number time error names made logging choice list entity fault input notice player space space3d transform",
     "definition content library prefab rule scene scenery settings level level3d doors3d assets bindings models rules_module",
     "run runtime simulation execution physics physics3d walkers3d weather solid_layer checked leaving seating work",
     "session game multiplayer playtest recording restart save labels idle",

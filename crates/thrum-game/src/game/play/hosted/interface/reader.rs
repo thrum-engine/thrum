@@ -19,7 +19,7 @@ use crate::{
         spot::Spot,
         ui::{Control, END, Element, Group, Interface, START, Thing, Works, key_id},
     },
-    game::screen_events::ScreenEvent as Raw,
+    game::observation::ScreenEvent as Raw,
 };
 
 /// How often a reader is told of a screen on which only the words change, such as a clock's.

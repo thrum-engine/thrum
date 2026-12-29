@@ -50,7 +50,7 @@ mod stand_in {
             )
             .source;
             let fixture = Self { game, rules };
-            fixture.record("run.thrum-rec", &fixture.rules.clone());
+            fixture.record("run.thrum-rec", &fixture.rules, 2);
             fixture
         }
 
@@ -59,10 +59,13 @@ mod stand_in {
         }
 
         /// A recording's header is all the tool reads of it; the stand-in game replays it.
-        pub(super) fn record(&self, name: &str, rules: &str) {
+        pub(super) fn record(&self, name: &str, rules: &str, version: u8) {
             let header = json!({"format":1,"rules":rules,"initial_digest":0,"ticks":[]});
-            fs::write(self.path().join(name), format!("THRUM RUN 1\n{header}\n"))
-                .expect("write the recording");
+            fs::write(
+                self.path().join(name),
+                format!("THRUM RUN {version}\n{header}\n"),
+            )
+            .expect("write the recording");
         }
 
         pub(super) fn trace(&self, tick: u64, silence: Option<Duration>) -> Child {
@@ -264,18 +267,20 @@ fn two_traces_started_together_both_succeed() {
 #[test]
 fn a_recording_under_other_rules_is_refused_with_both_identities() {
     let fixture = Fixture::new();
-    fixture.record("run.thrum-rec", "an-earlier-rule-set");
-    let (output, _) = finish(fixture.trace(7, None));
-    assert!(!output.status.success());
-    let refusal = answer(&output);
-    assert_eq!(refusal["error_code"], "T0902", "{refusal}");
-    let message = refusal["error"].as_str().expect("message");
-    for part in [
-        "an-earlier-rule-set",
-        fixture.rules.as_str(),
-        "Record the run again",
-        "play_recording in a test",
-    ] {
-        assert!(message.contains(part), "{part}: {message}");
+    for version in [1, 2] {
+        fixture.record("run.thrum-rec", "an-earlier-rule-set", version);
+        let (output, _) = finish(fixture.trace(7, None));
+        assert!(!output.status.success());
+        let refusal = answer(&output);
+        assert_eq!(refusal["error_code"], "T0902", "{refusal}");
+        let message = refusal["error"].as_str().expect("message");
+        for part in [
+            "an-earlier-rule-set",
+            fixture.rules.as_str(),
+            "Record the run again",
+            "play_recording in a test",
+        ] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
     }
 }

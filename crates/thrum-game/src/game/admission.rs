@@ -110,6 +110,9 @@ impl TestGame {
         } else {
             None
         };
+        if let Some(input) = &recorded_attempt {
+            self.write_admission(Some(input));
+        }
         #[cfg(feature = "dev")]
         let _listens = self
             .session
@@ -134,7 +137,9 @@ impl TestGame {
             self.session.inputs.scene = None;
             self.session.inputs.cancel_restore = true;
             if recording {
-                recorded = Some(recording::Input::capture(&self.session.inputs)?);
+                let retry = recording::Input::capture(&self.session.inputs)?;
+                self.write_admission(Some(&retry));
+                recorded = Some(retry);
             }
             stepped = self
                 .session
@@ -152,6 +157,9 @@ impl TestGame {
             self.session.inputs.edit = None;
             self.session.inputs.recorded_edit = None;
             self.session.inputs.time_step = false;
+        }
+        if stepped.is_err() && recorded.is_some() {
+            self.write_admission(None);
         }
         stepped?;
         self.session.record.displaced.clear();

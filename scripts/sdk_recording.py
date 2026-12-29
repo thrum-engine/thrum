@@ -35,8 +35,27 @@ def new_one_file(tool, log, work, env, name, source):
 
 def endpoint(run_file):
     tag, header, *ticks = run_file.read_text().splitlines()
-    assert tag == "THRUM RUN 1" and ticks
-    return json.loads(header), [json.loads(tick) for tick in ticks]
+    if tag == "THRUM RUN 1":
+        assert ticks
+        return json.loads(header), [json.loads(tick) for tick in ticks]
+    assert tag == "THRUM RUN 2"
+    committed = []
+    pending = None
+    for line in ticks:
+        ((kind, part),) = json.loads(line).items()
+        if pending is not None:
+            assert part["tick"] == pending["tick"]
+        if kind == "admitted":
+            pending = part
+        else:
+            assert pending is not None
+            if kind == "committed":
+                committed.append({**pending, **part})
+            else:
+                assert kind == "refused"
+            pending = None
+    assert committed and pending is None
+    return json.loads(header), committed
 
 
 def cargo_test(log, game, env, run_file, trace, expected=None, refuse=False):

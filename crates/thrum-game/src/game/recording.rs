@@ -36,7 +36,9 @@ pub(super) mod trace;
 mod tests;
 
 const FORMAT: u32 = 1;
-const STREAM: &[u8] = b"THRUM RUN 1\n";
+mod lines;
+const ORIGINAL: &[u8] = b"THRUM RUN 1\n";
+const STREAM: &[u8] = b"THRUM RUN 2\n";
 
 #[cfg(any(
     all(thrum_play, target_os = "macos"),
@@ -45,6 +47,7 @@ const STREAM: &[u8] = b"THRUM RUN 1\n";
 pub(super) struct Stream {
     file: std::fs::File,
     bytes: u64,
+    admitted: Option<u64>,
 }
 
 #[cfg(any(
@@ -65,6 +68,7 @@ impl Stream {
         }
         self.file
             .write_all(&line)
+            .and_then(|()| self.file.flush())
             .map_err(|why| Error::invalid("recording", why.to_string()))?;
         self.bytes += line.len() as u64;
         Ok(())
@@ -138,7 +142,11 @@ struct RecordedRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tool_hold: Option<bool>,
     ticks: Vec<Committed>,
-    /// Whether the file ended part way through a tick, which is left out.
+    /// The input that was flushed but has no outcome. It can be replayed,
+    /// but is never presented as a verified commit or used in a trace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<Box<Pending>>,
+    /// Whether a file ended part way through a tick.
     #[serde(skip)]
     cut_off: bool,
     /// Set in a play that somebody sent.
@@ -162,6 +170,7 @@ impl RecordedRun {
             initial_digest: self.initial_digest,
             tool_hold: self.tool_hold,
             ticks: Vec::new(),
+            pending: None,
             cut_off: false,
             sent: None,
         }
@@ -193,6 +202,12 @@ struct RecordedPlayer(#[serde(with = "crate::player::RecordingPlayer")] Player);
 struct RecordedOffer(#[serde(with = "crate::input::offer::RecordingOffer")] crate::OfferId);
 
 #[derive(Clone, Serialize, Deserialize)]
+struct Pending {
+    tick: u64,
+    input: Input,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 struct Committed {
     tick: u64,
     digest: u64,
@@ -202,7 +217,7 @@ struct Committed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tool_hold: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    screen_events: Vec<super::screen_events::Observation>,
+    screen_events: Vec<super::observation::Observation>,
 }
 
 /// Retain the recording's displaced suffix in replay order, newest first.
@@ -676,29 +691,26 @@ impl Recording {
         }
         let bytes = &*sent::unpacked(bytes)?;
         let decode_error = |why: serde_json::Error| Error::invalid("recording", why.to_string());
-        let run = if let Some(stream) = bytes.strip_prefix(STREAM) {
-            let mut lines = stream
-                .strip_suffix(b"\n")
-                .unwrap_or(stream)
-                .split(|&byte| byte == b'\n')
-                .peekable();
-            let mut run: RecordedRun =
-                serde_json::from_slice(lines.next().unwrap_or_default()).map_err(decode_error)?;
-            if !run.ticks.is_empty() {
-                return Err(Error::invalid("recording", "stream header contains ticks"));
-            }
-            while let Some(line) = lines.next() {
-                match serde_json::from_slice(line) {
-                    Ok(tick) => run.ticks.push(tick),
-                    // A game that stopped while it wrote leaves its last line short. Every tick before it stands.
-                    Err(_) if lines.peek().is_none() => run.cut_off = true,
-                    Err(why) => return Err(decode_error(why)),
-                }
-            }
-            run
+        let mut run = if let Some(stream) = bytes.strip_prefix(STREAM) {
+            RecordedRun::read_stream(stream, true)?
+        } else if let Some(stream) = bytes.strip_prefix(ORIGINAL) {
+            RecordedRun::read_stream(stream, false)?
         } else {
             serde_json::from_slice(bytes).map_err(decode_error)?
         };
+        if let Some(pending) = &run.pending {
+            let last = run
+                .ticks
+                .last()
+                .map_or_else(|| run.initial_tick(), |entry| entry.tick);
+            if last.checked_add(1) != Some(pending.tick) {
+                return Err(Error::invalid(
+                    "recording",
+                    "pending input is not the next tick",
+                ));
+            }
+            run.cut_off = true;
+        }
         if run.format != FORMAT {
             return Err(Error::invalid("recording", "unrecognized recording format"));
         }
@@ -737,7 +749,8 @@ impl Recording {
     }
 
     /// Whether the file ended part way through a tick, as when the game that made it was stopped. The
-    /// recording holds every tick before that one.
+    /// digests include every completed tick. A complete final input without
+    /// its outcome replays once without a digest check.
     ///
     /// ```
     /// fn whole(run: &thrum::Recording) -> bool { !run.cut_off() }
@@ -894,6 +907,7 @@ impl TestGame {
             initial_digest: digest,
             tool_hold: self.presentation.screen.tool_hold,
             ticks: Vec::new(),
+            pending: None,
             cut_off: false,
             sent: None,
         }));
@@ -932,6 +946,7 @@ impl TestGame {
             initial_digest: digest,
             tool_hold: self.presentation.screen.tool_hold,
             ticks: Vec::new(),
+            pending: None,
             cut_off: false,
             sent: None,
         };
@@ -983,6 +998,7 @@ impl TestGame {
         let mut stream = Stream {
             file,
             bytes: STREAM.len() as u64,
+            admitted: None,
         };
         stream.append(
             &self
@@ -995,6 +1011,53 @@ impl TestGame {
         )?;
         self.session.record.recorded_file = Some(stream);
         Ok(())
+    }
+
+    /// Flush admitted input before a rule can hang. A cancelled restore may
+    /// replace that admission at the same endpoint. An ordinary refusal ends it.
+    pub(super) fn write_admission(&mut self, input: Option<&Input>) {
+        #[cfg(any(
+            all(thrum_play, target_os = "macos"),
+            all(feature = "dev", not(target_arch = "wasm32"))
+        ))]
+        {
+            let tick = self.committed_tick().saturating_add(1);
+            #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
+            self.keep_admission(tick, input);
+            if let Some(stream) = &mut self.session.record.recorded_file {
+                let sent = match input {
+                    Some(input) => stream.begin(tick, input),
+                    None => stream.refuse(tick),
+                };
+                if let Err(why) = sent {
+                    self.end_stream(tick, &why);
+                }
+            }
+        }
+        #[cfg(not(any(
+            all(thrum_play, target_os = "macos"),
+            all(feature = "dev", not(target_arch = "wasm32"))
+        )))]
+        let _ = input;
+    }
+
+    #[cfg(any(
+        all(thrum_play, target_os = "macos"),
+        all(feature = "dev", not(target_arch = "wasm32"))
+    ))]
+    fn end_stream(&mut self, tick: u64, why: &Error) {
+        self.session.record.recorded_file = None;
+        #[cfg(feature = "dev")]
+        let retained = self.session.record.trace_live.is_some();
+        #[cfg(not(feature = "dev"))]
+        let retained = false;
+        if !retained {
+            self.session.record.recording = None;
+        }
+        self.session.saves.storage.notices.push(format!(
+            "T0905: the recording ends before tick {tick}, and play goes on: {}",
+            why.why()
+        ));
     }
 
     /// Add a committed tick. A file that cannot take it ends there, and play goes on.
@@ -1015,16 +1078,8 @@ impl TestGame {
             let retained = self.session.record.trace_live.is_some();
             #[cfg(not(feature = "dev"))]
             let retained = false;
-            if let Err(error) = stream.append(&entry) {
-                self.session.record.recorded_file = None;
-                if !retained {
-                    self.session.record.recording = None;
-                }
-                self.session.saves.storage.notices.push(format!(
-                    "T0905: the recording ends before tick {}, and play goes on: {}",
-                    entry.tick,
-                    error.why()
-                ));
+            if let Err(error) = stream.finish(&entry) {
+                self.end_stream(entry.tick, &error);
             }
             if !retained {
                 return;
@@ -1099,10 +1154,11 @@ impl Game {
             first,
             last,
             remaining: run.ticks.into_iter().peekable(),
+            pending: run.pending,
         });
         if run.cut_off {
             game.session.saves.storage.notices.push(format!(
-                "T0904: the recording was cut off part way through a tick, so it plays up to tick {last}"
+                "T0904: the recording was cut off. The last verified tick is {last}. Any remaining complete input replays without a digest."
             ));
         }
         Ok(game)
@@ -1175,6 +1231,23 @@ pub(super) struct Playback {
     first: u64,
     last: u64,
     remaining: std::iter::Peekable<std::vec::IntoIter<Committed>>,
+    pending: Option<Box<Pending>>,
+}
+
+impl Playback {
+    fn translate(&mut self, game: &TestGame, tick: u64, input: &mut Input) -> Result {
+        if let Some((carry, before)) = &mut self.carry {
+            let maps = &game.session.world.authority.state.input;
+            let gone = before.carry(carry, &mut input.frames, maps);
+            if let Some(gone) = gone.first() {
+                return Err(Error::invalid(
+                    "recording",
+                    format!("it works {gone} at tick {tick}, an action these rules do not have"),
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl TestGame {
@@ -1183,22 +1256,14 @@ impl TestGame {
             return Ok(());
         };
         if let Some(mut entry) = replay.remaining.next() {
-            if let Some((carry, before)) = &mut replay.carry {
-                let maps = &self.session.world.authority.state.input;
-                let gone = before.carry(carry, &mut entry.input.frames, maps);
-                if let Some(gone) = gone.first() {
-                    return Err(Error::invalid(
-                        "recording",
-                        format!(
-                            "it works {gone} at tick {}, an action these rules do not have",
-                            entry.tick
-                        ),
-                    ));
-                }
-            }
+            replay.translate(self, entry.tick, &mut entry.input)?;
             self.replay_entry(entry, replay.compare)?;
+        } else if let Some(mut pending) = replay.pending.take() {
+            replay.translate(self, pending.tick, &mut pending.input)?;
+            let input = pending.input.decode(self)?;
+            self.step_admitted(&input)?;
         }
-        if replay.remaining.peek().is_some() {
+        if replay.remaining.peek().is_some() || replay.pending.is_some() {
             self.session.record.playback = Some(replay);
         } else {
             self.session
@@ -1324,7 +1389,15 @@ impl Hands {
             .is_some()
             .then(|| Input::capture(&input))
             .transpose()?;
-        game.step_admitted(&input)?;
+        if let Some(again) = &again {
+            game.write_admission(Some(again));
+        }
+        if let Err(why) = game.step_admitted(&input) {
+            if again.is_some() {
+                game.write_admission(None);
+            }
+            return Err(why);
+        }
         if let Some(again) = again {
             game.record_commit(again);
         }

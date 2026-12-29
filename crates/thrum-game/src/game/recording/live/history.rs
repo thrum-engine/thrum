@@ -321,6 +321,7 @@ impl TestGame {
                 initial_digest: self.digest(),
                 tool_hold: self.presentation.screen.tool_hold,
                 ticks: Vec::new(),
+                pending: None,
                 cut_off: false,
                 sent: None,
             })

@@ -37,7 +37,7 @@ struct Mark {
     tool_hold: Option<bool>,
     /// The screen's clock, so that the same ticks draw the same pictures.
     seconds: f64,
-    pending: Vec<super::super::screen_events::Observation>,
+    pending: Vec<super::super::observation::Observation>,
     /// The bodies of the figures, so that the turn from here looks the same each time.
     bodies: super::super::figures::Bodies,
 }
@@ -585,7 +585,7 @@ mod retention {
         live.presentation.screen.requested_pause.set(Some(false));
         assert!(live.dev_mark().is_err());
         live.presentation.screen.requested_pause.set(None);
-        live.observe_input(|| crate::game::screen_events::ScreenEvent::Hover([1., 2.]));
+        live.observe_input(|| crate::game::observation::ScreenEvent::Hover([1., 2.]));
         live.presentation.screen.set_clock(4.5);
         let mark = live.dev_mark()?;
         let before = live.digest();
@@ -599,7 +599,7 @@ mod retention {
         live.step_ticks(3)?;
         let after = live.digest();
         live.presentation.screen.set_clock(4.75);
-        live.observe_input(|| crate::game::screen_events::ScreenEvent::Hover([3., 4.]));
+        live.observe_input(|| crate::game::observation::ScreenEvent::Hover([3., 4.]));
         assert!(live.dev_rewind(Some("another mark")).is_err());
         assert_eq!(live.digest(), after);
         assert_eq!(live.dev_rewind(mark["mark"].as_str())?["rewound"], 3);
@@ -607,7 +607,7 @@ mod retention {
         assert_eq!(live.session.record.screen_events.len(), 1);
         assert_eq!(
             live.session.record.screen_events[0].event,
-            crate::game::screen_events::ScreenEvent::Hover([1., 2.])
+            crate::game::observation::ScreenEvent::Hover([1., 2.])
         );
         assert_eq!(live.digest(), before);
         // What moves by the screen's clock is where it was, and a save leaves it there.

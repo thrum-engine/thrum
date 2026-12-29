@@ -7,7 +7,7 @@ use crate::{
     frame::pad::PadIntent,
     game::{
         dev::hands::{Fingers, Spot},
-        screen_events::ScreenEvent as Raw,
+        observation::ScreenEvent as Raw,
     },
 };
 

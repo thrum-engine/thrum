@@ -580,8 +580,12 @@ impl super::TestGame {
                 }
             }
         }
+        let mut recorded = self.record_match_input(&input);
         if let Err(error) = self.step_admitted(&input) {
             let Some(piece) = input.restore.take() else {
+                if recorded.is_some() {
+                    self.write_admission(None);
+                }
                 return Err(error);
             };
             self.session
@@ -591,24 +595,43 @@ impl super::TestGame {
             self.session.saves.restore = None;
             input.scene = None;
             input.cancel_restore = true;
-            self.step_admitted(&input)?;
-        }
-        if self.session.record.recording.is_some() {
-            match super::recording::Input::capture(&input) {
-                Ok(recording) => self.record_commit(recording),
-                Err(error) => {
-                    // An input that cannot be recorded cannot refuse a tick already committed by
-                    // the world or leave the peers waiting for its set.
-                    self.session.record.recording = None;
-                    #[cfg(all(thrum_play, target_os = "macos"))]
-                    self.session.record.recorded_file.take();
-                    self.session.restart_warning = Some(error.to_string());
+            recorded = self.record_match_input(&input);
+            if let Err(error) = self.step_admitted(&input) {
+                if recorded.is_some() {
+                    self.write_admission(None);
                 }
+                return Err(error);
             }
+        }
+        if let Some(recorded) = recorded {
+            self.record_commit(recorded);
         }
         #[cfg(feature = "dev")]
         self.send_match_dev_replies(setting_replies, edit_replies);
         Ok(())
+    }
+    /// A recorder cannot veto a confirmation that has already gone to peers.
+    fn record_match_input(
+        &mut self,
+        input: &crate::player::TickInputs,
+    ) -> Option<super::recording::Input> {
+        self.session.record.recording.as_ref()?;
+        match super::recording::Input::capture(input) {
+            Ok(recorded) => {
+                self.write_admission(Some(&recorded));
+                Some(recorded)
+            }
+            Err(error) => {
+                self.session.record.recording = None;
+                #[cfg(any(
+                    all(thrum_play, target_os = "macos"),
+                    all(feature = "dev", not(target_arch = "wasm32"))
+                ))]
+                self.session.record.recorded_file.take();
+                self.session.restart_warning = Some(error.to_string());
+                None
+            }
+        }
     }
 }
 

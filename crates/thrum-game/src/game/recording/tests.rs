@@ -31,7 +31,7 @@ mod laps {
 
 #[cfg(all(thrum_play, target_os = "macos"))]
 #[test]
-fn a_recording_cut_off_in_its_last_line_opens_up_to_the_line_before() {
+fn a_recording_cut_off_in_its_last_outcome_replays_the_input_once() {
     use super::Recording;
     use laps::{Laps, game};
     use thrum_test_support::Scratch;
@@ -54,7 +54,7 @@ fn a_recording_cut_off_in_its_last_line_opens_up_to_the_line_before() {
         (&whole[..whole.len() - 1], 5, false),
         (&whole[..whole.len() - 2], 4, true),
         (&whole[..last + 3], 4, true),
-        (&whole[..last], 4, false),
+        (&whole[..last], 4, true),
         (&zeroed[..], 4, true),
     ] {
         std::fs::write(&file, cut).unwrap();
@@ -71,7 +71,7 @@ fn a_recording_cut_off_in_its_last_line_opens_up_to_the_line_before() {
         );
         assert_eq!(
             u64::from(replayed.resource::<Laps>().unwrap().0),
-            ticks,
+            5,
             "{} of {} bytes",
             cut.len(),
             whole.len()
@@ -109,4 +109,85 @@ fn a_recording_that_cannot_be_written_ends_and_play_goes_on() {
         Recording::read(&file).unwrap().digests().last().unwrap().0,
         2
     );
+}
+
+#[cfg(all(thrum_play, target_os = "macos"))]
+#[test]
+fn the_input_is_on_disk_before_its_first_rule_and_a_hang_can_be_replayed() -> crate::Result {
+    use crate::{RulesModule, prelude::*};
+    static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    fn observe(_: Tick) {
+        let path = PATH.get().unwrap();
+        std::fs::copy(path, path.with_extension("seen")).unwrap();
+    }
+    let temp = thrum_test_support::Scratch::new("admitted");
+    let file = temp.join("admitted.run");
+    PATH.set(file.clone()).unwrap();
+    let make = || {
+        Game::new("Before")
+            .add(RulesModule::declared(
+                module_path!(),
+                "crate::game::recording::tests",
+                Some("before"),
+                None,
+                (None, None, "thrum-game", None),
+            ))
+            .scene(move |scene: &mut Scene| {
+                scene.rules(observe);
+            })
+    };
+    let mut game = make().test()?;
+    game.record_to_file(&file)?;
+    game.step()?;
+    drop(game);
+    let at_step = std::fs::read(file.with_extension("seen")).unwrap();
+    assert_eq!(std::str::from_utf8(&at_step).unwrap().lines().count(), 3);
+    assert!(at_step.starts_with(b"THRUM RUN 2\n"));
+    std::fs::write(&file, at_step).unwrap();
+    let interrupted = super::Recording::read(&file)?;
+    assert!(interrupted.cut_off());
+    assert_eq!(interrupted.digests().count(), 1);
+    let resumed = make().play_run(interrupted)?;
+    assert_eq!(resumed.committed_tick(), 1);
+    Ok(())
+}
+
+#[cfg(all(thrum_play, target_os = "macos"))]
+#[test]
+fn cancel_retry_and_legacy_streams_keep_the_same_verified_digest() -> crate::Result {
+    use super::Recording;
+    let temp = thrum_test_support::Scratch::new("record-retry");
+    let file = temp.join("retry.run");
+    let mut game = laps::game().test()?;
+    game.record_to_file(&file)?;
+    game.step()?;
+    let digest = game.digest();
+    drop(game);
+    let bytes = std::fs::read_to_string(file).unwrap();
+    let parts: Vec<_> = bytes.lines().collect();
+    let [tag, header, input, committed] = parts[..] else {
+        panic!("expected exactly one pair")
+    };
+    let refused = r#"{"refused":{"tick":1}}"#;
+    let read = |tail: &str| Recording::from_bytes(format!("{tag}\n{header}\n{tail}\n").as_bytes());
+    assert!(read(committed).is_err());
+    assert!(read(refused).is_err());
+    assert!(read(&format!("{input}\n{committed}\n{input}")).is_err());
+    assert!(read(&format!("{input}\n{{")).is_err());
+    let cancelled = read(&format!("{input}\n{refused}"))?;
+    assert!(!cancelled.cut_off());
+    assert_eq!(laps::game().play_run(cancelled)?.committed_tick(), 0);
+    let mut first: serde_json::Value = serde_json::from_str(input).unwrap();
+    first["admitted"]["input"]["cancel_restore"] = serde_json::Value::Bool(true);
+    let tried = read(&format!(
+        "{input}\n{refused}\n{first}\n{input}\n{committed}"
+    ))?;
+    assert_eq!(tried.digests().last(), Some((1, digest)));
+    assert!(!tried.0.ticks[0].input.cancel_restore);
+    let whole = serde_json::to_string(&tried.0.ticks[0]).unwrap();
+    assert_eq!(laps::game().play_run(tried)?.digest(), digest);
+    let old = Recording::from_bytes(format!("THRUM RUN 1\n{header}\n{whole}\n").as_bytes())?;
+    assert!(!old.cut_off());
+    assert_eq!(laps::game().play_run(old)?.digest(), digest);
+    Ok(())
 }

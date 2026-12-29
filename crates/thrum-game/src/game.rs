@@ -102,6 +102,7 @@ pub(crate) use play::web::dev_string;
 pub(crate) mod reload;
 #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
 pub use play::{__dev_deliver_game, __dev_run_mac_host};
+mod observation;
 pub(crate) mod restart;
 #[cfg(test)]
 mod rope_tests;
@@ -1717,7 +1718,7 @@ struct RecordingState {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     trace_session: Option<recording::trace::Session>,
-    screen_events: Vec<screen_events::Observation>,
+    screen_events: Vec<observation::Observation>,
     recording: Option<Recording>,
     /// Changes made to the world between ticks, which are no input of a recording.
     #[cfg(feature = "dev")]

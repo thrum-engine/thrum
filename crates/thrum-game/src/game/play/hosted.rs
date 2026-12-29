@@ -1578,12 +1578,12 @@ impl FrameWorld for World {
                         continue;
                     }
                     game.observe_input(|| {
-                        super::super::screen_events::ScreenEvent::Hover(at.map(f64::from))
+                        super::super::observation::ScreenEvent::Hover(at.map(f64::from))
                     });
                     game.presentation.screen.input.pointer(at, 0.0);
                 }
                 DeviceEvent::Pointer(PointerEvent::Motion(delta)) => {
-                    game.observe_input(|| super::super::screen_events::ScreenEvent::Motion(delta));
+                    game.observe_input(|| super::super::observation::ScreenEvent::Motion(delta));
                     game.presentation.screen.input.movement(delta);
                 }
                 DeviceEvent::Pointer(PointerEvent::Button(button, pressed)) => {
@@ -1612,10 +1612,7 @@ impl FrameWorld for World {
                         && let Some((place, _)) = game.hand_key(key, pressed)
                     {
                         game.observe_input_at(place, || {
-                            super::super::screen_events::ScreenEvent::Key(
-                                format!("{key:?}"),
-                                pressed,
-                            )
+                            super::super::observation::ScreenEvent::Key(format!("{key:?}"), pressed)
                         });
                     }
                 }

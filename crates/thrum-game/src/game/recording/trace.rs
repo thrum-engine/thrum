@@ -7,8 +7,8 @@ use crate::game::assets::Assets;
 use crate::{
     Error, Result,
     game::{
+        observation::{Observation, ScreenEvent as Raw},
         play::hosted::interface::{Display, trace::Painted},
-        screen_events::{Observation, ScreenEvent as Raw},
     },
     runtime::{PauseAsk, PauseRequest},
     scene::RuleTrace,
@@ -513,7 +513,7 @@ impl Screen {
             let events = if matches!(
                 probe,
                 Some([
-                    Raw::Down(crate::game::screen_events::Contact::Pointer(0), _),
+                    Raw::Down(crate::game::observation::Contact::Pointer(0), _),
                     ..
                 ])
             ) && game.capture_request() == Some(crate::PointerCapture::Acquire)

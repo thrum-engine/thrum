@@ -291,13 +291,11 @@ impl Display {
         clippy::cast_possible_truncation,
         reason = "record the same point-space insets as the touch sampler"
     )]
-    pub(super) fn recorded_layout(&self) -> Option<crate::game::screen_events::Layout> {
+    pub(super) fn recorded_layout(&self) -> Option<crate::game::observation::Layout> {
         let (scale, insets) = self.scale_and_insets();
-        (scale != 1 || insets.iter().any(|&v| v != 0.0)).then(|| {
-            crate::game::screen_events::Layout {
-                scale,
-                insets: insets.map(|n| n as f32),
-            }
+        (scale != 1 || insets.iter().any(|&v| v != 0.0)).then(|| crate::game::observation::Layout {
+            scale,
+            insets: insets.map(|n| n as f32),
         })
     }
 
@@ -817,7 +815,7 @@ impl Display {
         }
         if game.session.record.recording.is_some()
             && let Some(raw) =
-                crate::game::screen_events::ScreenEvent::from_interface(&event, super::key)
+                crate::game::observation::ScreenEvent::from_interface(&event, super::key)
         {
             game.observe_input_at(place, || raw);
         }
@@ -988,11 +986,11 @@ fn node(identities: &mut HashMap<Identity, NodeId>, identity: Identity) -> NodeI
 pub(super) fn forward_wheel(event: &Event<KeyCode>, game: &mut TestGame) {
     match *event {
         Event::Scroll(at, by) => {
-            game.observe_input(|| crate::game::screen_events::ScreenEvent::Scroll(at, by));
+            game.observe_input(|| crate::game::observation::ScreenEvent::Scroll(at, by));
             game.presentation.screen.input.wheel(by[1]);
         }
         Event::Pinch(at, times) => {
-            game.observe_input(|| crate::game::screen_events::ScreenEvent::Pinch(at, times));
+            game.observe_input(|| crate::game::observation::ScreenEvent::Pinch(at, times));
             game.presentation.screen.input.pinch(times);
         }
         _ => {}

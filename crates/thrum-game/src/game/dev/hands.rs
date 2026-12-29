@@ -17,7 +17,7 @@ use crate::{
         ui::{Control, Element, Group, Kind, Place, Rank, TestTarget, Thing, Works},
     },
     game::{
-        screen_events::{Contact, ScreenEvent as Raw},
+        observation::{Contact, ScreenEvent as Raw},
         seating::{At, Person, Told},
     },
 };
