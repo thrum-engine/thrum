@@ -557,9 +557,38 @@ impl super::RandomStreams {
 
 impl Clone for super::AuthorityState {
     fn clone(&self) -> Self {
-        let mut state = Self::default();
-        state.clone_from(self);
-        state
+        let Self {
+            restoring,
+            entry_counts,
+            resources,
+            presentation,
+            pause,
+            commands,
+            offers,
+            held,
+            next_entity,
+            stage,
+            players,
+            hierarchy,
+            environment,
+            random,
+        } = self;
+        Self {
+            restoring: restoring.clone(),
+            entry_counts: *entry_counts,
+            resources: resources.clone(),
+            presentation: *presentation,
+            pause: pause.clone(),
+            commands: commands.clone(),
+            offers: std::sync::Arc::clone(offers),
+            held: held.clone(),
+            next_entity: *next_entity,
+            stage: stage.clone(),
+            players: players.clone(),
+            hierarchy: hierarchy.clone(),
+            environment: environment.clone(),
+            random: random.clone(),
+        }
     }
     fn clone_from(&mut self, source: &Self) {
         let Self {
@@ -805,7 +834,8 @@ impl super::AuthorityState {
         };
         let commands = read_commands(reader, program)?;
         let offers =
-            crate::input::offer::Book::read_image(reader, program, scene, stage.scene_entry)?;
+            crate::input::offer::OfferBook::read_image(reader, program, scene, stage.scene_entry)?
+                .into();
         let restoring = if bool::decode(reader)? {
             Some(std::sync::Arc::new(
                 crate::game::save::Assembly::read_image(reader, &program.save_decoders)?,

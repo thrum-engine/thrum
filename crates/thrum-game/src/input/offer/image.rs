@@ -1,14 +1,15 @@
 use thrum_core::profile::{StateDecode, StateDecodeError, StateReader};
 
 use super::{
-    Active, Audience, Book, Duration, Hand, OfferId, Player, Reply, TickNumber, ValueRef, Waiting,
+    Active, Audience, Duration, Hand, OfferBook, OfferId, Player, Reply, TickNumber, ValueRef,
+    Waiting,
 };
 use crate::{
     runtime::image::{ValueKind, read_count, read_data, registered, text},
     scene::Program,
 };
 
-impl Book {
+impl OfferBook {
     pub(crate) fn read_image(
         reader: &mut StateReader<'_>,
         program: &Program,
@@ -194,7 +195,7 @@ fn cards(
 mod tests {
     use thrum_core::profile::{StateBytes, StateReader};
 
-    use super::{Active, Audience, Book, Duration, Hand, OfferId, Player, Reply, Waiting};
+    use super::{Active, Audience, Duration, Hand, OfferBook, OfferId, Player, Reply, Waiting};
     use crate::prelude::*;
 
     fn deal(_: Offers<'_, u8>) {}
@@ -236,6 +237,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn idle_hands_share_their_cards_until_a_reply_changes_only_the_writer() {
+        let snapshot = std::sync::Arc::new(OfferBook {
+            next: 1,
+            entries: vec![open(None)],
+            waiting: Vec::new(),
+        });
+        let mut writer = std::sync::Arc::clone(&snapshot);
+        let mut notices = Vec::new();
+        for _ in 0..512 {
+            writer.admit(&[]);
+            writer.finish_rules(Some(false), &mut notices);
+        }
+        let shared = std::ptr::eq(writer.entries.as_ptr(), snapshot.entries.as_ptr());
+        let reply = Reply::new(Player::FIRST, id(0), 7_u8);
+        writer.admit(&[reply]);
+        assert_eq!(writer.waiting.len(), 1);
+        assert!(snapshot.waiting.is_empty());
+        assert!(!std::ptr::eq(
+            writer.entries.as_ptr(),
+            snapshot.entries.as_ptr()
+        ));
+        assert!(shared);
+    }
+
     /// A waiting reply is taken by the rule that reads it, which finds its offer and hand by name.
     #[test]
     fn an_image_whose_reply_answers_nothing_is_refused() {
@@ -244,14 +270,15 @@ mod tests {
             .test()
             .unwrap();
         let absent = game.join().unwrap();
-        let read = |book: &Book| {
+        let read = |book: &OfferBook| {
             let mut bytes = StateBytes::new(4096);
             bytes.record(|digest| book.encode_entries(digest, game.test_program().epoch));
             let bytes = bytes.into_bytes().unwrap();
             let mut reader = StateReader::new(&bytes, 4096).unwrap();
-            Book::read_image(&mut reader, game.test_program(), 0, ENTRY).map(|read| read == *book)
+            OfferBook::read_image(&mut reader, game.test_program(), 0, ENTRY)
+                .map(|read| read == *book)
         };
-        let book = |entries: Vec<Active>, replies: Vec<Reply>| Book {
+        let book = |entries: Vec<Active>, replies: Vec<Reply>| OfferBook {
             next: 1,
             entries,
             waiting: replies.into_iter().map(waiting).collect(),

@@ -435,14 +435,40 @@ pub(crate) enum OfferNotice {
     LostUnread(&'static str),
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct Book {
+#[derive(Default)]
+pub(crate) struct OfferBook {
     next: u64,
     entries: Vec<Active>,
     waiting: Vec<Waiting>,
 }
 
-impl PartialEq for Book {
+impl Clone for OfferBook {
+    fn clone(&self) -> Self {
+        let Self {
+            next,
+            entries,
+            waiting,
+        } = self;
+        Self {
+            next: *next,
+            entries: entries.clone(),
+            waiting: waiting.clone(),
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        let Self {
+            next,
+            entries,
+            waiting,
+        } = source;
+        self.next = *next;
+        self.entries.clone_from(entries);
+        self.waiting.clone_from(waiting);
+    }
+}
+
+impl PartialEq for OfferBook {
     fn eq(&self, rhs: &Self) -> bool {
         self.next == rhs.next
             && self.waiting == rhs.waiting
@@ -481,7 +507,7 @@ fn same_cards(cards: Option<&[ValueRef]>, other: Option<&[ValueRef]>) -> bool {
 
 mod image;
 
-impl Book {
+impl OfferBook {
     pub(crate) fn encode_at(&self, digest: &mut Digest<'_>, epoch: crate::ids::Epoch) {
         if self.next == 0 && self.waiting.is_empty() {
             return;
@@ -491,7 +517,7 @@ impl Book {
     }
 }
 
-impl Book {
+impl OfferBook {
     #[cfg(feature = "dev")]
     pub(crate) fn pending_answers(&self) -> Vec<Reply> {
         self.waiting.iter().map(|w| w.reply.clone()).collect()
@@ -560,14 +586,19 @@ impl Book {
     }
 
     pub(crate) fn encode_entries(&self, digest: &mut Digest<'_>, epoch: crate::ids::Epoch) {
-        self.next.encode(digest);
-        (self.waiting.len() as u64).encode(digest);
-        for waiting in &self.waiting {
-            waiting.reply.encode_at(digest, epoch);
-            waiting.holds_hand.encode(digest);
+        let Self {
+            next,
+            entries,
+            waiting,
+        } = self;
+        next.encode(digest);
+        (waiting.len() as u64).encode(digest);
+        for pending in waiting {
+            pending.reply.encode_at(digest, epoch);
+            pending.holds_hand.encode(digest);
         }
-        (self.entries.len() as u64).encode(digest);
-        for offer in &self.entries {
+        (entries.len() as u64).encode(digest);
+        for offer in entries {
             offer
                 .id
                 .write(&mut crate::__derive::DataWriter::new(digest));
@@ -617,16 +648,24 @@ fn write_cards(cards: Option<&[ValueRef]>, digest: &mut Digest<'_>) {
     }
 }
 
-impl Book {
-    pub(crate) fn leave(&mut self) {
-        self.entries.clear();
-        self.waiting.clear();
+impl OfferBook {
+    pub(crate) fn leave(self: &mut Arc<Self>) {
+        if self.entries.is_empty() && self.waiting.is_empty() {
+            return;
+        }
+        let book = Arc::make_mut(self);
+        book.entries.clear();
+        book.waiting.clear();
     }
 
-    pub(crate) fn player_left(&mut self, player: Player) {
-        self.waiting
+    pub(crate) fn player_left(self: &mut Arc<Self>, player: Player) {
+        if self.entries.is_empty() && self.waiting.is_empty() {
+            return;
+        }
+        let book = Arc::make_mut(self);
+        book.waiting
             .retain(|waiting| waiting.reply.player != player);
-        self.entries.retain_mut(|entry| {
+        book.entries.retain_mut(|entry| {
             if matches!(entry.audience, Audience::One(addressed) if addressed == player) {
                 return false;
             }
@@ -635,12 +674,34 @@ impl Book {
         });
     }
 
-    pub(crate) fn end_phase(&mut self, notices: &mut Vec<OfferNotice>) {
-        self.end_parts(|entry| entry.duration == Duration::Phase, notices);
+    pub(crate) fn end_phase(self: &mut Arc<Self>, notices: &mut Vec<OfferNotice>) {
+        if !self
+            .entries
+            .iter()
+            .any(|entry| entry.duration == Duration::Phase)
+        {
+            return;
+        }
+        let book = Arc::make_mut(self);
+        book.end_parts(|entry| entry.duration == Duration::Phase, notices);
     }
 
-    pub(crate) fn finish_rules(&mut self, paused: Option<bool>, notices: &mut Vec<OfferNotice>) {
-        for waiting in &mut self.waiting {
+    pub(crate) fn finish_rules(
+        self: &mut Arc<Self>,
+        paused: Option<bool>,
+        notices: &mut Vec<OfferNotice>,
+    ) {
+        let release = paused == Some(false);
+        let pending = self
+            .waiting
+            .iter()
+            .any(|w| w.fresh || (w.holds_hand && release));
+        let expired = release && self.entries.iter().any(|entry| entry.ended);
+        if !(pending || expired) {
+            return;
+        }
+        let book = Arc::make_mut(self);
+        for waiting in &mut book.waiting {
             match paused {
                 Some(true) if waiting.fresh => {
                     notices.push(OfferNotice::Waiting(waiting.reply.choice.label()));
@@ -651,7 +712,7 @@ impl Book {
             waiting.fresh = false;
         }
         if paused == Some(false) {
-            self.end_parts(|entry| entry.ended, notices);
+            book.end_parts(|entry| entry.ended, notices);
         }
     }
 
@@ -678,15 +739,31 @@ impl Book {
     }
 
     pub(crate) fn synchronize(
-        &mut self,
+        self: &mut Arc<Self>,
         players: Players<'_>,
         tick: TickNumber,
         notices: &mut Vec<OfferNotice>,
     ) {
         let seated = |player| players.iter().any(|current| current == player);
-        self.waiting.retain(|waiting| seated(waiting.reply.player));
-        self.end_parts(|entry| entry.duration.expired_at(tick), notices);
-        self.entries.retain_mut(|entry| {
+        if !self.waiting.iter().any(|w| !seated(w.reply.player))
+            && !self.entries.iter().any(|entry| {
+                (!entry.ended && entry.duration.expired_at(tick))
+                    || entry.hands.iter().any(|h| !seated(h.player))
+                    || (!entry.ended
+                        && match entry.audience {
+                            Audience::One(p) => !seated(p),
+                            Audience::Each | Audience::All => players
+                                .iter()
+                                .any(|p| !entry.hands.iter().any(|h| h.player == p)),
+                        })
+            })
+        {
+            return;
+        }
+        let book = Arc::make_mut(self);
+        book.waiting.retain(|waiting| seated(waiting.reply.player));
+        book.end_parts(|entry| entry.duration.expired_at(tick), notices);
+        book.entries.retain_mut(|entry| {
             entry.hands.retain(|hand| seated(hand.player));
             if entry.ended {
                 return !entry.hands.is_empty();
@@ -806,11 +883,13 @@ impl Book {
             .collect()
     }
 
-    pub(crate) fn put_hand(&mut self, asked: Asked, cards: Vec<ValueRef>) -> Result {
+    pub(crate) fn put_hand(self: &mut Arc<Self>, asked: Asked, cards: Vec<ValueRef>) -> Result {
         for card in &cards {
             crate::runtime::check_value(card.as_ref())?;
         }
-        let offer = self
+
+        let book = Arc::make_mut(self);
+        let offer = book
             .entries
             .iter_mut()
             .find(|entry| entry.id == asked.offer)
@@ -827,9 +906,13 @@ impl Book {
         Ok(())
     }
 
-    pub(crate) fn admit(&mut self, replies: &[Reply]) {
+    pub(crate) fn admit(self: &mut Arc<Self>, replies: &[Reply]) {
+        if replies.is_empty() {
+            return;
+        }
+        let book = Arc::make_mut(self);
         for reply in replies {
-            self.admit_one(reply);
+            book.admit_one(reply);
         }
     }
 
@@ -945,7 +1028,7 @@ pub struct Offers<'a, T>(&'a mut OfferScratch<T>);
 /// ```
 pub struct OfferScratch<T> {
     epoch: crate::ids::Epoch,
-    book: Book,
+    book: Arc<OfferBook>,
     read: ReadAnswers,
     allowed: Arc<[(&'static str, TypeId)]>,
     roster: crate::player::Roster,
@@ -959,7 +1042,7 @@ pub struct OfferScratch<T> {
 impl<T> Default for OfferScratch<T> {
     fn default() -> Self {
         Self {
-            book: Book::default(),
+            book: Arc::default(),
             epoch: crate::ids::Epoch::default(),
             read: ReadAnswers::default(),
             allowed: Arc::default(),
@@ -1012,7 +1095,8 @@ impl<T: Data> Offers<'_, T> {
             }
             common = Some(values);
         }
-        self.0.book.next = self.0.book.next.saturating_add(1);
+        let book = Arc::make_mut(&mut self.0.book);
+        book.next = book.next.saturating_add(1);
         if offer.duration.expired_at(self.0.tick) {
             return id;
         }
@@ -1032,7 +1116,7 @@ impl<T: Data> Offers<'_, T> {
                 active.add(player);
             }
         }
-        self.0.book.entries.push(active);
+        book.entries.push(active);
         id
     }
 
@@ -1042,11 +1126,10 @@ impl<T: Data> Offers<'_, T> {
     /// fn close(mut offers: thrum::Offers<u32>, id: thrum::OfferId) { offers.close(id); }
     /// ```
     pub fn close(&mut self, offer: OfferId) {
-        self.0
-            .book
-            .entries
+        let book = Arc::make_mut(&mut self.0.book);
+        book.entries
             .retain(|entry| entry.id != offer || entry.kind != TypeId::of::<T>());
-        self.0.book.waiting.retain(|waiting| {
+        book.waiting.retain(|waiting| {
             waiting.reply.offer != offer || waiting.reply.kind() != TypeId::of::<T>()
         });
     }
@@ -1071,7 +1154,7 @@ impl<T: Data> Offers<'_, T> {
         if !self.0.away.is_bot(Players(&self.0.roster).status(player)) {
             return false;
         }
-        self.0.book.admit_one(&Reply::new(player, offer, choice))
+        Arc::make_mut(&mut self.0.book).admit_one(&Reply::new(player, offer, choice))
     }
 
     /// Read accepted answers once, sorted by seat and in that seat's admission order.
@@ -1087,14 +1170,29 @@ impl<T: Data> Offers<'_, T> {
         reason = "validated replies have a matching typed offer and hand"
     )]
     pub fn accept(&mut self) -> impl Iterator<Item = Answer<T>> + use<T> {
+        let stale = |entry: &Active| {
+            if entry.ended {
+                entry.hands.is_empty()
+            } else {
+                !matches!(entry.audience, Audience::All) && entry.exhausted()
+            }
+        };
+        let eligible = |waiting: &Waiting| {
+            waiting.reply.kind() == TypeId::of::<T>()
+                && match self.0.read {
+                    ReadAnswers::None => false,
+                    ReadAnswers::AdmittedNow => waiting.fresh,
+                    ReadAnswers::All => true,
+                }
+        };
+        let mut accepted = Vec::new();
+        if !self.0.book.waiting.iter().any(eligible) && !self.0.book.entries.iter().any(stale) {
+            return accepted.into_iter();
+        }
         let mut replies = Vec::new();
-        self.0.book.waiting.retain(|waiting| {
-            let eligible = match self.0.read {
-                ReadAnswers::None => false,
-                ReadAnswers::AdmittedNow => waiting.fresh,
-                ReadAnswers::All => true,
-            };
-            if eligible && waiting.reply.kind() == TypeId::of::<T>() {
+        let book = Arc::make_mut(&mut self.0.book);
+        book.waiting.retain(|waiting| {
+            if eligible(waiting) {
                 replies.push(waiting.reply.clone());
                 false
             } else {
@@ -1102,7 +1200,6 @@ impl<T: Data> Offers<'_, T> {
             }
         });
         replies.sort_by_key(|reply| reply.player.seat());
-        let mut accepted = Vec::new();
         for reply in replies {
             let choice = reply
                 .choice
@@ -1115,9 +1212,7 @@ impl<T: Data> Offers<'_, T> {
                 offer: reply.offer,
                 choice,
             });
-            let entry = self
-                .0
-                .book
+            let entry = book
                 .entries
                 .iter_mut()
                 .find(|entry| entry.id == reply.offer)
@@ -1133,13 +1228,7 @@ impl<T: Data> Offers<'_, T> {
                 hand.answer = Some(reply);
             }
         }
-        self.0.book.entries.retain(|entry| {
-            if entry.ended {
-                !entry.hands.is_empty()
-            } else {
-                matches!(entry.audience, Audience::All) || !entry.exhausted()
-            }
-        });
+        book.entries.retain(|entry| !stale(entry));
         accepted.into_iter()
     }
 
@@ -1195,7 +1284,7 @@ unsafe impl<T: Data> Param for Offers<'_, T> {
     type State = OfferScratch<T>;
     type Item<'a> = Offers<'a, T>;
     fn describe(name: &str, list: &mut ParameterList) {
-        list.writer::<Book>(name);
+        list.writer::<OfferBook>(name);
         list.0.2.push(crate::runtime::image::ValueReader::of::<T>(
             crate::runtime::image::ValueKind::Offer,
         ));
@@ -1270,7 +1359,7 @@ impl std::fmt::Display for OfferStatus {
 /// fn cards(offer: thrum::MyOffer<u32>) { let _ = offer.open(); }
 /// ```
 pub struct MyOffer<'a, T> {
-    book: &'a Book,
+    book: &'a OfferBook,
     player: Player,
     replies: &'a RefCell<Vec<Reply>>,
     kind: PhantomData<T>,
