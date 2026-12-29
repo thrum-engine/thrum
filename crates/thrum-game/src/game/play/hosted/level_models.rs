@@ -17,7 +17,7 @@ use thrum_render::{
 };
 
 use crate::{
-    Pose3d, Terrain, TestGame,
+    Pose3d, Terrain,
     level3d::{Drawn, Held, Recipe},
 };
 
@@ -68,7 +68,7 @@ fn is_mesh(terrain: &Terrain, soils: Soils) -> bool {
 
 impl LevelModels {
     /// The most pieces any 3D scene of a game may hold.
-    pub(super) fn places_in(game: &TestGame) -> u32 {
+    pub(super) fn places_in(game: crate::game::PublishedView<'_>) -> u32 {
         let limits = game
             .definition
             .views
@@ -82,17 +82,13 @@ impl LevelModels {
     }
 
     pub(super) fn new(
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         first_row: u32,
         first_material: u32,
         binding: u64,
         soils: Soils,
     ) -> Self {
-        let ground = Ground::new(
-            &game.session.world.authority.state.environment.level3d,
-            binding,
-            soils,
-        );
+        let ground = Ground::new(&game.state().environment.level3d, binding, soils);
         Self {
             shelf: Shelf::new(ground.meshes.clone(), binding, &ground.prepared),
             eased: 0,
@@ -512,6 +508,7 @@ fn surface(terrain: &Terrain) -> SyntheticMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TestGame;
     use crate::{
         Camera3d, Color, Game, Layer, LevelMut3d, Material, Model, Result, Scene, Soil, vec3,
     };
@@ -554,7 +551,7 @@ mod tests {
             })
             .test()?;
         let mut materials = [Covered::from(Material::matte(Color::WHITE)); 6];
-        let mut models = LevelModels::new(&game, 100, 2, 1 << 27, Soils::Drawn);
+        let mut models = LevelModels::new(game.published_view(), 100, 2, 1 << 27, Soils::Drawn);
         let red = Material::matte(Color::RED);
         let [ball, post] = game.run(move |mut level: LevelMut3d<'_>| {
             let ball = level.place(Model::sphere(1), vec3(0, 1, 0));
@@ -603,7 +600,7 @@ mod tests {
             .scene(|scene: &mut Scene| scene.camera(Camera3d::default()))
             .test()?;
         let mut materials = vec![Covered::from(Material::matte(Color::WHITE)); 256];
-        let mut models = LevelModels::new(&game, 1, 0, 1 << 27, Soils::OneColour);
+        let mut models = LevelModels::new(game.published_view(), 1, 0, 1 << 27, Soils::OneColour);
         for height in (0..9).chain([3, 3]) {
             game.run(move |mut level: LevelMut3d<'_>| {
                 level.load(&hill(height).material(Color::GREEN), SOLID);
@@ -622,7 +619,7 @@ mod tests {
         }
         assert_eq!(models.take_notice(), None);
 
-        let models = LevelModels::new(&game, 1, 0, 1 << 27, Soils::Drawn);
+        let models = LevelModels::new(game.published_view(), 1, 0, 1 << 27, Soils::Drawn);
         assert_eq!(
             models.prepared().len(),
             Mesh::ALL.len() + 1,
@@ -642,7 +639,7 @@ mod tests {
         })?;
         let mut materials = vec![Covered::from(Material::matte(Color::WHITE)); 256];
         for (soils, rows) in [(Soils::Drawn, 0), (Soils::OneColour, 1)] {
-            let mut models = LevelModels::new(&game, 1, 0, 1 << 27, soils);
+            let mut models = LevelModels::new(game.published_view(), 1, 0, 1 << 27, soils);
             models.ground.held.clear();
             models.follow(
                 &game.session.world.authority.state.environment.level3d,

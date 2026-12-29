@@ -1097,14 +1097,6 @@ impl Candidate {
 }
 
 impl AuthorityState {
-    /// What was attached to what before the last commit.
-    pub(crate) fn tree_before(&self) -> &Arc<crate::entity::family::Tree> {
-        self.hierarchy
-            .tree_before
-            .as_ref()
-            .unwrap_or(&self.hierarchy.tree)
-    }
-
     /// Whether the switch or a modal holds the game. The game's clock, its devices, its menus and
     /// the sounds on entities stand still with it.
     pub(crate) fn paused(&self) -> bool {

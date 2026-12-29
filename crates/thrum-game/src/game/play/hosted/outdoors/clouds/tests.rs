@@ -1,3 +1,4 @@
+use crate::Weather;
 use thrum_cloud_model::{Density, Field, HeapedForm};
 
 use super::*;
@@ -119,10 +120,8 @@ fn a_picture_stays_darker_under_a_thunderhead_that_shades_a_deck() {
         let mut game = game.test().unwrap();
         game.step_ticks(1).unwrap();
         let shown = game
-            .session
-            .world
-            .authority
-            .state
+            .published_view()
+            .state()
             .weather()
             .expect("thunderhead")
             .shown(false);
@@ -199,7 +198,7 @@ fn the_middle_scene_resets_the_sky_even_at_the_same_tick() {
         unread: Cell::new(None),
     };
     for (game, active) in [(&storm, true), (&empty, false), (&storm, true)] {
-        clouds.show(game, 3).expect("sky");
+        clouds.show(game.published_view(), 3).expect("sky");
         assert_eq!(clouds.weather.aerosol(0.00001).is_some(), active);
     }
 }

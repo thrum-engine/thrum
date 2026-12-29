@@ -33,7 +33,7 @@ fn drawn(rains: &Rains) -> bool {
 #[test]
 fn nothing_is_made_for_the_rain_until_the_weather_turns_to_it() {
     let mut game = yard(Weather::fair());
-    let (rains, _) = prepare(&game);
+    let (rains, _) = prepare(game.published_view());
     assert!(!drawn(&rains));
     let turn =
         |mut weather: crate::ResMut<'_, Weather>| weather.turn_to(Weather::storm(), seconds(20));
@@ -54,7 +54,7 @@ fn nothing_is_made_for_the_rain_until_the_weather_turns_to_it() {
         Weather::dust_storm(),
         Weather::thunderstorm(),
     ] {
-        let (rains, _) = prepare(&yard(preset));
+        let (rains, _) = prepare(yard(preset).published_view());
         assert!(drawn(&rains));
     }
 }
@@ -137,8 +137,8 @@ fn blizzard_snow_dust_and_gale_rain_keep_shelter_lean_steep_while_flakes_blow_si
             .wind(vec3(18, 0, 5))
             .snow_cover(0.92),
     );
-    let (rains, _) = prepare(&blizzard);
-    let seen = show_rain(&rains, &blizzard, tick, &view).expect("blizzard view");
+    let (rains, _) = prepare(blizzard.published_view());
+    let seen = show_rain(&rains, blizzard.published_view(), tick, &view).expect("blizzard view");
     let shown = seen.rain().expect("blizzard rain state");
     let snow_lean = shown.from[0].hypot(shown.from[2]) / shown.from[1];
     assert!(
@@ -159,8 +159,8 @@ fn blizzard_snow_dust_and_gale_rain_keep_shelter_lean_steep_while_flakes_blow_si
 
     // Dust storm: shelter lean stays <= 0.25 (>= 76 deg).
     let dust = yard(Weather::dust_storm().wind(vec3(19, 0, 5)));
-    let (rains, _) = prepare(&dust);
-    let seen = show_rain(&rains, &dust, tick, &view).expect("dust view");
+    let (rains, _) = prepare(dust.published_view());
+    let seen = show_rain(&rains, dust.published_view(), tick, &view).expect("dust view");
     let shown = seen.rain().expect("dust rain state");
     let dust_lean = shown.from[0].hypot(shown.from[2]) / shown.from[1];
     assert!(
@@ -172,8 +172,8 @@ fn blizzard_snow_dust_and_gale_rain_keep_shelter_lean_steep_while_flakes_blow_si
 
     // Gale rainstorm: shelter lean stays <= 0.55 (>= 61 deg) while rain velocity stays wind-driven.
     let gale = yard(Weather::storm().rain(36).wind(vec3(24, 0, 8)));
-    let (rains, _) = prepare(&gale);
-    let seen = show_rain(&rains, &gale, tick, &view).expect("gale view");
+    let (rains, _) = prepare(gale.published_view());
+    let seen = show_rain(&rains, gale.published_view(), tick, &view).expect("gale view");
     let shown = seen.rain().expect("gale rain state");
     let rain_lean = shown.from[0].hypot(shown.from[2]) / shown.from[1];
     assert!(
@@ -196,8 +196,8 @@ fn shelter_stays_active_for_settled_snow_wetness_and_dust_but_off_when_clear_and
     // Clear dry weather: no shelter map, nothing attached.
     for preset in [Weather::clear(), Weather::fair()] {
         let game = yard(preset);
-        let (rains, _) = prepare(&game);
-        let seen = show_rain(&rains, &game, tick, &view).expect("clear view");
+        let (rains, _) = prepare(game.published_view());
+        let seen = show_rain(&rains, game.published_view(), tick, &view).expect("clear view");
         assert!(seen.rain().is_none(), "dry clear weather stays off");
         assert!(!drawn(&rains), "drawer stays unattached when clear and dry");
     }
@@ -209,8 +209,9 @@ fn shelter_stays_active_for_settled_snow_wetness_and_dust_but_off_when_clear_and
         Weather::clear().wind(vec3(0, 0, 0)).dust(0.25),
     ] {
         let game = yard(weather);
-        let (rains, _) = prepare(&game);
-        let seen = show_rain(&rains, &game, tick, &view).expect("surface weather view");
+        let (rains, _) = prepare(game.published_view());
+        let seen =
+            show_rain(&rains, game.published_view(), tick, &view).expect("surface weather view");
         let shown = seen.rain().expect("surface weather activates shelter");
         assert!(
             shown.shelter_active,
@@ -226,13 +227,13 @@ fn lightning_bolt_and_surface_flash_fire_in_lockstep_from_frame_zero() {
     let mut storm = Weather::storm().rain(28).wetness(0.9);
     storm.strike_lightning(vec3(4, 0, 32));
     let mut game = yard(storm);
-    let (rains, _) = prepare(&game);
+    let (rains, _) = prepare(game.published_view());
     assert!(
         drawn(&rains),
         "frame-0 lightning must attach drawer upfront"
     );
 
-    let seen = show_rain(&rains, &game, tick, &view).expect("strike view");
+    let seen = show_rain(&rains, game.published_view(), tick, &view).expect("strike view");
     let shown = seen.rain().expect("strike rain");
     let falls = rains.shared.current().expect("strike uniform");
     let active = gpu::active_draws(&falls);
@@ -243,7 +244,7 @@ fn lightning_bolt_and_surface_flash_fire_in_lockstep_from_frame_zero() {
 
     // Once the strike ends, both Rain::flash and FLAG_BOLT turn off together.
     game.step_for(seconds(0.5)).expect("step past strike");
-    let seen = show_rain(&rains, &game, tick, &view).expect("post-strike view");
+    let seen = show_rain(&rains, game.published_view(), tick, &view).expect("post-strike view");
     let shown = seen.rain().expect("post-strike rain");
     let falls = rains.shared.current().expect("post-strike uniform");
     let active = gpu::active_draws(&falls);
@@ -268,8 +269,9 @@ fn calm_freeze_melt_and_sunlit_winter_skip_airborne_pass_and_dimmed_lamps_are_ex
             .snow_cover(0.28)
             .wetness(0.55),
     );
-    let (rains, _) = prepare(&freeze_melt);
-    let seen = show_rain(&rains, &freeze_melt, tick, &view).expect("freeze_melt view");
+    let (rains, _) = prepare(freeze_melt.published_view());
+    let seen =
+        show_rain(&rains, freeze_melt.published_view(), tick, &view).expect("freeze_melt view");
     assert!(
         seen.rain().expect("surface weather").shelter_active,
         "freeze_melt must keep surface shelter active"
@@ -288,8 +290,9 @@ fn calm_freeze_melt_and_sunlit_winter_skip_airborne_pass_and_dimmed_lamps_are_ex
             .snow_cover(0.92)
             .ice(0.55),
     );
-    let (rains, _) = prepare(&sunlit_snow);
-    let seen = show_rain(&rains, &sunlit_snow, tick, &view).expect("sunlit winter view");
+    let (rains, _) = prepare(sunlit_snow.published_view());
+    let seen =
+        show_rain(&rains, sunlit_snow.published_view(), tick, &view).expect("sunlit winter view");
     assert!(seen.rain().expect("snowpack").shelter_active);
     assert!(
         rains.shared.current().is_none(),
@@ -318,8 +321,8 @@ fn calm_freeze_melt_and_sunlit_winter_skip_airborne_pass_and_dimmed_lamps_are_ex
         .test()
         .expect("dimmed scene");
     dimmed_scene.screen().picture(true).expect("picture");
-    let (rains, _) = prepare(&dimmed_scene);
-    show_rain(&rains, &dimmed_scene, tick, &view).expect("dimmed rain view");
+    let (rains, _) = prepare(dimmed_scene.published_view());
+    show_rain(&rains, dimmed_scene.published_view(), tick, &view).expect("dimmed rain view");
     let falls = rains.shared.current().expect("rain uniform");
     assert_eq!(
         falls.laps[3], 0,
@@ -501,8 +504,8 @@ fn autumn_leaves_are_suppressed_in_snow_and_freezing_winter() {
             .wind(vec3(15, 0, 3))
             .snow_cover(0.0),
     );
-    let (rains, _) = prepare(&autumn);
-    show_rain(&rains, &autumn, tick, &view).expect("autumn view");
+    let (rains, _) = prepare(autumn.published_view());
+    show_rain(&rains, autumn.published_view(), tick, &view).expect("autumn view");
     let falls = rains.shared.current().expect("autumn uniform");
     assert!(
         falls.medium[3] > 0.3 && gpu::active_draws(&falls).has(gpu::FLAG_LEAVES),
@@ -528,8 +531,8 @@ fn autumn_leaves_are_suppressed_in_snow_and_freezing_winter() {
             .snow_cover(0.40),
     ] {
         let game = windy_land(winter);
-        let (rains, _) = prepare(&game);
-        show_rain(&rains, &game, tick, &view).expect("winter view");
+        let (rains, _) = prepare(game.published_view());
+        show_rain(&rains, game.published_view(), tick, &view).expect("winter view");
         let falls = rains.shared.current();
         if let Some(falls) = falls.as_ref() {
             assert_eq!(
@@ -556,8 +559,8 @@ fn snow_and_spindrift_budgets_stay_lean_and_respect_calm_wind_gate() {
             .wind(vec3(9, 0, 3))
             .snow_cover(0.60),
     );
-    let (rains, _) = prepare(&steady);
-    show_rain(&rains, &steady, tick, &view).expect("steady snow view");
+    let (rains, _) = prepare(steady.published_view());
+    show_rain(&rains, steady.published_view(), tick, &view).expect("steady snow view");
     let falls = rains.shared.current().expect("steady snow uniform");
     let active = gpu::active_draws(&falls);
     assert!(
@@ -572,8 +575,8 @@ fn snow_and_spindrift_budgets_stay_lean_and_respect_calm_wind_gate() {
             .wind(vec3(4, 0, 1))
             .snow_cover(0.75),
     );
-    let (rains, _) = prepare(&calm_snow);
-    show_rain(&rains, &calm_snow, tick, &view).expect("calm snow view");
+    let (rains, _) = prepare(calm_snow.published_view());
+    show_rain(&rains, calm_snow.published_view(), tick, &view).expect("calm snow view");
     let falls = rains.shared.current().expect("calm snow uniform");
     let active = gpu::active_draws(&falls);
     assert!(active.has(gpu::FLAG_SNOW));
@@ -590,8 +593,8 @@ fn snow_and_spindrift_budgets_stay_lean_and_respect_calm_wind_gate() {
             .wind(vec3(9, 0, 3))
             .snow_cover(0.70),
     );
-    let (rains, _) = prepare(&moderate_dry);
-    show_rain(&rains, &moderate_dry, tick, &view).expect("moderate dry snowpack");
+    let (rains, _) = prepare(moderate_dry.published_view());
+    show_rain(&rains, moderate_dry.published_view(), tick, &view).expect("moderate dry snowpack");
     assert!(
         rains.shared.current().is_none(),
         "moderate 9.5 m/s wind over dry snowpack must stay below the 11.5 m/s spindrift gate"
@@ -603,8 +606,8 @@ fn snow_and_spindrift_budgets_stay_lean_and_respect_calm_wind_gate() {
             .wind(vec3(14, 0, 2))
             .snow_cover(0.70),
     );
-    let (rains, _) = prepare(&gale_dry);
-    show_rain(&rains, &gale_dry, tick, &view).expect("gale dry snowpack");
+    let (rains, _) = prepare(gale_dry.published_view());
+    show_rain(&rains, gale_dry.published_view(), tick, &view).expect("gale dry snowpack");
     assert!(
         rains.shared.current().is_some(),
         "gale 14 m/s wind over snowpack must activate the airborne spindrift pass"
@@ -618,12 +621,12 @@ fn lightning_strike_pulses_through_three_return_strokes_on_one_channel() {
     let mut storm = Weather::thunderstorm().rain(30).wetness(0.9);
     storm.strike_lightning(vec3(10, 0, 36));
     let mut game = yard(storm);
-    let (rains, _) = prepare(&game);
+    let (rains, _) = prepare(game.published_view());
 
     let mut channel_seed = None;
     let mut flash = Vec::new();
     for _ in 0..14 {
-        let seen = show_rain(&rains, &game, tick, &view).expect("strike view");
+        let seen = show_rain(&rains, game.published_view(), tick, &view).expect("strike view");
         let shown = seen.rain().expect("strike rain");
         let falls = rains.shared.current().expect("strike uniform");
         assert_eq!(falls.bolt, shown.flash);
@@ -671,8 +674,8 @@ fn scenic_weather_falling_and_stored_water_are_independent() {
         let weather = Weather::clear().rain(rate).wetness(wet);
         let expected = weather.wetness_now().float();
         let game = yard(weather);
-        let (rains, _) = prepare(&game);
-        let seen = show_rain(&rains, &game, TICK0, &view).expect("rain view");
+        let (rains, _) = prepare(game.published_view());
+        let seen = show_rain(&rains, game.published_view(), TICK0, &view).expect("rain view");
         let rain = seen.rain().expect("water on ground or in air");
         assert!(
             (rain.wet - expected).abs() < 0.0001,

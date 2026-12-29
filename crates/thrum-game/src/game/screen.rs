@@ -2505,6 +2505,10 @@ impl super::FrameDriver<'_> {
         let mut diagnostics = Vec::new();
         lights.gather(
             &crate::frame::light::LightScene {
+                bounds: screen
+                    .value::<crate::Camera2d>()
+                    .unwrap_or(view.camera)
+                    .picture_bounds(),
                 scene: state.stage.scene,
                 label: view.label,
                 declared: view.lighting,
@@ -2869,7 +2873,6 @@ fn report_sprite_limit(screen: &mut crate::frame::ViewerScreen, hosted: bool) {
 
 #[cfg(all(
     thrum_play,
-    not(thrum_flat),
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 impl<'a> super::PublishedView<'a> {

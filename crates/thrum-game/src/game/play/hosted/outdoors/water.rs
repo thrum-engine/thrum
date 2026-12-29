@@ -23,7 +23,7 @@ use thrum_water_model::{
     Map, River, Stage,
 };
 
-use crate::{TestGame, WaterDetail, Weather, level3d::Flooded};
+use crate::{WaterDetail, Weather, level3d::Flooded};
 
 /// The wind that the waves are made for. A calmer one is a share of them, so that a turn of the
 /// weather makes no new waves.
@@ -82,7 +82,7 @@ struct Waves {
 
 /// Make the water that stands in the level already, and a place for what is poured later.
 pub(super) fn prepare(
-    game: &TestGame,
+    game: crate::game::PublishedView<'_>,
     scene: &mut SyntheticScene,
 ) -> Result<(Lakes, FeaturePlace), GameError> {
     scene.sun_path = Some(thrum_water::dormant_sun_path());
@@ -90,7 +90,7 @@ pub(super) fn prepare(
         place: FeaturePlace::named(thrum_render::contribution::FeatureSlot::Water),
         shown: Mutex::default(),
     };
-    let level = &game.session.world.authority.state.environment.level3d;
+    let level = &game.state().environment.level3d;
     if let Some(land) = level.flooded() {
         let mut shown = lakes.shown.lock().unwrap_or_else(PoisonError::into_inner);
         let weather = water_weather(game);
@@ -123,14 +123,8 @@ fn direct_sun_visible(weather: Option<&Weather>) -> bool {
 }
 
 /// The wind over the water in x and z, ice cover from 0 to 1, and whether direct sun reaches the bed.
-fn water_weather(game: &TestGame) -> WaterWeather {
-    let weather = game
-        .session
-        .world
-        .authority
-        .state
-        .resources
-        .get::<Weather>();
+fn water_weather(game: crate::game::PublishedView<'_>) -> WaterWeather {
+    let weather = game.state().weather();
     let direct_sun = direct_sun_visible(weather);
     weather.map_or(
         WaterWeather {
@@ -152,9 +146,9 @@ fn water_weather(game: &TestGame) -> WaterWeather {
 
 impl Lakes {
     /// Bring the water to the level and the weather of the picture.
-    pub(in super::super) fn show(&self, game: &TestGame) {
+    pub(in super::super) fn show(&self, game: crate::game::PublishedView<'_>) {
         let shown = &mut *self.shown.lock().unwrap_or_else(PoisonError::into_inner);
-        let level = &game.session.world.authority.state.environment.level3d;
+        let level = &game.state().environment.level3d;
         let land = level.flooded();
         let same = match (&shown.land, land) {
             (Some(shown), Some(land)) => Arc::ptr_eq(shown, land) || shown.id() == land.id(),

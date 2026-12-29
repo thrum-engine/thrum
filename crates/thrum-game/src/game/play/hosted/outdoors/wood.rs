@@ -16,7 +16,7 @@ use thrum_asset_gpu::{
 use thrum_render::{contribution::FeaturePlace, extract::SourceTick, synthetic::SyntheticMesh};
 
 use super::super::{super::hosted_assets::AssetReader, lands, made, meshes::Mesh, props, solids};
-use crate::{LevelPiece, Model, Pose3d, TestGame, Transform3d, frame::model::Solid, level3d};
+use crate::{LevelPiece, Model, Pose3d, Transform3d, frame::model::Solid, level3d};
 
 /// The plants that a picture shows.
 pub(super) struct Woods {
@@ -35,23 +35,13 @@ struct Shown {
 }
 
 /// Make a place for the woods, and what draws them if the level has some.
-pub(super) fn prepare(game: &TestGame) -> (Woods, FeaturePlace) {
+pub(super) fn prepare(game: crate::game::PublishedView<'_>) -> (Woods, FeaturePlace) {
     let woods = Woods {
         place: FeaturePlace::named(thrum_render::contribution::FeatureSlot::Woods),
         feed: WoodFeed::default(),
         shown: RefCell::default(),
     };
-    if game
-        .session
-        .world
-        .authority
-        .state
-        .environment
-        .level3d
-        .woods()
-        .next()
-        .is_some()
-    {
+    if game.state().environment.level3d.woods().next().is_some() {
         woods.draw(&mut woods.shown.borrow_mut());
     }
     let place = woods.place.clone();
@@ -70,21 +60,13 @@ impl Woods {
     /// Bring the woods to the level and the weather of a picture.
     pub(super) fn show(
         &self,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         assets: &AssetReader,
         source: SourceTick,
         alpha: f32,
     ) {
         let shown = &mut *self.shown.borrow_mut();
-        let woods = || {
-            game.session
-                .world
-                .authority
-                .state
-                .environment
-                .level3d
-                .woods()
-        };
+        let woods = || game.state().environment.level3d.woods();
         let list = assets.props.as_deref().map(props::Props::list);
         let same_list = match (&shown.models, &list) {
             (Some(shown), Some(list)) => shown.is(list),
@@ -117,7 +99,7 @@ impl Woods {
             return;
         }
         self.draw(shown);
-        let air = lands::air(game.published_view(), source, alpha);
+        let air = lands::air(game, source, alpha);
         let seconds = air.seconds;
         self.feed.blow(WoodAir {
             wind: Arc::new(move |at| {

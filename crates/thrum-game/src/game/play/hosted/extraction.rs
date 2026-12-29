@@ -7,10 +7,10 @@ use thrum_core::sim::SnapshotId;
 
 use super::{
     AssetReader, Entity, PublicationPage, Shape2d, SourceTick, Sprite, SpritePose, SpriteRow,
-    SpriteSink, Stored, TestGame, Transform2d, shape_row, sprite_pose,
+    SpriteSink, Stored, Transform2d, shape_row, sprite_pose,
 };
 use crate::{
-    ClipAsset, Vec2,
+    ClipAsset,
     entity::family::{Climb, Tree},
     frame::{
         look::{Dressing, Looks},
@@ -87,7 +87,7 @@ impl Retained {
         &mut self,
         sink: &mut SpriteSink<'_>,
         page: &PublicationPage,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         assets: &AssetReader,
     ) {
         let patch = self.endpoint.is_some_and(|(id, timeline)| {
@@ -98,8 +98,9 @@ impl Retained {
                     timeline,
                 })
         });
-        let state = &game.session.world.authority.state;
-        let standing = game.standing(page);
+        let state = game.state();
+        debug_assert!(std::ptr::eq(game.page(), page));
+        let standing = game.standing();
         self.parts.0.values_mut().for_each(Climb::clear);
         let mut changed = std::mem::take(&mut self.changed);
         changed.clear();
@@ -124,9 +125,9 @@ impl Retained {
                                 != state.hierarchy.tree.is_disabled(entity)
                         })
                         .filter_map(|entity| {
-                            game.session
-                                .world
-                                .runtime
+                            game.presentation
+                                .published
+                                .slots
                                 .handle(entity.stable())
                                 .map(|handle| handle.slot)
                         }),
@@ -139,7 +140,8 @@ impl Retained {
                             self.tree.parent(entity) != state.hierarchy.tree.parent(entity)
                         })
                         .filter_map(|entity| {
-                            let handle = game.session.world.runtime.handle(entity.stable())?;
+                            let handle =
+                                game.presentation.published.slots.handle(entity.stable())?;
                             Some(handle.slot)
                         }),
                 );
@@ -149,9 +151,9 @@ impl Retained {
                     .iter()
                     .chain(state.hierarchy.cuts.identities())
                     .filter_map(|entity| {
-                        game.session
-                            .world
-                            .runtime
+                        game.presentation
+                            .published
+                            .slots
                             .handle(entity.stable())
                             .map(|handle| handle.slot)
                     }),
@@ -170,7 +172,7 @@ impl Retained {
             state
                 .hierarchy
                 .tree
-                .moved_since(state.tree_before(), |entity| self.moved.push(entity));
+                .moved_since(standing.trees()[1], |entity| self.moved.push(entity));
             self.sprites.fill(None);
             self.clips.clear();
             self.swinging.clear();
@@ -199,9 +201,22 @@ impl Retained {
     }
 
     /// Add what is attached to anything that changed, and what was just attached or let go.
-    fn add_attached(&mut self, page: &PublicationPage, game: &TestGame, changed: &mut Vec<u32>) {
-        let state = &game.session.world.authority.state;
-        let slot = |entity: Entity| Some(game.session.world.runtime.handle(entity.stable())?.slot);
+    fn add_attached(
+        &mut self,
+        page: &PublicationPage,
+        game: crate::game::PublishedView<'_>,
+        changed: &mut Vec<u32>,
+    ) {
+        let state = game.state();
+        let slot = |entity: Entity| {
+            Some(
+                game.presentation
+                    .published
+                    .slots
+                    .handle(entity.stable())?
+                    .slot,
+            )
+        };
         // A thing's last place is told by the tree of the last tick, so it also changes in the
         // tick after the tree did.
         changed.extend(self.moved.drain(..).filter_map(slot));
@@ -245,12 +260,12 @@ impl Retained {
         &mut self,
         sink: &mut SpriteSink<'_>,
         page: &PublicationPage,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         assets: &AssetReader,
         standing: Standing<'_>,
         slot: u32,
     ) {
-        let state = &game.session.world.authority.state;
+        let state = game.state();
         let sample = page.handle(slot).and_then(|handle| {
             let entity = Entity(page.stable_id(slot)?.0);
             page.component::<Stored<Transform2d>>(handle)?;
@@ -280,8 +295,11 @@ impl Retained {
             }
             // A picture can move what an attached shape is attached to.
             #[cfg(feature = "multiplayer")]
-            let predicted =
-                game.my_character().ok() == Some(entity) && game.session.match_screen.is_some();
+            let predicted = state
+                .players
+                .roster
+                .characters()
+                .any(|(_, who)| who == entity);
             #[cfg(not(feature = "multiplayer"))]
             let predicted = false;
             if predicted || parent.is_some() {
@@ -359,7 +377,7 @@ impl Retained {
     /// The sprites this picture shows unlike the tick: animated, dressed, or among `places`.
     pub(super) fn picture_sprites<'a>(
         &'a self,
-        game: &'a TestGame,
+        game: crate::game::PublishedView<'a>,
         looks: &'a Looks,
         places: &'a [Entity],
     ) -> impl Iterator<Item = PictureSprite> + 'a {
@@ -377,7 +395,7 @@ impl Retained {
                     .copied()
                     .chain(placed)
                     .filter_map(|entity| {
-                        let handle = game.session.world.runtime.handle(entity.stable())?;
+                        let handle = game.presentation.published.slots.handle(entity.stable())?;
                         self.sprites
                             .get(handle.slot as usize)
                             .copied()
@@ -422,7 +440,7 @@ impl Retained {
         }
         self.tiles.layers.iter().find_map(|(&piece, layer)| {
             let (_, row) = layer.rows.iter().find(|(known, _)| *known == slot)?;
-            let origin = [layer.origin.x.float(), layer.origin.y.float()].map(f64::from);
+            let origin = layer.origin.map(|word| f64::from(f32::from_bits(word)));
             let size = f64::from(row.scale[0]).max(f64::EPSILON);
             #[expect(clippy::cast_possible_truncation, reason = "a cell of a map")]
             let [across, up] =
@@ -460,18 +478,18 @@ impl Parts {
     fn of(
         &mut self,
         page: &PublicationPage,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         standing: Standing<'_>,
         parent: Option<Entity>,
         layer: i32,
     ) -> Option<Part> {
-        let tree = &game.session.world.authority.state.hierarchy.tree;
+        let tree = &game.state().hierarchy.tree;
         let part = |entity: Entity, above: Option<Option<Part>>| {
             if let Some(part) = above.flatten() {
                 let depth = part.depth + 1;
                 return Some(Part { depth, ..part });
             }
-            let handle = game.session.world.runtime.handle(entity.stable())?;
+            let handle = game.presentation.published.slots.handle(entity.stable())?;
             let sprite = page.component::<Stored<Sprite>>(handle);
             let drawn = sprite.is_some_and(|sprite| sprite.0.layer == layer)
                 || layer == SHAPES && page.component::<Stored<Shape2d>>(handle).is_some();
@@ -508,7 +526,7 @@ struct TileRows {
 struct TileLayer {
     scene: usize,
     map: u128,
-    origin: Vec2,
+    origin: [u32; 2],
     sheet: String,
     revision: u64,
     rows: Vec<(u32, SpriteRow)>,
@@ -520,7 +538,7 @@ impl TileLayer {
     fn matches(&self, scene: usize, layer: &DrawnLayer<'_>) -> bool {
         self.scene == scene
             && self.map == layer.map
-            && self.origin == layer.origin
+            && self.origin == layer.origin.f32().map(f32::to_bits)
             && self.sheet == layer.sheet
     }
 }
@@ -549,11 +567,11 @@ impl TileRows {
     fn extract(
         &mut self,
         sink: &mut SpriteSink<'_>,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         assets: &AssetReader,
         patch: bool,
     ) {
-        let state = &game.session.world.authority.state;
+        let state = game.state();
         #[cfg(all(test, target_os = "macos"))]
         {
             self.built = 0;
@@ -577,11 +595,11 @@ impl TileRows {
     fn refresh(
         &mut self,
         sink: &mut SpriteSink<'_>,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         assets: &AssetReader,
         patch: bool,
     ) {
-        let state = &game.session.world.authority.state;
+        let state = game.state();
         let (set, _) = game.definition.program.level(state.stage.scene);
         let content = &game.definition.program.content;
         self.revision += 1;
@@ -643,7 +661,7 @@ impl TileRows {
                 TileLayer {
                     scene: state.stage.scene,
                     map: layer.map,
-                    origin: layer.origin,
+                    origin: layer.origin.f32().map(f32::to_bits),
                     sheet: layer.sheet.to_owned(),
                     revision: self.revision,
                     rows,

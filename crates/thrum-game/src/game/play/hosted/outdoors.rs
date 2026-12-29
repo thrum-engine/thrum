@@ -11,7 +11,6 @@ use thrum_render::{
 };
 
 use super::super::hosted_assets::AssetReader;
-use crate::TestGame;
 
 #[cfg(feature = "weather")]
 mod clouds;
@@ -110,7 +109,7 @@ pub(super) struct Parts {
 
 /// Test the state too. A scene or an incoming image may add a lake after startup.
 #[cfg(not(all(feature = "weather", feature = "water")))]
-fn missing(game: &TestGame) -> Result<(), String> {
+fn missing(game: crate::game::PublishedView<'_>) -> Result<(), String> {
     let refusal = |name, feature| {
         crate::Error::refused(
             "T0623",
@@ -127,23 +126,14 @@ fn missing(game: &TestGame) -> Result<(), String> {
         return Err(refusal("scene.weather", "weather"));
     }
     #[cfg(not(feature = "water"))]
-    if game
-        .session
-        .world
-        .authority
-        .state
-        .environment
-        .level3d
-        .flooded()
-        .is_some()
-    {
+    if game.state().environment.level3d.flooded().is_some() {
         return Err(refusal("level.pour", "water"));
     }
     Ok(())
 }
 
 pub(super) fn prepare(
-    game: &TestGame,
+    game: crate::game::PublishedView<'_>,
     scene: &mut SyntheticScene,
 ) -> Result<(Outdoors, Parts), GameError> {
     #[cfg(not(all(feature = "weather", feature = "water")))]
@@ -180,40 +170,25 @@ pub(super) fn prepare(
 }
 
 #[cfg(feature = "weather")]
-fn prepare_rain(game: &TestGame) -> (rain::Rains, FeaturePlace) {
+fn prepare_rain(game: crate::game::PublishedView<'_>) -> (rain::Rains, FeaturePlace) {
     rain::prepare(
-        game.session.world.authority.state.weather(),
-        game.session
-            .world
-            .authority
-            .state
-            .environment
-            .level3d
-            .land()
-            .is_some(),
+        game.state().weather(),
+        game.state().environment.level3d.land().is_some(),
     )
 }
 
 #[cfg(feature = "weather")]
 fn show_rain(
     rains: &rain::Rains,
-    game: &TestGame,
+    game: crate::game::PublishedView<'_>,
     (source, alpha): (SourceTick, f32),
     view: &thrum_render::synthetic::SyntheticView,
 ) -> Result<thrum_render::synthetic::SyntheticView, FrameError> {
-    let air = super::lands::air(game.published_view(), source, alpha);
-    let looks = game.presentation.viewers[0].looks.borrow();
+    let air = super::lands::air(game, source, alpha);
+    let looks = game.presentation.eye().looks.borrow();
     let input = rain::Input {
-        weather: game.session.world.authority.state.weather(),
-        has_land: game
-            .session
-            .world
-            .authority
-            .state
-            .environment
-            .level3d
-            .land()
-            .is_some(),
+        weather: game.state().weather(),
+        has_land: game.state().environment.level3d.land().is_some(),
         air,
         detail: game.presentation.look.weather,
         lights: &looks.lamps.lights,
@@ -224,7 +199,7 @@ fn show_rain(
 impl Outdoors {
     pub(super) fn show(
         &self,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         assets: &AssetReader,
         (source, alpha): (SourceTick, f32),
     ) -> Result<(), FrameError> {
@@ -243,7 +218,7 @@ impl Outdoors {
     #[cfg(feature = "weather")]
     pub(super) fn rain(
         &self,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         moment: (SourceTick, f32),
         view: &thrum_render::synthetic::SyntheticView,
     ) -> Result<thrum_render::synthetic::SyntheticView, FrameError> {
@@ -251,7 +226,7 @@ impl Outdoors {
     }
 
     #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(super) fn draws(outside: Option<&Self>, game: &TestGame) -> bool {
+    pub(super) fn draws(outside: Option<&Self>, game: crate::game::PublishedView<'_>) -> bool {
         #[cfg(not(all(feature = "weather", feature = "water")))]
         if missing(game).is_err() {
             return false;
@@ -297,14 +272,14 @@ mod tests {
             })
             .test()
             .expect("a game");
-        super::prepare(&game, &mut scene).expect("a wood");
+        super::prepare(game.published_view(), &mut scene).expect("a wood");
     }
 
     #[cfg(not(all(feature = "weather", feature = "water")))]
     fn missing(game: Game, name: &str, feature: &str) {
         let mut scene = SyntheticScene::grid(1).expect("a scene");
         let game = game.test().expect("a game");
-        let words = super::prepare(&game, &mut scene)
+        let words = super::prepare(game.published_view(), &mut scene)
             .err()
             .expect("a refusal")
             .to_string();

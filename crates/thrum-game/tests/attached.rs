@@ -148,7 +148,8 @@ fn yard() -> TestGame {
         .resource(Order::default())
         .component::<Drive>()
         .scene(|scene: &mut Scene| {
-            scene.camera(Camera2d::exactly(64.0, 32.0));
+            // Keep the full forty-tick drive in view so its lamp reaches this camera.
+            scene.camera(Camera2d::exactly(160.0, 64.0));
             scene.lighting(Lighting2d::ambient(Color::NIGHT));
             scene.rules((drive, obey));
             scene.each_frame(dress);

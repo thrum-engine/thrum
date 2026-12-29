@@ -182,7 +182,7 @@ impl Hosted {
             let game = game.borrow_mut();
             game.is_3d().then(|| {
                 Solid::new(solids::Solids::new(
-                    &game,
+                    game.render_setup(),
                     capacity,
                     gpu.capabilities,
                     cooked,

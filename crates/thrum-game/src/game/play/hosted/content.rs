@@ -204,7 +204,7 @@ pub(super) fn install(
     }
     replace(&mut source.game.borrow_mut(), next, &source.assets.catalog);
     if let Some(solids) = &mut source.solids {
-        let next = solids.reloaded(&source.game.borrow_mut(), capacity, &device);
+        let next = solids.reloaded(source.game.borrow_mut().render_setup(), capacity, &device);
         solids.hand_pictures(&next);
         **solids = next;
     }

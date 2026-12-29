@@ -18,9 +18,9 @@ use thrum_render::{
     runtime::{FrameConfig, FrameError},
 };
 
+use super::Source;
 #[cfg(not(thrum_flat))]
 use super::World;
-use super::{RunningGame, Source};
 #[cfg(not(thrum_flat))]
 use super::{outdoors, solids::Solids};
 #[cfg(not(thrum_flat))]
@@ -68,7 +68,8 @@ pub(super) async fn prepare3d<V: SceneSource<Arc<PublicationPage>>>(
         scene.rain = Some(solids.standing());
     }
     source.assets.shades.prepare(&mut scene);
-    let (outdoors, parts) = outdoors::prepare(&source.game.borrow_mut(), &mut scene)?;
+    let (outdoors, parts) =
+        outdoors::prepare(source.game.borrow_mut().published_view(), &mut scene)?;
     source.outdoors = Some(outdoors);
     let mut host = RenderWorld::new_preparing(
         gpu.capabilities,
@@ -185,19 +186,17 @@ pub(super) fn report_look(host: &RenderWorld<World, Source>) {
 impl Source {
     /// The page this picture shows, if it is still the published one.
     pub(super) fn page(
-        game: &RunningGame,
+        game: crate::game::PublishedView<'_>,
         source: SourceTick,
     ) -> Result<Arc<PublicationPage>, String> {
-        game.session
-            .world
-            .runtime
-            .latest()
+        Some(&game.presentation.published.current.page)
             .filter(|page| {
                 let id = page.id();
                 id.epoch.0 == source.epoch
                     && id.tick == source.tick
                     && page.timeline() == source.timeline
             })
+            .cloned()
             .ok_or_else(|| "the published pair changed before the frame ran".to_owned())
     }
 
@@ -215,7 +214,7 @@ impl Source {
         }
         let extent = self.display_window.unwrap_or(extent);
         let mut game = self.game.borrow_mut();
-        Self::page(&game, source)?;
+        Self::page(game.published_view(), source)?;
         let now = game.presentation.viewers[0].observed;
         let dt = now.saturating_sub(self.clock.replace(now)).as_secs_f32();
         let extent = extent.map(|axis| axis as f32);
@@ -294,13 +293,19 @@ impl Source {
         let seconds = self
             .draw(source, alpha, extent)
             .map_err(FrameError::Scene)?;
-        self.assets.shades.show(&self.game.borrow_mut(), solids);
+        self.assets
+            .shades
+            .show(self.game.borrow_mut().published_view(), solids);
         self.show_props(source, alpha);
         #[cfg(feature = "dev")]
         self.show_overlay(source, alpha, extent);
         if let Some(outdoors) = &self.outdoors {
             let moment = (source, alpha);
-            outdoors.show(&self.game.borrow_mut(), &self.assets, moment)?;
+            outdoors.show(
+                self.game.borrow_mut().published_view(),
+                &self.assets,
+                moment,
+            )?;
         }
         solids.show_grass(self.game.borrow_mut().published_view(), source, alpha);
         let mut frame = solids.frame(self.game.borrow_mut().published_view(), extent)?;
@@ -308,7 +313,8 @@ impl Source {
         #[cfg(feature = "weather")]
         if let Some(outdoors) = &self.outdoors {
             let moment = (source, alpha);
-            frame.view = outdoors.rain(&self.game.borrow_mut(), moment, &frame.view)?;
+            frame.view =
+                outdoors.rain(self.game.borrow_mut().published_view(), moment, &frame.view)?;
         }
         if let Some(drawn) = &self.drawn3d {
             let game = self.game.borrow_mut();

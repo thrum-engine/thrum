@@ -2245,10 +2245,9 @@ impl SceneSource<Arc<PublicationPage>> for Source {
     }
 
     fn extract_sprites(&self, sink: &mut SpriteSink<'_>, page: &Arc<PublicationPage>) {
-        let mut game = self.game.borrow_mut();
-        if let Some(shader) =
-            game.definition.views[game.session.world.authority.state.stage.scene].shader
-        {
+        let mut held = self.game.borrow_mut();
+        let game = held.published_view();
+        if let Some(shader) = game.definition.views[game.state().stage.scene].shader {
             sink.shader(
                 self.assets
                     .shader_names
@@ -2257,8 +2256,8 @@ impl SceneSource<Arc<PublicationPage>> for Source {
             );
         }
         let mut retained = self.retained.borrow_mut();
-        retained.extract(sink, page, &game, &self.assets);
-        game.session
+        retained.extract(sink, page, game, &self.assets);
+        held.session
             .saves
             .storage
             .notices
@@ -2271,8 +2270,9 @@ impl SceneSource<Arc<PublicationPage>> for Source {
         _: f32,
         extent: [u32; 2],
     ) -> Result<SpriteView, FrameError> {
-        let game = self.game.borrow_mut();
-        let state = &game.session.world.authority.state;
+        let held = self.game.borrow_mut();
+        let game = held.published_view();
+        let state = game.state();
         let camera = if game.presentation.eye().shown_scene == Some(state.stage.scene_entry) {
             game.presentation
                 .eye()
@@ -2345,8 +2345,9 @@ impl Source {
         extent: [u32; 2],
     ) -> Result<Picture, String> {
         self.draw(source, alpha, extent)?;
-        let game = self.game.borrow_mut();
-        let page = Self::page(&game, source)?;
+        let held = self.game.borrow_mut();
+        let game = held.published_view();
+        let page = Self::page(game, source)?;
         let extent = extent.map(|axis| axis as f32);
         // `draw_sample` settled the rig before the frame functions. A frozen
         // trace's picture shows the rig as the trace's own draw left it.
@@ -2363,7 +2364,7 @@ impl Source {
         rows.push(rectangle(
             shown,
             world_extent,
-            game.definition.views[game.session.world.authority.state.stage.scene].background,
+            game.definition.views[game.state().stage.scene].background,
             i32::MIN,
         ));
         if let Some([width, height]) = exact {
@@ -2385,24 +2386,21 @@ impl Source {
                 }
             }
         }
-        let state = &game.session.world.authority.state;
+        let state = game.state();
         let looks = game.presentation.eye().looks.borrow();
-        let game_time = crate::Seconds::from_ticks(
-            state.tick_number(page.id().tick),
-            game.definition.program.rate(),
-        )
-        .num()
-        .float();
+        let game_time = crate::Seconds::from_ticks(game.tick(), game.definition.program.rate())
+            .num()
+            .float();
         let mut changes = std::mem::take(&mut self.changes);
         let retained = self.retained.borrow();
-        let showing = game.standing(&page).showing(alpha, Some(&looks));
+        let showing = game.standing().showing(alpha, Some(&looks));
         let places = retained.picture_places(&page, &state.hierarchy.tree, showing);
         let place = |entity: Entity| {
-            let handle = game.session.world.runtime.handle(entity.stable())?;
+            let handle = game.presentation.published.slots.handle(entity.stable())?;
             showing.place::<Transform2d>(handle, entity)
         };
         for &entity in &places {
-            let Some(handle) = game.session.world.runtime.handle(entity.stable()) else {
+            let Some(handle) = game.presentation.published.slots.handle(entity.stable()) else {
                 continue;
             };
             let Some(shape) = page.component::<Stored<Shape2d>>(handle) else {
@@ -2434,7 +2432,7 @@ impl Source {
                 hidden: stood.hidden,
             });
         }
-        for sprite in retained.picture_sprites(&game, &looks, &places) {
+        for sprite in retained.picture_sprites(game, &looks, &places) {
             let dressing = looks.dressing.get(&sprite.entity);
             let placed = places.binary_search(&sprite.entity).is_ok();
             let stood = placed.then(|| place(sprite.entity)).flatten();
@@ -2508,8 +2506,7 @@ impl Source {
                 .eye()
                 .with_value::<crate::ShaderInputs, _>(|inputs| {
                     shader_inputs::fill(
-                        game.definition.views[game.session.world.authority.state.stage.scene]
-                            .shader,
+                        game.definition.views[game.state().stage.scene].shader,
                         inputs,
                         &mut self.shader_values,
                     )

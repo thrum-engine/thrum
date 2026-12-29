@@ -85,7 +85,7 @@ impl AssetReader {
             |why: thrum_render::hook::HookError| thrum_app::GameError::Rejected(why.to_string());
         let mut shades = Shades::default();
         let shader_names = if game.is_3d() {
-            shades = Shades::new(&catalog.shaders, game).map_err(refused)?;
+            shades = Shades::new(&catalog.shaders, game.published_view()).map_err(refused)?;
             Vec::new()
         } else {
             Self::sprite_shaders(&catalog, scene)?

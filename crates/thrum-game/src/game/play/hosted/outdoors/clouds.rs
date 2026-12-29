@@ -11,8 +11,6 @@ use thrum_cloud_model::{Parameters, State};
 use thrum_clouds::{LightRecord, NoLightCache, OpenSky, Shade, WeatherInput, WeatherPublisher};
 use thrum_render::{runtime::FrameError, synthetic::SyntheticScene};
 
-use crate::{TestGame, Weather};
-
 /// A turning sky moves in steps of 1/512, which nobody sees. Each step makes every row of the
 /// clouds' maps again, which a change on every picture would too.
 fn step(share: f64) -> f64 {
@@ -29,7 +27,7 @@ pub(super) struct Clouds {
 /// Make the clouds of a game whose scenes have weather, and let its 3D scene be shaded by them.
 /// A weatherless scene explicitly clears the previous scene’s publication.
 pub(super) fn prepare(
-    game: &TestGame,
+    game: crate::game::PublishedView<'_>,
     scene: &mut SyntheticScene,
 ) -> Result<Option<(Clouds, Shade)>, GameError> {
     if !game.definition.weather {
@@ -50,11 +48,15 @@ pub(super) fn prepare(
 
 impl Clouds {
     /// Post the weather of the tick that a picture shows, if its scene has any.
-    pub(super) fn show(&self, game: &TestGame, tick: u64) -> Result<(), FrameError> {
-        let state = &game.session.world.authority.state;
+    pub(super) fn show(
+        &self,
+        game: crate::game::PublishedView<'_>,
+        tick: u64,
+    ) -> Result<(), FrameError> {
+        let state = game.state();
         let refuse =
             |error: thrum_clouds::Error| FrameError::Scene(format!("cannot publish sky: {error}"));
-        let Some(weather) = state.resources.get::<Weather>() else {
+        let Some(weather) = state.weather() else {
             return self.weather.clear().map_err(refuse);
         };
         let shown = weather.shown(state.rules_wait());

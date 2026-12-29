@@ -152,6 +152,11 @@ macro_rules! harness_example {
 #[derive(Clone, Copy, Default)]
 #[cfg(not(thrum_flat))]
 struct Art {
+    #[cfg(all(
+        thrum_play,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    cars: bool,
     figures: Option<figures::host::Make>,
     cloths: Option<figures::cloths::Make>,
     #[cfg(all(
@@ -1119,6 +1124,34 @@ impl TestGame {
     not(thrum_flat),
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
+/// Inputs captured once at scene preparation or reload. No bindings,
+/// worker executor or borrow of live simulation state escapes the host.
+#[derive(Clone, Copy)]
+struct RenderSetup<'a> {
+    view: PublishedView<'a>,
+    crew: CrewPolicy,
+    cars: bool,
+}
+
+#[cfg(all(
+    thrum_play,
+    not(thrum_flat),
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+impl TestGame {
+    fn render_setup(&self) -> RenderSetup<'_> {
+        RenderSetup {
+            view: self.published_view(),
+            crew: self.session.world.runtime.crew_policy(),
+            cars: self.definition.art.cars,
+        }
+    }
+}
+
+#[cfg(all(
+    thrum_play,
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
 impl<'a> PublishedView<'a> {
     fn page(self) -> &'a thrum_core::sim::PublicationPage {
         self.presentation.published.slots.page()
@@ -1135,6 +1168,7 @@ impl<'a> PublishedView<'a> {
             .map_or_else(|| self.page().id().tick, |pause| pause.game_tick)
     }
 
+    #[cfg(not(thrum_flat))]
     fn viewers(self) -> &'a [ViewerScreen] {
         &self.presentation.viewers
     }

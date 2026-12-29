@@ -9,7 +9,6 @@ use thrum_render::extract::SourceTick;
 use super::solids::Solids;
 use crate::{
     Entity, Model, Terrain, Transform3d, WeatherDetail,
-    game::TestGame,
     level3d::{Held, Recipe, Soil, SoilAsset},
 };
 
@@ -54,12 +53,14 @@ pub(super) const MADE: [MadeSoil; SoilAsset::MADE.len()] = [
 
 impl Lands {
     /// For a game that has hills in a scene, or stands on some with soils already.
-    pub(super) fn of(game: &TestGame, cooked: Option<CookedSource>) -> Option<Self> {
+    pub(super) fn of(
+        setup: crate::game::RenderSetup<'_>,
+        cooked: Option<CookedSource>,
+    ) -> Option<Self> {
+        let game = setup.view;
         Self::needed(game).then(|| {
             let mut lands = Self {
-                executor: thrum_core::sim::Executor::for_world(
-                    game.session.world.runtime.crew_policy(),
-                ),
+                executor: thrum_core::sim::Executor::for_world(setup.crew),
                 feed: Feed::default(),
                 shown: None,
                 cooked: Cooked::new(cooked),
@@ -67,22 +68,22 @@ impl Lands {
                 clear_of: None,
                 grass_percent: grass_percent_for(game.presentation.look.weather),
             };
-            lands.follow(&game.session.world.authority.state.environment.level3d);
+            lands.follow(&game.state().environment.level3d);
             lands
         })
     }
 
     /// For the game that a reload brings, which whatever draws the last one's hills shows next.
     #[cfg(feature = "dev")]
-    pub(super) fn again(last: Option<&Self>, game: &TestGame) -> Option<Self> {
+    pub(super) fn again(last: Option<&Self>, setup: crate::game::RenderSetup<'_>) -> Option<Self> {
+        let game = setup.view;
         let Some(last) = last.filter(|_| Self::needed(game)) else {
-            return Self::of(game, None);
+            return Self::of(setup, None);
         };
         let mut lands = last.clone();
-        lands.executor =
-            thrum_core::sim::Executor::for_world(game.session.world.runtime.crew_policy());
+        lands.executor = thrum_core::sim::Executor::for_world(setup.crew);
         lands.grass_percent = grass_percent_for(game.presentation.look.weather);
-        lands.follow(&game.session.world.authority.state.environment.level3d);
+        lands.follow(&game.state().environment.level3d);
         Some(lands)
     }
 
@@ -94,22 +95,14 @@ impl Lands {
     }
 
     /// Whether a game shows any ground that this draws.
-    pub(super) fn needed(game: &TestGame) -> bool {
+    pub(super) fn needed(game: crate::game::PublishedView<'_>) -> bool {
         let mut grounds = game
             .definition
             .views
             .iter()
             .filter_map(|view| view.ground.as_ref());
         grounds.any(|ground| ground.land().is_some())
-            || game
-                .session
-                .world
-                .authority
-                .state
-                .environment
-                .level3d
-                .land()
-                .is_some()
+            || game.state().environment.level3d.land().is_some()
     }
 
     /// What draws it, for the scene to take.
@@ -261,7 +254,7 @@ mod tests {
                 })
                 .test()
                 .expect("a game");
-            let lands = Lands::of(&game, None).expect("lands");
+            let lands = Lands::of(game.render_setup(), None).expect("lands");
             let ground = lands.ground();
             let knob = &ground.quality_knobs()[0];
             assert_eq!(knob.value, expected, "{detail:?}");

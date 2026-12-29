@@ -130,19 +130,19 @@ pub(super) fn install_program(
     if kept_world
         && same_interface
         && source.assets.pending_shader.is_none()
-        && source.assets.shades.supports(&new_test_game)
+        && source.assets.shades.supports(new_test_game.published_view())
         && source.assets.catalog.matches_prepared(&new_assets)
         && scene_lighting(&source.game.borrow_mut().definition.views) == scene_lighting(&new_test_game.definition.views)
         && source.solids.as_ref().is_none_or(|solids| {
-            solids.holds_levels_of(&new_test_game)
-                && solids.holds_lands_of(&new_test_game)
-                && solids.draws(&new_test_game)
+            solids.holds_levels_of(new_test_game.render_setup())
+                && solids.holds_lands_of(new_test_game.published_view())
+                && solids.draws(new_test_game.published_view())
         })
         && source.drawn3d.is_some() == new_test_game.definition.art.drawn.is_some()
         && (source.solids.is_none()
-            || outdoors::Outdoors::draws(source.outdoors.as_ref(), &new_test_game))
+            || outdoors::Outdoors::draws(source.outdoors.as_ref(), new_test_game.published_view()))
         // The maps of the clouds turn with the ticks, and a save can change a paused game's sky.
-        && source.game.borrow_mut().session.world.authority.state.weather() == new_test_game.session.world.authority.state.weather()
+        && source.game.borrow_mut().published_view().state().weather() == new_test_game.published_view().state().weather()
         && u32::try_from(source.game.borrow_mut().session.world.runtime.read().capacity()) == Ok(new_capacity)
         && new_test_game.max_particle_capacity() <= source.game.borrow_mut().max_particle_capacity()
     {
@@ -198,20 +198,21 @@ pub(super) fn install_program(
     let device = host.device_capabilities().clone();
     let old = host.source().solids.as_ref();
     let old_look = old.map(|solids| solids.look().0);
-    let solids =
-        old.map(|solids| Solid::new(solids.reloaded(&new_test_game, new_capacity, &device)));
+    let solids = old.map(|solids| {
+        Solid::new(solids.reloaded(new_test_game.render_setup(), new_capacity, &device))
+    });
     let (mut outside, mut parts, mut scene3d) = (None, None, None);
     if let Some(solids) = &solids {
         let lease = contribution
             .as_ref()
             .map(thrum_asset_gpu::CookedAssets::lease);
-        solids.read_assets(&new_test_game, soils, lease);
+        solids.read_assets(new_test_game.published_view(), soils, lease);
         let mut scene = solids.scene().map_err(FrameError::Render)?;
         if new_test_game.definition.weather {
             scene.rain = Some(solids.standing());
         }
         reader.shades.prepare(&mut scene);
-        let (drawing, places) = outdoors::prepare(&new_test_game, &mut scene)?;
+        let (drawing, places) = outdoors::prepare(new_test_game.published_view(), &mut scene)?;
         outside = Some(drawing);
         parts = Some(places);
         scene3d = Some(scene);

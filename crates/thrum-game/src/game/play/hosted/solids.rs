@@ -33,7 +33,7 @@ use thrum_render::{
 use thrum_render::{governor::QualityState, look::ResolvedLook};
 
 use crate::{
-    Below, Entity, Ground, LightLook3d, Model, Pose3d, Sky, TestGame, Transform3d,
+    Below, Entity, Ground, LightLook3d, Model, Pose3d, Sky, Transform3d,
     data::Stored,
     frame::{
         look::Looks,
@@ -322,7 +322,7 @@ const fn mesh_of(pool: u32) -> u32 {
 }
 
 /// What a glow of 1 is worth in this picture: in the material table of the shapes, and in a model's own.
-pub(super) fn glow(game: &TestGame) -> [f32; 2] {
+pub(super) fn glow(game: crate::game::PublishedView<'_>) -> [f32; 2] {
     let light = white_in(game.presentation.eye().value::<Sky>().unwrap_or_default());
     [GLOW * light, super::props::GLOW]
 }
@@ -452,12 +452,13 @@ pub(super) fn parts(
 
 impl Solids {
     pub(super) fn new(
-        game: &TestGame,
+        setup: crate::game::RenderSetup<'_>,
         capacity: u32,
         device: &DeviceContext,
         cooked: Option<CookedSource>,
         assets: Option<&CookedAssets>,
     ) -> Self {
+        let game = setup.view;
         let binding = device.limits().max_storage_buffer_binding_size;
         let pictures = Shown::new(cooked.clone(), assets.map(CookedAssets::lease));
         let reconstruction = game
@@ -466,13 +467,19 @@ impl Solids {
             .drawn()
             .sampling
             .reconstruction(device);
-        let lands = Lands::of(game, cooked);
-        Self::of(game, capacity, reconstruction, binding, (lands, pictures))
+        let lands = Lands::of(setup, cooked);
+        Self::of(setup, capacity, reconstruction, binding, (lands, pictures))
     }
 
     /// The game that a reload brings, on the same device and with its assets where they were.
     #[cfg(feature = "dev")]
-    pub(super) fn reloaded(&self, game: &TestGame, capacity: u32, device: &DeviceContext) -> Self {
+    pub(super) fn reloaded(
+        &self,
+        setup: crate::game::RenderSetup<'_>,
+        capacity: u32,
+        device: &DeviceContext,
+    ) -> Self {
+        let game = setup.view;
         let retained = self.retained.borrow();
         let reconstruction = game
             .presentation
@@ -480,12 +487,12 @@ impl Solids {
             .drawn()
             .sampling
             .reconstruction(device);
-        let lands = Lands::again(retained.lands.as_ref(), game);
+        let lands = Lands::again(retained.lands.as_ref(), setup);
         let binding = retained.level.binding();
         let pictures = Shown::new(None, None);
         Self {
             clouds_below: self.clouds_below.again(game.definition.art.bank),
-            ..Self::of(game, capacity, reconstruction, binding, (lands, pictures))
+            ..Self::of(setup, capacity, reconstruction, binding, (lands, pictures))
         }
     }
 
@@ -502,24 +509,22 @@ impl Solids {
     #[cfg(all(feature = "dev", target_os = "macos"))]
     pub(super) fn read_assets(
         &self,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         cooked: Option<CookedSource>,
         lease: Option<thrum_asset_gpu::ProductLease>,
     ) {
         let mut retained = self.retained.borrow_mut();
         retained.pictures.read(cooked.clone(), lease);
         if let Some(lands) = &mut retained.lands {
-            lands.read(
-                cooked,
-                &game.session.world.authority.state.environment.level3d,
-            );
+            lands.read(cooked, &game.state().environment.level3d);
         }
     }
 
     /// Whether these rows hold everything another build of the game can put in a level, and its
     /// cars.
     #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(super) fn holds_levels_of(&self, game: &TestGame) -> bool {
+    pub(super) fn holds_levels_of(&self, setup: crate::game::RenderSetup<'_>) -> bool {
+        let game = setup.view;
         let retained = self.retained.borrow();
         self.override_base.is_some()
             == game
@@ -528,12 +533,12 @@ impl Solids {
                 .iter()
                 .any(|view| view.split.per_player)
             && retained.level.places() == LevelModels::places_in(game)
-            && retained.wheels.room() == Wheels::cars_in(game, self.capacity)
+            && retained.wheels.room() == Wheels::cars_in(setup.cars, self.capacity)
     }
 
     /// Whether these hills, or none, are what another build of the game needs.
     #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(super) fn holds_lands_of(&self, game: &TestGame) -> bool {
+    pub(super) fn holds_lands_of(&self, game: crate::game::PublishedView<'_>) -> bool {
         self.retained.borrow().lands.is_some() == Lands::needed(game)
     }
 
@@ -564,7 +569,7 @@ impl Solids {
 
     /// Whether `game` asks for the look this scene was prepared with.
     #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(super) fn draws(&self, game: &TestGame) -> bool {
+    pub(super) fn draws(&self, game: crate::game::PublishedView<'_>) -> bool {
         // The exposure is read for each picture.
         self.asked.exposure(0.0) == game.presentation.look.exposure(0.0)
             && self.lens.is_some() == glass(game).is_some()
@@ -600,12 +605,13 @@ impl Solids {
     }
 
     fn of(
-        game: &TestGame,
+        setup: crate::game::RenderSetup<'_>,
         capacity: u32,
         reconstruction: Reconstruction,
         binding: u64,
         (lands, pictures): (Option<Lands>, Shown),
     ) -> Self {
+        let game = setup.view;
         let slots = capacity as usize;
         let soils = if lands.is_some() {
             Soils::Drawn
@@ -617,17 +623,14 @@ impl Solids {
         let mut materials =
             vec![Covered::from(Material::matte(crate::Color::WHITE)); slots + places];
         let wheels = Wheels::new(
-            Wheels::cars_in(game, capacity),
+            Wheels::cars_in(setup.cars, capacity),
             1 + capacity * POOLS + level.rows(),
             capacity + level.places(),
         );
         materials.extend(wheels.materials());
-        level.follow(
-            &game.session.world.authority.state.environment.level3d,
-            &mut materials,
-            |_| (),
-        );
-        if let Some(page) = game.session.world.runtime.latest() {
+        level.follow(&game.state().environment.level3d, &mut materials, |_| ());
+        {
+            let page = game.page();
             page.visit(|handle, _| {
                 if let Some(model) = page.component::<Stored<Model>>(handle)
                     && let Some(row) = materials.get_mut(handle.slot as usize)
@@ -1141,7 +1144,7 @@ fn elsewhere(looks: &Looks, showing: Showing<'_>, swinging: &[Entity]) -> Vec<En
 }
 
 /// What draws the lens of a game that has one in some scene.
-fn glass(game: &TestGame) -> Option<crate::frame::lens::Glass> {
+fn glass(game: crate::game::PublishedView<'_>) -> Option<crate::frame::lens::Glass> {
     game.definition
         .views
         .iter()
@@ -1313,6 +1316,7 @@ fn life(generation: u64, cuts: u32, held: bool) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TestGame;
 
     /// No pictures, for shapes that show none.
     fn nothing() -> Shown {
@@ -1404,9 +1408,9 @@ mod tests {
         // Somebody who waits, and has not moved since the scene began.
         game.spawn((Transform3d::at(2, 0, 4), man))?;
         let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
-        let lands = Lands::of(&game, None);
+        let lands = Lands::of(game.render_setup(), None);
         let solids = Solids::of(
-            &game,
+            game.render_setup(),
             capacity,
             Reconstruction::Off,
             1 << 27,
@@ -1491,7 +1495,7 @@ mod tests {
         let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
         let solids = || {
             Solids::of(
-                &game,
+                game.render_setup(),
                 capacity,
                 Reconstruction::Off,
                 1 << 27,
@@ -1584,7 +1588,7 @@ mod tests {
         })?;
         let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
         let solids = Solids::of(
-            &game,
+            game.render_setup(),
             capacity,
             Reconstruction::Off,
             1 << 27,
@@ -1649,7 +1653,7 @@ mod tests {
         })?;
         let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
         let solids = Solids::of(
-            &game,
+            game.render_setup(),
             capacity,
             Reconstruction::Off,
             1 << 27,
@@ -1802,7 +1806,7 @@ mod tests {
         game.set_resource(Pair(Some(cart), Some(load)))?;
         let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
         let solids = Solids::of(
-            &game,
+            game.render_setup(),
             capacity,
             Reconstruction::Off,
             1 << 27,

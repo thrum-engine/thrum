@@ -655,6 +655,16 @@ impl Camera2d {
             || (before.ease.is_none() && after.ease.is_some())
     }
 
+    /// The same centre and clip as the sprite pass, after settling,
+    /// without quantizing through the author's fixed-point rectangle.
+    pub(crate) fn picture_bounds(self) -> [[f32; 2]; 2] {
+        [
+            self.shown,
+            self.view_half
+                .unwrap_or_else(|| self.half_view(self.viewport.unwrap_or(DEFAULT_EXTENT))),
+        ]
+    }
+
     fn half_view(self, extent: [f32; 2]) -> [f32; 2] {
         let (density, clip) = self.bounds(extent);
         let size = clip.unwrap_or([extent[0] / density, extent[1] / density]);

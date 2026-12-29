@@ -496,3 +496,39 @@ fn the_world_after_120_ticks_is_the_same_without_the_frame_functions_and_not_whe
     assert_ne!(dressed.digest(), dark.digest());
     Ok(())
 }
+
+#[test]
+fn the_257th_lamp_is_first_in_the_distant_camera_and_the_drawn_rim_reaches_in() -> Result {
+    fn lamps(mut entities: Entities<'_>) {
+        for _ in 0..256 {
+            entities.spawn((Transform2d::at(-100, 0), Light2d::point(Color::WHITE, 1)));
+        }
+        entities.spawn((Transform2d::at(100, 0), Light2d::point(Color::WHITE, 1)));
+    }
+    fn rims(mut draw: Draw2d<'_>) {
+        let _ = draw.light(Light2d::point(Color::WHITE, 2), vec2(118, 0));
+        let _ = draw.light(Light2d::point(Color::WHITE, 2), vec2(117, 0));
+    }
+    let mut game = Game::new("Distant lamps")
+        .max_entities(512)
+        .scene(|scene: &mut Scene| {
+            scene.lighting(Lighting2d::ambient(Color::NIGHT));
+            scene.camera(Camera2d::exactly(32.0, 16.0).centered_on(vec2(100, 0)));
+            scene.on_enter(lamps);
+            scene.each_frame(rims);
+        })
+        .test()?;
+    game.screen().window(320.0, 160.0);
+    game.screen().picture(true)?;
+    let bulbs = game.screen().lights();
+    assert_eq!(bulbs[0].at, [100.0, 0.0]);
+    assert_eq!(bulbs.len(), 2);
+    assert_eq!(bulbs[1].at, [117.0, 0.0]);
+    assert!(
+        game.screen()
+            .diagnostics()
+            .iter()
+            .all(|note| !note.contains("past the scene"))
+    );
+    Ok(())
+}

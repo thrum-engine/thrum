@@ -394,6 +394,12 @@ impl Game {
                 )?;
             }
         }
+        #[cfg(all(
+            thrum_play,
+            not(thrum_flat),
+            any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+        ))]
+        let cars = registry.holds(Column::of::<crate::Car>().key);
         let blueprint =
             thrum_core::sim::RuntimeBlueprint::compile(registry, systems).map_err(|why| {
                 Error::refused(
@@ -426,6 +432,11 @@ impl Game {
         let linked = crate::library::constructors(library_set);
         #[cfg(not(thrum_flat))]
         let art = Art {
+            #[cfg(all(
+                thrum_play,
+                any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+            ))]
+            cars,
             figures: linked.get(),
             cloths: linked.get(),
             #[cfg(all(

@@ -1099,16 +1099,6 @@ pub(crate) struct Shown {
 
 #[cfg(all(
     thrum_play,
-    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-))]
-impl crate::runtime::AuthorityState {
-    pub(crate) fn weather(&self) -> Option<&Weather> {
-        self.resources.get::<Weather>()
-    }
-}
-
-#[cfg(all(
-    thrum_play,
     not(thrum_flat),
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]

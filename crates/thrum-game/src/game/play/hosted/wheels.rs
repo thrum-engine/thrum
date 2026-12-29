@@ -11,7 +11,7 @@ use thrum_render::{
 };
 
 use crate::{
-    Car, Collider3d, Color, Entity, Material, Model, Pose3d, Rot3, TestGame, Transform3d,
+    Car, Collider3d, Color, Entity, Material, Model, Pose3d, Rot3, Transform3d,
     data::Stored,
     frame::{model::Solid, standing::Showing},
     physics3d::Rolling,
@@ -71,13 +71,8 @@ struct Placed {
 
 impl Wheels {
     /// The cars that a game's wheels are drawn for. Only a 3D game with bodies can have any.
-    pub(super) fn cars_in(game: &TestGame, capacity: u32) -> u32 {
-        let bindings = game.session.world.authority.bindings();
-        if bindings.try_read::<Car>().is_some() {
-            capacity.min(CARS)
-        } else {
-            0
-        }
+    pub(super) fn cars_in(cars: bool, capacity: u32) -> u32 {
+        if cars { capacity.min(CARS) } else { 0 }
     }
 
     pub(super) fn new(room: u32, first_row: u32, first_material: u32) -> Self {
@@ -519,6 +514,7 @@ fn add(mesh: &mut SyntheticMesh, other: &SyntheticMesh) {
 
 #[cfg(test)]
 mod tests {
+    use crate::TestGame;
     use thrum_render::synthetic::mesh_rows::MeshRows;
 
     use super::*;
@@ -552,7 +548,7 @@ mod tests {
 
     fn rows(game: &TestGame, share: f32) -> Vec<RenderRow> {
         let page = game.session.world.runtime.latest().unwrap();
-        let mut wheels = Wheels::new(Wheels::cars_in(game, 256), 1000, 50);
+        let mut wheels = Wheels::new(Wheels::cars_in(game.render_setup().cars, 256), 1000, 50);
         let mut materials = vec![Covered::from(Material::matte(Color::WHITE)); 50];
         materials.extend(wheels.materials());
         wheels.follow(&page, |_| 7, &mut materials, |_| ());
@@ -638,7 +634,7 @@ mod tests {
                 scene.rules(|_: Query<'_, &Car>| ());
             })
             .test()?;
-        let mut wheels = Wheels::new(Wheels::cars_in(&game, 256), 1000, 50);
+        let mut wheels = Wheels::new(Wheels::cars_in(game.render_setup().cars, 256), 1000, 50);
         let mut told = |game: &TestGame| {
             wheels.follow(
                 &game.session.world.runtime.latest().unwrap(),

@@ -176,7 +176,7 @@ impl Lighting2d {
         self
     }
 
-    /// How many lights one picture may hold, 256 unless set. A light past it is not drawn and
+    /// How many lights in view one picture may hold, 256 unless set. A light past it is not drawn and
     /// is named in the screen's diagnostics.
     ///
     /// ```
@@ -420,6 +420,8 @@ impl<T: crate::Component> LightIndex<T> {
 
 /// What gathering a picture's lights needs from the screen and the world.
 pub(crate) struct LightScene<'a> {
+    /// This viewer's camera after frame functions and shake.
+    pub(crate) bounds: [[f32; 2]; 2],
     /// The scene's index, for its one diagnostic when it is not lit.
     pub(crate) scene: usize,
     pub(crate) label: &'a str,
@@ -452,6 +454,15 @@ impl ScreenLights {
         };
         self.ambient = Some(scene.ambient);
         self.limit = declared.lights as usize;
+        // Count only lamps reaching this pane. A far room cannot spend
+        // its neighbour's budget. Use the final dressed radius.
+        let [centre, half] = scene.bounds;
+        let reaches = |look: &LightLook| {
+            (0..2).all(|axis| {
+                (f64::from(look.at[axis]) - f64::from(centre[axis])).abs() - f64::from(look.radius)
+                    < f64::from(half[axis])
+            })
+        };
         let mut dropped = 0_u32;
         let page = scene.page;
         for &slot in &self.index.slots {
@@ -471,10 +482,6 @@ impl ScreenLights {
             let Some(pose) = (scene.pose)(handle, entity) else {
                 continue;
             };
-            if self.lights.len() >= self.limit {
-                dropped = dropped.saturating_add(1);
-                continue;
-            }
             let mut look = LightLook::of(&light.0, Some(entity), pose.position, pose.turn);
             if let Some(strength) = dressing.strength {
                 look.strength = strength;
@@ -483,15 +490,25 @@ impl ScreenLights {
                 look.radius = radius;
                 look.inner = look.inner.min(radius);
             }
-            self.lights.push(look);
-        }
-        for drawn in &self.drawn {
+            if !reaches(&look) {
+                continue;
+            }
             if self.lights.len() >= self.limit {
                 dropped = dropped.saturating_add(1);
                 continue;
             }
+            self.lights.push(look);
+        }
+        for drawn in &self.drawn {
             let at = [drawn.at.x.float(), drawn.at.y.float()];
             let look = LightLook::of(&drawn.light, None, at, drawn.turn);
+            if !reaches(&look) {
+                continue;
+            }
+            if self.lights.len() >= self.limit {
+                dropped = dropped.saturating_add(1);
+                continue;
+            }
             self.lights.push(look);
             self.made.push(drawn.made);
         }
