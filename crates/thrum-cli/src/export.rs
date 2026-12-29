@@ -9,6 +9,7 @@
 mod ios;
 mod licences;
 mod server;
+mod staging;
 mod store;
 mod web;
 
@@ -130,7 +131,7 @@ pub(crate) fn run(
     } else {
         std::env::current_dir()?.join(out)
     };
-    let staging = Staging::new(&out)?;
+    let staging = staging::Staging::new(&out, name, target.name())?;
     let face = match target {
         ExportTarget::Web => Some(rules::face(&cargo, &output)?),
         _ => None,
@@ -149,10 +150,10 @@ pub(crate) fn run(
         catalog: output.join("catalog.json"),
     };
     let mut record = match target {
-        ExportTarget::Mac => mac(&plan, &staging.0)?,
-        ExportTarget::Web => web::export(&plan, &staging.0, &face.expect("a page's face"))?,
-        ExportTarget::Ios => ios::export(&plan, &staging.0)?,
-        ExportTarget::Server => server::export(&plan, &staging.0, environment)?,
+        ExportTarget::Mac => mac(&plan, staging.folder())?,
+        ExportTarget::Web => web::export(&plan, staging.folder(), &face.expect("a page's face"))?,
+        ExportTarget::Ios => ios::export(&plan, staging.folder())?,
+        ExportTarget::Server => server::export(&plan, staging.folder(), environment)?,
     };
     record["target"] = json!(target.name());
     record["game"] = json!(name);
@@ -164,12 +165,12 @@ pub(crate) fn run(
         let fit = cargo.fit(Some(triple(target)), plan.stage())?;
         fit.features().split(',').collect()
     };
-    record["bytes"] = json!(folder_bytes(&staging.0)?);
+    record["bytes"] = json!(folder_bytes(staging.folder())?);
     fs::write(
-        staging.0.join(RECORD),
+        staging.folder().join(RECORD),
         serde_json::to_string_pretty(&record)? + "\n",
     )?;
-    staging.publish(&out)?;
+    staging.publish()?;
     Ok((record, out))
 }
 
@@ -601,54 +602,6 @@ fn folder_bytes(folder: &Path) -> Result<u64> {
         };
     }
     Ok(total)
-}
-
-/// The export is written beside its destination and moved into place whole, replacing only an
-/// earlier export: a folder that holds anything else is refused.
-struct Staging(PathBuf, bool);
-
-impl Staging {
-    fn new(out: &Path) -> Result<Self> {
-        if out.exists() {
-            let empty = fs::read_dir(out)?.next().is_none();
-            if !empty && !out.join(RECORD).is_file() {
-                return Err(format!(
-                    "thrum export refused: {} already holds something that is not an export. Choose another folder with --out, or empty it.",
-                    out.display()
-                )
-                .into());
-            }
-        }
-        let parent = out.parent().ok_or("the export folder has no parent")?;
-        fs::create_dir_all(parent)?;
-        let staging = parent.join(format!(
-            ".{}.export-{}",
-            out.file_name()
-                .and_then(std::ffi::OsStr::to_str)
-                .unwrap_or("export"),
-            std::process::id()
-        ));
-        drop(fs::remove_dir_all(&staging));
-        fs::create_dir(&staging)?;
-        Ok(Self(staging, false))
-    }
-
-    fn publish(mut self, out: &Path) -> Result<()> {
-        if out.exists() {
-            fs::remove_dir_all(out)?;
-        }
-        fs::rename(&self.0, out)?;
-        self.1 = true;
-        Ok(())
-    }
-}
-
-impl Drop for Staging {
-    fn drop(&mut self) {
-        if !self.1 {
-            drop(fs::remove_dir_all(&self.0));
-        }
-    }
 }
 
 #[cfg(test)]
