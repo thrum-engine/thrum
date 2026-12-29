@@ -107,9 +107,7 @@ fn sample_followed(
         });
     }
     let target = first?;
-    let jumped = standing.any_carrier(target, |entity| {
-        screen.pending_camera_cuts.contains(&entity)
-    });
+    let jumped = screen.pending_pose_cuts.contains(&target);
     let replaced = mine && screen.submitted_camera_character != Some(target);
     Some(Followed {
         position,
@@ -219,7 +217,7 @@ impl super::TestGame {
     /// A picture was submitted: its cuts are shown and its followed character
     /// is the one a later replacement is measured from.
     pub(super) fn commit_camera(&mut self) {
-        self.presentation.screen.pending_camera_cuts.clear();
+        self.presentation.screen.pending_pose_cuts.clear();
         self.presentation.screen.submitted_camera_character =
             self.presentation.screen.drawn_camera_character;
     }

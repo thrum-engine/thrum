@@ -13,10 +13,7 @@ use crate::{
     Component, Entity, Error, Pose2d, Pose3d, Result, Transform2d, Transform3d,
     data::{FrameComponent, Stored, WritableComponent},
     entity::family::Tree,
-    frame::{
-        EventCursor, FrameArgument, FrameContext,
-        standing::{Jumped, Showing},
-    },
+    frame::{EventCursor, FrameArgument, FrameContext, standing::Showing},
     physics::note_written,
 };
 
@@ -1292,7 +1289,7 @@ struct Sampled<'a> {
     page: &'a PublicationPage,
     showing: Showing<'a>,
     /// What jumped since the last picture.
-    jumped: Jumped<'a>,
+    jumped: &'a std::collections::HashSet<Entity>,
 }
 
 #[diagnostic::on_unimplemented(
@@ -1376,7 +1373,8 @@ macro_rules! screen_pose {
             fn sample(picture: &Sampled<'_>, handle: Handle, entity: Entity) -> Option<$pose> {
                 let showing = picture.showing;
                 let mut pose = showing.place::<$transform>(handle, entity)?.pose;
-                pose.cut |= !showing.predicts::<$transform>(entity) && picture.jumped.has(entity);
+                pose.cut |=
+                    !showing.predicts::<$transform>(entity) && picture.jumped.contains(&entity);
                 Some(pose)
             }
         }
@@ -1404,7 +1402,7 @@ fn frame_rows<D: ReadProjection, F: Filter>(rows: &mut Rows<D::Owned>, context: 
     let picture = Sampled {
         page: context.page,
         showing: context.standing.showing(context.alpha, Some(&looks)),
-        jumped: context.standing.jumped(context.pose_cuts),
+        jumped: context.pose_cuts,
     };
     context.page.visit_rows(|handle, stable, physical| {
         let entity = Entity(stable.0);

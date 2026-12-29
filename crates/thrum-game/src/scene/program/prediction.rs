@@ -108,16 +108,21 @@ impl ControllerRules {
             self.run(snapshot, &mut candidate)
         };
         candidate
-            .space
-            .get_mut()
-            .expect("prediction paths")
-            .cuts(&mut candidate.state.cuts);
-        #[cfg(not(thrum_flat))]
-        candidate
-            .space3d
-            .get_mut()
-            .expect("prediction paths")
-            .cuts(&mut candidate.state.cuts);
+            .state
+            .cuts
+            .gather(&candidate.state.tree, None, |cuts| {
+                candidate
+                    .space
+                    .get_mut()
+                    .expect("prediction paths")
+                    .cuts(cuts);
+                #[cfg(not(thrum_flat))]
+                candidate
+                    .space3d
+                    .get_mut()
+                    .expect("prediction paths")
+                    .cuts(cuts);
+            });
         let still = candidate
             .requests
             .lock()

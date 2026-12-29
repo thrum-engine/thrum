@@ -112,9 +112,7 @@ impl Picture<'_> {
             let part = body.parts().first()?;
             Some((part.centre(ends.now) - ends.now.position).f32())
         });
-        let jumped = standing.any_carrier(entity, |entity| {
-            screen.pending_camera_cuts.contains(&entity)
-        });
+        let jumped = screen.pending_pose_cuts.contains(&entity);
         let replaced = mine && screen.submitted_camera_character != Some(entity);
         // What a match lets this screen run ahead moves by the screen's own clock.
         let ahead = standing.leads(entity);

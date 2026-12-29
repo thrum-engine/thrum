@@ -897,7 +897,6 @@ impl TestGame {
             )
             .bounds(),
         );
-        screen.pending_camera_cuts.extend(&screen.pending_pose_cuts);
         #[cfg(not(thrum_flat))]
         let alone = screen.snap_camera || entering;
         #[cfg(not(thrum_flat))]

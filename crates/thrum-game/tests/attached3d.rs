@@ -365,3 +365,20 @@ fn a_part_mounted_on_a_moving_thing_starts_on_it_in_3d() -> Result {
     assert!(near(shown(&mut game, mounted).position, [5.0, 1.0, 0.0]));
     Ok(())
 }
+
+#[test]
+fn the_next_picture_keeps_a_childs_cut_through_detach_and_two_later_ticks() -> Result {
+    let mut game = yard();
+    let (cart, lantern) = cart(&mut game, Transform3d::ORIGIN)?;
+    picture(&mut game, 1.0)?;
+    game.set_resource(Order::Teleport(cart, vec3(20, 0, 0)))?;
+    game.step()?;
+    game.set_resource(Order::PutDown(lantern))?;
+    game.step()?;
+    game.screen().picture(false)?;
+    picture(&mut game, 0.5)?;
+    assert!(READ.get().expect("the lantern was read").cut);
+    picture(&mut game, 0.5)?;
+    assert!(!READ.get().expect("the lantern was read").cut);
+    Ok(())
+}

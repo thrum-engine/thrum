@@ -1335,8 +1335,6 @@ pub(crate) struct ScreenState {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) observed: std::time::Duration,
-    /// Cuts the camera rig has not yet shown in a submitted picture.
-    pub(crate) pending_camera_cuts: std::collections::HashSet<crate::Entity>,
     pub(crate) submitted_camera_character: Option<crate::Entity>,
     /// The character the rig followed in the last drawn picture.
     pub(crate) drawn_camera_character: Option<crate::Entity>,
@@ -1443,7 +1441,6 @@ impl ScreenState {
 
     pub(crate) fn reset_pose_cuts(&mut self) {
         self.pending_pose_cuts.clear();
-        self.pending_camera_cuts.clear();
     }
 
     pub(crate) fn setting(
@@ -1596,7 +1593,6 @@ impl ScreenState {
         let interface = self.interface.get_mut();
         interface.activation = None;
         interface.edits.clear();
-        self.pending_pose_cuts.clear();
         Ok(())
     }
 

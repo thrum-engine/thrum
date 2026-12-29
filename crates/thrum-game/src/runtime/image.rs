@@ -1,3 +1,4 @@
+use crate::entity::family::{PoseCuts, Tree};
 use thrum_core::profile::{Digest, StateDecode, StateDecodeError, StateEncode, StateReader};
 
 use super::{ResourceSlot, Resources};
@@ -408,7 +409,7 @@ impl super::State {
             *counter = u64::decode(reader)?;
         }
         let resources = Resources::read_image(&layout, reader, &program.content)?;
-        let tree = std::sync::Arc::new(crate::entity::family::Tree::read_image(reader, capacity)?);
+        let tree = std::sync::Arc::new(Tree::read_image(reader, capacity)?);
         let (tiles, limit) = program.level(scene);
         let level = std::sync::Arc::new(crate::level::Recipe::read_image(
             reader,
@@ -477,7 +478,7 @@ impl super::State {
             phase_clock,
             air,
             presentation: unseeded.presentation,
-            cuts: Vec::new(),
+            cuts: PoseCuts::default(),
             pause,
             commands,
             offers,

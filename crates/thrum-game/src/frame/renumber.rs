@@ -14,9 +14,8 @@ use crate::game::multiplayer::prediction::births::Renumbered;
 impl ScreenState {
     pub(crate) fn renumber(&mut self, renumbered: &Renumbered) {
         self.prediction.whole.renumber(renumbered);
-        for cuts in [&mut self.pending_pose_cuts, &mut self.pending_camera_cuts] {
-            *cuts = cuts.iter().filter_map(|&cut| renumbered.of(cut)).collect();
-        }
+        let cuts = &mut self.pending_pose_cuts;
+        *cuts = cuts.iter().filter_map(|&cut| renumbered.of(cut)).collect();
         // The renderer goes by the number, and what now has it did not come from where the other was.
         self.pending_pose_cuts.extend(renumbered.taken());
         for followed in [

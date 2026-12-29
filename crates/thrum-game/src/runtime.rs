@@ -894,7 +894,7 @@ pub(crate) struct State {
     /// What the air has done since the game's first weather. It outlives scenes.
     pub(crate) air: Option<crate::weather::Air>,
     pub(crate) presentation: bool,
-    pub(crate) cuts: Vec<Entity>,
+    pub(crate) cuts: crate::entity::family::PoseCuts,
     pub(crate) pause: Option<PauseState>,
     pub(crate) commands: Vec<crate::input::command::Message>,
     pub(crate) offers: crate::input::offer::Book,
@@ -1732,10 +1732,15 @@ impl TickGame for Authority {
         #[cfg(not(thrum_flat))]
         let mut space3d = candidate.space3d.lock().expect("motion scratch");
         if self.state.presentation {
-            self.state.cuts.clear();
-            space.cuts(&mut self.state.cuts);
-            #[cfg(not(thrum_flat))]
-            space3d.cuts(&mut self.state.cuts);
+            self.state.cuts.gather(
+                &self.state.tree,
+                self.state.tree_before.as_deref(),
+                |cuts| {
+                    space.cuts(cuts);
+                    #[cfg(not(thrum_flat))]
+                    space3d.cuts(cuts);
+                },
+            );
         }
         space.end_motion();
         #[cfg(not(thrum_flat))]
@@ -1969,7 +1974,7 @@ impl TripOutputs {
                 .world_digest(state, |_, _| {})
                 .expect("all SDK columns have canonical encoding")
         });
-        next.pose_cuts.clone_from(&state.cuts);
+        state.cuts.identities().clone_into(&mut next.pose_cuts);
         next.receive(candidate, policy.checkpoints);
         self.ready.push_back(next);
     }

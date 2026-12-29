@@ -1504,7 +1504,7 @@ impl TestGame {
     fn record_pose_cuts(&mut self) {
         self.presentation.accept_pose_cuts(
             &self.session.world.runtime,
-            &self.session.world.authority.state.cuts,
+            self.session.world.authority.state.cuts.identities(),
         );
     }
 

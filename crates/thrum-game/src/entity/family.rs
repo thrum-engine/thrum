@@ -147,6 +147,113 @@ impl Stamp {
 
 mod image;
 
+/// Stable identities affected by a teleport. The frame may arrive several
+/// ticks after a child has detached. Capture both trees while they are known.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct PoseCuts(Vec<Entity>);
+
+impl PoseCuts {
+    pub(crate) fn gather(
+        &mut self,
+        tree: &Tree,
+        before: Option<&Tree>,
+        direct: impl FnOnce(&mut Vec<Entity>),
+    ) {
+        self.0.clear();
+        direct(&mut self.0);
+        if self.0.is_empty() {
+            return;
+        }
+        let roots = self.0.len();
+        for tree in Some(tree)
+            .into_iter()
+            .chain(before)
+            .filter(|tree| tree.attached())
+        {
+            // Traverse each tree independently. Crossing from one to the
+            // other at an intermediate child creates spurious descendants.
+            let mut seen: std::collections::HashSet<_> = self.0[..roots].iter().copied().collect();
+            let start = self.0.len();
+            let mut i = 0;
+            while i < self.0.len() {
+                let entity = self.0[i];
+                self.0.extend(
+                    tree.children(entity)
+                        .iter()
+                        .copied()
+                        .filter(|child| seen.insert(*child)),
+                );
+                i += 1;
+                if i == roots {
+                    i = start;
+                }
+            }
+        }
+        self.0.sort_unstable();
+        self.0.dedup();
+    }
+
+    pub(crate) fn identities(&self) -> &[Entity] {
+        &self.0
+    }
+
+    pub(crate) fn contains(&self, entity: Entity) -> bool {
+        self.find(entity, || {})
+    }
+
+    fn find(&self, entity: Entity, mut compare: impl FnMut()) -> bool {
+        self.0
+            .binary_search_by(|key| {
+                compare();
+                key.cmp(&entity)
+            })
+            .is_ok()
+    }
+    #[cfg(feature = "multiplayer")]
+    pub(crate) fn only(&self, entity: Entity) -> Self {
+        if self.contains(entity) {
+            Self(vec![entity])
+        } else {
+            Self::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::{Entity, PoseCuts, Tree};
+    #[test]
+    fn ten_thousand_teleports_bound_the_work_to_look_up_the_batch() {
+        let mut cuts = PoseCuts::default();
+        cuts.gather(&Tree::default(), None, |rows| {
+            rows.extend((1..=10000).rev().map(Entity));
+            rows.push(Entity(7));
+        });
+        assert_eq!(cuts.identities().len(), 10000);
+        let mut compared = 0;
+        for i in 1..=10000 {
+            assert!(cuts.find(Entity(i), || compared += 1));
+        }
+        assert!(compared <= 150_000, "{compared} comparisons");
+    }
+
+    #[test]
+    fn a_cut_cannot_jump_between_two_unrelated_chains() {
+        let mut before = Tree::default();
+        before.attach(Entity(2), Entity(1), None).unwrap();
+        before.attach(Entity(3), Entity(2), None).unwrap();
+        let mut now = Tree::default();
+        now.attach(Entity(4), Entity(3), None).unwrap();
+        now.attach(Entity(5), Entity(1), None).unwrap();
+        let mut cuts = PoseCuts::default();
+        cuts.gather(&now, Some(&before), |rows| rows.push(Entity(1)));
+        assert_eq!(
+            cuts.identities(),
+            [Entity(1), Entity(2), Entity(3), Entity(5)]
+        );
+    }
+}
+
 impl Tree {
     /// See [`Stamp`]. An empty tree that was never changed has zero.
     pub(crate) fn stamp(&self) -> u64 {

@@ -15,7 +15,7 @@ impl Poses {
         let entity = view.current.entity;
         let cut = view.previous.entity != entity
             || view.previous.state.scene_entry != view.current.state.scene_entry
-            || view.current.state.cuts.contains(&entity);
+            || view.current.state.cuts.contains(entity);
         let alpha = fraction(view);
         let two =
             view.current.columns.get::<Transform2d>().map(|at| {

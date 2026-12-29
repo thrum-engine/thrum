@@ -145,12 +145,7 @@ impl PredictedController<MatchWorld> for Controller {
             seed: confirmed.seed,
             input: confirmed.input.controller(occupant.player),
             presentation: true,
-            cuts: confirmed
-                .cuts
-                .iter()
-                .copied()
-                .filter(|cut| *cut == entity)
-                .collect(),
+            cuts: confirmed.cuts.only(entity),
             ..State::default()
         };
         let mut resources = Resources::default();
@@ -178,7 +173,6 @@ impl PredictedController<MatchWorld> for Controller {
         rules: &Self::Rules,
     ) -> Snapshot {
         snapshot.tick += 1;
-        snapshot.state.cuts.clear();
         if !snapshot.state.paused()
             && let Some(pause) = &mut snapshot.state.pause
         {

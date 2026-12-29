@@ -141,13 +141,18 @@ impl Retained {
                         }),
                 );
             }
-            changed.extend(self.cuts.iter().chain(&state.cuts).filter_map(|entity| {
-                game.session
-                    .world
-                    .runtime
-                    .handle(entity.stable())
-                    .map(|handle| handle.slot)
-            }));
+            changed.extend(
+                self.cuts
+                    .iter()
+                    .chain(state.cuts.identities())
+                    .filter_map(|entity| {
+                        game.session
+                            .world
+                            .runtime
+                            .handle(entity.stable())
+                            .map(|handle| handle.slot)
+                    }),
+            );
             // What was let go last still settles once nothing is attached to anything.
             if standing.families() || self.tree.attached() || !self.moved.is_empty() {
                 self.add_attached(page, game, &mut changed);
@@ -171,7 +176,7 @@ impl Retained {
         }
         self.changed = changed;
         self.tree = Arc::clone(&state.tree);
-        self.cuts.clone_from(&state.cuts);
+        state.cuts.identities().clone_into(&mut self.cuts);
         self.endpoint = Some((page.id(), page.timeline()));
         self.tiles.extract(sink, game, assets, patch);
         #[cfg(all(test, target_os = "macos"))]

@@ -8,7 +8,7 @@ use super::{
     RenderExtractor, RenderRow, Retained, Solid, Solids, SourceTick, Stands, Stored, TestGame,
     Transform3d, level_ground, life, parts, whole,
 };
-use crate::frame::standing::{Jumped, Standing};
+use crate::frame::standing::Standing;
 
 impl Solids {
     pub(in super::super) fn extract(
@@ -69,14 +69,14 @@ impl Solids {
             && !relaid
             && retained.lands.is_none()
             && game.presentation.screen.pending_pose_cuts.is_empty()
-            && state.cuts.is_empty();
+            && state.cuts.identities().is_empty();
         drop(held);
 
         let models = Models {
             solids: self,
             game,
             standing,
-            jumped: standing.jumped(&game.presentation.screen.pending_pose_cuts),
+            jumped: &game.presentation.screen.pending_pose_cuts,
             new_tick: previous != Some(source),
         };
         let report = into.extract_adaptive(
@@ -108,7 +108,7 @@ struct Models<'a> {
     solids: &'a Solids,
     game: &'a TestGame,
     standing: Standing<'a>,
-    jumped: Jumped<'a>,
+    jumped: &'a std::collections::HashSet<Entity>,
     new_tick: bool,
 }
 
@@ -230,7 +230,7 @@ impl Models<'_> {
         if let Some(lands) = &mut retained.lands {
             lands.stands(entity, &model, ends.now, ends.from != ends.now);
         }
-        if self.new_tick && self.jumped.has(entity) {
+        if self.new_tick && self.jumped.contains(&entity) {
             retained.cuts[slot] = retained.cuts[slot].wrapping_add(1);
         }
         let life = life(handle.generation, retained.cuts[slot], false);

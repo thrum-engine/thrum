@@ -10,7 +10,7 @@
 //! its links do. An entity in a world where nothing is attached is read and nothing more.
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeSet, HashSet},
+    collections::BTreeSet,
 };
 
 use thrum_core::{
@@ -347,7 +347,7 @@ impl<'a> Standing<'a> {
         let (Source::Page(page), Some(handle)) = (self.source, handle) else {
             return (own, Origin::OnParent(own));
         };
-        if !page.pair_valid(handle.slot) || self.state.cuts.contains(&entity) {
+        if !page.pair_valid(handle.slot) || self.state.cuts.contains(entity) {
             return (own, Origin::OnParent(own));
         }
         let previous = page
@@ -376,7 +376,7 @@ impl<'a> Standing<'a> {
             let handle = self
                 .handle(entity)
                 .filter(|handle| page.pair_valid(handle.slot))?;
-            if self.state.cuts.contains(&entity) {
+            if self.state.cuts.contains(entity) {
                 return None;
             }
             let own = page
@@ -411,19 +411,7 @@ impl<'a> Standing<'a> {
 
     /// Whether the entity, or anything it is or was attached to, jumped at this tick.
     pub(crate) fn cut(self, entity: Entity) -> bool {
-        let cuts = &self.state.cuts;
-        !cuts.is_empty() && self.any_carrier(entity, |entity| cuts.contains(&entity))
-    }
-
-    /// Ask about the entity and everything it is attached to, now and one tick ago.
-    pub(crate) fn any_carrier(self, entity: Entity, mut ask: impl FnMut(Entity) -> bool) -> bool {
-        if ask(entity) {
-            return true;
-        }
-        self.families
-            && [&self.state.tree, self.state.tree_before()]
-                .into_iter()
-                .any(|tree| tree.ancestors(entity).any(&mut ask))
+        self.state.cuts.contains(entity)
     }
 
     /// Everything attached to these entities and to that, each once and in order. An entity of
@@ -434,18 +422,6 @@ impl<'a> Standing<'a> {
         } else {
             Vec::new()
         }
-    }
-
-    /// These entities, which jumped, and all that jumped with them.
-    pub(crate) fn jumped(self, cuts: &HashSet<Entity>) -> Jumped<'_> {
-        // What let go of one in the tick that it jumped had its place from it.
-        let trees = [&self.state.tree, self.state.tree_before()];
-        let carried = if self.families {
-            hanging(&trees.map(AsRef::as_ref), cuts.iter().copied())
-        } else {
-            Vec::new()
-        };
-        Jumped { cuts, carried }
     }
 
     /// What this screen shows elsewhere than between the world's two ticks: in a match, the player's own
@@ -570,19 +546,6 @@ fn hanging(trees: &[&Tree], entities: impl IntoIterator<Item = Entity>) -> Vec<E
     }
     found.sort_unstable();
     found
-}
-
-/// What went to another place at once, and all that it carried along.
-pub(crate) struct Jumped<'a> {
-    cuts: &'a HashSet<Entity>,
-    carried: Vec<Entity>,
-}
-
-impl Jumped<'_> {
-    pub(crate) fn has(&self, entity: Entity) -> bool {
-        !self.cuts.is_empty()
-            && (self.cuts.contains(&entity) || self.carried.binary_search(&entity).is_ok())
-    }
 }
 
 /// One picture of the world, for asking where it shows things.
