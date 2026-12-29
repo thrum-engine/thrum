@@ -1711,6 +1711,10 @@ fn surface_pipelines(
         gather: surface_gather.is_some(),
     };
     let mut ordinary_source = source.clone() + UNUSED_UNDERSIDE;
+    if foam.is_some() && shore && wet_ground.is_none() {
+        ordinary_source.push_str(BEACH_FILM);
+        ordinary_source.push_str(include_str!("foam/dry_shore.wgsl"));
+    }
     if depth_first {
         ordinary_source.push_str(include_str!("surface/sea_depth.wgsl"));
     }
@@ -2266,48 +2270,19 @@ const OPTICAL_PATHS: &str = concat!(
     include_str!("falls/reflect.wgsl"),
 );
 
-fn lend_shore_support(source: &str) -> String {
-    const SUPPORT: &str = "let reach = 0.175 * row.swash;
-    let above = row.bed - row.level;
-    let fade_start = 0.0;
-    let residual = RUNUP_SURF;";
-    let (before, after) = source
-        .split_once("const FILM_DAMP: bool = false;")
-        .expect("shore film of damp ground");
-    let source = format!("{before}const FILM_DAMP: bool = true;{after}");
-    let (before, after) = source.split_once(SUPPORT).expect("shore film support");
-    format!(
-        "{before}let wet_shore_row = film_wet_shore(ground, answer.body, answer.body == map.size_count_sea.w);
-    let has_wet_shore = wet_shore_row.w > 0.0;
-    let level = select(row.level, wet_shore_row.x, has_wet_shore);
-    let reach = select(0.175 * row.swash, wet_shore_edge(wet_shore_row) - level, has_wet_shore);
-    let above = select(row.bed, ground.y, has_wet_shore) - level;
-    // Keep the basin sheen visible across its support, then feather the rim.
-    let fade_start = select(0.0, 0.85 * reach, wet_shore_row.w == 2.0);
-    let residual = RUNUP_SURF && !has_wet_shore;{after}"
-    )
-}
+/// A film is drawn either over the beach, over hollows, or over both.
+/// Only a mapped shore binds the field and the level's wet support.
+const BEACH_FILM: &str = concat!(
+    include_str!("foam/film_entry.wgsl"),
+    include_str!("foam/shore_light.wgsl"),
+    "fn film_light(pixel:vec4f, depth:f32, ground:vec3f, bed_normal:vec3f) -> Output { return shore_light(ground,bed_normal,pixel.xy*view_aux.viewport_inv_viewport.zw); }\n",
+);
 
 fn compose_shore_support(source: &str, wet: &thrum_render::wetness::PreparedWetness) -> String {
-    lend_shore_support(source) + &mapped_film_wetness(wet, false)
-}
-
-fn mapped_film_wetness(
-    wet: &thrum_render::wetness::PreparedWetness,
-    shared_canopy: bool,
-) -> String {
-    // The map source has already declared the shared bed reach test.
-    let source = wet.shader(3, WET_GROUND_BINDING);
-    let (binding, body) = source
-        .split_once(crate::wet_ground::BED_REACHES)
-        .expect("known ground wetness source");
-    let body = if shared_canopy {
-        body.strip_prefix(super::canopy::COLUMNS_WGSL)
-            .expect("known canopy source")
-    } else {
-        body
-    };
-    binding.to_owned() + body
+    source.to_owned()
+        + BEACH_FILM
+        + include_str!("foam/damp_shore.wgsl")
+        + &super::wet_ground::film_field(wet, WET_GROUND_BINDING, false)
 }
 
 fn compose_rain_film(
@@ -2317,32 +2292,19 @@ fn compose_rain_film(
     rain: bool,
 ) -> String {
     use std::fmt::Write;
-
-    const SHORE_FILM: &str = include_str!("foam/film.wgsl");
-    const VERTEX: &str = "@vertex fn film_vertex(";
-    const SHORE: &str = "    let footprint = length(ground - view.camera_xyz_time.xyz)";
-    const STANDING_WATER: &str = "    let standing_ground = film_world(pixel.xy, depth);
-    let normal = film_normal(pixel.xy, standing_ground);
-    let wet = ground_wetness_footprint(standing_ground, normal, film_footprint(standing_ground, normal));
-    if wet.hollows_ground {
-        if wet.cover <= 0.0 { discard; }
-        return standing_film(pixel.xy, standing_ground, normal, wet);
-    }
-";
+    source.push_str(include_str!("foam/film_entry.wgsl"));
     if shore {
-        let at = source.find(SHORE).expect("shore film support");
-        source.insert_str(at, STANDING_WATER);
-        source = lend_shore_support(&source);
+        source.push_str(include_str!("foam/shore_light.wgsl"));
+        source.push_str(include_str!("foam/damp_shore.wgsl"));
     } else {
-        let (_, film) = SHORE_FILM.split_once(VERTEX).expect("film entry point");
-        let (header, _) = film.split_once(SHORE).expect("film support");
-        source.push_str("\n@group(1) @binding(0) var shore_depth: texture_depth_2d;\n");
-        source.push_str(VERTEX);
-        source.push_str(header);
-        source.push_str(STANDING_WATER);
-        source.push_str("    discard;\n    return Output(vec4(0.0), vec2(0.0), 0.0);\n}\n");
+        source.push_str("fn shore_light(ground:vec3f, normal:vec3f, uv:vec2f) -> Output { discard; return Output(vec4(0.0), vec2(0.0), 0.0); }\n");
     }
-    source.push_str(&mapped_film_wetness(wet, rain));
+    source.push_str(include_str!("foam/standing.wgsl"));
+    source.push_str(&super::wet_ground::film_field(
+        wet,
+        WET_GROUND_BINDING,
+        rain,
+    ));
     writeln!(
         source,
         "const FILM_REFLECTION_REACH: f32 = {};",

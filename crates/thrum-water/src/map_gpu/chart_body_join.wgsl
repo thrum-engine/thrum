@@ -10,5 +10,5 @@ fn map_body(
 ) -> MapRow {
     let row = map_own_row(cell, body);
     if body.layers.x != 2u { return row; }
-    return chart_row(point, body, row, rows);
+    return join_body(point, body, row, rows);
 }

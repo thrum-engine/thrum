@@ -262,6 +262,12 @@ impl PreparedWetness {
         self.entry(BINDING)
     }
 
+    /// Declare the atlas for a pass that provides its own receiver modules.
+    #[must_use]
+    pub fn binding_source(group: u32, binding: u32) -> String {
+        field_source("", group, binding)
+    }
+
     /// The field evaluator using a pass's chosen resource location.
     #[must_use]
     pub fn shader(&self, group: u32, binding: u32) -> String {

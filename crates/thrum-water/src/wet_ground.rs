@@ -19,7 +19,23 @@ const CLASS_TEXELS: usize = 4;
 const HOLLOW_START: usize = HEADER + MAX_CLASSES * CLASS_TEXELS;
 const ADMISSION_ROW: usize = HEADER + 3;
 
-pub(super) const BED_REACHES: &str = include_str!("bed_reaches.wgsl");
+/// A water pass already has the bed reach test from the level map.
+/// Rain also supplies canopy columns for the rings.
+pub(super) fn film_field(
+    wet: &thrum_render::wetness::PreparedWetness,
+    binding: u32,
+    shared_canopy: bool,
+) -> String {
+    debug_assert!(wet.uses(SOURCE));
+    let mut source = thrum_render::wetness::PreparedWetness::binding_source(3, binding);
+    if !shared_canopy {
+        source.push_str(super::canopy::COLUMNS_WGSL);
+    }
+    source.push_str(include_str!("wet_ground/spatial.wgsl"));
+    source.push_str(include_str!("wet_ground.wgsl"));
+    source
+}
+
 pub(super) const SOURCE: &str = concat!(
     include_str!("bed_reaches.wgsl"),
     include_str!("canopy.wgsl"),

@@ -687,9 +687,7 @@ fn map_source(
         ChartSource::Steady => "chart_row(point, body, row, rows)",
         ChartSource::River | ChartSource::LevelJoins => "river_chart_row(point, body, row, rows)",
     };
-    let (before, after) = include_str!("map_gpu/chart_body_join.wgsl")
-        .split_once("chart_row(point, body, row, rows)")
-        .expect("map body join call");
+    let body_join = include_str!("map_gpu/chart_body_join.wgsl");
     let (contains, sample_chart, brink_source) = match bank {
         BankSource::Ordinary => (
             include_str!("map_gpu/chart_contains.wgsl"),
@@ -703,9 +701,6 @@ fn map_source(
         ),
     };
     let map_sample = include_str!("map_sample.wgsl");
-    let (map_head, map_tail) = map_sample
-        .split_once("        // Bounded wave reference.\n")
-        .expect("bounded wave reference");
     let steady_reference = include_str!("map_gpu/steady_wave_reference.wgsl");
     let wave_reference = if rivers {
         format!(
@@ -721,7 +716,7 @@ fn map_source(
         ""
     };
     let source = format!(
-        "const BODY_LIMIT = {BODY_LIMIT}u;\nconst MAP_CANDIDATES = {rivers};\nconst LEVEL_JOINS = {level_joins};\nconst SPILLWAY = {spillway};\n{spill_row}\nconst WATER_MAP_GROUP = {group}u;\n{}{cell_coordinates}{}            let raw = {chart_cell};\n{before}{chart_join}{after}\n{contains}\n{}{sample_hollows}{}{skip_disabled_river}{sample_chart}{map_head}{wave_reference}{map_tail}\n{}{river_source}",
+        "const BODY_LIMIT = {BODY_LIMIT}u;\nconst MAP_CANDIDATES = {rivers};\nconst LEVEL_JOINS = {level_joins};\nconst SPILLWAY = {spillway};\n{spill_row}\nconst WATER_MAP_GROUP = {group}u;\n{}{cell_coordinates}{}            let raw = {chart_cell};\n{body_join}\nfn join_body(point:vec2f,body:BodyRecord,row:MapRow,rows:ptr<function,array<MapRow,BODY_LIMIT>>) -> MapRow {{ return {chart_join}; }}\n{contains}\n{}{sample_hollows}{}{skip_disabled_river}{sample_chart}{map_sample}\nfn bounded_wave(record: BodyRecord, first: vec2i, layer: i32, uv: vec2f, current: vec2f) -> vec4f {{\n{wave_reference}\n}}\n{}{river_source}",
         include_str!("map_gpu/body_record.wgsl").to_owned()
             + if flow {
                 include_str!("map_gpu/flow_record.wgsl")

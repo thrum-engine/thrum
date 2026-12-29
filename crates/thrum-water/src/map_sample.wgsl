@@ -40,7 +40,7 @@ fn map_wave_track(point: vec2<f32>, body: u32, current: vec2<f32>) -> vec4<f32> 
         let first = vec2<i32>(min(floor(grid), last - vec2(1.0)));
         let uv = grid - vec2<f32>(first);
         let layer = i32(record.track.x);
-        // Bounded wave reference.
+        return bounded_wave(record, first, layer, uv, current);
     }
     let axis_code = record.track.y;
     if axis_code == 0.0 || all(current == vec2(0.0)) { return vec4(0.0); }
