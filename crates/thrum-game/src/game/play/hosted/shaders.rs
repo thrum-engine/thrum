@@ -62,9 +62,12 @@ pub(super) fn apply(host: &mut RenderWorld<World, Source>) {
             .dev_link
             .as_mut()
             .and_then(|link| link.pending_shader.take());
-        let Some((id, sources)) = request else {
+        let Some((id, mut sources)) = request else {
             return;
         };
+        // The watcher sends the entire folder, even files no current scene has
+        // assigned a slot. Their presence cannot prove a pipeline was prepared.
+        sources.retain(|name, _| source.assets.catalog.shaders.contains_key(name));
         let update = if source.assets.shades.has_files() {
             Update::shades(source, &capabilities, &sources)
         } else if source.assets.shader_names.is_empty() {

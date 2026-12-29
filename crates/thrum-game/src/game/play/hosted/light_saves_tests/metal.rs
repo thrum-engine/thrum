@@ -439,3 +439,58 @@ pub(super) fn idle() -> Outcome {
     }
     Ok(())
 }
+
+pub(super) fn shader_slots() -> Outcome {
+    #[derive(Scene)]
+    struct Other;
+    let build = |second: &'static str| {
+        Game::new("Shade")
+            .scene(|scene: &mut Scene| {
+                scene.camera(Camera2d::fit(16.0, 9.0));
+                scene.shader(ShaderAsset::new("tint"));
+            })
+            .scene(move |scene: &mut Scene<Other>| {
+                scene.camera(Camera2d::fit(16.0, 9.0));
+                scene.shader(ShaderAsset::new(second));
+            })
+    };
+    let opened = device()?;
+    let text = "fn shade_sprite(s:SpriteSample)->vec4f {return s.color;}";
+    let mut assets = Assets::default();
+    assets.shaders.insert("tint".to_owned(), text.to_owned());
+    let mut host = Offscreen::new(
+        Hosted::new(build("tint").test()?, assets, None)?.offscreen(),
+        &opened.device,
+        &opened.capabilities,
+        &opened.queue,
+        EXTENT,
+    )?;
+    let newer = "fn shade_sprite(s:SpriteSample)->vec4f {return s.color * 0.9;}";
+    let mut next = Assets::default();
+    next.shaders.insert("tint".to_owned(), newer.to_owned());
+    next.shaders.insert("spare".to_owned(), text.to_owned());
+    let mut link = crate::dev::Connection::new(thrum_link::Link::default());
+    link.pending_shader = Some((17, next.shaders.clone()));
+    host.host().source().game.borrow_mut().session.dev_link = Some(Box::new(link));
+    for _ in 0..10 {
+        super::super::shaders::apply(host.host_mut());
+        if host.host().source().assets.pending_shader.is_none() {
+            break;
+        }
+        opened.device.poll(wgpu::PollType::wait_indefinitely())?;
+    }
+    let prepared = &host.host().source().assets;
+    assert_eq!(prepared.catalog.shaders["tint"], newer);
+    assert!(!prepared.catalog.shaders.contains_key("spare"));
+    assert_eq!(prepared.shader_names, ["tint"]);
+    let running = &host.host().source().game;
+    let handoff = running.borrow_mut().take_code_handoff()?;
+    let (mut game, outcome) = content::start(&running.borrow_mut(), build("spare"), handoff)?;
+    assert!(outcome.kept_world);
+    game.session.hosted = true;
+    next.keep_shaders(&game);
+    install_program(host.host_mut(), game, next, true)?;
+    assert_eq!(host.host().source().assets.shader_names, ["spare", "tint"]);
+    assert!(host.step_at(Duration::from_millis(16))?.submitted);
+    Ok(())
+}

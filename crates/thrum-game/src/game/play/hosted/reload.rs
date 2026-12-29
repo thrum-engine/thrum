@@ -132,6 +132,7 @@ pub(super) fn install_program(
         && source.assets.pending_shader.is_none()
         && source.assets.shades.supports(new_test_game.published_view())
         && source.assets.catalog.matches_prepared(&new_assets)
+        && (source.solids.is_some()||source.assets.shader_names.iter().eq(new_assets.shaders.keys()))
         && scene_lighting(&source.game.borrow_mut().definition.views) == scene_lighting(&new_test_game.definition.views)
         && source.solids.as_ref().is_none_or(|solids| {
             solids.holds_levels_of(new_test_game.render_setup())
