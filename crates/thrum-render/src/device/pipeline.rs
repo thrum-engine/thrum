@@ -118,18 +118,18 @@ impl PipelineDevice {
     }
 }
 
-/// A render pipeline made by [`PipelineDevice::render`] or [`PipelineDevice::mesh`]. It is wgpu's own type
-/// except in a build that [reloads shaders](crate::live_shaders), where it follows its shaders.
+/// A render pipeline made by [`PipelineDevice::render`] or [`PipelineDevice::mesh`].
 #[cfg(not(live_shaders))]
 pub type RenderPipeline = wgpu::RenderPipeline;
-/// A compute pipeline made by [`PipelineDevice::compute`]. It is wgpu's own type except in a build that
-/// [reloads shaders](crate::live_shaders), where it follows its shaders.
+/// A compute pipeline made by [`PipelineDevice::compute`].
 #[cfg(not(live_shaders))]
 pub type ComputePipeline = wgpu::ComputePipeline;
 /// A render pipeline made by [`PipelineDevice::render`] or [`PipelineDevice::mesh`].
+/// It follows [shader reloads](crate::live_shaders).
 #[cfg(live_shaders)]
 pub type RenderPipeline = super::live_pipeline::Live<wgpu::RenderPipeline>;
 /// A compute pipeline made by [`PipelineDevice::compute`].
+/// It follows [shader reloads](crate::live_shaders).
 #[cfg(live_shaders)]
 pub type ComputePipeline = super::live_pipeline::Live<wgpu::ComputePipeline>;
 
