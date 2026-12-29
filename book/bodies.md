@@ -620,7 +620,7 @@ fn walker(_: Joined) -> impl Spawn + use<> {
     (Transform2d::at(0, 1), Body2d::kinematic(), Collider2d::rect(0.8, 1.6))
 }
 
-fn walk(at: &mut Transform2d, input: &Walk, level: Level2d<'_>, tick: Tick) {
+fn walk(at: &mut Moving2d, input: &Walk, level: Level2d<'_>, tick: Tick) {
     let moved = level
         .move_shape(at.position, &Collider2d::rect(0.8, 1.6), vec2(*input.x * 4 * tick.dt(), 0))
         .on(GROUND);

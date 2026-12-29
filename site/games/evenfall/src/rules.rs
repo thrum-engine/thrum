@@ -162,7 +162,7 @@ fn walker(level: Level3d) -> impl Spawn + use<> {
 }
 
 /// Walk where the player looks. Water slows a wader and carries a swimmer.
-fn walk(at: &mut Transform3d, walker: &mut Walker, body: &Collider3d, walk: &Walk, level: Level3d, tick: Tick) {
+fn walk(at: &mut Moving3d, walker: &mut Walker, body: &Collider3d, walk: &Walk, level: Level3d, tick: Tick) {
     let mut pace = walk.look.walk(walk.go) * num(5.0);
     if pace != Vec3::ZERO {
         at.face(pace);

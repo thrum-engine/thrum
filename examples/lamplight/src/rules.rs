@@ -105,7 +105,7 @@ pub fn swing(mut doors: Query<'_, (&mut Transform3d, &Door)>, tick: Tick) {
     let moved = |from: i32| ((into - from) * 0.8).clamp(0, 1);
     let open = Angle::degrees(Door::WIDEST) * (moved(6) + 1 - moved(2));
     for (at, door) in &mut doors {
-        *at = door.open(open);
+        at.replace(door.open(open));
     }
 }
 

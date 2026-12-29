@@ -12,7 +12,7 @@ use thrum_sim2d::Circle;
 
 use crate::{
     Angle, Component, Data, Entity, Error, Num, Result, Transform2d, Transform3d, Vec2,
-    data::Stored,
+    data::{FrameComponent, Stored, WritableComponent},
     entity::family::{Climb, Tree},
     rule::{
         access::{Bindings, Parameter},
@@ -195,7 +195,7 @@ impl Data for Geometry {
 }
 
 /// A shape that detects contact in the plane.
-#[derive(Component)]
+#[derive(Data, Copy)]
 #[thrum_schema("thrum::Collider2d", "space")]
 /// ```
 /// use thrum::prelude::*;
@@ -206,6 +206,13 @@ pub struct Collider2d {
     geometry: Geometry,
     offset: Vec2,
     layer: Layer,
+}
+
+impl Component for Collider2d {}
+impl FrameComponent for Collider2d {}
+impl WritableComponent for Collider2d {
+    type Edit = Self;
+    const BUFFERED: bool = true;
 }
 
 impl Collider2d {

@@ -59,7 +59,7 @@ The step carries a character that has a `Rider` with whatever it stands on, turn
 use thrum::prelude::*;
 const SOLID: Layer = Layer::new("solid");
 #[derive(Actions)] struct Walk { #[bind(Keys::WASD, Pad::LEFT_STICK)] go: Stick }
-fn walk(me: Entity, at: &mut Transform3d, rider: &mut Rider, walk: &Walk, space: Space3d, tick: Tick) {
+fn walk(me: Entity, at: &mut Moving3d, rider: &mut Rider, walk: &Walk, space: Space3d, tick: Tick) {
     let going = if rider.standing() { vec3(walk.go.x * 4, 0, -walk.go.y * 4) } else { rider.velocity };
     let velocity = vec3(going.x, rider.velocity.y - tick.dt() * 20, going.z);
     let (body, step) = (Collider3d::capsule(0.35, 1.8).standing(), velocity * tick.dt());

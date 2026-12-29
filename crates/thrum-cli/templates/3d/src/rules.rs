@@ -207,7 +207,7 @@ fn hero() -> impl Spawn {
 /// Walk where the player looks, climb steps, jump and fall.
 fn walk(
     hero: &mut Hero,
-    at: &mut Transform3d,
+    at: &mut Moving3d,
     body: &Collider3d,
     walk: &Walk,
     feel: Res<Feel>,

@@ -96,7 +96,9 @@ pub struct Figure {
 }
 
 impl Component for Figure {}
-impl crate::data::WritableComponent for Figure {}
+impl crate::data::WritableComponent for Figure {
+    type Edit = Self;
+}
 impl crate::data::FrameComponent for Figure {}
 
 /// What a tool reads and writes of one: all of its fields by name.

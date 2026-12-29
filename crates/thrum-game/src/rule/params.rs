@@ -6,6 +6,7 @@ use crate::{
     Data, Entity, Error, Event, Num, Result, Tick,
     names::type_name,
     runtime::{Candidate, LiveDirectory},
+    space::path::Writer,
 };
 
 use super::access::{Bindings, Exclusive, Kind, Loans, Parameter, Signature};
@@ -346,6 +347,11 @@ pub trait ReadOnly: Param {}
 /// Reusable buffers of one built-in step, in this world's argument table.
 /// These are never a source of simulation state. A worker thread can run
 /// another world between ticks without inheriting or losing a loan.
+/// ```
+/// use thrum::__derive::{Param, StepWork};
+/// fn parameter<T: Param>() {}
+/// parameter::<StepWork<'_>>();
+/// ```
 #[doc(hidden)]
 pub struct StepWork<'t>(Option<&'t mut Option<Box<dyn std::any::Any + Send>>>);
 
@@ -392,16 +398,25 @@ unsafe impl<T: Data> Param for &T {
     }
 }
 
+/// The value a character control edits. The signature and stored column
+/// always use the underlying component, even when it carries a path here.
+pub(crate) trait ControlEdit: Send + Sized + 'static {
+    type Value: Data;
+
+    fn start(value: Self::Value, entity: Entity, writer: Writer<'_>) -> Self;
+    fn finish(self, entity: Entity, writer: Writer<'_>) -> Self::Value;
+}
+
 // SAFETY: This is a private scratch copy until the only exclusive write is journaled.
 #[expect(unsafe_code, reason = "trusted SDK control adapter")]
-unsafe impl<T: crate::data::WritableComponent> Param for &mut T {
+unsafe impl<T: ControlEdit> Param for &mut T {
     type State = Option<(Entity, Option<thrum_core::Handle>, T)>;
     type Item<'t> = &'t mut T;
     fn describe(name: &str, list: &mut ParameterList) {
-        list.character::<T>(name, true);
+        list.character::<T::Value>(name, true);
     }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        let value = context.character_component::<T>()?;
+        let value = context.character_component::<T::Value>()?;
         let entity = context
             .player
             .and_then(|(_, entity)| entity)
@@ -409,23 +424,16 @@ unsafe impl<T: crate::data::WritableComponent> Param for &mut T {
         let handle = context
             .world
             .map(|world| world.handle(entity.stable()).expect("live character"));
-        *state = Some((entity, handle, value));
+        let edit = T::start(value, entity, Writer::new(context.candidate));
+        *state = Some((entity, handle, edit));
         Ok(())
     }
     fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> Self::Item<'t> {
-        let (entity, _, value) = state.as_mut().expect("prepared control component");
-        if crate::space::path::tracks::<T>() {
-            crate::space::path::lend(value, *entity);
-        }
-        value
+        &mut state.as_mut().expect("prepared control component").2
     }
     fn journal(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        if let Some((entity, _, value)) = state.as_ref()
-            && context.candidate.tracks_paths()
-        {
-            crate::space::path::submit(value, *entity, context.candidate);
-        }
-        let (entity, handle, value) = state.take().expect("prepared control component");
+        let (entity, handle, edit) = state.take().expect("prepared control component");
+        let value = edit.finish(entity, Writer::new(context.candidate));
         #[cfg(feature = "multiplayer")]
         if let Some(columns) = &mut context.controller {
             crate::runtime::check_value(&value)?;
@@ -434,7 +442,7 @@ unsafe impl<T: crate::data::WritableComponent> Param for &mut T {
         }
         let handle = handle.expect("live character");
         crate::physics::note_written(context, std::iter::once((entity, handle, &value)));
-        let permit = context.bindings.write::<T>();
+        let permit = context.bindings.write::<T::Value>();
         // SAFETY: The registered control projection exclusively owns this character
         // row, and all references to the world from the rule have ended.
         unsafe {

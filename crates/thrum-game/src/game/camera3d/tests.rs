@@ -15,7 +15,7 @@ fn way(time: Num) -> Transform3d {
 
 fn go(mut cars: Query<'_, &mut Transform3d>, tick: Tick) {
     for car in &mut cars {
-        *car = way(tick.seconds().num());
+        car.replace(way(tick.seconds().num()));
     }
 }
 

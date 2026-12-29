@@ -163,7 +163,7 @@ fn a_car_put_back_on_the_road_stands_on_wheels_that_do_not_slip() -> Result {
             if tick.seconds() <= seconds(4) {
                 car.drive(1, 0, 0);
             } else if car.speed() > 25 {
-                *at = Transform3d::at(8, 0.55, 0);
+                at.replace(Transform3d::at(8, 0.55, 0));
                 *body = body.moving(Vec3::ZERO);
             }
         }

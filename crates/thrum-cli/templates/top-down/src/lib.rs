@@ -16,7 +16,7 @@ fn screen(scene: &mut Scene) {
     scene.pause_menu(PauseMenu::new());
 }
 
-fn status(mut ui: Ui<'_>, frame: Frame, crowd: Res<'_, rules::Crowd>) {
+fn status(mut ui: Ui<'_>, frame: Frame<'_>, crowd: Res<'_, rules::Crowd>) {
     ui.top_left(|ui| {
         ui.text(format!("Crowd {}", crowd.count));
         ui.bar(f32::from(crowd.count) / 32.0);

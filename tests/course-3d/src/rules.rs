@@ -188,7 +188,7 @@ fn raise(
             continue;
         }
         let step = tick.dt() * if lift.rising { 1 } else { -1 };
-        *at = at.moved(Vec3::UP * step);
+        at.replace(at.moved(Vec3::UP * step));
         if at.position.y > DECK_TOP || at.position.y < num(0.2) {
             lift.rising = !lift.rising;
         }

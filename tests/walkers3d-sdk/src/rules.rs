@@ -320,7 +320,7 @@ fn hero(_: Joined) -> impl Spawn {
 
 /// The player shoulders through whoever does not make way.
 fn walk(
-    at: &mut Transform3d,
+    at: &mut Moving3d,
     body: &Collider3d,
     walk: &Walk,
     me: Entity,
@@ -336,7 +336,7 @@ fn walk(
         .on((GROUND, PEOPLE));
     at.follow(&moved);
     if way != Vec3::ZERO {
-        *at = at.facing(way);
+        at.replace(at.facing(way));
     }
     if walk.throw.pressed {
         let ahead = at.rotation.forward();

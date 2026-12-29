@@ -204,7 +204,9 @@ pub use space3d::{
 /// ```
 pub use thrum_derive::Command;
 pub use time::{Cooldown, PhaseClock, Seconds, Tick, TickNumber, Timer, seconds};
-pub use transform::{Angle, Rot3, Transform2d, Transform3d, Vec3, vec3};
+#[cfg(not(thrum_flat))]
+pub use transform::Moving3d;
+pub use transform::{Angle, Moving2d, Rot3, Transform2d, Transform3d, Vec3, vec3};
 #[cfg(not(thrum_flat))]
 pub use walkers3d::{
     Goal3d, Going, Noises3d, Noticed3d, Senses3d, Walkable3d, Walker3d, Walkers3d,
@@ -407,15 +409,15 @@ pub mod prelude {
         Frame, Game, Ground, Heading, Id, InputContext, Inputs, Joined, Key, Layer, Layers,
         Level2d, LevelMut2d, LevelPiece, Light2d, Light3d, Lighting2d, List, LocalActions,
         LocalPlayer, LocalPlayers, LocalSeats, Look, LookTarget, Map, Mark, Material, Mix, Model,
-        ModelAsset, ModelClip, Music, MusicAsset, MusicLayer, MyInput, MyOffer, Num, Offer,
-        OfferId, OfferStatus, Offers, Options, OptionsPart, Outbox, Outlines, Pad, PadId, Panel,
-        Params, Part, Pause, PauseMenu, Pending, PerPlayer, Phase, PhaseClock, PhaseMut, Physics2d,
-        Placed, Player, PlayerAway, PlayerBack, PlayerJoined, PlayerLeft, PlayerStatus, Players,
-        PlayersMut, Pointer, Pose2d, Pose3d, Prefab, PrefabDef, Pull, Query, Random, Ray3d, Rect,
-        Request, Res, ResMut, Resource, Result, Rot3, Rules, Rumble, Scene, Scenes, Screen,
-        Seconds, Settings, ShaderAsset, ShaderInput, ShaderInputs, Shape2d, Shown, Side, Single,
-        Size, Skin, Sky, Socket, SolidLayer, Sound, SoundAsset, Space2d, Spawn, Split, Sprite,
-        SpriteAsset, Stance, Stick, Style, Tally, Text, Theme, Tick, TickNumber, TileAsset,
+        ModelAsset, ModelClip, Moving2d, Music, MusicAsset, MusicLayer, MyInput, MyOffer, Num,
+        Offer, OfferId, OfferStatus, Offers, Options, OptionsPart, Outbox, Outlines, Pad, PadId,
+        Panel, Params, Part, Pause, PauseMenu, Pending, PerPlayer, Phase, PhaseClock, PhaseMut,
+        Physics2d, Placed, Player, PlayerAway, PlayerBack, PlayerJoined, PlayerLeft, PlayerStatus,
+        Players, PlayersMut, Pointer, Pose2d, Pose3d, Prefab, PrefabDef, Pull, Query, Random,
+        Ray3d, Rect, Request, Res, ResMut, Resource, Result, Rot3, Rules, Rumble, Scene, Scenes,
+        Screen, Seconds, Settings, ShaderAsset, ShaderInput, ShaderInputs, Shape2d, Shown, Side,
+        Single, Size, Skin, Sky, Socket, SolidLayer, Sound, SoundAsset, Space2d, Spawn, Split,
+        Sprite, SpriteAsset, Stance, Stick, Style, Tally, Text, Theme, Tick, TickNumber, TileAsset,
         Tilemap, TilesAsset, Tileset, Timer, Transform2d, Transform3d, Ui, Unheard, Vec2, Vec3,
         View3d, ViewName, Weather, With, WithDisabled, Without, Words, Zoom, ids, num, physics,
         prefabs, rules_module, seconds, sketch, test_id, vec2, vec3,
@@ -423,8 +425,8 @@ pub mod prelude {
     #[cfg(not(thrum_flat))]
     pub use crate::{
         Axle, Ball3d, Body3d, Bounds3d, Broke3d, Car, Collider3d, Contact3d, Hinge3d, Hit3d,
-        Level3d, LevelAsset, LevelCamera, LevelFile, LevelMut3d, Limbs, Noise, Physics3d, Ragdoll,
-        Slide3d, Soil, SoilAsset, Space3d, Terrain, Tether3d, Weld3d, physics3d,
+        Level3d, LevelAsset, LevelCamera, LevelFile, LevelMut3d, Limbs, Moving3d, Noise, Physics3d,
+        Ragdoll, Slide3d, Soil, SoilAsset, Space3d, Terrain, Tether3d, Weld3d, physics3d,
     };
     #[cfg(not(thrum_flat))]
     pub use crate::{

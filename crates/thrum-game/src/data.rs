@@ -179,6 +179,10 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
 
     /// Whether this value contains seats that follow the current roster.
     /// The derive propagates this bit through nested fields.
+    /// ```
+    /// use thrum::{Data, PerPlayer};
+    /// assert!(<Option<PerPlayer<u32>> as Data>::TRACKS_PLAYERS);
+    /// ```
     #[doc(hidden)]
     const TRACKS_PLAYERS: bool = false;
 
@@ -292,7 +296,24 @@ pub trait FrameComponent: Component {}
 /// fn check<T: WritableComponent>() {}
 /// check::<Transform2d>();
 /// ```
-pub trait WritableComponent: Component {}
+pub trait WritableComponent: Component {
+    /// The mutable query item, borrowed for the duration of a rule.
+    /// ```
+    /// use thrum::{Transform2d, Moving2d, __derive::WritableComponent};
+    /// fn movement(at: &mut <Transform2d as WritableComponent>::Edit) -> &mut Moving2d { at }
+    /// ```
+    #[doc(hidden)]
+    type Edit: Send + Sync + 'static;
+
+    /// A transform may still be read through the family view. A rigid
+    /// body's shape and pose must agree before the final write.
+    /// ```
+    /// use thrum::{Transform2d, __derive::WritableComponent};
+    /// assert!(<Transform2d as WritableComponent>::BUFFERED);
+    /// ```
+    #[doc(hidden)]
+    const BUFFERED: bool = false;
+}
 
 marker!(
     Resource,

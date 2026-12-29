@@ -100,7 +100,7 @@ fn walker() -> impl Spawn {
 }
 
 fn walk(
-    at: &mut Transform3d,
+    at: &mut Moving3d,
     walker: &mut Walker,
     body: &Collider3d,
     walk: &Walk,

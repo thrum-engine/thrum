@@ -47,7 +47,7 @@ fn build(mut level: LevelMut3d, mut entities: Entities) {
     let gun = Model::cuboid(0.05, 0.09, 0.6).material(Material::metal(Color::GREY));
     entities.spawn((Transform3d::ORIGIN, gun, Gun { owner: Player::FIRST }));
 }
-fn walk(at: &mut Transform3d, shape: &Collider3d, walk: &Walk, level: Level3d, tick: Tick) {
+fn walk(at: &mut Moving3d, shape: &Collider3d, walk: &Walk, level: Level3d, tick: Tick) {
     let step = walk.look.walk(walk.go) * (tick.dt() * 4);
     at.follow(&level.move_shape(at.position, shape, step).on(SOLID));
 }

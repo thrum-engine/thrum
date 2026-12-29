@@ -369,9 +369,7 @@ fn in_the_room(at: Vec3, pitch: f32) -> Result<TestGame> {
         .test()?;
     game.step()?;
     let hero = game.character(Player::FIRST)?;
-    let mut placed = Transform3d::ORIGIN;
-    placed.teleport(at);
-    game.set(hero, placed)?;
+    game.set(hero, Transform3d::from(at))?;
     Ok(game)
 }
 

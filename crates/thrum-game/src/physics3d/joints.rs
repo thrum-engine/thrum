@@ -262,7 +262,7 @@ impl<'a> Bodies<'a> {
 }
 
 /// A joint's component, for the step.
-trait Jointed: crate::data::WritableComponent + Copy {
+trait Jointed: crate::data::WritableComponent<Edit = Self> + Copy {
     /// Which of its entity's joints it is.
     const SLOT: u8;
     const NAME: &'static str;
@@ -549,7 +549,7 @@ macro_rules! joint {
             }
         }
         impl crate::Component for $name {}
-        impl crate::data::WritableComponent for $name {}
+        impl crate::data::WritableComponent for $name { type Edit = Self; }
         impl crate::data::FrameComponent for $name {}
     };
 }

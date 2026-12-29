@@ -264,7 +264,7 @@ fn walker() -> impl Spawn {
 /// Walk where the player looks, climb steps, jump and fall.
 fn walk(
     walker: &mut Walker,
-    at: &mut Transform3d,
+    at: &mut Moving3d,
     body: &Collider3d,
     walk: &Walk,
     level: Level3d,
@@ -342,7 +342,7 @@ fn fly(
             entities.despawn(me);
             if !lantern.lit {
                 lantern.lit = true;
-                *glass = glass.material(Material::glowing(FIRE).glow(0.5));
+                glass.material = Material::glowing(FIRE).glow(0.5);
                 heard.send(Heard::Light);
             }
         } else {

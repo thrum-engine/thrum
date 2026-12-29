@@ -501,22 +501,6 @@ impl Signature {
             || crate::entity::contains_entities(self)
     }
 
-    /// Whether a rule moves things, so that the paths it gives them are kept.
-    pub(crate) fn writes_transforms(&self) -> bool {
-        let keys = [
-            Column::of::<Transform2d>().key,
-            Column::of::<Transform3d>().key,
-        ];
-        self.0.iter().any(|parameter| match parameter {
-            Parameter::Query(_, projection) => projection
-                .access
-                .iter()
-                .any(|access| access.write && keys.contains(&access.column.key)),
-            Parameter::Character(_, column, write) => *write && keys.contains(&column.key),
-            _ => false,
-        })
-    }
-
     pub(crate) fn reads_space(&self) -> bool {
         self.0
             .iter()

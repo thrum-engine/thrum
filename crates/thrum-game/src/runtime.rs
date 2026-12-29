@@ -1280,7 +1280,6 @@ pub(crate) struct DerivedCaches {
     pub(crate) space: Mutex<crate::space::SpaceRows>,
     #[cfg(not(thrum_flat))]
     pub(crate) space3d: Mutex<crate::space3d::SpaceRows>,
-    pub(crate) path_writes: Arc<crate::space::path::Writes>,
     pub(crate) level_cache: crate::level::Cache,
     #[cfg(not(thrum_flat))]
     pub(crate) level3d_cache: crate::level3d::Cache,

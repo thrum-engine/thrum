@@ -324,7 +324,7 @@ shows its section first.
 | rumble, force feedback, controller vibration, haptics, haptic feedback, vibration, vibrate | `Rumble` shakes a game pad | [Read the player's controls](input.md#support-game-pads) |
 | touch control, touch screen, virtual joystick, mobile control, touch, touch input, virtual button, tap, multitouch, mobile input | `#[bind(Touch::stick())]` | [Read the player's controls](input.md#add-touch-controls) |
 | rebinding, rebind, remap, key remapping, input remapping | `Bindings` | [Read the player's controls](input.md#let-the-player-remap-controls) |
-| teleport, warp, move at once | `Transform2d::teleport`, `Transform3d::teleport` | [Numbers, time and space](numbers.md#move-turn-and-size-an-entity-with-transform2d) |
+| teleport, warp, move at once | `Moving2d::teleport`, `Moving3d::teleport` | [Numbers, time and space](numbers.md#move-turn-and-size-an-entity-with-transform2d) |
 | mouse look, mouse capture, pointer lock, hide the cursor, lock the mouse, aim at the mouse, aiming, twin stick aiming, mouse grab, capture the mouse | `Aim`, `PointerCapture` | [Read the player's controls](input.md#look-up-down-and-around) |
 | sound, sounds, audio, sound effect, SFX, footstep, voice line, play audio, AudioStreamPlayer | `PlaySound`, `Sound` | [Give a game sound](sound.md) |
 | volume, master volume, mute, music volume | `PauseMenu`, whose Sound page has them | [Give a game sound](sound.md#let-the-player-set-the-volume) |

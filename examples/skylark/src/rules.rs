@@ -234,7 +234,7 @@ struct Jump<'t> {
 )]
 fn run_and_jump(
     hero: &mut Hero,
-    at: &mut Transform2d,
+    at: &mut Moving2d,
     body: &Collider2d,
     controls: &Controls,
     phase: Phase<'_, Stage>,

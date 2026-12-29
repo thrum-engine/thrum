@@ -45,7 +45,7 @@ fn hero(joined: Joined) -> impl Spawn {
 }
 
 fn walk(
-    at: &mut Transform3d,
+    at: &mut Moving3d,
     walker: &mut Walker,
     shape: &Collider3d,
     walk: &Walk,

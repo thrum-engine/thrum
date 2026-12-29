@@ -739,7 +739,10 @@ impl Data for Body2d {
     }
 }
 impl crate::Component for Body2d {}
-impl crate::data::WritableComponent for Body2d {}
+impl crate::data::WritableComponent for Body2d {
+    const BUFFERED: bool = true;
+    type Edit = Self;
+}
 impl crate::data::FrameComponent for Body2d {}
 
 /// What the step steps with: gravity and the report threshold, which a rule may change,
@@ -1187,13 +1190,13 @@ impl Attached {
         let row = bodies.get_mut(self.entity);
         let (_, body2d, at, collider) = row.expect("a body the step was given");
         let Some(stepped) = stepped else {
-            body2d.leave(onto.compose(*at), collider.geometry());
-            return *at;
+            body2d.leave(onto.compose(at.pose()), collider.geometry());
+            return at.pose();
         };
         body2d.body = stepped;
-        let seat = self.settle(&mut body2d.body, *at, onto, collider.geometry());
-        if seat.own != *at {
-            *at = seat.own;
+        let seat = self.settle(&mut body2d.body, at.pose(), onto, collider.geometry());
+        if seat.own != at.pose() {
+            at.replace(seat.own);
         }
         let stands = seat.place();
         body2d.placed = stands.position;
@@ -1501,7 +1504,7 @@ fn run(
         let hung = attached.next_if_eq(&row).is_some();
         if gone.next_if_eq(&&row).is_some() {
             if !hung {
-                body2d.leave(*at, collider.geometry());
+                body2d.leave(at.pose(), collider.geometry());
             }
             continue;
         }

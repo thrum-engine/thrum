@@ -123,7 +123,7 @@ fn hero(joined: Joined) -> impl Spawn {
 }
 
 fn walk(
-    at: &mut Transform3d,
+    at: &mut Moving3d,
     walker: &mut Walker,
     shape: &Collider3d,
     steer: &Steer,
@@ -148,6 +148,10 @@ fn yard(scene: &mut Scene) {
     scene.players().spawn(hero).control(walk);
 }
 ```
+
+A control or helper that follows a move or teleports takes `&mut Moving3d`. A query or `Single`
+asks for `&mut Transform3d` and lends that same `&mut Moving3d`. It has the transform's fields,
+`at.pose()` to copy the transform and `at.replace(pose)` to change every field at once.
 
 That one chain slides along walls, stands on slopes, climbs stairs and stays down when it walks down
 them. Its defaults suit a person, and each can be set between `move_shape` and `on`:
@@ -209,7 +213,7 @@ struct Steer {
     go: Stick,
 }
 
-fn walk(me: Entity, at: &mut Transform3d, shape: &Collider3d, steer: &Steer, space: Space3d, tick: Tick) {
+fn walk(me: Entity, at: &mut Moving3d, shape: &Collider3d, steer: &Steer, space: Space3d, tick: Tick) {
     let step = vec3(steer.go.x * 5, -5, -steer.go.y * 5) * tick.dt();
     let moved = space.move_shape(at.position, shape, step).except(me).on((GROUND, PEOPLE));
     at.follow(&moved);

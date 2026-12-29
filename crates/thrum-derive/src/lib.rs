@@ -804,7 +804,7 @@ fn marker_impl(
             let (parameters, args, requirements) = generics.split_for_impl();
             writable = Some(quote! {
                 #copy
-                impl #parameters ::thrum::__derive::WritableComponent for #name #args #requirements {}
+                impl #parameters ::thrum::__derive::WritableComponent for #name #args #requirements { type Edit = Self; }
                 impl #parameters ::thrum::__derive::FrameComponent for #name #args #requirements {}
             });
         }

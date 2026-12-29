@@ -334,7 +334,7 @@ pub fn redden(
 ) {
     let angry = things.iter().any(|thing| thing.mood.is_red());
     for model in &mut glows {
-        *model = model.material(Material::glowing(if angry { ANGRY } else { COLD }));
+        model.material = Material::glowing(if angry { ANGRY } else { COLD });
     }
     for light in &mut lights {
         light.lumens = if angry { num(260.0) } else { num(170.0) };

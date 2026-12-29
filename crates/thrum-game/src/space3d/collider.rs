@@ -5,8 +5,8 @@ use thrum_sim3d::{ConvexHull, Shape, Vector3};
 
 use super::hull::HullPart;
 use crate::{
-    Data, Layer, Num, Rot3, Transform3d, Vec3,
-    data::{DataReader, DataWriter, InvalidData, schema_id},
+    Component, Data, Layer, Num, Rot3, Transform3d, Vec3,
+    data::{DataReader, DataWriter, FrameComponent, InvalidData, WritableComponent, schema_id},
     physics3d::turn_of,
     vec3,
 };
@@ -246,7 +246,7 @@ impl Data for Parts {
 ///
 /// It is centred on its entity until a call places it otherwise. The calls that place it act in
 /// the order they are written, each on the shape as it then stands.
-#[derive(crate::Component)]
+#[derive(Data, Copy)]
 #[thrum_spatial]
 #[thrum_schema("thrum::Collider3d", "space3d::collider")]
 /// ```
@@ -258,6 +258,13 @@ pub struct Collider3d {
     parts: Parts,
     layer: Layer,
     sensor: bool,
+}
+
+impl Component for Collider3d {}
+impl FrameComponent for Collider3d {}
+impl WritableComponent for Collider3d {
+    type Edit = Self;
+    const BUFFERED: bool = true;
 }
 
 impl Collider3d {

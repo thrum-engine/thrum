@@ -190,7 +190,7 @@ fn frame(level: &mut LevelMut3d, wall: &Wall, hole: &Hole) {
         level.place(post, wall.run.place(at, middle + num(0.045), wall.line));
     }
     let lintel = wall.run.block(hole.wide + num(0.28), num(0.106), deep + num(0.04)).material(wood);
-    level.place(lintel, wall.run.place(hole.at, hole.high + num(0.047), wall.line));
+    level.place(lintel.clone(), wall.run.place(hole.at, hole.high + num(0.047), wall.line));
     if hole.low > 0 {
         level.place(lintel, wall.run.place(hole.at, hole.low - num(0.047), wall.line));
         let post = wall.run.block(num(0.05), high, num(0.05)).material(wood);
@@ -703,7 +703,7 @@ pub fn furnish(mut entities: Entities) {
     // Three small fires: by the bed, over the front door and in the hearth.
     let flame = Color::rgb(1.0, 0.55, 0.2);
     let candle = Model::sphere(0.016).size(0.022, 0.05, 0.022).material(Material::glowing(flame));
-    entities.spawn((Transform3d::at(-6.85, 0.77, -4.45), candle, Light3d::glow(3.5).lumens(16), Flicker));
+    entities.spawn((Transform3d::at(-6.85, 0.77, -4.45), candle.clone(), Light3d::glow(3.5).lumens(16), Flicker));
     entities.spawn((Transform3d::at(0, 2.4, -0.22), candle, Light3d::glow(4).lumens(14), Flicker));
     let ember = Model::cuboid(0.3, 0.04, 0.5).material(Material::glowing(Color::rgb(1.0, 0.2, 0.04)));
     entities.spawn((Transform3d::at(-6.88, 0.05, -20.45), ember, Light3d::glow(4.5).lumens(30), Flicker));

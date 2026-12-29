@@ -81,7 +81,7 @@ struct Reads<'a> {
     reason = "the control borrows the character Player component"
 )]
 fn steer(
-    at: &mut Transform2d,
+    at: &mut Moving2d,
     player: &Player,
     walk: &Walk,
     reads: Reads<'_>,

@@ -124,7 +124,7 @@ fn thrust(velocity: i32, axis: i32, steering_speed: i32) -> i32 {
 }
 
 pub(crate) fn pilot(
-    at: &mut Transform2d,
+    at: &mut Moving2d,
     pilot: &Pilot,
     chart: Content<'_, Channel>,
     mut helm: ResMut<'_, Helm>,

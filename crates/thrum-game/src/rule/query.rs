@@ -10,16 +10,19 @@ use thrum_core::{
 #[cfg(feature = "dev")]
 use crate::fault;
 use crate::{
-    Component, Entity, Error, Pose2d, Pose3d, Result, Transform2d, Transform3d,
+    Component, Entity, Error, Moving2d, Pose2d, Pose3d, Result, Transform2d, Transform3d, Vec2,
     data::{FrameComponent, Stored, WritableComponent},
     entity::family::Tree,
     frame::{EventCursor, FrameArgument, FrameContext, standing::Showing},
     physics::note_written,
+    space::path,
 };
+#[cfg(not(thrum_flat))]
+use crate::{Moving3d, Vec3};
 
 use super::{
-    access::{AccessColumn, Bindings, Column, Loans, Parameter, Projection},
-    params::{Context, Param, ParameterList, ReadContext, ReadOnly},
+    access::{AccessColumn, Bindings, Column, Parameter, Projection},
+    params::{Context, ControlEdit, Param, ParameterList, ReadContext, ReadOnly},
 };
 
 /// Select entities that carry a component.
@@ -223,19 +226,10 @@ impl<D: QueryData, F: Filter> Query<'_, D, F> {
         };
         #[cfg(not(feature = "dev"))]
         let run = |_: Entity, item: D::Item<'_>| run(item);
-        if let Some(writes) = crate::space::path::writes() {
-            self.executor.for_each_query_row(self.rows, |row| {
-                crate::space::path::scope(writes.clone(), || {
-                    let item = D::item(columns, row.entity, row.physical, &mut row.data);
-                    run(row.entity, item);
-                });
-            });
-        } else {
-            self.executor.for_each_query_row(self.rows, |row| {
-                let item = D::item(columns, row.entity, row.physical, &mut row.data);
-                run(row.entity, item);
-            });
-        }
+        self.executor.for_each_query_row(self.rows, |row| {
+            let item = D::item(columns, row.entity, row.physical, &mut row.data);
+            run(row.entity, item);
+        });
     }
 
     #[cfg_attr(feature = "dev", track_caller)]
@@ -384,15 +378,15 @@ impl<F: Filter> std::ops::Deref for Single<'_, &Pose3d, F> {
     }
 }
 
-impl<T: WritableComponent, F: Filter> std::ops::Deref for Single<'_, &mut T, F> {
-    type Target = T;
-    fn deref(&self) -> &T {
+impl<T: Mutable, F: Filter> std::ops::Deref for Single<'_, &mut T, F> {
+    type Target = T::Edit;
+    fn deref(&self) -> &T::Edit {
         self.item
     }
 }
 
-impl<T: WritableComponent, F: Filter> std::ops::DerefMut for Single<'_, &mut T, F> {
-    fn deref_mut(&mut self) -> &mut T {
+impl<T: Mutable, F: Filter> std::ops::DerefMut for Single<'_, &mut T, F> {
+    fn deref_mut(&mut self) -> &mut T::Edit {
         self.item
     }
 }
@@ -453,7 +447,8 @@ pub trait Filter: sealed::Filter {}
 
 mod sealed {
     use super::{
-        Bindings, Context, Entity, Loans, Members, Projection, QueryData, Result, Row, WorldRead,
+        Bindings, Context, Entity, Members, Projection, QueryData, ReadContext, Result, Row,
+        WorldRead,
     };
 
     pub(crate) trait Data: Sized {
@@ -467,7 +462,7 @@ mod sealed {
         /// Count the components whose membership decides a match. A query keeps its rows until one
         /// of these counts changes, so a match that hangs on anything else needs another way to say so.
         fn members<'a>(presence: &'a Self::Presence<'_>, members: &mut Members<'a>);
-        fn bind(loans: &Loans) -> Self::Columns;
+        fn bind(context: &ReadContext<'_>) -> Self::Columns;
         fn read<'a>(
             columns: &Self::Columns,
             entity: Entity,
@@ -586,33 +581,164 @@ impl sealed::Filter for () {
     fn members<'a>((): &'a (), _: &mut Members<'a>) {}
 }
 
+/// A write in a mutable query or character control. Most components
+/// lend the value itself. A transform lends its pose and movement record
+/// together and stores only the pose in the world.
+pub(crate) trait Editing: ControlEdit {
+    type Prior: Sync;
+    type Batch<'a>;
+
+    fn prior(writer: path::Writer<'_>) -> Self::Prior;
+    fn value(&self) -> &Self::Value;
+    fn lend<'a>(
+        column: &RuleColumn<Stored<Self::Value>>,
+        prior: &Self::Prior,
+        row: usize,
+        pending: &'a mut Option<Self>,
+        entity: Entity,
+    ) -> Option<&'a mut Self>;
+    fn batch(writer: path::Writer<'_>) -> Self::Batch<'_>;
+    fn submit(self, entity: Entity, batch: &mut Self::Batch<'_>) -> Self::Value;
+}
+
+impl<T: WritableComponent> ControlEdit for T {
+    type Value = T;
+
+    fn start(value: T, _: Entity, _: path::Writer<'_>) -> Self {
+        value
+    }
+    fn finish(self, entity: Entity, writer: path::Writer<'_>) -> T {
+        // Only a direct character parameter can take a raw transform.
+        if TypeId::of::<T>() != TypeId::of::<T::Edit>() {
+            path::overwrite(writer, entity, &self);
+        }
+        self
+    }
+}
+
+impl<T: WritableComponent> Editing for T {
+    type Prior = ();
+    type Batch<'a> = ();
+
+    fn prior(_: path::Writer<'_>) {}
+    fn value(&self) -> &Self {
+        self
+    }
+    fn lend<'a>(
+        column: &RuleColumn<Stored<T>>,
+        (): &(),
+        row: usize,
+        pending: &'a mut Option<T>,
+        _: Entity,
+    ) -> Option<&'a mut T> {
+        write_component(column, row, pending)
+    }
+    fn batch(_: path::Writer<'_>) {}
+    fn submit(self, _: Entity, (): &mut ()) -> Self {
+        self
+    }
+}
+
+macro_rules! moving {
+    ($edit:ty, $transform:ty, $point:ty) => {
+        impl ControlEdit for $edit {
+            type Value = $transform;
+
+            fn start(value: Self::Value, entity: Entity, writer: path::Writer<'_>) -> Self {
+                Self {
+                    value,
+                    edits: Self::prior(writer).edits(entity),
+                }
+            }
+
+            fn finish(self, entity: Entity, writer: path::Writer<'_>) -> Self::Value {
+                self.submit(entity, &mut Self::batch(writer))
+            }
+        }
+
+        impl Editing for $edit {
+            type Prior = path::Prior<$point>;
+            type Batch<'a> = path::Batch<'a, $point>;
+
+            fn prior(writer: path::Writer<'_>) -> Self::Prior {
+                path::Prior::new(writer)
+            }
+            fn value(&self) -> &Self::Value {
+                &self.value
+            }
+            fn lend<'a>(
+                column: &RuleColumn<Stored<Self::Value>>,
+                prior: &Self::Prior,
+                row: usize,
+                pending: &'a mut Option<Self>,
+                entity: Entity,
+            ) -> Option<&'a mut Self> {
+                if pending.is_none() {
+                    let value = *read_optional(column, row)?;
+                    *pending = Some(Self {
+                        value,
+                        edits: prior.edits(entity),
+                    });
+                }
+                pending.as_mut()
+            }
+            fn batch(writer: path::Writer<'_>) -> Self::Batch<'_> {
+                path::Batch::new(writer)
+            }
+            fn submit(self, entity: Entity, batch: &mut Self::Batch<'_>) -> Self::Value {
+                batch.submit(entity, &self.value, self.edits);
+                self.value
+            }
+        }
+    };
+}
+
+moving!(Moving2d, Transform2d, Vec2);
+#[cfg(not(thrum_flat))]
+moving!(Moving3d, Transform3d, Vec3);
+
+pub(crate) trait Mutable: WritableComponent<Edit: Editing<Value = Self>> {}
+impl<T: WritableComponent<Edit: Editing<Value = Self>>> Mutable for T {}
+
+pub(crate) struct WriteColumn<T: Mutable> {
+    column: RuleColumn<Stored<T>>,
+    prior: <T::Edit as Editing>::Prior,
+}
+
+fn column<T: Component>(context: &ReadContext<'_>) -> RuleColumn<Stored<T>> {
+    context.loans.expect("lending query columns").column::<T>()
+}
+
+fn write_column<T: Mutable>(context: &ReadContext<'_>) -> WriteColumn<T> {
+    WriteColumn {
+        column: column(context),
+        prior: T::Edit::prior(path::Writer::new(context.candidate)),
+    }
+}
+
+fn lend<'a, T: Mutable>(
+    column: &WriteColumn<T>,
+    row: usize,
+    pending: &'a mut Option<T::Edit>,
+    entity: Entity,
+) -> Option<&'a mut T::Edit> {
+    T::Edit::lend(&column.column, &column.prior, row, pending, entity)
+}
+
 // These adapters are private to monomorphised QueryData. Rows are prepared
 // against the live component set, with no conflicting access across parameters.
 // Query iteration lends at most one write to a row, and the rule owns the loan
 // scope until it has journaled all touched rows.
-fn buffers_writes<T: Component>() -> bool {
-    let ty = TypeId::of::<T>();
-    #[cfg(not(thrum_flat))]
-    if ty == TypeId::of::<crate::Collider3d>() {
-        return true;
-    }
-    ty == TypeId::of::<Transform2d>()
-        || ty == TypeId::of::<Transform3d>()
-        || T::rigid().is_some()
-        || ty == TypeId::of::<crate::Collider2d>()
-}
-
 #[expect(
     unsafe_code,
     reason = "lend a row admitted exclusively by the scoped query"
 )]
-fn write_component<'a, T: Component>(
+fn write_component<'a, T: WritableComponent>(
     column: &RuleColumn<Stored<T>>,
     row: usize,
     pending: &'a mut Option<T>,
-    entity: Entity,
 ) -> Option<&'a mut T> {
-    if !buffers_writes::<T>() {
+    if !T::BUFFERED {
         // SAFETY: A non-transform row cannot be read through the family view.
         // The projection owns the row and journals its first preimage.
         return unsafe { column.write(row, pending, |stored| stored.0.clone()) }
@@ -621,11 +747,6 @@ fn write_component<'a, T: Component>(
     if pending.is_none() {
         *pending = read_optional(column, row).cloned();
     }
-    if crate::space::path::tracks::<T>()
-        && let Some(value) = pending.as_ref()
-    {
-        crate::space::path::lend(value, entity);
-    }
     pending.as_mut()
 }
 
@@ -633,31 +754,28 @@ fn write_component<'a, T: Component>(
     unsafe_code,
     reason = "apply values to the current rows of the ended projection"
 )]
-fn journal_component<T: Component, R>(
+fn journal_component<T: Mutable, R>(
     rows: &mut [Row<R>],
-    project: impl Fn(&mut R) -> &mut Option<T>,
+    project: impl Fn(&mut R) -> &mut Option<T::Edit>,
     context: &mut Context<'_, '_>,
 ) -> Result {
-    if crate::space::path::tracks::<T>() && context.candidate.tracks_paths() {
-        for row in rows.iter_mut() {
-            if let Some(value) = project(&mut row.data).as_ref() {
-                crate::space::path::submit(value, row.entity, context.candidate);
-            }
-        }
-    }
-    if buffers_writes::<T>() {
-        let written = rows
-            .iter_mut()
-            .filter_map(|row| Some((row.entity, row.handle, project(&mut row.data).as_ref()?)));
+    if T::BUFFERED {
+        let written = rows.iter_mut().filter_map(|row| {
+            Some((
+                row.entity,
+                row.handle,
+                project(&mut row.data).as_ref()?.value(),
+            ))
+        });
         note_written(context, written);
     }
+    let mut batch = T::Edit::batch(path::Writer::new(context.candidate));
     let writes = rows.iter_mut().filter_map(|row| {
-        project(&mut row.data)
-            .take()
-            .map(|value| (row.handle, Stored(value)))
+        let edit = project(&mut row.data).take()?;
+        Some((row.handle, Stored(edit.submit(row.entity, &mut batch))))
     });
     let permit = context.bindings.write::<T>();
-    let result = if buffers_writes::<T>() {
+    let result = if T::BUFFERED {
         // SAFETY: All loans have ended. The writes belong to the projection's live rows.
         unsafe {
             context
@@ -689,18 +807,18 @@ fn journal_component<T: Component, R>(
 
 macro_rules! component_data {
     ([$($projection:tt)*]; $component:ident; $write:literal; $required:literal; $owned:ty;
-        $read:ty; $item:ty; $read_expr:expr $(, $borrow:ident)?; $item_expr:expr; $($journal:item)?) => {
+        $read:ty; $item:ty; $for:ty; $columns:ty; $bind:expr; $read_expr:expr $(, $borrow:ident)?; $item_expr:expr; $($journal:item)?) => {
         impl<T: $component> RuleProjection for $($projection)* {}
         impl<T: $component> QueryData for $($projection)* {
             type RowData = $owned;
             type Read<'a> = $read;
             type Item<'a> = $item;
-            type For<'a> = $item;
+            type For<'a> = $for;
         }
         impl<T: $component> sealed::Data for $($projection)* {
             type Owned = $owned;
             type Presence<'a> = ColumnRead<'a, Stored<T>>;
-            type Columns = RuleColumn<Stored<T>>;
+            type Columns = $columns;
 
             fn describe(projection: &mut Projection) {
                 projection.access.push(AccessColumn { column: Column::of::<T>(), write: $write, required: $required });
@@ -714,8 +832,8 @@ macro_rules! component_data {
             fn members<'a>(column: &'a Self::Presence<'_>, members: &mut Members<'a>) {
                 members.count(column, $required);
             }
-            fn bind(loans: &Loans) -> Self::Columns {
-                loans.column::<T>()
+            fn bind(context: &ReadContext<'_>) -> Self::Columns {
+                $bind(context)
             }
             fn read<'a>(column: &Self::Columns, _: Entity, row: usize, data: &'a Self::Owned) -> <Self as QueryData>::Read<'a> {
                 $read_expr(column, row, data$(.$borrow())?)
@@ -728,20 +846,24 @@ macro_rules! component_data {
     };
 }
 
-component_data!([&T]; Component; false; true; (); &'a T; &'a T;
+component_data!([&T]; Component; false; true; (); &'a T; &'a T; &'a T;
+    RuleColumn<Stored<T>>; column::<T>;
     |column, row, &()| read_required(column, row); |column, row, &mut (), _| read_required(column, row); );
-component_data!([Option<&T>]; Component; false; false; (); Option<&'a T>; Option<&'a T>;
+component_data!([Option<&T>]; Component; false; false; (); Option<&'a T>; Option<&'a T>; Option<&'a T>;
+    RuleColumn<Stored<T>>; column::<T>;
     |column, row, &()| read_optional(column, row); |column, row, &mut (), _| read_optional(column, row); );
-component_data!([&mut T]; WritableComponent; true; true; Option<T>; &'a T; &'a mut T;
-    read_writable_required, as_ref; |column, row, prior, entity| write_component(column, row, prior, entity).expect("matched component");
+component_data!([&mut T]; Mutable; true; true; Option<T::Edit>; &'a T; &'a mut T::Edit; &'a mut T;
+    WriteColumn<T>; write_column::<T>;
+    read_writable_required, as_ref; |column, row, prior, entity| lend(column, row, prior, entity).expect("matched component");
     fn journal<R>(rows: &mut [Row<R>], project: impl Fn(&mut R) -> &mut Self::Owned, context: &mut Context<'_, '_>) -> Result {
-        journal_component(rows, project, context)
+        journal_component::<T, R>(rows, project, context)
     }
 );
-component_data!([Option<&mut T>]; WritableComponent; true; false; Option<T>; Option<&'a T>; Option<&'a mut T>;
-    read_writable, as_ref; write_component;
+component_data!([Option<&mut T>]; Mutable; true; false; Option<T::Edit>; Option<&'a T>; Option<&'a mut T::Edit>; Option<&'a mut T>;
+    WriteColumn<T>; write_column::<T>;
+    read_writable, as_ref; lend;
     fn journal<R>(rows: &mut [Row<R>], project: impl Fn(&mut R) -> &mut Self::Owned, context: &mut Context<'_, '_>) -> Result {
-        journal_component(rows, project, context)
+        journal_component::<T, R>(rows, project, context)
     }
 );
 
@@ -760,23 +882,23 @@ fn read_required<'a, T: Component>(column: &RuleColumn<Stored<T>>, row: usize) -
     read_optional(column, row).expect("matched component")
 }
 
-fn read_writable<'a, T: Component>(
-    column: &RuleColumn<Stored<T>>,
+fn read_writable<'a, T: Mutable>(
+    column: &WriteColumn<T>,
     row: usize,
-    scratch: Option<&'a T>,
+    scratch: Option<&'a T::Edit>,
 ) -> Option<&'a T> {
-    if buffers_writes::<T>()
+    if T::BUFFERED
         && let Some(value) = scratch
     {
-        return Some(value);
+        return Some(value.value());
     }
-    read_optional(column, row)
+    read_optional(&column.column, row)
 }
 
-fn read_writable_required<'a, T: Component>(
-    column: &RuleColumn<Stored<T>>,
+fn read_writable_required<'a, T: Mutable>(
+    column: &WriteColumn<T>,
     row: usize,
-    scratch: Option<&'a T>,
+    scratch: Option<&'a T::Edit>,
 ) -> &'a T {
     read_writable(column, row, scratch).expect("matched component")
 }
@@ -802,7 +924,7 @@ macro_rules! row_value {
                 true
             }
             fn members<'a>((): &'a (), _: &mut Members<'a>) {}
-            fn bind(_: &Loans) {}
+            fn bind(_: &ReadContext<'_>) {}
             fn read((): &(), entity: Entity, _: usize, (): &()) -> Self {
                 $value(entity)
             }
@@ -840,7 +962,7 @@ macro_rules! tuples {
             fn members<'a>(columns: &'a Self::Presence<'_>, members: &mut Members<'a>) {
                 $($ty::members(&columns.$index, members);)+
             }
-            fn bind(loans: &Loans) -> Self::Columns { ($($ty::bind(loans),)+) }
+            fn bind(context: &ReadContext<'_>) -> Self::Columns { ($($ty::bind(context),)+) }
             fn read<'a>(columns: &Self::Columns, entity: Entity, physical: usize, data: &'a Self::Owned) -> <Self as QueryData>::Read<'a> {
                 ($($ty::read(&columns.$index, entity, physical, &data.$index),)+)
             }
@@ -1165,9 +1287,7 @@ unsafe impl<D: RuleProjection, F: Filter + 'static> Param for Query<'_, D, F> {
             rows: &mut state.list,
             child_rows: &state.by_entity,
             tree: Arc::clone(&context.candidate.state.hierarchy.tree),
-            columns: <D::For<'t> as sealed::Data>::bind(
-                context.loans.expect("lending query columns"),
-            ),
+            columns: <D::For<'t> as sealed::Data>::bind(context),
             executor: context.executor,
             filter: PhantomData,
             characters: context
@@ -1238,8 +1358,7 @@ unsafe impl<D: RuleProjection, F: Filter + 'static> Param for Single<'_, D, F> {
     fn item<'t>(state: &'t mut Self::State, context: &ReadContext<'_>) -> Self::Item<'t> {
         state.lend();
         let row = &mut state.list[0];
-        let columns =
-            <D::For<'t> as sealed::Data>::bind(context.loans.expect("lending single columns"));
+        let columns = <D::For<'t> as sealed::Data>::bind(context);
         Single {
             item: <D::For<'t> as sealed::Data>::item(
                 &columns,
@@ -1275,9 +1394,7 @@ unsafe impl<D: RuleProjection, F: Filter + 'static> Param for Option<Single<'_, 
     }
     fn item<'t>(state: &'t mut Self::State, context: &ReadContext<'_>) -> Self::Item<'t> {
         state.lend();
-        let columns = <D::For<'t> as sealed::Data>::bind(
-            context.loans.expect("lending optional single columns"),
-        );
+        let columns = <D::For<'t> as sealed::Data>::bind(context);
         state.list.first_mut().map(|row| Single {
             item: <D::For<'t> as sealed::Data>::item(
                 &columns,
@@ -1381,7 +1498,7 @@ macro_rules! screen_pose {
                 unreachable!("a screen pose has no world row")
             }
             fn members<'a>((): &'a (), _: &mut Members<'a>) {}
-            fn bind(_: &Loans) {}
+            fn bind(_: &ReadContext<'_>) {}
             fn read<'a>(
                 (): &Self::Columns,
                 _: Entity,

@@ -3056,12 +3056,15 @@ fn run(mut runners: Query<'_, (&mut Runner, &mut Transform2d, &Collider2d)>, til
     }
 }
 
-fn respawn(at: &mut Transform2d, checkpoint: Vec2) {
+fn respawn(at: &mut Moving2d, checkpoint: Vec2) {
     at.teleport(checkpoint);
 }
 ```
 
-Notice:
+A query or `Single` asks for `&mut Transform2d`. The mutable item is a `&mut Moving2d`, which
+keeps the path for the rest of the tick. Ask for `&mut Moving2d` directly in a character control or
+helper that calls `follow` or `teleport`. Read and write `at.position` as usual. To copy all the fields
+use `at.pose()`. To replace them together use `at.replace(pose)`.
 
 - `move_shape(from, shape, step)` gives a `Move2d`. `.on(layers)` runs the move against those layers and
   gives a `Moved2d`: the end `position` and every contact.
@@ -3912,7 +3915,7 @@ fn walker(_: Joined) -> impl Spawn + use<> {
     (Transform2d::at(0, 1), Body2d::kinematic(), Collider2d::rect(0.8, 1.6))
 }
 
-fn walk(at: &mut Transform2d, input: &Walk, level: Level2d<'_>, tick: Tick) {
+fn walk(at: &mut Moving2d, input: &Walk, level: Level2d<'_>, tick: Tick) {
     let moved = level
         .move_shape(at.position, &Collider2d::rect(0.8, 1.6), vec2(*input.x * 4 * tick.dt(), 0))
         .on(GROUND);
@@ -4166,7 +4169,7 @@ A frame function changes the camera through `Screen<Camera3d>`: its `fov` in deg
 `distance` and `near` are fields. So are `yaw` and `pitch`, the degrees it turns to the left and up on top
 of the player's look, for a recoil that moves the aim. `kick` and `nudge` are
 [only seen](feel.md#kick-the-camera). `shake`, `cut`, `ease_to` and `follow` are the calls that
-[effects](effects.md) teach for a `Camera2d`. Teleport a character with `Transform3d::teleport` and the
+[effects](effects.md) teach for a `Camera2d`. Teleport a character with `Moving3d::teleport` and the
 camera lands with it.
 
 ### Say where a look starts, and take the view for a moment
@@ -5170,7 +5173,7 @@ fn hero(joined: Joined) -> impl Spawn {
 }
 
 fn walk(
-    at: &mut Transform3d,
+    at: &mut Moving3d,
     walker: &mut Walker,
     shape: &Collider3d,
     steer: &Steer,
@@ -5195,6 +5198,10 @@ fn yard(scene: &mut Scene) {
     scene.players().spawn(hero).control(walk);
 }
 ```
+
+A control or helper that follows a move or teleports takes `&mut Moving3d`. A query or `Single`
+asks for `&mut Transform3d` and lends that same `&mut Moving3d`. It has the transform's fields,
+`at.pose()` to copy the transform and `at.replace(pose)` to change every field at once.
 
 That one chain slides along walls, stands on slopes, climbs stairs and stays down when it walks down
 them. Its defaults suit a person, and each can be set between `move_shape` and `on`:
@@ -5256,7 +5263,7 @@ struct Steer {
     go: Stick,
 }
 
-fn walk(me: Entity, at: &mut Transform3d, shape: &Collider3d, steer: &Steer, space: Space3d, tick: Tick) {
+fn walk(me: Entity, at: &mut Moving3d, shape: &Collider3d, steer: &Steer, space: Space3d, tick: Tick) {
     let step = vec3(steer.go.x * 5, -5, -steer.go.y * 5) * tick.dt();
     let moved = space.move_shape(at.position, shape, step).except(me).on((GROUND, PEOPLE));
     at.follow(&moved);
@@ -5905,7 +5912,7 @@ fn hero(joined: Joined) -> impl Spawn {
 }
 
 fn walk(
-    at: &mut Transform3d,
+    at: &mut Moving3d,
     walker: &mut Walker,
     shape: &Collider3d,
     walk: &Walk,
@@ -6637,7 +6644,7 @@ fn walker() -> impl Spawn {
 }
 
 fn walk(
-    at: &mut Transform3d,
+    at: &mut Moving3d,
     walker: &mut Walker,
     body: &Collider3d,
     walk: &Walk,
@@ -16115,7 +16122,7 @@ fn spin(at: &mut Transform2d, tick: Tick) {
     at.turn += Angle::turns(num(0.25)) * tick.dt();
 }
 
-fn portal(at: &mut Transform2d) {
+fn portal(at: &mut Moving2d) {
     if at.position.x > 20 {
         at.teleport(vec2(-20, at.position.y));
     }
@@ -16638,7 +16645,7 @@ shows its section first.
 | rumble, force feedback, controller vibration, haptics, haptic feedback, vibration, vibrate | `Rumble` shakes a game pad | [Read the player's controls](input.md#support-game-pads) |
 | touch control, touch screen, virtual joystick, mobile control, touch, touch input, virtual button, tap, multitouch, mobile input | `#[bind(Touch::stick())]` | [Read the player's controls](input.md#add-touch-controls) |
 | rebinding, rebind, remap, key remapping, input remapping | `Bindings` | [Read the player's controls](input.md#let-the-player-remap-controls) |
-| teleport, warp, move at once | `Transform2d::teleport`, `Transform3d::teleport` | [Numbers, time and space](numbers.md#move-turn-and-size-an-entity-with-transform2d) |
+| teleport, warp, move at once | `Moving2d::teleport`, `Moving3d::teleport` | [Numbers, time and space](numbers.md#move-turn-and-size-an-entity-with-transform2d) |
 | mouse look, mouse capture, pointer lock, hide the cursor, lock the mouse, aim at the mouse, aiming, twin stick aiming, mouse grab, capture the mouse | `Aim`, `PointerCapture` | [Read the player's controls](input.md#look-up-down-and-around) |
 | sound, sounds, audio, sound effect, SFX, footstep, voice line, play audio, AudioStreamPlayer | `PlaySound`, `Sound` | [Give a game sound](sound.md) |
 | volume, master volume, mute, music volume | `PauseMenu`, whose Sound page has them | [Give a game sound](sound.md#let-the-player-set-the-volume) |
@@ -22359,22 +22366,30 @@ fn read_score(reader: &mut DataReader<'_, '_>) -> Result<u16, InvalidData> {
 fn dev_read(&self) -> FieldValue
 ```
 
+### `Data::dev_read_in`
+
+```rust
+fn dev_read_in(&self, _: &LayerNames) -> FieldValue
+```
+
+The same value as displayed in one running game. Leaf values need no names.
+
 ### `Data::dev_field`
 
 ```rust
-fn dev_field(&self, field: &[String]) -> Result<FieldValue>
+fn dev_field(&self, field: &[String], layers: &LayerNames) -> Result<FieldValue>
 ```
 
 ### `Data::dev_edit`
 
 ```rust
-fn dev_edit(&mut self, field: &[String], value: &FieldValue) -> Result
+fn dev_edit(&mut self, field: &[String], value: &FieldValue, content: &mut EditNames<'_>) -> Result
 ```
 
 ### `Data::dev_decode`
 
 ```rust
-fn dev_decode(_: &FieldValue) -> Result<Self>
+fn dev_decode(_: &FieldValue, _: &mut EditNames<'_>) -> Result<Self>
 ```
 
 ### `Data::dev_shape`
@@ -22393,6 +22408,10 @@ const TRACKS_PLAYERS: bool
 
 Whether this value contains seats that follow the current roster.
 The derive propagates this bit through nested fields.
+```rust
+use thrum::{Data, PerPlayer};
+assert!(<Option<PerPlayer<u32>> as Data>::TRACKS_PLAYERS);
+```
 
 ### `Data::update_players`
 
@@ -31860,6 +31879,150 @@ gives a rise, so a walker does not leave the ground at the top of a slope.
 ```rust
 use thrum::prelude::*;
 fn deflect(moved: &thrum::Moved3d, velocity: Vec3) -> Vec3 { moved.slide(velocity) }
+```
+
+## `thrum::Moving2d`
+
+```rust
+pub struct Moving2d {
+    /* private fields */
+}
+```
+
+A mutable 2D transform and its movement through this tick. A rule
+gets one from `Query<&mut Transform2d>` or `Single<&mut Transform2d>`.
+A character control or helper can take it directly.
+
+```rust
+use thrum::prelude::*;
+fn return_home(at: &mut Moving2d) { at.teleport(Vec2::ZERO); }
+fn home(mut players: Query<&mut Transform2d>) {
+    for at in &mut players { return_home(at); }
+}
+```
+
+Implements `Deref`, `DerefMut`.
+
+### `Moving2d::pose`
+
+```rust
+pub const fn pose(&self) -> Transform2d
+```
+
+Copy the current transform without its movement record.
+```rust
+use thrum::prelude::*;
+fn remember(at: &Moving2d) -> Transform2d { at.pose() }
+```
+
+### `Moving2d::replace`
+
+```rust
+pub const fn replace(&mut self, pose: Transform2d)
+```
+
+Set all fields at once. Like assigning `position`, this straightens
+a path if its endpoint changes. A teleport still cuts the path.
+```rust
+use thrum::prelude::*;
+fn place(at: &mut Moving2d) { at.replace(Transform2d::at(5, 6)); }
+```
+
+### `Moving2d::teleport`
+
+```rust
+pub fn teleport(&mut self, point: Vec2)
+```
+
+Move immediately to a different point. The next picture shows
+the entity there without gliding over the way between.
+```rust
+use thrum::prelude::*;
+fn portal(at: &mut Moving2d) { at.teleport(vec2(3, 4)); }
+```
+
+### `Moving2d::follow`
+
+```rust
+pub fn follow(&mut self, moved: &Moved2d)
+```
+
+Stand at a move's endpoint and keep its timed path through this tick.
+```rust
+use thrum::prelude::*;
+fn step(at: &mut Moving2d, moved: &thrum::Moved2d) { at.follow(moved); }
+```
+
+## `thrum::Moving3d`
+
+```rust
+pub struct Moving3d {
+    /* private fields */
+}
+```
+
+A mutable 3D transform and its movement through this tick. A rule
+gets one from `Query<&mut Transform3d>` or `Single<&mut Transform3d>`.
+A character control or helper can take it directly.
+
+```rust
+use thrum::prelude::*;
+fn return_home(at: &mut Moving3d) { at.teleport(Vec3::ZERO); }
+fn home(mut players: Query<&mut Transform3d>) {
+    for at in &mut players { return_home(at); }
+}
+```
+
+Implements `Deref`, `DerefMut`.
+
+### `Moving3d::pose`
+
+```rust
+pub const fn pose(&self) -> Transform3d
+```
+
+Copy the current transform without its movement record.
+```rust
+use thrum::prelude::*;
+fn remember(at: &Moving3d) -> Transform3d { at.pose() }
+```
+
+### `Moving3d::replace`
+
+```rust
+pub const fn replace(&mut self, pose: Transform3d)
+```
+
+Set all fields at once. Like assigning `position`, this straightens
+a path if its endpoint changes. A teleport still cuts the path.
+```rust
+use thrum::prelude::*;
+fn place(at: &mut Moving3d) { at.replace(Transform3d::at(5, 6, 7)); }
+```
+
+### `Moving3d::teleport`
+
+```rust
+pub fn teleport(&mut self, point: Vec3)
+```
+
+Move immediately to a different point. The next picture shows
+the entity there without gliding over the way between.
+```rust
+use thrum::prelude::*;
+fn portal(at: &mut Moving3d) { at.teleport(vec3(3, 4, 5)); }
+```
+
+### `Moving3d::follow`
+
+```rust
+pub fn follow(&mut self, moved: &Moved3d)
+```
+
+Stand at a move's endpoint and keep its timed path through this tick.
+```rust
+use thrum::prelude::*;
+fn step(at: &mut Moving3d, moved: &thrum::Moved3d) { at.follow(moved); }
 ```
 
 ## `thrum::Multiplayer`
@@ -47634,33 +47797,6 @@ use thrum::prelude::*;
 assert_eq!(Transform2d::ORIGIN.scaled(2).scale, Num::from(2));
 ```
 
-### `Transform2d::teleport`
-
-```rust
-pub fn teleport(&mut self, point: Vec2)
-```
-
-Move immediately to a different point.
-```rust
-use thrum::prelude::*;
-let mut at = Transform2d::ORIGIN;
-at.teleport(vec2(3, 4));
-assert_eq!(at.position, vec2(3, 4));
-```
-
-### `Transform2d::follow`
-
-```rust
-pub fn follow(&mut self, moved: &Moved2d)
-```
-
-Stand at a move's endpoint and retain its timed path through this tick.
-
-```rust
-use thrum::prelude::*;
-fn step(at: &mut Transform2d, moved: &thrum::Moved2d) { at.follow(moved); }
-```
-
 ## `thrum::Transform3d`
 
 ```rust
@@ -47798,34 +47934,6 @@ Set the uniform scale.
 ```rust
 use thrum::prelude::*;
 assert_eq!(Transform3d::ORIGIN.scaled(2).scale, Num::from(2));
-```
-
-### `Transform3d::teleport`
-
-```rust
-pub fn teleport(&mut self, point: Vec3)
-```
-
-Move immediately to a different point. The next picture shows the entity there at once: it
-and a camera that follows it do not glide over the way between.
-```rust
-use thrum::prelude::*;
-let mut at = Transform3d::ORIGIN;
-at.teleport(vec3(3, 4, 5));
-assert_eq!(at.position, vec3(3, 4, 5));
-```
-
-### `Transform3d::follow`
-
-```rust
-pub fn follow(&mut self, moved: &Moved3d)
-```
-
-Stand at a move's endpoint and retain its timed path through this tick.
-
-```rust
-use thrum::prelude::*;
-fn step(at: &mut Transform3d, moved: &thrum::Moved3d) { at.follow(moved); }
 ```
 
 ### `Transform3d::turn_y`
@@ -50423,7 +50531,10 @@ A gust rides with the air. The height of the place is ignored.
 use thrum::prelude::*;
 #[derive(Component)] struct Kite;
 fn fly(weather: Res<Weather>, mut kites: Query<&mut Transform3d, With<Kite>>, tick: Tick) {
-    for at in &mut kites { at.position += weather.wind_at(at.position) * tick.dt(); }
+    for at in &mut kites {
+        let wind = weather.wind_at(at.position);
+        at.position += wind * tick.dt();
+    }
 }
 ```
 

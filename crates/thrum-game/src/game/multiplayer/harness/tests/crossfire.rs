@@ -69,7 +69,7 @@ fn for_all(
         };
         at.position.x += hand.walk.x / 10;
         if hand.shoot.pressed {
-            let shot = entities.spawn(shot(*player, *at));
+            let shot = entities.spawn(shot(*player, at.pose()));
             fired.send(Fired { shot });
         }
     }

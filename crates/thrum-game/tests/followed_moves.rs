@@ -9,6 +9,8 @@ pub(super) enum Mode {
     Follow,
     Written,
     Overwritten,
+    Replaced,
+    HelperOverwrite,
     CarryThenFollow,
     WrittenCarryThenFollow,
     FollowFromElsewhere,
@@ -70,6 +72,21 @@ fn advance(
         Mode::Overwritten => {
             at.follow(&moved);
             at.position = moved.position + vec2(0, 0.125);
+        }
+        Mode::Replaced => {
+            at.follow(&moved);
+            let mut pose = at.pose();
+            pose.position += vec2(0, 0.125);
+            at.replace(pose);
+        }
+        Mode::HelperOverwrite => {
+            fn overwrite(at: &mut Transform2d, pose: Transform2d) {
+                *at = pose;
+            }
+            at.follow(&moved);
+            let mut pose = at.pose();
+            pose.position += vec2(0, 0.125);
+            overwrite(at, pose);
         }
         _ => at.follow(&moved),
     }
@@ -171,7 +188,10 @@ fn the_slide_hits_only_the_watch_on_its_timed_wall_leg() -> Result {
     near(hit.mover_position.x, 1);
     near(hit.approach_speed, 3);
     assert!(run(true, Mode::Written, step, watch)?.0.is_none());
-    assert!(run(true, Mode::Overwritten, step, watch)?.0.is_none());
+    let overwritten = run(true, Mode::Overwritten, step, watch)?;
+    assert!(overwritten.0.is_none());
+    assert_eq!(run(true, Mode::Replaced, step, watch)?, overwritten);
+    assert_eq!(run(true, Mode::HelperOverwrite, step, watch)?, overwritten);
 
     let early = [vec2(-1, 2), vec2(9, 2)];
     let on_time = [vec2(-1, 2), vec2(2, 2)];

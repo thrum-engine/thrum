@@ -1,20 +1,38 @@
 #[cfg(not(thrum_flat))]
-use crate::Vec3;
+use crate::{Transform3d, Vec3};
 use std::{
     any::Any,
-    cell::RefCell,
     collections::BTreeMap,
     fmt::Debug,
     ops::{Add, Sub},
-    sync::{
-        Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use smallvec::SmallVec;
 
-use crate::{Entity, Num, Transform2d, Transform3d, Vec2, runtime::Candidate};
+use crate::{Entity, Num, Transform2d, Vec2, runtime::Candidate};
+
+/// The only stores a movement can reach in this invocation. The writer
+/// is borrowed while preparing and returning a projection. The authored
+/// callback and parallel workers receive only the individual edits.
+#[derive(Clone, Copy)]
+pub(crate) struct Writer<'a> {
+    tracking: bool,
+    two: &'a Mutex<<Vec2 as Point>::Rows>,
+    #[cfg(not(thrum_flat))]
+    three: &'a Mutex<<Vec3 as Point>::Rows>,
+}
+
+impl<'a> Writer<'a> {
+    pub(crate) const fn new(candidate: &'a Candidate) -> Self {
+        Self {
+            tracking: candidate.tracks_paths(),
+            two: &candidate.derived.space,
+            #[cfg(not(thrum_flat))]
+            three: &candidate.derived.space3d,
+        }
+    }
+}
 
 /// A position a path runs through, in the plane or in space, with the transform that holds it.
 pub(crate) trait Point:
@@ -26,9 +44,7 @@ pub(crate) trait Point:
     fn of(at: &Self::Transform) -> Self;
     fn set(self, at: &mut Self::Transform);
     fn toward(self, to: Self, fraction: Num) -> Self;
-    fn pending(writes: &Writes) -> &Pending<Self>;
-    fn prior(scope: &Scope) -> Option<&Paths<Self>>;
-    fn rows(candidate: &Candidate) -> MutexGuard<'_, Self::Rows>;
+    fn rows(writer: Writer<'_>) -> MutexGuard<'_, Self::Rows>;
 }
 
 /// The store that keeps the paths of one space for the current tick.
@@ -50,14 +66,8 @@ impl Point for Vec2 {
     fn toward(self, to: Self, fraction: Num) -> Self {
         self.lerp(to, fraction)
     }
-    fn pending(writes: &Writes) -> &Pending<Self> {
-        &writes.two
-    }
-    fn prior(scope: &Scope) -> Option<&Paths<Self>> {
-        scope.two.as_deref()
-    }
-    fn rows(candidate: &Candidate) -> MutexGuard<'_, Self::Rows> {
-        candidate.derived.space.lock().expect("transform paths")
+    fn rows(writer: Writer<'_>) -> MutexGuard<'_, Self::Rows> {
+        writer.two.lock().expect("transform paths")
     }
 }
 
@@ -75,14 +85,8 @@ impl Point for Vec3 {
     fn toward(self, to: Self, fraction: Num) -> Self {
         self.lerp(to, fraction)
     }
-    fn pending(writes: &Writes) -> &Pending<Self> {
-        &writes.three
-    }
-    fn prior(scope: &Scope) -> Option<&Paths<Self>> {
-        scope.three.as_deref()
-    }
-    fn rows(candidate: &Candidate) -> MutexGuard<'_, Self::Rows> {
-        candidate.derived.space3d.lock().expect("transform paths")
+    fn rows(writer: Writer<'_>) -> MutexGuard<'_, Self::Rows> {
+        writer.three.lock().expect("transform paths")
     }
 }
 
@@ -203,198 +207,148 @@ pub(crate) struct Update<P> {
 
 pub(crate) type Paths<P = Vec2> = BTreeMap<Entity, Traced<P>>;
 
-pub(crate) struct Pending<P> {
-    updates: Mutex<BTreeMap<usize, SmallVec<[Update<P>; 1]>>>,
-    active: AtomicBool,
+/// A single snapshot for the projection. Every row on every crew sees
+/// the same paths from earlier rules. It is dropped before the write pass.
+pub(crate) struct Prior<P> {
+    tracking: bool,
+    paths: Option<Arc<Paths<P>>>,
 }
 
-impl<P> Default for Pending<P> {
-    fn default() -> Self {
-        Self {
-            updates: Mutex::default(),
-            active: AtomicBool::new(false),
-        }
-    }
-}
-
-impl<P> Pending<P> {
-    fn clear(&self) {
-        if self.active.swap(false, Ordering::Relaxed) {
-            self.updates.lock().expect("transform path writes").clear();
-        }
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct Writes {
-    two: Pending<Vec2>,
-    #[cfg(not(thrum_flat))]
-    three: Pending<Vec3>,
-}
-
-impl Writes {
-    pub(crate) fn clear(&self) {
-        self.two.clear();
-        #[cfg(not(thrum_flat))]
-        self.three.clear();
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct Scope {
-    writes: Arc<Writes>,
-    two: Option<Arc<Paths<Vec2>>>,
-    #[cfg(not(thrum_flat))]
-    three: Option<Arc<Paths<Vec3>>>,
-}
-
-impl Scope {
-    pub(crate) fn new(candidate: &Candidate) -> Self {
-        fn prior<P: Point>(candidate: &Candidate) -> Option<Arc<Paths<P>>> {
-            let mut rows = P::rows(candidate);
+impl<P: Point> Prior<P> {
+    pub(crate) fn new(writer: Writer<'_>) -> Self {
+        let tracking = writer.tracking;
+        let paths = if tracking {
+            let mut rows = P::rows(writer);
             let paths = rows.paths();
             (!paths.is_empty()).then(|| Arc::clone(paths))
-        }
-        Self {
-            writes: Arc::clone(&candidate.derived.path_writes),
-            two: prior(candidate),
-            #[cfg(not(thrum_flat))]
-            three: prior(candidate),
-        }
-    }
-}
-
-thread_local! {
-    static WRITES: RefCell<Option<Scope>> = const { RefCell::new(None) };
-}
-
-pub(crate) fn writes() -> Option<Scope> {
-    WRITES.with(|writes| writes.borrow().clone())
-}
-
-pub(crate) fn scope<R>(scope: Scope, run: impl FnOnce() -> R) -> R {
-    struct Restore(Option<Scope>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            WRITES.with(|slot| slot.replace(self.0.take()));
-        }
-    }
-    if WRITES.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(&current.writes, &scope.writes))
-    }) {
-        return run();
-    }
-    let _restore = Restore(WRITES.with(|slot| slot.replace(Some(scope))));
-    run()
-}
-
-fn address<T>(at: &T) -> usize {
-    std::ptr::from_ref(at).addr()
-}
-
-/// Whether a component is a transform whose paths are kept.
-pub(crate) fn tracks<T: Any>() -> bool {
-    let id = std::any::TypeId::of::<T>();
-    id == std::any::TypeId::of::<Transform2d>() || id == std::any::TypeId::of::<Transform3d>()
-}
-
-pub(crate) fn lend<T: Any>(value: &T, entity: Entity) {
-    let value: &dyn Any = value;
-    if let Some(at) = value.downcast_ref::<Transform2d>() {
-        lend_transform::<Vec2>(at, entity);
-    }
-    #[cfg(not(thrum_flat))]
-    if let Some(at) = value.downcast_ref::<Transform3d>() {
-        lend_transform::<Vec3>(at, entity);
-    }
-}
-
-fn lend_transform<P: Point>(at: &P::Transform, entity: Entity) {
-    WRITES.with(|slot| {
-        if let Some(scope) = slot.borrow().as_ref()
-            && P::prior(scope).is_some_and(|prior| prior.contains_key(&entity))
-        {
-            let pending = P::pending(&scope.writes);
-            pending
-                .updates
-                .lock()
-                .expect("transform path writes")
-                .entry(address(at))
-                .or_default();
-            pending.active.store(true, Ordering::Relaxed);
-        }
-    });
-}
-
-fn record<P: Point>(at: &P::Transform, path: &Path<P>, replace: bool) {
-    WRITES.with(|slot| {
-        let slot = slot.borrow();
-        let Some(scope) = slot.as_ref() else { return };
-        let pending = P::pending(&scope.writes);
-        let prior = P::of(at);
-        let exceptional = replace || prior != path.start || !path.bends.is_empty();
-        if !exceptional && !pending.active.load(Ordering::Relaxed) {
-            return;
-        }
-        let mut updates = pending.updates.lock().expect("transform path writes");
-        let entry = if exceptional {
-            pending.active.store(true, Ordering::Relaxed);
-            Some(updates.entry(address(at)).or_default())
         } else {
-            updates.get_mut(&address(at))
+            None
         };
-        if let Some(entry) = entry {
-            entry.push(Update {
-                prior,
-                path: path.clone(),
-                replace,
-            });
+        Self { tracking, paths }
+    }
+
+    pub(crate) fn edits(&self, entity: Entity) -> Edits<P> {
+        if !self.tracking {
+            Edits::Off
+        } else if self
+            .paths
+            .as_ref()
+            .is_some_and(|paths| paths.contains_key(&entity))
+        {
+            Edits::Earlier
+        } else {
+            Edits::Straight
         }
-    });
+    }
 }
 
-pub(crate) fn follow<P: Point>(at: &mut P::Transform, path: &Path<P>, position: P) {
-    record(at, path, false);
-    position.set(at);
+/// A mutable transform keeps its own exceptional movements. A plain move
+/// spends no allocation and no worker ever needs to lock another's row.
+pub(crate) enum Edits<P> {
+    Off,
+    Straight,
+    Earlier,
+    Changed(Box<SmallVec<[Update<P>; 1]>>),
 }
 
-pub(crate) fn teleport<P: Point>(at: &mut P::Transform, point: P) {
-    record(at, &Path::straight(point, point), true);
-    point.set(at);
+impl<P: Point> Edits<P> {
+    fn record(&mut self, prior: P, path: &Path<P>, replace: bool) {
+        match self {
+            Self::Off => return,
+            Self::Straight if !replace && prior == path.start && path.bends.is_empty() => return,
+            Self::Changed(updates) => {
+                updates.push(Update {
+                    prior,
+                    path: path.clone(),
+                    replace,
+                });
+                return;
+            }
+            Self::Straight | Self::Earlier => {}
+        }
+        *self = Self::Changed(Box::new(smallvec::smallvec![Update {
+            prior,
+            path: path.clone(),
+            replace
+        }]));
+    }
+
+    pub(crate) fn follow(&mut self, at: &mut P::Transform, path: &Path<P>, position: P) {
+        self.record(P::of(at), path, false);
+        position.set(at);
+    }
+
+    pub(crate) fn teleport(&mut self, at: &mut P::Transform, point: P) {
+        self.record(P::of(at), &Path::straight(point, point), true);
+        point.set(at);
+    }
 }
 
-pub(crate) fn submit<T: Any>(value: &T, entity: Entity, candidate: &mut Candidate) {
+/// One lock, taken lazily during the existing column write pass. Only
+/// rows with edits or a path from an earlier rule enter the path store.
+pub(crate) struct Batch<'a, P: Point> {
+    writer: Writer<'a>,
+    rows: Option<MutexGuard<'a, P::Rows>>,
+}
+
+impl<'a, P: Point> Batch<'a, P> {
+    pub(crate) const fn new(writer: Writer<'a>) -> Self {
+        Self { writer, rows: None }
+    }
+
+    /// Return the number of row visits and fresh locks for this submission.
+    pub(crate) fn submit(
+        &mut self,
+        entity: Entity,
+        at: &P::Transform,
+        edits: Edits<P>,
+    ) -> (usize, usize) {
+        let updates = match edits {
+            Edits::Off | Edits::Straight => return (0, 0),
+            Edits::Earlier => None,
+            Edits::Changed(updates) => Some(*updates),
+        };
+        let mut locks = 0;
+        let rows = self.rows.get_or_insert_with(|| {
+            locks += 1;
+            P::rows(self.writer)
+        });
+        if updates.is_none() && !rows.paths().contains_key(&entity) {
+            return (1, locks);
+        }
+        let baseline = rows.start_position(entity);
+        let position = P::of(at);
+        let paths = Arc::make_mut(rows.paths());
+        apply(paths, entity, baseline, position, updates);
+        (1, locks)
+    }
+}
+
+/// A character can still take a raw transform to write ordinary fields.
+/// Such a write can shorten an earlier path, but never records a new one.
+pub(crate) fn overwrite<T: Any>(writer: Writer<'_>, entity: Entity, value: &T) {
+    if !writer.tracking {
+        return;
+    }
     let value: &dyn Any = value;
     if let Some(at) = value.downcast_ref::<Transform2d>() {
-        submit_transform::<Vec2>(at, entity, candidate);
+        Batch::<Vec2>::new(writer).submit(entity, at, Edits::Earlier);
     }
     #[cfg(not(thrum_flat))]
     if let Some(at) = value.downcast_ref::<Transform3d>() {
-        submit_transform::<Vec3>(at, entity, candidate);
+        Batch::<Vec3>::new(writer).submit(entity, at, Edits::Earlier);
     }
 }
 
-fn submit_transform<P: Point>(at: &P::Transform, entity: Entity, candidate: &Candidate) {
-    let pending = P::pending(&candidate.derived.path_writes);
-    if !pending.active.load(Ordering::Relaxed) {
-        return;
-    }
-    let mut rows = P::rows(candidate);
-    let updates = pending
-        .updates
-        .lock()
-        .expect("transform path writes")
-        .remove(&address(at));
-    if !rows.paths().contains_key(&entity) && updates.is_none() {
-        return;
-    }
-    let baseline = rows.start_position(entity);
-    let position = P::of(at);
-    let paths = Arc::make_mut(rows.paths());
+fn apply<P: Point>(
+    paths: &mut Paths<P>,
+    entity: Entity,
+    baseline: Option<P>,
+    position: P,
+    updates: Option<SmallVec<[Update<P>; 1]>>,
+) {
     let previous = paths.remove(&entity);
-    let Some(updates) = updates.filter(|updates| !updates.is_empty()) else {
+    let Some(updates) = updates else {
         if let Some(previous) = previous {
             keep_path(paths, entity, previous, baseline, position);
         }
@@ -509,6 +463,117 @@ mod tests {
             case.0,
             paths.len()
         );
+    }
+
+    #[test]
+    fn path_work_depends_on_edits_and_locks_once_per_column() {
+        use super::{Batch, Candidate, Prior, Writer};
+
+        for (tracking, changed, expected) in [
+            (false, 1024, (0, 0)),
+            (true, 0, (0, 0)),
+            (true, 1, (1, 1)),
+            (true, 1024, (1024, 1)),
+        ] {
+            let mut candidate = Candidate::default();
+            candidate.state.presentation = tracking;
+            let writer = Writer::new(&candidate);
+            let prior = Prior::<Vec2>::new(writer);
+            let mut batch = Batch::new(writer);
+            let mut work = (0, 0);
+            for i in 0..1024 {
+                let entity = Entity(i);
+                let mut pose = Transform2d::ORIGIN;
+                let mut edits = prior.edits(entity);
+                if i < changed {
+                    edits.teleport(&mut pose, vec2(3, 4));
+                }
+                pose.position.x += 1;
+                let (visits, locks) = batch.submit(entity, &pose, edits);
+                work.0 += visits;
+                work.1 += locks;
+            }
+            assert_eq!(work, expected);
+            drop(batch);
+            let prior = Prior::<Vec2>::new(writer);
+            let paths = prior.paths.as_deref();
+            assert_eq!(paths.map_or(0, super::Paths::len), expected.0);
+            for trace in paths.into_iter().flat_map(super::Paths::values) {
+                assert!(trace.cut);
+                assert_eq!(trace.path.start, vec2(3, 4));
+                assert_eq!(trace.path.end, vec2(4, 4));
+            }
+        }
+    }
+
+    #[derive(Component)]
+    struct Walker(u32);
+
+    fn ordinary_helper(at: &mut Transform2d) {
+        at.position.x += 1;
+    }
+
+    fn advance(at: &mut Moving2d, walker: u32) {
+        ordinary_helper(at);
+        if walker == 918 {
+            at.teleport(vec2(7, 8));
+            let mut pose = at.pose();
+            pose.position.y += 1;
+            at.replace(pose);
+        }
+    }
+
+    fn verify_cut(space: Space2d<'_>) {
+        let paths = &space.view.paths;
+        assert_eq!(paths.len(), 1);
+        let trace = paths.values().next().expect("one cut");
+        assert!(trace.cut);
+        assert_eq!(trace.path.start, vec2(7, 8));
+        assert_eq!(trace.path.end, vec2(7, 9));
+        assert_eq!(trace.pose, trace.path.end);
+    }
+
+    #[test]
+    fn parallel_edits_belong_to_one_projection_and_replay() -> Result {
+        fn scene(parallel: bool) -> Result<crate::TestGame> {
+            Game::new("Movement")
+                .max_entities(1024)
+                .scene(move |scene: &mut Scene| {
+                    scene.on_enter(|mut entities: Entities<'_>| {
+                        for i in 0..1024 {
+                            entities.spawn((
+                                Transform2d::ORIGIN,
+                                Collider2d::circle(0.1),
+                                Walker(i),
+                            ));
+                        }
+                    });
+                    scene.rules(move |mut rows: Query<'_, (&mut Transform2d, &Walker)>| {
+                        if parallel {
+                            rows.par_each(|(at, walker)| advance(at, walker.0));
+                        } else {
+                            for (at, walker) in &mut rows {
+                                advance(at, walker.0);
+                            }
+                        }
+                    });
+                    scene.rules(verify_cut);
+                })
+                .test()
+        }
+
+        let mut serial = scene(false)?;
+        let mut crew = scene(true)?;
+        serial.step()?;
+        crew.step()?;
+        assert_eq!(serial.digest(), crew.digest());
+        assert_eq!(crew.stored_paths(), 0);
+        crew.rewind(1)?;
+        assert_eq!(crew.stored_paths(), 0);
+        assert!(crew.replay_next()?);
+        assert_eq!(serial.digest(), crew.digest());
+        assert_eq!(crew.stored_paths(), 0);
+        Ok(())
     }
 
     #[test]

@@ -87,7 +87,7 @@ fn open_the_front_door(mut doors: Query<(&mut Door, &mut Transform3d, &Usable)>)
         if *usable == Usable::FrontDoor {
             door.swing = -Num::ONE;
             door.open = Num::ONE;
-            *at = door.pose();
+            at.replace(door.pose());
         }
     }
 }
@@ -170,7 +170,7 @@ struct Ground<'t> {
 
 fn walk(
     me: Entity,
-    at: &mut Transform3d,
+    at: &mut Moving3d,
     body: &Collider3d,
     sleeper: &mut Sleeper,
     walk: &Walk,
@@ -554,7 +554,7 @@ fn swing_doors(mut doors: Query<(&mut Door, &mut Transform3d, &mut Collider3d)>,
         if !door.wanted && space.within(door.middle(), num(0.45)).on((PEOPLE, thing::BEASTS)).any() {
             door.open = before;
         }
-        *at = door.pose();
+        at.replace(door.pose());
         // An open leaf stands in nobody's way. A walker plans through doors, and would wait behind the leaf for ever.
         *body = house::leaf(door.open < 0.6);
     }

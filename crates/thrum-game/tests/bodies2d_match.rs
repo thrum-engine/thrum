@@ -130,7 +130,7 @@ mod rules {
     }
 
     /// A kinematic character moves with the level's move and takes no Body2d.
-    pub(super) fn walk(at: &mut Transform2d, walk: &Walk, level: Level2d<'_>, tick: Tick) {
+    pub(super) fn walk(at: &mut Moving2d, walk: &Walk, level: Level2d<'_>, tick: Tick) {
         let step = vec2(*walk.x * 4 * tick.dt(), 0);
         let next = level
             .move_shape(at.position, &Collider2d::rect(0.8, 1.6), step)

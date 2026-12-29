@@ -169,7 +169,7 @@ fn wade(pace: Vec3, at: Vec3, water: WaterAt) -> Vec3 {
 
 /// Walk, wade, and swim where the water is over the shoulders.
 pub fn walk(
-    at: &mut Transform3d,
+    at: &mut Moving3d,
     walker: &mut Walker,
     shape: &Collider3d,
     steer: &Steer,

@@ -135,7 +135,7 @@ mod rules {
 
     fn climb(
         cook: &mut Cook,
-        at: &mut Transform3d,
+        at: &mut Moving3d,
         body: &Collider3d,
         legs: &Legs,
         level: Level3d<'_>,
@@ -240,7 +240,7 @@ mod rules {
 
     fn walk(
         cook: &mut Cook,
-        at: &mut Transform2d,
+        at: &mut Moving2d,
         body: &Collider2d,
         legs: &Legs,
         level: Level2d<'_>,

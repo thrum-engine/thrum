@@ -44,7 +44,7 @@ mod rules {
 
     pub(super) fn walk(
         me: Entity,
-        at: &mut Transform3d,
+        at: &mut Moving3d,
         shape: &Collider3d,
         walk: &Walk,
         space: Space3d<'_>,

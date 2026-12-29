@@ -47,7 +47,7 @@ mod rules {
 
     /// A kinematic character moves with the level's move and takes no Body3d.
     pub(super) fn walk(
-        at: &mut Transform3d,
+        at: &mut Moving3d,
         shape: &Collider3d,
         walk: &Walk,
         level: Level3d<'_>,

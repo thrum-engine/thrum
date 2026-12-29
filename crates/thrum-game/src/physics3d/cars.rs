@@ -595,7 +595,9 @@ impl Data for Car {
     }
 }
 impl crate::Component for Car {}
-impl crate::data::WritableComponent for Car {}
+impl crate::data::WritableComponent for Car {
+    type Edit = Self;
+}
 impl crate::data::FrameComponent for Car {}
 
 /// One of a car's numbers.

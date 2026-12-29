@@ -920,7 +920,10 @@ impl Weather {
     /// use thrum::prelude::*;
     /// #[derive(Component)] struct Kite;
     /// fn fly(weather: Res<Weather>, mut kites: Query<&mut Transform3d, With<Kite>>, tick: Tick) {
-    ///     for at in &mut kites { at.position += weather.wind_at(at.position) * tick.dt(); }
+    ///     for at in &mut kites {
+    ///         let wind = weather.wind_at(at.position);
+    ///         at.position += wind * tick.dt();
+    ///     }
     /// }
     /// ```
     pub fn wind_at(&self, point: Vec3) -> Vec3 {

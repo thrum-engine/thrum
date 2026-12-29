@@ -628,7 +628,10 @@ impl Data for Body3d {
     }
 }
 impl crate::Component for Body3d {}
-impl crate::data::WritableComponent for Body3d {}
+impl crate::data::WritableComponent for Body3d {
+    const BUFFERED: bool = true;
+    type Edit = Self;
+}
 impl crate::data::FrameComponent for Body3d {}
 
 /// What the step steps with: gravity and the report threshold, which a rule may change,
@@ -1072,7 +1075,7 @@ impl Attached {
             let (_, row, at, _) = bodies.get_mut(self.entity).expect("the row just read");
             *row = body;
             if now != own {
-                *at = now;
+                at.replace(now);
             }
         }
         now

@@ -164,7 +164,7 @@ pub(super) mod rules {
     }
 
     fn walk_when_up(
-        at: &mut Transform3d,
+        at: &mut Moving3d,
         walker: &mut Walker,
         shape: &Collider3d,
         body: &Ragdoll,
@@ -213,7 +213,7 @@ pub(super) mod rules {
     }
 
     fn walk(
-        at: &mut Transform3d,
+        at: &mut Moving3d,
         walker: &mut Walker,
         shape: &Collider3d,
         walk: &Walk,

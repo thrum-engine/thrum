@@ -352,12 +352,15 @@ fn run(mut runners: Query<'_, (&mut Runner, &mut Transform2d, &Collider2d)>, til
     }
 }
 
-fn respawn(at: &mut Transform2d, checkpoint: Vec2) {
+fn respawn(at: &mut Moving2d, checkpoint: Vec2) {
     at.teleport(checkpoint);
 }
 ```
 
-Notice:
+A query or `Single` asks for `&mut Transform2d`. The mutable item is a `&mut Moving2d`, which
+keeps the path for the rest of the tick. Ask for `&mut Moving2d` directly in a character control or
+helper that calls `follow` or `teleport`. Read and write `at.position` as usual. To copy all the fields
+use `at.pose()`. To replace them together use `at.replace(pose)`.
 
 - `move_shape(from, shape, step)` gives a `Move2d`. `.on(layers)` runs the move against those layers and
   gives a `Moved2d`: the end `position` and every contact.

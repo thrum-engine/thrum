@@ -69,7 +69,7 @@ mod rules {
     }
 
     pub(super) fn walk(
-        at: &mut Transform3d,
+        at: &mut Moving3d,
         hero: &mut Hero,
         shape: &Collider3d,
         walk: &Walk,

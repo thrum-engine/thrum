@@ -338,7 +338,7 @@ fn thief() -> impl Spawn {
 fn sneak(
     thief: &mut Thief,
     me: Entity,
-    at: &mut Transform3d,
+    at: &mut Moving3d,
     body: &Collider3d,
     sneak: &Sneak,
     night: Res<Night>,

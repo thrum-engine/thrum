@@ -4,6 +4,12 @@ use crate::{Error, Result};
 impl Game {
     /// Return the resolved rule slots for a successful headless check.
     ///
+    /// ```
+    /// use thrum::{Game, Scene};
+    /// let sketch = Game::new("Sketch").scene(|_: &mut Scene| {});
+    /// assert!(sketch.__checked_schedule().is_err());
+    /// ```
+    ///
     /// # Errors
     /// Reports the same startup failures as the playable game.
     #[doc(hidden)]

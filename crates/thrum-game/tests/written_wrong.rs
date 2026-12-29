@@ -178,3 +178,31 @@ fn main() { struck(Hit); let _: Result = Ok(()); }",
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn a_bare_pose_cannot_silently_discard_a_move_or_a_cut() {
+    let source = "
+fn cut(at: &mut Transform2d) { at.teleport(Vec2::ZERO); }
+fn move_on(at: &mut Transform3d, moved: &thrum::Moved3d) { at.follow(moved); }
+";
+    let stale = errors(source);
+    assert_eq!(stale.len(), 2, "{stale:#?}");
+    for (diagnostic, method, pose) in [
+        (&stale[0], "teleport", "Transform2d"),
+        (&stale[1], "follow", "Transform3d"),
+    ] {
+        assert!(
+            diagnostic.contains(method) && diagnostic.contains(pose),
+            "{diagnostic}"
+        );
+    }
+    let corrected = source.replace("Transform", "Moving");
+    let output = crate::support::check_game(&format!(
+        "use thrum::prelude::*;\n{corrected}\nfn main() {{}}\n"
+    ));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

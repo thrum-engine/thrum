@@ -171,7 +171,7 @@ fn spin(at: &mut Transform2d, tick: Tick) {
     at.turn += Angle::turns(num(0.25)) * tick.dt();
 }
 
-fn portal(at: &mut Transform2d) {
+fn portal(at: &mut Moving2d) {
     if at.position.x > 20 {
         at.teleport(vec2(-20, at.position.y));
     }

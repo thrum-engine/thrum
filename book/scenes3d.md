@@ -212,7 +212,7 @@ A frame function changes the camera through `Screen<Camera3d>`: its `fov` in deg
 `distance` and `near` are fields. So are `yaw` and `pitch`, the degrees it turns to the left and up on top
 of the player's look, for a recoil that moves the aim. `kick` and `nudge` are
 [only seen](feel.md#kick-the-camera). `shake`, `cut`, `ease_to` and `follow` are the calls that
-[effects](effects.md) teach for a `Camera2d`. Teleport a character with `Transform3d::teleport` and the
+[effects](effects.md) teach for a `Camera2d`. Teleport a character with `Moving3d::teleport` and the
 camera lands with it.
 
 ### Say where a look starts, and take the view for a moment

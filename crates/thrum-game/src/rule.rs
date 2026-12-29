@@ -298,7 +298,6 @@ macro_rules! compile_rule {
         let name = type_name::<$f>();
         let stream = list.0.random_parameter().map_or(0, |_| stream(name));
         let loan_types = list.0.loan_types();
-        let writes_paths = list.0.writes_transforms();
         let family = list.0.reads_family();
         let callback = callback!($mode, $function);
         Invocation {
@@ -341,24 +340,13 @@ macro_rules! compile_rule {
                         context.bindings.prepare_loans(world, &loan_types, loans);
                     }
                     let read = ReadContext { loans: Some(loans), ..read };
-                    let tracks_paths = writes_paths && read.candidate.tracks_paths();
                     let output = crate::fault::caught(|| {
-                        let mut call = || {
-                            $(let $value = $parameter::item(&mut state.$index, &read);)*
-                            invoke!($mode, callback, $($value),*)
-                        };
-                        if tracks_paths {
-                            crate::space::path::scope(crate::space::path::Scope::new(read.candidate), call)
-                        } else {
-                            call()
-                        }
+                        $(let $value = $parameter::item(&mut state.$index, &read);)*
+                        invoke!($mode, callback, $($value),*)
                     });
                     loans.clear();
                     let journal = Ok(());
                     $(let journal = journal.and($parameter::journal(&mut state.$index, context));)*
-                    if tracks_paths {
-                        context.candidate.derived.path_writes.clear();
-                    }
                     let output = output?;
                     journal?;
                     $($parameter::write(&mut state.$index, context)?;)*

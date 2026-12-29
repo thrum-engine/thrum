@@ -829,5 +829,7 @@ impl std::fmt::Debug for Ragdoll {
 }
 
 impl crate::Component for Ragdoll {}
-impl crate::data::WritableComponent for Ragdoll {}
+impl crate::data::WritableComponent for Ragdoll {
+    type Edit = Self;
+}
 impl crate::data::FrameComponent for Ragdoll {}

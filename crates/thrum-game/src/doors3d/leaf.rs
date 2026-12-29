@@ -79,8 +79,8 @@ pub(super) fn step(
         row.turn(&near, &level, dt, &mut used);
     }
     for (row, (_, door, at, collider)) in rows.into_iter().zip(leaves.iter_mut()) {
-        if *at != row.door.posed {
-            *at = row.door.posed;
+        if at.pose() != row.door.posed {
+            at.replace(row.door.posed);
         }
         if let Some(collider) = collider
             && row.door.yields != row.yielded
