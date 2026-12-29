@@ -966,7 +966,7 @@ target_cost = "Small native/test dependency; surface configuration waits only on
 [external_dependencies.blake3]
 requirement = "=1.8.7"
 license = "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"
-purpose = "G5 content addresses for cooked products, manifests, sources and cook actions; river file keys"
+purpose = "G5 content addresses for cooked products, manifests, sources and cook actions; river file keys and the Keep source comparison"
 target_cost = "Runtime: one hash per HEAD/manifest name check and optional product verification; NEON/AVX2/AVX-512 selected internally. Cooker adds the rayon feature for multi-core hashing of large sources"
 
 [external_dependencies.base64]

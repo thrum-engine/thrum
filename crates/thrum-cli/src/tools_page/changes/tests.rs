@@ -332,6 +332,7 @@ fn a_full_list_says_that_it_misses_the_next_change() {
             id: 0,
             what,
             steps: vec![super::Step {
+                rev: 0,
                 by: "mcp".into(),
                 from: 1.into(),
                 to: 2.into(),

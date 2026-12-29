@@ -41,10 +41,32 @@ pub(crate) enum Errand {
     Running,
 }
 
+#[derive(PartialEq, Eq)]
+struct WriteStamp {
+    modified: Option<SystemTime>,
+    bytes: u64,
+    #[cfg(unix)]
+    file: (u64, i64, i64),
+}
+
+impl WriteStamp {
+    fn read(path: &Path) -> Option<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt as _;
+        let data = fs::metadata(path).ok()?;
+        Some(Self {
+            modified: data.modified().ok(),
+            bytes: data.len(),
+            #[cfg(unix)]
+            file: (data.ino(), data.ctime(), data.ctime_nsec()),
+        })
+    }
+}
+
 /// The game's source, as it is and as it was while this tool has run.
 struct Desk {
     game: PathBuf,
-    stamp: Vec<(PathBuf, Option<SystemTime>, u64)>,
+    stamp: Vec<(PathBuf, Option<WriteStamp>)>,
     sources: Option<Sources>,
     /// Every edition of the source since this tool started. One that is the same in a file shares it.
     editions: Vec<BTreeMap<PathBuf, Arc<str>>>,
@@ -71,10 +93,8 @@ impl Desk {
         let stamp: Vec<_> = files
             .into_iter()
             .map(|path| {
-                let meta = fs::metadata(&path).ok();
-                let (written, long) =
-                    meta.map_or((None, 0), |meta| (meta.modified().ok(), meta.len()));
-                (path, written, long)
+                let written = WriteStamp::read(&path);
+                (path, written)
             })
             .collect();
         if self.sources.is_none() || stamp != self.stamp {
@@ -311,7 +331,18 @@ fn run(errand: Errand, broker: &Mutex<Broker>, mut desk: Option<&mut Desk>) {
                     let mut event = asked.what.json();
                     event["kept"] = answer.clone();
                     broker.changed(&client, event);
-                    if let What::Scene { .. } = asked.what {
+                    if let What::Scene { .. } = asked.what
+                        && !broker
+                            .changes
+                            .stand
+                            .iter()
+                            .any(|entry| entry.what == asked.what)
+                        && !broker
+                            .changes
+                            .taking
+                            .iter()
+                            .any(|entry| entry.what == asked.what)
+                    {
                         let mut request = asked.what.set(&asked.last().to);
                         // The source has it now, so the scene has it from there.
                         request["hold"] = false.into();
@@ -376,9 +407,27 @@ fn write(
     }
     let sources = desk.and_then(|desk| desk.sources.as_ref());
     let sources = sources.ok_or_else(|| cannot("its source is not here".into()))?;
-    sources
-        .put(spot, &new)
+    let keep_rev = change.id;
+    let staged = sources
+        .stage(spot, &new)
         .map_err(|why| cannot(why.to_string()))?;
+    // The disk lock is acquired first. Nobody holds the broker while waiting, parsing,
+    // writing or syncing the candidate. Serialize the final comparison and rename with undo.
+    let mut broker = broker.lock().expect("tools broker");
+    if !broker
+        .changes
+        .stand
+        .iter()
+        .any(|entry| entry.id == keep_rev && entry.what == change.what)
+        || broker
+            .changes
+            .taking
+            .iter()
+            .any(|pending| pending.what == change.what)
+    {
+        return Err(Refusal::new("changed-since", broker.changes.gone(keep_rev)));
+    }
+    staged.publish().map_err(|why| cannot(why.to_string()))?;
     let kept = Kept {
         what: change.what.clone(),
         by: change.last().by.clone(),
@@ -386,25 +435,20 @@ fn write(
         to: new.trim().into(),
         at: spot.at(),
     };
-    let mut broker = broker.lock().expect("tools broker");
     let changes = &mut broker.changes;
-    // Whoever changed it while it was written has a change of his own now, from here.
-    if let Some(at) = changes
-        .stand
-        .iter()
-        .position(|other| other.what == change.what)
-    {
-        if changes.stand[at].id == change.id {
-            changes.stand.remove(at);
-        } else {
-            let stands = &mut changes.stand[at];
-            stands.steps.retain(|step| step.by != change.last().by);
-            stands.said = None;
-            if stands.steps.is_empty() {
-                changes.stand.remove(at);
-            }
+    changes.stand.retain_mut(|other| {
+        if other.what != change.what {
+            return true;
         }
-    }
+        other.steps.retain(|step| step.rev > keep_rev);
+        let Some(first) = other.steps.first_mut() else {
+            return false;
+        };
+        first.from = to.clone();
+        other.said = None;
+        other.warned = None;
+        !super::same(&other.last().to, to)
+    });
     if changes.kept.len() == TOLD {
         changes.kept.pop_front();
     }
@@ -498,4 +542,47 @@ mod tests {
             "they changed places"
         );
     }
+}
+
+#[test]
+fn a_newer_drag_from_the_same_page_cancels_the_prepared_keep() {
+    let root = thrum_test_support::Scratch::new("new-drag");
+    fs::create_dir_all(root.join("src")).unwrap();
+    let path = root.join("src/lib.rs");
+    let start =
+        "#[derive(Settings)]\nstruct Feel {#[slider(4.0..=14.0, default = 8.0)] jump: Num,}";
+    fs::write(&path, start).unwrap();
+    let mut desk = Desk::new(root.path().to_owned());
+    let spot = desk
+        .look()
+        .unwrap()
+        .setting("feel.jump", &json!({}))
+        .unwrap();
+    let step = super::Step {
+        rev: 1,
+        by: "page".into(),
+        from: json!(8.0),
+        to: json!(9.0),
+    };
+    let asked = Change {
+        id: 1,
+        what: What::Setting("feel.jump".into()),
+        steps: vec![step],
+        held: json!({}),
+        made: Value::Null,
+        now: None,
+        gone: false,
+        said: None,
+        warned: None,
+    };
+    let mut later = asked.clone();
+    later.id = 2;
+    later.steps[0].rev = 2;
+    later.steps[0].to = json!(10.0);
+    let broker = Mutex::new(Broker::default());
+    broker.lock().unwrap().changes.stand.push(later);
+    let refused = write(&asked, &spot, &broker, Some(&desk)).is_err();
+    let read = fs::read_to_string(path).unwrap();
+    let pending = broker.lock().unwrap().changes.stand.len();
+    assert!(refused && pending == 1 && read == start);
 }

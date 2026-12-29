@@ -5,6 +5,7 @@
 //! is refused with the place where it comes from.
 
 mod names;
+mod replacement;
 mod style;
 #[cfg(test)]
 mod tests;
@@ -18,7 +19,7 @@ use std::{
 use serde_json::Value;
 use syn::{Attribute, Expr, Fields, Meta, Token, spanned::Spanned as _, visit::Visit};
 
-use crate::{Result, catalog, fs};
+use crate::{Result, catalog};
 
 /// A game's own Rust files.
 pub(crate) struct Sources {
@@ -36,6 +37,7 @@ struct File {
     path: PathBuf,
     text: String,
     rust: syn::File,
+    version: replacement::Version,
 }
 
 /// The mark that some editors put before a text, and the text, which is all that a place in it counts.
@@ -163,12 +165,18 @@ impl Sources {
             if path.extension().is_none_or(|kind| kind != "rs") || path.ends_with("src/art.rs") {
                 continue;
             }
-            let text = marked(&fs::read_to_string(&path)?).1.to_owned();
+            let (whole, version) = replacement::read(&path)?;
+            let text = marked(&whole).1.to_owned();
             let path = path.strip_prefix(game).unwrap_or(&path).to_owned();
             match syn::parse_file(&text) {
                 Ok(rust) => {
                     names.visit_file(&rust);
-                    files.push(File { path, text, rust });
+                    files.push(File {
+                        path,
+                        text,
+                        rust,
+                        version,
+                    });
                 }
                 Err(_) => broken = Some(path),
             }
@@ -301,40 +309,6 @@ impl Sources {
             path: quote_path(&path.path),
             choices: choices.collect(),
         })
-    }
-
-    /// Put `new` where the spot is, if the file still says what it said, and leave the rest alone.
-    pub(crate) fn put(&self, spot: &Spot, new: &str) -> Result<()> {
-        let path = self.root.join(&spot.file);
-        // An editor that writes through a link keeps the link.
-        let path = fs::canonicalize(&path)?;
-        let all = fs::read_to_string(&path)?;
-        let (mark, text) = marked(&all);
-        let known = self.files.iter().find(|file| file.path == spot.file);
-        if known.is_none_or(|known| known.text != text) {
-            return Err(format!(
-                "{} was saved while this was written. Keep it once more",
-                spot.file.display()
-            )
-            .into());
-        }
-        let after = [
-            mark,
-            &text[..spot.range.start],
-            new,
-            &text[spot.range.end..],
-        ]
-        .concat();
-        syn::parse_file(&after)
-            .map_err(|why| format!("{} would not be Rust with {new}: {why}", spot.at()))?;
-        let staged = path.with_extension(format!("rs-{}", std::process::id()));
-        fs::write(&staged, &after)?;
-        let same = fs::set_permissions(&staged, fs::metadata(&path)?.permissions());
-        let put = same.and_then(|()| fs::rename(&staged, &path));
-        if put.is_err() {
-            drop(fs::remove_file(&staged));
-        }
-        Ok(put?)
     }
 }
 

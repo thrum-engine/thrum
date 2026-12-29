@@ -198,6 +198,7 @@ impl What {
 /// One turn of one hand on a value.
 #[derive(Clone, Debug)]
 struct Step {
+    rev: u64,
     by: String,
     from: Value,
     to: Value,
@@ -504,6 +505,7 @@ impl Changes {
                 id,
                 what,
                 steps: vec![Step {
+                    rev: id,
                     by: client.clone(),
                     from,
                     to,
@@ -530,11 +532,17 @@ impl Changes {
             // Somebody else's step may have come between, which goes with it.
             let to = change.steps.iter().rposition(|step| same(&step.from, &to));
             change.steps.truncate(to.unwrap_or(0));
+            if let Some(last) = change.steps.last_mut() {
+                last.rev = id;
+            }
         } else if change.last().by == client {
-            change.steps.last_mut().expect("a step").to = to;
+            let last = change.steps.last_mut().expect("a step");
+            last.rev = id;
+            last.to = to;
         } else {
             let from = change.last().to.clone();
             change.steps.push(Step {
+                rev: id,
                 by: client.clone(),
                 from,
                 to,

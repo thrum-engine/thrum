@@ -4,6 +4,12 @@ use thrum_test_support::Scratch;
 use super::{Sources, Spot, Thing};
 use crate::fs;
 
+impl Sources {
+    fn put(&self, spot: &Spot, new: &str) -> crate::Result<()> {
+        self.stage(spot, new)?.publish()
+    }
+}
+
 const RULES: &str = r#"use thrum::prelude::*;
 
 #[derive(Settings)]
@@ -110,7 +116,14 @@ fn made(like: &str) -> Thing {
 /// The line that a value was on, as it is once the value is kept.
 fn kept(root: &Scratch, sources: &Sources, spot: &Spot, to: &Value) -> String {
     let before = fs::read_to_string(root.join(&spot.file)).unwrap();
-    sources.put(spot, &spot.write(to).unwrap()).unwrap();
+    // Every call below restores the original bytes with a new inode and write time.
+    assert!(
+        sources
+            .texts()
+            .any(|(path, text)| path == spot.file && text == before)
+    );
+    let current = Sources::read(root.path()).unwrap();
+    current.put(spot, &spot.write(to).unwrap()).unwrap();
     let after = fs::read_to_string(root.join(&spot.file)).unwrap();
     let changed: Vec<_> = after
         .lines()
@@ -606,4 +619,63 @@ fn the_mark_before_a_text_moves_no_place() {
     let wanted = RULES.replace("default = 5.0", "default = 3.5");
     let after = fs::read_to_string(&path).unwrap();
     assert_eq!(after.strip_prefix('\u{feff}'), Some(&*wanted));
+}
+
+#[test]
+fn keep_checks_the_editor_again_after_staging() {
+    for same_bytes in [false, true] {
+        let (root, sources) = game();
+        let path = root.join("src/rules.rs");
+        let spot = sources.setting("feel.speed", &json!({})).unwrap();
+        let staged = sources.stage(&spot, "3.0").unwrap();
+        let time = fs::metadata(&path).unwrap().modified().unwrap();
+        let edited = if same_bytes {
+            RULES.to_owned()
+        } else {
+            RULES.replace("default = 5.0", "default = 7.0")
+        };
+        if same_bytes {
+            let swap = path.with_extension("editor");
+            fs::write(&swap, &edited).unwrap();
+            fs::rename(&swap, &path).unwrap();
+        } else {
+            fs::write(&path, &edited).unwrap();
+        }
+        fs::open(&path).unwrap().set_modified(time).unwrap();
+        if !same_bytes || cfg!(unix) {
+            assert!(staged.publish().is_err());
+        } else {
+            drop(staged);
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+        assert!(fs::read_dir(root.join("src")).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".tmp.")
+        }));
+    }
+}
+
+#[test]
+fn cooperating_writers_share_the_lock_across_rename() {
+    let (root, sources) = game();
+    let spot = sources.setting("feel.speed", &json!({})).unwrap();
+    let staged = sources.stage(&spot, "3.0").unwrap();
+    let folder = root.path().to_owned();
+    let (sent, ready) = std::sync::mpsc::channel();
+    let other = std::thread::spawn(move || {
+        let sources = Sources::read(&folder).unwrap();
+        let spot = sources.setting("feel.speed", &json!({})).unwrap();
+        sent.send(()).unwrap();
+        sources.put(&spot, "4.0").is_err()
+    });
+    ready.recv().unwrap();
+    staged.publish().unwrap();
+    assert!(other.join().unwrap());
+    assert_eq!(
+        fs::read_to_string(root.join("src/rules.rs")).unwrap(),
+        RULES.replace("default = 5.0", "default = 3.0")
+    );
 }
