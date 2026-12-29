@@ -1,8 +1,8 @@
 # Findings at `822bd8f`
 
-Start with [saved games](../../FAULTS.md#saved-games) and [export](../../FAULTS.md#tools). Both can lose
-something the maker or player cannot recreate. Check the original bytes after the operation as well as
-the reported result.
+For the original saved-game reports, search the [catalogue](catalog.json) for the affected slot or path.
+See [tools and export](../../FAULTS.md#tools) for outstanding issues. Check the original bytes after an
+operation as well as the reported result.
 
 The review stopped after **332 of 1,578 initial readings** at
 `822bd8fe4f97d0acee6c1136e00b633a391b15ee`. The reviewers returned **3,195 candidates**.
