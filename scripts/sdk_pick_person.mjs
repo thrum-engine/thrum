@@ -85,10 +85,15 @@ try {
     })()`);
 
     // Where everybody is, from a client of its own.
+    const launch = await fetch(new URL("/__thrum/launch", tools), {
+        headers: {"X-Thrum-Client": "mcp"},
+    });
+    assert(launch.ok, "the tools launch accepts the local agent");
+    const authorization = await launch.text();
     const places = new Map();
     let last = 0;
     const poll = async (requests = []) => {
-        const response = await fetch(new URL("poll", tools), {method: "POST", headers: {Origin: new URL(tools).origin},
+        const response = await fetch(new URL("poll", tools), {method: "POST", headers: {Origin: new URL(tools).origin, Authorization: authorization},
             body: JSON.stringify({client: "pointer", requests})});
         const {events} = await response.json();
         for (const event of events) {

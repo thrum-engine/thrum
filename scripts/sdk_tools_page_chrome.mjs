@@ -38,9 +38,14 @@ async function readFile(file) {
     });
 }
 const origin = new URL(url).origin;
+const launch = await fetch(new URL("/__thrum/launch", url), {
+    headers: {"X-Thrum-Client": "mcp"},
+});
+assert(launch.ok, "the tools launch accepts the local agent");
+const authorization = await launch.text();
 const pollDev = async (client, requests = [], close = false) => {
     const response = await fetch(new URL("poll", url), {
-        method: "POST", headers: {Origin: origin},
+        method: "POST", headers: {Origin: origin, Authorization: authorization},
         body: JSON.stringify({client, requests, close}),
     });
     if (!response.ok) throw new Error(`Dev poll returned ${response.status}`);

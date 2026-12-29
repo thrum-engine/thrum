@@ -148,6 +148,9 @@ def lobby_picture(folder, child, output, label, *text):
 
 
 def dev_reads(url, output):
+    attach = Request(f"{url}/__thrum/launch", headers={"X-Thrum-Client": "mcp"})
+    with urlopen(attach, timeout=5) as response:
+        authorization = response.read().decode("ascii")
     requests = [
         {"id": 1, "request": "entities", "group": {"by": "component", "name": "Hero"},
          "components": ["Hero"], "limit": 4},
@@ -157,7 +160,7 @@ def dev_reads(url, output):
 
     def poll(pending=(), close=False):
         body = json.dumps({"client": "crowd-match-proof", "requests": pending, "close": close})
-        request = Request(f"{url}/poll", data=body.encode(), headers={"Origin": url})
+        request = Request(f"{url}/poll", data=body.encode(), headers={"Origin": url, "Authorization": authorization})
         with urlopen(request, timeout=5) as response:
             for event in json.load(response)["events"]:
                 if event.get("id") in (1, 2):

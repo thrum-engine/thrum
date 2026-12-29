@@ -234,7 +234,9 @@ def proof(target, output, folder, keys_only, *, smoke=False):
             proof_key_bindings(tool, opener, game, env, output, log)
             return
         with process(launch_log, [tool, "run", *capture_args], game, launch_env) as launched:
-            wait_for(marker.is_file, "the loopback tools server", launched)
+            # A fresh web install builds the host and wasm precompiled sets before
+            # publishing its marker. Keep the shorter timeouts for runtime events.
+            wait_for(marker.is_file, "the loopback tools server", launched, seconds=480 if native else 1800)
             url = marker.read_text() + "/"
             if target == "mac-metal":
                 pid = game_pid(launched)
