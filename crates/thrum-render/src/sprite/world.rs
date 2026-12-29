@@ -176,7 +176,7 @@ pub(super) struct WorldRow {
     pub(super) previous: SpritePose,
     pub(super) ordered: OrderedRow,
     pub(super) moving: bool,
-    has_history: bool,
+    in_order: bool,
 }
 
 impl WorldRow {
@@ -380,7 +380,10 @@ impl SpriteSink<'_> {
             previous,
             ordered,
             moving: previous.differs_from(row),
-            has_history: old.is_some(),
+            // An extracted pose can precede the very first upload, or
+            // two source ticks can pass before the next sheet sync.
+            in_order: old.is_some()
+                && self.world.ordered_revision.checked_add(1) == Some(self.world.revision),
         });
         self.world.visited.push(slot);
         true
@@ -503,7 +506,7 @@ impl SpriteWorld {
     ) {
         let full = self.full_revision;
         let refresh = |row: &mut WorldRow| {
-            row.has_history |= same_tick;
+            row.in_order |= same_tick;
             match row.ordered.picture {
                 PictureAllowance::Art => {
                     row.bound_picture_appearance(picture_extents);
@@ -569,7 +572,7 @@ impl SpriteWorld {
         let revision = self.revision;
         self.order.retain(|slot| {
             self.slots[*slot as usize].is_some_and(|row| {
-                row.revision >= full && (row.revision < revision || row.has_history)
+                row.revision >= full && (row.revision < revision || row.in_order)
             })
         });
 
@@ -592,7 +595,7 @@ impl SpriteWorld {
             self.visited
                 .iter()
                 .copied()
-                .filter(|slot| !row(*slot).has_history),
+                .filter(|slot| !row(*slot).in_order),
         );
         if !self.fresh.is_empty() {
             self.fresh.sort_unstable_by(compare);
@@ -637,4 +640,54 @@ pub(super) fn merge_order(
         out.push(*slot);
     }
     out.extend_from_slice(additions);
+}
+
+#[test]
+fn an_unordered_cooked_pose_survives_the_first_upload() {
+    let mut scene = SpriteScene::empty(0);
+    scene.add_cooked_sheet("hero").unwrap();
+    scene.world_capacity = 4;
+    scene.order_band = 1.0;
+    let mut world = SpriteWorld::new(4);
+    let at = |tick| SourceTick {
+        epoch: 3,
+        timeline: 1,
+        tick,
+    };
+    let draw = |sink: &mut SpriteSink<'_>, slot: u32, x: f64| {
+        sink.push(
+            slot,
+            2,
+            u128::from(slot) + 1,
+            SpriteRow::new(0, [x, f64::from(slot) * 2.0]),
+        );
+    };
+    for tick in 1..=6 {
+        world.extract(&scene, at(tick), [1.0; 2], |sink| {
+            assert_eq!(
+                sink.retain_unchanged(at(tick - 1)),
+                matches!(tick, 3 | 4 | 6)
+            );
+            draw(sink, 1, if tick == 1 { 1.0 } else { 2.0 });
+            if tick >= 4 || tick == 1 {
+                draw(sink, 2, 1.0);
+            }
+        });
+        if tick == 1 || tick == 4 {
+            continue;
+        }
+        world.refresh_bounds(&scene, false, true, [1.0; 2], |_| None);
+        world.order_tick(scene.order_band);
+        assert_eq!(
+            world.order,
+            if tick < 4 { vec![1] } else { vec![2, 1] },
+            "tick {tick}"
+        );
+        if tick == 2 {
+            assert!(world.row(1).moving);
+        }
+        world.refresh_bounds(&scene, true, true, [1.0; 2], |_| None);
+        world.order_tick(scene.order_band);
+        assert_eq!(world.order.len(), if tick < 4 { 1 } else { 2 });
+    }
 }

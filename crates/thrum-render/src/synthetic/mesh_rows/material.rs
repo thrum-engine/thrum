@@ -122,12 +122,17 @@ impl RowMaterials {
         self.committed.clear();
         for binding in &previous.committed {
             let rebuilt = binding.as_ref().map(|binding| {
-                self.committed
+                // Reuse a group per texture, but inherit the tint of this
+                // particular material. Rows sharing a texture can differ.
+                let mut rebuilt = self
+                    .committed
                     .iter()
                     .flatten()
                     .find(|bound| bound.view == binding.view)
                     .cloned()
-                    .unwrap_or_else(|| self.bind(device, layout, &binding.view))
+                    .unwrap_or_else(|| self.bind(device, layout, &binding.view));
+                rebuilt.mean_rgb = binding.mean_rgb;
+                rebuilt
             });
             self.committed.push(rebuilt);
         }
@@ -201,4 +206,71 @@ impl RowMaterials {
                 RowMaterial::Bound(&binding.group)
             })
     }
+}
+
+#[test]
+fn replacing_visuals_retains_each_committed_hit_tint_with_shared_images() {
+    let (device, _queue) = thrum_test_support::device_without_gpu();
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &crate::binding::scene_material_entries(),
+    });
+    let view = device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 2,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default());
+    let fresh = || RowMaterials {
+        table: device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: crate::abi::MATERIAL_BYTES as u64,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        }),
+        sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        }),
+        defaults: vec![view.clone(); 4],
+        declared: vec![true; 3],
+        committed: Vec::new(),
+        pending: Vec::new(),
+        serial: None,
+        switching: false,
+    };
+    let mut previous = fresh();
+    let tints = [Some([0.25, 0.5, 0.25]), None, Some([0.5, 0.75, 1.0])];
+    for tint in tints {
+        let mut row = previous.bind(&device, &layout, &view);
+        row.mean_rgb = tint;
+        previous.pending.push(Some(row));
+    }
+    previous.switching = true;
+    previous.submitted();
+    let mut next = fresh();
+    next.inherit(&previous, &device, &layout);
+    for (row, want) in tints.into_iter().enumerate() {
+        let id = MeshId::selected(row).unwrap();
+        assert_eq!(previous.base_colour_mean(id), want);
+        assert_eq!(next.base_colour_mean(id), want);
+    }
+    assert_eq!(
+        next.committed[0].as_ref().unwrap().group,
+        next.committed[2].as_ref().unwrap().group
+    );
+    assert_ne!(
+        next.committed[0].as_ref().unwrap().group,
+        previous.committed[0].as_ref().unwrap().group
+    );
 }
