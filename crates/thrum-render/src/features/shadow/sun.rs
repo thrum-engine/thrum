@@ -1,6 +1,6 @@
 //! Receiver-side Sun caster admission before fitting the shadow maps.
 
-use super::ShadowBounds;
+use super::bounds::ShadowBounds;
 
 /// The camera's finite receiver frustum extruded toward the Sun. Built without
 /// caster depth so it can select contributors before the cascades are fitted.
@@ -74,15 +74,8 @@ impl SunCasterVolume {
     /// Keep a caster if its bounds can send a shadow toward a visible receiver.
     #[must_use]
     pub fn overlaps(&self, bounds: ShadowBounds) -> bool {
-        !self.planes.iter().any(|plane| {
-            let (_, high) = bounds.depth_interval(plane.truncate().to_array());
-            let magnitude = glam::Vec3::from_array(bounds.min)
-                .abs()
-                .max(glam::Vec3::from_array(bounds.max).abs());
-            let guard =
-                32.0 * f32::EPSILON * (magnitude.dot(plane.truncate().abs()) + plane.w.abs() + 1.0);
-            high + plane.w < -guard
-        })
+        // A swept frustum includes the rounding of its extruded silhouette edges.
+        bounds.overlaps_planes(&self.planes, 32.0)
     }
 
     // A plane that can cut the refracted extrusion is no longer a valid
@@ -116,62 +109,6 @@ pub enum SunLayerKey {
         /// Sample within this cascade.
         sample: usize,
     },
-}
-
-/// Orthographic footprint available before contributions choose caster depth.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SunLayer {
-    /// Matches the draw callback's layer key.
-    pub key: SunLayerKey,
-    /// World metres covered by one viewport texel.
-    pub metres_per_texel: f32,
-    planes: [glam::Vec4; 4],
-}
-
-impl SunLayer {
-    /// Tests only the four lateral planes, including touching bounds at any depth.
-    #[must_use]
-    pub fn overlaps(&self, bounds: ShadowBounds) -> bool {
-        bounds.overlaps_planes(&self.planes)
-    }
-}
-
-/// Active draws in pass order, stored inline for the duration of upload.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SunLayers<const N: usize> {
-    layers: [SunLayer; N],
-    len: usize,
-}
-
-impl<const N: usize> Default for SunLayers<N> {
-    fn default() -> Self {
-        Self {
-            layers: [SunLayer {
-                key: SunLayerKey::Height,
-                metres_per_texel: 0.0,
-                planes: [glam::Vec4::ZERO; 4],
-            }; N],
-            len: 0,
-        }
-    }
-}
-
-impl<const N: usize> SunLayers<N> {
-    /// This recording's active layers. Idle and disabled maps have no entries.
-    #[must_use]
-    pub fn as_slice(&self) -> &[SunLayer] {
-        &self.layers[..self.len]
-    }
-
-    pub(crate) fn push(&mut self, draw: &super::SecondaryShadowCascade, viewport: u32) {
-        let [a, b, c, d, _, _] = draw.planes;
-        self.layers[self.len] = SunLayer {
-            key: draw.key,
-            metres_per_texel: draw.lateral_width_m() / viewport as f32,
-            planes: [a, b, c, d],
-        };
-        self.len += 1;
-    }
 }
 
 #[cfg(test)]

@@ -159,7 +159,7 @@ the air once and hidden by opaque depth. Bright daylight skips them (`synthetic/
 
 A `SkyGame` view meters the light on a level surface, sky plus Sun, not the picture. The meter also picks the storage
 scale for the half-float scene. A valid reading may go down to 1/32768, because the old floor of 1/1024 clipped the low
-Sun to a flat disc. Fixed exposure and failed readings keep 1/1024 (`synthetic/exposure.rs`).
+Sun to a flat disc. Fixed exposure and failed readings keep 1/1024 (`synthetic/view/exposure.rs`, `synthetic/exposure.wgsl`).
 
 With a sky overlay, the meter compares against the open sky, so a cloud crossing the Sun does not pump the exposure. A
 view-volume frame built by hand must declare `with_overlay_exposure_adaptation` to get this. `with_overcast_adaptation`

@@ -11,9 +11,9 @@ use crate::binding;
 use crate::capabilities::RayProvider;
 use crate::device::PipelineDevice;
 use crate::graph::{CompiledPass, GraphColorAttachment};
+use crate::lighting::lamps::HIT_LAMP_LANES;
 use crate::records::{RayHitConfig, RayHitRecord, RayNode, RayThing};
 use crate::resources::quality::{QualityInvalidation, QualityKnob, QualitySettings};
-use crate::synthetic::cluster::HIT_LAMP_LANES;
 use crate::synthetic::{RenderError, SCENE_FORMAT, SceneContext};
 
 const NO_NORMALS: u32 = u32::MAX;

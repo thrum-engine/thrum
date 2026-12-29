@@ -6,9 +6,12 @@ use crate::render_config::Reconstruction;
 use crate::resources::native::NativeFrameValues;
 use glam::{Mat3, Mat4, Vec3, Vec4};
 
-use super::{
-    DisplayOverlay, RenderError, SdrToneMap, checked_display_gain, exposure::ExposurePolicy,
+pub(super) mod exposure;
+use crate::{
+    error::RenderError,
+    render_config::{DisplayOverlay, PRE_EXPOSURE, SdrToneMap},
 };
+use exposure::{ExposurePolicy, checked_display_gain};
 
 pub(super) const VIEW_BYTES: usize = size_of::<ViewRecord>();
 pub(super) const AUX_BYTES: usize = size_of::<ViewAuxRecord>();
@@ -526,7 +529,7 @@ impl SyntheticView {
     /// Refuses values outside the renderer's positive storage scale range.
     #[cfg(feature = "creation-counters")]
     pub fn with_storage_scale_probe(mut self, scale: Option<f32>) -> Result<Self, RenderError> {
-        if scale.is_some_and(|value| !(super::PRE_EXPOSURE..=64.0).contains(&value)) {
+        if scale.is_some_and(|value| !(PRE_EXPOSURE..=64.0).contains(&value)) {
             return Err(RenderError::InvalidExposure);
         }
         self.forced_storage_scale = scale.unwrap_or_default();
@@ -933,7 +936,7 @@ impl SyntheticView {
             view_proj: self.raster_projection().to_cols_array_2d(),
             previous_view_proj: previous.view_proj.to_cols_array_2d(),
             camera_xyz_time: self.camera.extend(0.0).to_array(),
-            pre_exposure_inv_exposure_jitter: [super::PRE_EXPOSURE, inverse, jx, jy],
+            pre_exposure_inv_exposure_jitter: [PRE_EXPOSURE, inverse, jx, jy],
             unjittered_view_proj: self.view_proj.to_cols_array_2d(),
             mip_bias: -1.0,
             jitter_phase: phase,
@@ -1193,7 +1196,7 @@ mod temporal_tests {
             (128, 0.0_f32),
             (132, 0.0),
             (136, -3.0),
-            (144, super::super::PRE_EXPOSURE),
+            (144, PRE_EXPOSURE),
             (148, 1.0),
             (152, -0.4375),
             (156, 8.0 / 9.0 - 0.5),

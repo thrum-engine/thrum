@@ -2,6 +2,7 @@ mod attachment;
 
 use super::super::*;
 use crate::{abi::light::EnvironmentLight, atmosphere::AtmosphereFrame, synthetic::*};
+use crate::{render_config::PRE_EXPOSURE, synthetic::view::exposure::ExposurePolicy};
 
 #[derive(Debug)]
 struct Sample {

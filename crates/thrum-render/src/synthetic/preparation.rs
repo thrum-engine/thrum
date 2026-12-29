@@ -5,6 +5,7 @@ use super::lamp_shadows::LampShadows;
 use super::live_materials::LiveMaterials;
 use super::mesh_route::drawn_mesh;
 use super::upload::Tables;
+use super::view::exposure::checked_display_gain;
 use super::{
     AirShadowPrepared, ArenaLimits, BucketRoute, CasterBox, CasterCulling, CasterInputs,
     ClusterCompute, ClusterTable, ContributionPasses, CullMode, CullingSelection, DEPTH_FORMAT,
@@ -12,10 +13,9 @@ use super::{
     NativeWitness, PackedInstances, PreparedSynthetic, REACTIVE_FORMAT, RayStructureSelection,
     RenderError, RetainedRayMeshes, SCENE_FORMAT, SYNTHETIC_REVISION, SdrToneStage, ShadowPrepared,
     ShadowSelection, StarPrepared, SunShadowMethod, SurfaceParts, SyntheticScene, TextureClasses,
-    TransformHistory, VIEW_BYTES, VIEW_SLOTS, abi, admit_meshes, camera_culling,
-    checked_display_gain, cluster, draw_witness_usage, forward, history_gpu, mesh_arena, mesh_rows,
-    native_witness, pack_frame_lighting, packed_light_direction, raytrace, storage_buffer, taau,
-    temporal,
+    TransformHistory, VIEW_BYTES, VIEW_SLOTS, abi, admit_meshes, camera_culling, cluster,
+    draw_witness_usage, forward, history_gpu, mesh_arena, mesh_rows, native_witness,
+    pack_frame_lighting, packed_light_direction, raytrace, storage_buffer, taau, temporal,
 };
 use crate::abi::AbiError;
 use crate::abi::light::{DIRECTIONAL_BYTES, ENVIRONMENT_BYTES};

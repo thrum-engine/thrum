@@ -69,7 +69,6 @@ pub(crate) mod frame_stats;
 mod history_gpu;
 pub mod laid;
 mod lamp_shadows;
-pub(crate) use lamp_shadows::MAPS as LAMP_MAPS;
 mod lighting;
 use lighting::pack_frame_lighting;
 pub use lighting::{FrameLighting, PhotometricEnvironment, SyntheticLight};
@@ -133,11 +132,11 @@ pub use view::JITTER_FRAMES;
 
 pub(crate) use air_shadow::AIR_SHADOW_PASS;
 
-use air_shadow::AirShadowPrepared;
-use cluster::ClusterTable;
-pub use cluster::{
+pub use crate::lighting::lamps::{
     CarriedLight, Carrier, LightCone, MAX_CANDELA, MAX_LIGHT_RADIUS, SyntheticPointLight,
 };
+use air_shadow::AirShadowPrepared;
+use cluster::ClusterTable;
 use cluster_gpu::ClusterCompute;
 pub(crate) use contributed::CONTRIBUTION_COMPUTE;
 #[cfg(target_os = "macos")]
@@ -161,8 +160,8 @@ pub(crate) use view::ViewDiscontinuity;
 use view::{AUX_BYTES, Projection};
 
 use crate::error::RenderError;
+use crate::render_config::SCENE_FORMAT;
 pub use crate::render_config::{DEPTH_FORMAT, OUTPUT_FORMAT, SYNTHETIC_REVISION};
-use crate::render_config::{PRE_EXPOSURE, SCENE_FORMAT};
 
 const VIEW_BYTES: usize = view::VIEW_BYTES;
 const VIEW_SLOTS: u32 = 2;
@@ -1672,7 +1671,7 @@ impl PreparedSynthetic {
             lamps.update(queue, (&scene.local_lights, &scene.carried), view.eye());
         }
         if let Some(hits) = &mut self.hit_radiance {
-            hits.lamps = cluster::hit_lamps(&scene.local_lights, view.eye());
+            hits.lamps = crate::lighting::lamps::hit_lamps(&scene.local_lights, view.eye());
             hits.weather_surface = view
                 .rain()
                 .map_or([0.0; 4], |rain| [rain.snow, rain.wet, rain.melt, 0.0]);
@@ -2237,21 +2236,6 @@ impl PreparedSynthetic {
             })
     }
 }
-fn checked_display_gain(exposure: f32) -> Result<f32, RenderError> {
-    let inverse = 1.0 / exposure;
-    let gain = exposure / PRE_EXPOSURE;
-    if !exposure.is_finite()
-        || exposure <= 0.0
-        || !inverse.is_finite()
-        || inverse <= 0.0
-        || !gain.is_finite()
-        || gain <= 0.0
-    {
-        return Err(RenderError::InvalidExposure);
-    }
-    Ok(gain)
-}
-
 fn storage_buffer(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -2938,6 +2922,7 @@ impl OffscreenTarget {
 
 #[cfg(test)]
 mod tests {
+    use super::view::exposure::checked_display_gain;
     use super::*;
 
     #[cfg(all(target_os = "macos", feature = "creation-counters"))]

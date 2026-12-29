@@ -9,8 +9,6 @@ use crate::graph::{
     ResourceDescriptor, ResourceId, ResourceScope,
 };
 use crate::pass_key::PassKey;
-use crate::render_config::{DisplayOverlay, SdrToneMap};
-use crate::shader_constants::DISPLAY_OVERLAY_SHIFT;
 use crate::timing::GpuTimings;
 
 pub(crate) mod edr;
@@ -23,12 +21,6 @@ pub use lens::{LensPicture, LensShader};
 #[cfg(target_os = "macos")]
 pub fn mac_backing_grid_requested() -> bool {
     std::env::var("THRUM_MAC_PATTERN").as_deref() == Ok("1")
-}
-
-/// Word 7 of the exposure policy and sample: the tone map in bits 0–7 and the
-/// overlay in bits 8–15. With the overlay off the word equals the tone-map value.
-pub(super) fn display_selectors(tone_map: SdrToneMap, overlay: DisplayOverlay) -> u32 {
-    tone_map as u32 | (overlay as u32) << DISPLAY_OVERLAY_SHIFT
 }
 
 /// The uniform record a lens reads.

@@ -28,11 +28,10 @@ use crate::records::{LampCarriers, LampMapRefresh, LampMaps};
 mod drawn;
 mod faces;
 mod kept;
+use crate::lighting::lamps::MAPS;
 pub(super) use drawn::Caster;
 use faces::Faces;
 
-/// The most lamps with a map. The rest shine through what is in their way.
-pub(crate) const MAPS: usize = 32;
 /// Texels along a map's side, its gutter included.
 const SIDE: u32 = 512;
 /// The shader's workgroup side.

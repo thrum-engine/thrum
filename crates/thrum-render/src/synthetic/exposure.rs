@@ -1,119 +1,21 @@
 //! Per-view camera policy and GPU-resolved exposure. Physical light and the
 //! scene storage scale stay separate from display mapping.
 
-use super::{
-    DisplayOverlay, PRE_EXPOSURE, RenderError, SdrToneMap, display::display_selectors, history_gpu,
-};
+use super::history_gpu;
 use crate::abi::light::{DIRECTIONAL_BYTES, ENVIRONMENT_BYTES};
 use crate::binding;
+use crate::error::RenderError;
 use crate::graph::PassBody;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphError, PassScope, PipelineKey,
     ResourceDescriptor, ResourceId, ResourceScope,
 };
 use crate::pass_key::PassKey;
-use crate::shader_constants::{EXPOSURE_FACES_SUN, EXPOSURE_INCIDENT, EXPOSURE_LOW_LIGHT};
 pub(crate) mod program;
 use crate::timing::GpuTimings;
 
-const METER_STORAGE_FLOOR: f32 = 1.0 / 32768.0;
-
 pub(super) const SAMPLE_BYTES: u64 = size_of::<crate::records::ExposureSample>() as u64;
 pub(super) const POLICY_BYTES: u64 = size_of::<crate::records::Policy>() as u64;
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum ExposurePolicy {
-    Fixed {
-        inverse: f32,
-    },
-    IncidentHorizontal {
-        compensation_ev: f32,
-        min_ev100: f32,
-        max_ev100: f32,
-        /// Render dim scenes below mid-grey, as an incompletely adapted eye sees them.
-        low_light_key: bool,
-        overcast: bool,
-        /// Also read a surface that faces the Sun, which flat ground under-reads when it is low.
-        faces_sun: bool,
-        medium_factor: [f32; 3],
-    },
-}
-
-impl ExposurePolicy {
-    pub(super) fn incident(
-        compensation_ev: f32,
-        min_ev100: f32,
-        max_ev100: f32,
-    ) -> Result<Self, RenderError> {
-        if !compensation_ev.is_finite()
-            || !(-24.0..=24.0).contains(&compensation_ev)
-            || !min_ev100.is_finite()
-            || !max_ev100.is_finite()
-            || min_ev100 > max_ev100
-            || !(-48.0..=48.0).contains(&min_ev100)
-            || !(-48.0..=48.0).contains(&max_ev100)
-        {
-            return Err(RenderError::InvalidExposure);
-        }
-        Ok(Self::IncidentHorizontal {
-            compensation_ev,
-            min_ev100,
-            max_ev100,
-            low_light_key: false,
-            overcast: false,
-            faces_sun: false,
-            medium_factor: [1.0; 3],
-        })
-    }
-
-    pub(super) fn pack(
-        self,
-        fallback_inverse: f32,
-        atmosphere: bool,
-        tone_map: SdrToneMap,
-        overlay: DisplayOverlay,
-        forced_storage_scale: Option<f32>,
-    ) -> [u8; size_of::<crate::records::Policy>()] {
-        let (inverse, compensation, min, max, mode, factor, storage_floor) = match self {
-            Self::Fixed { inverse } => (inverse, 0.0, 0.0, 0.0, 0, [1.0; 3], PRE_EXPOSURE),
-            Self::IncidentHorizontal {
-                compensation_ev,
-                min_ev100,
-                max_ev100,
-                low_light_key,
-                faces_sun,
-                medium_factor,
-                ..
-            } => (
-                fallback_inverse,
-                compensation_ev,
-                min_ev100,
-                max_ev100,
-                (if low_light_key {
-                    EXPOSURE_LOW_LIGHT
-                } else {
-                    EXPOSURE_INCIDENT
-                }) | if faces_sun { EXPOSURE_FACES_SUN } else { 0 },
-                medium_factor,
-                METER_STORAGE_FLOOR,
-            ),
-        };
-        bytemuck::cast(crate::records::Policy {
-            inverse_compensation_min_max: [inverse, compensation, min, max],
-            mode,
-            // A negative value is reserved for the labelled storage-scale proof.
-            pre_exposure: forced_storage_scale.map_or(PRE_EXPOSURE, |scale| -scale),
-            atmosphere: match (atmosphere, self) {
-                (false, _) => 0,
-                (true, Self::IncidentHorizontal { overcast: true, .. }) => 2,
-                (true, _) => 1,
-            },
-            display_selectors: display_selectors(tone_map, overlay),
-            medium_factor: factor,
-            meter_storage_floor: storage_floor,
-        })
-    }
-}
-
 pub(super) struct ExposureResolve {
     pub(super) policy: wgpu::Buffer,
     pub(super) samples: [wgpu::Buffer; 2],

@@ -4,8 +4,8 @@ use crate::synthetic::SyntheticView;
 use glam::Vec3;
 use std::sync::{Arc, Mutex};
 
-mod record;
-pub use record::SecondaryViewRecord;
+use super::shadow::{SceneShadowSurface, layers::SunLayers, sun::SunCasterVolume};
+pub use crate::records::secondary::SecondaryViewRecord;
 
 /// One asked camera, delivered after every contribution's ordinary upload.
 /// The index is stable until the scene surface is replaced. Producers use
@@ -21,10 +21,9 @@ pub struct SecondaryViewFrame {
     /// Requested cascade receiver reach in world metres.
     pub shadow_reach: f32,
     /// Receiver influence for the local cascades and the shared height map.
-    pub sun_casters: Option<super::SunCasterVolume>,
+    pub sun_casters: Option<SunCasterVolume>,
     /// Local draws only. The shared height map is in the main frame.
-    pub sun_layers:
-        super::SunLayers<{ (2 * crate::shader_constants::SUN_OUTLINE_SAMPLES) as usize }>,
+    pub sun_layers: SunLayers<{ (2 * crate::shader_constants::SUN_OUTLINE_SAMPLES) as usize }>,
 }
 
 /// Pipeline inputs for an opted-in opaque producer. This lends no slot
@@ -50,60 +49,70 @@ pub struct SecondarySceneSurface<'a> {
     /// Reverse-Z depth attachment, cleared to zero and compared with Greater.
     pub depth_format: wgpu::TextureFormat,
     /// This view's Sun caster pipeline inputs, if Sun shadows were prepared.
-    pub shadow: Option<super::SceneShadowSurface<'a>>,
+    pub shadow: Option<SceneShadowSurface<'a>>,
 }
 
 /// A declared slot lent only to its owning contribution. Physical attachments
 /// are allocated at preparation; asking changes no pipeline or resource.
 #[derive(Clone)]
 pub struct SecondaryView {
-    pub(crate) colour: wgpu::Texture,
-    pub(crate) depth: wgpu::Texture,
-    pub(crate) colour_view: wgpu::TextureView,
-    pub(crate) depth_view: wgpu::TextureView,
-    pub(crate) record: wgpu::Buffer,
-    pub(crate) request: Arc<Mutex<ViewRequestState>>,
-    pub(crate) maximum_extent: [u32; 2],
-    pub(crate) generation: u64,
+    colour_view: wgpu::TextureView,
+    depth_view: wgpu::TextureView,
+    record: wgpu::Buffer,
+    request: Arc<Mutex<ViewRequestState>>,
+    maximum_extent: [u32; 2],
+    generation: u64,
 }
 
-pub(crate) struct ViewRequestState {
-    pub(crate) camera: [f32; 3],
-    pub(crate) asked: Option<SecondaryViewRequest>,
+struct ViewRequestState {
+    camera: [f32; 3],
+    asked: Option<SecondaryViewRequest>,
 }
 
 impl SecondaryView {
+    pub(crate) fn new(
+        colour: &wgpu::Texture,
+        depth: &wgpu::Texture,
+        record: wgpu::Buffer,
+        camera: [f32; 3],
+        generation: u64,
+    ) -> Self {
+        debug_assert_eq!(colour.size(), depth.size());
+        Self {
+            colour_view: colour.create_view(&wgpu::TextureViewDescriptor::default()),
+            depth_view: depth.create_view(&wgpu::TextureViewDescriptor::default()),
+            record,
+            request: Arc::new(Mutex::new(ViewRequestState::idle(camera))),
+            maximum_extent: [colour.width(), colour.height()],
+            generation,
+        }
+    }
+
+    /// The record belongs to this slot. A replacement attachment has its own request
+    /// so an old handle cannot ask the replacement to draw during publication.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn resized(
+        &self,
+        colour: &wgpu::Texture,
+        depth: &wgpu::Texture,
+        camera: [f32; 3],
+    ) -> Self {
+        Self::new(colour, depth, self.record.clone(), camera, self.generation)
+    }
+
     /// Ask for this slot in the contribution's upload callback. The request
     /// lasts for that recording alone, including a discarded recording or capture.
     /// Each upload starts idle. A second ask in that upload replaces the first.
-    /// Copy the main camera's horizontal coordinates from [`super::ContributionFrame::camera`]
+    /// Copy the main camera's horizontal coordinates from [`super::frame::ContributionFrame::camera`]
     /// when constructing the camera. Any height, direction and field of view is accepted.
     /// # Errors
     /// Refuses a viewport larger than the prepared slot. A camera off the main
     /// camera's vertical is refused by name and leaves the slot idle for this frame.
     pub fn request(&self, request: &SecondaryViewRequest) -> Result<(), SecondaryViewError> {
-        let mut state = self
-            .request
+        self.request
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let camera = request.camera.camera_position();
-        if [0, 2]
-            .into_iter()
-            .any(|axis| camera[axis].to_bits() != state.camera[axis].to_bits())
-        {
-            state.asked = None;
-            return Err(SecondaryViewError::CameraOffVertical);
-        }
-        if request
-            .extent
-            .iter()
-            .zip(self.maximum_extent)
-            .any(|(&side, maximum)| side > maximum)
-        {
-            return Err(SecondaryViewError::InvalidExtent);
-        }
-        state.asked = Some(*request);
-        Ok(())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record(request, self.maximum_extent)
     }
 
     /// Scene-encoded RGBA16Float opaque colour. Coverage is alpha; uncovered
@@ -156,10 +165,41 @@ impl SecondaryView {
         *self
             .request
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = ViewRequestState {
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = ViewRequestState::idle(camera);
+    }
+}
+
+impl ViewRequestState {
+    fn idle(camera: [f32; 3]) -> Self {
+        Self {
             camera,
             asked: None,
-        };
+        }
+    }
+
+    fn record(
+        &mut self,
+        request: &SecondaryViewRequest,
+        maximum_extent: [u32; 2],
+    ) -> Result<(), SecondaryViewError> {
+        let camera = request.camera.camera_position();
+        if [0, 2]
+            .into_iter()
+            .any(|axis| camera[axis].to_bits() != self.camera[axis].to_bits())
+        {
+            self.asked = None;
+            return Err(SecondaryViewError::CameraOffVertical);
+        }
+        if request
+            .extent
+            .iter()
+            .zip(maximum_extent)
+            .any(|(&side, maximum)| side > maximum)
+        {
+            return Err(SecondaryViewError::InvalidExtent);
+        }
+        self.asked = Some(*request);
+        Ok(())
     }
 }
 
@@ -358,3 +398,47 @@ impl SecondaryViewRequest {
 }
 
 pub use crate::error::view::SecondaryViewError;
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        SecondaryViewError, SecondaryViewRequest, SyntheticView, ViewAir, ViewRequestState,
+    };
+
+    fn request(x: f32, width: u32) -> SecondaryViewRequest {
+        let camera = SyntheticView::perspective(
+            [x, 45.0, 7.0],
+            [x, 45.0, 0.0],
+            [0.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.1,
+            200.0,
+        )
+        .expect("perspective");
+        SecondaryViewRequest::new(&camera, [width, 128], None, ViewAir::Camera)
+            .expect("secondary camera")
+    }
+
+    #[test]
+    fn only_a_request_on_the_primary_vertical_can_replace_this_recording() {
+        let eye = [3.0, 12.0, 7.0];
+        let extent = [128, 128];
+        let mut requests = ViewRequestState::idle(eye);
+        let first = request(3.0, 64);
+        requests.record(&first, extent).expect("admitted");
+        let last = request(3.0, 128);
+        requests.record(&last, extent).expect("replacement");
+        assert_eq!(requests.asked, Some(last));
+        assert_eq!(
+            requests.record(&request(3.0, 129), extent),
+            Err(SecondaryViewError::InvalidExtent)
+        );
+        assert_eq!(requests.asked, Some(last));
+        assert_eq!(
+            requests.record(&request(3.5, 64), extent),
+            Err(SecondaryViewError::CameraOffVertical)
+        );
+        assert_eq!(requests.asked, None);
+    }
+}

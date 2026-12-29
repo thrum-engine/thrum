@@ -172,7 +172,7 @@ impl Gpu {
             .enumerate()
             .map(|(index, slot)| {
                 asks.requests[index].map(|_| {
-                    let colour = &slot.handle.colour;
+                    let colour = slot.handle.colour().texture();
                     let readback = thrum_test_support::readback::Readback::texture(
                         &self.device,
                         &mut encoder,

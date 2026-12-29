@@ -258,7 +258,7 @@ fn render(
             None,
         )
         .expect("encode");
-    let colour = &prepared.secondary_handles[0].colour;
+    let colour = prepared.secondary_handles[0].colour().texture();
     let readback = asked.then(|| {
         thrum_test_support::readback::Readback::texture(
             device,

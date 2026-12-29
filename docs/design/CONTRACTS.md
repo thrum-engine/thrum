@@ -208,7 +208,7 @@ One tick, in the order it happens:
   adjacent tick (`extract.rs`). A row marked invalid holds its current position and must not be reprojected.
 - **One reconstructor is chosen when the scene is prepared:** none, the engine's own, MetalFX or a reference. No effect
   adds a private upscaler. A 2D scene runs at output size without one.
-- **Extra views are declared.** A reflection or similar view (`contribution/views.rs`) has a prepared slot. A request
+- **Extra views are declared.** A reflection or similar view (`features/views.rs`) has a prepared slot. A request
   lasts for one recording, cannot exceed the slot's size, sits on the vertical through the main camera and keeps no
   history.
 - **Exposure is worked out on the GPU and stays there** (`synthetic/exposure.wgsl`). It is fixed, or metered from the
@@ -223,8 +223,8 @@ One tick, in the order it happens:
 
 - **Light has real units.** Colour is linear Rec.709 with a D65 white. The Sun is in lux on a surface facing it, ambient
   light in lux over the hemisphere, lamps in candela, and background and emission in cd/m². A lamp falls off with the
-  square of distance, faded to zero at its radius (`synthetic/cluster.rs`). Heat is a separate quantity and is never
-  derived from lux.
+  square of distance, faded to zero at its radius (`synthetic.wgsl`, `local_irradiance`). Heat is a separate quantity
+  and is never derived from lux.
 - **One surface formula** (`synthetic.wgsl`, `direct_brdf`): Lambert diffuse with GGX, height-correlated Smith and
   Schlick, reflectance 0.04 for non-metals and a roughness floor of 0.045. Factors multiply texels. Energy lost to
   repeated bounces inside a rough surface is not given back. Leaves, cloth and paper add a transmitted lobe on the far

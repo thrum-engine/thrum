@@ -29,7 +29,7 @@ surfaces. `synthetic/scene_source.rs` composes its shader from text, and a featu
 | Screen-space bounce | `synthetic/screen_bounce.wgsl`, `synthetic/screen_occlusion.rs` | colour from near surfaces |
 | Probe volume | `synthetic/probe_volume.rs`, `probe_volume/` | diffuse light, 80 m to each side of the camera and 40 m up and down |
 | Screen-space reflection | `synthetic/screen_reflection.rs`, `screen_reflection/` | reflections of what is on screen |
-| Lamps | `synthetic/cluster.rs`, `cluster.wgsl` | point lights |
+| Lamps | `lighting/lamps.rs`, `synthetic/cluster.rs`, `cluster.wgsl` | point lights |
 | Thin translucent closure | `synthetic/translucent.rs` | light through leaves and cloth |
 
 ### A frame

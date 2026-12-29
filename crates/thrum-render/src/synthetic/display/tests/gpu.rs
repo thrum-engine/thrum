@@ -1,4 +1,5 @@
 use super::*;
+use crate::synthetic::view::exposure::display_selectors;
 use wgpu::util::DeviceExt;
 
 fn half(bits: u16) -> f64 {
@@ -170,7 +171,7 @@ fn gpu_sdr_ramps_match_f64_and_legacy_pixels_across_checked_gain_range() {
             1.0,
             f32::MAX * PRE_EXPOSURE,
         ] {
-            crate::synthetic::checked_display_gain(gain).unwrap();
+            crate::synthetic::view::exposure::checked_display_gain(gain).unwrap();
             let inverse = 1.0 / gain;
             let mut words = [0_u32; 8];
             words[0] = PRE_EXPOSURE.to_bits();

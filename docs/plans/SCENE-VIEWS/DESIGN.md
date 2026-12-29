@@ -12,12 +12,14 @@ glossary](../GLOSSARY.md). Paths are inside `crates/thrum-render/src/` unless th
 
 ## The shape
 
-- **`SecondaryViewSlot`** (`contribution/views.rs`) is declared by a contribution before the scene is prepared. It fixes
+- **`SecondaryViewSlot`** (`features/views.rs`) is declared by a contribution before the scene is prepared. It fixes
   the largest size, from a quarter to all of the main extent on each side. A scene holds at most four. Colour
-  (`RGBA16Float`, with coverage in alpha) and depth (`Depth32Float`) are allocated then.
+  (`RGBA16Float`, with coverage in alpha) and depth (`Depth32Float`) are allocated then. When attachments change size,
+  the slot keeps its uniform buffer and starts with an idle request. A handle to the old attachments still addresses
+  the old request.
 - **`SecondaryViewRequest`** is made in `encode_upload` and lasts for that one recording. It holds a camera, an extent,
   an optional clip plane, how the air is treated, up to two Sun cascades with a reach, and a least size in pixels.
-- **`SecondaryViewRecord`** (`contribution/views/record.rs`) is the result as shaders see it.
+- **`SecondaryViewRecord`** (`records/secondary.rs`) is the result as shaders see it.
 - **`synthetic/secondary.rs`** declares and records the passes.
 
 The users are the water mirrors (`crates/thrum-water/src/optics/mirror.rs`) and the test pool in `tests/mirror`.
@@ -95,7 +97,7 @@ moved. With it they wander 0.19.
 
 A contribution must choose what to draw into a Sun cascade before the cascade's depth range is known, since the range
 depends on what is drawn. So `sun_layers`, on `ContributionFrame` and `SecondaryViewFrame`, gives each layer's side
-planes and texel size at upload (`contribution/sun.rs`). A producer can then skip what is outside or too small. Match a
+planes and texel size at upload (`features/shadow/layers.rs`). A producer can then skip what is outside or too small. Match a
 layer to its later draw by `SunLayerKey`, not by position, because slots and layer counts change between frames.
 
 ### Contributions opt in

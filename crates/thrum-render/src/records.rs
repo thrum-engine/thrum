@@ -1,5 +1,7 @@
 //! Host records for the renderer's WGSL buffers.
 
+pub(crate) mod secondary;
+
 use bytemuck::{Pod, Zeroable};
 
 type Matrix = [[f32; 4]; 4];

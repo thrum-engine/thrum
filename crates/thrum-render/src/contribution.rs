@@ -72,8 +72,6 @@ mod casters;
 mod features;
 pub use features::{FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport};
 mod list;
-mod sun;
-mod views;
 pub(crate) use crate::features::effect::EffectResources;
 pub use crate::features::effect::access::{EffectAccess, EffectCadence};
 pub use crate::features::effect::after_opaque::{
@@ -83,20 +81,30 @@ pub use crate::features::effect::declaration::{
     EffectGraph, EffectPass, SunPathResources, TickPass, ViewVolumeResources,
 };
 pub use crate::features::effect::draw::EffectDrawTarget;
-pub use casters::{CasterChanges, CasterTargets};
+pub use crate::features::frame::{
+    ContributionFrame, ContributionPasses, SceneDrawStage, SpriteContributionSurface,
+};
+pub(crate) use crate::features::shadow::LampFace;
+pub use crate::features::shadow::changes::CasterChanges;
+pub use crate::features::shadow::{
+    LampsReached, SceneShadowSurface, SecondaryShadowCascade, bounds::ShadowBounds,
+};
+pub use casters::CasterTargets;
 pub use list::{FeaturePlace, FeatureTable, TableViews};
 
 // Import compatibility for the separately versioned V1 game. There is only one table and
 // one erased protocol. New platform code uses their declared names.
 pub use crate::features::effect::state::{EffectState, EffectStep, EffectTime, HistoryBinding};
-pub use crate::resources::quality::{
-    QualityError, QualityInvalidation, QualityKnob, QualitySettings,
+pub use crate::features::shadow::{
+    layers::{SunLayer, SunLayers},
+    sun::{SunCasterVolume, SunLayerKey},
 };
-pub use sun::{SunCasterVolume, SunLayer, SunLayerKey, SunLayers};
-pub(crate) use views::ViewRequestState;
-pub use views::{
+pub use crate::features::views::{
     SecondarySceneSurface, SecondaryView, SecondaryViewError, SecondaryViewFrame,
     SecondaryViewRecord, SecondaryViewRequest, SecondaryViewSlot, ViewAir, ViewClipPlane,
+};
+pub use crate::resources::quality::{
+    QualityError, QualityInvalidation, QualityKnob, QualitySettings,
 };
 
 /// Worker-side binding of replacement secondary view attachments, in slot order.
@@ -751,331 +759,6 @@ pub struct AmbientReceiverSurface {
     pub color_format: wgpu::TextureFormat,
     /// The forward depth format. Use Equal and disable depth writes.
     pub depth_format: wgpu::TextureFormat,
-}
-
-/// Pipeline inputs for the scene's depth-only Sun cascades.
-#[derive(Clone, Copy)]
-pub struct SceneShadowSurface<'a> {
-    /// Group 0 contains the cascade's column-major world-to-clip matrix at binding 0.
-    pub view_layout: &'a wgpu::BindGroupLayout,
-    /// Reverse-Z depth format with the `Greater` comparison.
-    pub depth_format: wgpu::TextureFormat,
-    /// Give it to [`wgpu::PrimitiveState::unclipped_depth`]. A cascade measures depth only near
-    /// its receivers, and a caster farther toward the Sun is held at the near end. A pipeline
-    /// that cuts it there instead loses its shadow.
-    pub unclipped_depth: bool,
-}
-
-/// Finite world-space bounds for the contribution's selected opaque casters.
-#[derive(Clone, Copy)]
-pub struct ShadowBounds {
-    min: [f32; 3],
-    max: [f32; 3],
-}
-
-impl ShadowBounds {
-    /// Check a world-space axis-aligned box. Flat bounds are valid.
-    #[must_use]
-    pub fn new(min: [f32; 3], max: [f32; 3]) -> Option<Self> {
-        (0..3)
-            .all(|axis| min[axis].is_finite() && max[axis].is_finite() && min[axis] <= max[axis])
-            .then_some(Self { min, max })
-    }
-
-    /// Its lowest corner and its highest.
-    #[must_use]
-    pub const fn corners(self) -> [[f32; 3]; 2] {
-        [self.min, self.max]
-    }
-
-    /// Whether a lamp at the first three lanes, which reaches as far as the fourth, lights any of it.
-    pub(crate) fn within_reach(self, [x, y, z, reach]: [f32; 4]) -> bool {
-        let at = [x, y, z];
-        let away: f32 = (0..3)
-            .map(|axis| {
-                let nearest = at[axis].clamp(self.min[axis], self.max[axis]);
-                (nearest - at[axis]).powi(2)
-            })
-            .sum();
-        away <= reach * reach
-    }
-
-    /// Smallest box containing both inputs.
-    #[must_use]
-    pub fn union(self, other: Self) -> Self {
-        Self {
-            min: std::array::from_fn(|axis| self.min[axis].min(other.min[axis])),
-            max: std::array::from_fn(|axis| self.max[axis].max(other.max[axis])),
-        }
-    }
-
-    /// Enlarge the box by a world-space displacement bound on either side.
-    #[must_use]
-    pub fn expanded(self, displacement: [f32; 3]) -> Option<Self> {
-        if displacement.iter().any(|value| *value < 0.0) {
-            return None;
-        }
-        Self::new(
-            std::array::from_fn(|axis| self.min[axis] - displacement[axis]),
-            std::array::from_fn(|axis| self.max[axis] + displacement[axis]),
-        )
-    }
-
-    /// Conservatively test against a prepared WebGPU clip volume.
-    #[must_use]
-    pub fn overlaps_clip(self, view_proj: [[f32; 4]; 4]) -> bool {
-        SecondaryShadowCascade::new(glam::Mat4::from_cols_array_2d(&view_proj)).overlaps(self)
-    }
-
-    pub(crate) fn depth_interval(self, axis: [f32; 3]) -> (f32, f32) {
-        let mut min = 0.0;
-        let mut max = 0.0;
-        for (i, weight) in axis.into_iter().enumerate() {
-            let a = weight * self.min[i];
-            let b = weight * self.max[i];
-            min += a.min(b);
-            max += a.max(b);
-        }
-        (min, max)
-    }
-}
-
-/// The fitted light volume of one main or secondary Sun pass.
-#[derive(Clone, Copy)]
-pub struct SecondaryShadowCascade {
-    /// Identity of the matching layer at upload.
-    pub key: SunLayerKey,
-    planes: [glam::Vec4; 6],
-    /// A face of the cube round a lamp, which has the key of the Sun's nearest cascade.
-    lamp: Option<LampFace>,
-    /// What can shade something the camera sees, for a map that no later picture reads.
-    seen: Option<SunCasterVolume>,
-}
-
-impl SecondaryShadowCascade {
-    pub(crate) fn new(matrix: glam::Mat4) -> Self {
-        let [x, y, z, w] = std::array::from_fn(|row| matrix.row(row));
-        Self {
-            key: SunLayerKey::Height,
-            planes: [w + x, w - x, w + y, w - y, z, w - z],
-            lamp: None,
-            seen: None,
-        }
-    }
-
-    pub(crate) fn for_layer(matrix: glam::Mat4, key: SunLayerKey) -> Self {
-        let mut layer = Self {
-            key,
-            ..Self::new(matrix)
-        };
-        // A caster above the range of a Sun map is held at its near end and still casts. Only the
-        // near view under water stops there.
-        if key != SunLayerKey::Refracted {
-            layer.planes[5] = glam::Vec4::ZERO;
-        }
-        layer
-    }
-
-    /// The part of an orthographic volume between two corners of its clip space.
-    pub(crate) fn within(mut self, [left, bottom, right, top]: [f32; 4]) -> Self {
-        for (plane, inward) in self.planes.iter_mut().zip([left, -right, bottom, -top]) {
-            plane.w -= 1.0 + inward;
-        }
-        self
-    }
-
-    /// Leave out the casters whose shadow the camera cannot see.
-    pub(crate) fn seen_by(mut self, receivers: &SunCasterVolume) -> Self {
-        self.seen = Some(*receivers);
-        self
-    }
-
-    /// One face of the cube round a lamp that reaches `reach` metres.
-    pub(crate) fn for_lamp(matrix: glam::Mat4, reach: f32, lamp: LampFace) -> Self {
-        let mut face = Self {
-            key: SunLayerKey::Cascade {
-                slot: None,
-                cascade: 0,
-                sample: 0,
-            },
-            lamp: Some(lamp),
-            ..Self::new(matrix)
-        };
-        // The projection has no far plane, and a lamp lights nothing past its reach.
-        let ahead = matrix.row(3);
-        face.planes[4] = glam::Vec4::new(-ahead.x, -ahead.y, -ahead.z, reach - ahead.w);
-        face
-    }
-
-    /// Whether it is a face of the cube round a lamp, and no part of the Sun's shadows.
-    #[must_use]
-    pub fn round_a_lamp(&self) -> bool {
-        self.lamp.is_some()
-    }
-
-    /// Whether the scene's rays shade this lamp already, so that only what is offered to no ray is
-    /// to be drawn here ([`FeatureShadows::casters_beyond_rays`]).
-    #[must_use]
-    pub fn beyond_rays(&self) -> bool {
-        self.lamp.is_some_and(|lamp| lamp.beyond_rays)
-    }
-
-    /// Whether a part of somebody who carries a lamp, standing at `foot`, belongs to this lamp's carrier, whom
-    /// the lamp shines through. Ask it only of what is carried, for a house may have its origin anywhere.
-    #[must_use]
-    pub fn carried_by(&self, foot: [f32; 3]) -> bool {
-        self.lamp
-            .and_then(|lamp| lamp.carrier)
-            .is_some_and(|(lamp, carrier)| carrier.holds(lamp, foot))
-    }
-
-    /// World width of the cascade's narrower lateral clip axis. Meaningful for the orthographic
-    /// fitted Sun layers, where a caster's size against this width sets its texel footprint.
-    #[must_use]
-    pub fn lateral_width_m(&self) -> f32 {
-        let width = |plane: glam::Vec4| 2.0 / plane.truncate().length().max(f32::MIN_POSITIVE);
-        width(self.planes[0]).min(width(self.planes[2]))
-    }
-
-    /// Conservatively test world bounds against the cascade's clip volume.
-    /// Casters outside the camera frustum can still overlap this volume.
-    #[must_use]
-    pub fn overlaps(&self, bounds: ShadowBounds) -> bool {
-        bounds.overlaps_planes(&self.planes) && self.seen.is_none_or(|seen| seen.overlaps(bounds))
-    }
-}
-
-impl ShadowBounds {
-    fn overlaps_planes(self, planes: &[glam::Vec4]) -> bool {
-        let bounds = self;
-        let magnitude = glam::Vec3::from_array(bounds.min)
-            .abs()
-            .max(glam::Vec3::from_array(bounds.max).abs());
-        !planes.iter().any(|plane| {
-            let (_, high) = bounds.depth_interval(plane.truncate().to_array());
-            // Keep boxes at the clip boundary despite CPU/GPU rounding.
-            let guard =
-                16.0 * f32::EPSILON * (magnitude.dot(plane.truncate().abs()) + plane.w.abs() + 1.0);
-            high + plane.w < -guard
-        })
-    }
-}
-
-/// What a face of the cube round a lamp is drawn for.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct LampFace {
-    pub(crate) beyond_rays: bool,
-    /// Where the lamp is and whoever carries it.
-    pub(crate) carrier: Option<([f32; 3], crate::synthetic::Carrier)>,
-}
-
-/// The lamps whose shadow maps this frame makes, each a place and a reach, so that a contribution
-/// prepares what shades them though neither the camera nor the Sun sees it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LampsReached {
-    lamps: [[f32; 4]; crate::synthetic::LAMP_MAPS],
-    count: usize,
-}
-
-impl Default for LampsReached {
-    fn default() -> Self {
-        Self {
-            lamps: [[0.0; 4]; crate::synthetic::LAMP_MAPS],
-            count: 0,
-        }
-    }
-}
-
-impl LampsReached {
-    pub(crate) fn new(lamps: impl Iterator<Item = [f32; 4]>) -> Self {
-        let mut all = Self::default();
-        for (place, lamp) in all.lamps.iter_mut().zip(lamps) {
-            *place = lamp;
-            all.count += 1;
-        }
-        all
-    }
-
-    /// Whether any of them reaches a box.
-    #[must_use]
-    pub fn reach(&self, bounds: ShadowBounds) -> bool {
-        self.lamps[..self.count]
-            .iter()
-            .any(|&lamp| bounds.within_reach(lamp))
-    }
-}
-
-/// Per-frame camera facts a contribution may need on the CPU (for example to cull).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ContributionFrame {
-    /// Camera that owns this pass, its history and its audience.
-    pub view_id: crate::history::RenderViewId,
-    /// Source clock of this recording; captures are explicitly read-only.
-    pub time: EffectTime,
-    /// Resolved exposure side used by this frame's forward pass, also used to
-    /// select [`crate::atmosphere::EnvironmentProducts::group`].
-    pub exposure_side: usize,
-    /// The atmosphere's sole sampled environment, absent for diagnostic and
-    /// authored photometric lighting. Every callback receives the same sample.
-    pub environment: Option<crate::atmosphere::EnvironmentFrame>,
-    /// Column-major world-to-clip matrix of the frame being encoded. In 3D it
-    /// uses jittered reverse-Z and the forward raster frustum, while motion uses
-    /// the separately bound unjittered matrices. In 2D it is unjittered and maps
-    /// world X and Y to the sprite view's output pixels.
-    pub view_proj: [[f32; 4]; 4],
-    /// The same world-to-clip projection without raster jitter.
-    pub unjittered_view_proj: [[f32; 4]; 4],
-    /// Main receiver influence before fitting caster depth, when Sun maps exist.
-    pub sun_casters: Option<SunCasterVolume>,
-    /// Main cascades, the shared height map and any refracted or rained view at ordinary upload.
-    pub sun_layers: SunLayers<
-        {
-            (crate::shader_constants::SUN_CASCADE_COUNT
-                * crate::shader_constants::SUN_OUTLINE_SAMPLES
-                + 3) as usize
-        },
-    >,
-    /// The lamps whose shadows are made for this frame.
-    pub lamps: LampsReached,
-    /// Pixel extent rasterized into the top-left of the scene attachments.
-    pub render_extent: [u32; 2],
-    /// Dynamic byte offset of the packed main view selected for this recording.
-    pub view_uniform_offset: u32,
-    /// Declared world-space camera position, without matrix inversion. In 2D
-    /// this is the view centre in X and Y, with Z zero. In 3D a secondary camera
-    /// must copy coordinates 0 and 2 exactly to stand on this camera's vertical.
-    pub camera: [f32; 3],
-    /// Device generation of the encoder.
-    pub generation: u64,
-    /// The scene restarts view history this frame (camera cut, replacement or device change):
-    /// no geometry may claim valid motion history.
-    pub history_reset: bool,
-}
-
-/// Graph passes a contribution needs, fixed for its lifetime.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ContributionPasses {
-    /// Declare the `contribution upload` Copy pass.
-    pub upload: bool,
-    /// Declare the timed `contribution compute` pass.
-    pub compute: bool,
-}
-
-/// A contribution's legacy drawing requirement, before its graph is prepared.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SceneDrawStage {
-    /// Draw into the Sun's shadow cascades.
-    Shadow,
-    /// Draw into the forward opaque pass.
-    Opaque,
-}
-
-/// Preparation context for an upload/simulate contribution in a 2D scene.
-pub struct SpriteContributionSurface<'a> {
-    /// Device site, capabilities, limits and generation for this scene.
-    pub capabilities: &'a crate::capabilities::DeviceContext,
-    /// The scene's queue. Contributions may stage writes and never submit.
-    pub queue: &'a wgpu::Queue,
 }
 
 /// State that belongs to a single view of a feature. Moving a camera into
@@ -1844,20 +1527,4 @@ fn system_of(owners: &crate::timing::PassOwners, name: &str) -> std::sync::Arc<s
         .first()
         .cloned()
         .unwrap_or_else(|| module.split('_').collect::<Vec<_>>().join("-").into())
-}
-
-#[cfg(test)]
-mod cascade_tests {
-    use super::SecondaryShadowCascade;
-
-    #[test]
-    fn lateral_width_reads_the_narrower_orthographic_axis() {
-        // Orthographic light: lateral half-widths 40 m and 15 m, turned off the world axes.
-        let scale = glam::Mat4::from_scale(glam::Vec3::new(1.0 / 40.0, 1.0 / 15.0, 1.0 / 500.0));
-        let turn =
-            glam::Mat4::from_quat(glam::Quat::from_euler(glam::EulerRot::XYZ, 1.1, 0.4, 0.2));
-        let light = scale * turn * glam::Mat4::from_translation(glam::Vec3::new(3.0, -90.0, 7.0));
-        let width = SecondaryShadowCascade::new(light).lateral_width_m();
-        assert!((width - 30.0).abs() < 1e-3, "{width}");
-    }
 }

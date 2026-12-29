@@ -8,7 +8,7 @@ use crate::binding;
 use crate::graph::PassBody;
 use crate::pass_key::{PassKey, PipelineRole, SecondaryStage};
 use crate::{
-    contribution::{
+    features::views::{
         SecondaryView, SecondaryViewError, SecondaryViewRecord, SecondaryViewRequest,
         SecondaryViewSlot, ViewAir,
     },
@@ -17,10 +17,7 @@ use crate::{
         PassScope, PipelineKey, ResourceDescriptor, ResourceId, ResourceScope,
     },
 };
-use std::{
-    collections::BTreeSet,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeSet, sync::Arc};
 
 /// One name template, used by the graph, timing and observers.
 pub(super) const PASS: &str = "secondary view opaque";
@@ -75,21 +72,11 @@ impl super::SyntheticTargetInputs {
         for (slot, &extent) in self.secondary.iter_mut().zip(extents) {
             if slot.handle.maximum_extent() != extent {
                 let device = self.capabilities.device();
-                slot.handle.colour = secondary_texture(device, extent, SCENE_FORMAT);
-                slot.handle.depth = secondary_texture(device, extent, DEPTH_FORMAT);
-                slot.handle.colour_view = slot
-                    .handle
-                    .colour
-                    .create_view(&wgpu::TextureViewDescriptor::default());
-                slot.handle.depth_view = slot
-                    .handle
-                    .depth
-                    .create_view(&wgpu::TextureViewDescriptor::default());
-                slot.handle.maximum_extent = extent;
-                slot.handle.request = Arc::new(Mutex::new(crate::contribution::ViewRequestState {
-                    camera: self.view_sample.camera_position(),
-                    asked: None,
-                }));
+                slot.handle = slot.handle.resized(
+                    &secondary_texture(device, extent, SCENE_FORMAT),
+                    &secondary_texture(device, extent, DEPTH_FORMAT),
+                    self.view_sample.camera_position(),
+                );
             }
         }
         SecondarySet {
@@ -342,19 +329,13 @@ impl SecondaryPrepared {
         let colour = secondary_texture(device, extent, SCENE_FORMAT);
         let depth = secondary_texture(device, extent, DEPTH_FORMAT);
         let view = buffer("secondary raster view", super::VIEW_BYTES as u64);
-        let handle = SecondaryView {
-            colour_view: colour.create_view(&wgpu::TextureViewDescriptor::default()),
-            depth_view: depth.create_view(&wgpu::TextureViewDescriptor::default()),
-            colour,
-            depth,
-            record: buffer("secondary view record", RECORD_BYTES),
-            request: Arc::new(Mutex::new(crate::contribution::ViewRequestState {
-                camera: prepared.view_sample.camera_position(),
-                asked: None,
-            })),
-            maximum_extent: extent,
-            generation: prepared.key.device_generation,
-        };
+        let handle = SecondaryView::new(
+            &colour,
+            &depth,
+            buffer("secondary view record", RECORD_BYTES),
+            prepared.view_sample.camera_position(),
+            prepared.key.device_generation,
+        );
         let mut entries = super::forward::view_entries(
             prepared.bucket_route.is_some(),
             prepared.camera_culling(),
@@ -486,7 +467,7 @@ impl SecondaryPrepared {
         )?;
         let culling = prepared.visibility.as_ref().map(|world| {
             (
-                crate::visibility::SecondaryVisibility::new(world, device, &handle.record),
+                crate::visibility::SecondaryVisibility::new(world, device, handle.record()),
                 world.member_target(
                     device,
                     (
@@ -580,7 +561,7 @@ impl SecondaryPrepared {
         }
         entries.push(wgpu::BindGroupEntry {
             binding: 6,
-            resource: self.handle.record.as_entire_binding(),
+            resource: self.handle.record().as_entire_binding(),
         });
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(PASS),
@@ -601,12 +582,12 @@ impl SecondaryPrepared {
         let texture = |graph: &mut FrameGraph, texture: &wgpu::Texture| {
             graph.resource(ResourceDescriptor::of_texture(texture), imported)
         };
-        let colour = texture(graph, &self.handle.colour)?;
-        let depth = texture(graph, &self.handle.depth)?;
+        let colour = texture(graph, self.handle.colour().texture())?;
+        let depth = texture(graph, self.handle.depth().texture())?;
         let record = graph.resource(
             ResourceDescriptor::Buffer {
                 bytes: RECORD_BYTES,
-                usage: self.handle.record.usage(),
+                usage: self.handle.record().usage(),
             },
             imported,
         )?;
@@ -709,8 +690,8 @@ impl SecondaryPrepared {
             extent: [
                 request.extent[0] as f32,
                 request.extent[1] as f32,
-                self.handle.maximum_extent[0] as f32,
-                self.handle.maximum_extent[1] as f32,
+                self.handle.maximum_extent()[0] as f32,
+                self.handle.maximum_extent()[1] as f32,
             ],
             clip_plane: request
                 .clip
@@ -732,7 +713,7 @@ impl SecondaryPrepared {
             &view.pack_aux(request.extent[0], request.extent[1]),
         );
         self.queue
-            .write_buffer(&self.handle.record, 0, bytemuck::bytes_of(&record));
+            .write_buffer(self.handle.record(), 0, bytemuck::bytes_of(&record));
         record
     }
 }
@@ -994,13 +975,13 @@ impl SceneContext<'_> {
                 [Some(GraphColorAttachment {
                     resource: &ids.colour,
                     range: 0..1,
-                    view: &slot.handle.colour_view,
+                    view: slot.handle.colour(),
                     clear: wgpu::Color::TRANSPARENT,
                 })],
                 Some(GraphDepthAttachment {
                     resource: &ids.depth,
                     range: 0..1,
-                    view: &slot.handle.depth_view,
+                    view: slot.handle.depth(),
                     clear: 0.0,
                     renewed: false,
                 }),

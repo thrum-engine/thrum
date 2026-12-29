@@ -1,5 +1,8 @@
 use super::*;
-use crate::synthetic::{PRE_EXPOSURE, SyntheticView};
+use crate::{
+    render_config::{DisplayOverlay, PRE_EXPOSURE, SdrToneMap},
+    synthetic::SyntheticView,
+};
 
 fn reference(stored: [f64; 3], inverse: f32) -> [f64; 3] {
     let colour = stored.map(|value| value / (f64::from(PRE_EXPOSURE) * f64::from(inverse)));

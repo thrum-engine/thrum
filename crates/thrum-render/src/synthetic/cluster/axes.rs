@@ -266,7 +266,7 @@ mod tests {
             ..SyntheticPointLight::DARK
         };
         let mut lights = [lamp; 5];
-        lights[2].carried = Some(super::super::CarriedLight {
+        lights[2].carried = Some(crate::lighting::lamps::CarriedLight {
             hand: Some([-0.1, 0.0, -0.1]),
             ..Default::default()
         });
@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn sphere_slices_cover_lit_points_near_cell_edges_and_depth_planes() {
-        use super::super::LightCone;
+        use crate::lighting::lamps::LightCone;
         let camera = SyntheticView::perspective(
             [2.0, 0.6, 4.0],
             [1.3, 0.4, -3.0],
