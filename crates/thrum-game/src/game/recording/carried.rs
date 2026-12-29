@@ -363,9 +363,14 @@ impl TestGame {
         if input.restore.is_some() {
             self.session.inputs.restore = input.restore;
         }
-        let asked = self.presentation.screen.requested_scene.get_mut();
+        let asked = self
+            .presentation
+            .screen
+            .submission
+            .requested_scene
+            .get_mut();
         if asked.is_none() {
-            *asked = input.scene;
+            *asked = input.scene.map(Into::into);
         }
         if input.edit.is_some() && self.session.inputs.edit.is_none() {
             self.session.inputs.edit = input.edit;
@@ -374,6 +379,7 @@ impl TestGame {
         self.session.pending_commands.extend(input.commands);
         self.presentation
             .screen
+            .submission
             .replies
             .get_mut()
             .extend(input.replies);

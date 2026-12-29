@@ -509,12 +509,11 @@ pub struct FrameContext<'a> {
     has_menu: bool,
     asked_options: &'a RefCell<Vec<crate::runtime::ValueRef>>,
     window: &'a RefCell<window::Window>,
-    requested_scene: &'a RefCell<Option<crate::runtime::ValueRef>>,
+    requested_scene: &'a RefCell<Option<crate::runtime::SceneIntent>>,
     pub(crate) saves: &'a crate::game::save::Storage,
     pub(crate) save_content: &'a crate::content::Catalog,
     pub(crate) save_prefabs: &'a crate::prefab::Catalog,
     pub(crate) save_requests: &'a RefCell<Vec<crate::save::params::SaveRequest>>,
-    pub(crate) requested_restore: &'a RefCell<Option<crate::save::params::RestoreRequest>>,
     #[cfg(feature = "multiplayer")]
     pub(crate) match_saves: &'a crate::save::params::ScreenSaveAccess,
     pub(crate) input: &'a input::ScreenInput,
@@ -1262,8 +1261,24 @@ functions!((A a 0), (A a 0, B b 1), (A a 0, B b 1, C c 2),
     (A a 0, B b 1, C c 2, D d 3, E e 4, G g 5, H h 6),
     (A a 0, B b 1, C c 2, D d 3, E e 4, G g 5, H h 6, I i 7));
 
+/// Requests accumulated in callback order for one viewer before session admission.
+#[derive(Default)]
+pub(crate) struct FrameSubmission {
+    pub(crate) requested_pause: std::cell::Cell<Option<bool>>,
+    pub(crate) replies: RefCell<Vec<crate::input::offer::Reply>>,
+    pub(crate) outbox: RefCell<VecDeque<crate::input::command::Message>>,
+    pub(crate) outbox_closed: bool,
+    /// The options of the world with what waits to go there, as a menu of them changes them.
+    pub(crate) asked_options: RefCell<Vec<crate::runtime::ValueRef>>,
+    pub(crate) requested_scene: RefCell<Option<crate::runtime::SceneIntent>>,
+    #[cfg(feature = "multiplayer")]
+    pub(crate) match_saves: crate::save::params::ScreenSaveAccess,
+    pub(crate) save_requests: RefCell<Vec<crate::save::params::SaveRequest>>,
+}
+
 #[derive(Default)]
 pub(crate) struct ScreenState {
+    pub(crate) submission: FrameSubmission,
     cursors: Vec<EventCursor>,
     pub(crate) notes: thrum_core::noted::Notes,
     #[cfg(feature = "dev")]
@@ -1278,7 +1293,7 @@ pub(crate) struct ScreenState {
     /// What the game's events did for its sound, once somebody listens to it.
     #[cfg(feature = "sound")]
     pub(crate) sounded: Option<events::Sounded>,
-    pub(crate) requested_pause: std::cell::Cell<Option<bool>>,
+
     /// A tool holds the game's clock with the pause switch. The value is where the game's own
     /// switch would be, which is what its screen sees.
     pub(crate) tool_hold: Option<bool>,
@@ -1295,20 +1310,13 @@ pub(crate) struct ScreenState {
     #[cfg(feature = "multiplayer")]
     pub(crate) told: std::collections::HashSet<&'static str>,
     pub(crate) diagnostics: Vec<String>,
-    pub(crate) replies: RefCell<Vec<crate::input::offer::Reply>>,
-    pub(crate) outbox: RefCell<VecDeque<crate::input::command::Message>>,
-    pub(crate) outbox_closed: bool,
+
     #[cfg(feature = "multiplayer")]
     pub(crate) session: crate::game::multiplayer::screen::ScreenSession,
     pub(crate) interface: RefCell<ui::Interface>,
-    /// The options of the world with what waits to go there, as a menu of them changes them.
-    pub(crate) asked_options: RefCell<Vec<crate::runtime::ValueRef>>,
+
     pub(crate) window: RefCell<window::Window>,
-    pub(crate) requested_scene: RefCell<Option<crate::runtime::ValueRef>>,
-    pub(crate) requested_restore: RefCell<Option<crate::save::params::RestoreRequest>>,
-    #[cfg(feature = "multiplayer")]
-    pub(crate) match_saves: crate::save::params::ScreenSaveAccess,
-    pub(crate) save_requests: RefCell<Vec<crate::save::params::SaveRequest>>,
+
     pub(crate) seconds: f32,
     pub(crate) seconds_f64: f64,
     /// The last picture's two clocks, `thrum.time` and `thrum.scene_time` in its sprite shader.
@@ -1648,27 +1656,26 @@ impl ScreenState {
                 predicted_events: &self.predicted_events,
                 pose_cuts: &self.pending_pose_cuts,
                 screens: &self.values,
-                requested_pause: &self.requested_pause,
+                requested_pause: &self.submission.requested_pause,
                 tool_hold: self.tool_hold,
-                requested_scene: &self.requested_scene,
-                requested_restore: &self.requested_restore,
+                requested_scene: &self.submission.requested_scene,
                 #[cfg(feature = "multiplayer")]
-                match_saves: &self.match_saves,
-                save_requests: &self.save_requests,
+                match_saves: &self.submission.match_saves,
+                save_requests: &self.submission.save_requests,
                 saves: saves.0,
                 save_content: saves.1,
                 save_prefabs: saves.2,
                 interface: &self.interface,
                 offered,
                 has_menu,
-                asked_options: &self.asked_options,
+                asked_options: &self.submission.asked_options,
                 window: &self.window,
                 player: self.player.unwrap_or(crate::Player::FIRST),
-                outbox: &self.outbox,
-                outbox_closed: self.outbox_closed,
+                outbox: &self.submission.outbox,
+                outbox_closed: self.submission.outbox_closed,
                 #[cfg(feature = "multiplayer")]
                 session: &self.session,
-                replies: &self.replies,
+                replies: &self.submission.replies,
                 input: &self.input,
                 seats: &self.seats,
                 looks: &self.looks,
@@ -1727,8 +1734,7 @@ struct CallbackDraft {
     saves: usize,
     wishes: usize,
     pause: Option<bool>,
-    scene: Option<crate::runtime::ValueRef>,
-    restore: Option<crate::save::params::RestoreRequest>,
+    scene: Option<crate::runtime::SceneIntent>,
     options: Vec<crate::runtime::ValueRef>,
     window: window::Window,
     #[cfg(feature = "multiplayer")]
@@ -1739,33 +1745,40 @@ struct CallbackDraft {
 impl CallbackDraft {
     fn begin(screen: &mut ScreenState) -> Self {
         Self {
-            commands: screen.outbox.get_mut().len(),
-            replies: screen.replies.get_mut().len(),
-            saves: screen.save_requests.get_mut().len(),
+            commands: screen.submission.outbox.get_mut().len(),
+            replies: screen.submission.replies.get_mut().len(),
+            saves: screen.submission.save_requests.get_mut().len(),
             wishes: screen.seats.wishes.get_mut().len(),
-            pause: screen.requested_pause.get(),
-            scene: screen.requested_scene.get_mut().clone(),
-            restore: screen.requested_restore.get_mut().clone(),
-            options: screen.asked_options.get_mut().clone(),
+            pause: screen.submission.requested_pause.get(),
+            scene: screen.submission.requested_scene.get_mut().clone(),
+            options: screen.submission.asked_options.get_mut().clone(),
             window: *screen.window.get_mut(),
             #[cfg(feature = "multiplayer")]
-            refused: screen.match_saves.refused.get_mut().len(),
+            refused: screen.submission.match_saves.refused.get_mut().len(),
             context: screen.value::<InputContext>(),
         }
     }
 
     fn rollback(self, screen: &mut ScreenState) {
-        screen.outbox.get_mut().truncate(self.commands);
-        screen.replies.get_mut().truncate(self.replies);
-        screen.save_requests.get_mut().truncate(self.saves);
+        screen.submission.outbox.get_mut().truncate(self.commands);
+        screen.submission.replies.get_mut().truncate(self.replies);
+        screen
+            .submission
+            .save_requests
+            .get_mut()
+            .truncate(self.saves);
         screen.seats.wishes.get_mut().truncate(self.wishes);
-        screen.requested_pause.set(self.pause);
-        *screen.requested_scene.get_mut() = self.scene;
-        *screen.requested_restore.get_mut() = self.restore;
-        *screen.asked_options.get_mut() = self.options;
+        screen.submission.requested_pause.set(self.pause);
+        *screen.submission.requested_scene.get_mut() = self.scene;
+        *screen.submission.asked_options.get_mut() = self.options;
         *screen.window.get_mut() = self.window;
         #[cfg(feature = "multiplayer")]
-        screen.match_saves.refused.get_mut().truncate(self.refused);
+        screen
+            .submission
+            .match_saves
+            .refused
+            .get_mut()
+            .truncate(self.refused);
         if let Some(context) = self.context {
             screen.set_value(context);
         }
@@ -1781,25 +1794,31 @@ impl CallbackDraft {
             .expect("tracing")
             .lock()
             .expect("frame trace");
-        for msg in screen.outbox.borrow().iter().skip(self.commands) {
+        for msg in screen.submission.outbox.borrow().iter().skip(self.commands) {
             rows.push(json!({"command":msg.name(),"fields":msg.value.read_fields(),"seat":msg.player.seat()}));
         }
-        for r in screen.replies.borrow().iter().skip(self.replies) {
+        for r in screen.submission.replies.borrow().iter().skip(self.replies) {
             rows.push(json!({"reply":r.key().1.dev_read(),"choice":r.choice().read_fields(),"seat":r.player.seat()}));
         }
-        for save in screen.save_requests.borrow().iter().skip(self.saves) {
+        for save in screen
+            .submission
+            .save_requests
+            .borrow()
+            .iter()
+            .skip(self.saves)
+        {
             rows.push(json!({"request":"save","type":save.name,"slot":format!("{:?}",save.slot)}));
         }
-        if let Some(value) = screen.requested_pause.get()
+        if let Some(value) = screen.submission.requested_pause.get()
             && self.pause != Some(value)
         {
             rows.push(json!({"request":if value{"pause"}else{"resume"}}));
         }
         if self.scene.is_none()
-            && let Some(scene) = screen.requested_scene.borrow().as_ref()
+            && let Some(scene) = screen.submission.requested_scene.borrow().as_ref()
         {
             rows.push(
-                json!({"request":"scene","scene":scene.label(),"fields":scene.read_fields()}),
+                json!({"request":"scene","scene":scene.target.label(),"fields":scene.target.read_fields()}),
             );
         }
         if let Some(context) = screen.value::<InputContext>()

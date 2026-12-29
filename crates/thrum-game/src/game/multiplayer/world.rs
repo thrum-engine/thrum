@@ -223,7 +223,7 @@ impl MatchWorld {
                 progress: "Contacting the host",
             },
         };
-        world.game.presentation.screen.match_saves.role = role.screen_saves();
+        world.game.presentation.screen.submission.match_saves.role = role.screen_saves();
         if !role.is_authority() {
             world.game.session.world.candidate.newborns =
                 Some(super::prediction::births::Newborns::default());
@@ -361,12 +361,22 @@ impl TestGame {
         self.session.inputs = TickInputs::default();
         self.session.saves.restore = None;
         self.session.pending_commands.clear();
-        self.presentation.screen.outbox.get_mut().clear();
-        self.presentation.screen.replies.get_mut().clear();
-        self.presentation.screen.requested_pause.take();
+        self.presentation.screen.submission.outbox.get_mut().clear();
+        self.presentation
+            .screen
+            .submission
+            .replies
+            .get_mut()
+            .clear();
+        self.presentation.screen.submission.requested_pause.take();
         // A hold asked for and lost with the inputs is asked for again at once.
         self.presentation.screen.interface.get_mut().asked_hold = None;
-        self.presentation.screen.requested_restore.get_mut().take();
+        self.presentation
+            .screen
+            .submission
+            .requested_scene
+            .get_mut()
+            .take();
         self.presentation.screen.last_page = None;
         self.presentation.screen.reset_pose_cuts();
         self.presentation.screen.prediction = super::prediction::Presentation::default();

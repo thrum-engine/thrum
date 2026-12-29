@@ -91,7 +91,7 @@ impl RunningGame {
             .map(|(status, body)| (*status, body.as_slice()))
             .map_err(|failure| *failure);
         let Some(found) = self.service_answered(&courier.asking, reply) else {
-            self.presentation.screen.outbox_closed = true;
+            self.presentation.screen.submission.outbox_closed = true;
             return Ok(());
         };
         let (invite, hosted, last_ask) = (
@@ -149,7 +149,7 @@ impl RunningGame {
 
     /// Leave the solo game running, with its lobby saying why there is no match.
     fn close_session(&mut self, reason: closing::CloseReason) {
-        self.presentation.screen.outbox_closed = true;
+        self.presentation.screen.submission.outbox_closed = true;
         self.presentation.screen.session.close(reason);
     }
 
@@ -196,7 +196,7 @@ impl RunningGame {
         game.presentation.screen.session.hosted = false;
         *game.presentation.screen.session.ticket_copy.get_mut() = None;
         game.presentation.screen.session.ticket_copy_result = None;
-        game.presentation.screen.outbox_closed = false;
+        game.presentation.screen.submission.outbox_closed = false;
         *self = Self::Solo(game);
         Ok(())
     }

@@ -11,6 +11,31 @@ use std::collections::VecDeque;
 use thrum_core::noted::Work;
 
 impl TestGame {
+    /// Validate the full identity at admission. A new stay in the same chair
+    /// does not inherit replies, scene changes or part of someone else's save.
+    pub(super) fn retire_requests(&mut self, roster: &Roster) {
+        let retired = |player| roster.get(player).is_none();
+        let pending = &mut self.presentation.screen.submission;
+        pending
+            .replies
+            .get_mut()
+            .retain(|reply| !retired(reply.player));
+        pending
+            .requested_scene
+            .get_mut()
+            .take_if(|intent| intent.from.is_some_and(retired));
+        if self
+            .session
+            .saves
+            .restore
+            .as_ref()
+            .is_some_and(|transfer| transfer.from.is_some_and(retired))
+        {
+            self.session.saves.restore = None;
+            self.session.inputs.cancel_restore = true;
+        }
+    }
+
     /// Retire the entire departed identity, even when the seat has been
     /// taken again. A current sender waiting for a fresh sample keeps order.
     pub(super) fn ready_command(
@@ -23,6 +48,34 @@ impl TestGame {
             .front()
             .filter(|message| input.frames[message.player.seat()].fresh())
             .cloned()
+    }
+
+    fn admit_screen(&mut self) -> Option<Message> {
+        let roster = self.input_roster();
+        self.retire_requests(&roster);
+        *self.session.inputs.frames = self.session.sampler.frames(&roster);
+        let screen_command = Self::ready_command(
+            self.presentation.screen.submission.outbox.get_mut(),
+            &roster,
+            &self.session.inputs,
+        );
+        self.session.inputs.commands.clear();
+        self.session
+            .inputs
+            .commands
+            .extend(self.session.pending_commands.iter().cloned());
+        self.session
+            .inputs
+            .commands
+            .extend(screen_command.iter().cloned());
+        self.session
+            .inputs
+            .replies
+            .clone_from(self.presentation.screen.submission.replies.get_mut());
+        #[cfg(feature = "multiplayer")]
+        self.admit_solo_lobby_setup();
+        self.admit_save_input();
+        screen_command
     }
 
     /// Advance once and distinguish a refused tick from an output failure
@@ -81,29 +134,7 @@ impl TestGame {
         }
         #[cfg(feature = "dev")]
         self.sample_dev_actions(poll)?;
-        let roster = self.input_roster();
-        *self.session.inputs.frames = self.session.sampler.frames(&roster);
-        let screen_command = Self::ready_command(
-            self.presentation.screen.outbox.get_mut(),
-            &roster,
-            &self.session.inputs,
-        );
-        self.session.inputs.commands.clear();
-        self.session
-            .inputs
-            .commands
-            .extend(self.session.pending_commands.iter().cloned());
-        self.session
-            .inputs
-            .commands
-            .extend(screen_command.iter().cloned());
-        self.session
-            .inputs
-            .replies
-            .clone_from(self.presentation.screen.replies.get_mut());
-        #[cfg(feature = "multiplayer")]
-        self.admit_solo_lobby_setup();
-        self.admit_save_input();
+        let screen_command = self.admit_screen();
         let recording = self.session.record.recording.is_some();
         let recorded_attempt = if recording {
             Some(recording::Input::capture(&self.session.inputs)?)
@@ -190,9 +221,19 @@ impl TestGame {
         self.session.inputs.commands.clear();
         self.session.pending_commands.clear();
         if screen_command.is_some() {
-            self.presentation.screen.outbox.get_mut().pop_front();
+            self.presentation
+                .screen
+                .submission
+                .outbox
+                .get_mut()
+                .pop_front();
         }
-        self.presentation.screen.replies.get_mut().clear();
+        self.presentation
+            .screen
+            .submission
+            .replies
+            .get_mut()
+            .clear();
         self.session.inputs.replies.clear();
         self.collect_step_events(&mut committed);
         self.session.inputs.roster.clear();

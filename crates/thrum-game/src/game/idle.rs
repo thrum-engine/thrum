@@ -575,7 +575,7 @@ impl TestGame {
         let mut lines = Vec::new();
         let scene = self.session.world.authority.state.scene;
         let program = &self.definition.program;
-        for command in self.presentation.screen.outbox.borrow().iter() {
+        for command in self.presentation.screen.submission.outbox.borrow().iter() {
             if !program.reads_command(scene, command.kind()) {
                 lines.extend(self.presentation.idle.once(command.name(), scene, || {
                     let name = short(command.name());

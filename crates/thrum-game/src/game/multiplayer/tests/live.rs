@@ -148,13 +148,20 @@ mod reconnecting {
         table.host.stop();
         table.pulses(60);
         let screen = &table.guest.session().world().game.presentation.screen;
-        assert!(screen.outbox_closed);
-        assert!(screen.outbox.borrow().is_empty());
+        assert!(screen.submission.outbox_closed);
+        assert!(screen.submission.outbox.borrow().is_empty());
         let game = &mut table.guest.session_mut().world_mut().game;
         game.screen().click("Send command").unwrap();
         assert!(game.screen().has_text("The host ended the match."));
         assert!(game.screen().has_text("Command closed"));
-        assert!(game.presentation.screen.outbox.borrow().is_empty());
+        assert!(
+            game.presentation
+                .screen
+                .submission
+                .outbox
+                .borrow()
+                .is_empty()
+        );
     }
 
     /// The link goes, and then the host does, so nobody tells the guest that the match is over.

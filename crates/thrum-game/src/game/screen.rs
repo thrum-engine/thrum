@@ -167,7 +167,12 @@ impl TestGame {
         self.presentation.screen.input.paused(state.paused());
         let entry = state.scene_entry;
         if self.session.input_scene != Some(entry) {
-            self.presentation.screen.requested_scene.get_mut().take();
+            self.presentation
+                .screen
+                .submission
+                .requested_scene
+                .get_mut()
+                .take();
             *self.presentation.screen.interface.get_mut() = Interface::default();
             let view = &self.definition.views[state.scene];
             let context = view.context;
@@ -665,10 +670,27 @@ impl TestGame {
         )
     ))]
     pub(super) fn screen_waits(&self) -> bool {
-        self.presentation.screen.requested_scene.borrow().is_some()
+        self.presentation
+            .screen
+            .submission
+            .requested_scene
+            .borrow()
+            .is_some()
             || self.session.saves.restore.is_some()
-            || !self.presentation.screen.outbox.borrow().is_empty()
-            || !self.presentation.screen.replies.borrow().is_empty()
+            || !self
+                .presentation
+                .screen
+                .submission
+                .outbox
+                .borrow()
+                .is_empty()
+            || !self
+                .presentation
+                .screen
+                .submission
+                .replies
+                .borrow()
+                .is_empty()
             || !self.session.inputs.roster.is_empty()
             || !self.session.inputs.settings.is_empty()
     }
@@ -682,7 +704,7 @@ impl TestGame {
 
     /// Pass on what the frame functions asked of the pause switch, unless a tool has the switch.
     fn ask_for_pause(&mut self) -> Option<bool> {
-        let pause = self.presentation.screen.requested_pause.take()?;
+        let pause = self.presentation.screen.submission.requested_pause.take()?;
         if let Some(own) = &mut self.presentation.screen.tool_hold {
             *own = pause;
             return None;
@@ -694,12 +716,16 @@ impl TestGame {
 
     /// Write what the frame functions saved, and what the player chose.
     fn keep_what_was_asked(&mut self) -> Result {
-        let saves = std::mem::take(self.presentation.screen.save_requests.get_mut());
-        self.save_committed_requests(&saves);
+        let saves = std::mem::take(self.presentation.screen.submission.save_requests.get_mut());
+        // The public save controls are available only to the initial local player.
+        if !saves.is_empty() && self.input_roster().get(crate::Player::FIRST).is_some() {
+            self.save_committed_requests(&saves);
+        }
         #[cfg(feature = "multiplayer")]
         for (slot, reason) in self
             .presentation
             .screen
+            .submission
             .match_saves
             .refused
             .get_mut()
@@ -710,6 +736,14 @@ impl TestGame {
         self.persist_settings()?;
         self.persist_bindings();
         Ok(())
+    }
+
+    fn accept_submission(&mut self, dt: f32) -> Result<Option<bool>> {
+        self.keep_what_was_asked()?;
+        self.move_camera_on(dt);
+        self.grant_seat_wishes();
+        let requested = self.ask_for_pause();
+        Ok(requested)
     }
 
     fn move_camera_on(&mut self, dt: f32) {
@@ -896,6 +930,7 @@ impl TestGame {
         let settled3d =
             picture3d.and_then(|picture| super::camera3d::settle_before_frame(screen, picture));
         screen
+            .submission
             .asked_options
             .get_mut()
             .clone_from(&self.session.inputs.settings);
@@ -925,7 +960,7 @@ impl TestGame {
         )?;
         // What the menu changed about the world goes to its next tick.
         self.session.inputs.settings =
-            std::mem::take(self.presentation.screen.asked_options.get_mut());
+            std::mem::take(self.presentation.screen.submission.asked_options.get_mut());
         // A frame function that edited the rig, cut, retargeted or shook lands
         // in the picture that made the call.
         super::camera::finish_after_frame(
@@ -962,10 +997,7 @@ impl TestGame {
         );
         self.settle_labels(&page, [alpha, dt], effective_viewport);
         self.gather_picture(&page, alpha, dt);
-        self.keep_what_was_asked()?;
-        self.move_camera_on(dt);
-        self.grant_seat_wishes();
-        let requested = self.ask_for_pause();
+        let requested = self.accept_submission(dt)?;
         if let Some(queues) = queues {
             self.observe_frame_outputs(&queues, requested);
         }
@@ -2283,6 +2315,7 @@ impl TestScreen<'_> {
         self.0
             .presentation
             .screen
+            .submission
             .replies
             .get_mut()
             .push(crate::input::offer::Reply::new(player, id, choice));

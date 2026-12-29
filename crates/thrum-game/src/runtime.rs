@@ -14,7 +14,7 @@ use thrum_core::{
 
 use crate::{
     Data, Entity, Error, Event, PhaseClock, Result, Tick, data::DataWriter, names::type_name,
-    player::TickInputs, time::PhaseTicks,
+    player::TickInputs, save::params::SaveRequest, time::PhaseTicks,
 };
 
 pub(crate) mod image;
@@ -196,6 +196,24 @@ pub(crate) type DecodeValue =
     fn(&[u8], &crate::content::Catalog) -> std::result::Result<ValueRef, String>;
 
 pub(crate) type ValueRef = Arc<dyn Value>;
+
+#[derive(Clone)]
+pub(crate) struct SceneIntent {
+    /// None for input already admitted on a recording's own timeline.
+    pub(crate) from: Option<crate::Player>,
+    pub(crate) target: ValueRef,
+    pub(crate) restore: Option<SaveRequest>,
+}
+
+impl From<ValueRef> for SceneIntent {
+    fn from(target: ValueRef) -> Self {
+        Self {
+            from: None,
+            target,
+            restore: None,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct SceneValues(HashMap<TypeId, SceneRing>);
@@ -1290,7 +1308,7 @@ pub(crate) struct Candidate {
     pub(crate) transition: Option<Transition>,
     pub(crate) resumed: bool,
     pub(crate) restored: Option<crate::save::params::RestoredValue>,
-    pub(crate) save_requests: Vec<crate::save::params::SaveRequest>,
+    pub(crate) save_requests: Vec<SaveRequest>,
     pub(crate) entities: LiveDirectory,
     pub(crate) entities_valid: bool,
     /// The world and its count of lives that `entities` lists, if it lists a whole world.
@@ -1817,7 +1835,7 @@ pub(crate) struct CommittedTickRecord {
     pub(crate) endpoint: thrum_core::sim::RuntimeEndpoint,
     pub(crate) digest: Option<u64>,
     pub(crate) fresh_emissions: EventBuffers,
-    pub(crate) save_requests: Vec<crate::save::params::SaveRequest>,
+    pub(crate) save_requests: Vec<SaveRequest>,
     pub(crate) pose_cuts: Vec<Entity>,
     pub(crate) published: Option<Arc<thrum_core::sim::PublicationPage>>,
     pub(crate) entering: bool,

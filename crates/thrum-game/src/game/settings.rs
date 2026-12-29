@@ -385,7 +385,7 @@ impl TestGame {
             )),
             Some(super::multiplayer::MatchScreen::Seated(seat)) => {
                 let windowless = matches!(
-                    self.presentation.screen.match_saves.role,
+                    self.presentation.screen.submission.match_saves.role,
                     crate::save::params::ScreenSaveRole::WindowlessMatch
                 );
                 if windowless {

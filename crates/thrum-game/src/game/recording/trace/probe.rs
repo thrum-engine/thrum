@@ -130,6 +130,7 @@ pub(super) fn replace_outputs(
     let mut queued = game
         .presentation
         .screen
+        .submission
         .outbox
         .get_mut()
         .front()
@@ -183,5 +184,5 @@ pub(super) fn replace_outputs(
     {
         input.commands.pop();
     }
-    Ok(game.presentation.screen.replies.get_mut().len())
+    Ok(game.presentation.screen.submission.replies.get_mut().len())
 }

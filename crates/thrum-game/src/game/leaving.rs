@@ -103,8 +103,8 @@ impl TestGame {
         };
         let screen = &mut self.presentation.screen;
         // Where the game goes from here, and whether it waits, is no longer this scene's to ask.
-        let pause = screen.requested_pause.take();
-        let restore = screen.requested_restore.get_mut().take();
+        let pause = screen.submission.requested_pause.take();
+        let scene = screen.submission.requested_scene.get_mut().take();
         // What the player pressed since is for the new scene's first picture.
         let pressed = screen.input.put_presses_by();
         let interface = screen.interface.get_mut();
@@ -113,8 +113,8 @@ impl TestGame {
         let has_menu = callbacks.iter().any(FrameCallback::is_menu);
         let told = screen.call(waiting.into_iter(), has_menu, picture);
         screen.input.give_presses_back(pressed);
-        screen.requested_pause.set(pause);
-        screen.requested_restore.replace(restore);
+        screen.submission.requested_pause.set(pause);
+        screen.submission.requested_scene.replace(scene);
         if let Err(fault) = told {
             screen.diagnostics.push(fault.to_string());
         }

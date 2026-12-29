@@ -279,7 +279,14 @@ fn the_last_tick_of_a_scene_is_told_once_by_that_scene() -> Result {
             assert_eq!(waved.len(), 1, "{alphas:?}: {told:?}");
             assert_eq!(game.screen().sounds().len(), 1, "{alphas:?}");
             // Where the game goes is no longer the old scene's to say.
-            assert!(game.presentation.screen.requested_scene.get_mut().is_none());
+            assert!(
+                game.presentation
+                    .screen
+                    .submission
+                    .requested_scene
+                    .get_mut()
+                    .is_none()
+            );
         }
     }
     Ok(())

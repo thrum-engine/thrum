@@ -38,9 +38,21 @@ impl TestGame {
     pub(super) fn queues_before_frame(&mut self) -> Option<Queues> {
         self.session.record.recording.as_ref()?;
         Some(Queues {
-            empty: self.presentation.screen.outbox.get_mut().is_empty(),
-            replies: self.presentation.screen.replies.get_mut().len(),
-            scene_pending: self.presentation.screen.requested_scene.get_mut().is_some(),
+            empty: self
+                .presentation
+                .screen
+                .submission
+                .outbox
+                .get_mut()
+                .is_empty(),
+            replies: self.presentation.screen.submission.replies.get_mut().len(),
+            scene_pending: self
+                .presentation
+                .screen
+                .submission
+                .requested_scene
+                .get_mut()
+                .is_some(),
         })
     }
 
@@ -48,6 +60,7 @@ impl TestGame {
         let command = if before.empty {
             self.presentation
                 .screen
+                .submission
                 .outbox
                 .get_mut()
                 .front()
@@ -55,9 +68,15 @@ impl TestGame {
         } else {
             None
         };
-        let scene =
-            !before.scene_pending && self.presentation.screen.requested_scene.get_mut().is_some();
-        let replies = before.replies..self.presentation.screen.replies.get_mut().len();
+        let scene = !before.scene_pending
+            && self
+                .presentation
+                .screen
+                .submission
+                .requested_scene
+                .get_mut()
+                .is_some();
+        let replies = before.replies..self.presentation.screen.submission.replies.get_mut().len();
         if command.is_some() || scene || !replies.is_empty() || pause.is_some() {
             self.observe_input(|| ScreenEvent::Queued {
                 command,

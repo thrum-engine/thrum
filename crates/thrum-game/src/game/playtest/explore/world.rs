@@ -66,8 +66,7 @@ impl TestGame {
         self.session.saves.restore = None;
         self.session.record.recording = None;
         self.session.record.recorded_file = None;
-        self.presentation.screen.requested_restore.get_mut().take();
-        self.presentation.screen.outbox.get_mut().clear();
+        self.presentation.screen.submission.outbox.get_mut().clear();
         self.presentation.screen.reset_pose_cuts();
         self.presentation.screen.drop_kicks();
         self.session.inbox.clear();
@@ -82,7 +81,12 @@ impl TestGame {
         self.session.inputs.pause.clear();
         self.session.inputs.scene = None;
         self.session.inputs.settings.clear();
-        *self.presentation.screen.requested_scene.get_mut() = None;
+        *self
+            .presentation
+            .screen
+            .submission
+            .requested_scene
+            .get_mut() = None;
         // The next scene may have the number of the last, and its screen starts anew.
         self.session.input_scene = None;
         self.hold_on();

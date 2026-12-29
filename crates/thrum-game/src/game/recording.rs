@@ -851,7 +851,7 @@ impl TestGame {
     /// fn buy(game: &mut thrum::TestGame) { let _ = game.send(Buy(12)); }
     /// ```
     pub fn send(&mut self, command: impl Command) -> Delivery {
-        if self.presentation.screen.outbox_closed
+        if self.presentation.screen.submission.outbox_closed
             || self.session.pending_commands.len() == COMMAND_LIMIT
         {
             return Delivery::Closed;

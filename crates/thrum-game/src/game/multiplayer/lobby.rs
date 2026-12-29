@@ -464,7 +464,8 @@ impl TestGame {
     pub(in crate::game) fn return_to_solo_lobby(&mut self) {
         self.session.match_screen = None;
         self.presentation.screen.player = self.players().iter().next();
-        self.presentation.screen.match_saves = crate::save::params::ScreenSaveAccess::default();
+        self.presentation.screen.submission.match_saves =
+            crate::save::params::ScreenSaveAccess::default();
         self.presentation.screen.set_value(Panel::default());
         #[cfg(feature = "dev")]
         {
@@ -592,7 +593,13 @@ impl TestGame {
             return;
         };
         if panel.solo_start.is_some()
-            && self.presentation.screen.requested_scene.get_mut().is_some()
+            && self
+                .presentation
+                .screen
+                .submission
+                .requested_scene
+                .get_mut()
+                .is_some()
             && let Some(setup) = panel.setup_requested.take()
         {
             self.session.inputs.settings.push(setup);
@@ -663,7 +670,7 @@ impl TestGame {
             return false;
         }
         if matches!(
-            self.presentation.screen.match_saves.role,
+            self.presentation.screen.submission.match_saves.role,
             crate::save::params::ScreenSaveRole::WindowlessMatch
         ) {
             self.players()

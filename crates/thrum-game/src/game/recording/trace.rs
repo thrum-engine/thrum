@@ -192,15 +192,25 @@ fn after_tick(game: &mut TestGame, admitted: &TickInputs) {
         game.presentation.screen.input.finish_tick();
     }
     if TestGame::ready_command(
-        game.presentation.screen.outbox.get_mut(),
+        game.presentation.screen.submission.outbox.get_mut(),
         &game.session.world.authority.state.roster,
         admitted,
     )
     .is_some()
     {
-        game.presentation.screen.outbox.get_mut().pop_front();
+        game.presentation
+            .screen
+            .submission
+            .outbox
+            .get_mut()
+            .pop_front();
     }
-    game.presentation.screen.replies.get_mut().clear();
+    game.presentation
+        .screen
+        .submission
+        .replies
+        .get_mut()
+        .clear();
     game.session.inputs.pause.clear();
 }
 
@@ -664,14 +674,17 @@ impl Screen {
         for change in &input.roster {
             change.preview(&mut roster);
         }
-        if let Some(command) =
-            TestGame::ready_command(game.presentation.screen.outbox.get_mut(), &roster, input)
-        {
+        if let Some(command) = TestGame::ready_command(
+            game.presentation.screen.submission.outbox.get_mut(),
+            &roster,
+            input,
+        ) {
             input.commands.push(command);
         }
         input.replies.extend(
             game.presentation
                 .screen
+                .submission
                 .replies
                 .get_mut()
                 .iter()
@@ -681,8 +694,15 @@ impl Screen {
         if !game.session.inputs.pause.is_empty() {
             input.pause.clone_from(&game.session.inputs.pause);
         }
-        if let Some(scene) = game.presentation.screen.requested_scene.get_mut().take() {
-            input.scene = Some(scene);
+        if let Some(scene) = game
+            .presentation
+            .screen
+            .submission
+            .requested_scene
+            .get_mut()
+            .take()
+        {
+            input.scene = Some(scene.target);
         }
     }
 }

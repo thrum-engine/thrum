@@ -43,11 +43,9 @@ impl SceneRequest<'_> {
                 self.context.requested_scene.borrow_mut().take();
                 return;
             }
-            self.context
-                .requested_restore
-                .replace(Some(crate::save::params::RestoreRequest {
-                    save: crate::save::params::SaveRequest::for_type::<T>(slot),
-                }));
+            if let Some(intent) = self.context.requested_scene.borrow_mut().as_mut() {
+                intent.restore = Some(crate::save::params::SaveRequest::for_type::<T>(slot));
+            }
         }
     }
 }
@@ -74,7 +72,11 @@ impl Request<'_> {
         let mut next = self.0.requested_scene.borrow_mut();
         let queued = next.is_none();
         if queued {
-            *next = Some(scene);
+            *next = Some(crate::runtime::SceneIntent {
+                from: Some(self.0.player),
+                target: scene,
+                restore: None,
+            });
         }
         SceneRequest {
             context: self.0,

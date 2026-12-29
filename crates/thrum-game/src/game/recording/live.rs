@@ -104,14 +104,32 @@ impl TestGame {
         let limit = self.rewindable()?;
         if self.session.record.recording.is_none()
             || !self.session.pending_commands.is_empty()
-            || !self.presentation.screen.outbox.get_mut().is_empty()
-            || !self.presentation.screen.replies.get_mut().is_empty()
-            || self.presentation.screen.requested_pause.get().is_some()
-            || self.presentation.screen.requested_scene.get_mut().is_some()
+            || !self
+                .presentation
+                .screen
+                .submission
+                .outbox
+                .get_mut()
+                .is_empty()
+            || !self
+                .presentation
+                .screen
+                .submission
+                .replies
+                .get_mut()
+                .is_empty()
             || self
                 .presentation
                 .screen
-                .requested_restore
+                .submission
+                .requested_pause
+                .get()
+                .is_some()
+            || self
+                .presentation
+                .screen
+                .submission
+                .requested_scene
                 .get_mut()
                 .is_some()
         {
@@ -200,9 +218,18 @@ impl TestGame {
             link.actions.clear();
             link.pending_actions.clear();
         }
-        self.presentation.screen.outbox.get_mut().clear();
-        self.presentation.screen.replies.get_mut().clear();
-        self.presentation.screen.requested_pause.set(None);
+        self.presentation.screen.submission.outbox.get_mut().clear();
+        self.presentation
+            .screen
+            .submission
+            .replies
+            .get_mut()
+            .clear();
+        self.presentation
+            .screen
+            .submission
+            .requested_pause
+            .set(None);
         let live = self
             .session
             .record
@@ -582,9 +609,17 @@ mod retention {
         live.pause();
         live.step()?;
         assert!(live.dev_rewind(None).is_err());
-        live.presentation.screen.requested_pause.set(Some(false));
+        live.presentation
+            .screen
+            .submission
+            .requested_pause
+            .set(Some(false));
         assert!(live.dev_mark().is_err());
-        live.presentation.screen.requested_pause.set(None);
+        live.presentation
+            .screen
+            .submission
+            .requested_pause
+            .set(None);
         live.observe_input(|| crate::game::observation::ScreenEvent::Hover([1., 2.]));
         live.presentation.screen.set_clock(4.5);
         let mark = live.dev_mark()?;

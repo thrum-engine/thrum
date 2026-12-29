@@ -1184,7 +1184,7 @@ impl TestGame {
     pub(super) fn report_notices(&mut self) {
         #[cfg(feature = "multiplayer")]
         let serves = matches!(
-            self.presentation.screen.match_saves.role,
+            self.presentation.screen.submission.match_saves.role,
             crate::save::params::ScreenSaveRole::WindowlessMatch
         );
         #[cfg(not(feature = "multiplayer"))]
@@ -1306,6 +1306,7 @@ pub(crate) struct Piece {
 }
 
 pub(super) struct Transfer {
+    pub(super) from: Option<Player>,
     save: SaveRequest,
     scene: ValueRef,
     bytes: SlotBytes,
@@ -1425,19 +1426,29 @@ impl TestGame {
     ) -> Result {
         use crate::input::frame::session::Sample;
 
-        if let Some(request) = self.presentation.screen.requested_restore.get_mut().take()
-            && let Some(scene) = self.presentation.screen.requested_scene.get_mut().take()
+        self.retire_requests(&self.input_roster());
+        if let Some(intent) = self
+            .presentation
+            .screen
+            .submission
+            .requested_scene
+            .get_mut()
+            .take_if(|intent| intent.restore.is_some())
         {
-            let storage = &self.session.saves.storage;
-            let bytes = storage
-                .checkpoint(request.save.slot)
-                .and_then(|()| storage.slot_bytes(request.save.slot));
-            self.queue_restore(scene, request.save, bytes);
+            self.request_scene(intent);
         }
         let budget = (thrum_transport::DATAGRAM_LIMIT - 96)
             .saturating_sub(actions.iter().map(Sample::wire_bytes).sum::<usize>());
         let Some(restore) = self.session.saves.restore.as_mut() else {
-            if let Some(scene) = self.presentation.screen.requested_scene.get_mut().as_ref() {
+            if let Some(intent) = self
+                .presentation
+                .screen
+                .submission
+                .requested_scene
+                .get_mut()
+                .as_ref()
+            {
+                let scene = &intent.target;
                 let action = Sample::scene_request(scene.as_ref(), &self.definition.program)
                     .ok_or_else(|| {
                         Error::invalid(scene.label(), "scene does not fit a match action")
@@ -1446,7 +1457,12 @@ impl TestGame {
                     && action.wire_bytes() <= budget
                 {
                     actions.push(action);
-                    self.presentation.screen.requested_scene.get_mut().take();
+                    self.presentation
+                        .screen
+                        .submission
+                        .requested_scene
+                        .get_mut()
+                        .take();
                 }
             }
             return Ok(());
@@ -1515,6 +1531,7 @@ impl TestGame {
 
     fn queue_restore(
         &mut self,
+        from: Option<Player>,
         scene: ValueRef,
         save: SaveRequest,
         bytes: Result<Option<SlotBytes>>,
@@ -1522,6 +1539,7 @@ impl TestGame {
         match bytes {
             Ok(Some(bytes)) => {
                 self.session.saves.restore = Some(Transfer {
+                    from,
                     save,
                     scene,
                     bytes,
@@ -1541,18 +1559,29 @@ impl TestGame {
         }
     }
 
-    pub(super) fn admit_save_input(&mut self) {
-        let scene = self.presentation.screen.requested_scene.get_mut().take();
-        let request = self.presentation.screen.requested_restore.get_mut().take();
-        if let (Some(scene), Some(request)) = (scene.as_ref(), request) {
+    fn request_scene(&mut self, intent: crate::runtime::SceneIntent) {
+        if let Some(save) = intent.restore {
             let storage = &self.session.saves.storage;
             let bytes = storage
-                .checkpoint(request.save.slot)
-                .and_then(|()| storage.slot_bytes(request.save.slot));
-            self.queue_restore(Arc::clone(scene), request.save, bytes);
-            self.session.inputs.scene = None;
+                .checkpoint(save.slot)
+                .and_then(|()| storage.slot_bytes(save.slot));
+            self.queue_restore(intent.from, intent.target, save, bytes);
         } else {
-            self.session.inputs.scene = scene;
+            self.session.inputs.scene = Some(intent.target);
+        }
+    }
+
+    pub(super) fn admit_save_input(&mut self) {
+        self.session.inputs.scene = None;
+        if let Some(intent) = self
+            .presentation
+            .screen
+            .submission
+            .requested_scene
+            .get_mut()
+            .take()
+        {
+            self.request_scene(intent);
         }
         let Some(transfer) = &mut self.session.saves.restore else {
             return;
@@ -1606,6 +1635,7 @@ impl TestGame {
     pub fn restore<T: SaveType>(&mut self, scene: impl SceneType, save: T) -> Result {
         let bytes = SlotBytes::encode_at(&save, self.save_tick())?;
         self.queue_restore(
+            None,
             Arc::new(scene),
             SaveRequest::for_type::<T>(Slot::AUTO),
             Ok(Some(bytes)),

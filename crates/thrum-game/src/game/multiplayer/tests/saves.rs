@@ -139,19 +139,12 @@ fn repairs_do_not_give_a_guest_the_hosts_saves_or_let_its_screen_restore() {
                 .game
                 .presentation
                 .screen
+                .submission
                 .requested_scene
                 .get_mut()
                 .is_none()
         );
-        assert!(
-            guest
-                .game
-                .presentation
-                .screen
-                .requested_restore
-                .get_mut()
-                .is_none()
-        );
+        assert!(guest.game.session.saves.restore.is_none());
         for world in [&mut host, &mut control, &mut guest] {
             quiet_tick(world);
             assert!(world.game.in_scene::<Lobby>());

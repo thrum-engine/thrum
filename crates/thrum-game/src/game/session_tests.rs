@@ -66,13 +66,21 @@ fn a_departed_sender_cannot_block_a_live_sender() -> Result {
     game.step()?;
     game.presentation
         .screen
+        .submission
         .outbox
         .get_mut()
         .extend([mark(Player::FIRST), mark(here)]);
     game.leave(Player::FIRST);
     game.step()?;
     assert_eq!(game.resource::<Score>()?.0, 3);
-    assert!(game.presentation.screen.outbox.get_mut().is_empty());
+    assert!(
+        game.presentation
+            .screen
+            .submission
+            .outbox
+            .get_mut()
+            .is_empty()
+    );
     Ok(())
 }
 
@@ -82,13 +90,21 @@ fn rewind_disposes_of_uncommitted_requests() -> Result {
     game.step_ticks(2)?;
     game.presentation
         .screen
+        .submission
         .outbox
         .get_mut()
         .push_back(mark(Player::FIRST));
     game.session.inputs.settings.push(Arc::new(Score(88)));
     game.rewind(1)?;
     assert!(game.session.inputs.settings.is_empty());
-    assert!(game.presentation.screen.outbox.get_mut().is_empty());
+    assert!(
+        game.presentation
+            .screen
+            .submission
+            .outbox
+            .get_mut()
+            .is_empty()
+    );
     game.step()?;
     assert_eq!(game.resource::<Score>()?.0, 2);
     Ok(())
@@ -394,13 +410,57 @@ fn a_failed_frame_cannot_spend_or_replace_successful_requests() -> Result {
                 Loaded::Ready(Score(9))
             );
         } else {
-            assert_eq!(game.presentation.screen.save_requests.get_mut().len(), 1);
-            assert_eq!(game.presentation.screen.requested_pause.get(), Some(false));
+            assert_eq!(
+                game.presentation
+                    .screen
+                    .submission
+                    .save_requests
+                    .get_mut()
+                    .len(),
+                1
+            );
+            assert_eq!(
+                game.presentation.screen.submission.requested_pause.get(),
+                Some(false)
+            );
         }
         let screen = &mut game.presentation.screen;
-        assert_eq!(screen.outbox.get_mut().len(), 1);
-        assert!(screen.requested_scene.get_mut().is_none());
-        assert!(screen.requested_restore.get_mut().is_none());
+        assert_eq!(screen.submission.outbox.get_mut().len(), 1);
+        assert!(screen.submission.requested_scene.get_mut().is_none());
     }
+    Ok(())
+}
+
+#[test]
+fn the_next_occupant_does_not_inherit_the_previous_screen_request() -> Result {
+    #[derive(Scene, Default)]
+    struct Porch;
+    #[derive(Scene)]
+    struct Beyond;
+    let mut game = Game::new("Porch")
+        .scene(|scene: &mut Scene<Porch>| {
+            scene.accepts::<Beyond>();
+            scene.each_frame(|mut request: Request<'_>| {
+                let _ = request.scene(Beyond);
+            });
+        })
+        .scene(|_: &mut Scene<Beyond>| {})
+        .test()?;
+    let old = game.join()?;
+    game.step()?;
+    game.screen().__view_as(old);
+    game.draw_sample(0.01, Some(1.0), None)?;
+    game.leave(old);
+    let next = game.join()?;
+    assert_ne!(old, next);
+    game.screen().__view_as(next);
+    game.step()?;
+    assert!(
+        game.scene::<Porch>().is_ok(),
+        "stale scene request crossed a seat change"
+    );
+    game.draw_sample(0.01, Some(1.0), None)?;
+    game.step()?;
+    assert!(game.scene::<Beyond>().is_ok());
     Ok(())
 }

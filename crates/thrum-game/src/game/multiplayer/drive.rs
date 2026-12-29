@@ -19,6 +19,7 @@ pub(super) fn stage(host: &mut Host<MatchWorld, Wire>, tick: u64) -> Result {
             .game
             .presentation
             .screen
+            .submission
             .requested_scene
             .get_mut()
             .is_some(),
@@ -56,7 +57,12 @@ pub(super) fn advance_replica(
     }
     if ordered.is_empty() && replica.world().game.my_player().is_ok() {
         let game = &mut replica.world_mut().game;
-        game.presentation.screen.requested_scene.get_mut().take();
+        game.presentation
+            .screen
+            .submission
+            .requested_scene
+            .get_mut()
+            .take();
         ordered.extend(screen_orders(
             game,
             thrum_network::input_batch::MAX_ACTIONS,
@@ -167,9 +173,16 @@ pub(super) fn advance_replica(
         }
         Err(reason) => session.close(reason),
     }
-    world.game.presentation.screen.outbox_closed = closed;
+    world.game.presentation.screen.submission.outbox_closed = closed;
     if closed {
-        world.game.presentation.screen.outbox.get_mut().clear();
+        world
+            .game
+            .presentation
+            .screen
+            .submission
+            .outbox
+            .get_mut()
+            .clear();
         world.game.session.pending_commands.clear();
         ordered.clear();
     }
@@ -263,7 +276,7 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
         }
     }
     if orders.len() < max_orders {
-        let replies = game.presentation.screen.replies.get_mut();
+        let replies = game.presentation.screen.submission.replies.get_mut();
         if !replies.is_empty() {
             let reply = replies.remove(0);
             if let Some(card) = game.session.world.authority.state.offers.reply_card(&reply) {
@@ -275,7 +288,12 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
         let tested = (!game.session.pending_commands.is_empty())
             .then(|| game.session.pending_commands.remove(0));
         let screen = if orders.len() + usize::from(tested.is_some()) < max_orders {
-            game.presentation.screen.outbox.get_mut().pop_front()
+            game.presentation
+                .screen
+                .submission
+                .outbox
+                .get_mut()
+                .pop_front()
         } else {
             None
         };

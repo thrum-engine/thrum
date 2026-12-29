@@ -265,8 +265,3 @@ impl FrameArgument for Saves<'_> {
         Ok(Saves(context))
     }
 }
-
-#[derive(Clone)]
-pub(crate) struct RestoreRequest {
-    pub(crate) save: SaveRequest,
-}

@@ -2416,16 +2416,15 @@ impl TestGame {
         self.session.inputs = TickInputs::default();
         self.session.record.screen_events.clear();
         let screen = &mut self.presentation.screen;
-        screen.outbox.get_mut().clear();
-        screen.replies.get_mut().clear();
-        screen.asked_options.get_mut().clear();
-        screen.requested_pause.set(None);
+        screen.submission.outbox.get_mut().clear();
+        screen.submission.replies.get_mut().clear();
+        screen.submission.asked_options.get_mut().clear();
+        screen.submission.requested_pause.set(None);
         self.session
             .saves
             .storage
             .rewind(&self.session.world.authority.state, tick)?;
         self.session.saves.restore = None;
-        self.presentation.screen.requested_restore.get_mut().take();
         self.presentation.screen.reset_pose_cuts();
         self.presentation.screen.speaker.get_mut().drop_travelling();
         self.presentation.screen.drop_kicks();
@@ -2439,7 +2438,12 @@ impl TestGame {
                 callback.rewind(&mut self.presentation.screen, tick, &restored, lost_counts);
             }
         }
-        *self.presentation.screen.requested_scene.get_mut() = None;
+        *self
+            .presentation
+            .screen
+            .submission
+            .requested_scene
+            .get_mut() = None;
         self.session
             .sampler
             .resume(&self.session.world.authority.state.input);
@@ -2813,8 +2817,17 @@ impl TestGame {
             self.session.world.candidate.transition,
             Some(Transition::Scene(..))
         ) {
-            *self.presentation.screen.requested_scene.get_mut() = None;
-            self.presentation.screen.requested_pause.set(None);
+            *self
+                .presentation
+                .screen
+                .submission
+                .requested_scene
+                .get_mut() = None;
+            self.presentation
+                .screen
+                .submission
+                .requested_pause
+                .set(None);
             self.session.inputs.pause.clear();
             self.tell_the_scene_that_was_left(departing);
         }
