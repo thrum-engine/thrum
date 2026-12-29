@@ -868,7 +868,12 @@ impl super::SyntheticTargetInputs {
                 graph.dependency(ambient.filter, first)?;
             }
         }
-        let temporal = self.append_temporal(
+        let temporal = super::temporal::TemporalPlan {
+            key: self.key,
+            witness: self.temporal_inputs
+                && (self.taau.is_none() || self.view_sample.temporal_diagnostic()),
+        }
+        .append(
             &mut graph,
             &mut prepared_keys,
             [&depth, &motion, &reactive],
@@ -876,14 +881,29 @@ impl super::SyntheticTargetInputs {
             [width, height],
         )?;
         let attachments = [&scene, &depth, &motion, &reactive];
-        let mut reconstruction = self.declare_taau(
-            &mut graph,
-            &mut prepared_keys,
-            attachments,
-            (&exposure_sample, exposure_history.as_ref()),
-            [width, height],
-        )?;
         let use_native_reconstruction = self.view_sample.requests_metalfx();
+        let mut reconstruction = self
+            .taau
+            .as_ref()
+            .map(|taau| {
+                taau.declare(
+                    &mut graph,
+                    &mut prepared_keys,
+                    attachments,
+                    (&exposure_sample, exposure_history.as_ref()),
+                    [width, height],
+                    super::taau::TaauPlan {
+                        base: self.key,
+                        native: use_native_reconstruction,
+                        pre_tone_writes: self
+                            .effect_graph
+                            .after_opaque
+                            .iter()
+                            .any(|pass| pass.kind == AfterOpaqueKind::PreTone),
+                    },
+                )
+            })
+            .transpose()?;
         let native = self
             .native
             .as_ref()

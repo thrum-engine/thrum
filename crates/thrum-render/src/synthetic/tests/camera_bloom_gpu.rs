@@ -595,10 +595,7 @@ fn run_bloom_standalone(gpu: &Opened, input_pixels: &[[f32; 4]], intensity: f32)
                     &pipelines,
                     &resources,
                     stage,
-                    &mut encoder,
-                    generation,
-                    pass,
-                    None,
+                    recording::PassRecording::new(pass, &mut encoder, generation, None),
                 )
                 .unwrap();
         }

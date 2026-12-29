@@ -47,6 +47,7 @@ mod cluster_gpu;
 mod cluster_probe;
 #[cfg(feature = "creation-counters")]
 pub use cluster_probe::LightListProbe;
+mod camera;
 pub(crate) mod camera_bloom;
 pub(crate) mod camera_eye;
 mod contributed;
@@ -94,6 +95,7 @@ pub(crate) use raytrace::RetainedRayMeshes;
 pub use raytrace::{RayBuildProbe, RayBuildSample, RayStructureInstance};
 mod readback;
 pub use crate::render_config::scale::RenderScale;
+mod recording;
 #[cfg(feature = "creation-counters")]
 mod scale_witness;
 mod scene;
@@ -180,6 +182,38 @@ fn packed_light_direction(data: &DirectionalLight) -> Vec3 {
 }
 
 use forward::cache::{LightCache, LightKey};
+
+#[cfg(feature = "creation-counters")]
+impl LightListProbe {
+    /// Prepare a read-only observer for the scene used to prepare `prepared`.
+    /// The CPU oracle covers every cluster, including ranking and tie order.
+    /// # Errors
+    /// Refuses an invalid fixture or a readback larger than the device limit.
+    pub fn new(prepared: &PreparedSynthetic, scene: &SyntheticScene) -> Result<Self, RenderError> {
+        let oracle = ClusterTable::build(&scene.local_lights, &scene.view)?;
+        Self::from_buffers(
+            &prepared.capabilities,
+            &prepared.cluster_head_buffer,
+            &prepared.cluster_index_buffer,
+            oracle,
+        )
+    }
+}
+
+impl PreparedSynthetic {
+    /// Upload the material rows that differ from the table on the GPU, and
+    /// return how many were refused and put back.
+    pub(crate) fn upload_materials(
+        &mut self,
+        queue: &wgpu::Queue,
+        materials: &mut [abi::MaterialRecord],
+        recover: bool,
+        sample: impl FnOnce(crate::resources::materials::MaterialRows<'_>),
+    ) -> Result<usize, RenderError> {
+        self.live_materials
+            .update(queue, materials, recover, sample)
+    }
+}
 
 impl PreparedSynthetic {
     fn light_key<'a>(&'a self, tlas: Option<&'a wgpu::Tlas>) -> LightKey<'a> {
@@ -361,6 +395,19 @@ struct SceneContext<'a> {
 }
 
 impl SceneContext<'_> {
+    /// Reborrow only the pass being recorded. Feature recorders cannot reach the rest of the scene.
+    fn recording<'pass>(
+        &'pass mut self,
+        pass: &'pass CompiledPass,
+    ) -> recording::PassRecording<'pass> {
+        recording::PassRecording::new(
+            pass,
+            self.encoder,
+            self.generation,
+            self.timings.as_deref_mut(),
+        )
+    }
+
     fn atmosphere(
         &mut self,
         stage: crate::pass_key::AtmosphereStage,
@@ -1826,23 +1873,6 @@ impl PreparedSynthetic {
             })
     }
 }
-fn storage_buffer(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    label: &str,
-    data: &[u8],
-    capacity: u64,
-) -> wgpu::Buffer {
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size: capacity,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | draw_witness_usage(),
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&buffer, 0, data);
-    buffer
-}
-
 #[cfg(feature = "creation-counters")]
 impl PreparedSynthetic {
     pub(crate) fn shadow_view_witness(&self) -> Option<Vec<&wgpu::Buffer>> {

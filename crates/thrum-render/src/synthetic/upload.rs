@@ -20,6 +20,25 @@ pub struct InstanceUploadReport {
     pub bytes: usize,
 }
 
+pub(super) fn storage_buffer(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    data: &[u8],
+    capacity: u64,
+) -> wgpu::Buffer {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: capacity,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_DST
+            | crate::device::draws::draw_witness_usage(),
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&buffer, 0, data);
+    buffer
+}
+
 const MAX_PARTIAL_WRITES: usize = 64;
 
 /// Past the write budget, coalesce tied gaps only if each saves a write

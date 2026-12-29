@@ -7,7 +7,8 @@
 use crate::abi::{MATERIAL_BYTES, MaterialRecord, TextureClasses};
 use crate::features::rays::DEFAULT_REFLECTION_COLOUR;
 
-use super::{PreparedSynthetic, RenderError, storage_buffer};
+use super::upload::storage_buffer;
+use crate::error::RenderError;
 use crate::resources::materials::{MaterialChanges, MaterialRows};
 
 /// Grain textures are made on the first laid surface and retained thereafter.
@@ -103,7 +104,7 @@ impl LiveMaterials {
 
     /// Queue the rows that changed, neighbours together. A row this preparation
     /// cannot shade goes back to its last valid value, and is counted.
-    fn update(
+    pub(super) fn update(
         &mut self,
         queue: &wgpu::Queue,
         materials: &mut [MaterialRecord],
@@ -193,21 +194,6 @@ pub(super) fn pack(
 
 fn transmits(material: &MaterialRecord) -> bool {
     material.transmission[3] > 0.0
-}
-
-impl PreparedSynthetic {
-    /// Upload the material rows that differ from the table on the GPU, and
-    /// return how many were refused and put back.
-    pub(crate) fn upload_materials(
-        &mut self,
-        queue: &wgpu::Queue,
-        materials: &mut [MaterialRecord],
-        recover: bool,
-        sample: impl FnOnce(MaterialRows<'_>),
-    ) -> Result<usize, RenderError> {
-        self.live_materials
-            .update(queue, materials, recover, sample)
-    }
 }
 
 #[cfg(test)]

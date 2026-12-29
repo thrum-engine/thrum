@@ -15,7 +15,7 @@ use super::{
     ShadowSelection, StarPrepared, SunShadowMethod, SurfaceParts, SyntheticScene, TextureClasses,
     TransformHistory, VIEW_BYTES, VIEW_SLOTS, abi, admit_meshes, camera_culling, cluster,
     draw_witness_usage, forward, history_gpu, mesh_arena, mesh_rows, native_witness,
-    pack_frame_lighting, packed_light_direction, raytrace, storage_buffer, taau, temporal,
+    pack_frame_lighting, packed_light_direction, raytrace, taau, temporal, upload::storage_buffer,
 };
 use crate::abi::AbiError;
 use crate::abi::light::{DIRECTIONAL_BYTES, ENVIRONMENT_BYTES};

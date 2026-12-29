@@ -53,7 +53,17 @@ impl PreparedSynthetic {
         let mut record = scene.view.view_record(&scene.view, exposure);
         record.audience = u32::from(id.audience());
         queue.write_buffer(&view_buffer, 0, bytemuck::bytes_of(&record));
-        let history = self.history.for_camera(self);
+        let history = self.history.for_camera(
+            device,
+            queue,
+            self.instance_upload.buffer(),
+            &self
+                .mesh_arena
+                .buffers()
+                .ok_or(RenderError::GraphPassMismatch)?
+                .vertices,
+            self.instance_count,
+        );
         let exposure_samples = ExposureResolve::allocate_samples(device);
         let atmosphere = if let Some(air) = &self.atmosphere {
             preparation::camera_atmosphere(

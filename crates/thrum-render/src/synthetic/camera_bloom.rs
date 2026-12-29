@@ -7,19 +7,19 @@ use std::collections::BTreeSet;
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
+use super::recording::PassRecording;
 use super::{GraphTextures, RenderError, SCENE_FORMAT};
 use crate::binding;
 use crate::device::{PipelineDevice, PipelineInput};
 use crate::features::programs::Shader;
 use crate::graph::{
-    Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, PassBody, PassScope,
-    PipelineKey, ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
+    Access, AccessKind, FrameGraph, GraphColorAttachment, PassBody, PassScope, PipelineKey,
+    ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
 };
 use crate::pass_key::{
     PassKey, PipelineRole,
     stages::{BloomStage, MAX_MIPS},
 };
-use crate::timing::GpuTimings;
 
 const GLOW_BYTES: u64 = size_of::<GlowParams>() as u64;
 
@@ -379,19 +379,12 @@ impl BloomTarget {
         queue.write_buffer(&self.params_buffer, 0, bytemuck::bytes_of(&params));
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "mirrors CompiledPass::begin_render encoding context"
-    )]
-    pub(crate) fn encode(
+    pub(super) fn encode(
         &self,
         pipelines: &BloomPipelines,
         resources: &BloomResources,
         stage: BloomStage,
-        encoder: &mut wgpu::CommandEncoder,
-        generation: u64,
-        pass: &CompiledPass,
-        timings: Option<&mut GpuTimings>,
+        pass: PassRecording<'_>,
     ) -> Result<(), RenderError> {
         let (resource, view, pipeline, group) = match stage {
             BloomStage::Downsample(level) => {
@@ -431,57 +424,19 @@ impl BloomTarget {
                 )
             }
         };
-        let mut rpass = pass
-            .begin_render(
-                encoder,
-                [Some(GraphColorAttachment {
-                    resource,
-                    range: 0..1,
-                    view,
-                    clear: wgpu::Color::BLACK,
-                })],
-                None,
-                generation,
-                timings,
-            )?
-            .ok_or(RenderError::GraphPassMismatch)?;
+        let mut rpass = pass.render(
+            [Some(GraphColorAttachment {
+                resource,
+                range: 0..1,
+                view,
+                clear: wgpu::Color::BLACK,
+            })],
+            None,
+        )?;
         rpass.set_pipeline(pipeline);
         rpass.set_bind_group(0, group, &[]);
         rpass.draw(0..3, 0..1);
         Ok(())
-    }
-}
-
-impl super::SceneContext<'_> {
-    pub(super) fn camera_bloom(
-        &mut self,
-        stage: BloomStage,
-        pass: &CompiledPass,
-    ) -> Result<(), RenderError> {
-        let pipelines = self
-            .prepared
-            .bloom
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let target = self
-            .target
-            .bloom
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let resources = self
-            .graph_ids
-            .bloom
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?;
-        target.encode(
-            pipelines,
-            resources,
-            stage,
-            self.encoder,
-            self.generation,
-            pass,
-            self.timings.as_deref_mut(),
-        )
     }
 }
 
@@ -526,6 +481,7 @@ mod camera_chain_selection {
     use crate::capabilities::{
         CameraChainRequest, CameraChainSelection, CameraEffects, CameraStage, DeviceContext,
     };
+    use crate::graph::CompiledPass;
     use crate::pass_key::SecondaryStage;
     use crate::runtime::FrameError;
 

@@ -52,18 +52,21 @@ impl TransformHistory {
         )
     }
 
-    pub(super) fn for_camera(&self, prepared: &super::PreparedSynthetic) -> Self {
+    pub(super) fn for_camera(
+        &self,
+        device: &crate::device::PipelineDevice,
+        queue: &wgpu::Queue,
+        instances: &wgpu::Buffer,
+        mesh_vertices: &wgpu::Buffer,
+        count: u32,
+    ) -> Self {
         Self::with_serials(
-            prepared.capabilities.device(),
-            &prepared.queue,
-            prepared.instance_upload.buffer(),
-            &prepared
-                .mesh_arena
-                .buffers()
-                .expect("prepared mesh table")
-                .vertices,
+            device,
+            queue,
+            instances,
+            mesh_vertices,
             &self.read_layout,
-            prepared.instance_count,
+            count,
             Some(self.serial_buffer.clone()),
         )
     }

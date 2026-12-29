@@ -16,6 +16,21 @@ use crate::timing::GpuTimings;
 
 pub(super) use crate::records::EXPOSURE_SAMPLE_BYTES as SAMPLE_BYTES;
 pub(super) const POLICY_BYTES: u64 = size_of::<crate::records::Policy>() as u64;
+/// The settled reading and what it was held against, retained by this eye's exposure.
+pub(super) const EYE_BYTES: u64 = size_of::<crate::records::Eye>() as u64;
+
+/// Allocate the reading. Zero says that the eye has not settled, and moves no exposure.
+fn allocate_eye(device: &wgpu::Device) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("camera eye"),
+        size: EYE_BYTES,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::UNIFORM
+            | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    })
+}
+
 pub(super) struct ExposureResolve {
     pub(super) policy: wgpu::Buffer,
     pub(super) samples: [wgpu::Buffer; 2],
@@ -81,7 +96,7 @@ impl ExposureResolve {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let eye = super::camera_eye::allocate_state(device);
+        let eye = allocate_eye(device);
         let visibility = wgpu::ShaderStages::COMPUTE;
         let adapt = atmosphere
             .is_some_and(crate::atmosphere::AtmospherePrepared::uses_overlay_exposure_adaptation);
@@ -91,7 +106,7 @@ impl ExposureResolve {
             binding::uniform(4, visibility, ENVIRONMENT_BYTES),
             binding::uniform(2, visibility, history_gpu::SERIAL_BYTES),
             binding::storage(3, visibility, false, SAMPLE_BYTES),
-            binding::storage(6, visibility, false, super::camera_eye::STATE_BYTES),
+            binding::storage(6, visibility, false, EYE_BYTES),
         ];
         let mut entries = Vec::from(entries);
         if adapt {

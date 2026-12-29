@@ -9,29 +9,13 @@ use super::RenderError;
 use crate::binding;
 use crate::device::{ComputePipeline, PipelineDevice, PipelineInput};
 use crate::features::programs::Shader;
-use crate::graph::{
-    Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey, ResourceId,
-};
+use crate::graph::{Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceId};
 use crate::pass_key::{PassKey, PipelineRole};
-use crate::records::{Eye, EyeStep};
+use crate::records::EyeStep;
 
-/// Bytes of the settled reading and what it was held against.
-pub(crate) const STATE_BYTES: u64 = size_of::<Eye>() as u64;
 const STEP_BYTES: u64 = size_of::<EyeStep>() as u64;
 /// The longest step the eye takes for one picture.
 const LONGEST_STEP: f32 = crate::history::EyeAdaptation::LONGEST_STEP;
-
-/// Allocate the reading. Zero says that the eye has not settled, and moves no exposure.
-pub(crate) fn allocate_state(device: &wgpu::Device) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("camera eye"),
-        size: STATE_BYTES,
-        usage: wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::UNIFORM
-            | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: false,
-    })
-}
 
 /// The meter's pipeline and buffers for the device's lifetime.
 #[derive(Clone)]
@@ -58,7 +42,7 @@ impl EyePipelines {
                 ),
                 binding::storage(1, stage, false, super::exposure::SAMPLE_BYTES),
                 binding::uniform(2, stage, STEP_BYTES),
-                binding::storage(3, stage, false, STATE_BYTES),
+                binding::storage(3, stage, false, super::exposure::EYE_BYTES),
                 binding::uniform(4, stage, super::exposure::POLICY_BYTES),
             ],
         });
@@ -210,16 +194,16 @@ impl EyeTarget {
     }
 }
 
-impl super::SceneContext<'_> {
-    pub(super) fn camera_eye(&mut self, pass: &CompiledPass) -> Result<(), RenderError> {
-        let (Some(pipelines), Some(target)) = (&self.prepared.eye, &self.target.eye) else {
-            return Err(RenderError::GraphPassMismatch);
-        };
-        let mut pass = pass
-            .begin_compute(self.encoder, self.generation, self.timings.as_deref_mut())?
-            .ok_or(RenderError::GraphPassMismatch)?;
+impl EyeTarget {
+    pub(super) fn encode(
+        &self,
+        pipelines: &EyePipelines,
+        exposure_side: usize,
+        recording: super::recording::PassRecording<'_>,
+    ) -> Result<(), RenderError> {
+        let mut pass = recording.compute()?;
         pass.set_pipeline(&pipelines.meter);
-        pass.set_bind_group(0, &target.groups[self.exposure_side], &[]);
+        pass.set_bind_group(0, &self.groups[exposure_side], &[]);
         pass.dispatch_workgroups(1, 1, 1);
         Ok(())
     }

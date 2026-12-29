@@ -197,3 +197,70 @@ impl super::SyntheticTargetInputs {
         )
     }
 }
+
+impl OffscreenTarget {
+    /// Submitted reconstruction diagnostic, prepared only for a declared reader.
+    pub fn temporal_witness(&self) -> Option<&wgpu::Texture> {
+        self.textures.texture(self.ids.temporal.witness.as_ref()?)
+    }
+}
+
+impl super::SyntheticTargetInputs {
+    pub(super) fn prepare_taau_target(
+        &self,
+        device: &wgpu::Device,
+        textures: &GraphTextures,
+        ids: &TargetResources,
+        inputs: [&wgpu::TextureView; 4],
+        native: Option<&crate::resources::native::NativeBinding>,
+    ) -> Result<Option<super::taau::TaauTarget>, RenderError> {
+        ids.taau
+            .as_ref()
+            .map(|ids| {
+                let output =
+                    if let Some(native) = native.filter(|_| self.view_sample.requests_metalfx()) {
+                        native.output_view().clone()
+                    } else {
+                        textures
+                            .texture(&ids.output)
+                            .ok_or(RenderError::GraphPassMismatch)?
+                            .create_view(&wgpu::TextureViewDescriptor::default())
+                    };
+                Ok(self
+                    .taau
+                    .as_ref()
+                    .ok_or(RenderError::GraphPassMismatch)?
+                    .target(device, output, inputs, &self.exposure_samples))
+            })
+            .transpose()
+    }
+}
+
+impl OffscreenTarget {
+    pub(crate) fn share_view_history(
+        &mut self,
+        prepared: &super::SyntheticTargetInputs,
+        first: &Self,
+    ) {
+        self.share_soft_history(prepared, first);
+        self.share_ambient_history(prepared, first);
+        self.share_screen_occlusion_history(prepared, first);
+        self.share_screen_reflection_history(prepared, first);
+        if let (Some(taau), Some(target), Some(source)) =
+            (&prepared.taau, &mut self.taau, &first.taau)
+        {
+            target.share_history(
+                taau,
+                source,
+                &self.device,
+                [
+                    &self.scene_view,
+                    &self.depth,
+                    &self.motion_view,
+                    &self.reactive_view,
+                ],
+                &prepared.exposure_samples,
+            );
+        }
+    }
+}

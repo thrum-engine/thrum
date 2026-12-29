@@ -1,8 +1,9 @@
 //! GPU exposure and submitted temporal-input diagnostics. No CPU metering.
-use super::{OffscreenTarget, RenderError, SceneContext};
+use super::recording::PassRecording;
+use crate::error::RenderError;
 use crate::graph::PassBody;
 use crate::graph::{
-    Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, PassScope, PipelineKey,
+    Access, AccessKind, FrameGraph, GraphColorAttachment, PassScope, PipelineKey,
     ResourceDescriptor, ResourceId, ResourceScope,
 };
 use crate::pass_key::{PassKey, PipelineRole};
@@ -149,11 +150,13 @@ impl TemporalInputs {
     }
 }
 
-impl super::SyntheticTargetInputs {
-    pub(super) fn temporal_witness_enabled(&self) -> bool {
-        self.temporal_inputs && (self.taau.is_none() || self.view_sample.temporal_diagnostic())
-    }
-    pub(super) fn temporal_key(&self, witness: bool) -> PipelineKey {
+pub(super) struct TemporalPlan {
+    pub(super) key: PipelineKey,
+    pub(super) witness: bool,
+}
+
+impl TemporalPlan {
+    fn temporal_key(&self, witness: bool) -> PipelineKey {
         if witness {
             PipelineRole::TemporalWitness
         } else {
@@ -162,7 +165,7 @@ impl super::SyntheticTargetInputs {
         .key(self.key)
     }
 
-    pub(super) fn append_temporal(
+    pub(super) fn append(
         &self,
         graph: &mut FrameGraph,
         keys: &mut BTreeSet<PipelineKey>,
@@ -228,10 +231,7 @@ impl super::SyntheticTargetInputs {
             Ok::<_, RenderError>((output, pass))
         };
         let (exposure, _) = append(false)?;
-        let witness = self
-            .temporal_witness_enabled()
-            .then(|| append(true))
-            .transpose()?;
+        let witness = self.witness.then(|| append(true)).transpose()?;
         let (witness, witness_pass) =
             witness.map_or((None, None), |(id, pass)| (Some(id), Some(pass)));
         Ok(TemporalResources {
@@ -242,56 +242,43 @@ impl super::SyntheticTargetInputs {
     }
 }
 
-impl SceneContext<'_> {
-    pub(super) fn temporal(
-        &mut self,
-        pass: &CompiledPass,
+impl TemporalTarget {
+    pub(super) fn encode(
+        &self,
+        pipelines: &TemporalInputs,
+        ids: &TemporalResources,
+        exposure_side: usize,
         witness: bool,
+        pass: PassRecording<'_>,
     ) -> Result<(), RenderError> {
         let TemporalTarget {
             exposure,
             exposure_groups,
             witness: target,
-        } = &self.target.temporal;
+        } = self;
         let (view, groups, id) = if witness {
             let (view, groups) = target.as_ref().ok_or(RenderError::GraphPassMismatch)?;
             (
                 view,
                 groups,
-                self.graph_ids
-                    .temporal
-                    .witness
-                    .as_ref()
-                    .ok_or(RenderError::GraphPassMismatch)?,
+                ids.witness.as_ref().ok_or(RenderError::GraphPassMismatch)?,
             )
         } else {
-            (exposure, exposure_groups, &self.graph_ids.temporal.exposure)
+            (exposure, exposure_groups, &ids.exposure)
         };
-        let mut render = pass
-            .begin_render(
-                self.encoder,
-                [Some(GraphColorAttachment {
-                    resource: id,
-                    range: 0..1,
-                    view,
-                    clear: wgpu::Color::TRANSPARENT,
-                })],
-                None,
-                self.generation,
-                self.timings.as_deref_mut(),
-            )?
-            .ok_or(RenderError::GraphPassMismatch)?;
-        render.set_pipeline(&self.prepared.temporal.pipelines[usize::from(witness)]);
-        render.set_bind_group(0, &groups[self.exposure_side], &[]);
+        let mut render = pass.render(
+            [Some(GraphColorAttachment {
+                resource: id,
+                range: 0..1,
+                view,
+                clear: wgpu::Color::TRANSPARENT,
+            })],
+            None,
+        )?;
+        render.set_pipeline(&pipelines.pipelines[usize::from(witness)]);
+        render.set_bind_group(0, &groups[exposure_side], &[]);
         render.draw(0..3, 0..1);
         Ok(())
-    }
-}
-
-impl OffscreenTarget {
-    /// Submitted reconstruction diagnostic, prepared only for a declared reader.
-    pub fn temporal_witness(&self) -> Option<&wgpu::Texture> {
-        self.textures.texture(self.ids.temporal.witness.as_ref()?)
     }
 }
 

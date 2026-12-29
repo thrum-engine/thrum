@@ -1,8 +1,8 @@
 //! Prepared portable temporal resolve. One retained pair is shared by frame slots;
 //! the submitted transform cursor also selects its read and publication sides.
-use super::{OffscreenTarget, PreparedSynthetic, RenderError, SceneContext, SyntheticView};
+use super::{recording::PassRecording, view::SyntheticView};
 use crate::binding;
-use crate::features::effect::after_opaque::AfterOpaqueKind;
+use crate::error::RenderError;
 use crate::graph::PassBody;
 use crate::graph::{
     Access, AccessKind, FrameGraph, PassScope, PipelineKey, ResourceDescriptor, ResourceId,
@@ -284,59 +284,23 @@ impl Taau {
     }
 }
 
-impl PreparedSynthetic {
-    /// The provider actually prepared for this scene generation.
-    pub fn reconstruction(&self) -> super::Reconstruction {
-        self.taau
-            .as_ref()
-            .map_or(super::Reconstruction::Off, Taau::selection)
-    }
+#[derive(Clone, Copy)]
+pub(super) struct TaauPlan {
+    pub(super) base: PipelineKey,
+    pub(super) native: bool,
+    pub(super) pre_tone_writes: bool,
 }
 
-impl super::SyntheticTargetInputs {
-    pub(super) fn prepare_taau_target(
-        &self,
-        device: &wgpu::Device,
-        textures: &crate::graph::GraphTextures,
-        ids: &super::TargetResources,
-        inputs: [&wgpu::TextureView; 4],
-        native: Option<&crate::resources::native::NativeBinding>,
-    ) -> Result<Option<TaauTarget>, RenderError> {
-        ids.taau
-            .as_ref()
-            .map(|ids| {
-                let output =
-                    if let Some(native) = native.filter(|_| self.view_sample.requests_metalfx()) {
-                        native.output_view().clone()
-                    } else {
-                        textures
-                            .texture(&ids.output)
-                            .ok_or(RenderError::GraphPassMismatch)?
-                            .create_view(&wgpu::TextureViewDescriptor::default())
-                    };
-                Ok(self
-                    .taau
-                    .as_ref()
-                    .ok_or(RenderError::GraphPassMismatch)?
-                    .target(device, output, inputs, &self.exposure_samples))
-            })
-            .transpose()
-    }
-    pub(super) fn taau_key(&self) -> PipelineKey {
-        PipelineRole::Taau.key(self.key)
-    }
-
-    pub(super) fn declare_taau(
+impl Taau {
+    pub(super) fn declare(
         &self,
         graph: &mut FrameGraph,
         keys: &mut BTreeSet<PipelineKey>,
         inputs: [&ResourceId; 4],
         (exposure, previous_exposure): (&ResourceId, Option<&ResourceId>),
         extent: [u32; 2],
-    ) -> Result<Option<(ResourceId, PassBody)>, RenderError> {
-        let Some(taau) = &self.taau else {
-            return Ok(None);
-        };
+        plan: TaauPlan,
+    ) -> Result<(ResourceId, PassBody), RenderError> {
         let descriptor = |format| ResourceDescriptor::Texture {
             dimension: crate::graph::TextureKind::D2,
             width: extent[0],
@@ -347,13 +311,9 @@ impl super::SyntheticTargetInputs {
             format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
         };
-        let native = self.view_sample.requests_metalfx();
+        let native = plan.native;
         let mut output_descriptor = descriptor(wgpu::TextureFormat::Rgba16Float);
-        if self
-            .effect_graph
-            .after_opaque
-            .iter()
-            .any(|pass| pass.kind == AfterOpaqueKind::PreTone)
+        if plan.pre_tone_writes
             && let ResourceDescriptor::Texture { usage, .. } = &mut output_descriptor
         {
             *usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
@@ -371,14 +331,14 @@ impl super::SyntheticTargetInputs {
         )?;
         let mut accesses: Vec<_> = inputs
             .into_iter()
-            .take(if taau.reference { 1 } else { 4 })
+            .take(if self.reference { 1 } else { 4 })
             .map(|id| Access::new(id.clone(), 0..1, AccessKind::SampledRead))
             .collect();
         accesses.push(Access::new(output.clone(), 0..1, AccessKind::StorageWrite));
         for (owner, format) in [
             (
                 0x5450,
-                if taau.reference {
+                if self.reference {
                     wgpu::TextureFormat::Rgba32Float
                 } else {
                     wgpu::TextureFormat::Rgba16Float
@@ -386,7 +346,7 @@ impl super::SyntheticTargetInputs {
             ),
             (0x5451, wgpu::TextureFormat::R32Float),
         ] {
-            if taau.reference && owner == 0x5451 {
+            if self.reference && owner == 0x5451 {
                 continue;
             }
             for kind in [AccessKind::SampledRead, AccessKind::StorageWrite] {
@@ -394,7 +354,7 @@ impl super::SyntheticTargetInputs {
                     descriptor(format),
                     ResourceScope::History {
                         owner,
-                        epoch: self.key.device_generation,
+                        epoch: plan.base.device_generation,
                         initialized: true,
                     },
                 )?;
@@ -409,7 +369,7 @@ impl super::SyntheticTargetInputs {
             ResourceScope::Imported { initialized: true },
         )?;
         accesses.push(Access::new(params, 0..PARAM_BYTES, AccessKind::UniformRead));
-        if !taau.reference {
+        if !self.reference {
             accesses.push(Access::new(
                 exposure.clone(),
                 0..super::exposure::SAMPLE_BYTES,
@@ -419,7 +379,7 @@ impl super::SyntheticTargetInputs {
                 Some(previous) => previous.clone(),
                 None => super::exposure::ExposureResolve::history_sample(
                     graph,
-                    self.key.device_generation,
+                    plan.base.device_generation,
                     true,
                 )?,
             };
@@ -429,16 +389,17 @@ impl super::SyntheticTargetInputs {
                 AccessKind::UniformRead,
             ));
         }
-        keys.insert(self.taau_key());
-        Ok(Some((
+        let key = PipelineRole::Taau.key(plan.base);
+        keys.insert(key);
+        Ok((
             output,
             PassBody {
                 scope: PassScope::View(1),
-                pipeline: Some(self.taau_key()),
+                pipeline: Some(key),
                 accesses,
                 external_side_effect: true,
             },
-        )))
+        ))
     }
 }
 
@@ -494,62 +455,41 @@ impl TaauTarget {
     }
 }
 
-impl OffscreenTarget {
-    pub(crate) fn share_view_history(
+impl TaauTarget {
+    /// Frame slots of one eye share history textures. Each keeps its own output and input bindings.
+    pub(super) fn share_history(
         &mut self,
-        prepared: &super::SyntheticTargetInputs,
-        first: &Self,
+        taau: &Taau,
+        source: &Self,
+        device: &wgpu::Device,
+        inputs: [&wgpu::TextureView; 4],
+        exposure: &[wgpu::Buffer; 2],
     ) {
-        self.share_soft_history(prepared, first);
-        self.share_ambient_history(prepared, first);
-        self.share_screen_occlusion_history(prepared, first);
-        self.share_screen_reflection_history(prepared, first);
-        if let (Some(taau), Some(target), Some(source)) =
-            (&prepared.taau, &mut self.taau, &first.taau)
-        {
-            target.history.clone_from(&source.history);
-            target.depth.clone_from(&source.depth);
-            target.groups = taau.groups(
-                &self.device,
-                [
-                    &self.scene_view,
-                    &self.depth,
-                    &self.motion_view,
-                    &self.reactive_view,
-                ],
-                (&target.output, &target.history, &target.depth),
-                &target.params,
-                &prepared.exposure_samples,
-            );
-        }
+        self.history.clone_from(&source.history);
+        self.depth.clone_from(&source.depth);
+        self.groups = taau.groups(
+            device,
+            inputs,
+            (&self.output, &self.history, &self.depth),
+            &self.params,
+            exposure,
+        );
     }
-}
 
-impl SceneContext<'_> {
-    pub(super) fn taau(
-        &mut self,
-        compiled: &crate::graph::CompiledPass,
+    pub(super) fn encode(
+        &self,
+        taau: &Taau,
+        drawn: [u32; 2],
+        extent: [u32; 2],
+        exposure_side: usize,
+        recording: PassRecording<'_>,
     ) -> Result<(), RenderError> {
-        let taau = self
-            .prepared
-            .taau
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let target = self
-            .target
-            .taau
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?;
-        #[cfg(feature = "creation-counters")]
-        self.target.record_border_witness(self.encoder);
-        let mut pass = compiled
-            .begin_compute(self.encoder, self.generation, self.timings.as_deref_mut())?
-            .ok_or(RenderError::GraphPassMismatch)?;
-        pass.set_pipeline(taau.pipeline_for(self.target.drawn, self.target.extent()));
-        pass.set_bind_group(0, &target.groups[self.exposure_side], &[]);
+        let mut pass = recording.compute()?;
+        pass.set_pipeline(taau.pipeline_for(drawn, extent));
+        pass.set_bind_group(0, &self.groups[exposure_side], &[]);
         pass.dispatch_workgroups(
-            self.target.width.div_ceil(RECONSTRUCTION_WORKGROUP_EDGE),
-            self.target.height.div_ceil(RECONSTRUCTION_WORKGROUP_EDGE),
+            extent[0].div_ceil(RECONSTRUCTION_WORKGROUP_EDGE),
+            extent[1].div_ceil(RECONSTRUCTION_WORKGROUP_EDGE),
             1,
         );
         Ok(())

@@ -56,11 +56,17 @@ impl Lighting {
         {
             return Err(SecondaryViewError::LightingLimit);
         }
-        let heads = crate::synthetic::storage_buffer(device, queue, PASS, &table.heads, head_bytes);
-        let indices =
-            crate::synthetic::storage_buffer(device, queue, PASS, &table.indices, index_bytes);
+        let heads =
+            crate::synthetic::upload::storage_buffer(device, queue, PASS, &table.heads, head_bytes);
+        let indices = crate::synthetic::upload::storage_buffer(
+            device,
+            queue,
+            PASS,
+            &table.indices,
+            index_bytes,
+        );
         let compute = gpu.then(|| {
-            let bounds = crate::synthetic::storage_buffer(
+            let bounds = crate::synthetic::upload::storage_buffer(
                 device,
                 queue,
                 PASS,

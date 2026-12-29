@@ -1,5 +1,6 @@
 //! Optional read-only diagnostic of the actual prepared cluster buffers.
-use super::{ClusterTable, PreparedSynthetic, RenderError, SyntheticScene};
+use super::cluster::ClusterTable;
+use crate::{capabilities::DeviceContext, error::RenderError};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 /// Bounded diagnostic staging of actual GPU-visible head/index buffers against
@@ -15,23 +16,18 @@ pub struct LightListProbe {
 }
 
 impl LightListProbe {
-    /// Prepare a read-only observer for the scene used to prepare `prepared`.
-    /// The CPU oracle covers every cluster, including ranking and tie order.
-    /// # Errors
-    /// Refuses an invalid fixture or a readback larger than the device limit.
-    pub fn new(prepared: &PreparedSynthetic, scene: &SyntheticScene) -> Result<Self, RenderError> {
-        let oracle = ClusterTable::build(&scene.local_lights, &scene.view)?;
+    pub(super) fn from_buffers(
+        capabilities: &DeviceContext,
+        heads: &wgpu::Buffer,
+        indices: &wgpu::Buffer,
+        oracle: ClusterTable,
+    ) -> Result<Self, RenderError> {
         let mut expected = oracle.heads;
         expected.extend_from_slice(&oracle.indices);
         let size = u64::try_from(expected.len()).map_err(|_| RenderError::ClusterProbeCapacity)?;
         let words = u32::try_from(size / 4).map_err(|_| RenderError::ClusterProbeCapacity)?;
-        let site = prepared.capabilities.site();
-        if size
-            > prepared
-                .capabilities
-                .limits()
-                .max_storage_buffer_binding_size
-        {
+        let site = capabilities.site();
+        if size > capabilities.limits().max_storage_buffer_binding_size {
             return Err(RenderError::ClusterProbeCapacity);
         }
         let output = site.create_buffer(&wgpu::BufferDescriptor {
@@ -62,11 +58,11 @@ impl LightListProbe {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: prepared.cluster_head_buffer.as_entire_binding(),
+                    resource: heads.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: prepared.cluster_index_buffer.as_entire_binding(),
+                    resource: indices.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
