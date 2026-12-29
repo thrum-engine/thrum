@@ -4,7 +4,6 @@ pub(crate) mod display;
 pub(crate) mod scale;
 pub(crate) mod sprite;
 pub(crate) use display::{DisplayOverlay, Reconstruction, SdrToneMap};
-pub(crate) use scale::RenderScale;
 
 /// Scene pipeline source revision.
 pub const SYNTHETIC_REVISION: u64 = 21;

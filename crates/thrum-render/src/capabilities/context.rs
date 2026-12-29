@@ -138,8 +138,8 @@ impl DeviceContext {
     /// Registry default for fullscreen output on fast Mac displays, shared by both recipes.
     #[cfg(target_os = "macos")]
     #[must_use]
-    pub const fn mac_fullscreen_output_scale() -> crate::render_config::RenderScale {
-        crate::render_config::RenderScale::Native
+    pub const fn mac_fullscreen_output_scale() -> crate::render_config::scale::RenderScale {
+        crate::render_config::scale::RenderScale::Native
     }
 
     /// Optional timestamp feature to request while the platform creates its
