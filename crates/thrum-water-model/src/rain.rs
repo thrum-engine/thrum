@@ -488,6 +488,12 @@ impl RainBands {
         &self.table
     }
 
+    /// Retain the immutable schedule while a projected field uses its rates.
+    /// A replacement table must invalidate the field even at an unchanged stream cursor.
+    pub fn table_lease(&self) -> Arc<RingTable> {
+        Arc::clone(&self.table)
+    }
+
     /// The profile.
     pub fn profile(&self) -> RainBandsProfile {
         self.profile

@@ -10,7 +10,7 @@ use thrum_rain_model::{
 };
 use thrum_render::contribution::ContributionFrame;
 use thrum_sea::rain::Bands;
-use thrum_water_model::{CanopyGrid, Drop, Exposure, Map, RainBands};
+use thrum_water_model::{CanopyGrid, Drop, Exposure, Map, RainBands, RainBandsProfile, RingTable};
 
 /// Near-field events in the last submitted view. Streaks count falling
 /// drops and splashes count impacts, independent of the spray vertex count.
@@ -28,6 +28,12 @@ pub struct RainImpactReport {
     pub moving_splashes: usize,
     /// World drops withheld from the lake because a moving surface intercepted them.
     pub intercepted: usize,
+    /// Static terrain centres sampled for this upload.
+    pub terrain_samples: usize,
+    /// Precipitation grid cells reevaluated for this upload.
+    pub weather_samples: usize,
+    /// Bytes submitted for the rain surface atlas, including row padding.
+    pub atlas_bytes: usize,
 }
 
 /// A world-tick source shared by water queries and the view. Writers
@@ -399,6 +405,34 @@ impl Contacts {
     }
 }
 
+// One per texture and prepared receiver layout. The cursor identifies the physical
+// field, while the schedule identifies how flux is projected into the atlas.
+struct Projection {
+    cursor: StreamCursor,
+    profile: RainBandsProfile,
+    table: Arc<RingTable>,
+}
+
+impl Projection {
+    fn matches(&self, cursor: StreamCursor, model: &RainBands) -> bool {
+        self.cursor == cursor
+            && self.profile == model.profile()
+            && std::ptr::eq(self.table.as_ref(), model.table())
+    }
+}
+
+#[derive(Default)]
+struct AtlasWork {
+    terrain: usize,
+    weather: usize,
+    bytes: usize,
+}
+
+fn redraw_start(body_start: usize, width: usize) -> usize {
+    // The CPU mirror keeps the prefix of a partially shared row unchanged.
+    body_start / width * width
+}
+
 pub(super) struct Local {
     source: SpatialRain,
     region: RainRegion,
@@ -406,7 +440,9 @@ pub(super) struct Local {
     tile_start: usize,
     body_start: usize,
     bodies: Vec<usize>,
-    cursor: Option<StreamCursor>,
+    projection: Option<Projection>,
+    grids: Vec<Arc<thrum_rain_model::ShelterGrid>>,
+    weather: RainRegion,
     row: Vec<[f32; 4]>,
     contacts: Contacts,
     residual: u32,
@@ -447,7 +483,13 @@ impl Local {
             tile_start,
             body_start,
             bodies,
-            cursor: None,
+            projection: None,
+            weather: domain.weather,
+            grids: tiles
+                .moving()
+                .iter()
+                .map(|body| Arc::clone(body.grid()))
+                .collect(),
             row: vec![[0.0; 4]; tile_count],
             contacts: Contacts::default(),
             residual: 0,
@@ -480,52 +522,69 @@ impl Local {
         tiles: &dyn RainReceivers,
         model: &RainBands,
         time: f64,
-    ) {
+    ) -> AtlasWork {
         let domain = tiles.field();
         let Some(field) = domain.history.latest() else {
-            return;
+            return AtlasWork::default();
         };
-        if self.cursor == Some(domain.cursor) && self.bodies.is_empty() {
-            return;
-        }
-        let end = domain.history.end().expect("committed weather");
-        for (i, &exposure) in domain.exposures.iter().enumerate() {
-            let xz = self.region.centre(i);
-            let here = field.at(xz).expect("committed weather covers terrain");
-            let rate = model.profile().count * model.table().scheduled_share(here.flux);
-            let surface = tiles.surface_at(xz, end).expect("ground in region");
-            self.row[i] = [
-                rate as f32,
-                exposure as f32,
-                surface.height as f32,
-                here.flux as f32,
-            ];
-        }
-        // The coarse incident field extends over open water beyond the
-        // last detailed store. It shares the existing surface upload.
-        let remaining = &mut self.row[domain.exposures.len()..];
-        for (out, here) in remaining.iter_mut().zip(field.cells()) {
-            let rate = model.profile().count * model.table().scheduled_share(here.flux);
-            *out = [
-                rate as f32,
-                1.0,
-                self.source.bottom as f32,
-                here.flux as f32,
-            ];
-        }
+        let full = self
+            .projection
+            .as_ref()
+            .is_none_or(|old| !old.matches(domain.cursor, model));
+        let width = texture.width();
+        let mut work = AtlasWork::default();
+        let start = if full {
+            work.terrain = domain.exposures.len();
+            work.weather = field.cells().len();
+            let end = domain.history.end().expect("committed weather");
+            for (i, &exposure) in domain.exposures.iter().enumerate() {
+                let xz = self.region.centre(i);
+                let here = field.at(xz).expect("committed weather covers terrain");
+                let rate = model.profile().count * model.table().scheduled_share(here.flux);
+                let surface = tiles.surface_at(xz, end).expect("ground in region");
+                self.row[i] = [
+                    rate as f32,
+                    exposure as f32,
+                    surface.height as f32,
+                    here.flux as f32,
+                ];
+            }
+            // The coarse incident field extends over open water beyond the
+            // last detailed store. It shares the existing surface upload.
+            let remaining = &mut self.row[domain.exposures.len()..];
+            for (out, here) in remaining.iter_mut().zip(field.cells()) {
+                let rate = model.profile().count * model.table().scheduled_share(here.flux);
+                *out = [
+                    rate as f32,
+                    1.0,
+                    self.source.bottom as f32,
+                    here.flux as f32,
+                ];
+            }
+            self.projection = Some(Projection {
+                cursor: domain.cursor,
+                profile: model.profile(),
+                table: model.table_lease(),
+            });
+            0
+        } else if self.bodies.is_empty() {
+            return work;
+        } else {
+            redraw_start(self.body_start, width as usize)
+        };
         moving::encode(
             &mut self.row[self.body_start..],
             tiles.moving(),
             &self.bodies,
             time,
         );
-        self.cursor = Some(domain.cursor);
-        let width = texture.width();
         let mut copy = texture.as_image_copy();
-        copy.origin.y = self.tile_start as u32 / width;
+        copy.origin.y = (self.tile_start + start) as u32 / width;
+        let bytes = bytemuck::cast_slice(&self.row[start..]);
+        work.bytes = bytes.len();
         queue.write_texture(
             copy,
-            bytemuck::cast_slice(&self.row),
+            bytes,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(width * 16),
@@ -533,10 +592,11 @@ impl Local {
             },
             wgpu::Extent3d {
                 width,
-                height: self.row.len() as u32 / width,
+                height: bytes.len() as u32 / (width * 16),
                 depth_or_array_layers: 1,
             },
         );
+        work
     }
 
     #[expect(
@@ -583,7 +643,22 @@ impl Local {
             self.residual = super::Rain::STREAK_COUNT;
             return settings.streak[0];
         }
-        self.upload(queue, texture, &*tiles, model, view.time);
+        // The shader addresses the immutable column grids baked by Local::new.
+        // Never reinterpret those offsets as another layout before its recreation.
+        if self.region != domain.region
+            || self.weather != domain.weather
+            || self.grids.len() != tiles.moving().len()
+            || self
+                .grids
+                .iter()
+                .zip(tiles.moving())
+                .any(|(old, body)| !Arc::ptr_eq(old, body.grid()))
+        {
+            self.projection = None;
+            settings.tiles = [0.; 4];
+            return 0.;
+        }
+        let work = self.upload(queue, texture, &*tiles, model, view.time);
         settings.moving = [
             (self.tile_start + self.body_start) as f32,
             self.bodies.len() as f32,
@@ -593,6 +668,9 @@ impl Local {
         let admitted = self
             .contacts
             .generate(view, model, &*tiles, window, &mut self.rings);
+        self.contacts.report.terrain_samples = work.terrain;
+        self.contacts.report.weather_samples = work.weather;
+        self.contacts.report.atlas_bytes = work.bytes;
         let [x, z] = window.origin();
         settings.local_field = [
             x as f32,
@@ -664,5 +742,22 @@ impl Local {
             return 1.0;
         }
         settings.handover[3]
+    }
+}
+
+#[test]
+fn the_moving_tail_shares_the_last_static_row_without_touching_its_neighbours() {
+    for width in [16, 27, 64, 256] {
+        for prefix in [0, 1, width - 1, width, width + 1, 1461] {
+            let from = redraw_start(prefix, width);
+            assert_eq!(from % width, 0);
+            assert!(from <= prefix && from + width > prefix);
+            let mut mirror = vec![[1_u32; 4]; (prefix + 12).div_ceil(width) * width];
+            let mut submitted = mirror.clone();
+            mirror[prefix..prefix + 12].fill([2; 4]);
+            submitted[from..].copy_from_slice(&mirror[from..]);
+            assert_eq!(submitted, mirror);
+            assert!(submitted[..prefix].iter().all(|pixel| pixel == &[1; 4]));
+        }
     }
 }

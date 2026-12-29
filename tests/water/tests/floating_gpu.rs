@@ -116,6 +116,22 @@ fn deck_in_rain(
             );
             assert!(hits.splashes > hits.moving_splashes, "open lake splashes");
             result.push((f.image(), hits));
+            if Some(&tick) == targets.last() {
+                // Interpolate again at the same domain cursor, with two moving receivers.
+                f.frame_without_timings(time(tick).as_secs_f64() + 0.001);
+                let repeat = f.report.lock().unwrap().rain_impacts.unwrap();
+                assert!(repeat.moving_streaks > 0);
+                eprintln!("rain atlas: first {hits:?} repeat {repeat:?}");
+                assert_eq!(
+                    (repeat.terrain_samples, repeat.weather_samples),
+                    (0, 0),
+                    "{repeat:?}"
+                );
+                assert!(
+                    repeat.atlas_bytes > 0 && repeat.atlas_bytes < hits.atlas_bytes,
+                    "initial {hits:?} repeat {repeat:?}"
+                );
+            }
         }
         result
     });
