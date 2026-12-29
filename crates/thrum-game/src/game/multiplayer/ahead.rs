@@ -524,8 +524,8 @@ impl TestGame {
         self.screen.prediction.whole.births.forget();
         if let Some(events) = &mut self.frames_events {
             let before = events.counts_through(tick.checked_sub(1));
-            for callback in &mut self.frames[self.authority.state.scene] {
-                callback.enter_scene(tick, &before);
+            for callback in &self.frames[self.authority.state.scene] {
+                callback.enter_scene(&mut self.screen, tick, &before);
             }
         }
     }
@@ -589,8 +589,8 @@ impl TestGame {
         if let Some(events) = &mut self.frames_events {
             let lost = events.truncate(tick);
             let restored = events.counts_through(Some(tick));
-            for callback in self.frames.iter_mut().flatten() {
-                callback.rewind(tick, &restored, lost);
+            for callback in self.frames.iter().flatten() {
+                callback.rewind(&mut self.screen, tick, &restored, lost);
             }
         }
     }

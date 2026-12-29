@@ -4,7 +4,7 @@ use std::{
 };
 
 use super::*;
-use crate::{Camera3d, Draw3d, EffectAsset, Game, Light3d, Scene, Spot3d, TestGame};
+use crate::{Camera3d, Draw3d, EffectAsset, Game, Light3d, Scene, Screen, Spot3d, TestGame};
 use bytemuck::Zeroable;
 
 #[cfg(target_os = "macos")]
@@ -216,9 +216,8 @@ fn a_saved_effect_file_changes_the_particles_that_already_fly() -> crate::Result
     let mut game = Game::new("Lab")
         .scene(|scene: &mut Scene| {
             scene.camera(Camera3d::looking_at([0.0; 3], [0.0, 0.0, -1.0]));
-            let mut thrown = false;
-            scene.each_frame(move |mut draw: Draw3d<'_>| {
-                if !std::mem::replace(&mut thrown, true) {
+            scene.each_frame(|mut draw: Draw3d<'_>, mut thrown: Screen<'_, bool>| {
+                if !std::mem::replace(&mut *thrown, true) {
                     draw.burst(EffectAsset::new("dust"), [0.0, 0.0, -4.0]);
                 }
             });

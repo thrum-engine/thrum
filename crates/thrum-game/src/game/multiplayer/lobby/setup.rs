@@ -35,9 +35,9 @@ pub trait HostPanel<T, M> {
 impl<T, F> HostPanel<T, ()> for F
 where
     T: Resource + Default,
-    F: FnMut(&mut Ui<'_>, &mut T) + Send + 'static,
+    F: Fn(&mut Ui<'_>, &mut T) + Send + Sync + 'static,
 {
-    fn add_to(mut self, scene: &mut Scene<Lobby>) {
+    fn add_to(self, scene: &mut Scene<Lobby>) {
         scene.each_frame(
             move |mut ui: Ui<'_>, value: Res<'_, T>, mut panel: Screen<'_, Panel>| {
                 edit::<T>(&mut panel, &value, |value| self(&mut ui, value));
@@ -50,9 +50,9 @@ impl<T, C, F> HostPanel<T, (C,)> for F
 where
     T: Resource + Default,
     C: ContentType,
-    F: FnMut(&mut Ui<'_>, &mut T, Content<'_, C>) + Send + 'static,
+    F: Fn(&mut Ui<'_>, &mut T, Content<'_, C>) + Send + Sync + 'static,
 {
-    fn add_to(mut self, scene: &mut Scene<Lobby>) {
+    fn add_to(self, scene: &mut Scene<Lobby>) {
         scene.each_frame(
             move |mut ui: Ui<'_>,
                   value: Res<'_, T>,

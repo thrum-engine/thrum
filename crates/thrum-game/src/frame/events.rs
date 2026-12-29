@@ -318,10 +318,11 @@ impl Sounded {
     pub(super) fn played(
         &mut self,
         callback: &super::FrameCallback,
+        cursor: &super::EventCursor,
         events: &EventRing,
         through: u64,
     ) {
-        for (kind, ..) in events.sent(callback.cursor.last, through) {
+        for (kind, ..) in events.sent(cursor.last, through) {
             let reads = |need: &super::Need| need.kind == super::NeedKind::Event && need.id == kind;
             if let Some(sent) = self.of.get_mut(&kind)
                 && callback.needs.iter().any(reads)

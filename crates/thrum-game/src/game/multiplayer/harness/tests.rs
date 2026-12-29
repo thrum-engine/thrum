@@ -160,10 +160,9 @@ fn picture_game() -> Game {
         .max_entities(4)
         .multiplayer(Multiplayer::players(1..=4))
         .scene(|scene: &mut Scene| {
-            let mut pictures = 0;
-            scene.each_frame(move |mut ui: Ui<'_>| {
-                pictures += 1;
-                ui.text(format!("Picture {pictures}"));
+            scene.each_frame(|mut pictures: Screen<'_, u32>, mut ui: Ui<'_>| {
+                *pictures += 1;
+                ui.text(format!("Picture {}", *pictures));
             });
         })
 }

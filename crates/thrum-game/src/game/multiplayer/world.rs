@@ -327,8 +327,8 @@ impl TestGame {
         if let Some(events) = &mut self.frames_events {
             *events = crate::frame::events::EventRing::default();
             let baseline = events.counts_through(None);
-            for callback in self.frames.iter_mut().flatten() {
-                callback.rewind(baseline_tick, &baseline, true);
+            for callback in self.frames.iter().flatten() {
+                callback.rewind(&mut self.screen, baseline_tick, &baseline, true);
             }
         }
         self.shown_scene = None;

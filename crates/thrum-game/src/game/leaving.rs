@@ -44,11 +44,14 @@ impl TestGame {
         };
         #[cfg(not(feature = "multiplayer"))]
         let ahead = false;
-        let waits = |callback: &FrameCallback| {
-            callback.reads_events && ahead || callback.waits_for(events, through)
-        };
-        let callbacks = &mut self.frames[state.scene];
-        if !callbacks.iter().any(waits) {
+        let callbacks = &self.frames[state.scene];
+        let waiting: Vec<_> = callbacks
+            .iter()
+            .filter(|callback| {
+                callback.reads_events && ahead || callback.waits_for(&self.screen, events, through)
+            })
+            .collect();
+        if waiting.is_empty() {
             return;
         }
         let page = [departing, self.runtime.latest(), self.runtime.previous()]
@@ -92,8 +95,7 @@ impl TestGame {
         interface.activation = None;
         interface.edits.clear();
         let has_menu = callbacks.iter().any(FrameCallback::is_menu);
-        let waiting = callbacks.iter_mut().filter(|callback| waits(callback));
-        let told = screen.call(waiting, has_menu, picture);
+        let told = screen.call(waiting.into_iter(), has_menu, picture);
         screen.input.give_presses_back(pressed);
         screen.requested_pause.set(pause);
         screen.requested_restore.replace(restore);

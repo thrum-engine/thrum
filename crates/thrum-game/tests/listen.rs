@@ -58,10 +58,9 @@ fn night(scene: &mut Scene) {
             Sound::looping(RAIN).everywhere().volume(0.8),
         ));
     });
-    let mut picture = 0;
-    scene.each_frame(move |mut audio: Audio<'_>| {
-        picture += 1;
-        match picture {
+    scene.each_frame(|mut picture: Screen<'_, u32>, mut audio: Audio<'_>| {
+        *picture += 1;
+        match *picture {
             30 => {
                 audio.play(VOICE).volume(0.03);
             }
@@ -151,21 +150,22 @@ fn hush(scene: &mut Scene) {
             ));
         }
     });
-    let mut picture = 0;
-    scene.each_frame(move |mut audio: Audio<'_>, mut music: Screen<'_, Music>| {
-        music.track = FIGHT;
-        music.layer(MusicLayer::new("music/fight", 1), 0.0);
-        picture += 1;
-        if picture == 30 {
-            audio.play(SILENT);
-            audio.play(DOOR).volume(0.0);
-            audio
-                .play(CRASH)
-                .at(vec3(0, 1, -300))
-                .radius(900.0)
-                .travels();
-        }
-    });
+    scene.each_frame(
+        |mut picture: Screen<'_, u32>, mut audio: Audio<'_>, mut music: Screen<'_, Music>| {
+            music.track = FIGHT;
+            music.layer(MusicLayer::new("music/fight", 1), 0.0);
+            *picture += 1;
+            if *picture == 30 {
+                audio.play(SILENT);
+                audio.play(DOOR).volume(0.0);
+                audio
+                    .play(CRASH)
+                    .at(vec3(0, 1, -300))
+                    .radius(900.0)
+                    .travels();
+            }
+        },
+    );
 }
 
 #[test]
@@ -208,10 +208,9 @@ fn a_long_play_is_heard_from_its_beginning() -> Result {
     let mut game = Game::new("Long")
         .tick_rate(10)
         .scene(|scene: &mut Scene| {
-            let mut picture = 0;
-            scene.each_frame(move |mut audio: Audio<'_>| {
-                picture += 1;
-                if picture == 5 {
+            scene.each_frame(|mut picture: Screen<'_, u32>, mut audio: Audio<'_>| {
+                *picture += 1;
+                if *picture == 5 {
                     audio.play(BELL);
                 }
             });
@@ -347,10 +346,9 @@ fn one_sound_is_heard_by_itself_with_what_takes_from_it() -> Result {
             scene.on_enter(|mut entities: Entities<'_>| {
                 entities.spawn((Transform3d::at(0, 3, -2), Sound::looping(RAIN).everywhere()));
             });
-            let mut picture = 0;
-            scene.each_frame(move |mut audio: Audio<'_>| {
-                picture += 1;
-                if picture == 40 {
+            scene.each_frame(|mut picture: Screen<'_, u32>, mut audio: Audio<'_>| {
+                *picture += 1;
+                if *picture == 40 {
                     let bell = audio.play(BELL).at(vec3(0, 1.6, -5)).radius(10.0);
                     bell.volume(0.5).muffled(0.5);
                 }

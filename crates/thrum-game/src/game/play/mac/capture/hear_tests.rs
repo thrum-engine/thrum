@@ -21,10 +21,9 @@ fn game() -> Game {
         ))
         .scene(|scene: &mut Scene| {
             scene.on_enter(hums);
-            let mut pictures = 0;
-            scene.each_frame(move |mut audio: Audio<'_>| {
-                pictures += 1;
-                if pictures == 40 {
+            scene.each_frame(|mut pictures: Screen<'_, u32>, mut audio: Audio<'_>| {
+                *pictures += 1;
+                if *pictures == 40 {
                     audio.play(TICK);
                 }
             });

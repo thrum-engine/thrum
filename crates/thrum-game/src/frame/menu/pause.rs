@@ -132,7 +132,7 @@ impl PauseMenu {
         whole
     }
 
-    fn draw(&mut self, context: &FrameContext<'_>, cursor: &mut EventCursor) -> Result {
+    fn draw(&self, context: &FrameContext<'_>, cursor: &mut EventCursor) -> Result {
         let options = Options::of(context);
         let mut ui = Ui::of(context);
         let mut standing = std::mem::take(&mut *options.standing());
@@ -146,7 +146,7 @@ impl PauseMenu {
 
     /// Draw what is open. Returns the maker's button that was pressed.
     fn show(
-        &mut self,
+        &self,
         options: &Options<'_>,
         ui: &mut Ui<'_>,
         standing: &mut Standing,
@@ -251,7 +251,7 @@ impl PauseMenu {
     }
 
     fn show_options(
-        &mut self,
+        &self,
         options: &Options<'_>,
         ui: &mut Ui<'_>,
         standing: &mut Standing,
@@ -291,7 +291,7 @@ impl PauseMenu {
             match *page {
                 Page::Part(part) => options.describe(ui, part, standing),
                 Page::Theirs(index) => {
-                    let call = &mut self.pages[index].1.call;
+                    let call = &self.pages[index].1.call;
                     // The page may take the options itself, and wait for a key in them.
                     *options.standing() = std::mem::take(standing);
                     result = ui.lend(1 + index as u64, || call(context, cursor));

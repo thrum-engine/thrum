@@ -307,3 +307,33 @@ fn a_scene_left_between_ticks_tells_its_last_tick() -> Result {
     assert_eq!(told[told.len() - 1], ("over", 0, None, false));
     Ok(())
 }
+
+/// Redrawing the same endpoint cannot take an event from another viewer.
+#[test]
+fn four_screens_read_the_same_press_and_landing_once_each() -> Result {
+    let log = Log::default();
+    let mut game = forge(&log).test()?;
+    let mut others = (1..4)
+        .map(|_| Ok(forge(&log).test()?.screen))
+        .collect::<Result<Vec<_>>>()?;
+    game.press(Forge::DROP);
+    for _ in 0..3 {
+        game.step()?;
+        for alpha in [0.0, 0.5, 1.0] {
+            game.draw_sample(1.0 / 240.0, Some(alpha), None)?;
+            for other in &mut others {
+                std::mem::swap(&mut game.screen, other);
+                game.draw_sample(1.0 / 240.0, Some(alpha), None)?;
+                std::mem::swap(&mut game.screen, other);
+            }
+        }
+    }
+    let pictures = log.lock().unwrap();
+    assert_eq!(pictures.len(), 36);
+    for slot in 0..4 {
+        let own = pictures.iter().skip(slot).step_by(4);
+        assert_eq!(own.clone().map(|frame| frame.pressed).sum::<usize>(), 1);
+        assert_eq!(own.map(|frame| frame.struck).sum::<usize>(), 1);
+    }
+    Ok(())
+}

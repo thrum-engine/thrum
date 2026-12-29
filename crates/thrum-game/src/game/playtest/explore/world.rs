@@ -61,8 +61,8 @@ impl TestGame {
         if let Some(events) = &mut self.frames_events {
             *events = crate::frame::events::EventRing::default();
             let none = events.counts_through(None);
-            for callback in self.frames.iter_mut().flatten() {
-                callback.rewind(world.tick(), &none, true);
+            for callback in self.frames.iter().flatten() {
+                callback.rewind(&mut self.screen, world.tick(), &none, true);
             }
         }
         self.inputs.roster.clear();

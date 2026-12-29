@@ -326,7 +326,32 @@ type Values = HashMap<std::any::TypeId, RefCell<Value>>;
 /// let _initializer: Option<thrum::__derive::MakeValue> = None;
 /// ```
 pub type MakeValue = (std::any::TypeId, fn() -> RefCell<Value>);
-type FrameCall = dyn FnMut(&FrameContext<'_>, &mut EventCursor) -> Result + Send;
+/// One schedule for all viewers. The index is stable for the lifetime of a
+/// compiled game. Only the screen retains an argument buffer and a cursor.
+pub(crate) struct FrameTable(Vec<Vec<FrameCallback>>);
+
+impl FrameTable {
+    pub(crate) fn new(mut scenes: Vec<Vec<FrameCallback>>) -> Self {
+        for (index, callback) in scenes.iter_mut().flatten().enumerate() {
+            callback.slot = index;
+        }
+        Self(scenes)
+    }
+
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, Vec<FrameCallback>> {
+        self.0.iter()
+    }
+}
+
+impl std::ops::Index<usize> for FrameTable {
+    type Output = [FrameCallback];
+
+    fn index(&self, scene: usize) -> &Self::Output {
+        &self.0[scene]
+    }
+}
+
+type FrameCall = dyn Fn(&FrameContext<'_>, &mut EventCursor) -> Result + Send + Sync;
 
 #[doc(hidden)]
 /// Compiled argument loans for one frame function.
@@ -339,7 +364,7 @@ pub struct FrameCallback {
     pub(crate) name: &'static str,
     call: Box<FrameCall>,
     screens: Vec<MakeValue>,
-    cursor: EventCursor,
+    slot: usize,
     pub(crate) reads_events: bool,
     #[cfg(all(
         thrum_ui,
@@ -384,7 +409,7 @@ impl<F: FnMut()> FrameShape<crate::rule::Function<()>> for F {}
     message = "this is not a frame function",
     note = "A frame function returns nothing and takes up to eight parameters of `thrum docs interface`. One can be a `#[derive(Params)]` struct that holds more."
 )]
-pub trait FrameFunction<M>: FrameShape<crate::rule::Function<M>> {
+pub trait FrameFunction<M>: FrameShape<crate::rule::Function<M>> + Send + Sync {
     /// Compile the argument loans.
     ///
     /// ```
@@ -530,6 +555,7 @@ pub(crate) struct Picture<'a> {
 /// let _ = thrum::__derive::EventCursor::default();
 /// ```
 pub struct EventCursor {
+    arguments: Vec<Box<dyn std::any::Any + Send>>,
     /// The last [moment](events) it read.
     last: Option<u64>,
     branch: u64,
@@ -537,6 +563,28 @@ pub struct EventCursor {
 }
 
 impl EventCursor {
+    /// A menu can dispatch different pages through the same event cursor.
+    /// Each distinct layout keeps its own scratch on this viewer.
+    fn with_arguments<S: Default + Send + 'static>(
+        &mut self,
+        run: impl FnOnce(&mut S, &Self) -> Result,
+    ) -> Result {
+        let mut arguments = std::mem::take(&mut self.arguments);
+        let index = arguments
+            .iter()
+            .position(|state| state.is::<S>())
+            .unwrap_or_else(|| {
+                arguments.push(Box::<S>::default());
+                arguments.len() - 1
+            });
+        let result = run(
+            arguments[index].downcast_mut().expect("frame arguments"),
+            self,
+        );
+        self.arguments = arguments;
+        result
+    }
+
     /// How far a picture reads that has reached this moment. A clock that goes on after a pause can
     /// show a tick from its middle again, and nothing is read twice for that.
     fn reaches(&self, reached: u64) -> u64 {
@@ -615,7 +663,7 @@ pub trait FrameArgument {
     /// use thrum::__derive::FrameArgument;
     /// let _: <thrum::Frame as FrameArgument>::Scratch = ();
     /// ```
-    type Scratch: Default + Send;
+    type Scratch: Default + Send + 'static;
     /// The argument with the lifetime of the invocation.
     ///
     /// ```
@@ -1058,8 +1106,17 @@ impl<E: Event> FrameArgument for Events<'_, E> {
 }
 
 impl FrameCallback {
-    pub(crate) fn enter_scene(&mut self, tick: u64, before: &std::sync::Arc<EventCounts>) {
-        self.set_event_cursor(tick.checked_sub(1).map(at_the_end), before);
+    pub(crate) fn enter_scene(
+        &self,
+        screen: &mut ScreenState,
+        tick: u64,
+        before: &std::sync::Arc<EventCounts>,
+    ) {
+        if self.reads_events {
+            screen
+                .cursor(self.slot)
+                .set_event_cursor(tick.checked_sub(1).map(at_the_end), before);
+        }
     }
 
     pub(crate) const fn is_menu(&self) -> bool {
@@ -1067,8 +1124,9 @@ impl FrameCallback {
     }
 
     /// Whether it reads events and has yet to be told of one as far as this moment.
-    pub(crate) fn waits_for(&self, events: &EventRing, through: u64) -> bool {
-        self.reads_events && events.tells_between(self.cursor.last, through)
+    pub(crate) fn waits_for(&self, screen: &ScreenState, events: &EventRing, through: u64) -> bool {
+        self.reads_events
+            && events.tells_between(screen.cursors.get(self.slot).and_then(|c| c.last), through)
     }
 
     /// The types that the function takes as `Screen<T>`.
@@ -1082,24 +1140,37 @@ impl FrameCallback {
         self.screens.iter().any(|&(screen, _)| screen == kind)
     }
 
-    fn set_event_cursor(&mut self, last: Option<u64>, baseline: &std::sync::Arc<EventCounts>) {
-        if self.reads_events {
-            self.cursor.last = last;
-            self.cursor.branch = self.cursor.branch.wrapping_add(1);
-            self.cursor.baseline = Some(std::sync::Arc::clone(baseline));
-        }
-    }
-
     pub(crate) fn rewind(
-        &mut self,
+        &self,
+        screen: &mut ScreenState,
         tick: u64,
         restored: &std::sync::Arc<EventCounts>,
         lost_counts: bool,
     ) {
-        let end = at_the_end(tick);
-        if lost_counts || self.cursor.last.is_some_and(|last| last > end) {
-            self.set_event_cursor(Some(end), restored);
+        if self.reads_events {
+            let end = at_the_end(tick);
+            let cursor = screen.cursor(self.slot);
+            if lost_counts || cursor.last.is_some_and(|last| last > end) {
+                cursor.set_event_cursor(Some(end), restored);
+            }
         }
+    }
+}
+
+impl EventCursor {
+    fn set_event_cursor(&mut self, last: Option<u64>, baseline: &std::sync::Arc<EventCounts>) {
+        self.last = last;
+        self.branch = self.branch.wrapping_add(1);
+        self.baseline = Some(std::sync::Arc::clone(baseline));
+    }
+}
+
+impl ScreenState {
+    fn cursor(&mut self, slot: usize) -> &mut EventCursor {
+        if self.cursors.len() <= slot {
+            self.cursors.resize_with(slot + 1, EventCursor::default);
+        }
+        &mut self.cursors[slot]
     }
 }
 
@@ -1111,7 +1182,7 @@ impl FrameCallback {
             call: Box::new(|_, _| Ok(())),
             screens: Vec::new(),
             needs: Vec::new(),
-            cursor: EventCursor::default(),
+            slot: 0,
             reads_events: false,
             #[cfg(all(
                 thrum_ui,
@@ -1127,8 +1198,8 @@ impl FrameCallback {
     }
 }
 
-impl<F: FnMut() + Send + 'static> FrameFunction<()> for F {
-    fn compile(mut self) -> FrameCallback {
+impl<F: Fn() + Send + Sync + 'static> FrameFunction<()> for F {
+    fn compile(self) -> FrameCallback {
         FrameCallback {
             call: Box::new(move |_, _| {
                 self();
@@ -1145,11 +1216,10 @@ macro_rules! functions {
 
         impl<F, $($p,)+> FrameFunction<($($p,)+)> for F
         where
-            F: FnMut($($p),+) + for<'a> FnMut($($p::Item<'a>),+) + Send + 'static,
+            F: Fn($($p),+) + for<'a> Fn($($p::Item<'a>),+) + Send + Sync + 'static,
             $($p: FrameArgument + 'static,)+
         {
-            fn compile(mut self) -> FrameCallback {
-                let mut scratch: ($($p::Scratch,)+) = Default::default();
+            fn compile(self) -> FrameCallback {
                 let mut columns = Vec::new();
                 let mut screens = Vec::new();
                 let mut capture = Vec::new();
@@ -1160,13 +1230,15 @@ macro_rules! functions {
                 FrameCallback {
                     name: crate::names::type_name::<F>(),
                     call: Box::new(move |context, cursor| {
-                        $(let $v = $p::item(&mut scratch.$i, context, cursor)?;)+
-                        self($($v),+);
-                        Ok(())
+                        cursor.with_arguments::<($($p::Scratch,)+)>(|scratch, cursor| {
+                            $(let $v = $p::item(&mut scratch.$i, context, cursor)?;)+
+                            self($($v),+);
+                            Ok(())
+                        })
                     }),
                     screens,
                     needs,
-                    cursor: EventCursor::default(),
+                    slot: 0,
                     reads_events: false $(|| $p::READS_EVENTS)+,
                     #[cfg(all(
                         thrum_ui,
@@ -1192,6 +1264,7 @@ functions!((A a 0), (A a 0, B b 1), (A a 0, B b 1, C c 2),
 
 #[derive(Default)]
 pub(crate) struct ScreenState {
+    cursors: Vec<EventCursor>,
     pub(crate) notes: thrum_core::noted::Notes,
     #[cfg(feature = "dev")]
     pub(crate) trace: Option<Box<HandlerTrace>>,
@@ -1498,7 +1571,7 @@ impl ScreenState {
         );
     }
 
-    pub(crate) fn draw(&mut self, callbacks: &mut [FrameCallback], picture: Picture<'_>) -> Result {
+    pub(crate) fn draw(&mut self, callbacks: &[FrameCallback], picture: Picture<'_>) -> Result {
         let Picture { frame, page, .. } = picture;
         let endpoint = (page.id(), page.timeline());
         self.last_page = Some(endpoint);
@@ -1518,7 +1591,7 @@ impl ScreenState {
         let (kind, initialize) = input::context_value();
         self.values.entry(kind).or_insert_with(initialize);
         let has_menu = callbacks.iter().any(|callback| callback.is_menu);
-        self.call(callbacks.iter_mut(), has_menu, picture)?;
+        self.call(callbacks.iter(), has_menu, picture)?;
         self.interface.get_mut().settle();
         let value = self.values[&kind].borrow();
         let context = *value.downcast_ref::<InputContext>().expect("typed context");
@@ -1538,7 +1611,7 @@ impl ScreenState {
     /// Run frame functions for a picture, each with what it reads from there.
     pub(crate) fn call<'a>(
         &mut self,
-        callbacks: impl Iterator<Item = &'a mut FrameCallback>,
+        callbacks: impl Iterator<Item = &'a FrameCallback>,
         has_menu: bool,
         picture: Picture<'_>,
     ) -> Result {
@@ -1571,6 +1644,7 @@ impl ScreenState {
                     .push(serde_json::json!({"handler":callback.name}));
                 FrameEffects::before(self)
             });
+            let mut cursor = std::mem::take(self.cursor(callback.slot));
             let context = FrameContext {
                 #[cfg(feature = "dev")]
                 trace: self.trace.as_deref(),
@@ -1617,15 +1691,16 @@ impl ScreenState {
             #[cfg(feature = "sound")]
             let plays = context.speaker.borrow().plays();
             let at = At::picture(callback.name, page.id().tick);
-            let call = || (callback.call)(&context, &mut callback.cursor);
+            let call = || (callback.call)(&context, &mut cursor);
             #[cfg(feature = "dev")]
             let call = || self.notes.time(Work::Frame, || callback.name.into(), call);
             let ran = crate::fault::run(at, call).flatten();
+            self.cursors[callback.slot] = cursor;
             #[cfg(feature = "sound")]
             if let Some(sounded) = &mut self.sounded
                 && self.speaker.get_mut().plays() > plays
             {
-                sounded.played(callback, events, reached);
+                sounded.played(callback, &self.cursors[callback.slot], events, reached);
             }
             let fault = self.interface.get_mut().fault.take();
             if let Err(error) = ran.and_then(|()| fault.map_or(Ok(()), Err)) {
@@ -1644,8 +1719,9 @@ impl ScreenState {
             if let Some(before) = observation {
                 before.record(self);
             }
-            callback.cursor.last = Some(callback.cursor.reaches(reached));
-            callback.cursor.baseline = None;
+            let cursor = &mut self.cursors[callback.slot];
+            cursor.last = Some(cursor.reaches(reached));
+            cursor.baseline = None;
         }
         Ok(())
     }

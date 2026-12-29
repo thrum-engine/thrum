@@ -14,7 +14,7 @@ use crate::{
     Component, Data, Entities, Entity, Error, Event, Filter, PhaseType, ResMut, Resource, Result,
     Scene, SceneType, Seconds, Spawn,
     frame::{
-        ScreenState,
+        FrameTable, ScreenState,
         events::{EventRing, Keep},
     },
     names::type_name,
@@ -1101,7 +1101,7 @@ impl Game {
             inputs: TickInputs::default(),
             sampler,
             history_ticks,
-            frames,
+            frames: FrameTable::new(frames),
             views,
             look: look.unwrap_or_default(),
             theme,
@@ -1678,7 +1678,7 @@ pub struct TestGame {
     inputs: TickInputs,
     sampler: input::Sampler,
     history_ticks: NonZeroUsize,
-    frames: Vec<Vec<crate::frame::FrameCallback>>,
+    frames: FrameTable,
     views: Vec<screen::SceneView>,
     /// How a 3D game's pictures are drawn. A 2D game's are not.
     look: crate::Look,
@@ -2313,8 +2313,8 @@ impl TestGame {
             #[cfg(feature = "multiplayer")]
             self.screen.predicted_events.reset();
             let before = events.counts_through(tick.checked_sub(1));
-            for callback in &mut self.frames[self.authority.state.scene] {
-                callback.enter_scene(tick, &before);
+            for callback in &self.frames[self.authority.state.scene] {
+                callback.enter_scene(&mut self.screen, tick, &before);
             }
         }
         let skip = self.candidate.unseen_from();
@@ -2430,8 +2430,8 @@ impl TestGame {
             let tick = self.runtime.tick();
             let lost_counts = events.truncate(tick);
             let restored = events.counts_through(Some(tick));
-            for callback in self.frames.iter_mut().flatten() {
-                callback.rewind(tick, &restored, lost_counts);
+            for callback in self.frames.iter().flatten() {
+                callback.rewind(&mut self.screen, tick, &restored, lost_counts);
             }
         }
         self.inputs.roster.clear();
@@ -2920,6 +2920,8 @@ mod tests {
                 .test()
                 .unwrap()
         }
+        shared::<crate::frame::FrameTable>();
+        shared::<crate::frame::FrameCallback>();
         shared::<crate::rule::Invocation<()>>();
         shared::<crate::rule::Condition>();
         shared::<crate::rule::Rule>();

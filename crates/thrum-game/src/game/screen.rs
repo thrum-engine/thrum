@@ -816,7 +816,7 @@ impl TestGame {
             .get_mut()
             .clone_from(&self.inputs.settings);
         screen.draw(
-            &mut self.frames[frame_scene],
+            &self.frames[frame_scene],
             crate::frame::Picture {
                 world: state,
                 confirmed,
