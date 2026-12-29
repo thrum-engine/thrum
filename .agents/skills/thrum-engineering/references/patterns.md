@@ -40,6 +40,9 @@ A layout that drifts doesn't fail; it shades wrongly and says nothing (H07, H09,
 
 Use the records in `thrum_render::abi`. The `shader-record` rule rejects a second shader declaration in WGSL or a Rust string. Use `VIEW_BINDINGS_WGSL` for the whole camera group.
 
+Sprite and presentation paths import `FlatShader`. Its catalog is the complete set of shaders in a 2D
+export. The `flat-shader` check refuses 3D shader imports there, including renamed imports.
+
 Rules: `shader-text-edit` counts `.replace(` and `.replacen(` in non-test files that mention WGSL, and
 `shader-brackets` counts a shift, `&`, `|` or `^` beside another operator with no brackets, a comparison too for the
 last three, and `&&` beside `||`. Only Chrome refuses such a shader.

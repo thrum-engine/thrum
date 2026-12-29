@@ -20,6 +20,7 @@ RULES = {
     "exhaustive-owner": (1, "runtime-ownership", "name every field of a codec, host or capability record"),
     "live-authority": (1, "runtime-ownership", "pass a published value or BotTurn to this reader"),
     "runtime-registry": (1, "runtime-ownership", "keep mutable state with the run, viewer or device that owns it"),
+    "flat-shader": (1, "shader-source", "compile sprite and presentation programs through FlatShader"),
     "shader-sniff": (1, "runtime-ownership", "select shader modules from the scene's typed configuration"),
     "lint-suppression": (1, "runtime-ownership", "use a narrow expect with a reason"),
     "test-crate-edges": (1, "tests", "use support only in dev-dependencies and fixtures normally only in the proving ground"),
@@ -512,6 +513,12 @@ def owner_rules(root, relative, code, comments):
     if skip:
         return
     yield from owner_sites(code, relative)
+    if relative.startswith(RENDER_SOURCE) and re.match(
+            r"(?:sprite(?:/|\.rs$)|present\.rs$|synthetic/readback/copy_timing\.rs$)",
+            relative.removeprefix(RENDER_SOURCE)):
+        # Ban direct names, qualified calls and grouped imports including renames.
+        for item in re.finditer(r"\bShader\b", code):
+            yield "flat-shader", item.start()
     if PRESENTER.search(relative):
         for m in GAME_REF.finditer(code):
             yield "live-authority", m.start()

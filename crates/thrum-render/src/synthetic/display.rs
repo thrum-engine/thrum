@@ -140,7 +140,8 @@ pub(crate) struct DisplayReferredStage {
 impl DisplayReferredStage {
     /// The 8-bit transfer, dithered by less than half a code for a lit 2D scene only.
     pub(crate) fn new(device: &crate::runtime::PipelineDevice, dither: bool) -> Self {
-        let shader = crate::shaders::Shader::DisplayReferred.compile(device, DISPLAY_REFERRED_PASS);
+        let shader =
+            crate::shaders::FlatShader::DisplayReferred.compile(device, DISPLAY_REFERRED_PASS);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(DISPLAY_REFERRED_PASS),
             entries: &[binding::texture(

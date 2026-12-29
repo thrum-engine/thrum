@@ -4,7 +4,7 @@ use super::{SpriteScene, pass::SpritePass, values};
 use crate::{
     capabilities::DeviceContext,
     hook::{HookError, ShaderInputField, refusal},
-    shaders::Shader,
+    shaders::FlatShader,
 };
 use std::{
     future::Future,
@@ -97,7 +97,7 @@ impl SpriteShader {
     }
     // The engine's declarations follow the hook, so the hook's lines keep their numbers.
     fn compose_with(head: &str) -> String {
-        format!("{head}{}\n{ENTRY}", Shader::Sprite.source())
+        format!("{head}{}\n{ENTRY}", FlatShader::Sprite.source())
     }
     pub(crate) fn compose_lit(hook: &str) -> String {
         Self::lit(&Self::compose(hook))

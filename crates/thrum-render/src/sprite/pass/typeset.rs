@@ -73,7 +73,7 @@ pub(super) fn pipeline(
     format: wgpu::TextureFormat,
     label: &str,
 ) -> crate::runtime::RenderPipeline {
-    let shader = crate::shaders::Shader::SpriteInterface.compile(device, label);
+    let shader = crate::shaders::FlatShader::SpriteInterface.compile(device, label);
     SpritePass::row_pipeline(device, format, label, None, &shader, FRAGMENT, &[])
 }
 

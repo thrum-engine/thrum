@@ -659,42 +659,34 @@ fn left_out() -> Cow<'static, str> {
     unreachable!("a program for 2D scenes asked for a 3D shader")
 }
 
-/// While this is held, a debug build refuses a shader that the thread compiles and that
-/// [`Shader::draws_2d`] does not name, because an exported 2D game would not hold it.
-pub(crate) struct For2d(bool);
+/// The complete shader vocabulary available to a sprite-only build.
+/// Its consumers import this type. Compilation can suspend or move to
+/// another thread without changing the set of permitted programs.
+macro_rules! flat_shaders {
+    ($($name:ident => $source:expr;)*) => {
+        #[derive(Clone, Copy)]
+        pub(crate) enum FlatShader {
+            $($name,)*
+        }
 
-thread_local! {
-    static FOR_2D: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
+        impl FlatShader {
+            pub(crate) fn source(self) -> Cow<'static, str> {
+                match self { $(Self::$name => ($source).into(),)* }
+            }
 
-impl For2d {
-    pub(crate) fn begin() -> Self {
-        let outer = FOR_2D.get();
-        FOR_2D.set(true);
-        Self(outer)
-    }
-}
+            pub(crate) fn compile(
+                self,
+                device: &impl ShaderDevice,
+                label: &str,
+            ) -> PipelineInput<wgpu::ShaderModule> {
+                compile(device, label, self.source())
+            }
+        }
 
-impl Drop for For2d {
-    fn drop(&mut self) {
-        FOR_2D.set(self.0);
-    }
-}
-
-impl Shader {
-    /// Whether 2D scenes are drawn with it, so that a program for them alone holds it.
-    const fn draws_2d(self) -> bool {
-        matches!(
-            self,
-            Self::Present
-                | Self::DisplayReferred
-                | Self::CopyMarker
-                | Self::Sprite
-                | Self::SpriteInterface
-                | Self::SpriteLit
-                | Self::SpriteLights
-        )
-    }
+        fn flat_programs() -> impl Iterator<Item = (&'static str, FlatShader)> {
+            [$(stringify!($name),)*].into_iter().zip([$(FlatShader::$name,)*])
+        }
+    };
 }
 
 macro_rules! shader_catalog {
@@ -713,14 +705,9 @@ macro_rules! shader_catalog {
 
         impl Shader {
             pub(crate) fn source(self) -> Cow<'static, str> {
-                debug_assert!(
-                    !FOR_2D.get() || self.draws_2d(),
-                    "a 2D scene is drawn with a shader that Shader::draws_2d does not name"
-                );
                 match self {
                     $(Self::$name => {
-                        const HELD: bool = !cfg!(thrum_flat) || Shader::$name.draws_2d();
-                        if HELD { ($source).into() } else { left_out() }
+                        if cfg!(thrum_flat) { left_out() } else { ($source).into() }
                     })*
                     #[cfg(thrum_flat)]
                     _ => left_out(),
@@ -748,9 +735,8 @@ macro_rules! shader_catalog {
     };
 }
 
-shader_catalog! {
+flat_shaders! {
     Present => wgsl!("present.wgsl");
-    Between => wgsl!("between.wgsl");
     Sprite => format!(
         "const SPRITE_MAX_MIP: f32 = {}.0;\nconst SPRITE_GUTTER: f32 = {}.0;\nconst SPRITE_PIXEL: u32 = {}u;\nconst SPRITE_DISC: u32 = {}u;\nconst SPRITE_BOX: u32 = {}u;\nconst SPRITE_PLATE: u32 = {}u;\nconst SPRITE_GLYPH: u32 = {}u;\nconst SPRITE_PIXEL_FILTER_RADIUS: f32 = {:?};\n{}{}",
         crate::sprite::SHEET_MAX_MIP,
@@ -764,9 +750,15 @@ shader_catalog! {
         wgsl!("sprite/view.wgsl"),
         wgsl!("sprite/pass.wgsl")
     );
-    SpriteInterface => format!("{}{}", Shader::Sprite.source(), wgsl!("sprite/interface.wgsl"));
-    SpriteLit => format!("{}{}", Shader::Sprite.source(), wgsl!("sprite/lit.wgsl"));
+    SpriteInterface => format!("{}{}", FlatShader::Sprite.source(), wgsl!("sprite/interface.wgsl"));
+    SpriteLit => format!("{}{}", FlatShader::Sprite.source(), wgsl!("sprite/lit.wgsl"));
     SpriteLights => format!("{}{}", wgsl!("sprite/view.wgsl"), wgsl!("sprite/light.wgsl"));
+    CopyMarker => wgsl!("synthetic/readback/copy_marker.wgsl");
+    DisplayReferred => crate::synthetic::display::DISPLAY_REFERRED_SHADER;
+}
+
+shader_catalog! {
+    Between => wgsl!("between.wgsl");
     Exposure => crate::synthetic::exposure::SHADER;
     Temporal => wgsl!("synthetic/temporal.wgsl");
     History => wgsl!("synthetic/history_gpu.wgsl");
@@ -839,7 +831,6 @@ shader_catalog! {
         wgsl!("synthetic/screen_reflection/kept.wgsl"),
         wgsl!("synthetic/screen_reflection/copy.wgsl"),
     );
-    CopyMarker => wgsl!("synthetic/readback/copy_marker.wgsl");
     Visibility => visibility_source();
     Pyramid => concat!(
         include_str!(concat!(env!("OUT_DIR"), "/pyramid.wgsl")),
@@ -855,7 +846,6 @@ shader_catalog! {
     Reconstruction => wgsl!("synthetic/taau.wgsl");
     VolumeReconstruction => wgsl!(@reconstruction "true");
     Reference => wgsl!("synthetic/reference.wgsl");
-    DisplayReferred => crate::synthetic::display::DISPLAY_REFERRED_SHADER;
     Display => crate::synthetic::display::SHADER;
     DisplayGlow => crate::synthetic::display::GLOW_SHADER;
     Marks => wgsl!("synthetic/marks.wgsl");
@@ -1252,6 +1242,9 @@ fn recipes() -> Vec<(&'static str, Recipe)> {
     let mut sources: Vec<(&'static str, Recipe)> = fixed_shaders()
         .map(|(name, shader)| (name, of(shader)))
         .collect();
+    for (name, shader) in flat_programs() {
+        sources.push((name, Box::new(move || shader.source())));
+    }
     sources.push((
         "SpriteHook",
         Box::new(|| {

@@ -5,7 +5,7 @@ use wgpu::naga::{TypeInner, front::wgsl};
 #[test]
 fn sprite_abi_matches_wgsl_layout() {
     let module =
-        wgsl::parse_str(&crate::shaders::Shader::Sprite.source()).expect("valid sprite WGSL");
+        wgsl::parse_str(&crate::shaders::FlatShader::Sprite.source()).expect("valid sprite WGSL");
     for (name, size, offsets) in [
         (
             "SpriteView",

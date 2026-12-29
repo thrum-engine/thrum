@@ -239,7 +239,7 @@ impl LightPass {
         if bytes > max_binding {
             return Err(RenderError::SpriteRowStorageLimit);
         }
-        let shader = crate::shaders::Shader::SpriteLights.compile(device, PASS);
+        let shader = crate::shaders::FlatShader::SpriteLights.compile(device, PASS);
         let pipeline = device.render(&wgpu::RenderPipelineDescriptor {
             label: Some(PASS),
             layout: None,

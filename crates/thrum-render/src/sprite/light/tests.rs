@@ -118,7 +118,7 @@ fn struct_layout(module: &naga::Module, name: &str) -> (u32, Vec<u32>) {
 
 #[test]
 fn lit_scene_cpu_light_record_has_the_shader_structs_size_and_offsets() {
-    let source = crate::shaders::Shader::SpriteLights.source();
+    let source = crate::shaders::FlatShader::SpriteLights.source();
     let module = wgsl::parse_str(&source).expect("valid light pass WGSL");
     let (size, offsets) = struct_layout(&module, "SpriteLight");
     assert_eq!(size as usize, size_of::<GpuLight>());
@@ -157,12 +157,12 @@ fn validate(name: &str, source: &str, entries: &[&str]) {
 fn lit_scene_cpu_lit_sprite_shader_validates_alone_and_with_a_games_shader() {
     validate(
         "lit sprite shader",
-        &crate::shaders::Shader::SpriteLit.source(),
+        &crate::shaders::FlatShader::SpriteLit.source(),
         &["vertex", "fragment", "fragment_lit"],
     );
     validate(
         "light pass",
-        &crate::shaders::Shader::SpriteLights.source(),
+        &crate::shaders::FlatShader::SpriteLights.source(),
         &["vertex", "fragment"],
     );
     let hook = "fn shade_sprite(sample: SpriteSample) -> vec4<f32> {\n    \
@@ -180,7 +180,7 @@ fn lit_scene_cpu_lit_sprite_shader_validates_alone_and_with_a_games_shader() {
             .ends_with("return lit_colour(shade_world(input), input.row_index, input.clip);\n}\n")
     );
     // The scene that is not lit compiles the module it always did, with no light term.
-    let plain = crate::shaders::Shader::Sprite.source();
+    let plain = crate::shaders::FlatShader::Sprite.source();
     assert!(!plain.contains("light_buffer") && !plain.contains("lit_colour"));
 }
 

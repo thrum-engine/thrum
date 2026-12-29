@@ -893,7 +893,6 @@ pub(super) async fn prepare_sprites(
     interface: Option<SpriteInputs>,
 ) -> Result<PreparedScene, FrameError> {
     let pipelines = super::CompileTogether::begin();
-    let _only_2d = crate::shaders::For2d::begin();
     let mut scene = PreparedSprites::prepare(capabilities, queue, scene)
         .await
         .map_err(|error| FrameError::gpu("sprite scene prepare", error))?;

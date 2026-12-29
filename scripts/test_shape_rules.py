@@ -451,6 +451,16 @@ test_role="fixtures"
         self.write("crates/engine/src/doc.rs", 'const WGSL: &str = "x.replace(a)";\n#[cfg(test)]\nmod tests { fn t(s: &str) { s.replace("a", "b"); } }')
         self.assertEqual(self.sites("shader-text-edit"), [])
 
+    def test_sprite_preparation_only_has_flat_programs(self):
+        for file in ("sprite.rs", "sprite/material.rs", "present.rs", "synthetic/readback/copy_timing.rs"):
+            path = "crates/thrum-render/src/" + file
+            self.write(path, 'use crate::shaders::{Shader as Hidden};')
+            self.assertTrue(self.found("flat-shader", path))
+            self.write(path, 'let _ = crate::shaders::Shader::History;')
+            self.assertTrue(self.found("flat-shader", path))
+            self.write(path, 'let _ = crate::shaders::FlatShader::Present; // Shader')
+            self.assertFalse(self.found("flat-shader", path))
+
     def test_shader_programs_are_modules_not_editable_templates(self):
         path = "crates/thrum-render/src/synthetic.rs"
         for edit in ('source.replace_range(begin..end, body)', 'source.insert_str(at, code)',

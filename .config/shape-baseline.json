@@ -63,6 +63,11 @@
       "files": {
       }
     },
+    "flat-shader": {
+      "version": 1,
+      "files": {
+      }
+    },
     "game-names": {
       "version": 1,
       "files": {
@@ -487,7 +492,7 @@
         "crates/thrum-render/src/runtime/interface.rs": 6,
         "crates/thrum-render/src/runtime/picture_part.rs": 3,
         "crates/thrum-render/src/runtime/pipeline.rs": 1,
-        "crates/thrum-render/src/runtime/preparation.rs": 27,
+        "crates/thrum-render/src/runtime/preparation.rs": 26,
         "crates/thrum-render/src/runtime/recording.rs": 5,
         "crates/thrum-render/src/runtime/submitted_capture.rs": 10,
         "crates/thrum-render/src/runtime/surface_switch.rs": 1,
@@ -830,7 +835,6 @@
         "crates/thrum-render/src/command_recording.rs": 1,
         "crates/thrum-render/src/live_shaders.rs": 1,
         "crates/thrum-render/src/registry_audit.rs": 1,
-        "crates/thrum-render/src/shaders.rs": 1,
         "crates/thrum-render/src/timing/query_sets/metal.rs": 1
       }
     },

@@ -240,7 +240,7 @@ impl SurfacePresenter {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let shader = crate::shaders::Shader::Present.compile(device, "V1 surface present");
+        let shader = crate::shaders::FlatShader::Present.compile(device, "V1 surface present");
         let pipeline = device.render(&wgpu::RenderPipelineDescriptor {
             label: Some("V1 surface present"),
             layout: Some(&pipeline_layout),

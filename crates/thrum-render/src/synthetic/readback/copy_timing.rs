@@ -31,7 +31,7 @@ impl CopyTiming {
         let device = cap.site();
         let _transition = device.transition("capture-copy-timing");
         let shader =
-            crate::shaders::Shader::CopyMarker.compile(device, "readback dependency marker");
+            crate::shaders::FlatShader::CopyMarker.compile(device, "readback dependency marker");
         let pipeline = device.compute(&wgpu::ComputePipelineDescriptor {
             label: Some("readback dependency marker"),
             layout: None,
