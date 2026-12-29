@@ -13,7 +13,7 @@ use super::{EmitterVoice, music::MusicChange};
 /// One reusable copy of the desired state. One-shots never enter this mailbox.
 pub(crate) struct Snapshot {
     pub(crate) revision: u64,
-    pub(crate) listener: Listener,
+    pub(crate) audience: crate::types::Audience,
     pub(crate) forward: [f32; 3],
     pub(crate) spatial_mode: SpatialMode,
     pub(crate) volumes: Volumes,
@@ -27,7 +27,7 @@ impl Snapshot {
     pub(crate) fn new(emitters: usize) -> Self {
         Self {
             revision: 0,
-            listener: Listener::default(),
+            audience: Listener::default().into(),
             forward: DEFAULT_FORWARD,
             spatial_mode: SpatialMode::Stereo,
             volumes: Volumes::default(),

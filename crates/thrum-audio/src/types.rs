@@ -410,3 +410,69 @@ impl Record {
         self.fates[fate as usize]
     }
 }
+
+/// A complete ordered set of local ears. Equal distances favour the lower
+/// seat, so the real-time mix and the game make the same choice. The primary
+/// room is controlled by set_echo, including for single-listener clients.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Audience {
+    pub(crate) ears: [Listener; 4],
+    pub(crate) rooms: [Option<crate::Echo>; 3],
+    pub(crate) count: u8,
+}
+
+impl From<Listener> for Audience {
+    fn from(ear: Listener) -> Self {
+        Self {
+            ears: [ear; 4],
+            rooms: [None; 3],
+            count: 1,
+        }
+    }
+}
+
+impl Audience {
+    pub(crate) fn nearest(&self, source: Option<Place>) -> usize {
+        if self.count == 1 {
+            return 0;
+        }
+        let Some(place) = source else {
+            return 0;
+        };
+        let distance = |ear: Listener| {
+            let square = |axis: usize| {
+                (f64::from(place.position[axis]) - f64::from(ear.position[axis])).powi(2)
+            };
+            square(0) + square(1) + square(2)
+        };
+        let mut nearest = 0;
+        let mut best = distance(self.ears[0]);
+        for (i, &ear) in self.ears.iter().enumerate().take(self.count.into()).skip(1) {
+            let d = distance(ear);
+            if d < best {
+                nearest = i;
+                best = d;
+            }
+        }
+        nearest
+    }
+
+    pub(crate) fn ear(&self, source: Option<Place>) -> Listener {
+        self.ears[self.nearest(source)]
+    }
+
+    pub(crate) fn response(
+        &self,
+        place: Place,
+        forward: [f32; 3],
+    ) -> crate::spatial::HeadphoneResponse {
+        let seat = self.nearest(Some(place));
+        let ear = self.ears[seat];
+        let facing = if seat == 0 {
+            forward
+        } else {
+            crate::spatial::default_forward_for(ear.right, crate::DEFAULT_FORWARD)
+        };
+        crate::spatial::headphone_response(place, ear, facing)
+    }
+}

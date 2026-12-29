@@ -145,5 +145,24 @@ for (const [name, call] of Object.entries(calls)) {
     await until('the loop again', () => { handle.update(); return node.peak() > 0.01; });
 }
 
+{
+    // Commands and restored snapshots each carry the whole audience.
+    const handle = await AudioHandle.create(module, { emitters: 4, echo: true });
+    const ears = [0, 20, 40, 60].map(x => ({ position: [x, 0, 0] }));
+    ears[3].echo = { size: 12, answers: 0.4, wash: 0.2, tail: 0.5, treble: 800, ragged: 0.5 };
+    assert(!handle.setListeners([]));
+    assert(!handle.setListeners([...ears, ears[0]]));
+    assert(handle.setListeners(ears));
+    const sound = handle.addSound(effect);
+    handle.startEmitter(sound, { place: {position: [60, 0, 0], radius: 5} });
+    handle.update();
+    await handle.open();
+    await until('a loop by the fourth ear', () => { handle.update(); return node.peak() > 0.01; });
+    handle.setListener();
+    await until('moving out of earshot', () => { handle.update(); return node.peak() === 0; });
+    assert(handle.setListeners(ears));
+    await until('a live fourth ear', () => { handle.update(); return node.peak() > 0.01; });
+    console.log('four listeners survived both the initial snapshot and a live worklet update');
+}
 console.log('a trap in the page module closes the output and is said once');
 process.exit(0);

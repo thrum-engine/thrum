@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::{EmitterId, Listener, SoundId, VoiceSettings, spatial};
+use crate::{EmitterId, SoundId, VoiceSettings, spatial};
 
 pub(super) struct Emitter {
     pub(super) identity: EmitterId,
@@ -232,7 +232,7 @@ impl Emitters {
 
     pub(super) fn update(
         &mut self,
-        listener: Listener,
+        audience: &crate::types::Audience,
         margin: f32,
         crowd: bool,
         mix_frames: u64,
@@ -244,7 +244,9 @@ impl Emitters {
         // Step 1: release ineligible holders while collecting the ranks of eligible emitters.
         for (index, entry) in self.entries.iter_mut().enumerate() {
             let Some(entry) = entry else { continue };
-            if let Some(loudness) = spatial::loudness(entry.settings, listener) {
+            if let Some(loudness) =
+                spatial::loudness(entry.settings, audience.ear(entry.settings.place))
+            {
                 // A loop turned all the way down keeps a voice nobody else wants, and asks for none.
                 self.eligible += usize::from(loudness > 0.0);
                 let rank = Ranked {

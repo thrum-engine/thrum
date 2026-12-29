@@ -72,7 +72,7 @@ pub(crate) struct Sums {
     pub(crate) effects: [f32; 2],
     pub(crate) speaking: bool,
     /// What the placed voices send to the echo, while there is one.
-    pub(crate) sent: Option<f32>,
+    pub(crate) sent: [Option<f32>; 4],
 }
 
 impl Sums {

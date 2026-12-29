@@ -159,3 +159,36 @@ fn a_radius_without_end_is_heard_at_full_level_everywhere() {
     assert!(handle.emitter_voiced(emitter));
     assert_eq!(handle.record().bad_values, 0);
 }
+
+#[test]
+fn a_shot_by_the_fourth_listener_is_not_lost_to_the_primary() {
+    let (mut handle, mut mix) = audio(config());
+    let sound = mono(&mut handle, vec![4096]);
+    let room = |n: f32| {
+        (
+            Listener {
+                position: [n, 0.0, 0.0],
+                ..Listener::default()
+            },
+            None,
+        )
+    };
+    let crowd = [room(0.0), room(30.0), room(60.0), room(90.0)];
+    assert!(handle.set_listeners(&crowd));
+    for n in [90.0, 0.0, 30.0, 60.0] {
+        let mut play = Play::new(sound, 1);
+        play.settings.place = Some(place(n, 0.0, 4.0));
+        handle.play(play);
+        exact(first(&mut mix), [pcm(4096); 2]);
+    }
+    assert!(!handle.set_listeners(&[]));
+    assert!(!handle.set_listeners(&[room(0.0); 5]));
+    let mut invalid = crowd;
+    invalid[1].0.position[1] = f32::NAN;
+    assert!(!handle.set_listeners(&invalid));
+    handle.set_listener(Listener::default());
+    let mut far = Play::new(sound, 1);
+    far.settings.place = Some(place(90.0, 0.0, 4.0));
+    handle.play(far);
+    exact(first(&mut mix), [0.0; 2]);
+}

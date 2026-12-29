@@ -111,7 +111,7 @@ mod tests {
                 sound,
                 handle.diagnostic_samples(sound),
                 VoiceSettings::default(),
-                Listener::default(),
+                &Listener::default().into(),
                 crate::SpatialMode::Stereo,
                 None,
             )

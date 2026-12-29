@@ -32,7 +32,7 @@ pub(crate) enum Command {
 
 pub(crate) enum StateChange {
     Emitter(usize, Option<EmitterVoice>, Option<u64>),
-    Listener(Listener, [f32; 3], SpatialMode),
+    Listener(crate::types::Audience, [f32; 3], SpatialMode),
     Volumes(Volumes, crate::Buses),
     Echo(Option<crate::Echo>),
     Music(MusicChange),
@@ -146,7 +146,7 @@ fn heard<E: Ear>(
 /// Dropping it closes the connection and expires plays that had yet to start.
 pub struct Mix {
     config: Config,
-    echo: Option<echo::Unit>,
+    echo: Option<[echo::Unit; 4]>,
     headphones: Option<headphones::Headphones>,
     shots: VoiceSlots,
     emitters: VoiceSlots,
@@ -156,7 +156,7 @@ pub struct Mix {
     state_reader: Option<snapshot::Subscriber>,
     state_floor: Option<u64>,
     restore: restore::Restore,
-    listener: Listener,
+    audience: crate::types::Audience,
     forward: [f32; 3],
     spatial_mode: SpatialMode,
     buses: Option<crate::buses::Processor>,
@@ -190,7 +190,9 @@ impl Mix {
         Self {
             config,
             music: Music::new(tracks),
-            echo: config.echo.then(echo::Unit::new),
+            echo: config
+                .echo
+                .then(|| std::array::from_fn(|_| echo::Unit::new())),
             headphones: headphones::Headphones::new(config),
             shots: VoiceSlots::new(config.one_shots),
             emitters: VoiceSlots::new(config.emitters),
@@ -199,7 +201,7 @@ impl Mix {
             state_reader: Some(state_reader),
             state_floor: None,
             restore: restore::Restore::new(config.emitters),
-            listener: Listener::default(),
+            audience: Listener::default().into(),
             forward: DEFAULT_FORWARD,
             spatial_mode,
             buses: None,
@@ -274,7 +276,9 @@ impl Mix {
             .count() as u64;
         self.tails.clear();
         if let Some(echo) = &mut self.echo {
-            echo.clear();
+            for room in echo {
+                room.clear();
+            }
         }
         if let Some(headphones) = &mut self.headphones {
             headphones.clear();
@@ -386,7 +390,7 @@ impl Mix {
                 // in this epoch. The output ramp already covers the new occupant.
                 self.emitter(index, new, range_exit, self.resume.value == 0.0);
             }
-            StateChange::Listener(listener, forward, mode) => {
+            StateChange::Listener(audience, forward, mode) => {
                 let effective_mode = if self.headphones.is_some() {
                     mode
                 } else {
@@ -394,28 +398,33 @@ impl Mix {
                 };
                 let mode_switched_to_hp = self.spatial_mode != effective_mode
                     && effective_mode == SpatialMode::Headphones;
-                self.listener = listener;
+                self.audience = audience;
                 self.forward = forward;
                 self.spatial_mode = effective_mode;
                 if let Some(echo) = &mut self.echo {
-                    echo.face(listener.right);
+                    for (i, room) in echo.iter_mut().enumerate() {
+                        room.face(audience.ears[i].right);
+                        if i != 0 {
+                            room.set(audience.rooms[i - 1]);
+                        }
+                    }
                 }
                 for &index in &self.shots.active {
                     self.shots.slots[index]
                         .as_mut()
                         .expect("active slot is occupied")
-                        .retarget(listener, SpatialMode::Stereo);
+                        .retarget(&audience, SpatialMode::Stereo);
                 }
                 for (index, slot) in self.emitters.slots.iter_mut().enumerate() {
                     let Some(voice) = slot.as_mut() else {
                         continue;
                     };
-                    voice.retarget(listener, effective_mode);
+                    voice.retarget(&audience, effective_mode);
                     if let Some(hp) = &mut self.headphones {
                         let response = voice
                             .place()
                             .map_or_else(spatial::HeadphoneResponse::default, |place| {
-                                spatial::headphone_response(place, listener, forward)
+                                audience.response(place, forward)
                             });
                         hp.set(
                             index,
@@ -433,7 +442,7 @@ impl Mix {
             }
             StateChange::Echo(echo) => {
                 if let Some(unit) = &mut self.echo {
-                    unit.set(echo);
+                    unit[0].set(echo);
                 }
             }
             StateChange::Music(change) => self.music.change(change),
@@ -458,7 +467,7 @@ impl Mix {
             (buses != crate::Buses::default()).then(|| crate::buses::Processor::new(buses));
         if let Some(snapshot) = snapshot {
             self.state_floor = Some(snapshot.revision);
-            self.listener = snapshot.listener;
+            self.audience = snapshot.audience;
             self.forward = snapshot.forward;
             self.spatial_mode = if self.headphones.is_some() {
                 snapshot.spatial_mode
@@ -468,8 +477,14 @@ impl Mix {
             self.volumes = snapshot.volumes;
             self.current = snapshot.volumes;
             if let Some(echo) = &mut self.echo {
-                echo.face(snapshot.listener.right);
-                echo.settle(snapshot.echo);
+                for (i, room) in echo.iter_mut().enumerate() {
+                    room.face(self.audience.ears[i].right);
+                    room.settle(if i == 0 {
+                        snapshot.echo
+                    } else {
+                        self.audience.rooms[i - 1]
+                    });
+                }
             }
             if let Some(change) = snapshot.music.take() {
                 self.music.change(change);
@@ -490,7 +505,7 @@ impl Mix {
                             .settings
                             .place
                             .map_or_else(spatial::HeadphoneResponse::default, |place| {
-                                spatial::headphone_response(place, self.listener, self.forward)
+                                self.audience.response(place, self.forward)
                             });
                         hp.set(index, response, true);
                     }
@@ -504,14 +519,14 @@ impl Mix {
                             request.sound,
                             request.samples,
                             request.settings,
-                            self.listener,
+                            &self.audience,
                             self.spatial_mode,
                             request.start_phase,
                         )
                     });
                     voice.set(
                         request.settings,
-                        self.listener,
+                        &self.audience,
                         self.spatial_mode,
                         request.held,
                         self.config.ramp_frames,
@@ -564,7 +579,9 @@ impl Mix {
             self.finish(outcome, Fate::Interrupted);
             return;
         }
-        let Some(loudness) = spatial::loudness(play.settings, self.listener) else {
+        let Some(loudness) =
+            spatial::loudness(play.settings, self.audience.ear(play.settings.place))
+        else {
             self.finish(outcome, Fate::OutOfRange);
             return;
         };
@@ -597,7 +614,7 @@ impl Mix {
                         .active
                         .iter()
                         .zip(self.shots.iter())
-                        .map(|(&i, voice)| (i, voice.priority, voice.loudness(self.listener)))
+                        .map(|(&i, voice)| (i, voice.priority, voice.loudness(&self.audience)))
                         .min_by(|a, b| a.1.cmp(&b.1).then_with(|| a.2.total_cmp(&b.2)))
                         .filter(|&(_, victim_prio, victim_loudness)| {
                             effective_priority > victim_prio
@@ -609,7 +626,7 @@ impl Mix {
                         .active
                         .iter()
                         .zip(self.shots.iter())
-                        .map(|(&i, voice)| (i, voice.loudness(self.listener)))
+                        .map(|(&i, voice)| (i, voice.loudness(&self.audience)))
                         .min_by(|a, b| a.1.total_cmp(&b.1))
                         .filter(|(_, quietest)| loudness > *quietest)
                         .map(|(i, _)| i)
@@ -632,7 +649,7 @@ impl Mix {
             play.sound,
             samples,
             play.settings,
-            self.listener,
+            &self.audience,
             SpatialMode::Stereo,
             Some(outcome),
             None,
@@ -665,14 +682,14 @@ impl Mix {
                     .settings
                     .place
                     .map_or_else(spatial::HeadphoneResponse::default, |place| {
-                        spatial::headphone_response(place, self.listener, self.forward)
+                        self.audience.response(place, self.forward)
                     });
                 hp.set(index, response, restoring || next.settings.place.is_none());
             }
             let was_sounding = voice.sounding();
             voice.set(
                 next.settings,
-                self.listener,
+                &self.audience,
                 self.spatial_mode,
                 next.held,
                 self.config.ramp_frames,
@@ -704,7 +721,7 @@ impl Mix {
                     .settings
                     .place
                     .map_or_else(spatial::HeadphoneResponse::default, |place| {
-                        spatial::headphone_response(place, self.listener, self.forward)
+                        self.audience.response(place, self.forward)
                     });
                 hp.set(index, response, true);
             }
@@ -713,13 +730,13 @@ impl Mix {
                 next.sound,
                 next.samples,
                 next.settings,
-                self.listener,
+                &self.audience,
                 self.spatial_mode,
                 next.start_phase,
             );
             voice.set(
                 next.settings,
-                self.listener,
+                &self.audience,
                 self.spatial_mode,
                 next.held,
                 self.config.ramp_frames,
@@ -736,7 +753,7 @@ impl Mix {
         sound: SoundId,
         samples: Lease,
         settings: VoiceSettings,
-        listener: Listener,
+        audience: &crate::types::Audience,
         mode: SpatialMode,
         start_phase: Option<f64>,
     ) -> Voice {
@@ -744,7 +761,7 @@ impl Mix {
             sound,
             samples,
             settings,
-            listener,
+            audience,
             mode,
             None,
             Some(identity),
@@ -802,7 +819,9 @@ impl Mix {
 
     fn render_frame<E: Ear>(&mut self, output: &mut [f32; 2], ear: &mut E) {
         let mut frame = crate::buses::Sums {
-            sent: self.echo.as_ref().filter(|echo| echo.on()).map(|_| 0.0),
+            sent: std::array::from_fn(|i| {
+                self.echo.as_ref().filter(|bank| bank[i].on()).map(|_| 0.0)
+            }),
             ..Default::default()
         };
         let headphones = if self.spatial_mode == SpatialMode::Headphones {
@@ -827,7 +846,11 @@ impl Mix {
         });
         if let Some(echo) = &mut self.echo {
             let before = frame.effects;
-            echo.answer(frame.sent.unwrap_or_default(), &mut frame.effects);
+            for (unit, sent) in echo.iter_mut().zip(frame.sent) {
+                if unit.on() {
+                    unit.answer(sent.unwrap_or_default(), &mut frame.effects);
+                }
+            }
             if E::APART && frame.effects.map(f32::to_bits) != before.map(f32::to_bits) {
                 let answer = std::array::from_fn(|side| frame.effects[side] - before[side]);
                 apart.source(Source::Echo, answer);

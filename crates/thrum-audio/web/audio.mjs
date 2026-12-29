@@ -347,6 +347,18 @@ export class AudioHandle {
         this.#wasm.audio_web_listener();
     }
 
+    /** Send all local ears and their optional rooms in one listener command. */
+    setListeners(listeners) {
+        if (!Array.isArray(listeners) || listeners.length < 1 || listeners.length > 4) return false;
+        for (const [seat, {position = [0, 0, 0], right = [1, 0, 0], near = 0.25, air = 0, echo}] of listeners.entries()) {
+            this.#settings([...position, ...right, near, air]);
+            const room = echo ? ['size', 'answers', 'wash', 'tail', 'treble', 'ragged'].map(key => echo[key]) : [0, 0, 0, 0, 0, 0];
+            if (echo && !(room[0] > 0)) return false;
+            this.#wasm.audio_web_stage_listener(seat, ...room);
+        }
+        return Boolean(this.#wasm.audio_web_listeners(listeners.length));
+    }
+
     setListenerOriented({ position = [0, 0, 0], right = [1, 0, 0], near = 0.25, air = 0, forward = [0, 0, -1], teleport = false } = {}) {
         this.#settings([...position, ...right, near, air]);
         this.#wasm.audio_web_listener_oriented(...forward, teleport);

@@ -84,7 +84,7 @@ pub struct Handle {
     next_sound: u64,
     next_play: u64,
     last_queued_play: Option<Outcome>,
-    listener: Listener,
+    audience: crate::types::Audience,
     forward: [f32; 3],
     spatial_mode: SpatialMode,
     headphone_fallback: Option<HeadphoneFallback>,
@@ -191,7 +191,7 @@ impl Handle {
                 next_sound: 0,
                 next_play: 0,
                 last_queued_play: None,
-                listener: Listener::default(),
+                audience: Listener::default().into(),
                 forward: DEFAULT_FORWARD,
                 spatial_mode,
                 headphone_fallback,
@@ -606,15 +606,50 @@ impl Handle {
         }
     }
 
+    /// Place one to four local listeners, in screen order. Each spatial
+    /// voice uses the nearest ear and its room. A tie favours the first seat.
+    /// Returns false without changing the mix if any row is invalid.
+    pub fn set_listeners(&mut self, listeners: &[(Listener, Option<crate::Echo>)]) -> bool {
+        if !(1..=4).contains(&listeners.len()) {
+            return false;
+        }
+        let mut audience = crate::types::Audience::from(Listener::default());
+        let Ok(count) = u8::try_from(listeners.len()) else {
+            return false;
+        };
+        audience.count = count;
+        for (seat, &(listener, echo)) in listeners.iter().enumerate() {
+            let Some(ear) = spatial::normalized(listener) else {
+                return false;
+            };
+            if echo.is_some_and(|room| !room.valid()) {
+                return false;
+            }
+            audience.ears[seat] = ear;
+            if self.config.echo && seat != 0 {
+                audience.rooms[seat - 1] = echo;
+            }
+        }
+        self.audience = audience;
+        self.forward = spatial::default_forward_for(audience.ears[0].right, self.forward);
+        self.set_echo(listeners[0].1);
+        self.publish_state();
+        self.try_control(
+            0,
+            StateChange::Listener(self.audience, self.forward, self.spatial_mode),
+        );
+        true
+    }
+
     /// Sets the spatial reference frame for all voices.
     pub fn set_listener(&mut self, listener: Listener) {
         if let Some(listener) = spatial::normalized(listener) {
-            self.listener = listener;
+            self.audience = listener.into();
             self.forward = spatial::default_forward_for(listener.right, self.forward);
             self.publish_state();
             self.try_control(
                 0,
-                StateChange::Listener(listener, self.forward, self.spatial_mode),
+                StateChange::Listener(self.audience, self.forward, self.spatial_mode),
             );
         } else {
             self.local_record.bad_values += 1;
@@ -630,12 +665,12 @@ impl Handle {
         if let Some(listener) = spatial::normalized(listener)
             && let Some(forward) = spatial::normalize_forward(listener.right, forward)
         {
-            self.listener = listener;
+            self.audience = listener.into();
             self.forward = forward;
             self.publish_state();
             self.try_control(
                 0,
-                StateChange::Listener(listener, forward, self.spatial_mode),
+                StateChange::Listener(self.audience, forward, self.spatial_mode),
             );
         } else {
             self.local_record.bad_values += 1;
@@ -651,13 +686,13 @@ impl Handle {
         if let Some(listener) = spatial::normalized(listener)
             && let Some(forward) = spatial::normalize_forward(listener.right, forward)
         {
-            self.listener = listener;
+            self.audience = listener.into();
             self.forward = forward;
             self.listener_discontinuity = true;
             self.publish_state();
             self.try_control(
                 0,
-                StateChange::Listener(listener, forward, self.spatial_mode),
+                StateChange::Listener(self.audience, forward, self.spatial_mode),
             );
         } else {
             self.local_record.bad_values += 1;
@@ -677,12 +712,12 @@ impl Handle {
                 self.selected_listener = Some(id);
                 self.listener_discontinuity = true;
             }
-            self.listener = listener;
+            self.audience = listener.into();
             self.forward = forward;
             self.publish_state();
             self.try_control(
                 0,
-                StateChange::Listener(listener, forward, self.spatial_mode),
+                StateChange::Listener(self.audience, forward, self.spatial_mode),
             );
         } else {
             self.local_record.bad_values += 1;
@@ -722,7 +757,7 @@ impl Handle {
             self.publish_state();
             self.try_control(
                 0,
-                StateChange::Listener(self.listener, self.forward, self.spatial_mode),
+                StateChange::Listener(self.audience, self.forward, self.spatial_mode),
             );
         }
         active
@@ -1157,7 +1192,7 @@ impl Handle {
 
     /// Returns the latest valid listener.
     pub fn listener(&self) -> Listener {
-        self.listener
+        self.audience.ears[0]
     }
 
     /// Selects emitter voices and sends any pending state that the mix has room for.
@@ -1170,7 +1205,7 @@ impl Handle {
         let sounds = &self.sounds;
         let samples = &self.samples;
         self.emitters.update(
-            self.listener,
+            &self.audience,
             self.config.emitter_margin,
             crowd,
             mix_frames,
@@ -1197,7 +1232,7 @@ impl Handle {
             let sounds = &self.sounds;
             let samples = &self.samples;
             self.emitters.update_motion(
-                self.listener.position,
+                self.audience.ears[0].position,
                 self.prev_listener_pos,
                 self.listener_discontinuity,
                 dt_seconds,
@@ -1212,7 +1247,7 @@ impl Handle {
                         .unwrap_or(0)
                 },
             );
-            self.prev_listener_pos = Some(self.listener.position);
+            self.prev_listener_pos = Some(self.audience.ears[0].position);
             self.listener_discontinuity = false;
         }
         self.update();
@@ -1256,7 +1291,7 @@ impl Handle {
     fn publish_state(&mut self) {
         self.state_revision += 1;
         let snapshot = self.state_writer.back_mut();
-        snapshot.listener = self.listener;
+        snapshot.audience = self.audience;
         snapshot.forward = self.forward;
         snapshot.spatial_mode = self.spatial_mode;
         snapshot.volumes = self.volumes;
@@ -1331,7 +1366,7 @@ impl Handle {
             let applied = match state {
                 0 => self.flush_control(
                     state,
-                    StateChange::Listener(self.listener, self.forward, self.spatial_mode),
+                    StateChange::Listener(self.audience, self.forward, self.spatial_mode),
                 ),
                 1 => self.flush_control(state, StateChange::Volumes(self.volumes, self.buses)),
                 2 => self
@@ -1386,7 +1421,7 @@ impl Handle {
             .into_iter()
             .chain(self.emitters.range_exits[index])
             .filter_map(|id| self.emitters.get(id))
-            .find(|e| spatial::loudness(e.settings, self.listener).is_none())
+            .find(|e| spatial::loudness(e.settings, self.audience.ear(e.settings.place)).is_none())
             .map(|e| e.identity.1);
         let voice = Self::emitter_voice(
             &self.emitters,
@@ -1435,7 +1470,7 @@ impl Handle {
         let sounds = &self.sounds;
         let samples = &self.samples;
         self.emitters.update(
-            self.listener,
+            &self.audience,
             self.config.emitter_margin,
             crowd,
             mix_frames,

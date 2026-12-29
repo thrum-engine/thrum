@@ -15,7 +15,10 @@ use crate::{
     samples::Lease,
 };
 
-pub(super) const WORDS: usize = 19;
+// Six header words, four packed positions and orientations (4 × 4)
+// and three additional rooms (3 × 3). The primary echo has its own row.
+// Source and mix always belong to the same compiled worklet module.
+pub(super) const WORDS: usize = 6 + 4 * 4 + 3 * 3;
 pub(super) type Row = [u64; WORDS];
 pub(super) const MUSIC_CHECKPOINT_ROWS: usize = 4;
 
@@ -118,18 +121,96 @@ pub(super) fn command(value: &Command) -> Row {
     row
 }
 
+fn pair(a: f32, b: f32) -> u64 {
+    float(a) | (float(b) << 32)
+}
+fn unpack(word: u64) -> [f32; 2] {
+    [f32_from(word & u64::from(u32::MAX)), f32_from(word >> 32)]
+}
+
+fn write_listeners(
+    row: &mut Row,
+    audience: &crate::types::Audience,
+    forward: [f32; 3],
+    mode: SpatialMode,
+) {
+    row[0] = LISTENER;
+    row[2] = u64::from(audience.count) | (u64::from(mode == SpatialMode::Headphones) << 8);
+    row[3..6].copy_from_slice(&forward.map(float));
+    for (out, listener) in row[6..22]
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(audience.ears)
+    {
+        let [x, y, z] = listener.position;
+        let [a, b, c] = listener.right;
+        *out = [
+            pair(x, y),
+            pair(z, a),
+            pair(b, c),
+            pair(listener.near, listener.air),
+        ];
+    }
+    for (out, room) in row[22..]
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(audience.rooms)
+    {
+        if let Some(e) = room {
+            *out = [
+                pair(e.size, e.answers),
+                pair(e.wash, e.tail),
+                pair(e.treble, e.ragged),
+            ];
+        }
+    }
+}
+
+fn read_listeners(row: &Row) -> StateChange {
+    let chunks = row[6..22].as_chunks::<4>().0;
+    let ears = std::array::from_fn(|i| {
+        let [[x, y], [z, a], [b, c], [near, air]] = chunks[i].map(unpack);
+        Listener {
+            position: [x, y, z],
+            right: [a, b, c],
+            near,
+            air,
+        }
+    });
+    let chunks = row[22..].as_chunks::<3>().0;
+    let rooms = std::array::from_fn(|i| {
+        let [[size, answers], [wash, tail], [treble, ragged]] = chunks[i].map(unpack);
+        // Every real room is at least one metre across.
+        (size > 0.0).then_some(crate::Echo {
+            size,
+            answers,
+            wash,
+            tail,
+            treble,
+            ragged,
+        })
+    });
+    let count = row[2].to_le_bytes()[0].clamp(1, 4);
+    let mode = if row[2] & (1 << 8) == 0 {
+        SpatialMode::Stereo
+    } else {
+        SpatialMode::Headphones
+    };
+    StateChange::Listener(
+        crate::types::Audience { ears, rooms, count },
+        xyz(&row[3..]),
+        mode,
+    )
+}
+
 pub(super) fn state(revision: u64, change: &StateChange) -> Row {
     let mut row = [0; WORDS];
     row[1] = revision;
     match change {
-        StateChange::Listener(listener, forward, mode) => {
-            row[0] = LISTENER;
-            row[2..5].copy_from_slice(&listener.position.map(float));
-            row[5..8].copy_from_slice(&listener.right.map(float));
-            row[8] = float(listener.near);
-            row[9..12].copy_from_slice(&forward.map(float));
-            row[12] = u64::from(*mode == SpatialMode::Headphones);
-            row[13] = float(listener.air);
+        StateChange::Listener(audience, forward, mode) => {
+            write_listeners(&mut row, audience, *forward, *mode);
         }
         StateChange::Volumes(volumes, buses) => {
             let d = buses.ducking;
@@ -225,20 +306,7 @@ pub(super) fn read_command(
             );
         }
         STOP => return Command::Stop(PlayNumber(row[1])),
-        LISTENER => StateChange::Listener(
-            Listener {
-                position: xyz(&row[2..]),
-                right: xyz(&row[5..]),
-                near: f32_from(row[8]),
-                air: f32_from(row[13]),
-            },
-            xyz(&row[9..]),
-            if row[12] != 0 {
-                SpatialMode::Headphones
-            } else {
-                SpatialMode::Stereo
-            },
-        ),
+        LISTENER => read_listeners(row),
         VOLUMES => StateChange::Volumes(
             Volumes {
                 master: f32_from(row[2]),
@@ -296,7 +364,7 @@ pub(super) fn record(value: Record) -> Row {
         value.music_underrun_frames,
     ]);
     row[10..18].copy_from_slice(&value.fates);
-    row[18] = value.outcomes_lost;
+    row[WORDS - 1] = value.outcomes_lost;
     row
 }
 
@@ -313,7 +381,7 @@ pub(super) fn read_record(row: Row) -> Record {
         music_position: (row[7] != 0).then(|| u32::try_from(row[8]).expect("serialized position")),
         music_underrun_frames: row[9],
         fates: row[10..18].try_into().expect("one count per fate"),
-        outcomes_lost: row[18],
+        outcomes_lost: row[WORDS - 1],
         ..Record::default()
     }
 }

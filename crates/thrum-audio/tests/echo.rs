@@ -195,3 +195,23 @@ fn the_echo_of_a_turning_camera_is_the_same_everywhere() {
         );
     }
 }
+
+#[test]
+fn the_nearest_ear_alone_receives_the_placed_voices_wet_send() {
+    for (x, wet) in [(0.0, false), (50.0, false), (75.0, true), (100.0, true)] {
+        let (mut handle, mut mix) = hall();
+        let other = Listener {
+            position: [100.0, 0.0, 0.0],
+            ..Listener::default()
+        };
+        assert!(handle.set_listeners(&[(Listener::default(), None), (other, Some(VALLEY))]));
+        handle.update();
+        drop(pull(&mut mix, 24_000));
+        let mut settings = near();
+        settings.place.as_mut().unwrap().position[0] = x;
+        click(&mut handle, settings);
+        let heard = pull(&mut mix, 48_000);
+        assert!(power(&heard[..256]) > 0.0);
+        assert_eq!(power(&heard[32_000..]) > 0.0, wet, "source at {x}");
+    }
+}

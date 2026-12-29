@@ -25,6 +25,7 @@ pub(super) struct Voice {
     // Each stereo output combines its dry channel with the downmix. Mono needs only gains.
     dry: [f32; 2],
     // What goes to the echo of the place, and where that gain is going.
+    room: usize,
     send: f32,
     send_target: f32,
     tone: Tone,
@@ -49,13 +50,15 @@ impl Voice {
         sound: SoundId,
         samples: Lease,
         settings: VoiceSettings,
-        listener: Listener,
+        audience: &crate::types::Audience,
         mode: SpatialMode,
         outcome: Option<Outcome>,
         emitter: Option<u64>,
         priority: i32,
         start_phase: Option<f64>,
     ) -> Self {
+        let room = audience.nearest(settings.place);
+        let listener = audience.ears[room];
         let targets = target_gains(settings, listener, mode, emitter.is_some());
         let gains = if emitter.is_some() { [0.0; 2] } else { targets };
         let send = spatial::send(settings, listener);
@@ -93,6 +96,7 @@ impl Voice {
             } else {
                 [0.0; 2]
             },
+            room,
             send: if emitter.is_some() { 0.0 } else { send },
             send_target: send,
             tone: Tone::new(spatial::tone(settings, listener)),
@@ -107,11 +111,13 @@ impl Voice {
         self.settings.place
     }
 
-    pub(super) fn loudness(&self, listener: Listener) -> f32 {
-        spatial::loudness(self.settings, listener).unwrap_or_default()
+    pub(super) fn loudness(&self, audience: &crate::types::Audience) -> f32 {
+        spatial::loudness(self.settings, audience.ear(self.settings.place)).unwrap_or_default()
     }
 
-    pub(super) fn retarget(&mut self, listener: Listener, mode: SpatialMode) {
+    pub(super) fn retarget(&mut self, audience: &crate::types::Audience, mode: SpatialMode) {
+        self.room = audience.nearest(self.settings.place);
+        let listener = audience.ears[self.room];
         self.targets = target_gains(self.settings, listener, mode, self.emitter.is_some());
         self.send_target = spatial::send(self.settings, listener);
         self.tone.target = spatial::tone(self.settings, listener);
@@ -120,13 +126,13 @@ impl Voice {
     pub(super) fn set(
         &mut self,
         settings: VoiceSettings,
-        listener: Listener,
+        audience: &crate::types::Audience,
         mode: SpatialMode,
         held: bool,
         ramp: u32,
     ) {
         self.settings = settings;
-        self.retarget(listener, mode);
+        self.retarget(audience, mode);
         if held != self.held {
             if !held && !self.audible() {
                 // Apply changes made in silence before the release fades in at the saved phase.
@@ -185,7 +191,7 @@ impl Voice {
         sums: &mut crate::buses::Sums,
         headphones: Option<(&mut super::headphones::Headphones, usize)>,
     ) -> bool {
-        let mut sent = sums.sent;
+        let sent = &mut sums.sent[self.room];
         let frame = if matches!(self.route, Route::Speech) {
             sums.speaking |= self.audible();
             &mut sums.speech
@@ -207,7 +213,7 @@ impl Voice {
             } else {
                 f32::midpoint(left, right)
             };
-            if let Some(sent) = &mut sent {
+            if let Some(sent) = sent {
                 *sent += f32::midpoint(left, right) * self.send * self.envelope.value;
             }
             if let Some((hp, index)) = headphones
@@ -240,8 +246,6 @@ impl Voice {
                 }
             }
         }
-
-        sums.sent = sent;
 
         // A hold freezes the position immediately. Its current sample fades out and is also
         // the first sample of the release ramp.

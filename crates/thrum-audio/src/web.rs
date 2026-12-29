@@ -50,6 +50,7 @@ struct Web {
     bytes: Vec<u8>,
     output: Box<[f32]>,
     settings: [f32; 8],
+    audience: [(Listener, Option<crate::Echo>); 4],
 }
 
 thread_local! {
@@ -102,7 +103,7 @@ impl Receiver {
             };
             match change {
                 StateChange::Listener(listener, forward, mode) => {
-                    self.snapshot.listener = listener;
+                    self.snapshot.audience = listener;
                     self.snapshot.forward = forward;
                     self.snapshot.spatial_mode = mode;
                 }
@@ -238,6 +239,7 @@ extern "C" fn audio_web_init(
             bytes: vec![0; MAX_PIECE],
             output: vec![0.0; 8192].into_boxed_slice(),
             settings: [0.0; 8],
+            audience: [(Listener::default(), None); 4],
         });
     });
     true
@@ -541,6 +543,43 @@ extern "C" fn audio_web_emitter_limit(limit: usize) {
     with_web(|web| web.connection.handle.set_emitter_limit(limit));
 }
 
+// The page stages rows in order. Only the complete set crosses the
+// command queue, so no voice can observe half an audience.
+#[unsafe(no_mangle)]
+extern "C" fn audio_web_stage_listener(
+    seat: usize,
+    size: f32,
+    answers: f32,
+    wash: f32,
+    tail: f32,
+    treble: f32,
+    ragged: f32,
+) {
+    with_web(|web| {
+        let ear = web.listener();
+        if let Some(row) = web.audience.get_mut(seat) {
+            let echo = (size != 0.0).then_some(crate::Echo {
+                size,
+                answers,
+                wash,
+                tail,
+                treble,
+                ragged,
+            });
+            *row = (ear, echo);
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn audio_web_listeners(count: usize) -> bool {
+    with_web(|web| {
+        web.audience
+            .get(..count)
+            .is_some_and(|rows| web.connection.handle.set_listeners(rows))
+    })
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn audio_web_listener() {
     with_web(|web| {
@@ -710,7 +749,7 @@ extern "C" fn audio_web_page_snapshot() -> usize {
         rows[0] = wire::state(
             revision,
             &StateChange::Listener(
-                requested.listener,
+                requested.audience,
                 requested.forward,
                 requested.spatial_mode,
             ),
