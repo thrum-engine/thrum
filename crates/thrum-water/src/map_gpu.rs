@@ -446,6 +446,7 @@ pub struct MapGpu {
     revision: Option<u64>,
     columns: ColumnState,
     uploaded_stages: Stages,
+    lake_stage_upload_bytes: usize,
     sampled_map: Option<Map>,
     // Retaining the last immutable support arrays makes pointer identity
     // safe across rollbacks, even when two maps share a revision number.
@@ -919,6 +920,11 @@ impl MapGpu {
         }
         let info = map_buffer(device, map, &record, flow.then_some(&mut flow_layers));
         tracks.records = record.bodies.map(|body| body.track);
+        let sills = std::array::from_fn(|id| {
+            let order = SillOrder::survey(map, id, &mut support)?;
+            write_layer(queue, &texture, record.bodies[id].layers[1], &support);
+            Some(order)
+        });
         let mut gpu = Self {
             texture,
             info,
@@ -934,7 +940,8 @@ impl MapGpu {
             record,
             tracks: Arc::new(tracks),
             support,
-            sills: std::array::from_fn(|id| map.basin_sills(id).map(SillOrder::new)),
+            sills,
+            lake_stage_upload_bytes: 0,
             spill_layer,
             candidates: (flow || rivers.iter().any(Option::is_some)).then(|| Candidates::new(map)),
             hollows,
@@ -1214,6 +1221,13 @@ impl MapGpu {
         }
     }
 
+    /// Texture bytes written for lake support during the last display update.
+    /// Level and bank cuts live in the small body record, separate from the survey.
+    #[must_use]
+    pub const fn lake_stage_upload_bytes(&self) -> usize {
+        self.lake_stage_upload_bytes
+    }
+
     /// Update the continuous map bound to a custom sampler. The map must
     /// be the same prepared bed and topology as in [Self::new]. Returns a
     /// bit for each body whose support layers were written. A moving level
@@ -1240,6 +1254,7 @@ impl MapGpu {
         reason = "prepared water rows are read in GPU metres"
     )]
     fn upload(&mut self, queue: &wgpu::Queue, map: &Map, displayed: &Stages) -> u16 {
+        self.lake_stage_upload_bytes = 0;
         let revision = map.spatial_revision();
         let gains_changed = (0..self.record.size_count_sea[2] as usize).any(|id| {
             let record = &self.record.bodies[id];
@@ -1249,7 +1264,14 @@ impl MapGpu {
                 })
         });
         let mut dirty = 0u16;
+        let mut bank_changed = false;
         for id in 0..self.record.size_count_sea[2] as usize {
+            if let Some(order) = &self.sills[id] {
+                let previous = self.record.bodies[id].joins[1];
+                bank_changed |= [previous[0], previous[1]].map(f32::to_bits)
+                    != order.bank(map, id).map(f32::to_bits);
+                continue;
+            }
             if self
                 .uploaded_support
                 .as_ref()
@@ -1267,6 +1289,7 @@ impl MapGpu {
                     != map.spill_patch().map(std::ptr::from_ref)
             });
         let changed = dirty != 0
+            || bank_changed
             || moved
             || gains_changed
             || self.revision != Some(revision)
@@ -1291,6 +1314,8 @@ impl MapGpu {
                 record.gains = body.gains.map(|g| g as f32);
                 if let Some(order) = &self.sills[id] {
                     record.level[3] = order.cut(body.level + body.stage.value);
+                    // Basins have no chart joins. The spillway already owns both ends.
+                    record.joins[1][..2].copy_from_slice(&order.bank(map, id));
                 }
                 if let Some(samples) = &self.rivers[id] {
                     let (layer, weight) = samples.interval(map);
@@ -1300,19 +1325,10 @@ impl MapGpu {
                 }
             }
             if spatial {
-                if let Some(order) = &self.sills[id] {
-                    if order.write(
-                        queue,
-                        &self.texture,
-                        record.layers[1],
-                        map,
-                        id,
-                        self.uploaded_support.as_deref(),
-                        &mut self.support,
-                    ) {
-                        layers |= 1 << id;
+                if self.sills[id].is_none() {
+                    if record.layers[0] == 1 {
+                        self.lake_stage_upload_bytes += size_of_val(self.support.as_slice());
                     }
-                } else {
                     layers |= 1 << id;
                     let origins = map.support_origins(id);
                     for (pixel, origin) in self.support.iter_mut().zip(origins) {
@@ -1384,7 +1400,7 @@ impl MapGpu {
         }
         self.revision = Some(revision);
         self.uploaded_stages = *displayed;
-        if dirty != 0 || gains_changed || moved {
+        if self.uploaded_support.is_none() || dirty != 0 || gains_changed || moved {
             self.uploaded_support = Some(Arc::new(map.clone()));
         }
         layers

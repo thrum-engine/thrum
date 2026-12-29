@@ -26,8 +26,12 @@ impl Candidates {
             // A falling level can still cover centres of the preceding
             // tick. Include the whole connected range in the broad phase.
             if let Some(sills) = map.basin_sills(id) {
-                for (bits, &sill) in footprint.iter_mut().zip(sills) {
-                    *bits |= u16::from(sill.is_finite()) << id;
+                let ceiling = body.level + body.stage.max + map.profile().margin_height;
+                for ((bits, &sill), &bed) in
+                    footprint.iter_mut().zip(sills).zip(map.bed().heights())
+                {
+                    // A dry border can enter the bilinear footprint before inundation.
+                    *bits |= u16::from(sill.is_finite() || bed <= ceiling) << id;
                 }
             } else if matches!(body.kind, BodyKind::Sea) {
                 for (bits, &bed) in footprint.iter_mut().zip(map.bed().heights()) {
@@ -64,6 +68,9 @@ impl Candidates {
         for id in 0..BODY_LIMIT {
             if self.dependencies[id] == 0 {
                 break;
+            }
+            if map.basin_sills(id).is_some() {
+                continue;
             }
             for (mask, source) in self.masks.iter_mut().zip(map.support_origins(id)) {
                 *mask |= u16::from(source.is_some()) << id;

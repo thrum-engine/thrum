@@ -7,6 +7,10 @@
             if cell.weights[k] <= 0.0 { continue; }
             let source = textureLoad(bed_map, cell.corners[k], i32(body.layers.y), 0);
             var admitted = source.w != 0.0;
+            if kind == 1u && source.y > 0.0 {
+                let bank = body.joins[1].xy;
+                admitted = select(source.w < bank.x && source.z < bank.y, source.x < bank.x, source.z < bank.x);
+            }
             if cell.heights[k] < level {
                 if kind == 0u { admitted = true; }
                 if kind == 1u && source.y > 0.0 { admitted = source.x < body.level.w; }
