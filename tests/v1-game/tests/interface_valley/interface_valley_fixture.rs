@@ -7,7 +7,7 @@ use std::{
 
 use thrum_cook::{CookConfig, Cooker, Durability, Quality};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     present::SurfaceProfile,
     runtime::{CaptureLimits, FrameConfig, FrameHost, FrameSample, SubmittedImage, SurfaceOutput},
     synthetic::{CullMode, Reconstruction, RenderScale},
@@ -33,7 +33,7 @@ pub(crate) fn cook(root: &Path) -> PathBuf {
 
 pub(crate) fn host(
     device: &wgpu::Device,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     surface: SurfaceProfile,
     store: &Path,

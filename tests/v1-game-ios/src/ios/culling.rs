@@ -5,7 +5,7 @@ use std::fs;
 use serde_json::json;
 use thrum_render::runtime::FrameConfig;
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{CullMode, CullingSelection},
 };
 use v1_game::GameSetup;
@@ -24,7 +24,7 @@ pub(super) fn record(
     host: &mut Host,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     config: FrameConfig,
     setup: GameSetup,
 ) -> Result<(), String> {

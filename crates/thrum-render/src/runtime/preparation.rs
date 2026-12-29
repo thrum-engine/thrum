@@ -8,7 +8,7 @@ use super::{
 use crate::contribution::ContributionCandidate;
 use crate::contribution::FeatureEntry;
 use crate::{
-    capabilities::{DeviceCapabilities, RayStructureSelection},
+    capabilities::{DeviceContext, RayStructureSelection},
     contribution::ContributionPasses,
     present::{SurfacePresenter, SurfaceProfile},
     solid::Solid,
@@ -172,7 +172,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::FrameHost<W, V
 
 pub(super) struct TargetPreparation {
     inputs: TargetInputs,
-    capabilities: DeviceCapabilities,
+    capabilities: DeviceContext,
     timing: Option<SceneTimingLayout>,
     // Timed passes of a 2D slot. A 3D slot counts its target's compiled graphs.
     sprite_passes: u32,
@@ -295,7 +295,7 @@ impl PreparedRenderer {
         }
     }
 
-    pub(super) fn capabilities(&self) -> &DeviceCapabilities {
+    pub(super) fn capabilities(&self) -> &DeviceContext {
         match self {
             Self::ThreeD(scene) => scene.capabilities(),
             Self::TwoD(scene) => &scene.capabilities,
@@ -519,7 +519,7 @@ pub(super) async fn prepare_3d_transition<T>(
 }
 
 pub(super) async fn validate_attempt<T>(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     selection: RayStructureSelection,
     attempt: impl AsyncFnOnce() -> Result<T, FrameError>,
 ) -> Result<T, FrameError> {
@@ -625,7 +625,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::FrameHost<W, V
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy)]
 pub(super) struct TransitionInputs<'a> {
-    pub(super) capabilities: &'a DeviceCapabilities,
+    pub(super) capabilities: &'a DeviceContext,
     pub(super) queue: &'a wgpu::Queue,
     pub(super) extent: [u32; 2],
     pub(super) presenter: Option<&'a SurfacePresenter>,
@@ -820,7 +820,7 @@ pub(super) const FLAT: &str = "this program was built for 2D scenes and was aske
 
 #[cfg(thrum_flat)]
 pub(super) async fn prepare_scene(
-    _: &DeviceCapabilities,
+    _: &DeviceContext,
     _: &wgpu::Queue,
     _: &SyntheticScene,
     _: FrameLighting,
@@ -839,7 +839,7 @@ pub(super) async fn prepare_scene(
 
 #[cfg(not(thrum_flat))]
 pub(super) async fn prepare_scene(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
     scene: &SyntheticScene,
     lighting: FrameLighting,
@@ -874,7 +874,7 @@ pub(super) async fn prepare_scene(
 }
 
 pub(super) async fn prepare_sprites(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
     scene: crate::sprite::SpriteScene,
     extent: [u32; 2],

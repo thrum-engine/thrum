@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{CaptureSource, PreparedSynthetic, SyntheticScene},
 };
 
@@ -19,13 +19,13 @@ fn metal_recipe_replacement_retains_old_target_and_exact_channels() {
             return;
         };
         let adapter = gpu.adapter;
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 41);
+        let capabilities = DeviceContext::capture(&adapter, &device, 41);
         assert_eq!(capabilities.unified_memory(), Some(true));
         assert_eq!(
             capabilities.registry_digest(),
             capabilities.clone().registry_digest()
         );
-        let unknown = DeviceCapabilities::capture_device(&device, 41);
+        let unknown = DeviceContext::capture_device(&device, 41);
         assert!(unknown.with_recipe_override("apple-tile").is_err());
         let scene = SyntheticScene::grid(1).unwrap();
         for source in [CaptureSource::Sdr, CaptureSource::SceneLinear] {
@@ -33,7 +33,7 @@ fn metal_recipe_replacement_retains_old_target_and_exact_channels() {
                 .clone()
                 .with_recipe_override("portable")
                 .unwrap();
-            let apple = DeviceCapabilities::capture(&adapter, &device, 42)
+            let apple = DeviceContext::capture(&adapter, &device, 42)
                 .with_recipe_override("apple-tile")
                 .unwrap();
             let old = PreparedSynthetic::prepare_with_capabilities(

@@ -126,7 +126,7 @@ fn unresolved_grazing_slopes_do_not_become_a_flat_perfect_mirror() {
         label: Some("Fresnel probe"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
-    let site = thrum_render::runtime::DeviceSite::untracked(device.clone());
+    let site = thrum_render::runtime::PipelineDevice::untracked(device.clone());
     let pipeline = site.compute(&wgpu::ComputePipelineDescriptor {
         label: Some("Fresnel probe"),
         layout: None,

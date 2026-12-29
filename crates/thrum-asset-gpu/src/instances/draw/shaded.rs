@@ -5,7 +5,7 @@ use std::sync::{MutexGuard, PoisonError};
 
 use thrum_render::contribution::SecondaryShadowCascade;
 use thrum_render::hook::Worn;
-use thrum_render::runtime::{DeviceSite, RenderPipeline};
+use thrum_render::runtime::{PipelineDevice, RenderPipeline};
 
 use super::{Bound, Geometry, List, Opened, Shape, Wear};
 use crate::draw::model::Finish;
@@ -60,7 +60,7 @@ impl Opened {
 }
 
 impl Shaded {
-    pub(super) fn new(device: &DeviceSite, queue: &wgpu::Queue) -> Self {
+    pub(super) fn new(device: &PipelineDevice, queue: &wgpu::Queue) -> Self {
         Self {
             values: Values::new(device, queue),
             group: None,

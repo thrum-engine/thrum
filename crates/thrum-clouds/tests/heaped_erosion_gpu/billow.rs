@@ -1,6 +1,6 @@
 //! A coarse thermal stores a filtered amount. Averaging the resolved
 //! moisture back across many actual eddies must recover that amount.
-use thrum_render::runtime::DeviceSite;
+use thrum_render::runtime::PipelineDevice;
 use thrum_test_support::readback::Readback;
 
 const PROBE: &str = r"
@@ -28,7 +28,7 @@ fn sample_shell(@builtin(global_invocation_id) id:vec3<u32>){
 ";
 
 pub(super) fn check(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     queue: &wgpu::Queue,
     shape: &wgpu::TextureView,
     noise: &wgpu::Sampler,

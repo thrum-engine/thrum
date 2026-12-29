@@ -4,7 +4,7 @@ use crate::support;
 use support::*;
 use thrum_render::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{SecondaryViewRequest, ViewAir, ViewClipPlane},
     synthetic::{FrameLighting, SyntheticScene, SyntheticView},
 };
@@ -40,7 +40,7 @@ fn every_stored_plane_column_matches_the_ordinary_aerial_pass() {
         return;
     };
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
         for height in [0.0, 50.0] {
             for below in [2.0, 40.0] {
                 for pitch in [0.0, 30.0_f32.to_radians()] {

@@ -2,7 +2,7 @@
 
 use std::ops::Deref;
 
-use super::DeviceSite;
+use super::PipelineDevice;
 #[cfg(native_pinned_metal)]
 use crate::capabilities::metallib::{InputKeys, KeyedInput};
 #[cfg(native_pinned_metal)]
@@ -58,7 +58,7 @@ impl<T> Deref for PipelineInput<T> {
     }
 }
 
-impl DeviceSite {
+impl PipelineDevice {
     /// Create a bind group layout for use in a pipeline layout.
     pub fn create_bind_group_layout(
         &self,

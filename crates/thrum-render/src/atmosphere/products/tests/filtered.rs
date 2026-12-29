@@ -2,7 +2,7 @@
 use super::observer;
 use crate::{
     atmosphere::{AtmosphereFrame, EnvironmentProducts},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene, SyntheticView},
 };
 use std::f64::consts::PI;
@@ -272,7 +272,7 @@ fn metal_h2_filtered_decode_rejects_each_wrong_lookup_on_every_known_field_query
         };
         let adapter = test_gpu.adapter.clone();
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let caps = DeviceCapabilities::capture(&adapter, &device, 140);
+        let caps = DeviceContext::capture(&adapter, &device, 140);
         let mut scene = SyntheticScene::grid(1).unwrap();
         scene.view = SyntheticView::perspective(
             [0.0, 2.0, 0.0],
@@ -552,7 +552,7 @@ fn metal_h4_filtered_decode_rejects_each_wrong_lookup_on_every_known_field_query
         };
         let adapter = test_gpu.adapter.clone();
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let caps = DeviceCapabilities::capture(&adapter, &device, 140);
+        let caps = DeviceContext::capture(&adapter, &device, 140);
         let mut scene = SyntheticScene::grid(1).unwrap();
         scene.view = SyntheticView::perspective(
             [0.0, 2.0, 0.0],
@@ -757,7 +757,7 @@ fn metal_h2_sampler_precision_report() {
         let adapter = test_gpu.adapter.clone();
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
         let info = adapter.get_info();
-        let caps = DeviceCapabilities::capture(&adapter, &device, 140);
+        let caps = DeviceContext::capture(&adapter, &device, 140);
         let mut scene = SyntheticScene::grid(1).unwrap();
         scene.view = SyntheticView::perspective(
             [0.0, 2.0, 0.0],

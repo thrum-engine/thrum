@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use thrum_render::contribution::{
     CasterTargets, SceneShadowSurface, SceneSurface, SecondaryShadowCascade,
 };
-use thrum_render::runtime::{DeviceSite, PipelineInput, RenderPipeline};
+use thrum_render::runtime::{PipelineDevice, PipelineInput, RenderPipeline};
 
 use super::pictures::{PICTURE, SIDE, VIEWS};
 use crate::draw::model::{CASTER, Finish, SURFACE};
@@ -44,7 +44,7 @@ pub(super) fn relief() -> [Vec<u16>; 2] {
 }
 
 /// The layout of the pictures where the corners of a card read them.
-pub(super) fn relief_layout(device: &DeviceSite) -> PipelineInput<wgpu::BindGroupLayout> {
+pub(super) fn relief_layout(device: &PipelineDevice) -> PipelineInput<wgpu::BindGroupLayout> {
     let stage = wgpu::ShaderStages::VERTEX;
     let picture = |slot| {
         thrum_render::binding::texture(
@@ -187,7 +187,7 @@ enum Depth {
 
 /// Everything a wood draws in one shaded view with.
 struct Shaded {
-    device: DeviceSite,
+    device: PipelineDevice,
     module: PipelineInput<wgpu::ShaderModule>,
     /// Of a model, and of a card, whose corners read its pictures too.
     layouts: [PipelineInput<wgpu::PipelineLayout>; 2],
@@ -206,7 +206,7 @@ struct Shaded {
 
 impl Shaded {
     fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         source: String,
         groups: [&wgpu::BindGroupLayout; 4],
         shadowed: bool,
@@ -364,7 +364,7 @@ pub(super) struct Casters {
 
 impl Casters {
     fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         shadow: &SceneShadowSurface<'_>,
         material: &wgpu::BindGroupLayout,
         modules: &[PipelineInput<wgpu::ShaderModule>; 2],
@@ -543,7 +543,7 @@ impl Programs {
 
 /// What makes the views of a card, for as long as the device lasts.
 pub(super) struct Bakers {
-    device: DeviceSite,
+    device: PipelineDevice,
     module: PipelineInput<wgpu::ShaderModule>,
     layout: PipelineInput<wgpu::PipelineLayout>,
     models: [Late; Finish::COUNT],
@@ -563,7 +563,7 @@ impl Bakers {
     /// The depth that a view is drawn over.
     pub(super) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
-    pub(super) fn new(device: &DeviceSite, material: &wgpu::BindGroupLayout) -> Self {
+    pub(super) fn new(device: &PipelineDevice, material: &wgpu::BindGroupLayout) -> Self {
         let module = |label, source: String| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),

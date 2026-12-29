@@ -2,7 +2,7 @@ mod optics;
 
 use super::*;
 use crate::atmosphere::AtmosphereFrame;
-use crate::capabilities::DeviceCapabilities;
+use crate::capabilities::DeviceContext;
 use crate::synthetic::{
     CaptureSource, CullMode, FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene,
     frame_stats,
@@ -239,7 +239,7 @@ fn wait(device: &wgpu::Device, submission: wgpu::SubmissionIndex) {
 fn metal(
     test: &str,
     backend: Option<wgpu::Backend>,
-) -> Option<(wgpu::Device, wgpu::Queue, DeviceCapabilities)> {
+) -> Option<(wgpu::Device, wgpu::Queue, DeviceContext)> {
     crate::timestamp_permit::hold();
     let opened = crate::test_device::open(
         test,
@@ -247,7 +247,7 @@ fn metal(
         crate::capabilities::DeviceProfile::Portable,
         &crate::capabilities::DeviceRestriction::default(),
     )?;
-    let capabilities = DeviceCapabilities::capture(&opened.gpu.adapter, &opened.device, 41);
+    let capabilities = DeviceContext::capture(&opened.gpu.adapter, &opened.device, 41);
     Some((opened.device, opened.queue, capabilities))
 }
 

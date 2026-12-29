@@ -69,7 +69,7 @@ pub(super) fn page(
 
 /// The sprite pipeline whose fragments also know plates and glyphs.
 pub(super) fn pipeline(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     format: wgpu::TextureFormat,
     label: &str,
 ) -> crate::runtime::RenderPipeline {

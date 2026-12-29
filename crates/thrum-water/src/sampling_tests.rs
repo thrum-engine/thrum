@@ -152,7 +152,7 @@ fn surface_slopes_are_continuous_across_magnified_texels_and_plunge_rings() {
         label: Some("moment probe"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
-    let site = thrum_render::runtime::DeviceSite::untracked(device.clone());
+    let site = thrum_render::runtime::PipelineDevice::untracked(device.clone());
     let pipeline = site.compute(&wgpu::ComputePipelineDescriptor {
         label: Some("moment probe"),
         layout: None,

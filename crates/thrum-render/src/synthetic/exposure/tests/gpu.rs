@@ -259,7 +259,7 @@ fn gpu_meter_calibration_fixed_bits_bounds_zero_and_invalid_inputs() {
         serial_bytes[8..12].copy_from_slice(&17_u32.to_le_bytes());
         queue.write_buffer(&serials, 0, &serial_bytes);
         let exposure = ExposureResolve::new(
-            &crate::runtime::DeviceSite::untracked(wgpu::Device::clone(&device)),
+            &crate::runtime::PipelineDevice::untracked(wgpu::Device::clone(&device)),
             &light_buffer,
             &environment_light,
             &serials,
@@ -525,7 +525,7 @@ fn gpu_meter_follows_cached_light_policy_submission_cancellation_and_capture() {
         scene.view = scene.view.with_incident_exposure(0.0, 0.0, 18.0).unwrap();
         let frame = AtmosphereFrame::new([0.0, 1.0, 0.0], 127.0, [1.0; 3], 2.0, 1).unwrap();
         let mut prepared = PreparedSynthetic::prepare_with_capabilities(
-            &DeviceCapabilities::capture_device(&device, 41),
+            &DeviceContext::capture_device(&device, 41),
             &queue,
             &scene,
             FrameLighting::Atmosphere(frame),

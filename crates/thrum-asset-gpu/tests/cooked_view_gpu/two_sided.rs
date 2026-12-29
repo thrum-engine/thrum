@@ -22,7 +22,7 @@ use thrum_asset_gpu::{
 };
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticScene, SyntheticView},
@@ -237,7 +237,7 @@ fn placement(arm: Arm) -> MeshPlacement {
 
 /// Every arm's image at every orbit pose, drawn by one host per arm that turns its camera.
 fn render(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     store: &Path,
     poses: &[f32],
@@ -353,7 +353,7 @@ fn dump(directory: &Path, name: &str, rgba: &[u8]) {
 
 /// The orbit proof.
 #[expect(clippy::print_stderr, reason = "report the judged traces in evidence")]
-pub(super) fn both_faces_stay_lit_through_edge_on(caps: &DeviceCapabilities, queue: &wgpu::Queue) {
+pub(super) fn both_faces_stay_lit_through_edge_on(caps: &DeviceContext, queue: &wgpu::Queue) {
     let began = Instant::now();
     let scratch = Scratch::new("two-sided-card");
     let store = cook(&scratch);

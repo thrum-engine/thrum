@@ -2,9 +2,7 @@
 //! including the half of the level view which never crosses the plane.
 
 use super::*;
-use crate::{
-    atmosphere::AtmosphereFrame, capabilities::DeviceCapabilities, synthetic::FrameLighting,
-};
+use crate::{atmosphere::AtmosphereFrame, capabilities::DeviceContext, synthetic::FrameLighting};
 
 fn camera(height: f32, pitch: f32) -> SyntheticView {
     SyntheticView::perspective(
@@ -38,7 +36,7 @@ fn plane_volume_matches_every_channel_of_the_ordinary_observer() {
         return;
     };
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture_device(&device, 1);
+        let capabilities = DeviceContext::capture_device(&device, 1);
         for height in [0.0, 50.0] {
             for below in [2.0, 40.0] {
                 for pitch in [0.0, 30.0_f32.to_radians()] {

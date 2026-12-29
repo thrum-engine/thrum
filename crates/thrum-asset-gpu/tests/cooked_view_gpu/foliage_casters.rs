@@ -22,7 +22,7 @@ use thrum_asset_gpu::{
     await_drawn,
 };
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticScene, SyntheticView},
@@ -93,7 +93,7 @@ struct Arm {
 }
 
 impl Arm {
-    fn open(caps: &DeviceCapabilities, queue: &wgpu::Queue, culling: FoliageCulling) -> Self {
+    fn open(caps: &DeviceContext, queue: &wgpu::Queue, culling: FoliageCulling) -> Self {
         let first = Pose {
             name: "opening",
             offset: 0.0,
@@ -235,7 +235,7 @@ let dissolve = std::thread::spawn(move || {
 let Some(thrum_test_support::Opened { gpu, device, queue, .. }) = open() else {
     return;
 };
-let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
 let low_sun = {
     let length = (1.0_f64 + 0.32 * 0.32).sqrt();
     [1.0 / length, 0.32 / length, 0.0]

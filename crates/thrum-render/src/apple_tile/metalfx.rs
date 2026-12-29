@@ -4,7 +4,7 @@ use super::{
     NativePreparation, NativeProvider, NativeState, PreparedProvider, TwinReason,
 };
 use crate::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     error::RenderError,
     graph::{Access, AccessKind, FrameGraph, GraphTextures},
     pass_key::PassKey,
@@ -50,7 +50,7 @@ pub enum MetalFxProbe {
 }
 
 pub(crate) struct Factory {
-    capabilities: DeviceCapabilities,
+    capabilities: DeviceContext,
     queue: wgpu::Queue,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     probe: MetalFxProbe,
@@ -107,7 +107,7 @@ impl Factory {
         )
     )]
     pub(crate) fn new(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         probe: MetalFxProbe,
     ) -> Arc<Self> {

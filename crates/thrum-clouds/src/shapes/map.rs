@@ -1,6 +1,6 @@
 use super::{Shapes, ShapesReport, shader, upload_changes};
 use crate::{WeatherMap, WeatherProfile};
-use thrum_render::{binding, runtime::DeviceSite};
+use thrum_render::{binding, runtime::PipelineDevice};
 
 pub(crate) const PASS: &str = "cloud placed weather map";
 
@@ -21,7 +21,7 @@ pub(crate) struct ShapeMap {
 }
 
 impl ShapeMap {
-    pub(crate) fn new(device: &DeviceSite, weather: &WeatherProfile, shapes: &Shapes) -> Self {
+    pub(crate) fn new(device: &PipelineDevice, weather: &WeatherProfile, shapes: &Shapes) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(PASS),
             size: wgpu::Extent3d {

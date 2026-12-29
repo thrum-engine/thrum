@@ -3,7 +3,7 @@ use thrum_render::{
     binding,
     contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 
 const TILE: u32 = 16;
@@ -20,7 +20,7 @@ pub(super) struct Mean {
 }
 
 impl Mean {
-    pub(super) fn new(device: &DeviceSite, raster: &wgpu::Texture) -> Self {
+    pub(super) fn new(device: &PipelineDevice, raster: &wgpu::Texture) -> Self {
         let buffer = |label, size| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),

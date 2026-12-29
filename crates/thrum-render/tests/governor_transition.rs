@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     error::RenderError,
     governor::{DisplayRecord, ThermalState},
     present::SurfaceProfile,
@@ -78,7 +78,7 @@ fn stayed_up(host: &mut support::Host, order: &mut u64, pictures: u64, interval:
 }
 
 fn prove(
-    cap: &DeviceCapabilities,
+    cap: &DeviceContext,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     cancelled: bool,
@@ -196,7 +196,7 @@ fn failure_and_cancel_reopen_governor_on_the_unchanged_request() {
         thrum_test_support::open("governor across extent preparation", Some(wgpu::Backend::Metal),
             thrum_test_support::Profile::Portable, &thrum_test_support::Restriction::default())
     else { return; };
-    let cap = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let cap = DeviceContext::capture(&gpu.adapter, &device, 1);
     for cancelled in [false, true] {
         assert!(prove(&cap, &device, &queue, cancelled, false));
         assert!(!prove(&cap, &device, &queue, cancelled, true));

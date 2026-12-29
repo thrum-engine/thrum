@@ -3,7 +3,7 @@ use thrum_render::binding;
 use thrum_render::{
     contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 
 pub(super) const SHADER: &str = concat!(
@@ -35,7 +35,7 @@ pub(super) struct Filtered {
 }
 impl Filtered {
     pub(super) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         cascades: &wgpu::Buffer,
         long: &wgpu::Buffer,
         params: &wgpu::Buffer,

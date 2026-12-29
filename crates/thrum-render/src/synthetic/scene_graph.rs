@@ -58,7 +58,7 @@ impl SceneGraphs<CompiledGraph> {
         graph: &mut FrameGraph,
         stars: Option<usize>,
         readback: PassBody,
-        capabilities: &crate::capabilities::DeviceCapabilities,
+        capabilities: &crate::capabilities::DeviceContext,
         keys: &BTreeSet<PipelineKey>,
         capture: CaptureSource,
         interface_pass: Option<usize>,

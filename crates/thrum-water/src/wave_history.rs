@@ -1,6 +1,6 @@
 //! Displacement inputs from the view accepted by reconstruction.
 use crate::records::Parameters;
-use thrum_render::{binding, runtime::DeviceSite};
+use thrum_render::{binding, runtime::PipelineDevice};
 
 const FIRST_BINDING: u32 = 33;
 
@@ -21,7 +21,7 @@ pub(super) struct WaveHistory {
 }
 
 impl WaveHistory {
-    pub(super) fn new(device: &DeviceSite, ambient: &thrum_sea::Ambient, rain: bool) -> Self {
+    pub(super) fn new(device: &PipelineDevice, ambient: &thrum_sea::Ambient, rain: bool) -> Self {
         let fields = std::array::from_fn(|index| {
             let mip = if rain && index == 0 {
                 u32::from(thrum_sea::rain::WIND_BASE_MIP)

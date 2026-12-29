@@ -15,7 +15,7 @@ use thrum_core::{
 };
 use thrum_render::{
     atmosphere::{AtmosphereFrame, SunOpticalDepth},
-    capabilities::{DeviceCapabilities, HardwareRequest},
+    capabilities::{DeviceContext, HardwareRequest},
     contribution::{
         ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable, SceneSurface,
         SecondaryView, SecondaryViewRequest, SecondaryViewSlot,
@@ -283,7 +283,7 @@ pub(super) struct Gpu {
     gate: thrum_test_support::Gpu,
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
-    pub(super) capabilities: DeviceCapabilities,
+    pub(super) capabilities: DeviceContext,
     timed: bool,
 }
 

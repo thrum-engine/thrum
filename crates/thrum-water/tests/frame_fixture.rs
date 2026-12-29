@@ -5,7 +5,7 @@ use thrum_core::{
 };
 use thrum_render::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
@@ -129,7 +129,7 @@ pub(crate) const QUERY_EXTENT: [u32; 2] = [96, 64];
 pub(crate) fn query_host(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     clock: Clock,
     extent: [u32; 2],
 ) -> (FrameHost<Clock, Source>, wgpu::TextureView) {

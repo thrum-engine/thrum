@@ -172,7 +172,7 @@ fn check_plume_columns() {
     use super::{WeatherMap, WeatherProfile, WeatherVolumeProfile};
     use std::{io::Write as _, time::Duration};
     use thrum_cloud_model::{Field, Parameters, Profile, State, Type};
-    use thrum_render::{contribution::EffectTime, runtime::DeviceSite};
+    use thrum_render::{contribution::EffectTime, runtime::PipelineDevice};
     use thrum_test_support::readback::{Mip, texture};
 
     let Some(gpu) = thrum_test_support::open(
@@ -214,7 +214,7 @@ fn check_plume_columns() {
     let texels = vec![480.0, 3200.0];
     let size = 32;
     let mut map = WeatherMap::new_with_heaped_form(
-        &DeviceSite::untracked(gpu.device.clone()),
+        &PipelineDevice::untracked(gpu.device.clone()),
         39,
         model,
         types,
@@ -348,7 +348,7 @@ fn metal_column_retention(check_discard: bool) {
     };
     use std::{io::Write as _, time::Duration};
     use thrum_cloud_model::{Parameters, Profile, State, Type};
-    use thrum_render::{contribution::EffectTime, runtime::DeviceSite};
+    use thrum_render::{contribution::EffectTime, runtime::PipelineDevice};
     use thrum_test_support::readback::{Mip, buffer, texture};
 
     let Some(gpu) = thrum_test_support::open(
@@ -417,7 +417,7 @@ fn metal_column_retention(check_discard: bool) {
             fair,
         ];
         let mut map = WeatherMap::new_with_heaped_form(
-            &DeviceSite::untracked(gpu.device.clone()),
+            &PipelineDevice::untracked(gpu.device.clone()),
             39,
             model,
             types,

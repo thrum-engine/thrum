@@ -4,10 +4,10 @@ use crate::capabilities::LampShadowMethod;
 
 use super::{
     AirShadowPrepared, Arc, AtmospherePrepared, BucketRoute, CasterCulling, CloudPrepared,
-    ContributionPasses, CullMode, DeviceCapabilities, DirectionalLight, OffscreenTarget,
-    PipelineKey, PreparedSynthetic, SdrToneStage, StarPrepared, SyntheticView, TextureClasses,
-    Vec3, VisibilityPrepared, camera_culling::CountedSun, mesh_arena, mesh_route,
-    packed_light_direction, secondary, shadow, taau, temporal,
+    ContributionPasses, CullMode, DeviceContext, DirectionalLight, OffscreenTarget, PipelineKey,
+    PreparedSynthetic, SdrToneStage, StarPrepared, SyntheticView, TextureClasses, Vec3,
+    VisibilityPrepared, camera_culling::CountedSun, mesh_arena, mesh_route, packed_light_direction,
+    secondary, shadow, taau, temporal,
 };
 
 /// Device resources retain their original handles. Only extent-dependent
@@ -17,7 +17,7 @@ use super::{
     reason = "independent scene features are copied from the active renderer"
 )]
 pub(crate) struct SyntheticTargetInputs {
-    pub(super) capabilities: DeviceCapabilities,
+    pub(super) capabilities: DeviceContext,
     pub(super) key: PipelineKey,
     pub(super) owner: Arc<()>,
     pub(super) native: Option<Arc<dyn crate::apple_tile::NativeProvider>>,

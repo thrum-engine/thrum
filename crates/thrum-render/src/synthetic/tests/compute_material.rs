@@ -16,7 +16,7 @@ fn compute_reads_the_forward_material_table() {
     };
     pollster::block_on(async {
         let adapter = gpu.adapter;
-        let caps = DeviceCapabilities::capture(&adapter, &device, 1);
+        let caps = DeviceContext::capture(&adapter, &device, 1);
         let mut scene = SyntheticScene::grid(1).expect("scene");
         scene.materials[0].base_rgba = [0.125, 0.25, 0.5, 1.0];
         let prepared = PreparedSynthetic::prepare_with_capabilities(

@@ -16,7 +16,7 @@ use schedule::{Published, Recording, Schedule};
 pub(crate) use sparse::LightBricks;
 pub use sparse::{CoarseLevel, CoarseRecord};
 use thrum_cloud_model::{Field, HeapedForm, Profile, State, Type};
-use thrum_render::{contribution::EffectTime, runtime::DeviceSite};
+use thrum_render::{contribution::EffectTime, runtime::PipelineDevice};
 
 pub(crate) const PASS: &str = "cloud weather volume";
 pub(crate) const READ_SHADER: &str = concat!(
@@ -237,7 +237,7 @@ impl WeatherVolume {
     /// # Errors
     /// Rejects invalid weather, volume dimensions and insufficient device limits.
     pub fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         seed: u32,
         model: Profile,
         types: Vec<Type>,
@@ -253,7 +253,7 @@ impl WeatherVolume {
         reason = "checked voxel blocks and volume texture initialization"
     )]
     pub(crate) fn new_with_heaped_form(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         seed: u32,
         model: Profile,
         types: Vec<Type>,

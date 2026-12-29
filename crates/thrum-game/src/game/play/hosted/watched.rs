@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-use thrum_render::capabilities::DeviceCapabilities;
+use thrum_render::capabilities::DeviceContext;
 
 /// A run whose window a test watches.
 pub(super) struct Watched {
@@ -44,7 +44,7 @@ impl Watched {
 }
 
 impl Record {
-    pub(super) fn device(&self, capabilities: &DeviceCapabilities) -> Result<()> {
+    pub(super) fn device(&self, capabilities: &DeviceContext) -> Result<()> {
         let admitted: Vec<_> = capabilities
             .hardware()
             .iter()

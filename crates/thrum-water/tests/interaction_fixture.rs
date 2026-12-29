@@ -12,7 +12,7 @@ use thrum_core::{
 };
 use thrum_render::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
@@ -308,7 +308,7 @@ impl Fixture {
             thrum_test_support::Profile::Portable,
             &thrum_test_support::Restriction::default(),
         )?;
-        let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
         let target = target(&device);
         let view = SyntheticView::perspective(
             [-8.0, 4.0, 0.0],
@@ -461,7 +461,7 @@ impl Fixture {
             thrum_test_support::Profile::Portable,
             &thrum_test_support::Restriction::default(),
         );
-        let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 2);
+        let caps = DeviceContext::capture(&gpu.adapter, &device, 2);
         let source = self.host.device_prepare_inputs().expect("retain scene");
         let mut prepared = pollster::block_on(source.prepare(&caps, &queue, Some(SURFACE)))
             .expect("new Metal device");

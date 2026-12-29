@@ -1,7 +1,7 @@
 use thrum_render::{
     contribution::EffectAccess,
     graph::{AccessKind, ResourceDescriptor, ResourceScope, TextureKind},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 
 pub(crate) use thrum_cloud_model::{DETAIL_PERIOD, DETAIL_SIZE, SHAPE_PERIOD, SHAPE_SIZE};
@@ -94,7 +94,7 @@ impl Noise {
         tally.texture("cloud noise", &self.texture);
     }
 
-    pub(crate) fn new(device: &DeviceSite, size: u32, label: &str) -> Self {
+    pub(crate) fn new(device: &PipelineDevice, size: u32, label: &str) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
@@ -128,7 +128,7 @@ impl Noise {
 
     pub(crate) fn prepare(
         &self,
-        device: &DeviceSite,
+        device: &PipelineDevice,
         seed: u32,
         entry: &str,
     ) -> wgpu::CommandBuffer {

@@ -29,7 +29,7 @@ impl Fixture {
             mapped_at_creation: false,
         });
         let air = AtmospherePrepared::new(
-            &crate::runtime::DeviceSite::untracked(device.clone()),
+            &crate::runtime::PipelineDevice::untracked(device.clone()),
             &queue,
             1,
             AtmosphereFrame::new([1.0, 0.0, 0.0], 1.0, [1.0; 3], 3.0, 1)

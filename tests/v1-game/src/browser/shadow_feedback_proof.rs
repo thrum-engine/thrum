@@ -8,7 +8,7 @@ use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 use thrum_app::sky::StillWorld;
 use thrum_render::{
     abi::InstanceRecord,
-    capabilities::{DeviceCapabilities, DeviceProfile, DeviceRecipe, OpenedDevice},
+    capabilities::{DeviceContext, DeviceProfile, DeviceRecipe, OpenedDevice},
     contribution::{
         ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface, SecondaryShadowCascade,
         ShadowBounds,
@@ -510,7 +510,7 @@ async fn run_cases(
 }
 
 async fn proof_host(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
     (sun_shadows, culled): (bool, bool),
     understory: Rc<Cell<Cards>>,

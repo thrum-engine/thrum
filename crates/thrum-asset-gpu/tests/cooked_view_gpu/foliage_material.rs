@@ -24,7 +24,7 @@ use thrum_core::{
     sim::{SnapshotId, WorldAdvance, WorldPublication},
 };
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{
         AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses,
         EffectAccess, EffectCadence, EffectGraph, FeatureEntry, FeatureTable, SceneSurface,
@@ -800,7 +800,7 @@ fn still_mirror(eye: [f32; 3], target: [f32; 3], x: f32) -> SecondaryViewRequest
 /// host, and the main and mirror cameras visit each from the same relative eye. Each arm has its
 /// own reload, so a wait covers only that arm's pipelines.
 fn run_still_arms(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     store: &Path,
@@ -1155,7 +1155,7 @@ fn promoting_frame(
     reason = "WP12 proof record reads the measured Metal summary line"
 )]
 pub(super) fn a_hooked_windy_cutout_keeps_its_holes_and_restarts_motion(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
 ) {
@@ -1324,7 +1324,7 @@ pub(super) fn a_hooked_windy_cutout_keeps_its_holes_and_restarts_motion(
     reason = "WP12 proof record reads the measured Metal summary line"
 )]
 pub(super) fn solid_and_cutout_plants_apply_hooks_in_main_and_mirror(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
 ) {

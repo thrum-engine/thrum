@@ -104,7 +104,7 @@ impl Target {
 }
 
 pub(super) fn prepare_diffuse(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     uniform: &wgpu::Buffer,
     chart: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
@@ -167,7 +167,7 @@ impl ChartLightingPass {
 }
 
 pub(super) fn prepare_chart_lighting(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     [snapshot, live]: [&wgpu::Buffer; 2],
     chart: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
@@ -415,7 +415,7 @@ pub(crate) fn aerial_source(lighting: Lighting) -> &'static str {
 }
 
 fn pipeline(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     name: &str,
     entry: &str,
     shader: Shader,

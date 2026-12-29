@@ -7,7 +7,7 @@ use thrum_core::{
 use thrum_render::contribution::FeatureEntry;
 use thrum_render::{
     atmosphere::{AtmosphereFrame, SunOpticalDepth},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticScene, SyntheticView},
@@ -94,7 +94,7 @@ impl SceneSource<SourceTick> for Source {
 }
 pub(super) async fn run(
     device: &wgpu::Device,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     shade: Box<dyn FeatureEntry>,
     camera: [f32; 3],
@@ -110,7 +110,7 @@ pub(super) async fn run(
 )]
 pub(super) async fn run_frames(
     device: &wgpu::Device,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     shade: Box<dyn FeatureEntry>,
     camera: [f32; 3],

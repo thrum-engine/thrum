@@ -34,7 +34,7 @@ async fn measure() -> Result<(), String> {
         &thrum_test_support::Restriction::default(),
     );
     let adapter = gpu.adapter;
-    let caps = thrum_render::capabilities::DeviceCapabilities::capture(&adapter, &device, 1);
+    let caps = thrum_render::capabilities::DeviceContext::capture(&adapter, &device, 1);
     let profile = SurfaceProfile {
         format: wgpu::TextureFormat::Bgra8Unorm,
         extent: EXTENT,

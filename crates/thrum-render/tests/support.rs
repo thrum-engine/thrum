@@ -14,7 +14,7 @@ use thrum_core::{
 };
 use thrum_render::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{
         AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses, EffectAccess,
         EffectCadence, EffectGraph, FeatureEntry, SceneSurface, SecondaryView,
@@ -274,7 +274,7 @@ impl SceneSource<SourceTick> for Source {
 }
 pub(crate) type Host = FrameHost<World, Source>;
 
-pub(crate) fn selected_capabilities(capabilities: &DeviceCapabilities) -> DeviceCapabilities {
+pub(crate) fn selected_capabilities(capabilities: &DeviceContext) -> DeviceContext {
     let recipe = std::env::var("THRUM_VIEW_RECIPE").unwrap_or_else(|_| "portable".into());
     capabilities
         .clone()
@@ -373,7 +373,7 @@ pub(crate) fn aimed(eye: [f32; 3], direction: [f32; 3]) -> SyntheticView {
     .expect("aimed camera")
 }
 pub(crate) async fn host(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
     mut scene: SyntheticScene,
 ) -> Host {
@@ -391,7 +391,7 @@ pub(crate) async fn host(
 }
 
 pub(crate) async fn host_with_lighting(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
     scene: SyntheticScene,
     lighting: FrameLighting,
@@ -399,7 +399,7 @@ pub(crate) async fn host_with_lighting(
     host_with_extent(capabilities, queue, scene, lighting, [SIDE, SIDE]).await
 }
 pub(crate) async fn host_with_extent(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
     scene: SyntheticScene,
     lighting: FrameLighting,
@@ -441,7 +441,7 @@ pub(crate) fn drawable(
 }
 
 pub(crate) async fn host_with_config(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
     scene: SyntheticScene,
     lighting: FrameLighting,
@@ -458,7 +458,7 @@ pub(crate) async fn host_with_config(
 }
 
 pub(crate) async fn host_with_config_exact(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
     scene: SyntheticScene,
     lighting: FrameLighting,

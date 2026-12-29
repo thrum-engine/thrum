@@ -15,7 +15,7 @@ use thrum_asset_gpu::{
 use thrum_cook::demo::{ModelWriter, Part, normal_texel};
 use thrum_cook::{CookConfig, Cooker, Durability, Quality};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{SecondaryViewRequest, ViewAir},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     pick::Thing,
@@ -207,7 +207,7 @@ pub(super) struct Models {
 impl Models {
     fn new(
         queue: &wgpu::Queue,
-        caps: &DeviceCapabilities,
+        caps: &DeviceContext,
         store: &Path,
         light: [f32; 2],
         meshes: Vec<MeshPlacement>,
@@ -221,7 +221,7 @@ impl Models {
     /// A lit scene with only what `config` draws.
     pub(super) fn open(
         queue: &wgpu::Queue,
-        caps: &DeviceCapabilities,
+        caps: &DeviceContext,
         light: [f32; 2],
         config: CookedConfig,
     ) -> Self {
@@ -231,7 +231,7 @@ impl Models {
     /// The same beside a lamp whose light casts shadows, which each picture may move.
     pub(super) fn open_by_a_lamp(
         queue: &wgpu::Queue,
-        caps: &DeviceCapabilities,
+        caps: &DeviceContext,
         [exposure, sun_lux]: [f32; 2],
         config: CookedConfig,
         lamp: Option<SyntheticPointLight>,
@@ -277,7 +277,7 @@ impl Models {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        caps: &DeviceCapabilities,
+        caps: &DeviceContext,
         inspect: impl Fn(bool),
     ) {
         let inputs = self

@@ -12,7 +12,7 @@ use thrum_core::{
     sim::{SnapshotId, WorldAdvance, WorldPublication},
 };
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{
         AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses, EffectAccess,
         EffectCadence, EffectGraph, FeatureEntry, FeatureTable, SceneSurface, SecondaryView,
@@ -119,7 +119,7 @@ pub(super) enum Witness {
 }
 
 pub(super) struct Fixture<'a> {
-    pub(super) caps: &'a DeviceCapabilities,
+    pub(super) caps: &'a DeviceContext,
     pub(super) device: &'a wgpu::Device,
     pub(super) queue: &'a wgpu::Queue,
 }

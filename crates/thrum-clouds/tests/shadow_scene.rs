@@ -3,12 +3,12 @@ use crate::scene_fixture::{self, Source, World};
 use std::time::Duration;
 use thrum_clouds::{Shade, WeatherInput};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     runtime::{FrameConfig, FrameHost},
 };
 
 pub(super) async fn prepare(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     ground: u32,
     config: FrameConfig,
@@ -39,7 +39,7 @@ pub(super) async fn prepare(
 
 pub(super) async fn host(
     device: &wgpu::Device,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     shade: Shade,
     ground: u32,

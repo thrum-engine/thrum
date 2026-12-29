@@ -20,13 +20,13 @@ struct Probe<'a> {
     scene: SyntheticScene,
     prepared: PreparedSynthetic,
     target: OffscreenTarget,
-    caps: &'a DeviceCapabilities,
+    caps: &'a DeviceContext,
     queue: &'a wgpu::Queue,
 }
 
 impl<'a> Probe<'a> {
     async fn new(
-        caps: &'a DeviceCapabilities,
+        caps: &'a DeviceContext,
         queue: &'a wgpu::Queue,
         frame: AtmosphereFrame,
         overlay: bool,
@@ -38,7 +38,7 @@ impl<'a> Probe<'a> {
     }
 
     async fn prepare(
-        caps: &'a DeviceCapabilities,
+        caps: &'a DeviceContext,
         queue: &'a wgpu::Queue,
         frame: AtmosphereFrame,
         scene: SyntheticScene,
@@ -152,7 +152,7 @@ fn four_moving_metal_submissions_match_the_first_input_control() {
         return;
     };
     crate::timestamp_permit::hold();
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         // A cloudy direct upload stays byte-identical across both arms.
         let mut spread = Probe::new(&caps, &queue, moving(0.0), true).await;
@@ -205,7 +205,7 @@ fn cadence_one_updates_diffuse_on_light_edits() {
         return;
     };
     crate::timestamp_permit::hold();
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         let initial = moving(0.0);
         let mut probe = Probe::new(&caps, &queue, initial, false).await;

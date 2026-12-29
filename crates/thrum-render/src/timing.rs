@@ -10,7 +10,7 @@ use std::{
     },
 };
 
-use crate::{capabilities::DeviceCapabilities, pass_key::PassKey};
+use crate::{capabilities::DeviceContext, pass_key::PassKey};
 
 mod owners;
 pub use owners::{
@@ -903,7 +903,7 @@ impl GpuTimings {
     /// Returns an error if the query count or timestamp period is invalid, or
     /// if the device cannot allocate its timestamp query set.
     pub fn new(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         max_passes: u32,
     ) -> Result<Self, TimingError> {
@@ -913,7 +913,7 @@ impl GpuTimings {
 
     // Admit all slots together: a refused host leaves no query sets behind.
     pub(crate) fn for_slots<const N: usize>(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         max_passes: [u32; N],
     ) -> Result<[Self; N], TimingError> {

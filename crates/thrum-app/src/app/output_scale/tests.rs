@@ -21,8 +21,8 @@ fn windowed() -> ModeChange {
 
 #[test]
 fn output_scale_policy_and_rounding() {
-    use thrum_render::capabilities::DeviceCapabilities;
-    assert_eq!(DeviceCapabilities::mac_fullscreen_output_scale(), Native);
+    use thrum_render::capabilities::DeviceContext;
+    assert_eq!(DeviceContext::mac_fullscreen_output_scale(), Native);
     assert_eq!(policy(false).step, Native);
     assert_eq!(
         resolve(SceneKind::ThreeD, true, 60.0, Percent75, None).step,

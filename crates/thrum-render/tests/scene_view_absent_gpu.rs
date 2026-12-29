@@ -10,7 +10,7 @@ use crate::support;
 fn an_idle_view_slot_leaves_every_main_shader_variant_unchanged() {
     use thrum_render::{
         atmosphere::AtmosphereFrame,
-        capabilities::DeviceCapabilities,
+        capabilities::DeviceContext,
         synthetic::{FrameLighting, SyntheticLight, SyntheticScene},
     };
     let Some(thrum_test_support::Opened {
@@ -24,7 +24,7 @@ fn an_idle_view_slot_leaves_every_main_shader_variant_unchanged() {
     else {
         return;
     };
-    let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
     let mut variants = Vec::new();
     for air in [false, true] {
         for shadow in [false, true] {
@@ -84,7 +84,7 @@ use std::time::Duration;
 use support::Host;
 #[cfg(feature = "creation-counters")]
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{SecondaryViewRequest, ViewAir},
     runtime::FrameSample,
     synthetic::SyntheticScene,
@@ -152,7 +152,7 @@ fn declarations_and_asks_leave_the_default_shader_and_main_frame_unchanged() {
         return;
     };
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
         let mut scene = SyntheticScene::grid(1).expect("scene");
         scene.sun_shadows = true;
         scene.camera_culling = thrum_render::synthetic::CullMode::Frustum;

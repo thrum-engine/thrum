@@ -198,7 +198,7 @@ impl Gpu {
         // The diffuse stage samples only the sky view.
         let views = Charts::from_fn(|_| sky_view.clone());
         let (pipeline, group) = prepare_diffuse(
-            &crate::runtime::DeviceSite::untracked(wgpu::Device::clone(&self.device)),
+            &crate::runtime::PipelineDevice::untracked(wgpu::Device::clone(&self.device)),
             &uniform,
             &views,
             &sampler,
@@ -644,7 +644,7 @@ fn shipping_sky_projection_separates_sampling_from_sh_truncation() {
                 .expect("declared sky frame")
         };
         let mut prepared = AtmospherePrepared::new(
-            &crate::runtime::DeviceSite::untracked(wgpu::Device::clone(&gpu.device)),
+            &crate::runtime::PipelineDevice::untracked(wgpu::Device::clone(&gpu.device)),
             &gpu.queue,
             1,
             frame(45, 0),

@@ -231,7 +231,7 @@ impl Mover {
 }
 
 fn sun_pipeline(
-    device: &thrum_render::runtime::DeviceSite,
+    device: &thrum_render::runtime::PipelineDevice,
     shadow: &SceneShadowSurface<'_>,
     placement: &wgpu::BindGroupLayout,
 ) -> thrum_render::runtime::RenderPipeline {

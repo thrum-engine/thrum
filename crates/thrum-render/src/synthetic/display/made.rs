@@ -11,7 +11,7 @@ use super::{LENS_BYTES, LensPicture, Text, Tone, lens};
 use crate::{
     binding,
     hook::{PictureChange, PictureShader, PictureShaders},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
     shaders::wgsl,
     synthetic::SyntheticView,
 };
@@ -143,7 +143,7 @@ pub(super) fn layout() -> [wgpu::BindGroupLayoutEntry; 5] {
 /// The displays of a scene whose finished pictures its game has a hand in, prepared beside the plain one.
 #[derive(Clone)]
 pub(super) struct MadeTone {
-    device: DeviceSite,
+    device: PipelineDevice,
     shared: PictureShaders,
     glow: bool,
     version: u64,
@@ -160,13 +160,13 @@ pub(super) struct MadeTone {
     pub(super) bend: f32,
 }
 
-fn tone(device: &DeviceSite, shader: Option<&PictureShader>, glow: bool) -> Tone {
+fn tone(device: &PipelineDevice, shader: Option<&PictureShader>, glow: bool) -> Tone {
     Tone::new(device, &Text::Made(source(shader, glow)), glow)
 }
 
 impl MadeTone {
     pub(super) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         shared: PictureShaders,
         filter: wgpu::Sampler,
         glow: bool,

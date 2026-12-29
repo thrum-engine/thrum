@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{CaptureSource, FrameLighting, InstanceRecord},
 };
 use glam::Vec3;
@@ -32,7 +32,7 @@ fn lighting(height: f32, sun: Vec3) -> FrameLighting {
 }
 
 async fn reference(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
     scene: &SyntheticScene,
     sun: Vec3,
@@ -163,7 +163,7 @@ fn plane_panels_match_the_ordinary_camera_at_each_crossing() {
         return;
     };
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture_device(&device, 1);
+        let capabilities = DeviceContext::capture_device(&device, 1);
         for (below, distance, degrees) in [
             (2.0, 20.0, 10.0_f32),
             (2.0, 3000.0, 10.0),

@@ -2,7 +2,7 @@ use super::half_pixels;
 use std::{io::Write as _, time::Duration};
 use thrum_cloud_model::State;
 use thrum_clouds::{SunLevel, SunPath, SunProfile, WeatherMap};
-use thrum_render::{contribution::EffectTime, runtime::DeviceSite};
+use thrum_render::{contribution::EffectTime, runtime::PipelineDevice};
 use thrum_test_support::readback::{Mip, Readback};
 
 const STEPS: u32 = 2048;
@@ -12,7 +12,7 @@ const SIZE: u32 = 16;
 pub(super) fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    site: &DeviceSite,
+    site: &PipelineDevice,
     weather: &WeatherMap,
     state: &State,
 ) {

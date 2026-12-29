@@ -6,9 +6,9 @@ use crate::{
         NativePreparation, NativeProvider, NativeProviderReport, NativeState, PreparedProvider,
         TwinReason,
     },
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     graph::{FrameGraph, GraphTextures},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 use std::{
     collections::BTreeMap,
@@ -93,7 +93,7 @@ impl NativeWitnessReport {
 }
 
 pub(super) struct Factory {
-    device: DeviceSite,
+    device: PipelineDevice,
     queue: wgpu::Queue,
     selection: NativeWitness,
     pipeline: crate::runtime::ComputePipeline,
@@ -144,7 +144,7 @@ impl Factory {
         )
     )]
     pub(super) fn new(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         selection: NativeWitness,
     ) -> Arc<Self> {

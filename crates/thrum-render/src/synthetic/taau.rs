@@ -55,7 +55,7 @@ impl Taau {
         }
     }
     pub(super) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         reference: bool,
         view_volume: bool,
     ) -> Self {

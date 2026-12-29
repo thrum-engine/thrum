@@ -49,7 +49,7 @@ pub(crate) fn check_plunge_edges(device: &wgpu::Device, queue: &wgpu::Queue) {
         label: Some("plunge frames"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
-    let site = thrum_render::runtime::DeviceSite::untracked(device.clone());
+    let site = thrum_render::runtime::PipelineDevice::untracked(device.clone());
     let pipeline = site.compute(&wgpu::ComputePipelineDescriptor {
         label: Some("plunge frames"),
         layout: None,

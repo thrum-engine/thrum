@@ -11,7 +11,7 @@ use thrum_controls::Controls;
 #[cfg(not(target_arch = "wasm32"))]
 use thrum_core::sim::{WorldLaneFault, WorldLifecycle, WorldLifecycleReply};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     present::SurfaceProfile,
     runtime::{FrameError, FrameHost, FrameWorld, SceneSource},
 };
@@ -70,7 +70,7 @@ pub struct Gpu<'a> {
     /// Queue paired with `device`.
     pub queue: &'a wgpu::Queue,
     /// Immutable capability record of `device`.
-    pub capabilities: &'a DeviceCapabilities,
+    pub capabilities: &'a DeviceContext,
     /// Format and extent of the configured presentation target.
     pub surface: SurfaceProfile,
 }

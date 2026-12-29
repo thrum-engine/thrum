@@ -7,7 +7,7 @@ use super::{
     pass::{SpriteBindings, SpritePass, VIEW_BYTES},
 };
 use crate::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     error::RenderError,
     graph::{
         Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, PassBody, PassScope,
@@ -317,7 +317,7 @@ pub(crate) struct PreparedInterface {
 
 impl PreparedInterface {
     pub(crate) async fn prepare(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         config: &InterfaceConfig,
     ) -> Result<Self, RenderError> {
@@ -416,7 +416,7 @@ impl PreparedInterface {
     pub(crate) fn upload(
         &mut self,
         queue: &wgpu::Queue,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         paint: Option<&PaintList>,
         prepared: Option<&PaintList>,
         sdr_extent: Option<[u32; 2]>,

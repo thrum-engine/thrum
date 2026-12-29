@@ -11,7 +11,7 @@ use std::{
 
 use thrum_core::sim::{UnexpectedLifecycleReply, WorldLaneFault, WorldLifecyclePolicy};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     present::SurfaceProfile,
     runtime::{
         CaptureLimits, DriveReport, FrameError, FrameHost, FrameSample, SubmittedImage,
@@ -124,7 +124,7 @@ impl Error for OffscreenError {
 /// A prepared game on the calling render-owner thread, with its ordinary
 /// autonomous world lane and an engine texture replacing the OS surface.
 pub struct Offscreen<G: Game> {
-    device: thrum_render::runtime::DeviceSite,
+    device: thrum_render::runtime::PipelineDevice,
     game: G,
     host: FrameHost<G::World, G::Scene>,
     output: wgpu::Texture,
@@ -229,7 +229,7 @@ impl<G: Game> Offscreen<G> {
     /// Refuses stale generation or failed detached preparation before publishing.
     pub async fn recover_device(
         &mut self,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
     ) -> Result<(), FrameError> {
         let mut candidate = self
@@ -250,7 +250,7 @@ impl<G: Game> Offscreen<G> {
     }
 
     /// Draw on the device the host now uses, starting with the game's whole presentation state.
-    fn adopt_device(&mut self, capabilities: &DeviceCapabilities) {
+    fn adopt_device(&mut self, capabilities: &DeviceContext) {
         self.output = presenter_output(capabilities.site(), self.extent, self.format);
         self.view = self
             .output
@@ -266,7 +266,7 @@ impl<G: Game> Offscreen<G> {
     pub fn new(
         game: G,
         device: &wgpu::Device,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         extent: [u32; 2],
     ) -> Result<Self, OffscreenError> {
@@ -289,7 +289,7 @@ impl<G: Game> Offscreen<G> {
     pub fn with_surface(
         mut game: G,
         device: &wgpu::Device,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         surface: SurfaceProfile,
     ) -> Result<Self, OffscreenError> {
@@ -801,7 +801,7 @@ fn wait_for_lifecycle(
 }
 
 fn presenter_output(
-    device: &thrum_render::runtime::DeviceSite,
+    device: &thrum_render::runtime::PipelineDevice,
     [width, height]: [u32; 2],
     format: wgpu::TextureFormat,
 ) -> wgpu::Texture {

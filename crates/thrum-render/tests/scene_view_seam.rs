@@ -3,7 +3,7 @@ use crate::support;
 use support::*;
 use thrum_render::contribution::FeatureCameras as _;
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{
         SecondaryViewError, SecondaryViewRequest, SecondaryViewSlot, ViewAir, ViewClipPlane,
     },
@@ -48,7 +48,7 @@ fn a_contribution_reads_its_own_colour_depth_and_record_through_the_public_seam(
         return;
     };
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
         let mut scene = SyntheticScene::grid(1).expect("scene");
         scene.view = camera(0.0, -2.0);
         let mut host = host(&capabilities, &queue, scene).await;

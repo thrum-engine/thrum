@@ -2535,7 +2535,7 @@ async fn effect_diagnostic_device() -> Result<
         wgpu::Instance,
         wgpu::Device,
         wgpu::Queue,
-        thrum_render::capabilities::DeviceCapabilities,
+        thrum_render::capabilities::DeviceContext,
     ),
     JsValue,
 > {

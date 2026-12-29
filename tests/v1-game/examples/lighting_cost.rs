@@ -6,7 +6,7 @@
 //! are active, the rays traced per frame and bytes held by the volume.
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 use thrum_render::{
-    capabilities::{DeviceCapabilities, DeviceProfile, DeviceRecipe, HardwareRequest},
+    capabilities::{DeviceContext, DeviceProfile, DeviceRecipe, HardwareRequest},
     present::SurfaceProfile,
     runtime::{CaptureLimits, FrameConfig, SurfaceOutput},
 };
@@ -31,7 +31,7 @@ fn timed(name: &str) -> bool {
 
 async fn open_metal_device(
     apple_tile: bool,
-) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue, DeviceCapabilities), String> {
+) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue, DeviceContext), String> {
     let gpu = thrum_test_support::gpu("lighting cost", Some(wgpu::Backend::Metal))
         .ok_or("Metal unavailable")?;
     if apple_tile {
@@ -56,7 +56,7 @@ async fn open_metal_device(
             &thrum_test_support::Restriction::default(),
         );
         let adapter = gpu.adapter;
-        let caps = DeviceCapabilities::capture(&adapter, &device, 1);
+        let caps = DeviceContext::capture(&adapter, &device, 1);
         Ok((adapter, device, queue, caps))
     }
 }

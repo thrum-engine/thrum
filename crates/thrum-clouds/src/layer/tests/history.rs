@@ -1,7 +1,7 @@
 use crate::layer::{Uniform, stop_view, temporal};
 use bytemuck::Zeroable;
 use glam::{Mat4, Vec4};
-use thrum_render::runtime::DeviceSite;
+use thrum_render::runtime::PipelineDevice;
 use thrum_test_support::readback::{Mip, Readback};
 use wgpu::util::DeviceExt;
 
@@ -18,7 +18,7 @@ fn cloud_history_keeps_uniform_radiance_across_storage_changes() {
     ) else {
         return;
     };
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("cloud history scale witness"),
         source: wgpu::ShaderSource::Wgsl(temporal::shader().into()),

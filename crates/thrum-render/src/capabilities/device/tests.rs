@@ -1,13 +1,13 @@
 //! WP24: the portable request's texture-compression opt-in, planned against fixed offers.
 
 use super::{DeviceProfile, DeviceRecipe, DeviceRestriction, PORTABLE_TEXTURE_COMPRESSION};
-use crate::capabilities::{DeviceCapabilities, HardwareLaunchError};
+use crate::capabilities::{DeviceContext, HardwareLaunchError};
 use wgpu::Features as F;
 
 /// Features every profile requests where offered.
-const BASE: F = DeviceCapabilities::TIMING_FEATURES
-    .union(DeviceCapabilities::SUN_MAP_FEATURES)
-    .union(DeviceCapabilities::EDGE_FEATURES);
+const BASE: F = DeviceContext::TIMING_FEATURES
+    .union(DeviceContext::SUN_MAP_FEATURES)
+    .union(DeviceContext::EDGE_FEATURES);
 /// Features every offer carries: those, sliced 3D BC, ASTC HDR and an unrelated feature.
 const ALWAYS: F = BASE
     .union(F::TEXTURE_COMPRESSION_BC_SLICED_3D)
@@ -69,7 +69,7 @@ fn texture_compression_request_bits_for_every_offer_and_option() {
             let (features, limits) = plan(&native, offered).expect("native plan");
             assert_eq!(
                 features,
-                BASE | (offered & DeviceCapabilities::CONTENT_FEATURES),
+                BASE | (offered & DeviceContext::CONTENT_FEATURES),
                 "native {offer} ignores the option"
             );
             assert_eq!(limits, adapter_limits(), "native limits unchanged");

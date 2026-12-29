@@ -365,7 +365,7 @@ pub(crate) fn forward_source(scene: &str, cooked: &str) -> String {
     reason = "matches the render pipeline inputs shared by built-in and hooked foliage"
 )]
 pub(crate) fn forward_pipeline(
-    device: &thrum_render::runtime::DeviceSite,
+    device: &thrum_render::runtime::PipelineDevice,
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     label: &'static str,
@@ -601,7 +601,7 @@ impl Pipelines {
     /// Sun caster pipelines, indexed by [`CasterKind`]: opaque depth alone, alpha-tested
     /// cutouts (which also dissolve), and opaque crossover tiers that dissolve.
     fn caster(
-        device: &thrum_render::runtime::DeviceSite,
+        device: &thrum_render::runtime::PipelineDevice,
         surface: SceneShadowSurface<'_>,
         group: &wgpu::BindGroupLayout,
     ) -> [thrum_render::runtime::RenderPipeline; 3] {

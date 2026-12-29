@@ -10,7 +10,7 @@ use thrum_render::{
     binding,
     contribution::{ContributionFrame, EffectAccess, EffectCadence, EffectGraph, EffectPass},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 use thrum_sea_model::Spectrum;
 
@@ -107,7 +107,7 @@ pub(crate) struct Cache {
 
 impl Cache {
     pub(crate) fn new(
-        (device, queue): (&DeviceSite, &wgpu::Queue),
+        (device, queue): (&PipelineDevice, &wgpu::Queue),
         map: &MapGpu,
         (surf, section): (&SurfGpu, Option<&thrum_water_model::BreakerRun>),
         (mesh, plunge_centre): (&wgpu::Buffer, [f32; 2]),

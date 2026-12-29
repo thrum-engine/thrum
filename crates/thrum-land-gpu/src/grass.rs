@@ -19,7 +19,7 @@ use std::sync::Arc;
 use thrum_render::{
     contribution::{ContributionFrame, SceneSurface, ShadowBounds},
     memory::MemoryTally,
-    runtime::{ComputePipeline, DeviceSite, RenderPipeline},
+    runtime::{ComputePipeline, PipelineDevice, RenderPipeline},
 };
 
 use crate::{
@@ -197,7 +197,7 @@ pub(crate) struct Growers {
 }
 
 impl Growers {
-    pub(crate) fn new(device: &DeviceSite) -> Self {
+    pub(crate) fn new(device: &PipelineDevice) -> Self {
         let own = wgpu::ShaderStages::COMPUTE;
         let bare: &wgpu::Device = device;
         let layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {

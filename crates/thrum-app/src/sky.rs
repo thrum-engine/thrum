@@ -115,7 +115,7 @@ use crate::{Edits, Game, Gpu, Prepared};
 use std::path::PathBuf;
 #[cfg(any(test, target_os = "macos", target_arch = "wasm32"))]
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     runtime::{FrameConfig, FrameHost},
 };
 
@@ -1108,7 +1108,7 @@ impl SkyGame {
     #[cfg(target_os = "macos")]
     pub async fn headless_device(
         &self,
-    ) -> Result<(wgpu::Device, wgpu::Queue, DeviceCapabilities), HeadlessDeviceError> {
+    ) -> Result<(wgpu::Device, wgpu::Queue, DeviceContext), HeadlessDeviceError> {
         headless_device_for(self).await
     }
 
@@ -2032,7 +2032,7 @@ impl SkyGame {
     #[cfg(any(test, target_os = "macos", target_arch = "wasm32"))]
     async fn build_host(
         &mut self,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         config: FrameConfig,
     ) -> Result<FrameHost<StillWorld, SkyScene>, GameError> {

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use thrum_asset_gpu::{LentProduct, ProductLease};
 use thrum_cloud_model::{Directed, Field, PlacedLibrary, ShapeSource, State, Type};
-use thrum_render::{binding, runtime::DeviceSite};
+use thrum_render::{binding, runtime::PipelineDevice};
 use wgpu::util::DeviceExt;
 
 use crate::{Error, WeatherMap};
@@ -158,7 +158,7 @@ type Candidate = (Directed, ShapeSource, Option<usize>);
 pub(crate) struct Shapes {
     config: ShapesConfig,
     field: Field,
-    device: DeviceSite,
+    device: PipelineDevice,
     instances: wgpu::Buffer,
     candidates: Vec<Candidate>,
     staging: Box<Instances>,
@@ -187,7 +187,7 @@ impl Shapes {
         reason = "physical footprint units fit in f32"
     )]
     pub(crate) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         config: ShapesConfig,
         weather: &WeatherMap,
     ) -> Result<Self, Error> {
@@ -637,7 +637,7 @@ fn smooth_range(value: f64, range: [f64; 2]) -> f64 {
 }
 
 fn bind(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     layout: &wgpu::BindGroupLayout,
     instances: &wgpu::Buffer,
     footprints: &wgpu::Buffer,

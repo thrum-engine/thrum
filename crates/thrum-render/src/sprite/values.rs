@@ -67,7 +67,7 @@ impl Declared {
 
     pub(super) fn prepare(
         &self,
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
     ) -> Option<(
         crate::runtime::PipelineInput<wgpu::BindGroupLayout>,
         Box<ShaderValues>,

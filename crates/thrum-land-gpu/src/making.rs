@@ -1,6 +1,6 @@
 //! The pictures of soils on a device, for the ground and for the shapes that stand on it.
 use thrum_render::{
-    runtime::{ComputePipeline, DeviceSite},
+    runtime::{ComputePipeline, PipelineDevice},
     synthetic::laid::{MakePictures, NOISE_WGSL, PicturePair},
 };
 use wgpu::ShaderStages as S;
@@ -19,7 +19,7 @@ pub(crate) fn made_source() -> String {
 
 /// The programs that make the pictures of soils.
 pub(crate) struct Making {
-    device: DeviceSite,
+    device: PipelineDevice,
     make: wgpu::BindGroupLayout,
     shrink: wgpu::BindGroupLayout,
     raise: ComputePipeline,
@@ -30,7 +30,7 @@ pub(crate) struct Making {
 }
 
 impl Making {
-    pub(crate) fn new(device: &DeviceSite) -> Self {
+    pub(crate) fn new(device: &PipelineDevice) -> Self {
         let plain: &wgpu::Device = device;
         let layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
             plain.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -270,7 +270,7 @@ impl Pictures {
 pub struct PicturesOnShapes(pub Vec<Pictures>);
 
 impl MakePictures for PicturesOnShapes {
-    fn make(&self, device: &DeviceSite, queue: &wgpu::Queue) -> PicturePair {
+    fn make(&self, device: &PipelineDevice, queue: &wgpu::Queue) -> PicturePair {
         let layers = u32::try_from(2 * self.0.len()).unwrap_or(2).max(2);
         let side = SoilPictures::SIDE;
         let texture = device.create_texture(&wgpu::TextureDescriptor {

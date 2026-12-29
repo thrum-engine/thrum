@@ -359,7 +359,7 @@ fn off_creates_nothing_and_matches_bytes_on_taau_and_metalfx_sdr_and_edr() {
         for label in ["camera bloom downsample", "camera bloom upsample"] {
             assert!(
                 report.named_pipelines.get(label).copied().unwrap_or(0) >= 1,
-                "expected DeviceSite pipeline '{label}' to be created when bloom is on"
+                "expected PipelineDevice pipeline '{label}' to be created when bloom is on"
             );
         }
 

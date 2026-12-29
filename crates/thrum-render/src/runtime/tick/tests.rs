@@ -7,7 +7,7 @@ use super::super::{
 };
 use super::TickSubmissionPermission;
 use crate::{
-    capabilities::DeviceCapabilities, extract::SourceTick, present::SurfaceProfile,
+    capabilities::DeviceContext, extract::SourceTick, present::SurfaceProfile,
     synthetic::SyntheticScene,
 };
 use std::{
@@ -158,7 +158,7 @@ impl Fixture {
         let test_gpu = thrum_test_support::gpu(name, Some(wgpu::Backend::Metal))?;
         assert_eq!(test_gpu.adapter.get_info().backend, wgpu::Backend::Metal);
         let (device, queue) = crate::test_device::portable(&test_gpu, None).await;
-        let capabilities = DeviceCapabilities::capture(&test_gpu.adapter, &device, 1);
+        let capabilities = DeviceContext::capture(&test_gpu.adapter, &device, 1);
         let drawable = device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("test drawable"),
@@ -699,7 +699,7 @@ fn tick_stage_lifecycle_and_tick_stage_world_change_across_device_replacement() 
         // cannot run its completion callbacks from the queue destructor.
         let old_queue = f.host.queue.clone();
         let (new_device, queue) = crate::test_device::portable(&f.test_gpu, None).await;
-        let caps = DeviceCapabilities::capture(&f.test_gpu.adapter, &new_device, 2);
+        let caps = DeviceContext::capture(&f.test_gpu.adapter, &new_device, 2);
         let mut candidate = f
             .host
             .device_prepare_inputs()

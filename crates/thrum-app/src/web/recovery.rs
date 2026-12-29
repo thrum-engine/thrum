@@ -11,8 +11,8 @@ use crate::surface::{SurfaceAction, surface_action};
 
 use thrum_render::{
     capabilities::{
-        DeviceCapabilities, DeviceProfile, DeviceRecipe, DeviceRestriction, DeviceWatch,
-        OpenedDevice, configure_surface, sdr_surface_config,
+        DeviceContext, DeviceProfile, DeviceRecipe, DeviceRestriction, DeviceWatch, OpenedDevice,
+        configure_surface, sdr_surface_config,
     },
     present::SurfaceProfile,
     runtime::{DevicePrepareInputs, FrameHost, FrameWorld, PreparedDevice, SceneSource},
@@ -33,7 +33,7 @@ extern "C" {
 pub(super) struct GraphicsDevice {
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
-    pub(super) capabilities: DeviceCapabilities,
+    pub(super) capabilities: DeviceContext,
     pub(super) fault: DeviceWatch,
     pub(super) config: wgpu::SurfaceConfiguration,
     pub(super) adapter_name: String,

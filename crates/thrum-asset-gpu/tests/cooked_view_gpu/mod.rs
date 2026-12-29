@@ -14,11 +14,11 @@ mod two_sided_trace;
 use support::{Arm, Fixture, Witness};
 use thrum_asset_gpu::{CookedDrawPath, RigidCulling};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{SecondaryViewRequest, ViewAir, ViewClipPlane},
 };
 
-fn open() -> Option<(wgpu::Device, wgpu::Queue, DeviceCapabilities)> {
+fn open() -> Option<(wgpu::Device, wgpu::Queue, DeviceContext)> {
     let thrum_test_support::Opened {
         gpu, device, queue, ..
     } = thrum_test_support::open(
@@ -27,7 +27,7 @@ fn open() -> Option<(wgpu::Device, wgpu::Queue, DeviceCapabilities)> {
         thrum_test_support::Profile::Portable,
         &thrum_test_support::Restriction::default(),
     )?;
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     Some((device, queue, caps))
 }
 
@@ -59,7 +59,7 @@ fn foliage_keeps_both_faces_lit_through_edge_on() {
 fn prove_path(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     path: CookedDrawPath,
 ) {
     let fixture = Fixture {

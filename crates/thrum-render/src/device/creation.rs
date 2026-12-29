@@ -2,8 +2,8 @@
 //! `creation-counters` feature.
 //!
 //! **Pipeline events (the guard).** Every production pipeline in this crate is
-//! created through a [`DeviceSite`], the generation-owned creation authority
-//! that `DeviceCapabilities::capture` mints once per device generation. Each
+//! created through a [`PipelineDevice`], the generation-owned creation authority
+//! that `DeviceContext::capture` mints once per device generation. Each
 //! creation records one event on that site's own ledger, so no device equality
 //! or process-wide registry is involved, and a device of another instance or
 //! generation never reaches it. The event carries the creating thread and the
@@ -14,7 +14,7 @@
 //! frames is caught, and a worker's scoped build never hides another thread's
 //! unscoped creation. The cooked asset sites create through the same site,
 //! from `SceneSurface::device`; their compile thread declares its own
-//! transition with [`DeviceSite::transition`].
+//! transition with [`PipelineDevice::transition`].
 //!
 //! **Live-object deltas (diagnostic only).** wgpu's per-device live-object
 //! counters are read at region and detach boundaries and at retirement, never
@@ -352,15 +352,15 @@ impl fmt::Display for CreationReport {
 }
 
 /// The pipeline creation authority of one device generation: the device,
-/// and its generation's ledger. [`DeviceCapabilities`] mints it once at
+/// and its generation's ledger. [`DeviceContext`] mints it once at
 /// capture, and every clone of those capabilities shares it, so the ledger is
 /// the generation's identity token. It dereferences to the device, so other
 /// resources are created as before; pipelines are created only through
-/// [`DeviceSite::render`] and [`DeviceSite::compute`].
+/// [`PipelineDevice::render`] and [`PipelineDevice::compute`].
 ///
-/// [`DeviceCapabilities`]: crate::capabilities::DeviceCapabilities
+/// [`DeviceContext`]: crate::capabilities::DeviceContext
 #[derive(Clone)]
-pub struct DeviceSite(Arc<SiteCore>);
+pub struct PipelineDevice(Arc<SiteCore>);
 
 #[derive(Clone)]
 struct SiteCore {
@@ -368,12 +368,12 @@ struct SiteCore {
     device: wgpu::Device,
     #[cfg(native_pinned_metal)]
     metal: Option<Arc<crate::capabilities::metallib::PipelinePreparation>>,
-    /// `None` for an [`untracked`](DeviceSite::untracked) site.
+    /// `None` for an [`untracked`](PipelineDevice::untracked) site.
     ledger: Option<Arc<CreationLedger>>,
 }
 
-impl DeviceSite {
-    pub(super) fn observer(&self) -> &super::observer::Observer {
+impl PipelineDevice {
+    pub(crate) fn observer(&self) -> &super::observer::Observer {
         &self.0.observer
     }
 
@@ -554,7 +554,7 @@ impl DeviceSite {
     }
 }
 
-impl std::ops::Deref for DeviceSite {
+impl std::ops::Deref for PipelineDevice {
     type Target = wgpu::Device;
 
     fn deref(&self) -> &wgpu::Device {
@@ -562,9 +562,9 @@ impl std::ops::Deref for DeviceSite {
     }
 }
 
-impl fmt::Debug for DeviceSite {
+impl fmt::Debug for PipelineDevice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut device = f.debug_struct("DeviceSite");
+        let mut device = f.debug_struct("PipelineDevice");
         device
             .field("device", &self.0.device)
             .field("tracked", &self.0.ledger.is_some());

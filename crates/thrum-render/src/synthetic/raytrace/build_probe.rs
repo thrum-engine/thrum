@@ -5,7 +5,7 @@ use crate::binding;
 use std::sync::{Arc, Mutex};
 
 use super::PreparedSynthetic;
-use crate::runtime::DeviceSite;
+use crate::runtime::PipelineDevice;
 
 /// Opt-in observer for mesh structure builds recorded on one device.
 #[derive(Clone)]
@@ -73,7 +73,7 @@ impl PreparedSynthetic {
 }
 
 impl RayBuildProbe {
-    pub(super) fn new(device: &DeviceSite) -> Self {
+    pub(super) fn new(device: &PipelineDevice) -> Self {
         let _transition = device.transition("ray-mesh-build-probe");
         let shader = crate::shaders::Shader::RayBuild.compile(device, "ray mesh timestamp marker");
         let sink_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

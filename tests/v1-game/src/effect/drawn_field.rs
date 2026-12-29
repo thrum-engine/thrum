@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{
         ContributionFrame, ContributionPasses, EffectAccess, EffectCadence, EffectDrawTarget,
         EffectGraph, EffectPass, FeatureEntry, SceneSurface,
@@ -262,7 +262,7 @@ impl FeatureEntry for DrawnField {
 async fn two_frames(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
 ) -> Result<String, String> {
     let effect = DrawnField::default();
     let witness = Arc::clone(&effect.witness);
@@ -355,7 +355,7 @@ async fn two_frames(
 pub(crate) async fn qualify(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
 ) -> Result<String, String> {
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let result = Box::pin(two_frames(device, queue, capabilities)).await;

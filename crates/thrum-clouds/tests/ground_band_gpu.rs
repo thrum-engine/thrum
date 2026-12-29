@@ -2,7 +2,7 @@
 use crate::ground_support;
 
 use thrum_cloud_model::{Density, Weather};
-use thrum_render::{atmosphere::EnvironmentProducts, binding, runtime::DeviceSite};
+use thrum_render::{atmosphere::EnvironmentProducts, binding, runtime::PipelineDevice};
 use thrum_test_support::{
     Opened,
     readback::{Mip, Readback},
@@ -192,7 +192,7 @@ fn surface_factors(
     environment: &EnvironmentProducts,
     receivers: &[[f32; 3]],
 ) -> Vec<f32> {
-    let device = DeviceSite::untracked(gpu.device.clone());
+    let device = PipelineDevice::untracked(gpu.device.clone());
     let receiver_count = u32::try_from(receivers.len()).expect("receiver count");
     let bytes = u64::from(receiver_count) * 4;
     let output = device.create_buffer(&wgpu::BufferDescriptor {

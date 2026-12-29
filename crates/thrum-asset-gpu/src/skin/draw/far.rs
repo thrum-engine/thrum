@@ -8,7 +8,7 @@ use std::{cell::RefCell, ops::Range, sync::Arc};
 use thrum_render::{
     binding,
     contribution::{ContributionFrame, SecondaryViewFrame, SunLayerKey},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 use wgpu::{BufferUsages as U, ShaderStages as S};
 
@@ -98,7 +98,7 @@ pub(super) struct Far {
 
 impl Far {
     pub(super) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         render: Pipelines,
         flags: Option<wgpu::DownlevelFlags>,
     ) -> Self {

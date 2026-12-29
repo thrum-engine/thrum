@@ -17,7 +17,7 @@ use crate::{
     },
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
     memory::MemoryHeld,
-    runtime::{ComputePipeline, DeviceSite, FrameError, RenderPipeline},
+    runtime::{ComputePipeline, FrameError, PipelineDevice, RenderPipeline},
     timing::{ContributedPass, PassOwners},
 };
 
@@ -110,7 +110,7 @@ impl ShaftTrace {
 /// What a device holds.
 struct Gpu {
     #[cfg(not(target_arch = "wasm32"))]
-    device: DeviceSite,
+    device: PipelineDevice,
     queue: wgpu::Queue,
     pipeline: RenderPipeline,
     falling: wgpu::Buffer,
@@ -238,7 +238,7 @@ impl Gpu {
 }
 
 fn create_shaft_texture(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     label: &str,
     [width, height]: [u32; 2],
 ) -> (wgpu::Texture, wgpu::TextureView) {
@@ -261,7 +261,7 @@ fn create_shaft_texture(
 }
 
 fn bind_shaft_groups(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     falling: &wgpu::Buffer,
     raw_view: &wgpu::TextureView,
     blur_view: &wgpu::TextureView,

@@ -5,7 +5,7 @@
 )]
 use thrum_render::{
     atmosphere::AtmosphereFrame,
-    capabilities::{DeviceCapabilities, DeviceRecipe},
+    capabilities::{DeviceContext, DeviceRecipe},
     synthetic::{
         FrameLighting, OffscreenTarget, PreparedSynthetic, RenderScale, SyntheticScene,
         SyntheticView,
@@ -16,7 +16,7 @@ use thrum_test_support::readback::{Mip, Readback};
 const EXTENT: [u32; 2] = [64, 64];
 const GENERATION: u64 = 1;
 
-async fn device() -> (wgpu::Device, wgpu::Queue, DeviceCapabilities) {
+async fn device() -> (wgpu::Device, wgpu::Queue, DeviceContext) {
     let gpu = thrum_test_support::gpu("render scale", Some(wgpu::Backend::Metal))
         .expect("the milestone requires Metal");
     let opened = DeviceRecipe::default()
@@ -55,7 +55,7 @@ fn light() -> FrameLighting {
 async fn prepared(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     scene: &SyntheticScene,
 ) -> (PreparedSynthetic, OffscreenTarget) {
     assert_eq!(caps.generation(), GENERATION);
@@ -134,7 +134,7 @@ fn scale_steps_create_no_gpu_objects() {
     });
 }
 
-fn marker(caps: &DeviceCapabilities) -> thrum_render::runtime::RenderPipeline {
+fn marker(caps: &DeviceContext) -> thrum_render::runtime::RenderPipeline {
     let site = caps.site();
     let shader = site.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("attachment border marker"),

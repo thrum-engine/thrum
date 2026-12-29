@@ -3,7 +3,7 @@ use thrum_rain_model::{
     Canopy, Ground, GroundClass, GroundStores, Profile, Rain, RainState, Shelter, TickReport, Tree,
     WetPoint, band_fill, wetness_at,
 };
-use thrum_render::{binding, runtime::DeviceSite, wetness::PreparedWetness};
+use thrum_render::{binding, runtime::PipelineDevice, wetness::PreparedWetness};
 use thrum_water::wet_ground::{
     self as gpu_ground, GroundCell, HollowWetness, HollowsGround, ShoreWetness, WetGround,
 };
@@ -419,7 +419,7 @@ fn probe(
         label: Some("wetness evaluator"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
-    let device_site = DeviceSite::untracked(device.clone());
+    let device_site = PipelineDevice::untracked(device.clone());
     let pipeline_layout = device_site.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("wetness probe"),
         bind_group_layouts: &[Some(&layout)],

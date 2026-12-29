@@ -5,7 +5,7 @@ use thrum_core::{
 };
 use thrum_render::{
     atmosphere::{AtmosphereFrame, SunOpticalDepth},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticScene, SyntheticView},
@@ -101,7 +101,7 @@ impl SceneSource<SourceTick> for Source {
     }
 }
 pub(crate) async fn prepare_view(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     ground: Option<u32>,
     config: FrameConfig,
@@ -124,7 +124,7 @@ pub(crate) async fn prepare_view(
 }
 
 pub(crate) async fn prepare_view_with_overlay(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     ground: Option<u32>,
     config: FrameConfig,
@@ -152,7 +152,7 @@ pub(crate) async fn prepare_view_with_overlay(
 /// a cloud ground provider's band target.
 #[expect(clippy::too_many_arguments, reason = "the fixture's scene settings")]
 pub(crate) async fn prepare_scene(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     depth: Option<SunOpticalDepth>,
     config: FrameConfig,

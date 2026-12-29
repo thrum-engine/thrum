@@ -68,7 +68,7 @@ fn a_shader_without_a_mask_stays_as_it_was_written() {
 
 #[cfg(target_os = "macos")]
 fn draw(
-    site: &crate::runtime::DeviceSite,
+    site: &crate::runtime::PipelineDevice,
     queue: &wgpu::Queue,
     source: String,
     draws: &[std::ops::Range<u32>],

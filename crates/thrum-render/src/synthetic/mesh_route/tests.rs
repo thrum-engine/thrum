@@ -5,7 +5,7 @@
 use super::super::{FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticLight};
 use super::super::{SyntheticScene, SyntheticView};
 use crate::abi::InstanceRecord;
-use crate::capabilities::DeviceCapabilities;
+use crate::capabilities::DeviceContext;
 use crate::synthetic::mesh_arena::MeshId;
 
 mod admission;
@@ -18,7 +18,7 @@ mod grazing;
 const EXTENT: [u32; 2] = [320, 180];
 
 struct Gpu {
-    capabilities: DeviceCapabilities,
+    capabilities: DeviceContext,
     device: wgpu::Device,
     queue: wgpu::Queue,
 }
@@ -31,7 +31,7 @@ fn gpu(test: &str, backend: Option<wgpu::Backend>) -> Option<Gpu> {
         crate::capabilities::DeviceProfile::Portable,
         &crate::synthetic::tests::support::NO_FEATURES,
     )?;
-    let capabilities = DeviceCapabilities::capture(&opened.gpu.adapter, &opened.device, 41);
+    let capabilities = DeviceContext::capture(&opened.gpu.adapter, &opened.device, 41);
     Some(Gpu {
         capabilities,
         device: opened.device,

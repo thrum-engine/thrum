@@ -40,8 +40,7 @@ fn display_cadence_preserves_all_body_answers(gpu: &thrum_test_support::Gpu) {
             thrum_test_support::Profile::Portable,
             &thrum_test_support::Restriction::default(),
         );
-        let caps =
-            thrum_render::capabilities::DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let caps = thrum_render::capabilities::DeviceContext::capture(&gpu.adapter, &device, 1);
         let mut rig = Rig::with_scene(
             (device, queue, caps),
             &view,
@@ -277,7 +276,7 @@ fn gale_body_answers_match_checkpoint() {
         thrum_test_support::Profile::Portable,
         &thrum_test_support::Restriction::default(),
     );
-    let caps = thrum_render::capabilities::DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = thrum_render::capabilities::DeviceContext::capture(&gpu.adapter, &device, 1);
     let forcing = water_scene::island::Wind::Gale.forcing();
     let spectrum = thrum_sea_model::Spectrum::build(&forcing).expect("Gale spectrum");
     let mut profile = water_scene::profile(&spectrum);
@@ -406,7 +405,7 @@ fn preset_change_keeps_query_answers_and_wake() {
             thrum_test_support::Profile::Portable,
             &thrum_test_support::Restriction::default(),
         );
-        let caps = thrum_render::capabilities::DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let caps = thrum_render::capabilities::DeviceContext::capture(&gpu.adapter, &device, 1);
         let mut profile = water_scene::profile(&spectrum);
         profile.smallest_force_wavelength_m = Some(0.30);
         profile.query = Some(QueryLimits { points: 8, max_age: 4 });

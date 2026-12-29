@@ -6,7 +6,7 @@ use super::{
     preparation::{self, PreparedScene, prepare_scene},
 };
 use crate::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::ContributionPasses,
     present::{SurfacePresenter, SurfaceProfile},
     synthetic::{FrameLighting, RetainedRayMeshes, SyntheticScene},
@@ -20,7 +20,7 @@ pub struct VisualPrepareInputs {
     pub(super) kind: super::SceneKind,
     pub(super) interface_inputs: Option<crate::sprite::interface::SpriteInputs>,
     pub(super) queue: wgpu::Queue,
-    pub(super) capabilities: DeviceCapabilities,
+    pub(super) capabilities: DeviceContext,
     pub(super) scene: SyntheticScene,
     pub(super) retained_ray_meshes: Option<RetainedRayMeshes>,
     pub(super) destination: preparation::Destination,

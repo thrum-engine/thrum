@@ -18,7 +18,7 @@ use thrum_clouds::{
 };
 use thrum_render::{
     atmosphere::{AtmosphereFrame, EnvironmentProducts, SunOpticalDepth},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{
         ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable, SceneSurface,
     },
@@ -379,7 +379,7 @@ pub(crate) fn read(gpu: &Opened, texture: &wgpu::Texture, mip: readback::Mip) ->
 }
 
 async fn prepare_ground(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     view: &SyntheticView,
     sun: [f32; 3],

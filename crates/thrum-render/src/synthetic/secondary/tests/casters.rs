@@ -58,7 +58,7 @@ impl FeatureEntry for Asks {
 struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    capabilities: crate::capabilities::DeviceCapabilities,
+    capabilities: crate::capabilities::DeviceContext,
 }
 
 impl Gpu {
@@ -292,15 +292,11 @@ fn secondary_caster_lists_preserve_off_camera_members_and_match_direct() {
         return;
     };
     let gpu = Gpu {
-        capabilities: crate::capabilities::DeviceCapabilities::capture(
-            &admitted.adapter,
-            &device,
-            1,
-        )
-        .with_recipe_override(
-            &std::env::var("THRUM_VIEW_RECIPE").unwrap_or_else(|_| "portable".into()),
-        )
-        .expect("requested recipe"),
+        capabilities: crate::capabilities::DeviceContext::capture(&admitted.adapter, &device, 1)
+            .with_recipe_override(
+                &std::env::var("THRUM_VIEW_RECIPE").unwrap_or_else(|_| "portable".into()),
+            )
+            .expect("requested recipe"),
         device,
         queue,
     };

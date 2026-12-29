@@ -41,7 +41,7 @@ impl Probe {
             mapped_at_creation: false,
         });
         let atmosphere = AtmospherePrepared::new(
-            &crate::runtime::DeviceSite::untracked(wgpu::Device::clone(device)),
+            &crate::runtime::PipelineDevice::untracked(wgpu::Device::clone(device)),
             queue,
             1,
             frame(45.0, 2.0),

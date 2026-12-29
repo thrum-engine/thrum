@@ -12,7 +12,7 @@ use thrum_app::sky::StillWorld;
 use thrum_render::{
     abi::{InstanceRecord, MaterialRecord},
     atmosphere::{Aerosol, AtmosphereFrame, SunOpticalDepth},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
@@ -137,7 +137,7 @@ impl Rig {
     }
 
     pub(crate) fn with_device(
-        (device, queue, caps): (wgpu::Device, wgpu::Queue, DeviceCapabilities),
+        (device, queue, caps): (wgpu::Device, wgpu::Queue, DeviceContext),
         view: &SyntheticView,
         light: FrameLighting,
         panels: &[Panel],
@@ -156,7 +156,7 @@ impl Rig {
     }
 
     pub(crate) fn with_scene(
-        (device, queue, caps): (wgpu::Device, wgpu::Queue, DeviceCapabilities),
+        (device, queue, caps): (wgpu::Device, wgpu::Queue, DeviceContext),
         view: &SyntheticView,
         light: FrameLighting,
         panels: &[Panel],

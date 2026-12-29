@@ -1,7 +1,7 @@
 //! Storm lighting shares one shadow and one result volume at every quality.
 use super::prepare::{buf, buffer, compiled, sampler, tex};
 use super::{Kernel, LIGHT, SHADOW, grid};
-use thrum_render::runtime::DeviceSite;
+use thrum_render::runtime::PipelineDevice;
 
 pub(super) struct Lighting {
     slab: Kernel,
@@ -15,7 +15,7 @@ struct Diffusion {
     finish: Kernel,
 }
 
-fn scratch_bytes(device: &DeviceSite) -> Option<u64> {
+fn scratch_bytes(device: &PipelineDevice) -> Option<u64> {
     // Each half-grid sweep launches eight pairs in x. The seed can
     // have a shallow tail, but the sweeps never address those cells.
     const {
@@ -29,7 +29,7 @@ fn scratch_bytes(device: &DeviceSite) -> Option<u64> {
 
 impl Lighting {
     pub(super) fn prepare(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         params: &wgpu::Buffer,
         [mid, lit]: [&wgpu::TextureView; 2],
         [shallow, bright, ice]: [&wgpu::TextureView; 3],

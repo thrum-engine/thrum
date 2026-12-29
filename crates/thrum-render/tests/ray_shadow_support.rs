@@ -6,7 +6,7 @@ pub(crate) mod terminator;
 use glam::{Mat4, Vec3};
 use thrum_render::{
     abi::InstanceRecord,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{
         FrameLighting, OffscreenTarget, PhotometricEnvironment, PreparedSynthetic, SyntheticScene,
         SyntheticView,
@@ -72,7 +72,7 @@ pub(crate) fn sun(direction: Vec3, lux: f64) -> FrameLighting {
 /// The scene and target must prepare successfully.
 pub(crate) fn prepare(
     device: &wgpu::Device,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     scene: &SyntheticScene,
     lighting: FrameLighting,

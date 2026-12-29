@@ -41,7 +41,7 @@ fn governed_haze_and_diffuse_share_one_classification_for_a_registered_write() {
     else {
         return;
     };
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         let air = sun(30.0, 90_000.0, [1.0; 3]);
         let dim = sun(30.0, 45_000.0, [1.0; 3]);
@@ -103,7 +103,7 @@ fn current_cloud_sun_factor_scales_aerial_between_diffuse_writes() {
         return;
     };
     crate::timestamp_permit::hold();
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         let air = sun(5.0, 90_000.0, [1.0; 3]).with_nightglow();
         let mut scene = SyntheticScene::grid(1).unwrap();

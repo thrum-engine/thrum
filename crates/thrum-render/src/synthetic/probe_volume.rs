@@ -21,7 +21,7 @@ use crate::graph::{
     ResourceDescriptor, ResourceId, ResourceScope,
 };
 use crate::pass_key::{PassKey, PipelineRole};
-use crate::runtime::DeviceSite;
+use crate::runtime::PipelineDevice;
 use crate::shaders::{Shader, wgsl};
 use crate::synthetic::contributed::RayInputs;
 use crate::synthetic::raytrace::{
@@ -275,7 +275,7 @@ struct ComputeStep {
 impl ComputeStep {
     /// `bound` is what the shader binds after the configuration, in order.
     fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         pass: &'static str,
         (shader, entry_point): (Shader, &'static str),
         config: &wgpu::Buffer,
@@ -329,7 +329,7 @@ impl ComputeStep {
 
 impl ProbeVolume {
     pub(in crate::synthetic) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         queue: &wgpu::Queue,
         environment: EnvironmentProducts,
         hit_radiance: &HitRadianceProducts,

@@ -105,7 +105,7 @@ fn encoded_constant_sky_integrates_in_physical_illuminance_units() {
         // The diffuse stage samples only the sky view.
         let views = crate::atmosphere::stage::Charts::from_fn(|_| sky_view.clone());
         let (pipeline, group) = super::prepare_diffuse(
-            &crate::runtime::DeviceSite::untracked(wgpu::Device::clone(&device)),
+            &crate::runtime::PipelineDevice::untracked(wgpu::Device::clone(&device)),
             &uniform,
             &views,
             &sampler,

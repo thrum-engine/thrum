@@ -41,7 +41,7 @@ pub(crate) struct Image {
 }
 
 impl Image {
-    pub(crate) fn new(device: &thrum_render::runtime::DeviceSite) -> Self {
+    pub(crate) fn new(device: &thrum_render::runtime::PipelineDevice) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(PASS),
             size: wgpu::Extent3d {

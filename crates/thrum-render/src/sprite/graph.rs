@@ -9,7 +9,7 @@ use super::{
     world::SpriteWorld,
 };
 use crate::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{ContributionFrame, ContributionPasses, EffectGraph, EffectTime, FeatureEntry},
     graph::{
         Access, AccessKind, CompiledGraph, CompiledPass, FrameGraph, GraphColorAttachment,
@@ -31,7 +31,7 @@ use crate::{
 };
 
 pub(crate) struct PreparedSprites {
-    pub(crate) capabilities: DeviceCapabilities,
+    pub(crate) capabilities: DeviceContext,
     pub(crate) scene: SpriteScene,
     pub(crate) contribution_passes: ContributionPasses,
     pub(crate) contribution_owners: crate::timing::ContributionOwners,
@@ -143,7 +143,7 @@ impl PreparedSprites {
     }
 
     pub(crate) async fn prepare(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         scene: SpriteScene,
     ) -> Result<Self, RenderError> {

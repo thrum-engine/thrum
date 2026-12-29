@@ -9,7 +9,7 @@ use thrum_asset_gpu::{
 };
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
 use thrum_render::runtime::{FrameConfig, FrameHost, SurfaceOutput};
-use thrum_render::{capabilities::DeviceCapabilities, contribution::FeatureTable};
+use thrum_render::{capabilities::DeviceContext, contribution::FeatureTable};
 use thrum_test_support::Scratch;
 use v1_game::{
     GameHost, GameScene, GameSetup, GameWorld,
@@ -84,10 +84,10 @@ async fn gpu(
     test_gpu: &thrum_test_support::Gpu,
     generation: u64,
     compressed: bool,
-) -> (wgpu::Device, wgpu::Queue, DeviceCapabilities) {
+) -> (wgpu::Device, wgpu::Queue, DeviceContext) {
     let adapter = test_gpu.adapter.clone();
     let features = if compressed {
-        DeviceCapabilities::requested_content_features(&adapter)
+        DeviceContext::requested_content_features(&adapter)
     } else {
         wgpu::Features::empty()
     };
@@ -106,7 +106,7 @@ async fn gpu(
         .expect("admitted GPU test device");
         (opened.device, opened.queue)
     };
-    let capabilities = DeviceCapabilities::capture(&adapter, &device, generation);
+    let capabilities = DeviceContext::capture(&adapter, &device, generation);
     (device, queue, capabilities)
 }
 

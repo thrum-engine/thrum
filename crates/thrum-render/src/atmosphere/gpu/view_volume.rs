@@ -447,7 +447,7 @@ impl ViewVolume {
     }
 
     pub(super) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         air: &super::AtmospherePrepared,
         cascades: bool,
         cloud: Option<(&SunOpticalDepth, &CloudPrepared)>,

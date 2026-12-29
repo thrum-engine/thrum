@@ -7,7 +7,7 @@ use thrum_asset_gpu::{
 };
 use thrum_render::{
     abi::InstanceRecord,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{
         AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses, EffectAccess,
         EffectCadence, EffectGraph, FeatureEntry, FeatureTable, SceneSurface, SecondaryView,
@@ -334,7 +334,7 @@ impl FeatureEntry for Probe {
 struct Fixture<'a> {
     device: &'a wgpu::Device,
     queue: &'a wgpu::Queue,
-    caps: &'a DeviceCapabilities,
+    caps: &'a DeviceContext,
 }
 
 impl Fixture<'_> {
@@ -505,7 +505,7 @@ fn compare(ordinary: &[u8], view: &[u8]) -> (usize, [u32; 2]) {
 pub(super) async fn prove(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     store: &str,
 ) -> String {
     let mut client = DevClient::new(BrowserFetch, store).expect("store URL");

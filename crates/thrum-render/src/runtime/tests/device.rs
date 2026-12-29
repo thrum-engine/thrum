@@ -275,7 +275,7 @@ fn timing_replay_across_slots_and_after_a_refusal_never_publishes() {
 pub(super) async fn gpu(
     test_gpu: &thrum_test_support::Gpu,
     generation: u64,
-) -> (DeviceCapabilities, wgpu::Queue) {
+) -> (DeviceContext, wgpu::Queue) {
     #[cfg(target_os = "macos")]
     if std::env::var("THRUM_COMMAND_RECORDING").as_deref() == Ok("parallel") {
         crate::runtime::set_recording_diagnostic(crate::runtime::RecordingDiagnostic::Parallel)
@@ -286,19 +286,16 @@ pub(super) async fn gpu(
     #[cfg(target_os = "macos")]
     assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
     let (device, queue) = crate::test_device::portable(test_gpu, None).await;
-    (
-        DeviceCapabilities::capture(&adapter, &device, generation),
-        queue,
-    )
+    (DeviceContext::capture(&adapter, &device, generation), queue)
 }
 
-async fn host(capabilities: &DeviceCapabilities, queue: &wgpu::Queue, policy: Policy) -> Host {
+async fn host(capabilities: &DeviceContext, queue: &wgpu::Queue, policy: Policy) -> Host {
     let shadows = !policy.empty;
     culled_host(capabilities, queue, policy, CullMode::Direct, shadows).await
 }
 
 async fn culled_host(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
     policy: Policy,
     camera_culling: CullMode,
@@ -1217,7 +1214,7 @@ fn packed_pixels(
     prepared: &mut crate::synthetic::PreparedSynthetic,
     scene: &SyntheticScene,
     lighting: FrameLighting,
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
 ) -> Vec<u8> {
     let device = capabilities.device();
@@ -1448,7 +1445,7 @@ fn gpu_device_replacement_refuses_wrong_host_mode_and_failed_setup_without_losin
                 .await
                 .is_err()
         );
-        let same_device = DeviceCapabilities::capture_device(first.device(), 12);
+        let same_device = DeviceContext::capture_device(first.device(), 12);
         assert!(
             a.device_prepare_inputs()
                 .expect("inputs")

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use support::{AIR_EXTENT, AirProbe, host_with_extent};
 use thrum_render::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{SecondaryViewRequest, ViewAir, ViewClipPlane},
     graph::CompiledGraph,
     registry_audit::{self, StageAudit},
@@ -197,7 +197,7 @@ fn a_secondary_view_aerial_volume_reads_the_aerial_stage_table() {
         return;
     };
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
         let view = |height: f32| {
             SyntheticView::perspective(
                 [0.0, height, 0.0],

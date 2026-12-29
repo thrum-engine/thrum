@@ -14,7 +14,7 @@ use thrum_render::{
         CasterTargets, ContributionFrame, SceneShadowSurface, SceneSurface, SecondaryShadowCascade,
         SecondaryViewFrame, ShadowBounds,
     },
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 
 use super::{
@@ -56,7 +56,7 @@ struct ComputeSkin {
 }
 
 impl ComputeSkin {
-    fn new(device: &DeviceSite) -> Self {
+    fn new(device: &PipelineDevice) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cooked skin compute"),
             entries: &[
@@ -631,7 +631,7 @@ pub(crate) fn masked_caster_source(textured: bool, preskinned: bool) -> &'static
 fn forward(
     textured: bool,
     preskinned: bool,
-    device: &DeviceSite,
+    device: &PipelineDevice,
     layout: &wgpu::PipelineLayout,
     target: &crate::material::MeshSurface,
     source: &str,
@@ -667,7 +667,7 @@ fn forward(
 }
 
 fn caster(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     palette: &wgpu::BindGroupLayout,
     surface: &SceneShadowSurface<'_>,
     textured: bool,

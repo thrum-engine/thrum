@@ -81,7 +81,7 @@ pub(super) fn profile(
     reason = "the fixed route drives and observes one ordinary submission per step"
 )]
 pub(super) fn record(
-    capabilities: &thrum_render::capabilities::DeviceCapabilities,
+    capabilities: &thrum_render::capabilities::DeviceContext,
     queue: &wgpu::Queue,
     driver: &mut Driver,
     request: &SceneCaptureRequest,

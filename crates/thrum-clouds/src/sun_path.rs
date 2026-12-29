@@ -9,7 +9,7 @@ use thrum_cloud_model::State;
 use thrum_render::{
     atmosphere::{GpuSunMapping, SunOpticalDepth},
     contribution::EffectTime,
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 
 pub(crate) const PATH_PASSES: [&str; 3] = [
@@ -141,7 +141,7 @@ impl SunPath {
     /// # Errors
     /// Rejects unsupported dimensions, invalid cadences or a nonpositive Sun floor.
     pub fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         weather: &WeatherMap,
         profile: SunProfile,
         target: Option<(wgpu::Texture, wgpu::Buffer)>,
@@ -150,7 +150,7 @@ impl SunPath {
     }
 
     pub(crate) fn new_with_shapes(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         weather: &WeatherMap,
         profile: SunProfile,
         target: Option<(wgpu::Texture, wgpu::Buffer)>,
@@ -336,7 +336,7 @@ impl SunPath {
 
     pub(crate) fn prepare_target(
         &self,
-        device: &DeviceSite,
+        device: &PipelineDevice,
         (ground, mapping): (wgpu::Texture, wgpu::Buffer),
     ) -> Result<SunTarget, Error> {
         validate_target(&self.schedule.profile, &ground, &mapping)?;
@@ -692,7 +692,7 @@ fn shaped_shader() -> String {
 }
 
 fn shaped_path_layout(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     shapes: &wgpu::BindGroupLayout,
     use_textures: bool,
 ) -> thrum_render::runtime::PipelineInput<wgpu::PipelineLayout> {
@@ -743,7 +743,7 @@ fn shaped_path_layout(
 }
 
 fn validate_profile(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     weather: &WeatherMap,
     profile: &SunProfile,
 ) -> Result<(), Error> {
@@ -822,7 +822,7 @@ fn product_view(texture: &wgpu::Texture) -> wgpu::TextureView {
 }
 
 fn ground_groups(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     pipelines: &[thrum_render::runtime::ComputePipeline; 3],
     params: &wgpu::Buffer,
     product_views: &[wgpu::TextureView; 3],

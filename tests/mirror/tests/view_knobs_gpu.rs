@@ -17,7 +17,7 @@ use mirror_scene::{Pool, fixture};
 use thrum_app::sky::{Camera, StillWorld};
 #[cfg(target_os = "macos")]
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{SecondaryViewRequest, ViewAir, ViewClipPlane},
     present::SurfaceProfile,
     runtime::{CaptureLimits, FrameConfig, FrameHost, FrameSample, SurfaceOutput},
@@ -284,7 +284,7 @@ fn quality_controls_change_only_the_reflection_on_both_recipes() {
         mapped_at_creation: false,
     });
     for recipe in ["portable", "apple-tile"] {
-        let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1)
+        let caps = DeviceContext::capture(&gpu.adapter, &device, 1)
             .with_recipe_override(recipe)
             .expect("recipe");
         let (scene, source) = fixture::scene(6, EXTENT);

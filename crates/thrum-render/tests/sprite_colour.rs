@@ -773,7 +773,7 @@ mod lit {
                            live: &mut lit::LitHost,
                            device: &wgpu::Device,
                            queue: &wgpu::Queue,
-                           caps: &thrum_render::capabilities::DeviceCapabilities,
+                           caps: &thrum_render::capabilities::DeviceContext,
                            (extent, format): ([u32; 2], wgpu::TextureFormat),
                            generation: u64| {
                 let mut fresh = lit::host_at(

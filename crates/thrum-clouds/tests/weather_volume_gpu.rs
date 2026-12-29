@@ -2,7 +2,7 @@
 use std::time::Duration;
 use thrum_cloud_model::{Field, Parameters, Profile, State, Type};
 use thrum_clouds::{WeatherVolume, WeatherVolumeProfile};
-use thrum_render::{contribution::EffectTime, runtime::DeviceSite};
+use thrum_render::{contribution::EffectTime, runtime::PipelineDevice};
 use thrum_test_support::readback::Readback;
 
 const CAMERA_AIR: [f64; 2] = [950.0, 750.0];
@@ -118,7 +118,7 @@ fn weather_volume_keeps_each_part_and_apron_at_its_key_ticks() {
     };
     let (profile, types) = model();
     let field = Field::new(7, profile, types.clone()).expect("model");
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let mut volume = WeatherVolume::new(
         &site,
         7,
@@ -279,7 +279,7 @@ fn weather_volume_reader_uses_the_keepers_apron_before_blending_keys() {
     };
     let (profile, types) = model();
     let field = Field::new(7, profile, types.clone()).expect("model");
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let mut volume = WeatherVolume::new(
         &site,
         7,
@@ -381,7 +381,7 @@ fn weather_volume_reader_uses_the_keepers_apron_before_blending_keys() {
 
 fn read_density(
     volume: &WeatherVolume,
-    device: &DeviceSite,
+    device: &PipelineDevice,
     queue: &wgpu::Queue,
     point: [f64; 3],
 ) -> f64 {
@@ -395,7 +395,7 @@ fn read_density(
 pub(super) fn read_volume_sample(
     profiles: &wgpu::Buffer,
     view: &wgpu::Buffer,
-    device: &DeviceSite,
+    device: &PipelineDevice,
     queue: &wgpu::Queue,
     point: [f64; 3],
 ) -> [f64; 2] {
@@ -480,7 +480,7 @@ fn heaped_column_keeps_the_other_parts_new_key_out_of_the_face_filter() {
     ) else {
         return;
     };
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let (profile, types) = model();
     let field = Field::new(7, profile, types.clone()).expect("model");
     let mut volume = WeatherVolume::new(
@@ -610,7 +610,7 @@ fn weather_volume_reseeds_after_a_cut_a_backward_tick_and_a_replaced_device() {
     let field = Field::new(7, profile, types.clone()).expect("weather field");
     let new_volume = |device: &wgpu::Device| {
         WeatherVolume::new(
-            &DeviceSite::untracked(device.clone()),
+            &PipelineDevice::untracked(device.clone()),
             7,
             profile,
             types.clone(),
@@ -685,7 +685,7 @@ fn verify_reset_interval(
     queue: &wgpu::Queue,
     mut state: State,
 ) -> State {
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let reset = state.tick();
     let (runs, bytes) = submit(volume, device, queue, &state, CAMERA_AIR);
     assert!(runs);

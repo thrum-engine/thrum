@@ -163,7 +163,7 @@ fn frame_rows_use_the_first_world_crossing_and_keep_input_ties() {
 fn verify_hook(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &thrum_render::capabilities::DeviceCapabilities,
+    caps: &thrum_render::capabilities::DeviceContext,
 ) {
     use thrum_render::sprite::{SpriteShader, SpriteShaderUpdate};
     let hook = |channels: &str| {

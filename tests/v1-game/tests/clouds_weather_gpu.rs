@@ -8,7 +8,7 @@ use crate::support;
 fn portable_metal_publishes_the_authored_weather_within_the_shared_tolerance() {
     use std::{io::Write as _, time::Duration};
     use thrum_clouds::WeatherMap;
-    use thrum_render::{contribution::EffectTime, runtime::DeviceSite};
+    use thrum_render::{contribution::EffectTime, runtime::PipelineDevice};
     use v1_game::clouds::{
         initial_state,
         qualification::{WeatherSnapshot, inspect_weather},
@@ -25,7 +25,7 @@ fn portable_metal_publishes_the_authored_weather_within_the_shared_tolerance() {
         println!("adapter: {}", caps.adapter().name);
         let config = support::quick_maps();
         let mut map = WeatherMap::new(
-            &DeviceSite::untracked(device.clone()),
+            &PipelineDevice::untracked(device.clone()),
             config.seed,
             config.model,
             config.types.clone(),
@@ -99,7 +99,7 @@ fn weather_volume_travels_at_the_shipped_resolution_and_key_cadence() {
     use std::{io::Write as _, time::Duration};
     use thrum_cloud_model::{Parameters, State};
     use thrum_clouds::WeatherVolume;
-    use thrum_render::{contribution::EffectTime, runtime::DeviceSite};
+    use thrum_render::{contribution::EffectTime, runtime::PipelineDevice};
 
     let Some(gpu) = thrum_test_support::open(
         "weather volume sustained travel",
@@ -111,7 +111,7 @@ fn weather_volume_travels_at_the_shipped_resolution_and_key_cadence() {
     };
     let config = support::quick_maps();
     let mut volume = WeatherVolume::new(
-        &DeviceSite::untracked(gpu.device.clone()),
+        &PipelineDevice::untracked(gpu.device.clone()),
         config.seed,
         config.model,
         config.types,

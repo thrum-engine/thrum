@@ -8,14 +8,14 @@ use super::upload::Tables;
 use super::{
     AirShadowPrepared, ArenaLimits, BucketRoute, CasterBox, CasterCulling, CasterInputs,
     ClusterCompute, ClusterTable, ContributionPasses, CullMode, CullingSelection, DEPTH_FORMAT,
-    DeviceCapabilities, ExposureResolve, FrameLighting, InstanceUpload, MOTION_FORMAT,
-    MeshSelection, NativeWitness, PackedInstances, PreparedSynthetic, REACTIVE_FORMAT,
-    RayStructureSelection, RenderError, RetainedRayMeshes, SCENE_FORMAT, SYNTHETIC_REVISION,
-    SdrToneStage, ShadowPrepared, ShadowSelection, StarPrepared, SunShadowMethod, SurfaceParts,
-    SyntheticScene, TextureClasses, TransformHistory, VIEW_BYTES, VIEW_SLOTS, abi, admit_meshes,
-    camera_culling, checked_display_gain, cluster, draw_witness_usage, forward, history_gpu,
-    mesh_arena, mesh_rows, native_witness, pack_frame_lighting, packed_light_direction, raytrace,
-    scene_source, storage_buffer, taau, temporal,
+    DeviceContext, ExposureResolve, FrameLighting, InstanceUpload, MOTION_FORMAT, MeshSelection,
+    NativeWitness, PackedInstances, PreparedSynthetic, REACTIVE_FORMAT, RayStructureSelection,
+    RenderError, RetainedRayMeshes, SCENE_FORMAT, SYNTHETIC_REVISION, SdrToneStage, ShadowPrepared,
+    ShadowSelection, StarPrepared, SunShadowMethod, SurfaceParts, SyntheticScene, TextureClasses,
+    TransformHistory, VIEW_BYTES, VIEW_SLOTS, abi, admit_meshes, camera_culling,
+    checked_display_gain, cluster, draw_witness_usage, forward, history_gpu, mesh_arena, mesh_rows,
+    native_witness, pack_frame_lighting, packed_light_direction, raytrace, scene_source,
+    storage_buffer, taau, temporal,
 };
 use crate::abi::AbiError;
 use crate::abi::light::{DIRECTIONAL_BYTES, ENVIRONMENT_BYTES};
@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 impl PreparedSynthetic {
     pub(super) async fn prepare_with_meshes(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         scene: &SyntheticScene,
         lighting: FrameLighting,
@@ -65,7 +65,7 @@ impl PreparedSynthetic {
     /// Prepare the scene with the rays it is admitted to. One whose probes a shader would light is
     /// prepared without them where the device makes nothing of that shader.
     pub(super) async fn prepare_admitted(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         scene: &SyntheticScene,
         lighting: FrameLighting,
@@ -108,7 +108,7 @@ impl PreparedSynthetic {
         reason = "one finite pipeline preparation transaction keeps the layouts and validation together"
     )]
     pub(super) async fn prepare_candidate(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         scene: &SyntheticScene,
         lighting: FrameLighting,
@@ -1350,7 +1350,7 @@ impl PreparedSynthetic {
 // in the existing preparation transaction, and neither side can outlive it.
 #[cfg(native_pinned_metal)]
 fn prepare_pipeline_pair<A: Send, B: Send>(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     front: impl FnOnce() -> A + Send,
     two_sided: impl FnOnce() -> B + Send,
 ) -> Result<(A, B), RenderError> {
@@ -1375,7 +1375,7 @@ fn prepare_pipeline_pair<A: Send, B: Send>(
 
 #[cfg(native_pinned_metal)]
 fn run_pipeline_worker<T>(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     create: impl FnOnce() -> T,
 ) -> Result<T, RenderError> {
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);

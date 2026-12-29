@@ -8,7 +8,7 @@ use std::{
     },
 };
 
-use super::{DeviceCapabilities, HardwareLaunchError, HardwareRequest};
+use super::{DeviceContext, HardwareLaunchError, HardwareRequest};
 
 /// First generation of an engine-owned GPU device.
 pub const FIRST_DEVICE_GENERATION: u64 = 1;
@@ -113,7 +113,7 @@ pub struct OpenedDevice {
     /// Queue paired with the device.
     pub queue: wgpu::Queue,
     /// The registry's immutable record of what the device enabled.
-    pub capabilities: DeviceCapabilities,
+    pub capabilities: DeviceContext,
     /// Callback state for this device generation.
     pub watch: DeviceWatch,
 }
@@ -239,9 +239,9 @@ impl DeviceRecipe<'_> {
         acquire_adapter: &mut impl AsyncFnMut() -> Result<wgpu::Adapter, wgpu::RequestAdapterError>,
         adjust: &impl Fn(&mut wgpu::DeviceDescriptor<'static>),
         compressing: &std::cell::Cell<bool>,
-    ) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue, DeviceCapabilities), HardwareLaunchError>
+    ) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue, DeviceContext), HardwareLaunchError>
     {
-        DeviceCapabilities::open_planned_generation(
+        DeviceContext::open_planned_generation(
             async || acquire_adapter().await,
             self.generation,
             self.hardware,
@@ -315,11 +315,11 @@ impl DeviceRecipe<'_> {
         HardwareLaunchError,
     > {
         let mut features = offered
-            & (DeviceCapabilities::TIMING_FEATURES
-                | DeviceCapabilities::SUN_MAP_FEATURES
-                | DeviceCapabilities::EDGE_FEATURES);
+            & (DeviceContext::TIMING_FEATURES
+                | DeviceContext::SUN_MAP_FEATURES
+                | DeviceContext::EDGE_FEATURES);
         match self.profile {
-            DeviceProfile::Native => features |= offered & DeviceCapabilities::CONTENT_FEATURES,
+            DeviceProfile::Native => features |= offered & DeviceContext::CONTENT_FEATURES,
             DeviceProfile::Portable | DeviceProfile::Page if self.compressed_textures => {
                 features |= offered & PORTABLE_TEXTURE_COMPRESSION;
             }

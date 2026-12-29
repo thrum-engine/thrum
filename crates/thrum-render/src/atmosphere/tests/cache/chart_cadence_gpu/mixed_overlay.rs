@@ -177,7 +177,7 @@ fn cloud_and_clear_reflection_levels_decode_before_blending() {
         return;
     };
     crate::timestamp_permit::hold();
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         let air = moving(0.0);
         let mut spread = Probe::new(&caps, &queue, air, true).await;
@@ -257,7 +257,7 @@ fn camera_cut_keeps_cadence_one_cached_and_refreshes_governed_readers() {
         return;
     };
     crate::timestamp_permit::hold();
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         let mut sun = sun(1.0, 90_000.0, [1.0, 0.92, 0.83]);
         let (sin, cos) = 2.0_f32.sin_cos();

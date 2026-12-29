@@ -13,7 +13,7 @@ use wgpu::util::DeviceExt;
 
 use crate::{
     abi::MaterialRecord,
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
     shaders::{Shader, wgsl},
 };
 
@@ -254,7 +254,7 @@ pub type PicturePair = [wgpu::TextureView; 2];
 /// Makes a scene's pictures on its device.
 pub trait MakePictures: std::fmt::Debug + wgpu::WasmNotSendSync {
     /// The two arrays, whose layers are the places that [`Laid::layer`] names.
-    fn make(&self, device: &DeviceSite, queue: &wgpu::Queue) -> PicturePair;
+    fn make(&self, device: &PipelineDevice, queue: &wgpu::Queue) -> PicturePair;
 }
 
 #[derive(Debug, Default)]
@@ -397,7 +397,7 @@ impl Grains {
     /// bind.
     pub(super) fn follow(
         &mut self,
-        device: &DeviceSite,
+        device: &PipelineDevice,
         queue: &wgpu::Queue,
         materials: &[MaterialRecord],
     ) -> bool {
@@ -490,7 +490,7 @@ fn view(texture: &wgpu::Texture, layer: u32, mip: u32) -> wgpu::TextureView {
 }
 
 /// Make every grain with its smaller copies, and send the work.
-fn make(device: &DeviceSite, queue: &wgpu::Queue) -> [wgpu::TextureView; 2] {
+fn make(device: &PipelineDevice, queue: &wgpu::Queue) -> [wgpu::TextureView; 2] {
     let layers = u32::try_from(GRAINS.len()).expect("a few grains");
     let mips = SIDE.ilog2() + 1;
     let [leans, tones] = ["laid leans", "laid tones"].map(|label| {

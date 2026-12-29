@@ -12,7 +12,7 @@ use std::time::Instant;
 #[cfg(any(feature = "proving", target_os = "macos", target_arch = "wasm32", test))]
 use thrum_render::synthetic::DisplayOverlay;
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     runtime,
     synthetic::{CullMode, SunShadowMethod},
 };
@@ -346,7 +346,7 @@ impl GameSetup {
         self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         config: FrameConfig,
     ) -> Result<Runtime, String> {
         let mut host = self
@@ -360,7 +360,7 @@ impl GameSetup {
         self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         config: FrameConfig,
         shapes: Option<crate::PlacedSky>,
     ) -> Result<Runtime, String> {
@@ -405,7 +405,7 @@ impl GameSetup {
         queue: &wgpu::Queue,
         config: FrameConfig,
     ) -> Result<Runtime, String> {
-        let capabilities = DeviceCapabilities::capture_device(
+        let capabilities = DeviceContext::capture_device(
             device,
             thrum_render::capabilities::FIRST_DEVICE_GENERATION,
         );
@@ -419,7 +419,7 @@ impl GameSetup {
         self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         config: FrameConfig,
         rows: Option<thrum_asset_gpu::rows::CookedRows>,
     ) -> Result<Runtime, runtime::FrameError> {
@@ -446,7 +446,7 @@ impl GameSetup {
         self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         config: FrameConfig,
         wetness: thrum_render::wetness::WetnessProvider,
     ) -> Result<Runtime, runtime::FrameError> {
@@ -473,7 +473,7 @@ impl GameSetup {
         self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         config: FrameConfig,
         sky: crate::PlacedSky,
     ) -> Result<Runtime, runtime::FrameError> {
@@ -501,7 +501,7 @@ impl GameSetup {
         self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         config: FrameConfig,
         source: thrum_asset_gpu::CookedSource,
     ) -> Result<Runtime, runtime::FrameError> {
@@ -524,7 +524,7 @@ impl GameSetup {
     async fn prepare_sprite_scene(
         self,
         queue: &wgpu::Queue,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         config: FrameConfig,
         scale: u16,
         has_cooked_rows: bool,
@@ -678,7 +678,7 @@ impl GameSetup {
         self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         config: FrameConfig,
         rows: Option<thrum_asset_gpu::rows::CookedRows>,
         shapes: Option<crate::PlacedSky>,

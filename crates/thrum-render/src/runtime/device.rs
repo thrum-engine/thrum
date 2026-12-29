@@ -7,7 +7,7 @@ use super::{
     prepare_interface,
 };
 use crate::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::ContributionPasses,
     present::{SurfacePresenter, SurfaceProfile},
     solid::Solid,
@@ -46,7 +46,7 @@ struct RetainedThreeD {
 pub struct PreparedDevice {
     base_generation: u64,
     owner: Arc<()>,
-    capabilities: DeviceCapabilities,
+    capabilities: DeviceContext,
     queue: wgpu::Queue,
     scene: Option<PreparedScene>,
     interface: Option<Box<PreparedInterface>>,
@@ -125,7 +125,7 @@ impl DevicePrepareInputs {
     /// failure. The source host retains its world and CPU inputs for retry.
     pub async fn prepare(
         self,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         surface: Option<SurfaceProfile>,
     ) -> Result<PreparedDevice, FrameError> {
@@ -206,7 +206,7 @@ impl DevicePrepareInputs {
 }
 
 async fn prepare_presenter(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     extent: [u32; 2],
     profile: Option<SurfaceProfile>,
 ) -> Result<Option<SurfacePresenter>, FrameError> {

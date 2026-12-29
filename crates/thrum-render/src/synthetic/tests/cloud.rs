@@ -2,7 +2,7 @@
 use crate::synthetic::{FrameLighting, PreparedSynthetic, SyntheticScene};
 use crate::{
     atmosphere::{AtmosphereFrame, SunOpticalDepth},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
 };
 
 const PROBE: &str = r"
@@ -247,7 +247,7 @@ fn metal_cloud_factor_uses_receiver_ray_and_returns_exact_clear_support() {
         };
         let adapter = gpu.adapter;
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 151);
+        let capabilities = DeviceContext::capture(&adapter, &device, 151);
         eprintln!(
             "Metal cloud-factor qualification, device sampled-texture limit {}",
             capabilities.limits().max_sampled_textures_per_shader_stage
@@ -383,7 +383,7 @@ fn metal_production_surface_shade_dims_only_direct_sun_once_at_each_receiver() {
         };
         let adapter = gpu.adapter;
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let caps = DeviceCapabilities::capture(&adapter, &device, 151);
+        let caps = DeviceContext::capture(&adapter, &device, 151);
         let frame = AtmosphereFrame::new([0.0, 1.0, 0.0], 127_000.0, [1.0; 3], 2.0, 1).unwrap();
         let make = |values: &[f32]| {
             SunOpticalDepth::new([2, 2], values, 1.0, [-1.0, -1.0, 1.0, 1.0], 0.01, 1).unwrap()

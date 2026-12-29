@@ -3,7 +3,7 @@ use super::qualification::World;
 use super::{DiagnosticEffect, qualification::read_texture_bytes};
 use std::time::Duration;
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
     synthetic::{
@@ -86,7 +86,7 @@ pub(super) fn half(bytes: &[u8]) -> f32 {
     }
 }
 pub(super) async fn host(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     temporal: bool,
     reconstruction: bool,
@@ -123,7 +123,7 @@ pub(super) async fn host(
 pub async fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     instance: &wgpu::Instance,
 ) -> Result<String, QualificationError> {
     run_checks(device, queue, caps, instance)
@@ -134,7 +134,7 @@ pub async fn run(
 async fn run_checks(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     instance: &wgpu::Instance,
 ) -> Result<String, String> {
     let mut record = vec![format!(
@@ -150,10 +150,7 @@ async fn run_checks(
     Ok(record.join("\n"))
 }
 
-async fn graph_cases(
-    caps: &DeviceCapabilities,
-    queue: &wgpu::Queue,
-) -> Result<Vec<String>, String> {
+async fn graph_cases(caps: &DeviceContext, queue: &wgpu::Queue) -> Result<Vec<String>, String> {
     let mut record = Vec::new();
     for (reconstruction, effect, refraction, count) in [
         (false, false, false, 0),
@@ -218,7 +215,7 @@ async fn graph_cases(
 async fn slab_pixels(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     instance: &wgpu::Instance,
 ) -> Result<Vec<String>, String> {
     let mut record = Vec::new();
@@ -426,7 +423,7 @@ async fn refraction_pixels(
     Ok(refracted)
 }
 
-async fn shared_copy(caps: &DeviceCapabilities, queue: &wgpu::Queue) -> Result<String, String> {
+async fn shared_copy(caps: &DeviceContext, queue: &wgpu::Queue) -> Result<String, String> {
     let mut host = host(caps, queue, false, false).await?;
     let (a, _) = DiagnosticEffect::new();
     let (b, _) = DiagnosticEffect::new();
@@ -475,7 +472,7 @@ async fn replacement(
     host: &mut FrameHost<World, Scene>,
     old: &wgpu::Device,
     instance: &wgpu::Instance,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
 ) -> Result<(), String> {
     let inputs = host.device_prepare_inputs().map_err(error)?;
     old.destroy();

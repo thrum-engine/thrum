@@ -205,7 +205,7 @@ fn assert_reflection_light_edit(edit_before_governor: bool) {
         return;
     };
     crate::timestamp_permit::hold();
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         let old = sun(30.0, 90_000.0, [1.0; 3]);
         let dim = sun(30.0, 45_000.0, [1.0; 3]);

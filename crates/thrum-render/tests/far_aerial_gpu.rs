@@ -3,7 +3,7 @@ use crate::support;
 use std::sync::{Arc, Mutex};
 use thrum_render::{
     atmosphere::{AtmosphereFrame, EnvironmentProducts, SunOpticalDepth},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface},
     synthetic::{FrameLighting, SyntheticScene, SyntheticView},
 };
@@ -123,7 +123,7 @@ fn probe(
         label: Some("lent aerial observer"),
         source: wgpu::ShaderSource::Wgsl(format!("{}\n{query}", env.shader_source).into()),
     });
-    let site = thrum_render::runtime::DeviceSite::untracked(device.clone());
+    let site = thrum_render::runtime::PipelineDevice::untracked(device.clone());
     let pipeline = site.compute(&wgpu::ComputePipelineDescriptor {
         label: Some("lent aerial observer"),
         layout: Some(&pipeline_layout),
@@ -286,7 +286,7 @@ fn lent_air_extends_continuously_and_preserves_the_finite_operation() {
         .collect();
     let mut results = Vec::new();
     pollster::block_on(async {
-        let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
         for provider in [false, true] {
             let mut output = Vec::new();
             for (elevation, queries) in inputs.as_chunks::<8>().0.iter().enumerate() {

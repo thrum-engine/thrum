@@ -3,7 +3,7 @@
 use super::super::{OUTPUT_FORMAT, RenderError, SceneContext};
 use crate::binding;
 use crate::graph::{CompiledPass, GraphColorAttachment};
-use crate::runtime::DeviceSite;
+use crate::runtime::PipelineDevice;
 
 pub(in crate::synthetic) struct TracedView {
     layout: wgpu::BindGroupLayout,
@@ -11,7 +11,7 @@ pub(in crate::synthetic) struct TracedView {
 }
 
 impl TracedView {
-    pub(in crate::synthetic) fn new(device: &DeviceSite, view: &wgpu::BindGroupLayout) -> Self {
+    pub(in crate::synthetic) fn new(device: &PipelineDevice, view: &wgpu::BindGroupLayout) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("traced view structure layout"),
             entries: &[binding::acceleration_structure(

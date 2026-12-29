@@ -4,7 +4,7 @@ use std::{
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use thrum_render::runtime::{CreationPhase, DeviceSite};
+use thrum_render::runtime::{CreationPhase, PipelineDevice};
 
 use super::CreationProof;
 use crate::host::Runtime;
@@ -19,7 +19,7 @@ impl Ready {
     pub(super) fn mark(
         arm: CreationProof,
         host: &mut Runtime,
-        capabilities: &thrum_render::capabilities::DeviceCapabilities,
+        capabilities: &thrum_render::capabilities::DeviceContext,
     ) -> Result<Self, String> {
         let pending = host.creation_report();
         if pending.ready || pending.frames != 0 {
@@ -87,7 +87,7 @@ impl Ready {
 
     pub(super) fn finish(
         self,
-        site: &DeviceSite,
+        site: &PipelineDevice,
         host: &Runtime,
         directory: &Path,
     ) -> Result<(), String> {
@@ -158,7 +158,7 @@ fn epoch_ns() -> Result<u128, String> {
         .map_err(|error| error.to_string())
 }
 
-fn prepare_late_pipeline(site: &DeviceSite) {
+fn prepare_late_pipeline(site: &PipelineDevice) {
     let module = site.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("late pipeline control"),
         source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn main() {}".into()),

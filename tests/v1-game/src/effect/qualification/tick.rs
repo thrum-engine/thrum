@@ -1,8 +1,8 @@
 //! Exact browser witness for the diagnostic's independent tick submission.
 
 use super::{
-    DeviceCapabilities, DiagnosticEffect, FrameConfig, FrameHost, Scene, SourceTick,
-    SurfaceProfile, SyntheticScene, World, advance, error, replacement_device,
+    DeviceContext, DiagnosticEffect, FrameConfig, FrameHost, Scene, SourceTick, SurfaceProfile,
+    SyntheticScene, World, advance, error, replacement_device,
 };
 use crate::effect::tick::{Answer, Mailbox, Post};
 use std::{
@@ -87,7 +87,7 @@ const POINT: [u32; 2] = [3, 16];
 pub(crate) async fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     instance: &wgpu::Instance,
 ) -> Result<String, String> {
     let (effect, _) = DiagnosticEffect::new();

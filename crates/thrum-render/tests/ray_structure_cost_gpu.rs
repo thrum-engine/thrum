@@ -11,7 +11,7 @@ mod metal {
     use std::io::Write as _;
     #[cfg(target_os = "macos")]
     use std::time::Instant;
-    use thrum_render::capabilities::DeviceCapabilities;
+    use thrum_render::capabilities::DeviceContext;
     #[cfg(target_os = "macos")]
     use thrum_render::synthetic::{PreparedSynthetic, SyntheticScene};
     #[cfg(target_os = "macos")]
@@ -30,7 +30,7 @@ mod metal {
     struct Measurement<'a> {
         device: &'a wgpu::Device,
         queue: &'a wgpu::Queue,
-        caps: &'a DeviceCapabilities,
+        caps: &'a DeviceContext,
         marker: wgpu::ComputePipeline,
         marker_group: wgpu::BindGroup,
         timer: GpuTimings,
@@ -38,11 +38,7 @@ mod metal {
 
     #[cfg(target_os = "macos")]
     impl<'a> Measurement<'a> {
-        fn new(
-            device: &'a wgpu::Device,
-            queue: &'a wgpu::Queue,
-            caps: &'a DeviceCapabilities,
-        ) -> Self {
+        fn new(device: &'a wgpu::Device, queue: &'a wgpu::Queue, caps: &'a DeviceContext) -> Self {
             let marker_source = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(BEFORE),
                 source: wgpu::ShaderSource::Wgsl(

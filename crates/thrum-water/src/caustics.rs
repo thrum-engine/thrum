@@ -719,7 +719,7 @@ fn window_origin(eye: Vec3, view_proj: Mat4, level: f32, span: f32) -> [f32; 2] 
     [focus.x, focus.z].map(|axis| ((axis - span * 0.5) / step).floor() * step)
 }
 
-fn grid(device: &thrum_render::runtime::DeviceSite, side: u32) -> wgpu::Buffer {
+fn grid(device: &thrum_render::runtime::PipelineDevice, side: u32) -> wgpu::Buffer {
     let indices: Vec<_> = (0..side)
         .flat_map(|z| {
             (0..side).flat_map(move |x| {

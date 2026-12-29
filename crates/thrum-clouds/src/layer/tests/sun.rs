@@ -12,7 +12,7 @@ fn cumulative_depth_stays_monotone_without_ringing_or_negative_extinction() {
     ) else {
         return;
     };
-    let site = thrum_render::runtime::DeviceSite::untracked(device.clone());
+    let site = thrum_render::runtime::PipelineDevice::untracked(device.clone());
     let source = format!(
         "{}\n{}",
         include_str!("../sun.wgsl"),

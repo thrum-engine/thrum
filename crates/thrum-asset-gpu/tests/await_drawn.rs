@@ -8,13 +8,13 @@ use thrum_asset_gpu::{
     AwaitDrawnError, CookedAssets, CookedConfig, Drawn, MeshPlacement, await_drawn,
 };
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     runtime::{FrameConfig, FrameHost},
     synthetic::{SyntheticScene, SyntheticView},
 };
 
 fn host(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     store: &Path,
 ) -> (
@@ -68,7 +68,7 @@ fn waiting_draws_frames_until_content_is_drawn_and_reads_nothing_back() {
     else {
         return;
     };
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     let (mut host, stats) = host(
         &caps,
         &queue,
@@ -109,7 +109,7 @@ fn a_loader_failure_ends_the_wait() {
     else {
         return;
     };
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     // A HEAD whose manifest is missing is a loader failure.
     let store = thrum_test_support::Scratch::new("await-drawn");
     std::fs::copy(

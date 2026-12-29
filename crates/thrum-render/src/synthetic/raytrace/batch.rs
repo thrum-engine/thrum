@@ -9,7 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use super::hit_radiance::HitRadianceProducts;
 use crate::atmosphere::EnvironmentProducts;
 use crate::binding;
-use crate::runtime::DeviceSite;
+use crate::runtime::PipelineDevice;
 use crate::synthetic::{RenderError, SceneContext};
 
 /// Named GPU pass for probe-volume ray tracing.
@@ -64,7 +64,7 @@ impl RayBatch {
     /// `indirect_layout` and `indirect_wgsl` supply the composed indirect-light query
     /// at `@group(3)` (e.g. `probe_irradiance`) and define `ray_hit_indirect_irradiance`.
     pub(in crate::synthetic) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         environment: EnvironmentProducts,
         hit_radiance: &HitRadianceProducts,
         indirect_layout: &wgpu::BindGroupLayout,

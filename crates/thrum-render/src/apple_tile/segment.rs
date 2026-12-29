@@ -1,6 +1,6 @@
 //! A provider's candidate, ordered encoder segment and completion mailbox.
 use crate::{
-    capabilities::{DeviceCapabilities, Recipe},
+    capabilities::{DeviceContext, Recipe},
     error::RenderError,
     graph::{FrameGraph, GraphTextures, PassBody, ResourceId},
 };
@@ -183,7 +183,7 @@ pub(crate) struct NativePreparation {
 }
 
 impl NativePreparation {
-    pub(crate) fn new(capabilities: &DeviceCapabilities, policy: NativePolicy) -> Self {
+    pub(crate) fn new(capabilities: &DeviceContext, policy: NativePolicy) -> Self {
         let twin = match policy {
             NativePolicy::Twin(reason) => Some(reason),
             NativePolicy::Recipe if capabilities.recipe() != Ok(Recipe::AppleTile) => {
@@ -209,7 +209,7 @@ impl NativePreparation {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(crate) fn prepare_metal<T, E>(
         &mut self,
-        site: &crate::runtime::DeviceSite,
+        site: &crate::runtime::PipelineDevice,
         counted: bool,
         prepare: impl FnOnce() -> Result<(T, std::time::Duration), E>,
     ) -> Option<T> {

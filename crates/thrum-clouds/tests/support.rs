@@ -1,7 +1,7 @@
 use std::{io::Write as _, time::Duration};
 use thrum_cloud_model::{Field, Parameters, Profile, State, Type};
 use thrum_clouds::{WeatherMap, WeatherProfile, WeatherVolumeProfile};
-use thrum_render::{contribution::EffectTime, runtime::DeviceSite};
+use thrum_render::{contribution::EffectTime, runtime::PipelineDevice};
 mod sun;
 
 // A broken-sky window with fractional camera coordinates in both axes.
@@ -76,7 +76,7 @@ pub(super) fn conformance(test: &str, portable: bool) {
         return;
     };
     pollster::block_on(async {
-        let site = DeviceSite::untracked(device.clone());
+        let site = PipelineDevice::untracked(device.clone());
         let (profile, types) = data();
         let field = Field::new(7, profile, types.clone()).expect("fixture");
         let mut map =
@@ -250,7 +250,7 @@ pub(super) fn sun_continuity(test: &str, portable: bool) {
     ) else {
         return;
     };
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let (profile, types) = data();
     let field = Field::new(7, profile, types.clone()).expect("fixture");
     let mut weather = sun_weather(&site, (profile, types));
@@ -287,7 +287,7 @@ fn compare_identity(air: [f64; 2], time: f64, profile: Profile, words: &[u32]) {
     }
 }
 
-fn sun_weather(site: &DeviceSite, (profile, types): (Profile, Vec<Type>)) -> WeatherMap {
+fn sun_weather(site: &PipelineDevice, (profile, types): (Profile, Vec<Type>)) -> WeatherMap {
     WeatherMap::new_with_volume(
         site,
         7,
@@ -397,7 +397,7 @@ fn replacement(
     );
     let (profile, types) = data();
     let mut fresh = WeatherMap::new(
-        &DeviceSite::untracked(device.clone()),
+        &PipelineDevice::untracked(device.clone()),
         7,
         profile,
         types,

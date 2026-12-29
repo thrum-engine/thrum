@@ -10,7 +10,7 @@ use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
 use thrum_render::runtime::{FrameConfig, FrameHost, PreparedVisual, VisualPrepareInputs};
 use thrum_render::synthetic::mesh_rows::{MeshRowError, MeshRowGeometry};
 use thrum_render::synthetic::{FrameLighting, PhotometricEnvironment};
-use thrum_render::{capabilities::DeviceCapabilities, synthetic::CullMode};
+use thrum_render::{capabilities::DeviceContext, synthetic::CullMode};
 use v1_game::{GameHost, GameScene, GameSetup, GameWorld};
 
 const EXTENT: [u32; 2] = [320, 180];
@@ -94,7 +94,7 @@ async fn host(
     cook: &CookConfig,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     mode: CullMode,
     coupled: bool,
     limits: HostLimits,
@@ -221,7 +221,7 @@ fn live_reservation_fits_the_edited_rows_of_a_recreated_store_with_the_same_gene
         thrum_test_support::Profile::Portable,
         &thrum_test_support::Restriction::default(),
     );
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         let root = Scratch::new("store-epoch");
         let cook = config(root.path());
@@ -303,7 +303,7 @@ fn repeated_products_keep_each_initial_row_identity_without_overlap_space() {
         thrum_test_support::Profile::Portable,
         &thrum_test_support::Restriction::default(),
     );
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         let root = Scratch::new("repeated-products");
         let cook = config(root.path());
@@ -357,8 +357,7 @@ fn repeated_products_keep_each_initial_row_identity_without_overlap_space() {
             thrum_test_support::Profile::Portable,
             &thrum_test_support::Restriction::default(),
         );
-        let replacement_caps =
-            DeviceCapabilities::capture(&replacement_gpu.adapter, &replacement, 2);
+        let replacement_caps = DeviceContext::capture(&replacement_gpu.adapter, &replacement, 2);
         let mut candidate = live
             .device_prepare_inputs()
             .expect("retained rows")
@@ -399,7 +398,7 @@ fn supersession_discarded_protected_switch_and_retired_space_reuse() {
         thrum_test_support::Profile::Portable,
         &thrum_test_support::Restriction::default(),
     );
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         let root = Scratch::new("supersession");
         let cook = config(root.path());
@@ -544,7 +543,7 @@ fn refusal_keeps_the_whole_publication_then_recovers_resizes_and_replaces_device
         thrum_test_support::Profile::Portable,
         &thrum_test_support::Restriction::default(),
     );
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         let root = Scratch::new("refusal");
         let cook = config(root.path());
@@ -640,8 +639,7 @@ fn refusal_keeps_the_whole_publication_then_recovers_resizes_and_replaces_device
             thrum_test_support::Profile::Portable,
             &thrum_test_support::Restriction::default(),
         );
-        let replacement_caps =
-            DeviceCapabilities::capture(&replacement_gpu.adapter, &replacement, 2);
+        let replacement_caps = DeviceContext::capture(&replacement_gpu.adapter, &replacement, 2);
         let mut candidate = live
             .device_prepare_inputs()
             .expect("retained scene")
@@ -798,7 +796,7 @@ fn edited_rows_equal_fresh_game(mode: CullMode, coupled: bool) {
             thrum_test_support::Profile::Portable,
             &thrum_test_support::Restriction::default(),
         );
-        let caps = DeviceCapabilities::capture(&gate.adapter, &device, 1);
+        let caps = DeviceContext::capture(&gate.adapter, &device, 1);
         let root = Scratch::new(&format!("{mode:?}-{coupled}"));
         let cook = config(root.path());
         let mut cooker = Cooker::open(cook.clone()).expect("cooker");
@@ -951,7 +949,7 @@ async fn environment_reference(
     cook: &CookConfig,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     mode: CullMode,
     product: Environment,
 ) -> Vec<u8> {
@@ -1038,7 +1036,7 @@ fn visual_rebuild_preserves_rows(mode: CullMode, phase: u8) {
         thrum_test_support::Profile::Portable,
         &thrum_test_support::Restriction::default(),
     );
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         let root = Scratch::new(&format!("visual-{mode:?}-{phase}"));
         let cook = config(root.path());
@@ -1141,7 +1139,7 @@ fn a_device_candidate_prepared_before_a_row_commit_is_refused_without_changing_t
         thrum_test_support::Profile::Portable,
         &thrum_test_support::Restriction::default(),
     );
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         let root = Scratch::new("stale-device-rows");
         let cook = config(root.path());
@@ -1163,8 +1161,7 @@ fn a_device_candidate_prepared_before_a_row_commit_is_refused_without_changing_t
             thrum_test_support::Profile::Portable,
             &thrum_test_support::Restriction::default(),
         );
-        let replacement_caps =
-            DeviceCapabilities::capture(&replacement_gpu.adapter, &replacement, 2);
+        let replacement_caps = DeviceContext::capture(&replacement_gpu.adapter, &replacement, 2);
         let surface = Some(thrum_render::present::SurfaceProfile {
             format: wgpu::TextureFormat::Bgra8Unorm,
             extent: EXTENT,

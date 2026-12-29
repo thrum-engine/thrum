@@ -4,14 +4,14 @@
 use thrum_render::{
     contribution::{EffectGraph, ExtentResizeJob, SecondaryResize, SecondaryResizeJob},
     graph::{AccessKind, ResourceDescriptor},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 
 use super::Prepared;
 
 #[derive(Clone)]
 pub(super) struct Bindings {
-    device: DeviceSite,
+    device: PipelineDevice,
     layout: wgpu::BindGroupLayout,
     field: Vec<(u32, Binding)>,
 }
@@ -52,7 +52,7 @@ impl Binding {
 
 impl Bindings {
     pub(super) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         layout: &wgpu::BindGroupLayout,
         entries: &[wgpu::BindGroupEntry<'_>],
     ) -> Self {

@@ -18,7 +18,7 @@ use crate::{
     },
     pass_key::{PassKey, PipelineRole},
     records::AmbientFrame,
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
     shaders::Shader,
 };
 
@@ -175,7 +175,7 @@ impl Pipelines {
 }
 
 impl ScreenOcclusion {
-    pub(super) fn new(device: &DeviceSite, radius: f32, outputs: Outputs) -> Self {
+    pub(super) fn new(device: &PipelineDevice, radius: f32, outputs: Outputs) -> Self {
         let uniform = binding::uniform(0, COMPUTE, FRAME_BYTES);
         let mut entries = [
             vec![

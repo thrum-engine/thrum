@@ -5,7 +5,7 @@ use thrum_cloud_model::{
     Surface, SurfacePoint, Weather,
 };
 use thrum_clouds::{GroundConfig, GroundField};
-use thrum_render::{binding, runtime::DeviceSite};
+use thrum_render::{binding, runtime::PipelineDevice};
 use thrum_test_support::{Opened, Restriction, readback::Readback};
 use wgpu::util::DeviceExt;
 
@@ -39,7 +39,7 @@ fn world_probes_and_sight_line_keep_surface_and_air_in_their_own_frames() {
     ) else {
         return;
     };
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let config = fixture();
     let model = Field::new(
         SEED,
@@ -163,7 +163,7 @@ fn world_probes_and_sight_line_keep_surface_and_air_in_their_own_frames() {
 }
 
 fn check_rolling_mist(
-    site: &DeviceSite,
+    site: &PipelineDevice,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     base: &GroundConfig,
@@ -424,7 +424,7 @@ struct Probe {
 }
 
 impl Probe {
-    fn new(device: &DeviceSite, field: &GroundField, points: &[[f32; 4]]) -> Self {
+    fn new(device: &PipelineDevice, field: &GroundField, points: &[[f32; 4]]) -> Self {
         let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("ground map points"),
             usage: wgpu::BufferUsages::STORAGE,

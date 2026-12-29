@@ -26,6 +26,7 @@ pub mod binding;
 pub mod capabilities;
 pub mod cloud_sea;
 pub mod contribution;
+pub mod device;
 pub mod drawn3d;
 pub mod error;
 pub mod extract;

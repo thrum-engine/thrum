@@ -139,7 +139,7 @@ pub(super) struct AirShadowPrepared {
 
 impl AirShadowPrepared {
     pub(super) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         shadow: &ShadowPrepared,
         light: &wgpu::Buffer,
         copy_heights: bool,

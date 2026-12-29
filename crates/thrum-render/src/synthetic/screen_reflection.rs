@@ -16,7 +16,7 @@ use crate::graph::{
 };
 use crate::light_group as slots;
 use crate::pass_key::{PassKey, PipelineRole};
-use crate::runtime::DeviceSite;
+use crate::runtime::PipelineDevice;
 use crate::shaders::Shader;
 
 /// Pass name for the frame-keeping copy of colour, depth and storage scale.
@@ -389,7 +389,7 @@ pub(super) struct Pipelines {
 }
 
 impl Pipelines {
-    pub(super) fn new(device: &DeviceSite, _fail_pipeline: bool) -> Self {
+    pub(super) fn new(device: &PipelineDevice, _fail_pipeline: bool) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("screen-space reflection copy layout"),
             entries: &[

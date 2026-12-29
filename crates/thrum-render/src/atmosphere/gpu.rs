@@ -212,7 +212,7 @@ impl AtmospherePrepared {
     }
 
     pub(crate) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         queue: &wgpu::Queue,
         generation: u64,
         frame: AtmosphereFrame,
@@ -237,7 +237,7 @@ impl AtmospherePrepared {
         reason = "one preparation owns all chart and reader bindings"
     )]
     pub(crate) fn prepare(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         queue: &wgpu::Queue,
         generation: u64,
         frame: AtmosphereFrame,
@@ -570,7 +570,7 @@ impl AtmospherePrepared {
 
     pub(crate) fn prepare_view_volume(
         &mut self,
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         queue: &wgpu::Queue,
         view: &SyntheticView,
         cascades: bool,
@@ -985,7 +985,7 @@ impl AtmospherePrepared {
 }
 
 fn prepare_charts(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     [live, snapshot]: [&wgpu::Buffer; 2],
     views: &Charts<wgpu::TextureView>,
     sampler: &wgpu::Sampler,
@@ -1020,7 +1020,7 @@ fn prepare_charts(
 }
 
 fn prepare_diffuse(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     uniform: &wgpu::Buffer,
     views: &Charts<wgpu::TextureView>,
     sampler: &wgpu::Sampler,
@@ -1078,7 +1078,7 @@ fn prepare_diffuse(
 }
 
 fn prepare_aerial(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     uniform: &wgpu::Buffer,
     views: &Charts<wgpu::TextureView>,
     aerial: &[wgpu::TextureView; 2],
@@ -1194,7 +1194,7 @@ pub(super) fn chart_entries(
 }
 
 fn prepare_compute(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     stage: AtmosphereStage,
     uniform: &wgpu::Buffer,
     views: &Charts<wgpu::TextureView>,
@@ -1301,7 +1301,7 @@ fn solar_rotation(from: [f32; 3], to: [f32; 3]) -> glam::Mat4 {
 }
 
 fn prepare_sky(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     uniform: &wgpu::Buffer,
     motion: &wgpu::Buffer,
     views: &Charts<wgpu::TextureView>,

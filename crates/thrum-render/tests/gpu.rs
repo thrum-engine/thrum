@@ -2,7 +2,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use thrum_render::abi::{InstanceRecord, MaterialRecord};
-use thrum_render::capabilities::DeviceCapabilities;
+use thrum_render::capabilities::DeviceContext;
 #[cfg(target_os = "macos")]
 use thrum_render::synthetic::DEPTH_FORMAT;
 use thrum_render::synthetic::{
@@ -86,7 +86,7 @@ fn scene_depth_uses_32_bit_float() {
 fn prepared_scene_pixels_timestamps_and_disabled_path() {
     pollster::block_on(async {
         // The profile can only enable timing features the adapter has, so this mask is
-        // `DeviceCapabilities::requested_timing_features` of the admitted adapter.
+        // `DeviceContext::requested_timing_features` of the admitted adapter.
         let Some(thrum_test_support::Opened {
             gpu: test_gpu,
             device,
@@ -108,7 +108,7 @@ fn prepared_scene_pixels_timestamps_and_disabled_path() {
         };
         let adapter = test_gpu.adapter.clone();
         let info = adapter.get_info();
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 41);
+        let capabilities = DeviceContext::capture(&adapter, &device, 41);
         assert_eq!(capabilities.adapter().name, info.name);
         assert_eq!(capabilities.features(), device.features());
         assert_eq!(
@@ -609,7 +609,7 @@ fn prepared_scene_pixels_timestamps_and_disabled_path() {
         let (plain_device, plain_queue) = test_gpu
             .fresh_adapter()
             .portable(Some(wgpu::Features::empty()));
-        let plain_capabilities = DeviceCapabilities::capture(&adapter, &plain_device, 42);
+        let plain_capabilities = DeviceContext::capture(&adapter, &plain_device, 42);
         let mut disabled = GpuTimings::new(&plain_capabilities, &plain_queue, 1).unwrap();
         assert!(!disabled.is_enabled());
         assert!(

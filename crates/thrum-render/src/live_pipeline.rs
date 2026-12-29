@@ -63,7 +63,7 @@ impl Usage {
     }
 }
 
-/// A pipeline as [`DeviceSite`](crate::runtime::DeviceSite) returns it in a build that reloads
+/// A pipeline as [`PipelineDevice`](crate::runtime::PipelineDevice) returns it in a build that reloads
 /// shaders. It dereferences to its newest version, and its clones share every version.
 pub struct Live<T>(Arc<Versions<T>>);
 

@@ -62,7 +62,7 @@ impl CasterCulling {
     }
     /// Prepare one list per caster view over the route's member list.
     pub(crate) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         queue: &wgpu::Queue,
         meshes: &[MeshRecord],
         shape: MemberShape,

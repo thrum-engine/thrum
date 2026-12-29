@@ -102,7 +102,7 @@ fn two_sprite_passes_record_independent_targets_in_one_submission() {
 }
 
 fn verify_shader_uploads(
-    caps: &crate::capabilities::DeviceCapabilities,
+    caps: &crate::capabilities::DeviceContext,
     queue: &wgpu::Queue,
     mut scene: SpriteScene,
 ) {

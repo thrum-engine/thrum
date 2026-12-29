@@ -5,7 +5,7 @@ use crate::{
 use thrum_cloud_model::{Field, HeapedForm, Parameters, Profile, State, Type};
 use thrum_render::{
     contribution::{EffectState, EffectStep, EffectTime},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 
 pub(crate) const PASS: &str = "cloud weather map";
@@ -121,7 +121,7 @@ fn weather_shader(form: HeapedForm, depth: ColumnOpticalDepth, cache: bool) -> S
 }
 
 fn column_caches(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     limits: &wgpu::Limits,
     size: u32,
     layers: u32,
@@ -151,7 +151,7 @@ fn column_caches(
 }
 
 fn level_groups(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     pipeline: &thrum_render::runtime::ComputePipeline,
     views: &[wgpu::TextureView],
     uniforms: &[wgpu::Buffer],
@@ -271,7 +271,7 @@ impl WeatherMap {
     /// # Errors
     /// Rejects invalid model data, map dimensions and unavailable device limits.
     pub fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         seed: u32,
         model: Profile,
         types: Vec<Type>,
@@ -293,7 +293,7 @@ impl WeatherMap {
     /// # Errors
     /// Rejects invalid model data, dimensions and unavailable device limits.
     pub fn new_with_volume(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         seed: u32,
         model: Profile,
         types: Vec<Type>,
@@ -312,7 +312,7 @@ impl WeatherMap {
     }
 
     pub(crate) fn new_with_heaped_form(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         seed: u32,
         model: Profile,
         types: Vec<Type>,

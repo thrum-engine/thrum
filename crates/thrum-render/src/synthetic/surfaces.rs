@@ -24,7 +24,7 @@ use crate::{
     },
     hook::{Part, SurfaceShaders, Worn},
     pass_key::{PassKey, PipelineRole},
-    runtime::{DeviceSite, PipelineInput, RenderPipeline},
+    runtime::{PipelineDevice, PipelineInput, RenderPipeline},
     shaders::wgsl,
 };
 
@@ -176,7 +176,7 @@ pub(crate) fn lit_source(forward: &str, in_shadow: bool) -> String {
 impl Prepared {
     /// `forward` and `dry` are the scene's own shaders, and `groups` its view and its light.
     pub(super) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         shaders: SurfaceShaders,
         arena: [&wgpu::Buffer; 2],
         materials: &wgpu::BindGroup,

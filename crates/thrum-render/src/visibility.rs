@@ -203,7 +203,7 @@ impl VisibilityPrepared {
 
     /// Prepare for at most `capacity` instance slots and a stable mesh table.
     pub(crate) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         queue: &wgpu::Queue,
         key: PipelineKey,
         capacity: u32,
@@ -218,7 +218,7 @@ impl VisibilityPrepared {
     /// member list replaces the slot range, and each bucket writes its own
     /// argument record. History follows logical slot identity.
     pub(crate) fn new_members(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         queue: &wgpu::Queue,
         key: PipelineKey,
         (capacity, active): (u32, u32),
@@ -238,7 +238,7 @@ impl VisibilityPrepared {
     }
 
     fn build(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         queue: &wgpu::Queue,
         key: PipelineKey,
         (capacity, active): (u32, u32),

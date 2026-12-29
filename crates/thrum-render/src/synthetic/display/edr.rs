@@ -3,7 +3,7 @@ use crate::{
     binding,
     graph::{CompiledPass, GraphColorAttachment},
     present::{PresentationBinding, SurfacePresenter},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
     synthetic::RenderError,
     timing::GpuTimings,
 };
@@ -36,7 +36,7 @@ impl EdrTone {
     }
 
     pub(super) fn prepare(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         shader: &wgpu::ShaderModule,
         inputs: &wgpu::BindGroupLayout,
         vertex: &str,

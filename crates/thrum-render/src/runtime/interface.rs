@@ -1,10 +1,10 @@
 //! Post-display paint preparation and per-frame sampling on the render owner.
 
 use super::{CreationPhase, FrameError, FrameHost, FrameTarget, FrameWorld, SceneSource};
-use crate::{capabilities::DeviceCapabilities, present::SurfacePresenter};
+use crate::{capabilities::DeviceContext, present::SurfacePresenter};
 
 pub(super) async fn prepare_interface(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
     config: Option<&crate::sprite::InterfaceConfig>,
 ) -> Result<Option<Box<crate::sprite::interface::PreparedInterface>>, FrameError> {

@@ -4,7 +4,7 @@ use crate::support;
 use std::time::Duration;
 use thrum_core::sim::{WorldAdvance, WorldPublication};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     error::RenderError,
     extract::SourceTick,
     runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneSource, SurfaceOutput},
@@ -77,7 +77,7 @@ fn usage_world_and_gpu_faults_have_distinct_kinds() {
     else {
         return;
     };
-    let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
     let scene = SyntheticScene::grid(1).unwrap();
     let camera = scene.view;
     let source = || support::Source {
@@ -141,7 +141,7 @@ fn usage_world_and_gpu_faults_have_distinct_kinds() {
             ..Default::default()
         },
     );
-    let capabilities = DeviceCapabilities::capture(&gpu.adapter, &restricted, 1);
+    let capabilities = DeviceContext::capture(&gpu.adapter, &restricted, 1);
     let preparation = pollster::block_on(FrameHost::new(
         &capabilities,
         &queue,

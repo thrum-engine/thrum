@@ -5,7 +5,7 @@ use std::{
 };
 use thrum_render::runtime::{FrameConfig, SurfaceOutput};
 use thrum_render::{
-    capabilities::{DeviceCapabilities, DeviceRecipe, FIRST_DEVICE_GENERATION, OpenedDevice},
+    capabilities::{DeviceContext, DeviceRecipe, FIRST_DEVICE_GENERATION, OpenedDevice},
     present::SurfaceProfile,
 };
 use v1_game::{GameHost, GameSetup};
@@ -34,7 +34,7 @@ async fn run() -> Result<(), String> {
     }
     let adapter_less = std::env::var("COOKED_DRAW_ADAPTER_LESS").as_deref() == Ok("1");
     if adapter_less {
-        capabilities = DeviceCapabilities::capture_device(&device, FIRST_DEVICE_GENERATION);
+        capabilities = DeviceContext::capture_device(&device, FIRST_DEVICE_GENERATION);
     }
     let extent = [1920, 1080];
     let config = FrameConfig {

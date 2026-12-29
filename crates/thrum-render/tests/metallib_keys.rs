@@ -12,10 +12,10 @@ mod metal {
 
     use thrum_render::{
         capabilities::{
-            DeviceCapabilities, HardwareFeature, HardwareRequest,
+            DeviceContext, HardwareFeature, HardwareRequest,
             metallib::{Preparation, stage_key},
         },
-        runtime::{DeviceSite, PipelineInput},
+        runtime::{PipelineDevice, PipelineInput},
     };
     use thrum_test_support::{Scratch, target};
     use wgpu::hal::metal::{capture_stage_translations, encode_stage_records, split_stage_records};
@@ -29,7 +29,7 @@ mod metal {
             return vec4(0.0, 1.0, 0.0, 1.0);
         }";
 
-    fn group(site: &DeviceSite) -> PipelineInput<wgpu::BindGroupLayout> {
+    fn group(site: &PipelineDevice) -> PipelineInput<wgpu::BindGroupLayout> {
         site.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
             entries: &[],
@@ -37,7 +37,7 @@ mod metal {
     }
 
     fn layout(
-        site: &DeviceSite,
+        site: &PipelineDevice,
         group: &wgpu::BindGroupLayout,
     ) -> PipelineInput<wgpu::PipelineLayout> {
         site.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -47,7 +47,7 @@ mod metal {
         })
     }
 
-    fn shader(site: &DeviceSite, source: &str) -> PipelineInput<wgpu::ShaderModule> {
+    fn shader(site: &PipelineDevice, source: &str) -> PipelineInput<wgpu::ShaderModule> {
         site.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -55,7 +55,7 @@ mod metal {
     }
 
     fn pipeline(
-        site: &DeviceSite,
+        site: &PipelineDevice,
         source: &str,
         zero: bool,
     ) -> thrum_render::runtime::RenderPipeline {
@@ -66,7 +66,7 @@ mod metal {
     }
 
     fn build_pipeline(
-        site: &DeviceSite,
+        site: &PipelineDevice,
         layout: &wgpu::PipelineLayout,
         shader: &wgpu::ShaderModule,
         zero: bool,
@@ -139,7 +139,7 @@ mod metal {
     }
 
     fn translated_draw(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         source: &str,
         zero: bool,
@@ -167,7 +167,7 @@ mod metal {
         ]
     }
 
-    fn discard_inputs(instance: &wgpu::Instance, site: &DeviceSite, baseline: [usize; 3]) {
+    fn discard_inputs(instance: &wgpu::Instance, site: &PipelineDevice, baseline: [usize; 3]) {
         for round in 1..=3 {
             let discarded: Vec<_> = (0..10)
                 .map(|_| {
@@ -187,7 +187,7 @@ mod metal {
         }
     }
 
-    fn check_reuse(instance: &wgpu::Instance, site: &DeviceSite, queue: &wgpu::Queue) {
+    fn check_reuse(instance: &wgpu::Instance, site: &PipelineDevice, queue: &wgpu::Queue) {
         let baseline = live_inputs(instance);
         let group = group(site);
         let layout_handle = layout(site, &group);
@@ -220,7 +220,7 @@ mod metal {
         unsafe_code,
         reason = "the fixture admits only its own keyed Metal cook"
     )]
-    fn use_store(capabilities: &mut DeviceCapabilities, store: &Path) {
+    fn use_store(capabilities: &mut DeviceContext, store: &Path) {
         // SAFETY: Matching products were cooked using the fixture's source and explicit layout.
         // Negative controls have mismatching keys or an empty record table and are rejected before use.
         capabilities.set_metal_preparation(Some(unsafe {

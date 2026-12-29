@@ -501,7 +501,7 @@ impl Readback {
         self.mailbox.live_forcing()
     }
     pub(crate) fn new(
-        device: &thrum_render::runtime::DeviceSite,
+        device: &thrum_render::runtime::PipelineDevice,
         ambient: Option<&thrum_sea::Ambient>,
         mailbox: QueryMailbox,
         wake: Option<&Interaction>,

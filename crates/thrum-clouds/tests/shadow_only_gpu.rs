@@ -3,7 +3,7 @@ use crate::shadow_scene;
 use thrum_cloud_model::{Density, Field, Parameters, Profile, Sample, State, Type};
 use thrum_clouds::{Shade, ShadeConfig, SkyProfile, SunLevel, SunProfile, WeatherProfile};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{FeatureEntry, FeatureTable},
     runtime::{FrameConfig, FrameError},
 };
@@ -76,7 +76,7 @@ fn view_volume_reads_the_live_sun_path_without_cascades() {
         return;
     };
     assert_eq!(gpu.gpu.adapter.get_info().backend, wgpu::Backend::Metal);
-    let caps = DeviceCapabilities::capture(&gpu.gpu.adapter, &gpu.device, 1);
+    let caps = DeviceContext::capture(&gpu.gpu.adapter, &gpu.device, 1);
     let shade = Shade::new(shade_config()).expect("Shade");
     let state = State::new(
         Parameters {
@@ -268,7 +268,7 @@ fn both_recipes_keep_coarse_sun_paths_and_shadow_only_declares_no_layer() {
             else {
                 return;
             };
-            let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1)
+            let caps = DeviceContext::capture(&gpu.adapter, &device, 1)
                 .with_recipe_override(recipe)
                 .expect("recipe admitted");
             eprintln!(

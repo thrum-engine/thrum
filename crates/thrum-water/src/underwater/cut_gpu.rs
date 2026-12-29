@@ -2,7 +2,7 @@ use super::{Admission, RestMesh, history::History};
 use thrum_render::{
     binding,
     contribution::{AfterOpaqueKind, AfterOpaquePass, EffectCadence, SceneSurface},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 
 pub(crate) const COVER: u32 = 64;
@@ -22,7 +22,7 @@ pub(crate) struct Buffers {
 
 impl Buffers {
     pub(crate) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         rest: &RestMesh,
         vertex_bytes: u64,
     ) -> Result<Self, String> {
@@ -295,7 +295,7 @@ impl Cut {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn resize_writer(
         &self,
-    ) -> impl FnOnce(&DeviceSite, &History) -> wgpu::BindGroup + use<> {
+    ) -> impl FnOnce(&PipelineDevice, &History) -> wgpu::BindGroup + use<> {
         let layout = self.output_layout.clone();
         move |device, history| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {

@@ -10,7 +10,7 @@ use std::{
 
 use thrum_asset_gpu::{CookedStats, Drawn, await_drawn_on_surface};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::FeatureEntry,
     runtime::{FrameConfig, FrameHost, SurfaceOutput},
 };
@@ -123,7 +123,7 @@ pub struct Prepared {
 pub async fn prepare(
     walk: Walk,
     sun_hour: Option<f32>,
-    device: (&wgpu::Device, &wgpu::Queue, &DeviceCapabilities),
+    device: (&wgpu::Device, &wgpu::Queue, &DeviceContext),
     config: FrameConfig,
     surface: &SurfaceOutput<'_>,
     beside: Option<Box<dyn FeatureEntry>>,

@@ -3,7 +3,7 @@
 //! shape, and a model that is saved again gets new ones.
 
 use thrum_render::memory::MemoryTally;
-use thrum_render::runtime::DeviceSite;
+use thrum_render::runtime::PipelineDevice;
 
 use super::programs::Bakers;
 
@@ -23,7 +23,7 @@ pub(super) struct Pictures {
 }
 
 fn texture(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     label: &str,
     side: u32,
     format: wgpu::TextureFormat,
@@ -61,7 +61,7 @@ fn one(texture: &wgpu::Texture, layer: u32, size: u32) -> wgpu::TextureView {
 }
 
 impl Pictures {
-    pub(super) fn new(device: &DeviceSite) -> Self {
+    pub(super) fn new(device: &PipelineDevice) -> Self {
         let textures = ["wood colours", "wood shapes"]
             .map(|label| texture(device, label, SIDE, PICTURE, true));
         let views = textures.each_ref().map(|texture| {
@@ -78,7 +78,7 @@ impl Pictures {
     /// Each is drawn at twice its size first, so a texel knows how much of it is plant.
     pub(super) fn draw(
         &self,
-        device: &DeviceSite,
+        device: &PipelineDevice,
         bakers: &Bakers,
         encoder: &mut wgpu::CommandEncoder,
         model: impl Fn(&mut wgpu::RenderPass<'_>, u32),

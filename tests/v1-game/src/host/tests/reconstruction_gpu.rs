@@ -2,7 +2,7 @@
 use super::super::*;
 use std::{io::Write, path::Path, time::Duration};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     present::SurfaceProfile,
     runtime::{CaptureLimits, FrameSample, SurfaceOutput},
     synthetic::RenderScale,
@@ -184,7 +184,7 @@ fn select_checkpoint(host: &mut FrameHost, preset: &serde_json::Value) {
 async fn host(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     mode: &str,
     preset: &serde_json::Value,
 ) -> (
@@ -279,7 +279,7 @@ async fn host(
 async fn checkpoint(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     surface: &SurfaceOutput<'_>,
     output: &Path,
     name: &str,
@@ -490,7 +490,7 @@ fn reconstruction_reference_on_submitted_game_frames() {
 async fn cut(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     surface: &SurfaceOutput<'_>,
     output: &Path,
 ) {

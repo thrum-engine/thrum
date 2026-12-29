@@ -2,7 +2,7 @@
 //! oracle: the indirect draws of the compacted lists must produce
 //! byte-identical pixels.
 
-use thrum_render::capabilities::DeviceCapabilities;
+use thrum_render::capabilities::DeviceContext;
 use thrum_render::synthetic::{
     CullMode, FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticLight, SyntheticScene,
     SyntheticView,
@@ -20,7 +20,7 @@ fn device(test_gpu: &thrum_test_support::Gpu) -> (wgpu::Adapter, wgpu::Device, w
 }
 
 async fn render(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     scene: &SyntheticScene,
@@ -106,7 +106,7 @@ fn differing(a: &[u8], b: &[u8]) -> usize {
 fn equivalent(test_gpu: &thrum_test_support::Gpu, view: &SyntheticView, shadows: bool) -> usize {
     pollster::block_on(async {
         let (adapter, device, queue) = device(test_gpu);
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 41);
+        let capabilities = DeviceContext::capture(&adapter, &device, 41);
         let direct = Box::pin(render(
             &capabilities,
             &device,
@@ -290,7 +290,7 @@ fn frustum_pass_is_timed_within_the_scene_pass_budget() {
             return;
         };
         let adapter = test_gpu.adapter.clone();
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 41);
+        let capabilities = DeviceContext::capture(&adapter, &device, 41);
         let view = view([0.4, 0.1, 0.9], [0.7, 0.0, 0.5]);
         let mut counts = Vec::new();
         for culling in [CullMode::Direct, CullMode::Frustum] {
@@ -362,7 +362,7 @@ struct Sequence {
 
 impl Sequence {
     async fn new(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         scene: &SyntheticScene,
@@ -389,7 +389,7 @@ impl Sequence {
     /// unsubmitted, as a cancelled frame.
     async fn frame(
         &mut self,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         scene: &SyntheticScene,
         submit: bool,
@@ -478,7 +478,7 @@ fn occlusion_matches_direct_draw_through_cuts_recycled_rows_and_a_dropped_frame(
     #[cfg(target_os = "macos")]
     assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 41);
+        let capabilities = DeviceContext::capture(&adapter, &device, 41);
         // Grazing views along the grid occlude most of it; one sits inside
         // the cube layer (near-plane crossings), one looks away (empty).
         let grazing = view([-0.2, 0.05, 0.6], [1.0, 0.0, 0.45]);
@@ -574,7 +574,7 @@ async fn equal_depth_case(
     entering: usize,
 ) -> (Vec<u8>, Vec<u8>) {
     let (adapter, device, queue) = device(test_gpu);
-    let capabilities = DeviceCapabilities::capture(&adapter, &device, 43);
+    let capabilities = DeviceContext::capture(&adapter, &device, 43);
     let camera = view([0.0, 0.0, -1.5], [0.0, 0.0, 0.5]);
     let mut base = SyntheticScene::grid(2).expect("grid");
     base.view = camera;
@@ -680,7 +680,7 @@ async fn flush_tie(
     yaw: f32,
 ) -> (usize, usize) {
     let (adapter, device, queue) = device(test_gpu);
-    let capabilities = DeviceCapabilities::capture(&adapter, &device, 47);
+    let capabilities = DeviceContext::capture(&adapter, &device, 47);
     let (sin, cos) = yaw.sin_cos();
     let at = |offset: [f32; 3]| {
         let turned = [
@@ -823,7 +823,7 @@ fn stale_bits_after_a_swap_or_a_reveal_keep_direct_images() {
     #[cfg(target_os = "macos")]
     assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 53);
+        let capabilities = DeviceContext::capture(&adapter, &device, 53);
         let camera = view([0.0, 0.0, -1.5], [0.0, 0.0, 0.5]);
         let mut hidden = SyntheticScene::grid(2).expect("grid");
         hidden.view = camera;
@@ -922,7 +922,7 @@ fn the_depth_prepass_uses_the_forward_samples_after_a_scale_change() {
         return;
     };
     let (adapter, device, queue) = device(&gpu);
-    let caps = DeviceCapabilities::capture(&adapter, &device, 43);
+    let caps = DeviceContext::capture(&adapter, &device, 43);
     pollster::block_on(async {
         let camera = view([0.0, 0.0, 3.0], [0.0; 3]).with_reconstruction(true);
         let mut scene = SyntheticScene::grid(3).unwrap();

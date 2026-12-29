@@ -992,7 +992,7 @@ impl ShaderDevice for wgpu::Device {
     }
 }
 
-impl ShaderDevice for crate::runtime::DeviceSite {
+impl ShaderDevice for crate::runtime::PipelineDevice {
     fn create_wgsl_module(
         &self,
         desc: wgpu::ShaderModuleDescriptor<'_>,
@@ -1109,7 +1109,7 @@ pub(crate) fn compile_ray_batch(
     compile(device, "ray batch compute", source.into())
 }
 
-impl crate::runtime::DeviceSite {
+impl crate::runtime::PipelineDevice {
     /// Create a shader module and remember its WGSL identity during Metal preparation.
     pub fn create_shader_module(
         &self,

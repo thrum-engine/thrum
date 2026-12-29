@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use glam::{Mat4, Vec3};
 use thrum_asset::layout::VertexAttributes;
 use thrum_render::memory::MemoryTally;
-use thrum_render::runtime::{DeviceSite, PipelineInput};
+use thrum_render::runtime::{PipelineDevice, PipelineInput};
 
 use super::pictures::{Pictures, SIDE, VIEWS};
 use super::programs::{self, Bakers, Own};
@@ -34,7 +34,7 @@ pub struct PlantShape {
 /// What makes and binds plants, for as long as the device lasts.
 pub(super) struct Kit {
     pub(super) key: thrum_render::capabilities::DeviceGeneration,
-    pub(super) device: DeviceSite,
+    pub(super) device: PipelineDevice,
     pub(super) queue: wgpu::Queue,
     material: PipelineInput<wgpu::BindGroupLayout>,
     pub(super) bakers: Bakers,
@@ -49,7 +49,7 @@ pub(super) struct Kit {
 
 impl Kit {
     pub(super) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         queue: &wgpu::Queue,
         key: thrum_render::capabilities::DeviceGeneration,
     ) -> Self {
@@ -159,7 +159,7 @@ struct Sheet {
 }
 
 impl Sheet {
-    fn new(device: &DeviceSite, queue: &wgpu::Queue) -> Self {
+    fn new(device: &PipelineDevice, queue: &wgpu::Queue) -> Self {
         let sorts = programs::relief();
         let [near, far] = sorts.each_ref().map(|corners| u32::try_from(corners.len()));
         let (near, far) = (near.unwrap_or(0), far.unwrap_or(0));

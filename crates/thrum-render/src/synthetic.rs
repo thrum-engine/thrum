@@ -9,7 +9,7 @@
 use crate::abi::light::{DIRECTIONAL_BYTES, DirectionalLight};
 use crate::abi::{self, InstanceRecord, MaterialRecord, TextureClasses};
 use crate::atmosphere::{AtmospherePrepared, CloudPrepared, SunOpticalDepth};
-use crate::capabilities::{DeviceCapabilities, RayStructureSelection};
+use crate::capabilities::{DeviceContext, RayStructureSelection};
 pub use crate::capabilities::{
     HitRadianceSelection, LampShadowMethod, ShadowSelection, SunShadowMethod,
 };
@@ -328,13 +328,13 @@ impl SyntheticMeshes {
 const MESH_COORDINATE_LIMIT: f32 = 1e30;
 
 impl SyntheticScene {
-    pub(crate) fn ray_admission(&self, capabilities: &DeviceCapabilities) -> RayStructureSelection {
+    pub(crate) fn ray_admission(&self, capabilities: &DeviceContext) -> RayStructureSelection {
         self.ray_admission_with_contribution(capabilities, false)
     }
 
     pub(crate) fn ray_admission_with_contribution(
         &self,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         contribution_requests_hit_radiance: bool,
     ) -> RayStructureSelection {
         capabilities.resolve_ray_structure(
@@ -581,7 +581,7 @@ pub struct PreparedSynthetic {
     reductions: Vec<crate::capabilities::LightReduction>,
     wetness: Option<crate::wetness::PreparedWetness>,
     sun_path: Option<crate::sun_path::SunPathTarget>,
-    capabilities: DeviceCapabilities,
+    capabilities: DeviceContext,
     classes: TextureClasses,
     owner: Arc<()>,
     key: PipelineKey,
@@ -986,7 +986,7 @@ impl PreparedSynthetic {
         light: SyntheticLight,
         exposure: f32,
     ) -> Result<Self, RenderError> {
-        let capabilities = DeviceCapabilities::capture_device(device, generation);
+        let capabilities = DeviceContext::capture_device(device, generation);
         Self::prepare_with_capabilities(
             &capabilities,
             queue,
@@ -1010,7 +1010,7 @@ impl PreparedSynthetic {
         environment: PhotometricEnvironment,
         exposure: f32,
     ) -> Result<Self, RenderError> {
-        let capabilities = DeviceCapabilities::capture_device(device, generation);
+        let capabilities = DeviceContext::capture_device(device, generation);
         Self::prepare_with_capabilities(
             &capabilities,
             queue,
@@ -1028,7 +1028,7 @@ impl PreparedSynthetic {
     ///
     /// Refuses invalid authored quantities, view or GPU preparation.
     pub async fn prepare_with_capabilities(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         scene: &SyntheticScene,
         lighting: FrameLighting,
@@ -1048,7 +1048,7 @@ impl PreparedSynthetic {
     }
 
     pub(crate) async fn prepare_host_candidate(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         scene: &SyntheticScene,
         lighting: FrameLighting,
@@ -1071,7 +1071,7 @@ impl PreparedSynthetic {
     }
 
     /// Immutable facts shared by every preparation on this adapter generation.
-    pub fn capabilities(&self) -> &DeviceCapabilities {
+    pub fn capabilities(&self) -> &DeviceContext {
         &self.capabilities
     }
     pub(crate) fn fallback_exposure(&self) -> f32 {
@@ -2798,7 +2798,7 @@ mod tests {
     impl PreparedSynthetic {
         /// Prepare with each slot's mesh row selected: the bucket route.
         pub(in crate::synthetic) async fn prepare_selected(
-            capabilities: &DeviceCapabilities,
+            capabilities: &DeviceContext,
             queue: &wgpu::Queue,
             scene: &SyntheticScene,
             slots: Vec<mesh_arena::MeshId>,

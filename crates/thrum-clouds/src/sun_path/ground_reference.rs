@@ -1,7 +1,7 @@
 //! Opt-in ground-slice oracle for the submitted browser lifecycle check.
 
 use crate::{RowStamp, SunPath, WeatherMap};
-use thrum_render::runtime::DeviceSite;
+use thrum_render::runtime::PipelineDevice;
 
 #[derive(Clone)]
 pub(crate) struct GroundReference {
@@ -13,7 +13,7 @@ pub(crate) struct GroundReference {
 
 impl GroundReference {
     pub(crate) fn new(raw: &wgpu::Device, sun: &SunPath, weather: &WeatherMap) -> Self {
-        let device = DeviceSite::untracked(raw.clone());
+        let device = PipelineDevice::untracked(raw.clone());
         let use_textures = weather.volume.use_textures();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cloud ground reference"),

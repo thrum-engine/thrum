@@ -664,7 +664,7 @@ fn independent_hemisphere_integral_has_analytic_smith_limits() {
 
 #[cfg(native_pinned_metal)]
 fn attach_stage_harvest(
-    capabilities: &mut crate::capabilities::DeviceCapabilities,
+    capabilities: &mut crate::capabilities::DeviceContext,
 ) -> thrum_test_support::Scratch {
     let harvest = thrum_test_support::Scratch::new("atmosphere-reflection-stage-harvest");
     capabilities.set_metal_preparation(Some(crate::capabilities::metallib::Preparation::harvest(

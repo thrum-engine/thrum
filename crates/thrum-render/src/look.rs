@@ -27,7 +27,7 @@ use crate::{
     atmosphere::{Aerosol, AtmosphereFrame},
     capabilities::{
         AmbientOcclusionMethod, AmbientOcclusionRequest, AmbientOcclusionSelection,
-        CameraChainRequest, CameraChainSelection, CameraEffects, DeviceCapabilities,
+        CameraChainRequest, CameraChainSelection, CameraEffects, DeviceContext,
         GlobalIlluminationFallback, GlobalIlluminationMethod, GlobalIlluminationRequest,
         GlobalIlluminationSelection, HardwareFeature, HardwareRequest, LampShadowMethod,
         RayProvider, RayStructureSelection, Recipe, ReflectionsRequest, ReflectionsSelection,
@@ -57,7 +57,7 @@ pub enum Sampling {
 impl Sampling {
     /// The reconstruction to prepare on `capabilities`' device.
     #[must_use]
-    pub fn reconstruction(self, capabilities: &DeviceCapabilities) -> Reconstruction {
+    pub fn reconstruction(self, capabilities: &DeviceContext) -> Reconstruction {
         match self {
             Self::Spatial => Reconstruction::Off,
             Self::Taau => Reconstruction::Taau,

@@ -55,7 +55,7 @@ pub(super) fn transport_textures(
 }
 
 fn prepare_detail_noise(
-    device: &thrum_render::runtime::DeviceSite,
+    device: &thrum_render::runtime::PipelineDevice,
     seed: u32,
     accepted: Option<&Layer>,
 ) -> (Noise, Option<wgpu::CommandBuffer>) {
@@ -544,7 +544,7 @@ pub(super) fn overlay_source(
 }
 
 fn field_bindings(
-    device: &thrum_render::runtime::DeviceSite,
+    device: &thrum_render::runtime::PipelineDevice,
     weather: &WeatherMap,
     sun: &wgpu::Texture,
     placed_map: Option<&wgpu::Texture>,

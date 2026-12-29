@@ -147,7 +147,7 @@ var<private> wake_settings: WakeSettings;
         label: Some("wake curvature"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
-    let site = thrum_render::runtime::DeviceSite::untracked(device.clone());
+    let site = thrum_render::runtime::PipelineDevice::untracked(device.clone());
     let pipeline = site.compute(&wgpu::ComputePipelineDescriptor {
         label: Some("wake curvature"),
         layout: None,

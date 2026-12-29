@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use thrum_asset::Profile;
 use thrum_asset_gpu::{CookedAssets, CookedConfig, CookedSource, VolumePlacement};
 use thrum_cook::{CookConfig, Cooker, Durability, Quality};
-use thrum_render::capabilities::DeviceCapabilities;
+use thrum_render::capabilities::DeviceContext;
 use thrum_render::present::SurfaceProfile;
 use thrum_render::runtime::SubmittedImage;
 use thrum_render::runtime::{FrameConfig, FrameHost, SurfaceOutput};
@@ -121,7 +121,7 @@ fn metal_cooked_volume_w3_uses_production_forward_reactive_attachment() {
         let adapter = test_gpu.adapter.clone();
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
         let (device, queue) = test_gpu.portable(Some(wgpu::Features::empty()));
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 1);
+        let capabilities = DeviceContext::capture(&adapter, &device, 1);
         for recipe in ["portable", "apple-tile"] {
             let caps = capabilities
                 .clone()

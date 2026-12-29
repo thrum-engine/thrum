@@ -5,7 +5,7 @@ use thrum_test_support::clock::ResidentClock;
 
 use thrum_core::sim::WorldLifecycle;
 use thrum_render::{
-    capabilities::DeviceCapabilities, present::SurfaceProfile, synthetic::DisplayOverlay,
+    capabilities::DeviceContext, present::SurfaceProfile, synthetic::DisplayOverlay,
 };
 
 use super::{
@@ -16,7 +16,7 @@ use super::{
 struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    capabilities: DeviceCapabilities,
+    capabilities: DeviceContext,
     target: wgpu::Texture,
 }
 

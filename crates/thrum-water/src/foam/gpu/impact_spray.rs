@@ -3,7 +3,7 @@
 use super::{FAN_COUNT, IMPACT_LIMIT};
 use crate::interaction::Kick;
 use bytemuck::{Pod, Zeroable};
-use thrum_render::{binding, contribution::EffectTime, runtime::DeviceSite};
+use thrum_render::{binding, contribution::EffectTime, runtime::PipelineDevice};
 use thrum_water_model::Map;
 
 const LIFE: f32 = 1.08;
@@ -136,7 +136,7 @@ pub(crate) struct ImpactSpray {
 }
 
 impl ImpactSpray {
-    pub(crate) fn new(device: &DeviceSite, wind: [f32; 2]) -> Self {
+    pub(crate) fn new(device: &PipelineDevice, wind: [f32; 2]) -> Self {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("still water impact launches"),
             size: size_of::<Group>() as u64,

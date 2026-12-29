@@ -139,7 +139,7 @@ pub(crate) struct DisplayReferredStage {
 
 impl DisplayReferredStage {
     /// The 8-bit transfer, dithered by less than half a code for a lit 2D scene only.
-    pub(crate) fn new(device: &crate::runtime::DeviceSite, dither: bool) -> Self {
+    pub(crate) fn new(device: &crate::runtime::PipelineDevice, dither: bool) -> Self {
         let shader = crate::shaders::Shader::DisplayReferred.compile(device, DISPLAY_REFERRED_PASS);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(DISPLAY_REFERRED_PASS),
@@ -381,7 +381,7 @@ impl PreparedPreToneInput {
 impl Tone {
     /// The bindings of a lens follow the plain ones, those of the glow follow them, and those of a game's
     /// own hand come last.
-    fn new(device: &crate::runtime::DeviceSite, text: &Text, glow: bool) -> Self {
+    fn new(device: &crate::runtime::PipelineDevice, text: &Text, glow: bool) -> Self {
         let filtered = !matches!(text, Text::Plain);
         let mut entries = vec![
             binding::texture(
@@ -501,7 +501,7 @@ impl Tone {
 
 impl SdrToneStage {
     pub(super) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         key: PipelineKey,
         lens: Option<LensShader>,
         (picture, marked): (Option<crate::hook::PictureShaders>, bool),
@@ -823,7 +823,7 @@ impl SdrToneStage {
 }
 
 fn display_pipeline(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     shader: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
     label: &str,
@@ -832,7 +832,7 @@ fn display_pipeline(
 }
 
 fn display_pipeline_entry(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     shader: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
     label: &str,

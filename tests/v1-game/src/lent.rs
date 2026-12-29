@@ -34,7 +34,7 @@ struct Binding {
 pub struct LentDiagnostic {
     lease: ProductLease,
     witness: Arc<Mutex<LentWitness>>,
-    device: Option<thrum_render::runtime::DeviceSite>,
+    device: Option<thrum_render::runtime::PipelineDevice>,
     pipelines: Vec<thrum_render::runtime::ComputePipeline>,
     bindings: Vec<Binding>,
     committed: Vec<(u64, u64)>,

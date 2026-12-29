@@ -25,7 +25,7 @@ pub(super) struct ReflectionChain {
 
 impl ReflectionChain {
     pub(super) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         reflection: &ReflectionPrepared,
         tags: Option<&wgpu::Buffer>,
     ) -> Self {
@@ -209,7 +209,7 @@ fn view(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
 }
 
 fn pipeline(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     label: &str,
     entry: &str,
     source: Shader,

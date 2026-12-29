@@ -8,7 +8,7 @@ mod reflection;
 mod sun;
 use crate::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene},
 };
 
@@ -50,7 +50,7 @@ fn metal_contribution_compiles_all_lent_operations_and_observes_environment_repl
         };
         let adapter = test_gpu.adapter.clone();
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 120);
+        let capabilities = DeviceContext::capture(&adapter, &device, 120);
         let scene = SyntheticScene::grid(1).unwrap();
         let frame = AtmosphereFrame::new([0.0, 1.0, 0.0], 127_000.0, [1.0; 3], 2.0, 1)
             .unwrap()
@@ -185,8 +185,7 @@ fn metal_contribution_compiles_all_lent_operations_and_observes_environment_repl
         let (replacement_device, replacement_queue) =
             crate::test_device::portable(&test_gpu.fresh_adapter(), Some(wgpu::Features::empty()))
                 .await;
-        let replacement_capabilities =
-            DeviceCapabilities::capture(&adapter, &replacement_device, 121);
+        let replacement_capabilities = DeviceContext::capture(&adapter, &replacement_device, 121);
         let replacement = PreparedSynthetic::prepare_with_capabilities(
             &replacement_capabilities,
             &replacement_queue,

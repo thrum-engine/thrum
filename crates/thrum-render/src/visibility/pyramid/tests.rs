@@ -200,7 +200,7 @@ pub(in crate::visibility) fn build(
     depth: &wgpu::TextureView,
     extent: [u32; 2],
 ) -> PyramidTarget {
-    let prepared = PyramidPrepared::new(&crate::runtime::DeviceSite::untracked(
+    let prepared = PyramidPrepared::new(&crate::runtime::PipelineDevice::untracked(
         wgpu::Device::clone(device),
     ));
     let target = prepared.target(device, depth, extent);

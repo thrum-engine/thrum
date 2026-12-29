@@ -25,7 +25,7 @@ fn triangle(scale: f32) -> SyntheticMesh {
 }
 
 async fn row_host(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     extent: [u32; 2],
     mesh: SyntheticMesh,
@@ -81,7 +81,7 @@ fn detached_extent_keeps_ready_rows_and_commits_after_candidate_preparation() {
     else {
         return;
     };
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         for committed in [false, true] {
             let (mut live, rows) = row_host(&caps, &queue, [64, 64], triangle(0.2)).await;
@@ -171,7 +171,7 @@ impl SceneSource<SourceTick> for LiveSource {
 }
 
 async fn live_host(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     meshes: Vec<SyntheticMesh>,
     source: LiveSource,
@@ -210,10 +210,7 @@ async fn live_host(
 
 /// Meshes, materials and a picture's own row that arrive while the game runs
 /// draw exactly as they do in a scene prepared with all of them.
-async fn a_running_scene_draws_what_a_prepared_one_does(
-    caps: &DeviceCapabilities,
-    queue: &wgpu::Queue,
-) {
+async fn a_running_scene_draws_what_a_prepared_one_does(caps: &DeviceContext, queue: &wgpu::Queue) {
     // The second mesh is larger than one frame may write.
     let mut dense = triangle(0.5);
     let corners = dense.vertices.clone();

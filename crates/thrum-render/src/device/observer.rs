@@ -3,17 +3,17 @@ use thrum_core::noted::Notes;
 
 /// Only pipeline construction touches the observer. No submitted draw takes its lock.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Observer(Arc<Mutex<Notes>>);
+pub(crate) struct Observer(Arc<Mutex<Notes>>);
 
 impl Observer {
-    pub(super) fn follow(&self, run: &Notes) {
+    pub(crate) fn follow(&self, run: &Notes) {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone_from(run);
     }
 
-    pub(super) fn current(&self) -> Notes {
+    pub(crate) fn current(&self) -> Notes {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

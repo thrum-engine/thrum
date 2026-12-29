@@ -14,7 +14,7 @@ use thrum_app::{
     offscreen::Offscreen,
 };
 use thrum_render::{
-    capabilities::{DeviceCapabilities, DeviceRecipe, OpenedDevice},
+    capabilities::{DeviceContext, DeviceRecipe, OpenedDevice},
     runtime::CaptureLimits,
 };
 
@@ -358,7 +358,7 @@ fn drain(
 fn essentials(
     game: CrowdView,
     count: u32,
-    (device, capabilities, queue): (&wgpu::Device, &DeviceCapabilities, &wgpu::Queue),
+    (device, capabilities, queue): (&wgpu::Device, &DeviceContext, &wgpu::Queue),
     extent: [u32; 2],
     output: &Path,
     run_id: &str,

@@ -15,9 +15,7 @@ use thrum_core::{
     sim::{SnapshotId, WorldAdvance, WorldPublication},
 };
 use thrum_render::{
-    capabilities::{
-        DeviceCapabilities, DeviceProfile, DeviceRecipe, DeviceRestriction, OpenedDevice,
-    },
+    capabilities::{DeviceContext, DeviceProfile, DeviceRecipe, DeviceRestriction, OpenedDevice},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
@@ -430,7 +428,7 @@ pub(super) async fn replacement_device(
     instance: &wgpu::Instance,
     generation: u64,
     recipe: thrum_render::capabilities::Recipe,
-) -> Result<(wgpu::Device, wgpu::Queue, DeviceCapabilities), String> {
+) -> Result<(wgpu::Device, wgpu::Queue, DeviceContext), String> {
     let OpenedDevice {
         device: replacement,
         queue: replacement_queue,
@@ -465,7 +463,7 @@ pub(super) async fn replacement_device(
 pub async fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     instance: &wgpu::Instance,
 ) -> Result<String, String> {
     let source = SourceTick {

@@ -3,7 +3,7 @@ use thrum_land::{Page, Paint, TILE_SIDE};
 use thrum_render::{
     contribution::{CasterTargets, SceneShadowSurface, SceneSurface, SecondarySceneSurface},
     memory::MemoryTally,
-    runtime::{ComputePipeline, DeviceSite, PipelineInput, RenderPipeline},
+    runtime::{ComputePipeline, PipelineDevice, PipelineInput, RenderPipeline},
 };
 
 use crate::{
@@ -554,14 +554,14 @@ const SQUARES: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
 
 /// What the programs that shade the ground of one view are compiled for.
 struct Shading<'a> {
-    device: &'a DeviceSite,
+    device: &'a PipelineDevice,
     module: PipelineInput<wgpu::ShaderModule>,
     layout: PipelineInput<wgpu::PipelineLayout>,
 }
 
 impl<'a> Shading<'a> {
     fn new(
-        device: &'a DeviceSite,
+        device: &'a PipelineDevice,
         source: String,
         [view, light]: [&wgpu::BindGroupLayout; 2],
         bindings: &Bindings,
@@ -695,7 +695,7 @@ impl Programs {
 }
 
 impl Mirrored {
-    fn new(device: &DeviceSite, view: &SecondarySceneSurface<'_>, bindings: &Bindings) -> Self {
+    fn new(device: &PipelineDevice, view: &SecondarySceneSurface<'_>, bindings: &Bindings) -> Self {
         let shading = Shading::new(
             device,
             mirrored_source(view.shader_source, view.shader_config),
@@ -723,7 +723,7 @@ impl Mirrored {
 }
 
 fn caster(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     shadow: &SceneShadowSurface<'_>,
     bindings: &Bindings,
 ) -> RenderPipeline {
@@ -765,7 +765,7 @@ fn caster(
 }
 
 /// The program that paints, which no scene changes.
-fn painter(device: &DeviceSite, bindings: &Bindings) -> ComputePipeline {
+fn painter(device: &PipelineDevice, bindings: &Bindings) -> ComputePipeline {
     compute(
         device,
         "ground paint",
@@ -777,7 +777,7 @@ fn painter(device: &DeviceSite, bindings: &Bindings) -> ComputePipeline {
 
 /// A program that computes.
 pub(crate) fn compute(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     label: &str,
     source: String,
     layouts: &[&wgpu::BindGroupLayout],
@@ -805,7 +805,7 @@ pub(crate) fn compute(
 
 /// What lasts as long as the device.
 pub(crate) struct Kit {
-    pub(crate) device: DeviceSite,
+    pub(crate) device: PipelineDevice,
     pub(crate) queue: wgpu::Queue,
     pub(crate) bindings: Bindings,
     painter: ComputePipeline,
@@ -821,7 +821,7 @@ pub(crate) const CORNERS: u32 = (PATCH * PATCH * 6).cast_unsigned();
 pub(crate) const WALL: u32 = (PATCH * 6).cast_unsigned();
 
 impl Kit {
-    pub(crate) fn new(device: &DeviceSite, queue: &wgpu::Queue) -> Self {
+    pub(crate) fn new(device: &PipelineDevice, queue: &wgpu::Queue) -> Self {
         let bindings = Bindings::new(device);
         let painter = painter(device, &bindings);
         let grid = device.create_buffer(&wgpu::BufferDescriptor {

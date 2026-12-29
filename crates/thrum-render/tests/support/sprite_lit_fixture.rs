@@ -211,7 +211,7 @@ pub(crate) fn scene(lighting: Option<SpriteLighting>) -> SpriteScene {
 }
 
 pub(crate) fn host(
-    caps: &thrum_render::capabilities::DeviceCapabilities,
+    caps: &thrum_render::capabilities::DeviceContext,
     queue: &wgpu::Queue,
     source: Lit,
     lighting: Option<SpriteLighting>,
@@ -221,7 +221,7 @@ pub(crate) fn host(
 }
 
 pub(crate) fn host_at(
-    caps: &thrum_render::capabilities::DeviceCapabilities,
+    caps: &thrum_render::capabilities::DeviceContext,
     queue: &wgpu::Queue,
     extent: [u32; 2],
     source: Lit,

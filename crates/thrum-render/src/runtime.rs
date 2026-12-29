@@ -21,7 +21,7 @@ use crate::command_recording::{self, Clock};
 pub use crate::command_recording::{CommandRecording, NativeRecording, RecordingSpan};
 use crate::contribution::{ContributionPasses, FeatureEntry};
 use crate::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     error::RenderError,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::{PresentError, PresentationBinding, SurfacePresenter, SurfaceProfile},
@@ -35,12 +35,7 @@ use crate::{
 use preparation::{FrameTarget, PreparedRenderer};
 use thrum_core::sim::{WorldAdvance, WorldPublication};
 
-#[cfg(feature = "creation-counters")]
-mod creation;
-#[cfg(not(feature = "creation-counters"))]
-mod creation_off;
-#[cfg(not(feature = "creation-counters"))]
-use creation_off as creation;
+use crate::device::creation;
 mod account;
 mod admission_trace;
 mod between;
@@ -64,13 +59,11 @@ mod interface;
 mod leave_out;
 mod pick;
 mod picture_part;
-pub use picture_part::PicturePart;
-mod preparation_inputs;
+pub use crate::device::PipelineInput;
 pub use governor::GovernorFrame;
 use interface::prepare_interface;
-pub use preparation_inputs::PipelineInput;
+pub use picture_part::PicturePart;
 mod native_provider;
-mod observer;
 mod pipeline;
 mod preparation;
 mod presentation;
@@ -93,7 +86,7 @@ pub use creation::{
     CreationCounts, CreationPhase, CreationReport, CreationRow, CreationViolation, Instrumentation,
     NativeCreationRow, NativeSites, PipelineKind, PipelineRow,
 };
-pub use creation::{CreationRegion, DeviceSite};
+pub use creation::{CreationRegion, PipelineDevice};
 pub use device::{DevicePrepareInputs, PreparedDevice};
 pub use extent::FrameExtent;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1233,7 +1226,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     }
 
     /// Capability record for the active device generation.
-    pub fn device_capabilities(&self) -> &DeviceCapabilities {
+    pub fn device_capabilities(&self) -> &DeviceContext {
         self.prepared.capabilities()
     }
 
@@ -1323,7 +1316,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     /// # Errors
     /// Returns invalid extent, initial publication or GPU preparation failure.
     pub async fn new(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         config: FrameConfig,
         world: W,
@@ -1351,7 +1344,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     /// # Errors
     /// Returns invalid extent, initial publication or GPU preparation failure.
     pub async fn new_preparing(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         config: FrameConfig,
         mut world: W,
@@ -1458,7 +1451,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     /// # Errors
     /// Refuses named 3D-only requests and invalid initial world, sheet or surface inputs.
     pub async fn new_2d(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         config: FrameConfig,
         world: W,
@@ -1486,7 +1479,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     /// # Errors
     /// Refuses named 3D-only requests and invalid initial world, sheet or surface inputs.
     pub async fn new_2d_preparing(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         config: FrameConfig,
         mut world: W,
@@ -1502,8 +1495,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         if let Some(mode) = requests.culling {
             return Err(FrameError::SpriteCulling(mode));
         }
-        DeviceCapabilities::no_reconstructor(requests.reconstruction)?;
-        DeviceCapabilities::no_camera_chain(requests.camera_chain)?;
+        DeviceContext::no_reconstructor(requests.reconstruction)?;
+        DeviceContext::no_camera_chain(requests.camera_chain)?;
         let extent = config
             .surface
             .map_or(config.render_extent, |profile| profile.extent);
@@ -1577,7 +1570,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     }
 
     fn from_prepared(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         render_extent: [u32; 2],
         world: W,

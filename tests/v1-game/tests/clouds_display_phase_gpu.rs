@@ -28,7 +28,7 @@ fn complete(host: &mut Host, device: &wgpu::Device) -> FrameSample {
 fn ramp_mapping_uses_predicted_ticks_and_repeated_ticks_write_no_products() {
     use thrum_cloud_model::{Parameters, State};
     use thrum_clouds::{SunPath, WeatherMap};
-    use thrum_render::{contribution::EffectTime, runtime::DeviceSite};
+    use thrum_render::{contribution::EffectTime, runtime::PipelineDevice};
     let Some(test_gpu) = thrum_test_support::gpu(
         "ramp_mapping_uses_predicted_ticks_and_repeated_ticks_write_no_products",
         Some(wgpu::Backend::Metal),
@@ -37,7 +37,7 @@ fn ramp_mapping_uses_predicted_ticks_and_repeated_ticks_write_no_products() {
     };
     pollster::block_on(async {
         let (_, device, queue, _) = support::device(&test_gpu, "portable", false);
-        let site = DeviceSite::untracked(device.clone());
+        let site = PipelineDevice::untracked(device.clone());
         let config = support::quick_maps();
         let mut weather = WeatherMap::new(
             &site,

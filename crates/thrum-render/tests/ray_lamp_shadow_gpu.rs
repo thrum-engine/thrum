@@ -51,7 +51,7 @@ mod metal {
     fn first_picture_with_six_lamps_is_discarded(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        caps: &thrum_render::capabilities::DeviceCapabilities,
+        caps: &thrum_render::capabilities::DeviceContext,
     ) {
         let wall = fixture::box_at(1, Vec3::new(0.0, 0.6, 1.0), Vec3::new(0.8, 0.6, 0.1));
         let mut scene = fixture::scene(Vec3::ZERO, &[wall]);
@@ -85,7 +85,7 @@ mod metal {
     fn moving_a_wall_clears_its_old_shadow(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        caps: &thrum_render::capabilities::DeviceCapabilities,
+        caps: &thrum_render::capabilities::DeviceContext,
     ) {
         let wall = |x| fixture::box_at(1, Vec3::new(x, 0.55, 1.0), Vec3::new(0.23, 0.4, 0.1));
         let mut scene = fixture::scene(Vec3::ZERO, &[wall(0.0)]);
@@ -136,7 +136,7 @@ mod metal {
     fn walls_stop_lamps(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        caps: &thrum_render::capabilities::DeviceCapabilities,
+        caps: &thrum_render::capabilities::DeviceContext,
         method: LampShadowMethod,
     ) {
         let source = Vec3::new(0.0, 1.0, 2.0);
@@ -187,7 +187,7 @@ mod metal {
     fn wall_outside_camera_and_sun_volumes_still_casts(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        caps: &thrum_render::capabilities::DeviceCapabilities,
+        caps: &thrum_render::capabilities::DeviceContext,
     ) {
         // See the receiver at the edge of the camera-centred height map.
         // The wall and the lamp are just past that edge, within a local light's reach.
@@ -265,7 +265,7 @@ mod metal {
     fn mirrored_receiver_keeps_its_exposed_lamp_light(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        caps: &thrum_render::capabilities::DeviceCapabilities,
+        caps: &thrum_render::capabilities::DeviceContext,
     ) {
         let mut scene = fixture::scene(Vec3::ZERO, &[]);
         scene.local_lights = vec![lamp(Vec3::new(0.4, 1.0, -0.3), 4.0, [500.0; 3])];
@@ -298,7 +298,7 @@ mod metal {
     fn a_long_lamp_beside_a_wall_lights_its_own_side_only(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        caps: &thrum_render::capabilities::DeviceCapabilities,
+        caps: &thrum_render::capabilities::DeviceContext,
     ) {
         let at = Vec3::new(0.0, 0.1, 1.0);
         let half = Vec3::new(0.5, 0.03, 0.03);

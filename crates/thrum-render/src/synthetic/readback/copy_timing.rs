@@ -1,6 +1,6 @@
 //! A dependency-ordered GPU upper bracket for a blit on stage-counter GPUs.
 use crate::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     timing::{GpuTimings, TimingError},
 };
 
@@ -18,7 +18,7 @@ pub(crate) struct CopyTiming {
 
 impl CopyTiming {
     pub(crate) fn prepare(
-        cap: &DeviceCapabilities,
+        cap: &DeviceContext,
         queue: &wgpu::Queue,
         slots: usize,
     ) -> Result<Vec<Self>, TimingError> {
@@ -46,7 +46,7 @@ impl CopyTiming {
     }
 
     fn new(
-        cap: &DeviceCapabilities,
+        cap: &DeviceContext,
         queue: &wgpu::Queue,
         pipeline: &crate::runtime::ComputePipeline,
     ) -> Result<Self, TimingError> {

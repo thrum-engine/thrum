@@ -10,7 +10,7 @@ fn a_dark_window_sleeps_and_the_first_sunlit_submission_refreshes_it() {
         optics::{EXTENT, Rig, attach, camera, water_with_spectrum},
     };
     use thrum_render::{
-        atmosphere::AtmosphereFrame, capabilities::DeviceCapabilities, synthetic::FrameLighting,
+        atmosphere::AtmosphereFrame, capabilities::DeviceContext, synthetic::FrameLighting,
     };
     use thrum_sea_model::{Cascade, Spectrum};
     use thrum_test_support::readback::{Mip, texture};
@@ -23,7 +23,7 @@ fn a_dark_window_sleeps_and_the_first_sunlit_submission_refreshes_it() {
         thrum_test_support::Profile::Portable,
         &thrum_test_support::Restriction::default(),
     );
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     let light = |y| {
         FrameLighting::Atmosphere(
             AtmosphereFrame::new([0.3, y, 0.5], 80_000.0, [1.0; 3], 1.0, 1).expect("Sun"),

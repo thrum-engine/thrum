@@ -4,7 +4,7 @@
 
 use super::super::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView};
 use super::*;
-use crate::capabilities::DeviceCapabilities;
+use crate::capabilities::DeviceContext;
 use crate::contribution::FeatureEntry;
 use crate::visibility;
 
@@ -52,7 +52,7 @@ fn the_grazing_view_hides_slots_and_replays_its_visible_set() {
             return;
         };
         let adapter = gpu.adapter;
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 41);
+        let capabilities = DeviceContext::capture(&adapter, &device, 41);
         let view = grazing();
         let mut counts = Vec::new();
         for mode in [CullMode::Frustum, CullMode::Occlusion] {
@@ -314,7 +314,7 @@ fn the_depth_prepass_writes_the_forward_depth_of_the_same_list() {
             return;
         };
         let adapter = gpu.adapter;
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 41);
+        let capabilities = DeviceContext::capture(&adapter, &device, 41);
         for (origin, two_sided) in [[0.0; 3], FAR_ORIGIN]
             .into_iter()
             .flat_map(|origin| [(origin, false), (origin, true)])
@@ -418,7 +418,7 @@ fn an_entering_slot_on_a_tie_is_drawn_by_the_final_list_alone() {
             return;
         };
         let adapter = gpu.adapter;
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 41);
+        let capabilities = DeviceContext::capture(&adapter, &device, 41);
         let lighting = FrameLighting::Diagnostic(SyntheticLight::default());
         let mut cases = Vec::new();
         for entering in [0_usize, 1] {
@@ -665,7 +665,7 @@ impl FeatureEntry for Veil {
 /// the end of forward when `veiled`. Returns each frame's pixels and final
 /// list count (`None` for Direct).
 async fn veiled_frames(
-    (capabilities, device, queue): (&DeviceCapabilities, &wgpu::Device, &wgpu::Queue),
+    (capabilities, device, queue): (&DeviceContext, &wgpu::Device, &wgpu::Queue),
     scene: &SyntheticScene,
     veiled: bool,
 ) -> Vec<(Vec<u8>, Option<u32>)> {
@@ -762,7 +762,7 @@ fn a_blended_contribution_stays_on_top_while_occlusion_hides_a_slot() {
             return;
         };
         let adapter = gpu.adapter;
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 41);
+        let capabilities = DeviceContext::capture(&adapter, &device, 41);
         let gpu = (&capabilities, &device, &queue);
         let mut scene = SyntheticScene::grid(2).expect("grid");
         scene.view = SyntheticView::perspective(

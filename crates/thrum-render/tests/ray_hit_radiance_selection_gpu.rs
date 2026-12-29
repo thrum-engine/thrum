@@ -147,7 +147,7 @@ fn hit_radiance_selection_fallback_and_device_replacement() {
     let lighting =
         FrameLighting::Atmosphere(AtmosphereFrame::new(sun, 80_000.0, [1.0; 3], 40.0, 1).unwrap());
 
-    let make_host = |caps: &thrum_render::capabilities::DeviceCapabilities,
+    let make_host = |caps: &thrum_render::capabilities::DeviceContext,
                      queue: &wgpu::Queue| {
         let scene = SyntheticScene::grid(1).expect("grid");
         pollster::block_on(FrameHost::new(

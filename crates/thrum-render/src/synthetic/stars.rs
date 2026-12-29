@@ -45,7 +45,7 @@ pub(super) struct StarTarget {
 
 impl StarPrepared {
     pub(super) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         records: &[[f32; 4]],
         max_storage_bytes: u64,
         light: &DirectionalLight,

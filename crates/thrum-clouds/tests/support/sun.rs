@@ -1,7 +1,7 @@
 use std::{io::Write as _, time::Duration};
 use thrum_cloud_model::{Density, Field, Sample, State};
 use thrum_clouds::{SunLevel, SunPath, SunProfile, WeatherMap};
-use thrum_render::{contribution::EffectTime, runtime::DeviceSite};
+use thrum_render::{contribution::EffectTime, runtime::PipelineDevice};
 mod continuity;
 
 fn next_time(state: &mut State) -> EffectTime {
@@ -25,7 +25,7 @@ fn next_time(state: &mut State) -> EffectTime {
 pub(super) fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    site: &DeviceSite,
+    site: &PipelineDevice,
     field: &Field,
     weather: &mut WeatherMap,
     state: &mut State,
@@ -220,7 +220,7 @@ pub(super) fn run(
 pub(super) fn check_continuity(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    site: &DeviceSite,
+    site: &PipelineDevice,
     field: &Field,
     weather: &mut WeatherMap,
     state: &mut State,
@@ -277,7 +277,12 @@ fn witness_camera(field: &Field, state: &State) -> [f64; 2] {
     camera
 }
 
-fn clear_sky(device: &wgpu::Device, queue: &wgpu::Queue, site: &DeviceSite, profile: &SunProfile) {
+fn clear_sky(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    site: &PipelineDevice,
+    profile: &SunProfile,
+) {
     let (model, types) = super::data();
     let mut weather =
         WeatherMap::new(site, 7, model, types, super::weather_profile()).expect("clear map");

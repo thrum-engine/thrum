@@ -30,7 +30,7 @@ pub(super) struct TransformHistory {
 
 impl TransformHistory {
     pub(super) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         queue: &wgpu::Queue,
         instances: &wgpu::Buffer,
         mesh_vertices: &wgpu::Buffer,
@@ -128,7 +128,7 @@ impl TransformHistory {
     /// Keep this candidate's history/instance buffers, but sample the inherited arena.
     pub(super) fn rebind_mesh_vertices(
         &mut self,
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         instances: &wgpu::Buffer,
         vertices: &wgpu::Buffer,
     ) {
@@ -246,7 +246,7 @@ impl TransformHistory {
 }
 
 fn read_groups(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     layout: &wgpu::BindGroupLayout,
     instances: &wgpu::Buffer,
     buffers: &[wgpu::Buffer; 2],

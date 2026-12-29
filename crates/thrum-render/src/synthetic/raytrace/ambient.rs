@@ -21,7 +21,7 @@ use crate::{
     },
     pass_key::{PassKey, PipelineRole},
     records::AmbientFrame,
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
     shaders::wgsl,
 };
 
@@ -135,7 +135,7 @@ pub(crate) fn shader_source() -> String {
 }
 
 impl Pipelines {
-    fn new(device: &DeviceSite) -> Self {
+    fn new(device: &PipelineDevice) -> Self {
         let uniform = binding::uniform(0, COMPUTE, FRAME_BYTES);
         let entries = [
             vec![
@@ -258,7 +258,7 @@ impl Ambient {
     const EXTENT: &str = "Ambient occlusion extent";
     const SETTLE: &str = "Ambient occlusion settle length";
 
-    pub(in crate::synthetic) fn new(device: &DeviceSite, radius: f32) -> Self {
+    pub(in crate::synthetic) fn new(device: &PipelineDevice, radius: f32) -> Self {
         let knob = |name: &str, effect, value, range, governor_steps| QualityKnob {
             name: name.into(),
             effect,

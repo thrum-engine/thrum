@@ -5,15 +5,15 @@
 /// builds [`render`](Self::render) and [`compute`](Self::compute) call
 /// wgpu directly unless the Mac launch selects offline Metal stages.
 #[derive(Clone, Debug)]
-pub struct DeviceSite(
+pub struct PipelineDevice(
     wgpu::Device,
     super::observer::Observer,
     #[cfg(native_pinned_metal)]
     Option<std::sync::Arc<crate::capabilities::metallib::PipelinePreparation>>,
 );
 
-impl DeviceSite {
-    pub(super) fn observer(&self) -> &super::observer::Observer {
+impl PipelineDevice {
+    pub(crate) fn observer(&self) -> &super::observer::Observer {
         &self.1
     }
 
@@ -128,7 +128,7 @@ impl DeviceSite {
     }
 }
 
-impl std::ops::Deref for DeviceSite {
+impl std::ops::Deref for PipelineDevice {
     type Target = wgpu::Device;
 
     #[inline]

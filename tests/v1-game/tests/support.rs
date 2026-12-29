@@ -63,7 +63,7 @@ pub(crate) fn device(
     wgpu::Instance,
     wgpu::Device,
     wgpu::Queue,
-    thrum_render::capabilities::DeviceCapabilities,
+    thrum_render::capabilities::DeviceContext,
 ) {
     let (device, queue, caps) = gpu
         .device_with_hardware(

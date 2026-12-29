@@ -1986,7 +1986,7 @@ pub(crate) fn world_box(
 }
 
 fn shadow_pipeline(
-    device: &thrum_render::runtime::DeviceSite,
+    device: &thrum_render::runtime::PipelineDevice,
     surface: &SceneShadowSurface<'_>,
 ) -> thrum_render::runtime::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

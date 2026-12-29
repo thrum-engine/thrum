@@ -30,7 +30,7 @@ pub(crate) fn previous_pow2(n: u32) -> u32 {
 }
 
 impl PyramidPrepared {
-    pub(crate) fn new(device: &crate::runtime::DeviceSite) -> Self {
+    pub(crate) fn new(device: &crate::runtime::PipelineDevice) -> Self {
         let storage = binding::storage_texture(
             1,
             wgpu::ShaderStages::COMPUTE,

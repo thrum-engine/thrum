@@ -6,7 +6,7 @@ use crate::{
         AtmosphereFrame,
         reflection::{ReflectionFilter, tests as reference},
     },
-    capabilities::{DeviceCapabilities, DeviceProfile, DeviceRestriction},
+    capabilities::{DeviceContext, DeviceProfile, DeviceRestriction},
     synthetic::{FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene},
     test_device::{Opened, open},
 };
@@ -30,7 +30,7 @@ fn metal_facet_reflection_follows_overlay_directions_with_other_light_held() {
     else {
         return;
     };
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 140);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 140);
     let mut scene = SyntheticScene::grid(1).unwrap();
     scene.sky_overlay = true;
     let frame = AtmosphereFrame::new([0.0, 1.0, 0.0], 90_000.0, [1.0; 3], 2.0, 1).unwrap();
@@ -157,7 +157,7 @@ fn metal_h5_lent_reflection_direction_roughness_source_night_and_exposure() {
         };
         let adapter = gpu.adapter;
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let caps = DeviceCapabilities::capture(&adapter, &device, 140);
+        let caps = DeviceContext::capture(&adapter, &device, 140);
         let scene = SyntheticScene::grid(1).unwrap();
         let frame = AtmosphereFrame::new([1.0, 0.0, 0.0], 1.0, [1.0; 3], 2.0, 1).unwrap();
         let mut prepared = PreparedSynthetic::prepare_with_capabilities(

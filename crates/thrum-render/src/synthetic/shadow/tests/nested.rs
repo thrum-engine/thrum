@@ -463,7 +463,7 @@ fn sun_cascades_gpu_thin_post_with_wide_arms_is_excluded() {
 
 #[test]
 fn sun_cascades_gpu_review_cactus_uses_width_in_every_drawing() {
-    use crate::capabilities::{DeviceCapabilities, DeviceProfile};
+    use crate::capabilities::{DeviceContext, DeviceProfile};
     use crate::synthetic::FrameLighting;
     use crate::synthetic::tests::support::{NO_FEATURES, drawn_instances, sun_depth_differences};
     use crate::visibility::CullMode;
@@ -480,7 +480,7 @@ fn sun_cascades_gpu_review_cactus_uses_width_in_every_drawing() {
     };
     #[cfg(target_os = "macos")]
     assert_eq!(gpu.adapter.get_info().backend, wgpu::Backend::Metal);
-    let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 29);
+    let capabilities = DeviceContext::capture(&gpu.adapter, &device, 29);
     let mut scene = scene(1);
     scene.instances[0] = InstanceRecord::identity(0, 0);
     scene.meshes = Some(Arc::new(SyntheticMeshes {

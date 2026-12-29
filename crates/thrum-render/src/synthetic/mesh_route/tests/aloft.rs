@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::{EXTENT, Gpu, OffscreenTarget, place};
-use crate::capabilities::DeviceCapabilities;
+use crate::capabilities::DeviceContext;
 use crate::synthetic::{
     FrameLighting, PreparedSynthetic, SyntheticLight, SyntheticMeshChoice, SyntheticMeshes,
     SyntheticScene, SyntheticView, shadow,
@@ -102,7 +102,7 @@ fn sun_cascades_gpu_aloft_casters_draw_into_cascades_only() {
         return;
     };
     let gpu = Gpu {
-        capabilities: DeviceCapabilities::capture(&admitted.adapter, &device, 41),
+        capabilities: DeviceContext::capture(&admitted.adapter, &device, 41),
         device,
         queue,
     };

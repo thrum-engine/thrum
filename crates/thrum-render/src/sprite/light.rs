@@ -230,7 +230,7 @@ pub(crate) struct LightBindings {
 
 impl LightPass {
     pub(crate) fn prepare(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         lighting: SpriteLighting,
         key: PipelineKey,
         max_binding: u64,

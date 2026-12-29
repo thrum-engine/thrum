@@ -22,7 +22,7 @@ use crate::graph::{
 };
 use crate::pass_key::PassKey;
 use crate::records::{DrawnLampMaps, LampMapRefresh};
-use crate::runtime::{ComputePipeline, DeviceSite, RenderPipeline};
+use crate::runtime::{ComputePipeline, PipelineDevice, RenderPipeline};
 
 /// Bits of a caster's entry that hold its row. The lamp's row has the rest.
 pub(crate) const CASTER_BITS: u32 = 27;
@@ -198,7 +198,7 @@ impl Recorded {
 
 /// The faces, the pipelines and this picture's casters.
 pub(in crate::synthetic) struct Drawn {
-    device: DeviceSite,
+    device: PipelineDevice,
     queue: wgpu::Queue,
     pub(super) faces: Faces,
     refresh: wgpu::Buffer,
@@ -212,7 +212,7 @@ pub(in crate::synthetic) struct Drawn {
 
 impl Drawn {
     pub(super) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         queue: &wgpu::Queue,
         refresh: &wgpu::Buffer,
         instances: &wgpu::BindGroupLayout,

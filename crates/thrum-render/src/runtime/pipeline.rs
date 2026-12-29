@@ -4,9 +4,9 @@ use std::borrow::Cow;
 
 use thrum_core::noted::{Notes, Work};
 
-use super::DeviceSite;
+use super::PipelineDevice;
 
-impl DeviceSite {
+impl PipelineDevice {
     /// Route pipeline timings to this run across device replacements.
     pub fn follow(&self, run: &Notes) {
         self.observer().follow(run);
@@ -20,22 +20,22 @@ impl DeviceSite {
     }
 }
 
-/// A render pipeline made by [`DeviceSite::render`] or [`DeviceSite::mesh`]. It is wgpu's own type
+/// A render pipeline made by [`PipelineDevice::render`] or [`PipelineDevice::mesh`]. It is wgpu's own type
 /// except in a build that [reloads shaders](crate::live_shaders), where it follows its shaders.
 #[cfg(not(live_shaders))]
 pub type RenderPipeline = wgpu::RenderPipeline;
-/// A compute pipeline made by [`DeviceSite::compute`]. It is wgpu's own type except in a build that
+/// A compute pipeline made by [`PipelineDevice::compute`]. It is wgpu's own type except in a build that
 /// [reloads shaders](crate::live_shaders), where it follows its shaders.
 #[cfg(not(live_shaders))]
 pub type ComputePipeline = wgpu::ComputePipeline;
-/// A render pipeline made by [`DeviceSite::render`] or [`DeviceSite::mesh`].
+/// A render pipeline made by [`PipelineDevice::render`] or [`PipelineDevice::mesh`].
 #[cfg(live_shaders)]
 pub type RenderPipeline = crate::live_shaders::Live<wgpu::RenderPipeline>;
-/// A compute pipeline made by [`DeviceSite::compute`].
+/// A compute pipeline made by [`PipelineDevice::compute`].
 #[cfg(live_shaders)]
 pub type ComputePipeline = crate::live_shaders::Live<wgpu::ComputePipeline>;
 
-impl DeviceSite {
+impl PipelineDevice {
     /// Create a render pipeline, and record it where this build counts creations.
     #[inline]
     pub fn render(&self, desc: &wgpu::RenderPipelineDescriptor<'_>) -> RenderPipeline {

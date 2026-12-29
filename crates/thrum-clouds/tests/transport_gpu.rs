@@ -95,7 +95,7 @@ fn observe(
     source: String,
     inputs: &[[f32; 4]],
 ) -> Vec<[f32; 4]> {
-    let site = thrum_render::runtime::DeviceSite::untracked(device.clone());
+    let site = thrum_render::runtime::PipelineDevice::untracked(device.clone());
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("cloud retained slab observer"),
         source: wgpu::ShaderSource::Wgsl(source.into()),

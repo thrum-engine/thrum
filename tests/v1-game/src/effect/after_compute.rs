@@ -519,7 +519,7 @@ impl Gpu {
 pub(super) async fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &thrum_render::capabilities::DeviceCapabilities,
+    caps: &thrum_render::capabilities::DeviceContext,
 ) -> Result<String, String> {
     let mut host = host(caps, queue, true, true).await?;
     let handle = Arc::new(Mutex::new(Witness {

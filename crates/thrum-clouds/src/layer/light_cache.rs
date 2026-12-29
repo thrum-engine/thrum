@@ -11,7 +11,7 @@
 //! coarser cache level or the Sun path alone, and the shader counts it.
 use crate::weather_volume::{FineLight, LightBricks};
 use std::sync::{Arc, Mutex};
-use thrum_render::runtime::DeviceSite;
+use thrum_render::runtime::PipelineDevice;
 
 /// Fixed header words before the job, flag and node words.
 const HEAD_WORDS: u64 = 4 + 4 + 64 + 4;
@@ -207,7 +207,7 @@ impl LightCache {
     /// valley path is not taken and the cache holds only its header, as it
     /// does behind ground condensate, which leaves it no binding.
     pub(crate) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         queue: &wgpu::Queue,
         fine: &[FineLight],
         slots: Option<u32>,

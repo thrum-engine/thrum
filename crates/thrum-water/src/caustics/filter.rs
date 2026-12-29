@@ -5,7 +5,7 @@ use thrum_render::{
     binding,
     contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -30,7 +30,7 @@ pub(super) struct Filter {
 
 impl Filter {
     pub(super) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         drawn: &wgpu::Texture,
         frame: &wgpu::BindGroupLayout,
         output: Option<&wgpu::Texture>,

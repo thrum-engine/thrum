@@ -4,7 +4,7 @@ use crate::support;
 use support::*;
 use thrum_render::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{SecondaryViewRequest, ViewAir},
     synthetic::{FrameLighting, SyntheticView},
 };
@@ -29,7 +29,7 @@ mod terrain {
     }
 
     async fn main_image(
-        cap: &DeviceCapabilities,
+        cap: &DeviceContext,
         queue: &wgpu::Queue,
         scene: SyntheticScene,
         light: FrameLighting,
@@ -58,7 +58,7 @@ mod terrain {
             return;
         };
         pollster::block_on(async {
-            let cap = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+            let cap = DeviceContext::capture(&gpu.adapter, &device, 1);
             let high = aimed([16.0, 1000.0, 0.0], [-16.0, -1000.0, -3000.0]);
             let main_mirror = aimed([16.0, 10.0, 0.0], [-2.0, -1.7, -1.0]);
             let mirror = aimed([16.0, 0.0, 0.0], [-2.0, 1.7, -1.0]);
@@ -215,7 +215,7 @@ fn entities_match_the_ordinary_main_view_at_full_and_quarter_sides() {
         return;
     };
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
         for side in [64, 16] {
             for cascades in [0, 1, 2] {
                 let (mut scene, _, view) = lit_view_scene();
@@ -320,7 +320,7 @@ fn a_gpu_written_sun_path_mapping_lights_the_view_like_the_main_draw() {
         return;
     };
     pollster::block_on(async {
-        let cap = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let cap = DeviceContext::capture(&gpu.adapter, &device, 1);
         let sun = glam::Vec3::new(0.0, 1.0, -1.0).normalize();
         let map = GpuSunMapping {
             region: [-100.0, -100.0, 100.0, 100.0],

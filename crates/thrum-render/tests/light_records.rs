@@ -4,7 +4,7 @@ use crate::support;
 use glam::Vec3;
 use thrum_render::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticLight, SyntheticScene},
 };
 
@@ -21,7 +21,7 @@ fn light_modes_match_the_pre_split_pixels() {
     else {
         return;
     };
-    let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
     let ambient_only = PhotometricEnvironment {
         toward_sun: [0.0, 1.0, 0.0],
         sun_lux: 0.0,

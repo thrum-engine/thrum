@@ -29,7 +29,7 @@ fn texels(bytes: &[u8]) -> Vec<[f32; 4]> {
 }
 
 pub(super) fn filtered_chain_keeps_the_original_brightness_from_day_through_twilight(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
 ) {
     pollster::block_on(async {
@@ -71,7 +71,7 @@ pub(super) fn filtered_chain_keeps_the_original_brightness_from_day_through_twil
 }
 
 pub(super) fn filtered_levels_hold_one_sky_and_its_encoding_through_a_spread_refresh(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
 ) {
     pollster::block_on(async {

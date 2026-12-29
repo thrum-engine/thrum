@@ -378,7 +378,7 @@ fn taau_prepares_and_resets_on_real_metal() {
         // A volume view has two precompiled paths on the same pair of
         // histories. Compare the submitted SDR bytes through a cut, both
         // scale directions, and held frames on a non-workgroup-sized grid.
-        let site = crate::runtime::DeviceSite::untracked(device.clone());
+        let site = crate::runtime::PipelineDevice::untracked(device.clone());
         let volume = super::Taau::new(&site, false, true);
         let full = volume.full_scale.as_ref().unwrap();
         assert_eq!(volume.pipeline_for([65, 37], [65, 37]), full);

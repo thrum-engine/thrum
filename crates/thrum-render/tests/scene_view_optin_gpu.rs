@@ -6,7 +6,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{
         ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable, SceneSurface,
         SecondaryShadowCascade, SecondaryViewFrame, SecondaryViewRequest, ViewAir,
@@ -111,7 +111,7 @@ fn an_unopted_sibling_has_only_its_ordinary_pass() {
     else {
         return;
     };
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         let view = support::camera(0.0, -2.0);
         let mut scene = SyntheticScene::grid(1).expect("scene");

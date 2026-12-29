@@ -2,7 +2,7 @@
 use std::sync::{Arc, Mutex};
 use thrum_render::{
     atmosphere::{AtmosphereFrame, EnvironmentProducts},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface},
     present::SurfaceProfile,
     runtime::FrameConfig,
@@ -148,7 +148,7 @@ pub(super) async fn prepare_with_fill(
     crate::support::Host,
     Arc<Mutex<Option<EnvironmentProducts>>>,
 ) {
-    let caps = DeviceCapabilities::capture(&opened.gpu.adapter, &opened.device, 1);
+    let caps = DeviceContext::capture(&opened.gpu.adapter, &opened.device, 1);
     scene.sky_overlay = overlay.is_some();
     scene.view = SyntheticView::perspective(
         [0.0, 40.0, 0.0],
@@ -252,7 +252,7 @@ pub(super) fn probe(
         label: Some("world light observer"),
         source: wgpu::ShaderSource::Wgsl(format!("{}\n{query}", env.shader_source).into()),
     });
-    let site = thrum_render::runtime::DeviceSite::untracked(device.clone());
+    let site = thrum_render::runtime::PipelineDevice::untracked(device.clone());
     let pipeline = site.compute(&wgpu::ComputePipelineDescriptor {
         label: Some("world light observer"),
         layout: Some(&pipeline_layout),

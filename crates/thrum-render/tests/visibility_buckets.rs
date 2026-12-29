@@ -5,7 +5,7 @@ mod mixed_field_host;
 use std::{sync::Arc, time::Duration};
 use thrum_render::{
     abi::InstanceRecord,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{
         CullMode, FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticLight, SyntheticMesh,
         SyntheticMeshChoice, SyntheticMeshes, SyntheticScene, SyntheticVertex, SyntheticView,
@@ -15,7 +15,7 @@ use thrum_render::{
 struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    caps: DeviceCapabilities,
+    caps: DeviceContext,
 }
 impl Gpu {
     fn new(test_gpu: &thrum_test_support::Gpu, generation: u64) -> Self {
@@ -23,7 +23,7 @@ impl Gpu {
         #[cfg(target_os = "macos")]
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
         let (device, queue) = test_gpu.portable(Some(wgpu::Features::empty()));
-        let caps = DeviceCapabilities::capture(&adapter, &device, generation);
+        let caps = DeviceContext::capture(&adapter, &device, generation);
         Self {
             device,
             queue,

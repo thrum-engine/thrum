@@ -65,7 +65,7 @@ impl Medium {
 pub(super) struct Filter {
     medium: Option<Medium>,
     pub(super) exposure_side: usize,
-    device: thrum_render::runtime::DeviceSite,
+    device: thrum_render::runtime::PipelineDevice,
     base: thrum_render::runtime::ComputePipeline,
     base_layout: wgpu::BindGroupLayout,
     mip: thrum_render::runtime::ComputePipeline,

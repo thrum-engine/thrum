@@ -7,14 +7,14 @@ use std::{
     time::Duration,
 };
 use thrum_render::{
-    capabilities::{AmbientOcclusionMethod, DeviceCapabilities},
+    capabilities::{AmbientOcclusionMethod, DeviceContext},
     runtime::CaptureLimits,
     synthetic::CaptureSource,
 };
 
 pub(super) fn record(
     driver: &mut Driver,
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     directory: &Path,
     files: &[PathBuf],
     request: &SceneCaptureRequest,

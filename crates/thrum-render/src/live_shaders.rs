@@ -5,7 +5,7 @@
 //! is then wgpu's own type.
 //!
 //! The program embeds its shaders, joined from many files. This module keeps, for each shader made
-//! by [`DeviceSite`], the text it was made from, and for each pipeline the descriptor. When a
+//! by [`PipelineDevice`], the text it was made from, and for each pipeline the descriptor. When a
 //! `.wgsl` file under the engine's `crates` or `examples` is saved, [`reload`] carries the change
 //! into the joined texts that hold it, compiles those beside the running frames, and creates again
 //! only the pipelines that use them. The next frame of any host installs the whole set at once, so
@@ -40,7 +40,7 @@ pub use crate::live_pipeline::Live;
 use crate::{
     joined_text::{self as text, Carried, Edit, Files},
     live_pipeline::{IDLE_FRAMES, Usage, Versions, next_frame, this_frame},
-    runtime::{DeviceSite, PipelineInput},
+    runtime::{PipelineDevice, PipelineInput},
 };
 
 /// A host that draws only on request draws this many frames before [`reload`], which tells the
@@ -87,7 +87,7 @@ type Version = (Arc<str>, PipelineInput<wgpu::ShaderModule>);
 
 /// One shader the program made, in its newest version.
 struct Module {
-    site: DeviceSite,
+    site: PipelineDevice,
     label: String,
     built: Arc<str>,
     /// The files it was joined from, by their places in [`Registry::sources`].
@@ -139,7 +139,7 @@ impl Owner {
 }
 
 struct Pipeline {
-    site: DeviceSite,
+    site: PipelineDevice,
     recipe: Recipe,
     owner: Owner,
     usage: Arc<Usage>,
@@ -571,7 +571,7 @@ pub fn edited() -> Result<Vec<usize>, ReloadError> {
 
 /// Make a shader from its current text and keep it for later saves.
 pub(crate) fn module(
-    site: &DeviceSite,
+    site: &PipelineDevice,
     desc: wgpu::ShaderModuleDescriptor<'_>,
 ) -> PipelineInput<wgpu::ShaderModule> {
     let mut registry = registry();
@@ -620,7 +620,7 @@ pub(crate) fn module(
 
 /// Make an edited shader, and keep the first refusal for [`edited`].
 fn trial_module(
-    site: &DeviceSite,
+    site: &PipelineDevice,
     label: Option<&str>,
     text: String,
 ) -> PipelineInput<wgpu::ShaderModule> {
@@ -643,7 +643,7 @@ fn trial_module(
 /// Keep a pipeline that was just made, or make it again if one of its shaders is newer than the
 /// owner's handle to it.
 fn pipeline<T>(
-    site: &DeviceSite,
+    site: &PipelineDevice,
     made: T,
     recipe: impl FnOnce(&dyn Fn(&wgpu::ShaderModule) -> Shader) -> Recipe,
     owner: impl FnOnce(&Live<T>) -> Owner,
@@ -682,7 +682,7 @@ fn pipeline<T>(
 }
 
 pub(crate) fn render(
-    site: &DeviceSite,
+    site: &PipelineDevice,
     desc: &wgpu::RenderPipelineDescriptor<'_>,
     made: wgpu::RenderPipeline,
 ) -> Live<wgpu::RenderPipeline> {
@@ -690,7 +690,7 @@ pub(crate) fn render(
 }
 
 pub(crate) fn mesh(
-    site: &DeviceSite,
+    site: &PipelineDevice,
     desc: &wgpu::MeshPipelineDescriptor<'_>,
     made: wgpu::RenderPipeline,
 ) -> Live<wgpu::RenderPipeline> {
@@ -698,7 +698,7 @@ pub(crate) fn mesh(
 }
 
 fn raster(
-    site: &DeviceSite,
+    site: &PipelineDevice,
     made: wgpu::RenderPipeline,
     recipe: impl FnOnce(&dyn Fn(&wgpu::ShaderModule) -> Shader) -> Recipe,
 ) -> Live<wgpu::RenderPipeline> {
@@ -710,7 +710,7 @@ fn raster(
 }
 
 pub(crate) fn compute(
-    site: &DeviceSite,
+    site: &PipelineDevice,
     desc: &wgpu::ComputePipelineDescriptor<'_>,
     made: wgpu::ComputePipeline,
 ) -> Live<wgpu::ComputePipeline> {
@@ -1071,7 +1071,7 @@ fn brief(message: &str) -> String {
 }
 
 /// Run `make` and collect the errors the device reports for it on this thread.
-fn checked<T>(site: &DeviceSite, make: impl FnOnce() -> T) -> Result<T, String> {
+fn checked<T>(site: &PipelineDevice, make: impl FnOnce() -> T) -> Result<T, String> {
     let internal = site.push_error_scope(wgpu::ErrorFilter::Internal);
     let memory = site.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let validation = site.push_error_scope(wgpu::ErrorFilter::Validation);

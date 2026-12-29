@@ -6,7 +6,7 @@ use super::{
 };
 use crate::error::RenderError;
 use crate::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::SourceTick,
     graph::{CompiledPass, GraphColorAttachment, PipelineKey, ResourceId},
     records::{SpriteFrameRecord as GpuRect, SpriteRow as GpuRow, SpriteView as GpuView},
@@ -122,7 +122,7 @@ impl SpritePass {
     }
 
     pub(super) fn prepare(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         scene: &SpriteScene,
         key: PipelineKey,
@@ -308,7 +308,7 @@ impl SpritePass {
     /// draws plates and glyphs when the scene has a glyph page.
     pub(super) fn pipeline(
         glyphs: bool,
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         format: wgpu::TextureFormat,
         label: &str,
     ) -> crate::runtime::RenderPipeline {
@@ -320,7 +320,7 @@ impl SpritePass {
     }
 
     pub(super) fn hook_pipeline(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         format: wgpu::TextureFormat,
         label: &str,
         layout: Option<&wgpu::PipelineLayout>,
@@ -360,7 +360,7 @@ impl SpritePass {
 
     /// The pipeline that draws rows as quads with one fragment entry of a sprite module.
     fn row_pipeline(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         format: wgpu::TextureFormat,
         label: &str,
         layout: Option<&wgpu::PipelineLayout>,
@@ -524,7 +524,7 @@ impl SpritePass {
 
     pub(super) fn sync_sheets(
         &mut self,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         scene: &SpriteScene,
         world: &mut SpriteWorld,
         bindings: &mut SpriteBindings,
@@ -586,7 +586,7 @@ impl SpritePass {
 
     pub(super) fn sync_paint_sheets(
         &mut self,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         scene: &SpriteScene,
     ) -> Result<Option<super::PaintStamp>, RenderError> {
         self.cooked.update(

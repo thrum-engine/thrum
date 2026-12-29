@@ -23,7 +23,7 @@ use thrum_asset_gpu::{
     await_drawn,
 };
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{SecondaryViewRequest, ViewAir, material_hook_point},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
@@ -165,7 +165,7 @@ fn interior(mask: &[bool], side: usize) -> Vec<usize> {
         .collect()
 }
 
-pub(super) fn prove(caps: &DeviceCapabilities, device: &wgpu::Device, queue: &wgpu::Queue) {
+pub(super) fn prove(caps: &DeviceContext, device: &wgpu::Device, queue: &wgpu::Queue) {
     let fixture = Fixture {
         caps,
         device,
@@ -733,7 +733,7 @@ fn invalid(motion: &[[f32; 2]]) -> usize {
     clippy::print_stderr,
     reason = "the measured lines are the WP19 evidence"
 )]
-fn terminal_motion(caps: &DeviceCapabilities, device: &wgpu::Device, queue: &wgpu::Queue) {
+fn terminal_motion(caps: &DeviceContext, device: &wgpu::Device, queue: &wgpu::Queue) {
     let along = |k: f32| {
         // The eye on the line from the plant through EYE, at k times EYE's distance.
         let pivot = glam::Vec3::new(0.0, PIVOT_M, 0.0);

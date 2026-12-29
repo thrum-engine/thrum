@@ -12,7 +12,7 @@ use thrum_render::{
         ContributionFrame, EffectAccess, EffectCadence, EffectGraph, EffectPass, EffectTime,
     },
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 
 mod impact_spray;
@@ -193,7 +193,12 @@ pub(crate) struct Foam {
     waves: bool,
 }
 
-fn buffer(device: &DeviceSite, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
+fn buffer(
+    device: &PipelineDevice,
+    label: &str,
+    size: u64,
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size,
@@ -400,7 +405,7 @@ impl Foam {
     }
 
     fn plunge_buffer(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         capacity: usize,
         previous: Option<&Self>,
     ) -> wgpu::Buffer {
@@ -421,7 +426,7 @@ impl Foam {
     }
 
     pub(crate) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         whitewater: Whitewater,
         initial_report: Report,
         field_layout: &[wgpu::BindGroupLayoutEntry],

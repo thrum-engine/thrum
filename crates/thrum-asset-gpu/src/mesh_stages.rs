@@ -2,7 +2,7 @@
 
 use thrum_render::binding;
 use thrum_render::contribution::{CasterTargets, SceneShadowSurface, SceneSurface};
-use thrum_render::runtime::DeviceSite;
+use thrum_render::runtime::PipelineDevice;
 
 use crate::material::{MeshSurface, Target};
 
@@ -212,7 +212,7 @@ impl Layout {
 
     pub(crate) fn compile(
         &self,
-        device: &DeviceSite,
+        device: &PipelineDevice,
         target: &MeshSurface,
         source: &str,
         mesh_entry: &str,
@@ -269,7 +269,7 @@ impl Layout {
 
     fn compile_shadow(
         &self,
-        device: &DeviceSite,
+        device: &PipelineDevice,
         surface: &SceneShadowSurface<'_>,
         config: &crate::CookedConfig,
     ) -> thrum_render::runtime::RenderPipeline {

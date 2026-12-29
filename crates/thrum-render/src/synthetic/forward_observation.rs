@@ -12,7 +12,7 @@ use super::{
     REACTIVE_FORMAT, RenderError, SCENE_FORMAT, SceneContext, SceneFamily, SceneGraphs,
     SyntheticTargetInputs, TargetResources,
 };
-use crate::capabilities::{DeviceCapabilities, Recipe};
+use crate::capabilities::{DeviceContext, Recipe};
 use crate::contribution::FeatureEntry;
 use crate::graph::{
     Access, AccessKind, CompiledGraph, FrameGraph, PassBody, PassScope, PipelineKey,
@@ -291,11 +291,11 @@ pub fn select_forward_observation(
     }
 }
 
-/// Evaluate forward observation admission against a generation's [`DeviceCapabilities`].
+/// Evaluate forward observation admission against a generation's [`DeviceContext`].
 #[must_use]
 pub fn select_forward_observation_for_capabilities(
     request: ForwardObservationRequest,
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     pipeline_layout_fits: bool,
     contributor_supports_identity: bool,
 ) -> ForwardObservationSelection {

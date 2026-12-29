@@ -10,7 +10,7 @@ use thrum_render::{
     binding,
     contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass, SceneSurface},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 
 const NAME: &str = "water caustic flux";
@@ -38,7 +38,7 @@ impl Flux {
     }
 
     pub(super) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         frame: &wgpu::BindGroupLayout,
         rays: &wgpu::Buffer,
     ) -> Self {
@@ -170,7 +170,7 @@ impl Flux {
 }
 
 fn reader(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     energy: &wgpu::Buffer,
 ) -> (wgpu::BindGroup, thrum_render::runtime::RenderPipeline) {
     let inputs = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

@@ -1,7 +1,7 @@
 //! A full 32-phase raster jitter cycle, with committed temporal history.
 use std::time::Duration;
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{
         CullMode, FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticLight, SyntheticScene,
     },
@@ -30,7 +30,7 @@ fn culled_modes_equal_direct_over_full_temporal_cycle() {
         let adapter = test_gpu.adapter.clone();
         #[cfg(target_os = "macos")]
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let caps = DeviceCapabilities::capture(&adapter, &device, 1);
+        let caps = DeviceContext::capture(&adapter, &device, 1);
         let mut scene = SyntheticScene::grid(10_000).expect("scene");
         scene.view = thrum_render::synthetic::SyntheticView::perspective(
             [0.4, 0.1, 0.9],

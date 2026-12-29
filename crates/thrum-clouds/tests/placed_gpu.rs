@@ -98,8 +98,8 @@ fn run() {
 
 #[cfg(target_os = "macos")]
 fn compare_samples(device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView) {
-    use thrum_render::runtime::DeviceSite;
-    let site = DeviceSite::untracked(device.clone());
+    use thrum_render::runtime::PipelineDevice;
+    let site = PipelineDevice::untracked(device.clone());
     let source = concat!(
         include_str!("../src/placed_volume.wgsl"),
         r"

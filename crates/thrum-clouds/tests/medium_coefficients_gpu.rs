@@ -2,7 +2,7 @@
 use crate::ground_support;
 
 use thrum_cloud_model::{Handover, Weather};
-use thrum_render::{atmosphere::ViewVolumeMediumTarget, binding, runtime::DeviceSite};
+use thrum_render::{atmosphere::ViewVolumeMediumTarget, binding, runtime::PipelineDevice};
 use thrum_test_support::{
     Opened,
     readback::{Mip, Readback},
@@ -106,7 +106,7 @@ fn metal_medium_writes_the_near_share_at_the_current_jittered_points() {
 }
 
 fn read_points(gpu: &Opened, target: &ViewVolumeMediumTarget) -> Vec<[f32; 4]> {
-    let device = DeviceSite::untracked(gpu.device.clone());
+    let device = PipelineDevice::untracked(gpu.device.clone());
     let extent = target.coefficients.size();
     let bytes = u64::from(extent.width)
         * u64::from(extent.height)

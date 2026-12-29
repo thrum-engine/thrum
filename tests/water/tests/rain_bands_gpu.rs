@@ -5,13 +5,13 @@ use crate::support;
 thrum_test_support::macos_gpu_test! {
 fn periodic_fields_match_committed_rate_history() {
     use std::sync::Arc;
-    use thrum_render::runtime::DeviceSite;
+    use thrum_render::runtime::PipelineDevice;
     use thrum_sea::{Ambient, Profile as AmbientProfile, rain::{Bands, FIRST_LAYER, PASS_COUNT, SHARED_LAYERS}};
     use thrum_water_model::{OpenSky, RainBands, RainBandsProfile, RateHistory};
 
     let Some(gpu) = thrum_test_support::gpu("rain bands", Some(wgpu::Backend::Metal)) else { return; };
     let (device, queue, _) = support::device(&gpu);
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let profile = RainBandsProfile { count: 256.0, ..RainBandsProfile::default() };
     let table = Arc::new(thrum_rain_model::RingProfile {
         count: profile.count, ..thrum_rain_model::RingProfile::default()

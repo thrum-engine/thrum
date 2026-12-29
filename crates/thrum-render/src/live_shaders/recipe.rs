@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::Module;
-use crate::runtime::DeviceSite;
+use crate::runtime::PipelineDevice;
 
 /// The shader of one stage: one that follows saves, or one the program made another way.
 pub(super) enum Shader {
@@ -206,7 +206,7 @@ impl Recipe {
     }
 
     /// Create the pipeline with the newest version of each of its shaders.
-    pub(super) fn make(&self, site: &DeviceSite) -> Made {
+    pub(super) fn make(&self, site: &PipelineDevice) -> Made {
         let label = Some(self.label.as_str());
         let (layout, cache) = (self.layout.as_ref(), self.cache.as_ref());
         match &self.kind {

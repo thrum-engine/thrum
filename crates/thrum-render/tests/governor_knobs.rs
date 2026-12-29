@@ -8,7 +8,7 @@ use std::{
 };
 use thrum_render::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{
         ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable, QualityError,
         QualityInvalidation, QualityKnob, QualitySettings, SceneSurface,
@@ -129,7 +129,7 @@ fn external_knobs_commit_by_tier_and_invalidate_only_their_owned_history() {
         thrum_test_support::open("governed external effect", Some(wgpu::Backend::Metal),
             thrum_test_support::Profile::Portable, &thrum_test_support::Restriction::default())
     else { return; };
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     let mut scene = SyntheticScene::grid(1).expect("small scene");
     scene.view = scene.view.with_reconstruction(true);
     let air = AtmosphereFrame::new([0.7, 0.7, 0.0], 100_000.0, [1.0; 3], 1.0, 1).expect("air");
@@ -207,7 +207,7 @@ fn deferred_aerial_update_keeps_the_latest_sun_until_submit() {
         thrum_test_support::open("governed aerial update", Some(wgpu::Backend::Metal),
             thrum_test_support::Profile::Portable, &thrum_test_support::Restriction::default())
     else { return; };
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     let mut scene = SyntheticScene::grid(1).expect("small scene");
     scene.view = scene.view.with_reconstruction(true);
     let sky = |sun_x| FrameLighting::Atmosphere(

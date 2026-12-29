@@ -382,7 +382,7 @@ pub struct SceneSurface<'a> {
     pub(crate) environment_light: &'a wgpu::Buffer,
     pub(crate) exposure: &'a [wgpu::Buffer; 2],
     /// The device every scene resource belongs to.
-    pub device: &'a crate::runtime::DeviceSite,
+    pub device: &'a crate::runtime::PipelineDevice,
     /// Compare before reusing any GPU loan. The numeric generation alone is local to one host.
     pub device_key: &'a crate::capabilities::DeviceGeneration,
     /// That device's queue. Contributions may create resources; they never submit.
@@ -1020,7 +1020,7 @@ pub enum SceneDrawStage {
 /// Preparation context for an upload/simulate contribution in a 2D scene.
 pub struct SpriteContributionSurface<'a> {
     /// Device site, capabilities, limits and generation for this scene.
-    pub capabilities: &'a crate::capabilities::DeviceCapabilities,
+    pub capabilities: &'a crate::capabilities::DeviceContext,
     /// The scene's queue. Contributions may stage writes and never submit.
     pub queue: &'a wgpu::Queue,
 }

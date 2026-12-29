@@ -298,7 +298,7 @@ impl Draw {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn prepare_ray_meshes(
-    device: &thrum_render::runtime::DeviceSite,
+    device: &thrum_render::runtime::PipelineDevice,
     vertices: &wgpu::Buffer,
     craft: Range<u32>,
     float: Range<u32>,
@@ -752,7 +752,7 @@ impl Geometry {
 }
 
 fn prepare_shadow(
-    device: &thrum_render::runtime::DeviceSite,
+    device: &thrum_render::runtime::PipelineDevice,
     shadow: &thrum_render::contribution::SceneShadowSurface<'_>,
     geometry: Geometry,
 ) -> thrum_render::runtime::RenderPipeline {

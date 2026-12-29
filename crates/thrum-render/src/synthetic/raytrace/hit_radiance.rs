@@ -11,7 +11,7 @@ use crate::capabilities::RayProvider;
 use crate::contribution::{QualityInvalidation, QualityKnob, QualitySettings};
 use crate::graph::{CompiledPass, GraphColorAttachment};
 use crate::records::{RayHitConfig, RayHitRecord, RayNode, RayThing};
-use crate::runtime::DeviceSite;
+use crate::runtime::PipelineDevice;
 use crate::shaders::wgsl;
 use crate::synthetic::cluster::HIT_LAMP_LANES;
 use crate::synthetic::{RenderError, SCENE_FORMAT, SceneContext};
@@ -144,7 +144,7 @@ pub(in crate::synthetic) struct HitRadianceState {
 
 impl HitRadianceState {
     pub(in crate::synthetic) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         queue: &wgpu::Queue,
         provider: RayProvider,
         sun_optical_depth: bool,
@@ -410,7 +410,7 @@ pub(in crate::synthetic) struct TracedReflectionView {
 
 impl TracedReflectionView {
     pub(in crate::synthetic) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         environment: EnvironmentProducts,
         hit_radiance: &HitRadianceProducts,
         view_layout: &wgpu::BindGroupLayout,

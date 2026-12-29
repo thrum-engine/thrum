@@ -66,7 +66,7 @@ impl Depth {
     }
 
     fn target(
-        device: &thrum_render::runtime::DeviceSite,
+        device: &thrum_render::runtime::PipelineDevice,
         [width, height]: [u32; 2],
         pipeline: thrum_render::runtime::ComputePipeline,
         destination_layout: &wgpu::BindGroupLayout,
@@ -108,7 +108,7 @@ impl Depth {
     pub(crate) fn resize(
         &self,
         [width, height]: [u32; 2],
-    ) -> impl FnOnce(&thrum_render::runtime::DeviceSite) -> Self + use<> {
+    ) -> impl FnOnce(&thrum_render::runtime::PipelineDevice) -> Self + use<> {
         let extent = [
             width.max(self.texture.width()),
             height.max(self.texture.height()),

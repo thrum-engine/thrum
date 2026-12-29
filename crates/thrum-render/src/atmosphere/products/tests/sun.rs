@@ -1,7 +1,7 @@
 //! H1's f64 quadrature is independent of the chart and the forward output.
 use crate::{
     atmosphere::{AtmosphereFrame, spectrum::EARTH},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene, SyntheticView},
 };
 
@@ -80,13 +80,13 @@ fn metal_h1_lent_sun_quadrature_and_receiver_matrix() {
         };
         let adapter = test_gpu.adapter.clone();
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let caps = DeviceCapabilities::capture(&adapter, &device, 130);
+        let caps = DeviceContext::capture(&adapter, &device, 130);
         low_altitude(&device, &queue, &caps).await;
         receiver_matrix(&device, &queue, &caps).await;
     });
 }
 
-async fn low_altitude(device: &wgpu::Device, queue: &wgpu::Queue, caps: &DeviceCapabilities) {
+async fn low_altitude(device: &wgpu::Device, queue: &wgpu::Queue, caps: &DeviceContext) {
     let mut scene = SyntheticScene::grid(1).unwrap();
     scene.view = SyntheticView::perspective(
         [0.0, 245.0, 16.0],
@@ -158,7 +158,7 @@ async fn low_altitude(device: &wgpu::Device, queue: &wgpu::Queue, caps: &DeviceC
     }
 }
 
-async fn receiver_matrix(device: &wgpu::Device, queue: &wgpu::Queue, caps: &DeviceCapabilities) {
+async fn receiver_matrix(device: &wgpu::Device, queue: &wgpu::Queue, caps: &DeviceContext) {
     let near = [
         [0.0, 0.0, 0.0],
         [0.0, 10.0, 0.0],

@@ -2,7 +2,7 @@
 //! that do not opt in continue to compile the original shader verbatim.
 use super::{SpriteScene, pass::SpritePass, values};
 use crate::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     hook::{HookError, ShaderInputField, refusal},
     shaders::Shader,
 };
@@ -114,7 +114,7 @@ type Pipeline = crate::runtime::RenderPipeline;
 // Auto layouts bind inputs to one particular pipeline. Only scenes that
 // opt in need a common layout. Keep the resident textures and every frame
 // slot's bind group intact through changes and scene switches.
-fn shared_layout(device: &crate::runtime::DeviceSite, lit: bool) -> Layout {
+fn shared_layout(device: &crate::runtime::PipelineDevice, lit: bool) -> Layout {
     use crate::{binding, records};
     use wgpu::ShaderStages as Stage;
     let mut entries: Vec<_> = (0..13)
@@ -169,7 +169,7 @@ struct Variant {
 }
 
 fn prepare_variant(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     format: wgpu::TextureFormat,
     label: &str,
     shared: &Layout,
@@ -204,7 +204,7 @@ pub(super) struct Pipelines {
 
 impl Pipelines {
     pub(super) fn prepare(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         format: wgpu::TextureFormat,
         label: &str,
         scene: &SpriteScene,
@@ -289,7 +289,7 @@ impl SpriteShaderUpdate {
 
     pub(super) fn poll(
         &mut self,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         owner: &Arc<()>,
         pass: &mut SpritePass,
         scene: &mut SpriteScene,

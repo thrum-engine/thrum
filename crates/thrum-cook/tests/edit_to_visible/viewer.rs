@@ -9,7 +9,7 @@ use thrum_core::{
     sim::{SnapshotId, WorldAdvance, WorldPublication},
 };
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
@@ -179,7 +179,7 @@ impl Viewer {
         device: wgpu::Device,
         queue: wgpu::Queue,
     ) -> Self {
-        let capabilities = DeviceCapabilities::capture(adapter, &device, 1);
+        let capabilities = DeviceContext::capture(adapter, &device, 1);
         let mut scene = SyntheticScene::grid(1).expect("scene");
         // The prepared renderer requires a nonempty scene table. Its one diagnostic instance
         // stays outside the view; the visible geometry belongs to CookedAssets.

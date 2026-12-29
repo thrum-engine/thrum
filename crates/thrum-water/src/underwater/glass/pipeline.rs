@@ -1,14 +1,14 @@
 use super::{BYTES, DRAW, Glass, HEIGHT, History, SceneSurface, WET, WIDTH};
 use thrum_render::{
     binding,
-    runtime::{DeviceSite, RenderPipeline},
+    runtime::{PipelineDevice, RenderPipeline},
 };
 use wgpu::{ShaderStages as Stage, TextureFormat};
 
 const FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
 fn capture_group(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     layout: &wgpu::BindGroupLayout,
     history: &History,
     state: &wgpu::Buffer,
@@ -40,7 +40,7 @@ impl Glass {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn resize_reader(
         &self,
-    ) -> impl FnOnce(&DeviceSite, &History) -> wgpu::BindGroup + use<> {
+    ) -> impl FnOnce(&PipelineDevice, &History) -> wgpu::BindGroup + use<> {
         let layout = self.layout.clone();
         let state = self.state.clone();
         let light = self.light.clone();

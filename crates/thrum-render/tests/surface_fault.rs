@@ -3,7 +3,7 @@ use crate::support;
 
 use std::time::Duration;
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     present::SurfaceProfile,
     runtime::{FrameConfig, SurfaceFault, SurfaceOutput},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene},
@@ -22,7 +22,7 @@ fn extent_mismatch_reaches_the_drive_and_frame_sample() {
     else {
         return;
     };
-    let cap = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let cap = DeviceContext::capture(&gpu.adapter, &device, 1);
     let profile = SurfaceProfile {
         format: wgpu::TextureFormat::Rgba8Unorm,
         extent: [64, 64],

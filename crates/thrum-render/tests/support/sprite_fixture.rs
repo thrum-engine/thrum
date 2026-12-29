@@ -6,7 +6,7 @@ use thrum_core::{
     sim::{SnapshotId, WorldAdvance, WorldPublication},
 };
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
@@ -43,7 +43,7 @@ pub(crate) fn metal(
     gpu: &thrum_test_support::Gpu,
     recipe: &str,
     generation: u64,
-) -> (wgpu::Device, wgpu::Queue, DeviceCapabilities) {
+) -> (wgpu::Device, wgpu::Queue, DeviceContext) {
     let (device, queue, caps) = gpu
         .device_with_hardware(
             thrum_test_support::Profile::Native,
@@ -55,7 +55,7 @@ pub(crate) fn metal(
     (device, queue, with_recipe(caps, recipe))
 }
 
-fn with_recipe(caps: DeviceCapabilities, recipe: &str) -> DeviceCapabilities {
+fn with_recipe(caps: DeviceContext, recipe: &str) -> DeviceContext {
     let caps = caps
         .with_recipe_override(recipe)
         .expect("Metal supports the requested recipe");
@@ -222,7 +222,7 @@ pub(crate) fn profile(extent: [u32; 2]) -> SurfaceProfile {
 }
 
 pub(crate) fn host(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     extent: [u32; 2],
     scene: Scene,
@@ -232,7 +232,7 @@ pub(crate) fn host(
 }
 
 pub(crate) fn configured_host(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     extent: [u32; 2],
     scene: Scene,
@@ -242,7 +242,7 @@ pub(crate) fn configured_host(
 }
 
 pub(crate) fn host_for_format(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     extent: [u32; 2],
     scene: Scene,

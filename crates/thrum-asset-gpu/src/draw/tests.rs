@@ -7,7 +7,7 @@ use thrum_core::{
 };
 use thrum_render::{
     atmosphere::{AtmosphereFrame, SunOpticalDepth},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticScene, SyntheticView},
@@ -93,12 +93,7 @@ impl SceneSource<SourceTick> for Source {
 /// The frame's captured pixels, drawn with the named cooked volume, or without
 /// the cooked contribution when `volume` is `None`. `cloud` is the Sun optical
 /// depth of the cloud layer above the volume.
-fn draw(
-    caps: &DeviceCapabilities,
-    queue: &wgpu::Queue,
-    volume: Option<&str>,
-    cloud: f32,
-) -> Vec<u8> {
+fn draw(caps: &DeviceContext, queue: &wgpu::Queue, volume: Option<&str>, cloud: f32) -> Vec<u8> {
     // Looking up at the volume with the Sun behind it, so the brightest sky
     // fills the frame behind the volume.
     let view = SyntheticView::perspective(
@@ -193,7 +188,7 @@ fn a_cloud_shadowed_cooked_volume_keeps_the_sky_when_empty_and_darkens_it_when_d
     else {
         return;
     };
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     // Under a thick cloud layer the volume's Sun term is the cloud factor's
     // to remove: only the cloud-factor variant lets density darken the sky.
     let shade = 8.0;

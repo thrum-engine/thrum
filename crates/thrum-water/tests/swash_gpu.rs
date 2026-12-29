@@ -9,7 +9,7 @@ use std::{
 use thrum_render::{
     abi::InstanceRecord,
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     present::SurfaceProfile,
     runtime::{FrameConfig, FrameHost, SurfaceOutput},
     synthetic::{
@@ -119,7 +119,7 @@ fn submitted_depth_waterline_matches_the_cpu_wave_at_display_time() {
     else {
         return;
     };
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     let surface = SurfaceProfile {
         format: OUTPUT_FORMAT,
         extent: EXTENT,

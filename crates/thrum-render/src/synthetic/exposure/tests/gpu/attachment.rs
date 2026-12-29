@@ -6,7 +6,7 @@ use thrum_test_support::readback::Readback;
 
 use super::{SAMPLE_BYTES, Sample, decode_sample, device};
 use crate::atmosphere::AtmosphereFrame;
-use crate::capabilities::DeviceCapabilities;
+use crate::capabilities::DeviceContext;
 use crate::shader_constants::{
     SRGB_ENCODED_KNEE, SRGB_GAMMA_F32, SRGB_OFFSET, SRGB_SCALE, SRGB_SLOPE_F32,
 };
@@ -179,7 +179,7 @@ fn dim_lambert_equivalent_survives_hdr_display_and_exposure_side_reuse() {
     };
     pollster::block_on(async {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let capabilities = DeviceCapabilities::capture_device(&device, GENERATION);
+        let capabilities = DeviceContext::capture_device(&device, GENERATION);
         let light = FrameLighting::Atmosphere(
             AtmosphereFrame::new([0.0, -1.0, 0.0], 0.0, [1.0; 3], 2.0, 1).unwrap(),
         );
@@ -257,7 +257,7 @@ fn falling_twilight_radiance_does_not_brighten_the_metered_sky() {
     };
     pollster::block_on(async {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let capabilities = DeviceCapabilities::capture_device(&device, GENERATION);
+        let capabilities = DeviceContext::capture_device(&device, GENERATION);
         let mut scene = SyntheticScene::grid(1).unwrap();
         // Synthetic preparation requires a nonempty instance table. The sky
         // needs no geometry, so leave its only row inactive.

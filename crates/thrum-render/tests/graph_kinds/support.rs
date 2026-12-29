@@ -1,4 +1,4 @@
-use thrum_render::capabilities::DeviceCapabilities;
+use thrum_render::capabilities::DeviceContext;
 use thrum_render::graph::{
     Access, AccessKind, Pass, PassScope, ResourceDescriptor, ResourceId, TextureKind,
 };
@@ -51,7 +51,7 @@ pub(crate) fn pass(name: &str, accesses: Vec<Access>) -> Pass {
 pub(crate) fn device(
     gpu: &thrum_test_support::Gpu,
     generation: u64,
-) -> (wgpu::Device, wgpu::Queue, DeviceCapabilities) {
+) -> (wgpu::Device, wgpu::Queue, DeviceContext) {
     gpu.device_with_hardware(
         thrum_test_support::Profile::Portable,
         &thrum_test_support::Restriction {

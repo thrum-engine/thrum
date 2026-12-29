@@ -286,7 +286,7 @@ impl<G: WindowGame + 'static> App<G> {
 
     fn sample_output(&mut self) -> Result<OutputRequest, String> {
         use objc2_quartz_core::CACurrentMediaTime;
-        use thrum_render::capabilities::DeviceCapabilities;
+        use thrum_render::capabilities::DeviceContext;
 
         let window = self.window.as_ref().ok_or("window missing")?;
         let native = self.window_mode.as_ref().ok_or("window mode missing")?;
@@ -343,7 +343,7 @@ impl<G: WindowGame + 'static> App<G> {
             .and_then(|proof| proof.fullscreen_output_scale);
         let registry = proof.unwrap_or_else(|| {
             self.fitted_output
-                .step(DeviceCapabilities::mac_fullscreen_output_scale())
+                .step(DeviceContext::mac_fullscreen_output_scale())
         });
         if let Some(request) = self.output_mode.observe(backing, |fullscreen| {
             output_scale::resolve(kind, fullscreen, hz, registry, forced)

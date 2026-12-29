@@ -5,7 +5,7 @@ use super::{FrameHost, Source, World, shades::Files};
 use std::collections::BTreeMap;
 use std::task::Poll;
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     hook::Judged,
     sprite::{SpriteShader, SpriteShaderUpdate},
 };
@@ -39,7 +39,7 @@ impl Update {
 
     fn shades(
         source: &Source,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         sources: &BTreeMap<String, String>,
     ) -> Result<Self, String> {
         let files = Files::checked(sources).map_err(|why| why.to_string())?;

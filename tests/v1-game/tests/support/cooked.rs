@@ -6,7 +6,7 @@ use thrum_asset::Profile;
 use thrum_asset_gpu::CookedDrawPath;
 use thrum_cook::{CookConfig, CookReport, Cooker, Durability, Quality, demo};
 use thrum_render::capabilities::{
-    DeviceCapabilities, DeviceRecipe, DeviceRestriction, FIRST_DEVICE_GENERATION, OpenedDevice,
+    DeviceContext, DeviceRecipe, DeviceRestriction, FIRST_DEVICE_GENERATION, OpenedDevice,
 };
 use thrum_render::runtime::{FrameConfig, FrameHost};
 use thrum_test_support::{Gpu, Scratch};
@@ -96,7 +96,7 @@ pub(crate) async fn device(
     opener: Opener,
     generation: u64,
     path: CookedDrawPath,
-) -> (wgpu::Device, wgpu::Queue, DeviceCapabilities) {
+) -> (wgpu::Device, wgpu::Queue, DeviceContext) {
     let restriction = DeviceRestriction {
         limits: Some(wgpu::Limits::default()),
         features: None,
@@ -114,7 +114,7 @@ pub(crate) async fn device(
     .open_admitted(&gpu.instance, &gpu.adapter)
     .await
     .expect(opener.refused);
-    let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, generation);
+    let capabilities = DeviceContext::capture(&gpu.adapter, &device, generation);
     let capabilities = if opener.indexed_only {
         assert!(
             capabilities
@@ -141,7 +141,7 @@ pub(crate) async fn device(
 pub(crate) async fn host(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     config: FrameConfig,
 ) -> Host {
     GameSetup::default()

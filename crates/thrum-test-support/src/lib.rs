@@ -32,7 +32,7 @@ pub use scratch::Scratch;
 pub use thrum_render::capabilities::DeviceProfile as Profile;
 #[cfg(feature = "render")]
 use thrum_render::capabilities::{
-    DeviceCapabilities, DeviceRecipe, DeviceRestriction, HardwareLaunchError, HardwareRequest,
+    DeviceContext, DeviceRecipe, DeviceRestriction, HardwareLaunchError, HardwareRequest,
 };
 
 // The record check reflects WGSL through naga, which wgpu exposes only on native targets.
@@ -283,7 +283,7 @@ pub struct Opened {
     /// Its queue.
     pub queue: wgpu::Queue,
     /// The capabilities the recipe recorded for the device.
-    pub capabilities: DeviceCapabilities,
+    pub capabilities: DeviceContext,
 }
 
 /// Ask the gate for a GPU, on `backend` where given, and open the recipe's device for `profile` with
@@ -352,7 +352,7 @@ impl Gpu {
         restriction: &Restriction,
         generation: u64,
         requests: &[HardwareRequest],
-    ) -> Result<(wgpu::Device, wgpu::Queue, DeviceCapabilities), HardwareLaunchError> {
+    ) -> Result<(wgpu::Device, wgpu::Queue, DeviceContext), HardwareLaunchError> {
         self.device_with_hardware_adjusted(profile, restriction, generation, requests, |_| {})
     }
 
@@ -369,7 +369,7 @@ impl Gpu {
         generation: u64,
         requests: &[HardwareRequest],
         adjust: impl Fn(&mut wgpu::DeviceDescriptor<'static>),
-    ) -> Result<(wgpu::Device, wgpu::Queue, DeviceCapabilities), HardwareLaunchError> {
+    ) -> Result<(wgpu::Device, wgpu::Queue, DeviceContext), HardwareLaunchError> {
         let restriction = restriction.for_profile(profile, &self.adapter);
         let recipe = DeviceRecipe {
             profile,

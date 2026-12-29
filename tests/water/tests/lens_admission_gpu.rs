@@ -40,8 +40,7 @@ fn observe(gpu: &thrum_test_support::Gpu, river: bool) {
         thrum_test_support::Profile::Portable,
         &thrum_test_support::Restriction::default(),
     );
-    let caps =
-        thrum_render::capabilities::DeviceCapabilities::capture(&adapter.adapter, &device, 1);
+    let caps = thrum_render::capabilities::DeviceContext::capture(&adapter.adapter, &device, 1);
     let extent = [240, 144];
     let mut f = Fixture::prepare((device, queue, caps), extent, game, report);
     if !river {

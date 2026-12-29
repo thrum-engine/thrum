@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 use thrum_cloud_model::{Density, Field, HeapedForm, Profile, Type, plume_edge_density};
-use thrum_render::runtime::DeviceSite;
+use thrum_render::runtime::PipelineDevice;
 use thrum_test_support::readback::Readback;
 
 use super::{Noise, SHAPE_SIZE, heaped_noise};
@@ -42,7 +42,7 @@ fn heaped_material_is_invariant_to_sampling_origin_on_metal() {
     ) else {
         return;
     };
-    let device = DeviceSite::untracked(gpu.device.clone());
+    let device = PipelineDevice::untracked(gpu.device.clone());
     let noise = Noise::new(&device, SHAPE_SIZE, "heaped erosion origin witness");
     gpu.queue.submit([noise.prepare(&device, SEED, "shape")]);
 
@@ -115,7 +115,7 @@ fn heaped_material_is_invariant_to_sampling_origin_on_metal() {
     }
 }
 
-fn sample(device: &DeviceSite, queue: &wgpu::Queue, noise: &Noise, plumes: bool) -> Vec<f32> {
+fn sample(device: &PipelineDevice, queue: &wgpu::Queue, noise: &Noise, plumes: bool) -> Vec<f32> {
     let mut source = format!(
         "{}\n{}\n{}",
         include_str!("../erosion.wgsl"),

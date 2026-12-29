@@ -124,7 +124,7 @@ impl<'a> Draw<'a> {
 
     fn with_caps(
         gpu: &'a crate::test_device::Opened,
-        caps: &DeviceCapabilities,
+        caps: &DeviceContext,
         scene: SyntheticScene,
         lighting: FrameLighting,
     ) -> Self {
@@ -1063,7 +1063,7 @@ pub(super) fn verify_lifecycle() {
 /// Draw open ground and say what lights its probes.
 fn lit_open_ground(
     gpu: &crate::test_device::Opened,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
 ) -> crate::capabilities::GlobalIlluminationSelection {
     let mut draw = Draw::with_caps(
         gpu,
@@ -1090,7 +1090,7 @@ fn every_refusal_of_the_hardware_leaves_a_shader(
     assert_eq!(off.prepared.global_illumination_selection().method, None);
     drop(off.frame(true));
 
-    let refused = |gpu: &crate::test_device::Opened, caps: &DeviceCapabilities, reason| {
+    let refused = |gpu: &crate::test_device::Opened, caps: &DeviceContext, reason| {
         let selection = lit_open_ground(gpu, caps);
         assert_eq!(selection.ray_provider, Some(RayProvider::Compute));
         assert_eq!(
@@ -1098,7 +1098,7 @@ fn every_refusal_of_the_hardware_leaves_a_shader(
             Some(GlobalIlluminationFallback::RayStructure(reason))
         );
     };
-    let recipe = |caps: &DeviceCapabilities, name| caps.clone().with_recipe_override(name).unwrap();
+    let recipe = |caps: &DeviceContext, name| caps.clone().with_recipe_override(name).unwrap();
     // The portable recipe, a device without ray queries, and hardware whose volume fails.
     refused(
         traces,

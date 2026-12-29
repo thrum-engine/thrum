@@ -1,7 +1,7 @@
 //! A placed footprint crosses both weather representations on a submitted trace.
 use std::{sync::Arc, time::Duration};
 use thrum_cloud_model::Field;
-use thrum_render::{runtime::DeviceSite, synthetic::SyntheticView};
+use thrum_render::{runtime::PipelineDevice, synthetic::SyntheticView};
 use thrum_test_support::readback::{Mip, texture};
 
 use crate::{
@@ -55,7 +55,7 @@ fn heaped_column_never_counts_a_placed_footprint_twice_across_the_volume_edge() 
             let [_, weight] = read_volume_sample(
                 &volume.profiles,
                 &volume.view,
-                &DeviceSite::untracked(gpu.device.clone()),
+                &PipelineDevice::untracked(gpu.device.clone()),
                 &gpu.queue,
                 [x - volume.anchor[0], 155.0, z - volume.anchor[1]],
             );

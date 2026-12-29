@@ -15,7 +15,7 @@ pub(super) struct ClusterCompute {
 
 impl ClusterCompute {
     pub(super) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         bounds: wgpu::Buffer,
         heads: &wgpu::Buffer,
         indices: &wgpu::Buffer,

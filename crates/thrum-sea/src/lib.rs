@@ -307,7 +307,7 @@ impl Ambient {
     /// # Errors
     /// Names the first unsupported profile or resource limit.
     pub fn new(
-        device: &thrum_render::runtime::DeviceSite,
+        device: &thrum_render::runtime::PipelineDevice,
         profile: Profile,
     ) -> Result<Self, AmbientError> {
         prepare::new(device, profile, false, false, None)
@@ -317,7 +317,7 @@ impl Ambient {
     /// # Errors
     /// Names the first unsupported profile or resource limit.
     pub fn with_live_forcing(
-        device: &thrum_render::runtime::DeviceSite,
+        device: &thrum_render::runtime::PipelineDevice,
         profile: Profile,
     ) -> Result<Self, AmbientError> {
         prepare::new(device, profile, false, true, None)
@@ -327,7 +327,7 @@ impl Ambient {
     /// # Errors
     /// Names the first unsupported profile or resource limit.
     pub fn with_rain(
-        device: &thrum_render::runtime::DeviceSite,
+        device: &thrum_render::runtime::PipelineDevice,
         profile: Profile,
     ) -> Result<Self, AmbientError> {
         prepare::new(device, profile, true, false, None)
@@ -337,7 +337,7 @@ impl Ambient {
     /// # Errors
     /// Names the first unsupported profile or resource limit.
     pub fn with_flow_bands(
-        device: &thrum_render::runtime::DeviceSite,
+        device: &thrum_render::runtime::PipelineDevice,
         queue: &wgpu::Queue,
         profile: Profile,
         rain: bool,

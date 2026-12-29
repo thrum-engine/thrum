@@ -1,12 +1,12 @@
 use super::super::*;
-use crate::{atmosphere::AtmosphereFrame, capabilities::DeviceCapabilities};
+use crate::{atmosphere::AtmosphereFrame, capabilities::DeviceContext};
 
 fn fixture() -> serde_json::Value {
     serde_json::from_str(TEMPORAL_WITNESS_JSON).expect("shared witness definition")
 }
 
 /// The portable Metal device without optional features, with its capabilities captured as generation 41.
-fn metal(test: &str, backend: Option<wgpu::Backend>) -> Option<(DeviceCapabilities, wgpu::Queue)> {
+fn metal(test: &str, backend: Option<wgpu::Backend>) -> Option<(DeviceContext, wgpu::Queue)> {
     let opened = crate::test_device::open(
         test,
         backend,
@@ -15,7 +15,7 @@ fn metal(test: &str, backend: Option<wgpu::Backend>) -> Option<(DeviceCapabiliti
     )?;
     assert_eq!(opened.gpu.adapter.get_info().backend, wgpu::Backend::Metal);
     Some((
-        DeviceCapabilities::capture(&opened.gpu.adapter, &opened.device, 41),
+        DeviceContext::capture(&opened.gpu.adapter, &opened.device, 41),
         opened.queue,
     ))
 }

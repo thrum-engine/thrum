@@ -5,7 +5,7 @@ use std::time::Duration;
 use thrum_test_support::{clock::ResidentClock, progress::Pending};
 
 use thrum_render::runtime::{FrameConfig, FrameSample, SurfaceOutput};
-use thrum_render::{capabilities::DeviceCapabilities, present::SurfaceProfile};
+use thrum_render::{capabilities::DeviceContext, present::SurfaceProfile};
 use v1_game::{GameHost, GameScene, GameSetup, GameWorld};
 
 type Host = thrum_render::runtime::FrameHost<GameWorld, GameScene>;
@@ -216,7 +216,7 @@ fn repeated_display_target_reuses_world_columns_but_advances_interpolation() {
             view: &view,
             extent,
         };
-        let capabilities = DeviceCapabilities::capture(
+        let capabilities = DeviceContext::capture(
             &adapter,
             &device,
             thrum_render::capabilities::FIRST_DEVICE_GENERATION,

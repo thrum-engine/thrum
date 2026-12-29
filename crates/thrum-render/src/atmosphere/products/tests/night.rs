@@ -2,7 +2,7 @@
 use super::{filtered, observer};
 use crate::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene, SyntheticView},
 };
 
@@ -28,7 +28,7 @@ fn metal_lent_night_sky_diffuse_and_finite_aerial_preserve_absolute_units() {
         };
         let adapter = test_gpu.adapter.clone();
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let caps = DeviceCapabilities::capture(&adapter, &device, 140);
+        let caps = DeviceContext::capture(&adapter, &device, 140);
         for (height, rays, horizon, lux) in [
             (
                 0.0_f32,

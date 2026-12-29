@@ -3,7 +3,7 @@
 use crate::support;
 use support::*;
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{SecondaryViewRecord, SecondaryViewRequest, ViewAir},
     synthetic::SyntheticView,
 };
@@ -22,7 +22,7 @@ fn turning_the_main_camera_does_not_change_the_held_view() {
         return;
     };
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
         let (mut scene, lighting, view) = lit_view_scene();
         scene.view = camera(100.0, 997.5);
         let receiver = glam::Vec3::new(100.0, 50.5, 1000.0);

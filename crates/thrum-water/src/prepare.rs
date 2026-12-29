@@ -41,7 +41,7 @@ use thrum_render::binding;
 use thrum_render::{
     atmosphere::EnvironmentProducts,
     contribution::{AfterOpaqueKind, AfterOpaquePass, EffectCadence, EffectGraph, SceneSurface},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 
 const WET_GROUND_BINDING: u32 = 26;
@@ -148,7 +148,7 @@ struct SurfacePipelines {
 }
 
 struct Pattern {
-    device: DeviceSite,
+    device: PipelineDevice,
     layout: wgpu::BindGroupLayout,
     film_layout: Option<wgpu::BindGroupLayout>,
     samplers: FieldSamplers,
@@ -1433,7 +1433,7 @@ fn field_entries<'a>(
     bindings
 }
 
-fn fallback_pattern(device: &DeviceSite) -> wgpu::TextureView {
+fn fallback_pattern(device: &PipelineDevice) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some("absent foam pattern"),

@@ -2,7 +2,7 @@
 use super::{filtered, observer};
 use crate::{
     atmosphere::{AtmosphereFrame, gpu::tests::diffuse as reference},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene},
 };
 
@@ -28,7 +28,7 @@ fn metal_h3_lent_diffuse_meets_independent_hemisphere_integral() {
         };
         let adapter = test_gpu.adapter.clone();
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let caps = DeviceCapabilities::capture(&adapter, &device, 140);
+        let caps = DeviceContext::capture(&adapter, &device, 140);
         let scene = SyntheticScene::grid(1).unwrap();
         let initial = AtmosphereFrame::new([0.0, 1.0, 0.0], 1.0, [1.0; 3], 2.0, 1).unwrap();
         let mut prepared = PreparedSynthetic::prepare_with_capabilities(

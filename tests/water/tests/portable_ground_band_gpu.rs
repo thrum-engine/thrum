@@ -25,8 +25,7 @@ fn portable_draw(
         "WebGPU's portable per-stage limits"
     );
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let caps =
-        thrum_render::capabilities::DeviceCapabilities::capture(&adapter.adapter, &device, 1);
+    let caps = thrum_render::capabilities::DeviceContext::capture(&adapter.adapter, &device, 1);
     let mut f = Fixture::prepare((device, queue, caps), [192, 108], scene.game, scene.report);
     f.warm_cooked();
     f.frame_without_timings(2.0);

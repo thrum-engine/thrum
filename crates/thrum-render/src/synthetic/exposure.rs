@@ -184,7 +184,7 @@ impl ExposureResolve {
     }
 
     pub(super) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         directional: &wgpu::Buffer,
         environment_light: &wgpu::Buffer,
         serials: &wgpu::Buffer,
@@ -206,7 +206,7 @@ impl ExposureResolve {
     }
 
     pub(super) fn prepare(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         directional: &wgpu::Buffer,
         environment_light: &wgpu::Buffer,
         serials: &wgpu::Buffer,

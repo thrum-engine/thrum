@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 use support::*;
 use thrum_render::{
     abi::InstanceRecord,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{FeatureTable, SecondaryViewRequest, ViewAir},
     synthetic::{
         CullMode, FrameLighting, SyntheticLight, SyntheticMeshChoice, SyntheticMeshes,
@@ -37,7 +37,7 @@ fn views_draw_behind_the_main_camera_and_its_occluding_wall_on_both_routes() {
         return;
     };
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
         for bucket in [false, true] {
             for mode in [CullMode::Direct, CullMode::Frustum, CullMode::Occlusion] {
                 for away in [true, false] {
@@ -218,7 +218,7 @@ fn a_view_shows_the_pattern_laid_on_a_box() {
     else {
         return;
     };
-    let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
     let mut scene = SyntheticScene::grid(1).expect("scene");
     scene.view = camera(0.0, 0.0);
     scene.instances = vec![instance(0, 0, [0.0, 0.0, 6.0], [2.0; 3])];

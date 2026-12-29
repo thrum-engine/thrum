@@ -23,7 +23,7 @@ use crate::graph::{
 use crate::light_group as slots;
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::{LampCarriers, LampMapRefresh, LampMaps};
-use crate::runtime::{DeviceSite, PipelineInput};
+use crate::runtime::{PipelineDevice, PipelineInput};
 
 mod drawn;
 mod faces;
@@ -214,7 +214,7 @@ struct Traced {
 }
 
 /// A uniform buffer that holds one `T`.
-fn uniform<T>(device: &DeviceSite, label: &str) -> wgpu::Buffer {
+fn uniform<T>(device: &PipelineDevice, label: &str) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size: size_of::<T>() as u64,
@@ -224,7 +224,7 @@ fn uniform<T>(device: &DeviceSite, label: &str) -> wgpu::Buffer {
 }
 
 impl Traced {
-    fn new(device: &DeviceSite, queue: &wgpu::Queue) -> Self {
+    fn new(device: &PipelineDevice, queue: &wgpu::Queue) -> Self {
         let stage = wgpu::ShaderStages::COMPUTE;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("lamp maps"),
@@ -299,7 +299,7 @@ impl Traced {
 impl LampShadows {
     /// `instances` is the layout of the group that holds the casters' rows and meshes.
     pub(super) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         queue: &wgpu::Queue,
         method: LampShadowMethod,
         instances: &wgpu::BindGroupLayout,

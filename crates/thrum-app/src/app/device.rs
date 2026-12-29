@@ -9,8 +9,8 @@ use super::{display::Headroom, output_scale::OutputRequest};
 use crate::WindowDeviceFault;
 
 use thrum_render::capabilities::{
-    DeviceCapabilities, DeviceRecipe, DeviceRestriction, DeviceWatch, HardwareFeature,
-    HardwareRequest, OpenedDevice, Recipe, sdr_surface_config,
+    DeviceContext, DeviceRecipe, DeviceRestriction, DeviceWatch, HardwareFeature, HardwareRequest,
+    OpenedDevice, Recipe, sdr_surface_config,
 };
 use winit::event_loop::EventLoopProxy;
 
@@ -31,7 +31,7 @@ pub(super) struct WindowDevice {
 pub(super) struct PlatformGpu {
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
-    pub(super) capabilities: DeviceCapabilities,
+    pub(super) capabilities: DeviceContext,
     pub(super) watch: DeviceWatch,
     pub(super) config: wgpu::SurfaceConfiguration,
     pub(super) edr: Option<wgpu::SurfaceConfiguration>,

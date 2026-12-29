@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use super::mesh_arena::{ArenaBuffers, MeshArena, MeshId, MeshRow, VERTEX_BYTES};
 use super::{PreparedSynthetic, RenderError, SceneFamily, mesh_rows::LiveRows};
-use crate::capabilities::{DeviceCapabilities, LampShadowMethod};
+use crate::capabilities::{DeviceContext, LampShadowMethod};
 use crate::contribution::{
     ContributedHit, FeatureEntry, RAY_MASK_OPAQUE, RayInstances, RayReceiver, StructureInstances,
 };
@@ -46,7 +46,7 @@ const MOTION_CLASS_METRES: f32 = 0.01;
 const MAX_IDENTITIES: u32 = 1 << 24;
 
 pub(super) async fn prepare(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
     arena: &mut MeshArena,
     slots: u32,
@@ -239,7 +239,7 @@ struct SceneInstances {
 
 impl SceneStructure {
     fn new(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         slots: u32,
         retained: Option<&RetainedRayMeshes>,
         hit_radiance: bool,

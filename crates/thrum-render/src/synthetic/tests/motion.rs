@@ -338,7 +338,7 @@ fn metal_perspective_geometry_sky_and_stars_are_zero_under_static_jitter() {
                 .expect("night atmosphere"),
         );
         let mut prepared = PreparedSynthetic::prepare_with_capabilities(
-            &DeviceCapabilities::capture_device(&device, 41),
+            &DeviceContext::capture_device(&device, 41),
             &queue,
             &scene,
             light,
@@ -391,7 +391,7 @@ fn metal_sky_pan_and_solar_sidereal_phase_match_independent_projection() {
                 .expect("checked Metal motion witness"),
         );
         let mut prepared = PreparedSynthetic::prepare_with_capabilities(
-            &DeviceCapabilities::capture_device(&device, 41),
+            &DeviceContext::capture_device(&device, 41),
             &queue,
             &scene,
             night,

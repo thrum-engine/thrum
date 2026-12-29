@@ -198,7 +198,7 @@ pub(super) struct Sparse {
 }
 
 pub(super) struct Resources<'a> {
-    pub(super) device: &'a thrum_render::runtime::DeviceSite,
+    pub(super) device: &'a thrum_render::runtime::PipelineDevice,
     pub(super) module: &'a wgpu::ShaderModule,
     pub(super) profiles: &'a wgpu::Buffer,
     pub(super) profiles_view: &'a wgpu::TextureView,

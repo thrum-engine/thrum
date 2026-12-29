@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::runtime::DeviceSite;
+use crate::device::PipelineDevice;
 #[cfg(native_pinned_metal)]
 pub mod metallib;
 
@@ -564,19 +564,19 @@ impl PartialEq for DeviceGeneration {
 
 impl Eq for DeviceGeneration {}
 
-/// Enabled GPU capabilities and identity for one device generation.
+// A separate V1 checkout uses this older import path. Its values are the same device context.
+#[doc(hidden)]
+pub use DeviceContext as DeviceCapabilities;
+
+/// The shared creation authority, admitted hardware facts and recipe of one GPU generation.
 #[derive(Clone, Debug)]
-pub struct DeviceCapabilities {
+pub struct DeviceContext {
     /// The generation's pipeline creation authority, minted once here and
     /// shared by every clone of this record.
-    site: DeviceSite,
+    site: PipelineDevice,
     identity: DeviceGeneration,
     generation: u64,
-    adapter: wgpu::AdapterInfo,
-    features: wgpu::Features,
-    limits: wgpu::Limits,
-    downlevel: Option<wgpu::DownlevelFlags>,
-    unified_memory: Option<bool>,
+    admitted: crate::device::DeviceCapabilities,
     recipe: Result<Recipe, RecipeError>,
     preferred_recipe: Option<Recipe>,
     preferred_recipe_declined: Option<RecipeError>,
@@ -593,7 +593,13 @@ pub struct DeviceCapabilities {
     pub(crate) fails_probes_by: &'static [RayProvider],
 }
 
-impl DeviceCapabilities {
+impl DeviceContext {
+    /// Hardware facts used for portable layout and format selection.
+    #[must_use]
+    pub const fn capabilities(&self) -> &crate::device::DeviceCapabilities {
+        &self.admitted
+    }
+
     /// The unforgeable identity a consumer must match before reusing a device object.
     #[must_use]
     pub const fn key(&self) -> &DeviceGeneration {
@@ -664,10 +670,10 @@ impl DeviceCapabilities {
         adapter.features() & Self::CONTENT_FEATURES
     }
     /// Capture the adapter and enabled device at platform creation. This mints
-    /// the generation's [`DeviceSite`]; capture each generation once.
+    /// the generation's [`PipelineDevice`]; capture each generation once.
     #[must_use]
     pub fn capture(adapter: &wgpu::Adapter, device: &wgpu::Device, generation: u64) -> Self {
-        let site = DeviceSite::mint(device, generation);
+        let site = PipelineDevice::mint(device, generation);
         let mut record = Self::from_info(
             site,
             generation,
@@ -676,7 +682,9 @@ impl DeviceCapabilities {
         );
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
-            record.unified_memory = apple::unified_memory(adapter);
+            record
+                .admitted
+                .set_unified_memory(apple::unified_memory(adapter));
         }
         record.resolve_environment();
         record
@@ -686,15 +694,21 @@ impl DeviceCapabilities {
     /// Call before sharing the capabilities with the host or creating pipelines through its site.
     #[cfg(native_pinned_metal)]
     pub fn set_metal_preparation(&mut self, preparation: Option<metallib::Preparation>) {
-        if self.adapter.backend == wgpu::Backend::Metal {
+        if self.admitted.adapter().backend == wgpu::Backend::Metal {
             let admitted = self.hardware.iter().any(|selection| {
                 selection.request.feature == HardwareFeature::MetalShaderPassthrough
                     && selection.declined.is_none()
-            }) && self.features.contains(wgpu::Features::PASSTHROUGH_SHADERS);
+            }) && self
+                .admitted
+                .features()
+                .contains(wgpu::Features::PASSTHROUGH_SHADERS);
             let archive_admitted = self.hardware.iter().any(|selection| {
                 selection.request.feature == HardwareFeature::MetalPipelineArchive
                     && selection.declined.is_none()
-            }) && self.features.contains(wgpu::Features::PIPELINE_CACHE);
+            }) && self
+                .admitted
+                .features()
+                .contains(wgpu::Features::PIPELINE_CACHE);
             let preparation = preparation.and_then(|config| {
                 config.attach(
                     &self.site,
@@ -720,37 +734,33 @@ impl DeviceCapabilities {
 
     /// Capture from a device when the adapter handle is no longer retained.
     /// The live platform should pass its adapter directly to `capture`. The
-    /// record's site is [untracked](DeviceSite::untracked): re-capturing a raw
+    /// record's site is [untracked](PipelineDevice::untracked): re-capturing a raw
     /// handle never reaches, or forges, a generation's ledger.
     #[must_use]
     pub fn capture_device(device: &wgpu::Device, generation: u64) -> Self {
-        let site = DeviceSite::untracked(device.clone());
+        let site = PipelineDevice::untracked(device.clone());
         let mut record = Self::from_info(site, generation, device.adapter_info(), None);
         record.resolve_environment();
         record
     }
 
     fn from_info(
-        site: DeviceSite,
+        site: PipelineDevice,
         generation: u64,
         adapter: wgpu::AdapterInfo,
         downlevel: Option<wgpu::DownlevelFlags>,
     ) -> Self {
         let device: &wgpu::Device = &site;
         Self {
-            downlevel,
-            unified_memory: None,
+            admitted: crate::device::DeviceCapabilities::capture(device, adapter, downlevel),
             recipe: Ok(Recipe::Portable),
             preferred_recipe: None,
             preferred_recipe_declined: None,
             ray_failure: Arc::default(),
             reconstructor: Reconstructor::Taau,
-            features: device.features(),
-            limits: device.limits(),
             site,
             identity: DeviceGeneration(Arc::new(())),
             generation,
-            adapter,
             hardware: Vec::new(),
             #[cfg(all(feature = "creation-counters", target_os = "macos"))]
             observe_ray_preparation: false,
@@ -777,9 +787,9 @@ impl DeviceCapabilities {
             }
         };
         let (recipe, declined) = recipe::resolve_with_preference(
-            self.adapter.backend,
-            self.unified_memory,
-            self.adapter.transient_saves_memory,
+            self.admitted.adapter().backend,
+            self.admitted.unified_memory(),
+            self.admitted.adapter().transient_saves_memory,
             requested.as_deref(),
             self.preferred_recipe,
         );
@@ -793,9 +803,9 @@ impl DeviceCapabilities {
     /// Refuses invalid requests and Apple selection with unsupported/unknown facts.
     pub fn with_recipe_override(mut self, requested: &str) -> Result<Self, RecipeError> {
         let (recipe, declined) = recipe::resolve_with_preference(
-            self.adapter.backend,
-            self.unified_memory,
-            self.adapter.transient_saves_memory,
+            self.admitted.adapter().backend,
+            self.admitted.unified_memory(),
+            self.admitted.adapter().transient_saves_memory,
             Some(requested),
             self.preferred_recipe,
         );
@@ -817,7 +827,7 @@ impl DeviceCapabilities {
     /// cannot invent adapter facts.
     #[must_use]
     pub fn without_apple_tile_facts(mut self) -> Self {
-        self.unified_memory = Some(false);
+        self.admitted.set_unified_memory(Some(false));
         self.resolve_environment();
         self
     }
@@ -842,14 +852,15 @@ impl DeviceCapabilities {
         self.hardware
             .iter()
             .any(|selection| selection.request.feature == feature && selection.declined.is_none())
-            && self.features.contains(feature.flag())
+            && self.admitted.features().contains(feature.flag())
     }
 
     pub(crate) fn resolve_ray_structure(&self, requested: bool) -> RayStructureSelection {
         if !requested {
             RayStructureSelection::NotRequested
         } else if !self
-            .features
+            .admitted
+            .features()
             .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
         {
             // A device that cannot trace names that first: it is why the launch kept
@@ -910,7 +921,7 @@ impl DeviceCapabilities {
     /// Actual native unified-memory fact, unknown without a retained native adapter.
     #[must_use]
     pub fn unified_memory(&self) -> Option<bool> {
-        self.unified_memory
+        self.admitted.unified_memory()
     }
 
     /// Stable diagnostic digest of this generation's identity and enabled facts.
@@ -919,11 +930,11 @@ impl DeviceCapabilities {
     pub fn registry_digest(&self) -> String {
         let identity = format!(
             "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
-            self.adapter,
-            self.features,
-            self.limits,
-            self.downlevel,
-            self.unified_memory,
+            self.admitted.adapter(),
+            self.admitted.features(),
+            self.admitted.limits(),
+            self.admitted.downlevel(),
+            self.admitted.unified_memory(),
             self.recipe,
             self.generation
         );
@@ -940,7 +951,7 @@ impl DeviceCapabilities {
     /// An explicit diagnostic read, outside pass recording. Other backends return unknown.
     #[must_use]
     pub fn resident_device_bytes(&self) -> Option<u64> {
-        if self.adapter.backend != wgpu::Backend::Metal {
+        if self.admitted.adapter().backend != wgpu::Backend::Metal {
             return None;
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -962,13 +973,13 @@ impl DeviceCapabilities {
     /// Adapter identity and driver facts for recipe selection and cache keys.
     #[must_use]
     pub fn adapter(&self) -> &wgpu::AdapterInfo {
-        &self.adapter
+        self.admitted.adapter()
     }
 
     /// Features enabled on this device, rather than merely offered by the adapter.
     #[must_use]
     pub fn features(&self) -> wgpu::Features {
-        self.features
+        self.admitted.features()
     }
 
     /// Launch requests and their disposition on this generation.
@@ -980,15 +991,14 @@ impl DeviceCapabilities {
     /// Adapter-read execution facts, unknown when no adapter was retained.
     #[must_use]
     pub fn downlevel(&self) -> Option<wgpu::DownlevelFlags> {
-        self.downlevel
+        self.admitted.downlevel()
     }
 
     /// Explicit diagnostic mask. Only removes support; cannot invent adapter facts.
     #[must_use]
     pub fn without_indirect_execution(mut self) -> Self {
-        if let Some(flags) = &mut self.downlevel {
-            flags.remove(wgpu::DownlevelFlags::INDIRECT_EXECUTION);
-        }
+        self.admitted
+            .deny_downlevel(wgpu::DownlevelFlags::INDIRECT_EXECUTION);
         self
     }
 
@@ -1005,13 +1015,13 @@ impl DeviceCapabilities {
     /// engine uses the portable format contract, even when an adapter offers more.
     #[must_use]
     pub fn texture_format(&self, format: wgpu::TextureFormat) -> wgpu::TextureFormatFeatures {
-        format.guaranteed_format_features(self.features)
+        format.guaranteed_format_features(self.admitted.features())
     }
 
     /// Limits enabled on this device.
     #[must_use]
     pub fn limits(&self) -> &wgpu::Limits {
-        &self.limits
+        self.admitted.limits()
     }
 
     /// Whether this record describes the supplied device handle.
@@ -1022,11 +1032,11 @@ impl DeviceCapabilities {
 
     /// The generation's pipeline creation authority.
     #[must_use]
-    pub fn site(&self) -> &DeviceSite {
+    pub fn site(&self) -> &PipelineDevice {
         &self.site
     }
 
-    pub(crate) fn device(&self) -> &DeviceSite {
+    pub(crate) fn device(&self) -> &PipelineDevice {
         &self.site
     }
 }

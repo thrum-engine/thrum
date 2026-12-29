@@ -7,7 +7,7 @@ use crate::{
     timing::{GpuTimings, TimingError},
 };
 
-async fn sprite_host(capabilities: &DeviceCapabilities, queue: &wgpu::Queue) -> Host {
+async fn sprite_host(capabilities: &DeviceContext, queue: &wgpu::Queue) -> Host {
     let source = SourceTick {
         epoch: 5,
         tick: 0,

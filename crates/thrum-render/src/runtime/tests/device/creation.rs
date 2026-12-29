@@ -1,14 +1,14 @@
 //! G3t D0.3 witnesses: pipeline events on the generation-owned site, by thread
 //! and declared phase, the play guard, and the live-object delta diagnostic.
 //!
-//! Each ledger is reached only through its own [`DeviceSite`], so every
+//! Each ledger is reached only through its own [`PipelineDevice`], so every
 //! assertion reads exact totals: no thread filtering, and tests running in
 //! parallel on their own instances cannot reach one another's ledgers.
 
 use super::{Duration, FrameLighting, Host, Policy, SyntheticLight, gpu, host, surface};
-use crate::capabilities::DeviceCapabilities;
+use crate::capabilities::DeviceContext;
 use crate::runtime::{
-    CreationPhase, DeviceSite, Instrumentation, NativeSites, PipelineKind, PipelineRow,
+    CreationPhase, Instrumentation, NativeSites, PipelineDevice, PipelineKind, PipelineRow,
 };
 use std::time::Instant;
 
@@ -39,7 +39,7 @@ fn retire(host: &mut Host) {
 }
 
 /// The host generation's site, as its capabilities hold it.
-fn site(host: &Host) -> DeviceSite {
+fn site(host: &Host) -> PipelineDevice {
     host.prepared.capabilities().site().clone()
 }
 
@@ -79,7 +79,7 @@ fn play(host: &mut Host, texture: &wgpu::Texture, frames: usize) {
 
 /// A pipeline built through the production seam: the lazy hitch the guard
 /// exists for when no region is declared.
-fn lazy_pipeline(site: &DeviceSite) -> crate::runtime::ComputePipeline {
+fn lazy_pipeline(site: &PipelineDevice) -> crate::runtime::ComputePipeline {
     let module = site.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("intentional shader"),
         source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn main() {}".into()),
@@ -281,9 +281,9 @@ fn a_cloned_record_shares_the_site_and_a_recaptured_handle_reaches_nothing() {
         play(&mut host, &texture, 1);
         // Re-capturing the generation's raw handle is no identity: its site is
         // untracked, so nothing reaches the generation's ledger.
-        let recaptured = DeviceCapabilities::capture_device(&host.device, 7);
+        let recaptured = DeviceContext::capture_device(&host.device, 7);
         assert!(recaptured.matches(&host.device));
-        let raw = DeviceSite::untracked(host.device.clone());
+        let raw = PipelineDevice::untracked(host.device.clone());
         let unseen = (lazy_pipeline(recaptured.site()), lazy_pipeline(&raw));
         play(&mut host, &texture, 1);
         let report = host.creation_report();
@@ -324,7 +324,7 @@ fn a_same_id_device_of_another_instance_never_reaches_the_ledger() {
             "the control needs devices wgpu calls equal"
         );
         // Unregistered: a raw handle of it, unscoped and inside a host region.
-        let unregistered = DeviceSite::untracked(wgpu::Device::clone(other.site()));
+        let unregistered = PipelineDevice::untracked(wgpu::Device::clone(other.site()));
         let unscoped = lazy_pipeline(&unregistered);
         let region = host
             .creations
@@ -576,7 +576,7 @@ struct Compiling {
 /// One compile on a `thrum-cooked-material` thread, declared as the cooked
 /// material compile queue declares it, or not at all.
 fn compile_thread(
-    site: DeviceSite,
+    site: PipelineDevice,
     label: Option<&'static str>,
 ) -> std::thread::JoinHandle<crate::runtime::ComputePipeline> {
     std::thread::Builder::new()

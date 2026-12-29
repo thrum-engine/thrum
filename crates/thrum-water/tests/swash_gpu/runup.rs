@@ -114,7 +114,7 @@ fn beach(start: f64, shoal: bool) -> (Map, Spectrum, Field) {
 pub(super) fn check(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    capabilities: &thrum_render::capabilities::DeviceCapabilities,
+    capabilities: &thrum_render::capabilities::DeviceContext,
 ) {
     compare(device, queue, capabilities, 2.7, false);
     compare(device, queue, capabilities, 4.6, true);
@@ -125,7 +125,7 @@ pub(super) fn check(
 fn compare(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    capabilities: &thrum_render::capabilities::DeviceCapabilities,
+    capabilities: &thrum_render::capabilities::DeviceContext,
     start: f64,
     turning: bool,
 ) {

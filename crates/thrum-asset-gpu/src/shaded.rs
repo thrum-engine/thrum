@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use thrum_render::binding;
 use thrum_render::contribution::{CasterTargets, SceneSurface, SecondaryShadowCascade};
 use thrum_render::hook::{Block, SurfacePicture, SurfaceShader, SurfaceShaders, Worn};
-use thrum_render::runtime::{DeviceSite, PipelineInput, RenderPipeline};
+use thrum_render::runtime::{PipelineDevice, PipelineInput, RenderPipeline};
 use thrum_render::synthetic::surfaces::SurfaceStage;
 
 use crate::draw::model::Finish;
@@ -141,7 +141,7 @@ struct Program {
 
 /// Everything that draws some forms with the surface shaders of one scene.
 pub(crate) struct Programs {
-    device: DeviceSite,
+    device: PipelineDevice,
     pub(crate) stage: SurfaceStage,
     rows: PipelineInput<wgpu::BindGroupLayout>,
     /// What the shaders have to be ready for.
@@ -455,7 +455,7 @@ fn key(worn: &Worn) -> Key {
 /// What the files read in one picture: their clocks, and a row of values for whatever differs in them.
 pub(crate) struct Values {
     queue: wgpu::Queue,
-    device: DeviceSite,
+    device: PipelineDevice,
     frame: wgpu::Buffer,
     buffer: wgpu::Buffer,
     /// The values of everything shown now and in the last submitted picture.
@@ -468,7 +468,7 @@ pub(crate) struct Values {
 }
 
 impl Values {
-    pub(crate) fn new(device: &DeviceSite, queue: &wgpu::Queue) -> Self {
+    pub(crate) fn new(device: &PipelineDevice, queue: &wgpu::Queue) -> Self {
         Self {
             queue: queue.clone(),
             device: device.clone(),
@@ -487,7 +487,7 @@ impl Values {
         }
     }
 
-    fn room(device: &DeviceSite, rows: usize) -> wgpu::Buffer {
+    fn room(device: &PipelineDevice, rows: usize) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(LABEL),
             size: (rows * VALUES) as u64,

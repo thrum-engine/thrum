@@ -2,7 +2,7 @@
 
 use thrum_render::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{
         CaptureSource, CullMode, DisplayOverlay, FrameLighting, OffscreenTarget, PreparedSynthetic,
         Reconstruction, SyntheticScene, SyntheticView,
@@ -63,7 +63,7 @@ pub(crate) fn record(gpu: &thrum_test_support::Gpu) -> GraphRecord {
                 &[],
             )
             .expect("prepare the Metal test device");
-        let caps: DeviceCapabilities = caps
+        let caps: DeviceContext = caps
             .with_recipe_override(recipe)
             .expect("Metal supports the requested recipe");
         let arms = [

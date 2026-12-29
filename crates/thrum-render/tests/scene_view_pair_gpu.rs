@@ -2,7 +2,7 @@
 use crate::support;
 use support::*;
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{SecondaryViewRequest, ViewAir, ViewClipPlane},
 };
 
@@ -20,7 +20,7 @@ fn each_view_matches_its_alone_bytes_in_either_request_order() {
         return;
     };
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
         let (scene, lighting, second_camera) = lit_view_scene();
         let mut host = host_with_lighting(&capabilities, &queue, scene, lighting).await;
         let (observer, control) = Observer::new(2);

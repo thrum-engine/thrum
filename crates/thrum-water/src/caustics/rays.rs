@@ -23,7 +23,7 @@ impl Rays {
     pub(super) const BYTES: u64 = Self::COUNT as u64 * size_of::<[f32; 4]>() as u64;
 
     pub(super) fn render_layout(
-        device: &thrum_render::runtime::DeviceSite,
+        device: &thrum_render::runtime::PipelineDevice,
     ) -> thrum_render::runtime::PipelineInput<wgpu::BindGroupLayout> {
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(NAME),

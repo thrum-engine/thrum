@@ -13,7 +13,7 @@ fn main() -> Result<(), String> {
 async fn run() -> Result<(), String> {
     use thrum_render::runtime::FrameConfig;
     use thrum_render::{
-        capabilities::{DeviceCapabilities, DeviceRecipe, OpenedDevice},
+        capabilities::{DeviceContext, DeviceRecipe, OpenedDevice},
         present::SurfaceProfile,
     };
 
@@ -60,7 +60,7 @@ async fn run() -> Result<(), String> {
         .poll(wgpu::PollType::wait_indefinitely())
         .map_err(|error| error.to_string())?;
     let old_bytes = portable.resident_device_bytes();
-    let apple = DeviceCapabilities::capture(&adapter, &device, 2)
+    let apple = DeviceContext::capture(&adapter, &device, 2)
         .with_recipe_override("apple-tile")
         .map_err(|error| format!("{error:?}"))?;
     let mut new = v1_game::selected_setup()?

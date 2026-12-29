@@ -3,7 +3,7 @@ use super::{Policy, StaticWorld, gpu, surface};
 #[cfg(target_os = "macos")]
 use crate::{
     apple_tile::NativeOutcome,
-    capabilities::{DeviceCapabilities, DeviceProfile, DeviceRestriction},
+    capabilities::{DeviceContext, DeviceProfile, DeviceRestriction},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     frame::TargetLeadStatus,
     governor::{DisplayRecord, ThermalState, TimingSource},
@@ -56,7 +56,7 @@ impl SceneSource<SourceTick> for NumberedScene {
 type Host = FrameHost<StaticWorld, NumberedScene>;
 
 #[cfg(target_os = "macos")]
-async fn governed(caps: &DeviceCapabilities, queue: &wgpu::Queue, metalfx: bool) -> Host {
+async fn governed(caps: &DeviceContext, queue: &wgpu::Queue, metalfx: bool) -> Host {
     let source = SourceTick {
         epoch: 5,
         tick: 0,
@@ -521,7 +521,7 @@ thrum_test_support::macos_gpu_test! {
 #[cfg(target_os = "macos")]
 async fn replace_device_with_reports_pending(
     host: &mut Host,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     test_gpu: &thrum_test_support::Gpu,
     resized_view: &wgpu::TextureView,
     new_extent: [u32; 2],

@@ -48,7 +48,7 @@ impl FeatureEntry for Meter {
 
 fn light(gpu: &thrum_test_support::Opened, environment: &EnvironmentProducts) -> [f32; 4] {
     let device = &gpu.device;
-    let device_site = thrum_render::runtime::DeviceSite::untracked(device.clone());
+    let device_site = thrum_render::runtime::PipelineDevice::untracked(device.clone());
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("horizontal receiver result"),
         size: 16,

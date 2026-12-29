@@ -4,7 +4,7 @@ use thrum_cloud_model::{Density, Field, Parameters, Profile, State, Type};
 use thrum_clouds::{
     ShadeConfig, SunLevel, SunProfile, WeatherMap, WeatherProfile, WeatherVolumeProfile,
 };
-use thrum_render::{contribution::EffectTime, runtime::DeviceSite};
+use thrum_render::{contribution::EffectTime, runtime::PipelineDevice};
 use thrum_test_support::readback::Readback;
 
 #[test]
@@ -34,7 +34,7 @@ fn between_centres_draws_clear_and_cloudy_columns_by_the_filter_weights() {
         profile: [0.2, 0.3],
     };
     let field = Field::new(7, model, vec![kind; 2]).expect("field");
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let size = 12;
     let spacing = 1600.0;
     let mut map = WeatherMap::new_with_volume(
@@ -149,7 +149,7 @@ struct Probe {
 }
 
 fn draw<const N: usize>(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     queue: &wgpu::Queue,
     map: &WeatherMap,
     camera: [f64; 2],
@@ -322,7 +322,7 @@ fn heaped_column_preserves_the_overhang_inside_and_the_optical_depth_past_the_vo
     ) else {
         return;
     };
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let model = Profile {
         pitch: 1300.0,
         period: 1600.0,
@@ -889,7 +889,7 @@ fn heaped_column_blends_densities_across_a_ramp_to_a_shallower_deck() {
     ) else {
         return;
     };
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let model = Profile {
         pitch: 1300.0,
         period: 1600.0,
@@ -1084,7 +1084,7 @@ fn heaped_column_keeps_the_gap_between_a_shallow_deck_and_a_puff() {
     ) else {
         return;
     };
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let model = Profile {
         pitch: 1300.0,
         period: 1600.0,

@@ -17,7 +17,7 @@ use thrum_render::contribution::{
 };
 use thrum_render::hook::Worn;
 use thrum_render::pick::{PickPass, Thing};
-use thrum_render::runtime::{DeviceSite, PipelineInput, RenderPipeline};
+use thrum_render::runtime::{PipelineDevice, PipelineInput, RenderPipeline};
 
 use super::{
     BoundInstances, COPIES, Camera, InstanceClip, InstanceClips, InstanceLook, InstancePose,
@@ -94,7 +94,7 @@ struct Opened {
     moving: Kind,
     /// Where copies may wear a surface shader.
     shaded: Option<Mutex<Programs>>,
-    site: DeviceSite,
+    site: PipelineDevice,
 }
 
 /// The pipelines of a list on one scene surface.
@@ -149,7 +149,7 @@ pub(super) fn open(surface: &SceneSurface<'_>, target: &Target) -> Box<dyn Stage
 }
 
 fn solid_caster(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     rows: &wgpu::BindGroupLayout,
     module: &wgpu::ShaderModule,
     surface: &SceneShadowSurface<'_>,

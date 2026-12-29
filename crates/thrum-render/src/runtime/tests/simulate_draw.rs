@@ -3,7 +3,7 @@ mod overlay;
 
 use super::StaticWorld;
 use crate::{
-    capabilities::{DeviceCapabilities, DeviceProfile, DeviceRestriction},
+    capabilities::{DeviceContext, DeviceProfile, DeviceRestriction},
     contribution::{
         ContributionFrame, ContributionPasses, EffectAccess, EffectCadence, EffectDrawTarget,
         EffectGraph, EffectPass, EffectState, FeatureEntry, FeatureTable, SceneSurface,
@@ -658,7 +658,7 @@ fn simulate_draw_gpu_orders_clears_blends_and_retains_each_layer() {
         host.disable_submitted_capture();
 
         let (device, queue) = crate::test_device::portable(&gpu.gpu, None).await;
-        let caps = DeviceCapabilities::capture(&gpu.gpu.adapter, &device, 2);
+        let caps = DeviceContext::capture(&gpu.gpu.adapter, &device, 2);
         let mut replacement = host
             .device_prepare_inputs()
             .unwrap()

@@ -15,7 +15,7 @@ mod metal {
     use objc2::{rc::Retained, runtime::ProtocolObject};
     use objc2_metal::{MTLCommandBuffer, MTLCommandQueue, MTLDevice, MTLEvent, MTLSharedEvent};
     use thrum_render::{
-        capabilities::DeviceCapabilities,
+        capabilities::DeviceContext,
         error::FrameGpuError,
         governor::{DisplayRecord, ThermalState},
         present::SurfaceProfile,
@@ -42,14 +42,14 @@ mod metal {
     // timing tests in this binary out until each witness has released its devices.
     static TEST: Mutex<()> = Mutex::new(());
 
-    fn device(gpu: &Gpu, generation: u64) -> (wgpu::Device, wgpu::Queue, DeviceCapabilities) {
+    fn device(gpu: &Gpu, generation: u64) -> (wgpu::Device, wgpu::Queue, DeviceContext) {
         gpu.fresh_adapter()
             .device_with_hardware(Profile::Portable, &Restriction::default(), generation, &[])
             .expect("timing device")
     }
 
     fn host(
-        caps: &DeviceCapabilities,
+        caps: &DeviceContext,
         queue: &wgpu::Queue,
         reconstruction: bool,
         ray_structure: bool,

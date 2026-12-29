@@ -11,7 +11,7 @@ use thrum_asset::{ModelMaterial, Sampling, Wrap};
 use thrum_render::contribution::{
     CasterTargets, SceneShadowSurface, SceneSurface, SecondaryShadowCascade,
 };
-use thrum_render::runtime::{DeviceSite, PipelineInput};
+use thrum_render::runtime::{PipelineDevice, PipelineInput};
 
 use super::{Bound, BoundMesh, IndirectMesh};
 use crate::MeshPlacement;
@@ -130,13 +130,13 @@ pub(crate) struct CasterVertices {
 
 /// A shader compiled when a pipeline first needs it.
 struct Module {
-    device: DeviceSite,
+    device: PipelineDevice,
     source: String,
     compiled: OnceLock<PipelineInput<wgpu::ShaderModule>>,
 }
 
 impl Module {
-    fn new(device: &DeviceSite, source: String) -> Arc<Self> {
+    fn new(device: &PipelineDevice, source: String) -> Arc<Self> {
         Arc::new(Self {
             device: device.clone(),
             source,
@@ -337,7 +337,7 @@ fn fragment_entry(scene: &'static str) -> &'static str {
 
 impl ModelPipelines {
     pub(crate) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         surfaces: &Surfaces<'_>,
         vertices: &Vertices<'_>,
         casters: &CasterVertices,

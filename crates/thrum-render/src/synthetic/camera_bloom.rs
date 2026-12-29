@@ -14,7 +14,7 @@ use crate::graph::{
     PipelineKey, ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
 };
 use crate::pass_key::{PassKey, PipelineRole};
-use crate::runtime::{DeviceSite, PipelineInput};
+use crate::runtime::{PipelineDevice, PipelineInput};
 use crate::shaders::Shader;
 use crate::timing::GpuTimings;
 
@@ -117,7 +117,7 @@ pub(crate) struct BloomPipelines {
 }
 
 impl BloomPipelines {
-    pub(crate) fn new(device: &DeviceSite) -> Self {
+    pub(crate) fn new(device: &PipelineDevice) -> Self {
         let shader = Shader::CameraBloom.compile(device, "camera bloom");
         let filter_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("camera bloom filter layout"),
@@ -536,7 +536,7 @@ impl super::SceneContext<'_> {
 }
 
 fn render_pipeline(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     shader: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
     label: &str,
@@ -574,7 +574,7 @@ fn render_pipeline(
 mod camera_chain_selection {
     use super::*;
     use crate::capabilities::{
-        CameraChainRequest, CameraChainSelection, CameraEffects, CameraStage, DeviceCapabilities,
+        CameraChainRequest, CameraChainSelection, CameraEffects, CameraStage, DeviceContext,
     };
     use crate::pass_key::SecondaryStage;
     use crate::runtime::FrameError;
@@ -618,8 +618,8 @@ mod camera_chain_selection {
         }
 
         // A 2D scene accepts an empty request and refuses any named stage at preparation.
-        assert!(DeviceCapabilities::no_camera_chain(CameraChainRequest::NONE).is_ok());
-        let err_2d = DeviceCapabilities::no_camera_chain(CameraChainRequest::NONE.with_bloom())
+        assert!(DeviceContext::no_camera_chain(CameraChainRequest::NONE).is_ok());
+        let err_2d = DeviceContext::no_camera_chain(CameraChainRequest::NONE.with_bloom())
             .expect_err("2D scene must refuse bloom stage");
         assert!(matches!(
             err_2d,

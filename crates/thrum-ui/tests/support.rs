@@ -7,7 +7,7 @@ use thrum_core::{
     sim::{SnapshotId, WorldAdvance, WorldPublication},
 };
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
@@ -205,7 +205,7 @@ pub(crate) fn paint(extent: [u32; 2], scale: u8) -> PaintList {
 pub(crate) type Host = FrameHost<World, Scene>;
 
 pub(crate) fn host(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     extent: [u32; 2],
     format: wgpu::TextureFormat,

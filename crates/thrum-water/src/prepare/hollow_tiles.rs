@@ -1,4 +1,4 @@
-use thrum_render::runtime::DeviceSite;
+use thrum_render::runtime::PipelineDevice;
 use thrum_water_model::{Hollows, NO_HOLLOW};
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Queue};
 
@@ -91,7 +91,7 @@ impl HollowTiles {
     }
 
     pub(super) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         rectangles: Vec<Rectangle>,
     ) -> Result<Option<Self>, String> {
         if rectangles.is_empty() {

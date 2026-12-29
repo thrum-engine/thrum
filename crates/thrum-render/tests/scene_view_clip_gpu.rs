@@ -3,7 +3,7 @@ use crate::support;
 use support::*;
 use thrum_render::{
     abi::InstanceRecord,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{SecondaryViewRecord, SecondaryViewRequest, ViewAir, ViewClipPlane},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
 };
@@ -37,7 +37,7 @@ fn clip_and_inverse_record_keep_the_world_point_at_twenty_metres_and_three_kilom
         return;
     };
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
         for distance in [20.0, 3000.0] {
             let mut scene = SyntheticScene::grid(1).expect("scene");
             scene.view = camera(0.0, 0.0);
@@ -141,7 +141,7 @@ fn clipping_discards_the_ground_over_the_camera_and_clamps_a_near_plane() {
         return;
     };
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
         let mut scene = SyntheticScene::grid(2).expect("scene");
         scene.view = camera(0.0, 0.0);
         scene.instances = vec![

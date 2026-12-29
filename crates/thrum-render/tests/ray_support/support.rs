@@ -1,6 +1,6 @@
 //! Shared target admission, scene setup and WGSL ray readback for the structure proofs.
 
-use thrum_render::capabilities::{DeviceCapabilities, HardwareRequest};
+use thrum_render::capabilities::{DeviceContext, HardwareRequest};
 use thrum_render::synthetic::{FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene};
 use thrum_test_support::readback::Readback;
 use thrum_test_support::{Gpu, Profile, Restriction};
@@ -20,7 +20,7 @@ pub(crate) fn device(
     gpu: &Gpu,
     launch: &str,
     generation: u64,
-) -> (wgpu::Device, wgpu::Queue, DeviceCapabilities) {
+) -> (wgpu::Device, wgpu::Queue, DeviceContext) {
     let request = HardwareRequest::parse(launch).expect("named hardware");
     let (device, queue, capabilities) = gpu
         .fresh_adapter()
@@ -43,7 +43,7 @@ pub(crate) fn device(
 pub(crate) fn prepare(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     scene: &SyntheticScene,
 ) -> (PreparedSynthetic, OffscreenTarget) {
     let prepared = pollster::block_on(PreparedSynthetic::prepare_with_capabilities(

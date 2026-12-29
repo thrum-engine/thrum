@@ -185,7 +185,7 @@ impl Fixture {
         let night = super::super::NightProfile::new(&device, &queue, false, 1.0);
         let producers = [AtmosphereStage::SkyView, AtmosphereStage::Ground].map(|stage| {
             prepare_compute(
-                &crate::runtime::DeviceSite::untracked(wgpu::Device::clone(&device)),
+                &crate::runtime::PipelineDevice::untracked(wgpu::Device::clone(&device)),
                 stage,
                 &uniform,
                 &views,
@@ -497,7 +497,7 @@ fn cache_lifecycle(fixture: &Fixture) {
     };
     let first = frame([0.0, 1.0, 0.0], 127_000.0, [1.0; 3], 2.0, 1);
     let mut prepared = AtmospherePrepared::new(
-        &crate::runtime::DeviceSite::untracked(wgpu::Device::clone(&fixture.device)),
+        &crate::runtime::PipelineDevice::untracked(wgpu::Device::clone(&fixture.device)),
         &fixture.queue,
         1,
         first,

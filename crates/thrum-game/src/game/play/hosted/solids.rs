@@ -18,7 +18,7 @@ use thrum_core::sim::PublicationPage;
 use thrum_render::{
     abi::{InstanceRecord, MaterialRecord},
     atmosphere::{Aerosol, AtmosphereFrame, HARVARD_1908},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::FeatureEntry,
     extract::{Basis, ExtractReport, RenderExtractor, RenderRow, SourceTick},
     look::Look,
@@ -419,7 +419,7 @@ impl Solids {
     pub(super) fn new(
         game: &TestGame,
         capacity: u32,
-        device: &DeviceCapabilities,
+        device: &DeviceContext,
         cooked: Option<CookedSource>,
         assets: Option<&CookedAssets>,
     ) -> Self {
@@ -437,12 +437,7 @@ impl Solids {
 
     /// The game that a reload brings, on the same device and with its assets where they were.
     #[cfg(feature = "dev")]
-    pub(super) fn reloaded(
-        &self,
-        game: &TestGame,
-        capacity: u32,
-        device: &DeviceCapabilities,
-    ) -> Self {
+    pub(super) fn reloaded(&self, game: &TestGame, capacity: u32, device: &DeviceContext) -> Self {
         let retained = self.retained.borrow();
         let reconstruction = game
             .presentation

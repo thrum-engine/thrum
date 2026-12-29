@@ -5,7 +5,7 @@ pub use spatial::{RainImpactReport, SpatialRain};
 use thrum_render::{
     binding,
     contribution::{ContributionFrame, QualityInvalidation, QualityKnob, QualitySettings},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 use thrum_sea::rain::Bands;
 use thrum_water_model::{Map, RainBands};
@@ -99,7 +99,7 @@ impl Rain {
         reason = "validated canopy and depth response in GPU units"
     )]
     pub(super) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         queue: &wgpu::Queue,
         model: &RainBands,
         spatial: Option<&SpatialRain>,
@@ -252,7 +252,7 @@ impl Rain {
 
     pub(super) fn streak_resources(
         &self,
-        device: &DeviceSite,
+        device: &PipelineDevice,
     ) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("rain streaks field"),

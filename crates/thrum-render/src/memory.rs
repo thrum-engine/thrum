@@ -3,7 +3,7 @@
 //! The renderer accounts for its own targets, and each scene contribution for its own resources
 //! through [`crate::contribution::FeatureEntry::memory`]. Sizes are the texels and buffer
 //! bytes asked for, without the driver's padding. What the parts add up to can be set against
-//! [`crate::capabilities::DeviceCapabilities::resident_device_bytes`], so what nobody counted shows.
+//! [`crate::capabilities::DeviceContext::resident_device_bytes`], so what nobody counted shows.
 
 use std::collections::HashSet;
 

@@ -5,7 +5,7 @@ use crate::binding;
 use std::sync::Arc;
 
 use crate::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     graph::{
         Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, GraphError, PassBody,
         PassScope, PipelineKey, ResourceDescriptor, ResourceId, ResourceScope,
@@ -212,7 +212,7 @@ impl SurfacePresenter {
     /// # Errors
     /// Refuses unsupported formats/extents or GPU validation.
     pub(crate) async fn prepare(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         source_extent: [u32; 2],
         profile: SurfaceProfile,
     ) -> Result<Self, PresentError> {

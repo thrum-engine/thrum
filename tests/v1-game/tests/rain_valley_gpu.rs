@@ -3,7 +3,7 @@
 use crate::rain_support;
 
 use rain_support as rain;
-use thrum_render::{binding, runtime::DeviceSite, wetness::PreparedWetness};
+use thrum_render::{binding, runtime::PipelineDevice, wetness::PreparedWetness};
 use thrum_test_support::{Opened, readback::Readback};
 use thrum_water::map_gpu::{self, MapGpu};
 use v1_game::{GameContent, GameSetup, RainSelection, rain_witness_points};
@@ -23,7 +23,7 @@ fn read(
     points: &[[[f32; 4]; 2]],
 ) -> Vec<[[f32; 4]; 2]> {
     let Opened { device, queue, .. } = gpu;
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let size = size_of_val(points) as u64;
     let stage = wgpu::ShaderStages::COMPUTE;
     let hollows = map.hollows_entry().expect("hollows binding");

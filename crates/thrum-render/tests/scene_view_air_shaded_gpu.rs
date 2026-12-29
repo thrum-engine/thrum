@@ -7,7 +7,7 @@ use support::*;
 use thrum_render::{
     abi::InstanceRecord,
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{SecondaryViewRequest, ViewAir, ViewClipPlane},
     synthetic::{FrameLighting, SyntheticScene, SyntheticView},
 };
@@ -117,7 +117,7 @@ fn sample(
 }
 struct PanelFixture<'a> {
     device: &'a wgpu::Device,
-    cap: &'a DeviceCapabilities,
+    cap: &'a DeviceContext,
     queue: &'a wgpu::Queue,
     sun: Vec3,
     extent: [u32; 2],
@@ -480,7 +480,7 @@ fn panels(below: f32, distance: f32, controls: Controls) {
         return;
     };
     let crossing = Crossing::new(below, distance, controls);
-    let cap = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let cap = DeviceContext::capture(&gpu.adapter, &device, 1);
     pollster::block_on(async {
         for sun in [
             Vec3::new(1.0, 1.0, 0.0).normalize(),

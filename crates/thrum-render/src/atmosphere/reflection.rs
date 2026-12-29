@@ -89,7 +89,7 @@ pub(super) struct ReflectionPrepared {
 
 impl ReflectionPrepared {
     pub(super) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         uniform: &wgpu::Buffer,
         charts: &[wgpu::BindGroupEntry<'_>],
         sky_sampler: &wgpu::Sampler,
@@ -98,7 +98,7 @@ impl ReflectionPrepared {
     }
 
     pub(super) fn prepare(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         uniform: &wgpu::Buffer,
         charts: &[wgpu::BindGroupEntry<'_>],
         sky_sampler: &wgpu::Sampler,
@@ -279,7 +279,7 @@ impl ReflectionPrepared {
     /// between frames. `tags` holds each level's encoding when the sky has an overlay.
     pub(super) fn attach_chain(
         &mut self,
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         tags: Option<&wgpu::Buffer>,
     ) {
         self.chain = Some(Box::new(chain::ReflectionChain::new(device, self, tags)));
@@ -357,7 +357,7 @@ impl ReflectionPrepared {
 }
 
 fn pipeline_with_group(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     label: &str,
     entry: &str,
     source: crate::shaders::Shader,
@@ -460,7 +460,7 @@ fn reflection_bindings(overlay: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
 }
 
 fn pipeline(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     label: &str,
     entry: &str,
     source: crate::shaders::Shader,

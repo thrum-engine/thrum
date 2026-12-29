@@ -58,10 +58,7 @@ pub enum CullingReason {
 impl CullingSelection {
     /// Resolve once before resource creation; recording passes never probe a device.
     #[must_use]
-    pub fn resolve(
-        requested: CullMode,
-        capabilities: &crate::capabilities::DeviceCapabilities,
-    ) -> Self {
+    pub fn resolve(requested: CullMode, capabilities: &crate::capabilities::DeviceContext) -> Self {
         let reason = if requested == CullMode::Direct {
             CullingReason::RequestedDirect
         } else if let Some(flags) = capabilities.downlevel() {
@@ -119,7 +116,7 @@ pub(super) struct CameraGraph {
 /// row for the legacy route, or member-indexed over the arena's rows for
 /// the bucket route.
 pub(super) fn prepare(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     queue: &wgpu::Queue,
     generation: u64,
     mode: CullMode,

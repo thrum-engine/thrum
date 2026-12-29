@@ -15,7 +15,7 @@ use crate::graph::{
 };
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::SoftSunFrame;
-use crate::runtime::DeviceSite;
+use crate::runtime::PipelineDevice;
 use crate::shaders::wgsl;
 
 const TILE: u32 = 8;
@@ -150,7 +150,7 @@ pub(in crate::synthetic) fn view_entry(
 }
 
 impl SoftPipelines {
-    fn new(device: &DeviceSite, ambient: Option<&ambient::Pipelines>) -> Self {
+    fn new(device: &PipelineDevice, ambient: Option<&ambient::Pipelines>) -> Self {
         let uniform = binding::uniform(0, COMPUTE, FRAME_BYTES);
         let depth = sampled(1, COMPUTE, wgpu::TextureSampleType::Depth);
         let rays = sampled(4, COMPUTE, UINT);
@@ -341,7 +341,7 @@ impl SoftSun {
     const RIM: &str = "Sun penumbra rim rays";
 
     pub(in crate::synthetic) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         ambient: Option<&ambient::Pipelines>,
     ) -> Self {
         let knob = |name: &str, effect, value, range, invalidation, governor_steps| QualityKnob {

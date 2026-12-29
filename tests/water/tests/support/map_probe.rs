@@ -29,7 +29,7 @@ pub(crate) fn sample(
         label: Some("river map probe"),
         source: wgpu::ShaderSource::Wgsl((source(map.source(0)) + proof).into()),
     });
-    let pipeline = thrum_render::runtime::DeviceSite::untracked(device.clone()).compute(
+    let pipeline = thrum_render::runtime::PipelineDevice::untracked(device.clone()).compute(
         &wgpu::ComputePipelineDescriptor {
             label: Some("river map probe"),
             layout: None,

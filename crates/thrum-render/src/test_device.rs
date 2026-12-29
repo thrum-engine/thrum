@@ -1,7 +1,7 @@
 //! Open a test device using this build of the renderer's recipe.
 
 use crate::capabilities::{
-    DeviceCapabilities, DeviceProfile, DeviceRecipe, DeviceRestriction, OpenedDevice,
+    DeviceContext, DeviceProfile, DeviceRecipe, DeviceRestriction, OpenedDevice,
 };
 use thrum_test_support::Gpu;
 
@@ -11,7 +11,7 @@ pub(crate) struct Opened {
     pub(crate) gpu: Gpu,
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    pub(crate) capabilities: DeviceCapabilities,
+    pub(crate) capabilities: DeviceContext,
 }
 
 /// Ask the test kit's gate for a GPU, on `backend` where given, and open this build's recipe for `profile` with

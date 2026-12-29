@@ -3,7 +3,7 @@ use crate::support;
 
 use std::time::Duration;
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     present::{PASS_NAME, SurfaceProfile},
     registry_audit::surface_graph_compiles,
     runtime::{FrameConfig, SurfaceOutput},
@@ -18,7 +18,7 @@ fn resize_and_rotation_compile_only_host_graphs_and_present_once() {
     };
     pollster::block_on(async {
         let (device, queue) = gpu.portable(None);
-        let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 7);
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 7);
         let profile = SurfaceProfile {
             format: wgpu::TextureFormat::Rgba8Unorm,
             extent: [32, 32],

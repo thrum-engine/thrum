@@ -12,7 +12,7 @@ use thrum_asset_gpu::{
 use thrum_cook::{CookConfig, Cooker, Durability, Quality};
 use thrum_render::runtime::{FrameConfig, SurfaceOutput};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{CullMode, SyntheticView},
 };
 use thrum_test_support::{Profile as TestProfile, Restriction, gpu};
@@ -142,7 +142,7 @@ fn exit_scene_uses_cooked_rows_and_matches_the_cpu_frustum() {
     };
     pollster::block_on(async {
         let (device, queue) = gpu.device(TestProfile::Portable, &Restriction::default());
-        let caps = DeviceCapabilities::capture(
+        let caps = DeviceContext::capture(
             &gpu.adapter,
             &device,
             thrum_render::capabilities::FIRST_DEVICE_GENERATION,

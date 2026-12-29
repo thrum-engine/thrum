@@ -81,7 +81,7 @@ fn named_airs_hold_their_visual_range() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn portable_lut_graph_renders_live_sun_and_rejects_mode_changes() {
-    use crate::capabilities::DeviceCapabilities;
+    use crate::capabilities::DeviceContext;
     use crate::synthetic::{
         FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticLight, SyntheticScene,
         SyntheticView,
@@ -106,7 +106,7 @@ fn portable_lut_graph_renders_live_sun_and_rejects_mode_changes() {
             return;
         };
         let adapter = test_gpu.adapter.clone();
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 51);
+        let capabilities = DeviceContext::capture(&adapter, &device, 51);
         let mut scene = SyntheticScene::grid(1).expect("one geometry consumer");
         // The visible +Z face points away from the Sun and has no emission or
         // local lights: any nonblack result on it must come from diffuse sky.
@@ -243,7 +243,7 @@ fn portable_lut_graph_renders_live_sun_and_rejects_mode_changes() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn aerial_transport_changes_a_distant_surface_in_the_live_forward_pass() {
-    use crate::capabilities::DeviceCapabilities;
+    use crate::capabilities::DeviceContext;
     use crate::synthetic::{
         FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene, SyntheticView,
     };
@@ -269,7 +269,7 @@ fn aerial_transport_changes_a_distant_surface_in_the_live_forward_pass() {
         let adapter = test_gpu.adapter.clone();
         #[cfg(target_os = "macos")]
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 52);
+        let capabilities = DeviceContext::capture(&adapter, &device, 52);
         // A 2 km observer can see the 10 km target over the curved ground;
         // a ground-level observer cannot, so its aerial integral stops early.
         let atmosphere = AtmosphereFrame::new([0.0, 0.6, -0.8], 127_000.0, [1.0; 3], 2_000.0, 1)
@@ -368,7 +368,7 @@ fn aerial_transport_changes_a_distant_surface_in_the_live_forward_pass() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn orthographic_sky_keeps_a_finite_solar_disk() {
-    use crate::capabilities::DeviceCapabilities;
+    use crate::capabilities::DeviceContext;
     use crate::synthetic::{FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene};
 
     pollster::block_on(async {
@@ -392,7 +392,7 @@ fn orthographic_sky_keeps_a_finite_solar_disk() {
         let adapter = test_gpu.adapter.clone();
         #[cfg(target_os = "macos")]
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 53);
+        let capabilities = DeviceContext::capture(&adapter, &device, 53);
         let mut scene = SyntheticScene::grid(1).expect("orthographic fixture");
         scene.instances[0].current[3][0] = 10.0;
         scene.instances[0].previous = scene.instances[0].current;

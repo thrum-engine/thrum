@@ -23,7 +23,7 @@ use crate::{
     },
     pass_key::{PassKey, PipelineRole},
     pick::{PickPass, PickView, Thing},
-    runtime::{DeviceSite, RenderPipeline},
+    runtime::{PipelineDevice, RenderPipeline},
     shaders::Shader,
 };
 
@@ -160,7 +160,7 @@ impl Target {
 }
 
 impl Prepared {
-    pub(super) fn new(device: &DeviceSite, marks: Marks) -> Self {
+    pub(super) fn new(device: &PipelineDevice, marks: Marks) -> Self {
         let fragment = wgpu::ShaderStages::FRAGMENT;
         let depth = |at| {
             binding::texture(

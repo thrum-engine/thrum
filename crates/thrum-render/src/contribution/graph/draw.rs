@@ -234,7 +234,7 @@ impl EffectGraph {
     // The graph has structurally validated attachments before capability admission.
     pub(crate) fn validate_draw_formats(
         &self,
-        capabilities: &crate::capabilities::DeviceCapabilities,
+        capabilities: &crate::capabilities::DeviceContext,
     ) -> Result<(), EffectGraphError> {
         for pass in &self.passes {
             if let Some(attachment) = pass.attachments().next()
@@ -255,7 +255,7 @@ impl EffectGraph {
     // Called only after structural validation of the graph.
     pub(crate) fn validate_draw_targets<'a>(
         &self,
-        capabilities: &crate::capabilities::DeviceCapabilities,
+        capabilities: &crate::capabilities::DeviceContext,
         target: impl Fn(usize) -> Option<&'a EffectDrawTarget>,
     ) -> Result<(), EffectGraphError> {
         let mut written = Vec::new();

@@ -1,6 +1,6 @@
 //! Capability fallback must prepare Direct, rather than merely report it.
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{
         CullMode, CullingReason, FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticLight,
         SyntheticScene,
@@ -30,9 +30,9 @@ fn capability_record_selects_the_prepared_path() {
         let adapter = test_gpu.adapter.clone();
         #[cfg(target_os = "macos")]
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let known = DeviceCapabilities::capture(&adapter, &device, 1);
+        let known = DeviceContext::capture(&adapter, &device, 1);
         let masked = known.clone().without_indirect_execution();
-        let unknown = DeviceCapabilities::capture_device(&device, 1);
+        let unknown = DeviceContext::capture_device(&device, 1);
         let mut direct_image = None;
         for requested in [CullMode::Direct, CullMode::Frustum, CullMode::Occlusion] {
             for (caps, fallback) in [

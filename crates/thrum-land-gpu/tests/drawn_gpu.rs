@@ -14,7 +14,7 @@ use thrum_land_gpu::{Feed, Ground, MadeSoil, Pictures, Shown, SoilLook};
 use thrum_render::{
     abi::MaterialRecord,
     atmosphere::AtmosphereFrame,
-    capabilities::{DeviceCapabilities, GlobalIlluminationRequest, HardwareRequest, RayProvider},
+    capabilities::{DeviceContext, GlobalIlluminationRequest, HardwareRequest, RayProvider},
     contribution::{FeatureTable, SecondaryViewRequest, ViewAir, ViewClipPlane},
     extract::{ExtractReport, RenderExtractor, RenderRow, SourceTick},
     runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
@@ -185,7 +185,7 @@ impl Stage {
     }
 
     fn on(
-        (capabilities, queue): (&DeviceCapabilities, &wgpu::Queue),
+        (capabilities, queue): (&DeviceContext, &wgpu::Queue),
         extent: [u32; 2],
         shown: Shown,
         bounce: GlobalIlluminationRequest,

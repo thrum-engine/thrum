@@ -18,7 +18,7 @@ pub(crate) struct SecondaryVisibility {
 impl SecondaryVisibility {
     pub(crate) fn new(
         world: &VisibilityPrepared,
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         record: &wgpu::Buffer,
     ) -> Self {
         let record_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

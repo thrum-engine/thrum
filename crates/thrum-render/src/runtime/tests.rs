@@ -19,7 +19,7 @@ use std::{collections::VecDeque, time::Duration};
 
 use super::{FrameConfig, FrameHost, FrameWorld, SceneFrame, SceneSource};
 use crate::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
 };
@@ -257,7 +257,7 @@ fn lagging_or_replayed_publication_is_shed_before_camera_scene_mutation_or_submi
             return;
         };
         let adapter = test_gpu.adapter.clone();
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 7);
+        let capabilities = DeviceContext::capture(&adapter, &device, 7);
         let published = SourceTick {
             epoch: 2,
             tick: 0,
@@ -354,7 +354,7 @@ async fn prepared_host(
         gpu, device, queue, ..
     }: crate::test_device::Opened,
 ) -> FrameHost<StaticWorld, StaticScene> {
-    let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 7);
+    let capabilities = DeviceContext::capture(&gpu.adapter, &device, 7);
     let source = SourceTick {
         epoch: 2,
         tick: 0,

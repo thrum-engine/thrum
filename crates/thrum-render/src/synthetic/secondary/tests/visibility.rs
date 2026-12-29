@@ -24,7 +24,7 @@ fn secondary_visibility_is_its_own_frustum_even_when_main_uses_occlusion() {
     };
     pollster::block_on(async {
         let adapter = gpu.adapter;
-        let capabilities = crate::capabilities::DeviceCapabilities::capture(&adapter, &device, 1);
+        let capabilities = crate::capabilities::DeviceContext::capture(&adapter, &device, 1);
         let camera = |height: f32| {
             SyntheticView::perspective(
                 [0.0, height, -2.0],

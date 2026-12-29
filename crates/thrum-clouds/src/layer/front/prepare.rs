@@ -5,7 +5,7 @@ use crate::noise::{Noise, SHAPE_SIZE};
 use thrum_render::{
     binding,
     contribution::{AfterOpaqueKind, SceneSurface},
-    runtime::{DeviceSite, FrameError},
+    runtime::{FrameError, PipelineDevice},
 };
 use wgpu::{
     BindGroupEntry as Entry, BindingResource as Resource, ShaderStages as Stage,
@@ -13,7 +13,7 @@ use wgpu::{
 };
 
 pub(super) fn buffer(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     name: &str,
     size: u64,
     usage: wgpu::BufferUsages,
@@ -26,7 +26,7 @@ pub(super) fn buffer(
     })
 }
 
-fn cirrus_texture(device: &DeviceSite) -> wgpu::Texture {
+fn cirrus_texture(device: &PipelineDevice) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("cirrus releases"),
         size: wgpu::Extent3d {
@@ -44,7 +44,7 @@ fn cirrus_texture(device: &DeviceSite) -> wgpu::Texture {
 }
 
 fn volume(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     label: &str,
     [width, height, depth_or_array_layers]: [u32; 3],
 ) -> wgpu::Texture {
@@ -88,7 +88,7 @@ pub(super) fn sampler(binding: u32, s: &wgpu::Sampler) -> Entry<'_> {
 }
 
 pub(super) fn kernel(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     label: &str,
     entry: &str,
     source: &str,
@@ -103,7 +103,7 @@ pub(super) fn kernel(
 }
 
 pub(super) fn compiled(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     label: &str,
     entry: &str,
     module: &wgpu::ShaderModule,
@@ -246,7 +246,7 @@ fn compose(
 }
 
 fn field_kernels(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     params: &wgpu::Buffer,
     [parcels, indices, columns]: [&wgpu::Buffer; 3],
     field: [&wgpu::TextureView; 2],
@@ -294,7 +294,7 @@ fn field_kernels(
 }
 
 fn source_buffers(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     source: &thrum_cloud_model::Front,
     cells: [u32; 3],
     storage: grid::Capacity,

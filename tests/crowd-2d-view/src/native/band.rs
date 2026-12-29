@@ -9,7 +9,7 @@ use crowd_2d_view::{
 };
 use serde_json::{Value, json};
 use thrum_app::offscreen::Offscreen;
-use thrum_render::capabilities::DeviceCapabilities;
+use thrum_render::capabilities::DeviceContext;
 
 const COUNT: u32 = 10_000;
 const TICKS: usize = 1_200;
@@ -18,7 +18,7 @@ const CAPACITY: usize = 10_128;
 pub(super) fn record(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     output: &Path,
 ) -> Result<(), super::Failure> {
     let off = take(device, queue, capabilities, 0.0)?;
@@ -246,7 +246,7 @@ impl Record {
 fn take(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     band: f64,
 ) -> Result<Value, super::Failure> {
     let game = CrowdView::new(COUNT, false)?.with_band(band).exact_steps();

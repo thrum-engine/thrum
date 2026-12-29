@@ -1,7 +1,7 @@
 //! Read the prepared Metal products on the first submission after each change.
 use thrum_render::{
     atmosphere::{Aerosol, AtmosphereFrame, EnvironmentFrame},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene},
 };
 use thrum_test_support::readback::{Mip, Readback};
@@ -10,7 +10,7 @@ fn submit(
     prepared: &mut PreparedSynthetic,
     target: &mut OffscreenTarget,
     scene: &SyntheticScene,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     device: &wgpu::Device,
     frame: AtmosphereFrame,
@@ -97,7 +97,7 @@ fn metal_aerosol_defaults_and_live_charts() {
         return;
     };
     assert_eq!(gpu.adapter.get_info().backend, wgpu::Backend::Metal);
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     let scene = SyntheticScene::grid(1).expect("small world");
     let base = AtmosphereFrame::new([0.98, 0.17, 0.0], 127_000.0, [1.0; 3], 2.0, 1)
         .expect("daylight")

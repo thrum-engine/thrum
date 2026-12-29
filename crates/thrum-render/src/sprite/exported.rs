@@ -7,7 +7,7 @@ use thrum_asset::{ProductKind, Products, Profile, SheetProduct};
 
 use super::cooked::{SpriteSheetPage, SpriteSheetPublication, SpriteSheetSource};
 use crate::{
-    capabilities::{DeviceCapabilities, DeviceGeneration},
+    capabilities::{DeviceContext, DeviceGeneration},
     error::RenderError,
     products::{check_texture, wgpu_format},
 };
@@ -60,7 +60,7 @@ impl ExportedSheets {
 
     pub(super) fn prepare(
         &self,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         queue: &wgpu::Queue,
     ) -> Result<(), RenderError> {
         let mut current = self

@@ -14,7 +14,7 @@ use thrum_asset_gpu::{CookedAssets, CookedConfig, CookedStats, MeshPlacement, ro
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
 use thrum_render::runtime::{FrameConfig, FrameHost};
 use thrum_render::{
-    capabilities::{DeviceCapabilities, HardwareRequest},
+    capabilities::{DeviceContext, HardwareRequest},
     synthetic::{CullMode, DisplayOverlay, RayBuildProbe, RayStructureInstance},
 };
 use thrum_test_support::{Gpu, Restriction, progress::Pending};
@@ -42,7 +42,7 @@ pub(super) struct Metal {
     gpu: Gpu,
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
-    pub(super) caps: DeviceCapabilities,
+    pub(super) caps: DeviceContext,
 }
 
 impl Metal {

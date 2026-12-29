@@ -5,7 +5,7 @@
 //! legacy refusal, and zero extra attachment/pipeline/copy when disabled.
 
 use super::*;
-use crate::capabilities::{DeviceCapabilities, DeviceProfile, Recipe};
+use crate::capabilities::{DeviceContext, DeviceProfile, Recipe};
 use crate::contribution::FeatureDraw as _;
 use crate::contribution::{
     ContributionFrame, ContributionPasses, FeatureEntry, ForwardIdentityDemand,
@@ -463,7 +463,7 @@ fn forward_observation_gpu_both_recipes_depth_identity_survival_refusal_and_disa
         let p_sky = (2u32, 2u32);
 
         for (recipe_name, expected_recipe, generation) in recipes {
-            let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, generation)
+            let capabilities = DeviceContext::capture(&gpu.adapter, &device, generation)
                 .with_recipe_override(recipe_name)
                 .unwrap();
             assert_eq!(capabilities.recipe().unwrap(), expected_recipe);

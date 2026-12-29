@@ -305,7 +305,7 @@ pub(crate) struct Target {
     pub(crate) generation: u64,
     /// Counts surfaces the contribution has been rebuilt for.
     pub(crate) epoch: u64,
-    pub(crate) device: thrum_render::runtime::DeviceSite,
+    pub(crate) device: thrum_render::runtime::PipelineDevice,
     pub(crate) scene_source: Arc<str>,
     shader_config: thrum_render::SceneShaderConfig,
     secondary_config: Option<thrum_render::SceneShaderConfig>,
@@ -652,7 +652,7 @@ fn combine(
 /// The mesh pipeline of `target` with `module`'s entries: the one descriptor every cooked mesh
 /// pipeline uses, hooked or not.
 pub(crate) fn mesh_pipeline(
-    device: &thrum_render::runtime::DeviceSite,
+    device: &thrum_render::runtime::PipelineDevice,
     target: &MeshSurface,
     module: &wgpu::ShaderModule,
 ) -> thrum_render::runtime::RenderPipeline {
@@ -1068,7 +1068,7 @@ impl Candidate {
 
     fn prepare_foliage(
         &mut self,
-        device: &thrum_render::runtime::DeviceSite,
+        device: &thrum_render::runtime::PipelineDevice,
         foliage: &FoliageTarget,
         main_source: &Combined,
         sec_sources: Vec<Combined>,

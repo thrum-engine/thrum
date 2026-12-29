@@ -3,7 +3,7 @@ use thrum_cloud_model::{Density, Field, Parameters, Sample, State, Type};
 use thrum_clouds::{Shade, ShadeConfig, SkyProfile, WeatherInput, WeatherMap};
 use thrum_render::{
     contribution::EffectTime,
-    runtime::{DeviceSite, FrameConfig},
+    runtime::{FrameConfig, PipelineDevice},
     synthetic::SyntheticView,
 };
 use thrum_test_support::{Opened, Profile, Restriction, readback};
@@ -59,7 +59,7 @@ pub(super) fn check_map() {
     };
     let config = config();
     let field = Field::new(config.seed, config.model, config.types.clone()).expect("field");
-    let site = DeviceSite::untracked(gpu.device.clone());
+    let site = PipelineDevice::untracked(gpu.device.clone());
     let mut map = WeatherMap::new(
         &site,
         config.seed,

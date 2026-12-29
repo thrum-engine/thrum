@@ -5,7 +5,7 @@ use glam::{Mat4, Vec3, Vec4};
 use support::*;
 use thrum_render::{
     abi::InstanceRecord,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{SecondaryViewRecord, SecondaryViewRequest, ViewAir},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
 };
@@ -39,7 +39,7 @@ fn blocked(point: Vec3, sun: Vec3, center: Vec3, half: Vec3) -> bool {
 }
 async fn draw(
     device: &wgpu::Device,
-    cap: &DeviceCapabilities,
+    cap: &DeviceContext,
     queue: &wgpu::Queue,
     scene: SyntheticScene,
     count: u32,
@@ -81,7 +81,7 @@ fn own_cascades_and_world_height_field_shadow_receivers_outside_the_main_frustum
         return;
     };
     pollster::block_on(async {
-        let cap = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let cap = DeviceContext::capture(&gpu.adapter, &device, 1);
         let sun = Vec3::ONE.normalize();
         let casters = [
             (Vec3::new(0.35, 995.35, -14.65), Vec3::splat(0.2)),

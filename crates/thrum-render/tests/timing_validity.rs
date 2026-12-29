@@ -3,7 +3,7 @@ use crate::support;
 
 use std::time::Duration;
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     present::SurfaceProfile,
     registry_audit::counter_refusal,
     runtime::{FrameConfig, SurfaceOutput},
@@ -44,7 +44,7 @@ fn submitted_frames_publish_their_own_batch_and_discarded_frames_publish_nothing
     pollster::block_on(async {
         let (device, queue) = gpu.portable(None);
         assert!(device.features().contains(wgpu::Features::TIMESTAMP_QUERY));
-        let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 7);
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 7);
         let mut scene = SyntheticScene::grid(1).unwrap();
         scene.sun_shadows = false;
         let surface = SurfaceProfile {
@@ -138,7 +138,7 @@ fn submitted_frames_publish_their_own_batch_and_discarded_frames_publish_nothing
 
         let next_gpu = gpu.fresh_adapter();
         let (next_device, next_queue) = next_gpu.portable(None);
-        let next_caps = DeviceCapabilities::capture(&next_gpu.adapter, &next_device, 8);
+        let next_caps = DeviceContext::capture(&next_gpu.adapter, &next_device, 8);
         let mut replacement = host
             .device_prepare_inputs()
             .unwrap()

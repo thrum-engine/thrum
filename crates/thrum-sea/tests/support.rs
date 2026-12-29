@@ -40,7 +40,7 @@ impl Harness {
         portable: bool,
         physical: Profile,
         prepare: impl FnOnce(
-            &thrum_render::runtime::DeviceSite,
+            &thrum_render::runtime::PipelineDevice,
             Profile,
         ) -> Result<Ambient, thrum_sea::AmbientError>,
     ) -> Option<Self> {

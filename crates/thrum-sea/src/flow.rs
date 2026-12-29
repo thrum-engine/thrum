@@ -7,7 +7,7 @@ use thrum_render::{
     binding,
     contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 use thrum_sea_model::LOOP_SECONDS;
 use thrum_water_model::FlowBands;
@@ -50,7 +50,7 @@ pub(super) struct Flow {
 
 impl Flow {
     pub(super) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         queue: &wgpu::Queue,
         bands: &FlowBands,
         rain: bool,
@@ -317,7 +317,7 @@ impl Flow {
 }
 
 fn pyramid(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     texture: &wgpu::Texture,
     data: &wgpu::Buffer,
     first: u32,

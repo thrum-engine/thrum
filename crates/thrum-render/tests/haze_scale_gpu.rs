@@ -521,7 +521,7 @@ async fn crossing_with_air(
 ) -> AirFrame {
     use thrum_render::{
         atmosphere::{GroundBand, GroundBandMapping, SunOpticalDepth},
-        capabilities::DeviceCapabilities,
+        capabilities::DeviceContext,
         runtime::{CaptureLimits, FrameConfig},
         synthetic::{CaptureSource, SyntheticView},
     };
@@ -561,7 +561,7 @@ async fn crossing_with_air(
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let surface = Some(SurfaceProfile { format, extent });
     let output = support::drawable(&gpu.device, format, extent);
-    let caps = DeviceCapabilities::capture(&gpu.gpu.adapter, &gpu.device, 2);
+    let caps = DeviceContext::capture(&gpu.gpu.adapter, &gpu.device, 2);
     let mut host = support::host_with_config(
         &caps,
         &gpu.queue,

@@ -250,7 +250,7 @@ fn lighting_stage_snapshots() {
     else {
         return;
     };
-    let caps = thrum_render::capabilities::DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = thrum_render::capabilities::DeviceContext::capture(&gpu.adapter, &device, 1);
     let state = State::new(
         thrum_cloud_model::Parameters {
             coverage: 0.45,
@@ -370,7 +370,7 @@ fn lighting_stage_snapshots() {
             }
             // Weather coordinates are fixed by the uploaded camera and zero travel.
             let mut map = WeatherMap::new(
-                &thrum_render::runtime::DeviceSite::untracked(device.clone()),
+                &thrum_render::runtime::PipelineDevice::untracked(device.clone()),
                 39,
                 c.model,
                 c.types.clone(),
@@ -421,7 +421,7 @@ fn valley_plume_stage_comparison() {
     else {
         return;
     };
-    let caps = thrum_render::capabilities::DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = thrum_render::capabilities::DeviceContext::capture(&gpu.adapter, &device, 1);
     let state = State::new(
         thrum_cloud_model::Parameters {
             coverage: 0.40,
@@ -601,7 +601,7 @@ fn heaped_knobs_reach_the_submitted_recording() {
     else {
         return;
     };
-    let caps = thrum_render::capabilities::DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = thrum_render::capabilities::DeviceContext::capture(&gpu.adapter, &device, 1);
     let state = State::new(
         thrum_cloud_model::Parameters {
             coverage: 0.45,

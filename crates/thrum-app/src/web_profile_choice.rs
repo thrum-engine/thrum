@@ -21,7 +21,7 @@
 )]
 
 use thrum_asset::{Profile, ProfileChoice};
-use thrum_render::capabilities::DeviceCapabilities;
+use thrum_render::capabilities::DeviceContext;
 
 /// The texture compression families a profile choice reads from a device's enabled features.
 const FAMILIES: wgpu::Features = wgpu::Features::TEXTURE_COMPRESSION_ASTC
@@ -39,7 +39,7 @@ pub struct DeviceProfiles {
 impl DeviceProfiles {
     /// Read from an opened device's immutable capability record, as a game's `prepare` may.
     #[must_use]
-    pub fn of(capabilities: &DeviceCapabilities) -> Self {
+    pub fn of(capabilities: &DeviceContext) -> Self {
         Self::enabled(capabilities.generation(), capabilities.features())
     }
 

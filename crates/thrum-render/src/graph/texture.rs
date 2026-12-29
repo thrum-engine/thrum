@@ -1,6 +1,6 @@
 //! Texture-kind and binding validation, performed only during preparation.
 use super::{AccessKind, CompiledGraph, FrameGraph, GraphError, PipelineKey, ResourceDescriptor};
-use crate::capabilities::DeviceCapabilities;
+use crate::capabilities::DeviceContext;
 use std::{collections::BTreeSet, ops::Range};
 
 /// Physical texture kind. Cube faces are layers; volume depth shrinks per mip.
@@ -183,7 +183,7 @@ impl FrameGraph {
     /// Refuses unsupported extents, storage formats/counts and invalid declarations.
     pub fn compile_with_capabilities(
         &self,
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         prepared: &BTreeSet<PipelineKey>,
     ) -> Result<CompiledGraph, GraphError> {
         self.validate_capabilities(capabilities)?;
@@ -194,10 +194,7 @@ impl FrameGraph {
     /// the device. Surface variants share this preparation-time validation.
     /// # Errors
     /// Refuses invalid declarations and unsupported texture extents/storage access.
-    pub fn validate_capabilities(
-        &self,
-        capabilities: &DeviceCapabilities,
-    ) -> Result<(), GraphError> {
+    pub fn validate_capabilities(&self, capabilities: &DeviceContext) -> Result<(), GraphError> {
         self.validate_texture_support(capabilities.limits(), capabilities.features())
     }
 

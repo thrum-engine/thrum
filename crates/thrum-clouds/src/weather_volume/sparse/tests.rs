@@ -235,7 +235,7 @@ fn compare_with_walk() {
     };
     use std::time::Duration;
     use thrum_cloud_model::State;
-    use thrum_render::{contribution::EffectTime, runtime::DeviceSite};
+    use thrum_render::{contribution::EffectTime, runtime::PipelineDevice};
     use thrum_test_support::readback::Readback;
 
     let Some(gpu) = thrum_test_support::open(
@@ -251,7 +251,7 @@ fn compare_with_walk() {
         .map(|(voxel, side)| CoarseLevel { voxel, side })
         .to_vec();
     let mut volume = WeatherVolume::new_with_heaped_form(
-        &DeviceSite::untracked(gpu.device.clone()),
+        &PipelineDevice::untracked(gpu.device.clone()),
         39,
         model,
         types,

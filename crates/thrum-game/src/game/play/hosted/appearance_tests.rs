@@ -314,7 +314,7 @@ fn replace_character(
 fn prove_replacement_camera(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    capabilities: &thrum_render::capabilities::DeviceCapabilities,
+    capabilities: &thrum_render::capabilities::DeviceContext,
     module: crate::RulesModule,
     output: &Path,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -440,7 +440,7 @@ fn sparse_scene(scene: &mut Scene) {
 fn prove_full_tile_pool(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    capabilities: &thrum_render::capabilities::DeviceCapabilities,
+    capabilities: &thrum_render::capabilities::DeviceContext,
     module: crate::RulesModule,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let assets = Assets::load(module)?;
@@ -488,7 +488,7 @@ fn prove_full_tile_pool(
 fn prove_sparse_extraction(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    capabilities: &thrum_render::capabilities::DeviceCapabilities,
+    capabilities: &thrum_render::capabilities::DeviceContext,
     module: crate::RulesModule,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let assets = Assets::load(module)?;

@@ -3,7 +3,7 @@ use crate::{Ambient, CacheLevel, LEVELS, Profile, TRANSFORM_SIZE, spec};
 use spec::BufferKey;
 use std::collections::BTreeMap;
 use thrum_render::binding;
-use thrum_render::runtime::DeviceSite;
+use thrum_render::runtime::PipelineDevice;
 
 pub(super) struct PreparedPass {
     pub pipeline: thrum_render::runtime::ComputePipeline,
@@ -23,7 +23,7 @@ fn transform_twiddles() -> [[f32; 2]; TRANSFORM_SIZE as usize / 2] {
 }
 
 fn prepare_buffers(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     resources: Vec<spec::Resource>,
 ) -> Result<BTreeMap<BufferKey, wgpu::Buffer>, AmbientError> {
     let mut buffers = BTreeMap::new();
@@ -48,7 +48,7 @@ fn prepare_buffers(
 }
 
 pub(super) fn new(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     profile: Profile,
     rain: bool,
     live_forcing: bool,

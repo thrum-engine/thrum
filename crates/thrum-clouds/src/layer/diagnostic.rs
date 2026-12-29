@@ -12,7 +12,7 @@ impl Probe {
     pub(crate) fn new(
         layer: &Layer,
         has_coarse: bool,
-        device: &thrum_render::runtime::DeviceSite,
+        device: &thrum_render::runtime::PipelineDevice,
     ) -> Self {
         let output = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cloud lighting stage observation"),

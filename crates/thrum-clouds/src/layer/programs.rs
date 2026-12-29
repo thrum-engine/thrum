@@ -7,7 +7,7 @@
 //! diagnostic is first asked for.
 use super::{DeckLight, Stops, TRACE, prepare::layer_shader};
 use std::sync::Arc;
-use thrum_render::runtime::{ComputePipeline, DeviceSite, PipelineInput};
+use thrum_render::runtime::{ComputePipeline, PipelineDevice, PipelineInput};
 
 const SURFACE_ENTRY: &str = "trace_surface";
 const FILL: &str = "cloud local light cache";
@@ -158,7 +158,7 @@ impl Shader {
 
 /// How the programs are made, kept so that a diagnostic can have its own.
 pub(super) struct Recipe {
-    pub(super) device: DeviceSite,
+    pub(super) device: PipelineDevice,
     pub(super) layout: PipelineInput<wgpu::PipelineLayout>,
     /// The bindings of the pass that keeps or lists land, where the clouds have one.
     pub(super) surface: Option<PipelineInput<wgpu::PipelineLayout>>,

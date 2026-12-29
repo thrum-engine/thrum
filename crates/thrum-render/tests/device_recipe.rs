@@ -3,8 +3,8 @@
 #[test]
 fn native_portable_and_restricted_devices_on_metal() {
     use thrum_render::capabilities::{
-        DeviceCapabilities, DeviceProfile, DeviceRecipe, DeviceRestriction,
-        FIRST_DEVICE_GENERATION, HardwareLaunchError,
+        DeviceContext, DeviceProfile, DeviceRecipe, DeviceRestriction, FIRST_DEVICE_GENERATION,
+        HardwareLaunchError,
     };
 
     let Some(gpu) = thrum_test_support::gpu(
@@ -17,7 +17,7 @@ fn native_portable_and_restricted_devices_on_metal() {
         // Exercise the shell entry point after the gate has admitted the target backend.
         let instance = &gpu.instance;
         let native = DeviceRecipe::default().open(instance, None).await.unwrap();
-        let content = DeviceCapabilities::requested_content_features(&native.adapter);
+        let content = DeviceContext::requested_content_features(&native.adapter);
         assert_eq!(native.capabilities.adapter().backend, wgpu::Backend::Metal);
         assert!(native.capabilities.features().contains(content));
         assert!(
@@ -46,9 +46,9 @@ fn native_portable_and_restricted_devices_on_metal() {
         );
         assert_eq!(
             browser_request.capabilities.features(),
-            DeviceCapabilities::requested_timing_features(&browser_request.adapter)
+            DeviceContext::requested_timing_features(&browser_request.adapter)
                 | (browser_request.adapter.features()
-                    & (DeviceCapabilities::SUN_MAP_FEATURES | DeviceCapabilities::EDGE_FEATURES))
+                    & (DeviceContext::SUN_MAP_FEATURES | DeviceContext::EDGE_FEATURES))
         );
 
         let limits = wgpu::Limits {

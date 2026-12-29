@@ -11,7 +11,7 @@ use thrum_asset_gpu::{
     MaterialReload, MeshPlacement, await_drawn, draw_endpoint,
 };
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     runtime::{FrameConfig, FrameHost},
     synthetic::SyntheticScene,
 };
@@ -70,7 +70,7 @@ fn open() -> Option<Opened> {
     )
 }
 
-fn select_path(caps: DeviceCapabilities, path: CookedDrawPath) -> DeviceCapabilities {
+fn select_path(caps: DeviceContext, path: CookedDrawPath) -> DeviceContext {
     if path == CookedDrawPath::Direct {
         caps.without_indirect_execution()
     } else {
@@ -84,7 +84,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(queue: &wgpu::Queue, caps: &DeviceCapabilities) -> Self {
+    fn new(queue: &wgpu::Queue, caps: &DeviceContext) -> Self {
         let view = camera([0.4, 1.7, 4.0], [0.0, 0.75, 0.0]);
         let mut scene = SyntheticScene::grid(1).expect("scene");
         scene.view = view;

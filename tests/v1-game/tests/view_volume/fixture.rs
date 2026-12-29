@@ -2,7 +2,7 @@
 use thrum_render::{
     abi::{InstanceRecord, MaterialRecord},
     atmosphere::{Aerosol, AtmosphereFrame, SunOpticalDepth},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{
         CaptureSource, FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene,
         SyntheticView,
@@ -18,7 +18,7 @@ pub(crate) const SCATTER_GAIN: f32 = 1024.0;
 pub(crate) struct Gpu {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    pub(crate) caps: DeviceCapabilities,
+    pub(crate) caps: DeviceContext,
 }
 
 impl Gpu {
@@ -30,7 +30,7 @@ impl Gpu {
             &thrum_test_support::Restriction::default(),
         )?;
         assert_eq!(test.gpu.adapter.get_info().backend, wgpu::Backend::Metal);
-        let caps = DeviceCapabilities::capture(&test.gpu.adapter, &test.device, generation);
+        let caps = DeviceContext::capture(&test.gpu.adapter, &test.device, generation);
         Some(Self {
             device: test.device,
             queue: test.queue,

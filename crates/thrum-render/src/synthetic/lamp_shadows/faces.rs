@@ -16,7 +16,7 @@ use crate::graph::{
 };
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::{LampMapRefresh, ShadowView};
-use crate::runtime::{DeviceSite, PipelineInput};
+use crate::runtime::{PipelineDevice, PipelineInput};
 use crate::synthetic::{Carrier, RenderError, shadow};
 
 /// The image all the faces are drawn in. It holds the faces of eight lamps at the size that makes
@@ -42,7 +42,7 @@ pub(super) struct Faces {
 }
 
 impl Faces {
-    pub(super) fn new(device: &DeviceSite) -> Self {
+    pub(super) fn new(device: &PipelineDevice) -> Self {
         let most = MAPS * 6;
         let stride = VIEW_STRIDE as u64;
         let views = device.create_buffer(&wgpu::BufferDescriptor {

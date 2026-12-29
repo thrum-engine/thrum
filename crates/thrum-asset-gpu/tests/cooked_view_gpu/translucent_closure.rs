@@ -16,7 +16,7 @@ use thrum_asset_gpu::{
 };
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticScene, SyntheticView},
@@ -79,7 +79,7 @@ fn cook_card(scratch: &Scratch) -> std::path::PathBuf {
 
 fn render_card(
     queue: &wgpu::Queue,
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     store: &Path,
     placement: MeshPlacement,
     hook: Option<&str>,

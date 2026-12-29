@@ -6,7 +6,7 @@ use thrum_render::binding;
 use thrum_asset_gpu::{CookedAssets, CookedStats, LeaseRequest, ProductLease};
 use thrum_render::{
     contribution::{ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
     synthetic::mesh_rows::MeshRows,
 };
 
@@ -88,7 +88,7 @@ struct PreviewReader {
 }
 
 struct PreviewSurface {
-    device: DeviceSite,
+    device: PipelineDevice,
     pipeline: thrum_render::runtime::RenderPipeline,
     binding: Option<([u64; 2], wgpu::BindGroup)>,
     sampler: wgpu::Sampler,

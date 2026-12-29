@@ -39,7 +39,7 @@ use thrum_app::{
     },
 };
 use thrum_render::{
-    capabilities::{DeviceCapabilities, DeviceRecipe, FIRST_DEVICE_GENERATION, OpenedDevice},
+    capabilities::{DeviceContext, DeviceRecipe, FIRST_DEVICE_GENERATION, OpenedDevice},
     runtime::{FrameWorld, SubmittedImage},
     synthetic::CaptureSource,
 };
@@ -1841,7 +1841,7 @@ fn write_runtime_report(
     output: &Path,
     mut result: Value,
     driver: &Offscreen<HostedGame<WindowGame>>,
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     admission: &admission::Admission,
     parity_checkpoint: bool,
 ) -> Result<(), String> {
@@ -2019,7 +2019,7 @@ async fn metal_device(
     generation: u64,
     hardware: &[super::HardwareRequest],
     prefer_apple_tile_with: &[super::HardwareFeature],
-) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue, DeviceCapabilities), String> {
+) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue, DeviceContext), String> {
     let OpenedDevice {
         adapter,
         device,

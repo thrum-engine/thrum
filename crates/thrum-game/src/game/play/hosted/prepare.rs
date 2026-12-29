@@ -22,9 +22,7 @@ use super::{
 };
 
 #[cfg(feature = "dev")]
-fn adapter_told(
-    capabilities: &thrum_render::capabilities::DeviceCapabilities,
-) -> serde_json::Value {
+fn adapter_told(capabilities: &thrum_render::capabilities::DeviceContext) -> serde_json::Value {
     let adapter = capabilities.adapter();
     #[cfg(target_os = "macos")]
     let pid = Some(std::process::id());

@@ -524,7 +524,7 @@ impl ShadowPrepared {
     /// prepares the member pipelines; `None` keeps the unit cube.
     /// `cascades` says whether anything will read the cascades.
     pub(super) fn new(
-        device: &crate::runtime::DeviceSite,
+        device: &crate::runtime::PipelineDevice,
         queue: &wgpu::Queue,
         view: &SyntheticView,
         (instances, casters): (&[InstanceRecord], Option<&[CasterBox]>),
@@ -1146,7 +1146,7 @@ pub(super) struct LayerPass<'a> {
 
 /// The group 0 every caster pipeline reads its light's view from, a contribution's included.
 pub(super) fn caster_view_layout(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
 ) -> crate::runtime::PipelineInput<wgpu::BindGroupLayout> {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("synthetic Sun cascade view"),

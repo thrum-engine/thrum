@@ -6,7 +6,7 @@ use std::io::Write;
 use std::time::Duration;
 use thrum_core::sim::WorldAdvance;
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
@@ -108,7 +108,7 @@ impl SceneSource<SourceTick> for Source {
 }
 
 fn arm(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     mode: Reconstruction,
     probe: MetalFxProbe,
@@ -144,7 +144,7 @@ fn arm(
 
 /// So many pictures of a scene, drawn at the size they are shown, one tick apart.
 pub(super) fn film(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     mode: Reconstruction,
     scene: SyntheticScene,

@@ -74,7 +74,7 @@ fn image_with_extent(host: &mut Host) -> ([u32; 2], Vec<u8>) {
 }
 
 async fn sequence(
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
     selection: NativeWitness,
     source: CaptureSource,

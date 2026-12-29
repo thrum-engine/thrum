@@ -4,7 +4,7 @@ use thrum_render::{
     binding,
     contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 use thrum_water_model::{Drop, RainBands, RingTable};
 use wgpu::util::DeviceExt;
@@ -82,7 +82,7 @@ impl Bands {
     ///
     /// # Errors
     /// Refuses profiles whose working storage exceeds the device's storage binding limit.
-    pub fn new(device: &DeviceSite, rain: &RainBands) -> Result<Self, super::AmbientError> {
+    pub fn new(device: &PipelineDevice, rain: &RainBands) -> Result<Self, super::AmbientError> {
         Self::prepare(device, rain, None)
     }
 
@@ -90,7 +90,7 @@ impl Bands {
     /// # Errors
     /// Refuses an incompatible array or a profile beyond the device's limits.
     pub fn in_cascades(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         rain: &RainBands,
         array: &wgpu::Texture,
     ) -> Result<Self, super::AmbientError> {
@@ -117,7 +117,7 @@ impl Bands {
         reason = "validated ring samples and default patch parameters use f32"
     )]
     fn prepare(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         rain: &RainBands,
         cascades: Option<&wgpu::Texture>,
     ) -> Result<Self, super::AmbientError> {
@@ -598,7 +598,7 @@ impl RingTexture {
         clippy::cast_possible_truncation,
         reason = "preparation validated dimensions and GPU units"
     )]
-    fn new(device: &DeviceSite, table: &RingTable) -> (Self, [f32; 4]) {
+    fn new(device: &PipelineDevice, table: &RingTable) -> (Self, [f32; 4]) {
         let mut maximum = [0.0_f64; 4];
         for class in &table.classes {
             for (channel, values) in [&class.height, &class.slope, &class.rate]

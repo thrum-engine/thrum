@@ -1,5 +1,5 @@
 //! G3t D0.3 coverage check: every production pipeline in this crate is created
-//! through a [`DeviceSite`](crate::runtime::DeviceSite), the raw-device escapes
+//! through a [`PipelineDevice`](crate::runtime::PipelineDevice), the raw-device escapes
 //! that bypass a generation's ledger are an exact inventory, and the cooked
 //! asset crate holds no raw site or escape either. It runs in default builds.
 
@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 const RAW: [&str; 2] = ["create_render_pipeline(", "create_compute_pipeline("];
 /// Ways to build a site that reaches no generation's ledger.
-const ESCAPES: [&str; 2] = ["DeviceSite::untracked(", "capture_device("];
+const ESCAPES: [&str; 2] = ["PipelineDevice::untracked(", "capture_device("];
 /// The seam itself, the only production files that may call wgpu directly.
-const SEAM: [&str; 2] = ["runtime/creation.rs", "runtime/creation_off.rs"];
+const SEAM: [&str; 2] = ["device/creation.rs", "device/creation_off.rs"];
 /// The production escapes: `capture_device` wraps an untracked site, and the
 /// two public raw-device `PreparedSynthetic` entry points re-capture with it.
 const ESCAPE_INVENTORY: [(&str, usize); 2] = [("capabilities.rs", 1), ("synthetic.rs", 2)];
@@ -87,8 +87,8 @@ fn the_scanner_flags_unwrapped_sites_and_escapes_and_ignores_the_seam_call() {
     assert_eq!(sites(chained, &RAW).len(), 1);
     assert_eq!(sites(wrapped, &RAW), []);
     assert_eq!(sites(comment, &RAW), []);
-    let escape = "let site = crate::runtime::DeviceSite::untracked(device.clone());";
-    let recapture = "let caps = DeviceCapabilities::capture_device(device, 7);";
+    let escape = "let site = crate::runtime::PipelineDevice::untracked(device.clone());";
+    let recapture = "let caps = DeviceContext::capture_device(device, 7);";
     let definition = "pub fn capture_device(device: &wgpu::Device, generation: u64) -> Self {";
     assert_eq!(sites(escape, &ESCAPES).len(), 1);
     assert_eq!(sites(recapture, &ESCAPES).len(), 1);
@@ -101,7 +101,7 @@ fn every_production_pipeline_in_the_renderer_goes_through_the_seam() {
     let raw = production_sites(&root, &SEAM, &RAW);
     assert!(
         raw.is_empty(),
-        "create these through the generation's DeviceSite (`device.render` / `.compute`):\n{}",
+        "create these through the generation's PipelineDevice (`device.render` / `.compute`):\n{}",
         listing(&raw)
     );
 }

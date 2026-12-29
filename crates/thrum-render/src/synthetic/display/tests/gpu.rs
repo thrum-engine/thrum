@@ -151,7 +151,7 @@ fn gpu_sdr_ramps_match_f64_and_legacy_pixels_across_checked_gain_range() {
             texture.size(),
         );
         let display = SdrToneStage::new(
-            &crate::runtime::DeviceSite::untracked(wgpu::Device::clone(&device)),
+            &crate::runtime::PipelineDevice::untracked(wgpu::Device::clone(&device)),
             PipelineKey {
                 device_generation: 1,
                 revision: 1,
@@ -267,7 +267,7 @@ fn gpu_exposure_zones_band_exposed_luminance_for_every_tone_map_and_gain() {
         }
         let tints = [[1.0, 1.0, 1.0], [2.0, 0.5, 0.25]];
         let display = SdrToneStage::new(
-            &crate::runtime::DeviceSite::untracked(wgpu::Device::clone(&device)),
+            &crate::runtime::PipelineDevice::untracked(wgpu::Device::clone(&device)),
             PipelineKey {
                 device_generation: 1,
                 revision: 1,

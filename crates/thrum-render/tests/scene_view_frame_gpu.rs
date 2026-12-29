@@ -11,7 +11,7 @@ use std::{
 use support::*;
 use thrum_render::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{
         AfterOpaqueKind, AfterOpaquePass, ContributionFrame, ContributionPasses, EffectCadence,
         EffectGraph, FeatureEntry, FeatureTable, SceneSurface, SecondaryViewRecord,
@@ -263,7 +263,7 @@ fn the_first_asked_frame_is_whole_after_discard_capture_cut_resize_and_device_re
         return;
     };
     pollster::block_on(async {
-        let capabilities = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let capabilities = DeviceContext::capture(&gpu.adapter, &device, 1);
         let mut scene = SyntheticScene::grid(1).expect("scene");
         scene.view = camera(0.0, 2.0)
             .with_reconstruction(true)
@@ -401,7 +401,7 @@ fn the_first_asked_frame_is_whole_after_discard_capture_cut_resize_and_device_re
             &thrum_test_support::Restriction::default(),
         );
         let capabilities =
-            selected_capabilities(&DeviceCapabilities::capture(&gpu.adapter, &replacement, 2));
+            selected_capabilities(&DeviceContext::capture(&gpu.adapter, &replacement, 2));
         let mut candidate = inputs
             .prepare(&capabilities, &replacement_queue, Some(profile([96, 48])))
             .await

@@ -44,7 +44,7 @@ pub(super) fn entry(buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
 }
 
 pub(super) fn compile(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     shader: Shader,
     label: &str,
     aerosol: Option<&wgpu::Buffer>,

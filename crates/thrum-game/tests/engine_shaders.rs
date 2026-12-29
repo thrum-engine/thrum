@@ -8,7 +8,7 @@ use thrum_render::{
         ReloadError, install, last_read, recording, reload, report, retire, take_remake,
         watch_checkout,
     },
-    runtime::{ComputePipeline, DeviceSite},
+    runtime::{ComputePipeline, PipelineDevice},
 };
 
 /// The value the program writes, joined from a file and a line of its own.
@@ -21,7 +21,7 @@ const OTHER: &str = "fn other() -> u32 {\n    return 1u;\n}\n";
 const OTHER_MAIN: &str = "@compute @workgroup_size(1) fn main() { _ = other(); }\n";
 
 struct Program {
-    site: DeviceSite,
+    site: PipelineDevice,
     queue: wgpu::Queue,
     layout: wgpu::BindGroupLayout,
 }
@@ -98,7 +98,7 @@ fn a_save_is_installed_at_a_frame_and_a_refused_one_keeps_the_last_good_shader()
         [file.clone(), other]
     );
     let (device, queue) = thrum_test_support::device_without_gpu();
-    let site = DeviceSite::untracked(device);
+    let site = PipelineDevice::untracked(device);
     let layout = wgpu::Device::create_bind_group_layout(
         &site,
         &wgpu::BindGroupLayoutDescriptor {

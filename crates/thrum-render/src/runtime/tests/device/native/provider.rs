@@ -100,7 +100,7 @@ fn texture(
 }
 
 impl Factory {
-    fn new(capabilities: &DeviceCapabilities, queue: &wgpu::Queue, ignore_reset: bool) -> Self {
+    fn new(capabilities: &DeviceContext, queue: &wgpu::Queue, ignore_reset: bool) -> Self {
         let device = capabilities.site();
         // Unique texels make a stale rectangle and a stale history visible in
         // different parts of the output. The second row repeats the first.
@@ -353,11 +353,7 @@ impl PreparedProvider for Crop {
 
 type TestGpu = thrum_test_support::Gpu;
 
-async fn device(
-    test_gpu: &TestGpu,
-    generation: u64,
-    recipe: &str,
-) -> (DeviceCapabilities, wgpu::Queue) {
+async fn device(test_gpu: &TestGpu, generation: u64, recipe: &str) -> (DeviceContext, wgpu::Queue) {
     let (capabilities, queue) = gpu(test_gpu, generation).await;
     (
         capabilities
@@ -367,12 +363,7 @@ async fn device(
     )
 }
 
-fn install(
-    host: &mut Host,
-    capabilities: &DeviceCapabilities,
-    queue: &wgpu::Queue,
-    ignore_reset: bool,
-) {
+fn install(host: &mut Host, capabilities: &DeviceContext, queue: &wgpu::Queue, ignore_reset: bool) {
     let super::super::super::super::PreparedRenderer::ThreeD(prepared) = &mut host.prepared else {
         panic!("expected 3D host");
     };
@@ -381,11 +372,7 @@ fn install(
         .unwrap();
 }
 
-async fn fixture(
-    capabilities: &DeviceCapabilities,
-    queue: &wgpu::Queue,
-    ignore_reset: bool,
-) -> Host {
+async fn fixture(capabilities: &DeviceContext, queue: &wgpu::Queue, ignore_reset: bool) -> Host {
     let mut host = host(
         capabilities,
         queue,

@@ -3,7 +3,7 @@ use std::time::Duration;
 mod failure;
 
 use thrum_render::runtime::{FrameConfig, FrameHost};
-use thrum_render::{capabilities::DeviceCapabilities, synthetic::CullMode};
+use thrum_render::{capabilities::DeviceContext, synthetic::CullMode};
 use thrum_test_support::progress::Pending;
 use v1_game::{GameContent, GameScene, GameSetup, GameWorld};
 
@@ -235,7 +235,7 @@ fn step_unseen(host: &mut FrameHost<GameWorld, GameScene>, tick: u64) {
 async fn field(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     camera_culling: CullMode,
     field_meshes: bool,
 ) -> FrameHost<GameWorld, GameScene> {
@@ -301,7 +301,7 @@ fn fly_inner(
     }
     pollster::block_on(async {
         let (device, queue) = gpu.portable(None);
-        let capabilities = DeviceCapabilities::capture(
+        let capabilities = DeviceContext::capture(
             &gpu.adapter,
             &device,
             thrum_render::capabilities::FIRST_DEVICE_GENERATION,

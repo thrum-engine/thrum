@@ -1,6 +1,6 @@
 //! Named experimental hardware admission at device creation.
 
-use super::DeviceCapabilities;
+use super::DeviceContext;
 use std::fmt;
 
 /// Experimental hardware that a launch can request explicitly.
@@ -254,7 +254,7 @@ fn experimental_features() -> wgpu::ExperimentalFeatures {
     unsafe { wgpu::ExperimentalFeatures::enabled() }
 }
 
-impl DeviceCapabilities {
+impl DeviceContext {
     pub(super) async fn open_planned_generation(
         mut acquire_adapter: impl AsyncFnMut() -> Result<wgpu::Adapter, wgpu::RequestAdapterError>,
         generation: u64,

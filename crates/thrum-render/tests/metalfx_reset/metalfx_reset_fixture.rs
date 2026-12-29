@@ -3,7 +3,7 @@ use crate::support;
 
 use std::{io::Write, time::Duration};
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     present::SurfaceProfile,
     runtime::{CaptureLimits, FrameConfig, SurfaceOutput},
     synthetic::{
@@ -32,7 +32,7 @@ fn view(x: f32) -> SyntheticView {
     .with_metalfx()
 }
 
-fn host(caps: &DeviceCapabilities, queue: &wgpu::Queue, probe: MetalFxProbe) -> support::Host {
+fn host(caps: &DeviceContext, queue: &wgpu::Queue, probe: MetalFxProbe) -> support::Host {
     let mut scene = SyntheticScene::grid(5).expect("fixture");
     scene.sun_shadows = false;
     scene.view = view(0.0).with_metalfx_probe(probe);
@@ -93,7 +93,7 @@ enum Refusal {
 }
 
 fn arm(
-    caps: &DeviceCapabilities,
+    caps: &DeviceContext,
     queue: &wgpu::Queue,
     surface: &SurfaceOutput<'_>,
     probe: MetalFxProbe,
@@ -221,7 +221,7 @@ fn replace_device(
     opened: &thrum_test_support::Opened,
     recipe: &str,
     probe: MetalFxProbe,
-    replacement: &DeviceCapabilities,
+    replacement: &DeviceContext,
     replacement_queue: &wgpu::Queue,
     replacement_surface: &SurfaceOutput<'_>,
 ) -> (Vec<u8>, Option<bool>) {

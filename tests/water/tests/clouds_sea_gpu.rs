@@ -97,7 +97,7 @@ fn an_overcast_deck_hides_the_stars() {
 type Device = (
     wgpu::Device,
     wgpu::Queue,
-    thrum_render::capabilities::DeviceCapabilities,
+    thrum_render::capabilities::DeviceContext,
 );
 
 /// The most that a sky full of stars brightens a pixel of a passage's upper half.

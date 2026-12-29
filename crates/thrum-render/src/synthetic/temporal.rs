@@ -27,7 +27,7 @@ pub(super) struct TemporalResources {
 }
 
 impl TemporalInputs {
-    pub(super) fn new(device: &crate::runtime::DeviceSite) -> Self {
+    pub(super) fn new(device: &crate::runtime::PipelineDevice) -> Self {
         let shader = crate::shaders::Shader::Temporal.compile(device, "temporal inputs");
         let exposure = [crate::binding::uniform(
             0,

@@ -6,7 +6,7 @@ mod retire;
 mod view;
 
 #[cfg(target_arch = "wasm32")]
-use thrum_render::capabilities::DeviceCapabilities;
+use thrum_render::capabilities::DeviceContext;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
@@ -31,7 +31,7 @@ pub async fn prove_views(store: String) -> Result<String, JsValue> {
     let gpu = thrum_test_support::browser_gpu()
         .await
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
-    let caps = DeviceCapabilities::capture(&gpu.0.adapter, &gpu.1, 1);
+    let caps = DeviceContext::capture(&gpu.0.adapter, &gpu.1, 1);
     assert!(matches!(
         caps.recipe(),
         Ok(thrum_render::capabilities::Recipe::Portable)
@@ -50,7 +50,7 @@ mod draw {
     use thrum_app::sky::{Camera, StillWorld};
     use thrum_render::{
         atmosphere::AtmosphereFrame,
-        capabilities::DeviceCapabilities,
+        capabilities::DeviceContext,
         extract::{ExtractReport, RenderExtractor, SourceTick},
         present::SurfaceProfile,
         runtime::{
@@ -96,7 +96,7 @@ mod draw {
     async fn draw(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        caps: &DeviceCapabilities,
+        caps: &DeviceContext,
         camera: Camera,
         pool: Option<Pool>,
     ) -> Vec<[f32; 3]> {
@@ -221,7 +221,7 @@ mod draw {
         else {
             return;
         };
-        let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+        let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
         // 30 m from the pool's centre, 30 degrees above it: a 20 degree frame
         // lies wholly inside the 40 m square.
         let angle = 30.0_f32.to_radians();

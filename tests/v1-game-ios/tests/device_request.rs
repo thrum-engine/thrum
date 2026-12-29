@@ -12,8 +12,7 @@ fn iphone_request_enables_native_content_and_limits() {
     };
     let (adapter, device, _) = request_device(&gpu.instance).expect("iPhone request");
     assert!(adapter.get_info().name.contains("Apple"));
-    let content =
-        thrum_render::capabilities::DeviceCapabilities::requested_content_features(&adapter);
+    let content = thrum_render::capabilities::DeviceContext::requested_content_features(&adapter);
     assert!(device.features().contains(content));
     assert_eq!(device.limits(), adapter.limits());
     assert!(device.limits().max_storage_buffers_per_shader_stage >= 8);

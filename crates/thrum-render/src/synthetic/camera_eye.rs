@@ -12,7 +12,7 @@ use crate::graph::{
 };
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::{Eye, EyeStep};
-use crate::runtime::{DeviceSite, PipelineInput};
+use crate::runtime::{PipelineDevice, PipelineInput};
 use crate::shaders::Shader;
 
 /// Bytes of the settled reading and what it was held against.
@@ -44,7 +44,7 @@ pub(crate) struct EyePipelines {
 }
 
 impl EyePipelines {
-    pub(super) fn new(device: &DeviceSite, exposure: &super::ExposureResolve) -> Self {
+    pub(super) fn new(device: &PipelineDevice, exposure: &super::ExposureResolve) -> Self {
         let shader = Shader::CameraEye.compile(device, "camera eye");
         let stage = wgpu::ShaderStages::COMPUTE;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

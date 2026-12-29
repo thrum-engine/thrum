@@ -223,7 +223,7 @@ impl Fixture {
             u64::from(capacity) * crate::abi::INSTANCE_BYTES as u64,
         );
         let prepared = VisibilityPrepared::new(
-            &crate::runtime::DeviceSite::untracked(wgpu::Device::clone(&device)),
+            &crate::runtime::PipelineDevice::untracked(wgpu::Device::clone(&device)),
             &queue,
             KEY,
             capacity,

@@ -4,7 +4,7 @@ mod admission {
     use crate::support::*;
     use std::time::Duration;
     use thrum_render::{
-        capabilities::DeviceCapabilities,
+        capabilities::DeviceContext,
         contribution::{SecondaryViewError, SecondaryViewRequest, ViewAir},
         runtime::{FrameConfig, FrameSample},
         synthetic::{FrameLighting, SyntheticLight, SyntheticScene},
@@ -65,7 +65,7 @@ mod admission {
             return;
         };
         pollster::block_on(async {
-            let cap = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+            let cap = DeviceContext::capture(&gpu.adapter, &device, 1);
             let surface = device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("vertical admission surface"),

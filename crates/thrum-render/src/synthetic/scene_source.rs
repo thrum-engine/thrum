@@ -31,7 +31,7 @@ impl MappedSunFilter {
 
 /// Prepare one coherent forward source, shader module and entry selection.
 pub(super) fn prepare(
-    device: &crate::runtime::DeviceSite,
+    device: &crate::runtime::PipelineDevice,
     atmosphere: crate::shaders::AtmosphereVariant,
     weather: super::forward::Weather,
     wetness: Option<crate::render_config::FieldProgram>,

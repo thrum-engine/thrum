@@ -1,6 +1,6 @@
 //! Device-free skinning path selection from capability facts and recorded wins.
 use bytemuck::{Pod, Zeroable};
-use thrum_render::{capabilities::DeviceCapabilities, contribution::SceneSurface};
+use thrum_render::{capabilities::DeviceContext, contribution::SceneSurface};
 
 /// Workgroup width of the compute skinning shader (`compute.wgsl`).
 pub(crate) const COMPUTE_WORKGROUP_SIZE: u32 = 64;
@@ -109,9 +109,9 @@ impl SkinningCapabilities {
         }
     }
 
-    /// Extract capability facts from a [`DeviceCapabilities`] record.
+    /// Extract capability facts from a [`DeviceContext`] record.
     #[must_use]
-    pub fn from_device_capabilities(caps: &DeviceCapabilities) -> Self {
+    pub fn from_device_capabilities(caps: &DeviceContext) -> Self {
         Self {
             backend: caps.adapter().backend,
             device_type: caps.adapter().device_type,

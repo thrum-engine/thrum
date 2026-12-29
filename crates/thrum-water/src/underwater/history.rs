@@ -96,7 +96,7 @@ impl History {
     }
 
     fn target(
-        device: &thrum_render::runtime::DeviceSite,
+        device: &thrum_render::runtime::PipelineDevice,
         capacity: [u32; 2],
         buffer: wgpu::Buffer,
         tap: Option<LensTap>,
@@ -149,7 +149,7 @@ impl History {
     pub(crate) fn resize(
         &self,
         extent: [u32; 2],
-    ) -> impl FnOnce(&thrum_render::runtime::DeviceSite) -> Self + use<> {
+    ) -> impl FnOnce(&thrum_render::runtime::PipelineDevice) -> Self + use<> {
         let capacity = std::array::from_fn(|i| self.capacity[i].max(extent[i]));
         let tap = self.tap.clone();
         let buffer = self.buffer.clone();

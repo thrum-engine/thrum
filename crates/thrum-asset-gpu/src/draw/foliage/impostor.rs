@@ -320,7 +320,7 @@ impl ImpostorPipelines {
     }
 
     fn caster_pipeline(
-        device: &thrum_render::runtime::DeviceSite,
+        device: &thrum_render::runtime::PipelineDevice,
         surface: SceneShadowSurface<'_>,
         group: &wgpu::BindGroupLayout,
     ) -> [thrum_render::runtime::RenderPipeline; 2] {

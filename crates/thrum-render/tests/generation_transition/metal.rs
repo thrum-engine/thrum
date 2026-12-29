@@ -11,7 +11,7 @@ use std::{
 };
 #[cfg(target_os = "macos")]
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     present::SurfaceProfile,
     runtime::{
         CaptureLimits, ExtentRequest, ExtentTransition, FrameConfig, FrameError, FrameSample,
@@ -52,7 +52,7 @@ fn request(extent: [u32; 2], device: u64) -> ExtentRequest {
 }
 
 #[cfg(target_os = "macos")]
-fn host(capabilities: &DeviceCapabilities, queue: &wgpu::Queue, extent: [u32; 2]) -> support::Host {
+fn host(capabilities: &DeviceContext, queue: &wgpu::Queue, extent: [u32; 2]) -> support::Host {
     let mut scene = SyntheticScene::grid(1).expect("test scene");
     scene.view = scene.view.with_reconstruction(true);
     let mut host = pollster::block_on(support::host_with_config(
@@ -151,7 +151,7 @@ fn first_frame_matches_reset(actual: &SubmittedImage, reset: &SubmittedImage) ->
 
 #[cfg(target_os = "macos")]
 fn independent_reset(
-    cap: &DeviceCapabilities,
+    cap: &DeviceContext,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     output: &wgpu::TextureView,
@@ -185,7 +185,7 @@ fn retaining_history_across_a_backing_scale_switch_fails_the_first_frame_compari
     ) else {
         return;
     };
-    let cap = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let cap = DeviceContext::capture(&gpu.adapter, &device, 1);
     let output = view(&device, OLD);
     let reset = independent_reset(&cap, &device, &queue, &output, OLD, 1);
 
@@ -269,7 +269,7 @@ fn a_detached_extent_preserves_current_capture_admission() {
     ) else {
         return;
     };
-    let cap = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let cap = DeviceContext::capture(&gpu.adapter, &device, 1);
     let old_output = view(&device, OLD);
     let new_output = view(&device, NEW);
     let build = |host: &support::Host| {
@@ -343,7 +343,7 @@ fn mac_host_holds_old_frames_and_only_publishes_latest_generation() {
     ) else {
         return;
     };
-    let cap = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let cap = DeviceContext::capture(&gpu.adapter, &device, 1);
     let mut host = host(&cap, &queue, OLD);
     host.enable_submitted_capture_with_limits(
         7,
@@ -559,7 +559,7 @@ fn failed_and_lost_builds_never_take_the_surface() {
     ) else {
         return;
     };
-    let cap = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let cap = DeviceContext::capture(&gpu.adapter, &device, 1);
     let mut host = host(&cap, &queue, OLD);
     let old_output = view(&device, OLD);
     let old = request(OLD, 1);
@@ -613,7 +613,7 @@ fn failed_and_lost_builds_never_take_the_surface() {
     transition.cancel();
     release.send(()).expect("transition fixture");
     let (device, queue) = gpu.device(thrum_test_support::Profile::Portable, &restriction);
-    let new_cap = DeviceCapabilities::capture(&gpu.adapter, &device, 2);
+    let new_cap = DeviceContext::capture(&gpu.adapter, &device, 2);
     let mut recovered = pollster::block_on(inputs.prepare(
         &new_cap,
         &queue,
@@ -672,7 +672,7 @@ fn output_scale_switches_the_scene_and_metal_surface_together() {
     ) else {
         return;
     };
-    let cap = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let cap = DeviceContext::capture(&gpu.adapter, &device, 1);
     let layer = CAMetalLayer::new();
     // SAFETY: The CAMetalLayer remains retained until the surface drops.
     let surface = unsafe {

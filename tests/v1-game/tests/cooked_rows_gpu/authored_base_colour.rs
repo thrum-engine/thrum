@@ -22,7 +22,7 @@ use thrum_core::{
 };
 use thrum_render::{
     abi::{InstanceRecord, MaterialRecord},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     contribution::{
         ContributionCandidate, ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable,
         SceneSurface, SecondaryView, SecondaryViewRequest, SecondaryViewSlot, ViewAir,
@@ -292,13 +292,13 @@ struct Pixels {
 }
 
 impl Fixture {
-    async fn new(source: CookedSource, caps: &DeviceCapabilities, queue: &wgpu::Queue) -> Self {
+    async fn new(source: CookedSource, caps: &DeviceContext, queue: &wgpu::Queue) -> Self {
         Self::with_config(source, caps, queue, |_| {}).await
     }
 
     async fn with_config(
         source: CookedSource,
-        caps: &DeviceCapabilities,
+        caps: &DeviceContext,
         queue: &wgpu::Queue,
         configure: impl FnOnce(&mut CookedConfig),
     ) -> Self {
@@ -307,7 +307,7 @@ impl Fixture {
 
     async fn with_observer(
         source: CookedSource,
-        caps: &DeviceCapabilities,
+        caps: &DeviceContext,
         queue: &wgpu::Queue,
         refuse_rays: Option<Arc<AtomicBool>>,
         configure: impl FnOnce(&mut CookedConfig),
@@ -592,7 +592,7 @@ fn switch_refusal_and_device_replacement() {
     };
     let profile = thrum_test_support::Profile::Portable;
     let (device, queue) = gpu.device(profile, &thrum_test_support::Restriction::default());
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     let scratch = Scratch::new("authored-base-colour");
     let (config, mut cooker, first) = cook_fixture(&scratch);
     pollster::block_on(async {
@@ -602,7 +602,7 @@ fn switch_refusal_and_device_replacement() {
         let replacement_gpu = gpu.fresh_adapter();
         let (replacement, new_queue) =
             replacement_gpu.device(profile, &thrum_test_support::Restriction::default());
-        let next_caps = DeviceCapabilities::capture(&replacement_gpu.adapter, &replacement, 2);
+        let next_caps = DeviceContext::capture(&replacement_gpu.adapter, &replacement, 2);
         let mut stale = live
             .host
             .device_prepare_inputs()
@@ -803,7 +803,7 @@ fn fetched_products_use_the_same_bucket_reader() {
         thrum_test_support::Profile::Portable,
         &thrum_test_support::Restriction::default(),
     );
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     let scratch = Scratch::new("fetched-base-colour");
     let (config, mut cooker, first) = cook_fixture(&scratch);
     pollster::block_on(async {
@@ -871,11 +871,11 @@ fn check_refused_restore(fail_fill: bool) {
         thrum_test_support::Profile::Native
     };
     let (device, queue) = gpu.device(profile, &thrum_test_support::Restriction::default());
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     let next_gpu = gpu.fresh_adapter();
     let (replacement, next_queue) =
         next_gpu.device(portable, &thrum_test_support::Restriction::default());
-    let next_caps = DeviceCapabilities::capture(&next_gpu.adapter, &replacement, 2);
+    let next_caps = DeviceContext::capture(&next_gpu.adapter, &replacement, 2);
     pollster::block_on(async {
         for fetched in [false, true] {
             let scratch = Scratch::new("refused-row-restore");

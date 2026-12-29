@@ -34,7 +34,7 @@ pub(crate) fn prove_kinds(gpu: &thrum_test_support::Gpu) {
 fn prove(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    caps: &thrum_render::capabilities::DeviceCapabilities,
+    caps: &thrum_render::capabilities::DeviceContext,
     kind: K,
     size: u32,
     scope: S,

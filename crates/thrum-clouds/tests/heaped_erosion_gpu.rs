@@ -2,7 +2,7 @@
 use std::time::Duration;
 use thrum_cloud_model::{Density, Field, HeapedPuff, Parameters, Profile, State, Type};
 use thrum_clouds::{WeatherVolume, WeatherVolumeProfile};
-use thrum_render::{contribution::EffectTime, runtime::DeviceSite};
+use thrum_render::{contribution::EffectTime, runtime::PipelineDevice};
 use thrum_test_support::readback::Readback;
 
 mod billow;
@@ -17,7 +17,7 @@ fn heaped_column_erodes_the_weather_volume_profile_at_the_core_overlap_and_fade(
     ) else {
         return;
     };
-    let site = DeviceSite::untracked(device.clone());
+    let site = PipelineDevice::untracked(device.clone());
     let profile = Profile {
         pitch: 1300.0,
         period: 1600.0,
@@ -168,7 +168,10 @@ fn witnesses(field: &Field, state: &State) -> [[f64; 3]; 3] {
     panic!("part-strength core, overlapping cells and a full-strength fade: {result:?}");
 }
 
-fn shape_volume(device: &DeviceSite, queue: &wgpu::Queue) -> (wgpu::TextureView, wgpu::Sampler) {
+fn shape_volume(
+    device: &PipelineDevice,
+    queue: &wgpu::Queue,
+) -> (wgpu::TextureView, wgpu::Sampler) {
     let side = thrum_cloud_model::SHAPE_SIZE;
     let texture = device
         .create_texture(&wgpu::TextureDescriptor {
@@ -229,7 +232,7 @@ fn shape_volume(device: &DeviceSite, queue: &wgpu::Queue) -> (wgpu::TextureView,
 }
 
 fn eroded(
-    device: &DeviceSite,
+    device: &PipelineDevice,
     queue: &wgpu::Queue,
     volume: &WeatherVolume,
     [x, y, z]: [f64; 3],

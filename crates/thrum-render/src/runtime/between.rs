@@ -34,7 +34,7 @@ pub(super) enum Between {}
 impl Between {
     pub(super) fn ready(
         _between: &mut Option<Self>,
-        _device: (&super::DeviceSite, &wgpu::Queue),
+        _device: (&super::PipelineDevice, &wgpu::Queue),
         _surface: Option<&SurfaceOutput<'_>>,
     ) {
     }
@@ -134,7 +134,7 @@ mod native {
         },
         binding,
         memory::MemoryTally,
-        runtime::{DeviceSite, RenderPipeline},
+        runtime::{PipelineDevice, RenderPipeline},
         sprite::interface::PreparedInterface,
     };
 
@@ -212,7 +212,7 @@ mod native {
         /// Have one for this surface, or none where MetalFX refuses.
         pub(in crate::runtime) fn ready(
             between: &mut Option<Self>,
-            (site, queue): (&DeviceSite, &wgpu::Queue),
+            (site, queue): (&PipelineDevice, &wgpu::Queue),
             surface: Option<&SurfaceOutput<'_>>,
         ) {
             if let Some(surface) = surface
@@ -224,7 +224,7 @@ mod native {
             }
         }
 
-        fn new(site: &DeviceSite, queue: &wgpu::Queue, extent: [u32; 2]) -> Option<Self> {
+        fn new(site: &PipelineDevice, queue: &wgpu::Queue, extent: [u32; 2]) -> Option<Self> {
             let device: &wgpu::Device = site;
             let none = wgpu::TextureUsages::empty();
             let small = extent.map(|side| (side * SMALLER[0]).div_ceil(SMALLER[1]));

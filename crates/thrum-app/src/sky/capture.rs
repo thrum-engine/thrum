@@ -16,7 +16,7 @@ use thrum_asset_gpu::AwaitDrawnError;
 #[cfg(target_os = "macos")]
 use thrum_render::{
     capabilities::{
-        DeviceCapabilities, HardwareFeature, HardwareLaunchError, HardwareRequest, OpenedDevice,
+        DeviceContext, HardwareFeature, HardwareLaunchError, HardwareRequest, OpenedDevice,
     },
     present::SurfaceProfile,
     runtime::{CaptureLimits, FrameConfig, FrameHost, SurfaceOutput},
@@ -436,7 +436,7 @@ fn reload(name: &str, game: &mut SkyGame, host: &mut Host, still: &Still) -> Res
 /// Returns the adapter or device initialization error.
 #[cfg(target_os = "macos")]
 pub async fn headless_device()
--> Result<(wgpu::Device, wgpu::Queue, DeviceCapabilities), HeadlessDeviceError> {
+-> Result<(wgpu::Device, wgpu::Queue, DeviceContext), HeadlessDeviceError> {
     open_headless(&[], &[]).await
 }
 
@@ -449,7 +449,7 @@ pub async fn headless_device()
 #[cfg(target_os = "macos")]
 pub async fn headless_device_for(
     game: &SkyGame,
-) -> Result<(wgpu::Device, wgpu::Queue, DeviceCapabilities), HeadlessDeviceError> {
+) -> Result<(wgpu::Device, wgpu::Queue, DeviceContext), HeadlessDeviceError> {
     use crate::Game;
     open_headless(game.hardware_requests(), game.prefer_apple_tile_with()).await
 }
@@ -458,7 +458,7 @@ pub async fn headless_device_for(
 async fn open_headless(
     hardware: &[HardwareRequest],
     prefer_apple_tile_with: &[HardwareFeature],
-) -> Result<(wgpu::Device, wgpu::Queue, DeviceCapabilities), HeadlessDeviceError> {
+) -> Result<(wgpu::Device, wgpu::Queue, DeviceContext), HeadlessDeviceError> {
     let OpenedDevice {
         device,
         queue,

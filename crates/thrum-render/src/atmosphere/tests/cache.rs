@@ -7,7 +7,7 @@ mod chart_cadence_gpu;
 use crate::pass_key::AtmosphereStage;
 use crate::{
     atmosphere::AtmosphereFrame,
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene, SyntheticView},
     timing::GpuTimings,
 };
@@ -25,7 +25,7 @@ fn wait(device: &wgpu::Device, submission: wgpu::SubmissionIndex) {
 fn submitted_names(
     prepared: &mut PreparedSynthetic,
     target: &OffscreenTarget,
-    capabilities: &DeviceCapabilities,
+    capabilities: &DeviceContext,
     queue: &wgpu::Queue,
 ) -> Vec<String> {
     let device = capabilities.device();
@@ -87,7 +87,7 @@ fn metal_reflection_cache_tracks_sky_but_not_amplitude_view_or_unsubmitted_work(
         };
         let adapter = test_gpu.adapter.clone();
         assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
-        let capabilities = DeviceCapabilities::capture(&adapter, &device, 54);
+        let capabilities = DeviceContext::capture(&adapter, &device, 54);
         let mut scene = SyntheticScene::grid(1).unwrap();
         let initial = AtmosphereFrame::new([0.0, 1.0, 0.0], 1.0, [1.0; 3], 2.0, 1).unwrap();
         let mut prepared = PreparedSynthetic::prepare_with_capabilities(

@@ -83,7 +83,7 @@ impl Files {
     #[cfg(feature = "dev")]
     pub(super) fn judge(
         &self,
-        device: &thrum_render::capabilities::DeviceCapabilities,
+        device: &thrum_render::capabilities::DeviceContext,
     ) -> thrum_render::hook::Judged {
         let surfaces: Vec<_> = self.surfaces.iter().map(|(_, own)| own.clone()).collect();
         let pictures: Vec<_> = self.pictures.iter().map(|(_, own)| own.clone()).collect();

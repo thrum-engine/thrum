@@ -25,7 +25,7 @@ fn default_webgpu_limits_and_named_profile_refusals() {
     let Some(h) = support::Harness::new(true) else {
         return;
     };
-    let site = thrum_render::runtime::DeviceSite::untracked(h.device);
+    let site = thrum_render::runtime::PipelineDevice::untracked(h.device);
     for (profile, name) in [
         (
             thrum_sea::Profile {

@@ -12,7 +12,7 @@ use crate::{
     },
     memory::MemoryHeld,
     pick::{PickView, Thing},
-    runtime::{DeviceSite, FrameError, PipelineInput, RenderPipeline},
+    runtime::{FrameError, PipelineDevice, PipelineInput, RenderPipeline},
     timing::{ContributedPass, PassOwners},
 };
 
@@ -51,7 +51,7 @@ struct Gpu {
     groups: Vec<wgpu::BindGroup>,
     /// What the last picture was written for.
     sheets: Option<Arc<crate::sprite::SpriteSheetPublication>>,
-    device: DeviceSite,
+    device: PipelineDevice,
 }
 
 fn pass() -> AfterOpaquePass {

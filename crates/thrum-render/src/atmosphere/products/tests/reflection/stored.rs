@@ -8,7 +8,7 @@
 use super::{filtered, observer, reference};
 use crate::{
     atmosphere::{AtmosphereFrame, EnvironmentProducts},
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     synthetic::{FrameLighting, OffscreenTarget, PreparedSynthetic, SyntheticScene},
 };
 
@@ -47,7 +47,7 @@ fn fixture(
         &thrum_test_support::Restriction::default(),
     );
     pollster::block_on(async {
-        let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 140);
+        let caps = DeviceContext::capture(&gpu.adapter, &device, 140);
         let scene = SyntheticScene::grid(1).expect("unit grid fixture");
         let mut prepared =
             PreparedSynthetic::prepare_with_capabilities(&caps, &queue, &scene, lighting(1.0), 1.0)

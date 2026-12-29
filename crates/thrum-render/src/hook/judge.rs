@@ -8,7 +8,7 @@ use std::{
 };
 
 use super::{HookError, PictureShader, SurfaceShader};
-use crate::capabilities::DeviceCapabilities;
+use crate::capabilities::DeviceContext;
 
 /// Files that a compiler is still judging.
 pub struct Judged(Answer);
@@ -22,7 +22,7 @@ impl Judged {
     /// Ask about these files.
     #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
-    pub fn ask(_: &DeviceCapabilities, _: &[SurfaceShader], _: &[PictureShader]) -> Self {
+    pub fn ask(_: &DeviceContext, _: &[SurfaceShader], _: &[PictureShader]) -> Self {
         Self(std::future::ready(None))
     }
 
@@ -30,7 +30,7 @@ impl Judged {
     #[cfg(target_arch = "wasm32")]
     #[must_use]
     pub fn ask(
-        capabilities: &DeviceCapabilities,
+        capabilities: &DeviceContext,
         surfaces: &[SurfaceShader],
         pictures: &[PictureShader],
     ) -> Self {

@@ -13,7 +13,7 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
     };
     use thrum_app::sky::StillWorld;
     use thrum_render::{
-        capabilities::{DeviceCapabilities, HardwareRequest, RayStructureSelection},
+        capabilities::{DeviceContext, HardwareRequest, RayStructureSelection},
         contribution::{
             ContributionCandidate, ContributionFrame, ContributionPasses, FeatureEntry,
             FeatureTable, SceneSurface,
@@ -129,7 +129,7 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
         return;
     }
 
-    let make_device = |generation: u64| -> (wgpu::Device, wgpu::Queue, DeviceCapabilities) {
+    let make_device = |generation: u64| -> (wgpu::Device, wgpu::Queue, DeviceContext) {
         let request = HardwareRequest::parse("ray-query").expect("ray-query request");
         let fresh = gpu.fresh_adapter();
         let (device, queue, caps) = fresh
@@ -209,7 +209,7 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
         (texture, view)
     };
 
-    let make_host = |caps: &DeviceCapabilities,
+    let make_host = |caps: &DeviceContext,
                      queue: &wgpu::Queue,
                      extent: [u32; 2],
                      ray_structure: bool| {

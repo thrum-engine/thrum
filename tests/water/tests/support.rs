@@ -17,7 +17,7 @@ use thrum_app::{
     sky::{SkyGame, SkyScene, StillWorld},
 };
 use thrum_render::{
-    capabilities::DeviceCapabilities,
+    capabilities::DeviceContext,
     extract::SourceTick,
     present::SurfaceProfile,
     runtime::{FrameHost, FrameSample, FrameWorld, SurfaceOutput},
@@ -30,23 +30,21 @@ pub(crate) type Host = FrameHost<StillWorld, SkyScene>;
 /// depend on: tests give the cooked island the time captures and proofs give content.
 const COOKED_DEADLINE: Duration = Duration::from_secs(90);
 
-pub(crate) fn device(
-    gpu: &thrum_test_support::Gpu,
-) -> (wgpu::Device, wgpu::Queue, DeviceCapabilities) {
+pub(crate) fn device(gpu: &thrum_test_support::Gpu) -> (wgpu::Device, wgpu::Queue, DeviceContext) {
     device_restricted(gpu, &thrum_test_support::Restriction::default())
 }
 
 pub(crate) fn device_restricted(
     gpu: &thrum_test_support::Gpu,
     restriction: &thrum_test_support::Restriction,
-) -> (wgpu::Device, wgpu::Queue, DeviceCapabilities) {
+) -> (wgpu::Device, wgpu::Queue, DeviceContext) {
     let profile = if std::env::var("THRUM_WATER_RECIPE").is_ok_and(|v| v == "portable") {
         thrum_test_support::Profile::Portable
     } else {
         thrum_test_support::Profile::Native
     };
     let (device, queue) = gpu.device(profile, restriction);
-    let caps = DeviceCapabilities::capture(&gpu.adapter, &device, 1);
+    let caps = DeviceContext::capture(&gpu.adapter, &device, 1);
     (device, queue, caps)
 }
 /// WP11 asks for a real recipe and refuses the reconstructor's fallback.
@@ -71,7 +69,7 @@ pub(crate) fn proof_presentation(game: SkyGame) -> SkyGame {
 pub(crate) struct Fixture {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    pub(crate) caps: DeviceCapabilities,
+    pub(crate) caps: DeviceContext,
     pub(crate) host: Host,
     pub(crate) game: SkyGame,
     pub(crate) output: wgpu::Texture,
@@ -168,12 +166,12 @@ impl Fixture {
             thrum_test_support::Profile::Portable,
             &thrum_test_support::Restriction::default(),
         );
-        let caps = DeviceCapabilities::capture(&adapter.adapter, &device, 1);
+        let caps = DeviceContext::capture(&adapter.adapter, &device, 1);
         Self::prepare((device, queue, caps), extent, game, report)
     }
 
     pub(crate) fn prepare(
-        (device, queue, caps): (wgpu::Device, wgpu::Queue, DeviceCapabilities),
+        (device, queue, caps): (wgpu::Device, wgpu::Queue, DeviceContext),
         extent: [u32; 2],
         mut game: SkyGame,
         report: water_scene::SharedReport,
@@ -250,7 +248,7 @@ impl Fixture {
     pub(crate) fn replace_device(&mut self, gpu: &thrum_test_support::Gpu) {
         let adapter = gpu.fresh_adapter();
         let (device, queue, _) = device(&adapter);
-        let caps = DeviceCapabilities::capture(&adapter.adapter, &device, 2);
+        let caps = DeviceContext::capture(&adapter.adapter, &device, 2);
         let surface = SurfaceProfile {
             format: OUTPUT_FORMAT,
             extent: self.extent,

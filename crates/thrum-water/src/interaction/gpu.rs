@@ -15,7 +15,7 @@ use thrum_render::{
         ContributionFrame, EffectAccess, EffectCadence, EffectGraph, EffectPass, EffectTime,
     },
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
-    runtime::DeviceSite,
+    runtime::PipelineDevice,
 };
 use thrum_water_model::{CAPILLARY_COEFFICIENT, Map};
 use web_time::Instant;
@@ -86,7 +86,7 @@ struct Display {
 }
 
 impl Display {
-    fn allocate(device: &DeviceSite, underwater: bool) -> wgpu::Buffer {
+    fn allocate(device: &PipelineDevice, underwater: bool) -> wgpu::Buffer {
         use wgpu::BufferUsages as Usage;
         let mut usage = Usage::UNIFORM | Usage::STORAGE | Usage::COPY_DST;
         let size = if underwater {
@@ -213,7 +213,12 @@ pub(crate) struct Interaction {
     returns: Returns,
 }
 
-fn buffer(device: &DeviceSite, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
+fn buffer(
+    device: &PipelineDevice,
+    label: &str,
+    size: u64,
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size,
@@ -454,7 +459,7 @@ impl Interaction {
     }
 
     pub(crate) fn new(
-        device: &DeviceSite,
+        device: &PipelineDevice,
         mailbox: Mailbox,
         initial_report: Report,
         varying_current: bool,
