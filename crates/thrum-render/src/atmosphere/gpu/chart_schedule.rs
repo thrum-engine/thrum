@@ -2,7 +2,7 @@
 
 use crate::pass_key::{AtmosphereStage, REFLECTION_MIPS};
 
-use super::{AtmosphereFrame, ReflectionFilter};
+use crate::atmosphere::{AtmosphereFrame, reflection::ReflectionFilter};
 
 pub(super) const STAGES: usize = 2 + REFLECTION_MIPS as usize;
 const ALL: u16 = (1 << STAGES) - 1;

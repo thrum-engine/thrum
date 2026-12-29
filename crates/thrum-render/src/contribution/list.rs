@@ -1,5 +1,7 @@
 //! One flat, ordered table of replaceable features. Each published slot has its own view lifetime.
 
+use std::sync::Arc;
+
 use super::{
     ContributionFrame, ContributionPasses, FeatureCapabilities, FeatureEntry, FeatureSlot,
     FeatureView, LampShadow, RenderFeature, SceneSurface, SecondaryShadowCascade, ShadowBounds,
@@ -12,18 +14,53 @@ use crate::runtime::FrameError;
 mod place;
 pub use place::FeaturePlace;
 
+impl FeaturePlace {
+    /// Retain the last accepted post if the role is wrong or the member is a
+    /// table. Use [`Self::try_put`] when a caller needs to report the refusal.
+    pub fn put(&self, member: Option<Box<dyn FeatureEntry>>) {
+        drop(self.try_put(member));
+    }
+
+    /// Queue a single matching feature, or clear this place.
+    ///
+    /// # Errors
+    /// Rejects a different role or a nested table before changing the pending post.
+    pub fn try_put(&self, member: Option<Box<dyn FeatureEntry>>) -> Result<(), FrameError> {
+        if let Some(entry) = &member {
+            if (entry.as_ref() as &dyn std::any::Any).is::<FeatureTable>() {
+                return Err(FrameError::InvalidState(
+                    "a place can hold only an individual feature",
+                ));
+            }
+            if entry.declared().slot != self.slot() {
+                return Err(FrameError::InvalidState(
+                    "posted feature does not match the reserved slot",
+                ));
+            }
+        }
+        self.post(member);
+        Ok(())
+    }
+}
+
 /// Contributions in game-selected order. Empty lists add no graph passes.
 #[derive(Default)]
 pub struct FeatureTable {
     entries: Vec<Box<dyn FeatureEntry>>,
-    slots: Vec<(FeatureSlot, u64)>,
+    slots: Vec<Slot>,
     pass_counts: Vec<usize>,
     tick_counts: Vec<usize>,
     after_counts: Vec<usize>,
     staged: Option<Vec<bool>>,
     refused: std::cell::Cell<Option<&'static str>>,
-    /// The places whose member changes while the scene runs, by their index.
-    places: Vec<(usize, FeaturePlace)>,
+}
+
+// A camera retains a reference to the installation it belongs to. Even a new
+// table with the same roles in the same order cannot claim an older history.
+struct Slot {
+    role: FeatureSlot,
+    installation: Arc<()>,
+    place: Option<FeaturePlace>,
 }
 
 impl FeatureTable {
@@ -41,27 +78,18 @@ impl FeatureTable {
     pub fn push_place(&mut self, place: FeaturePlace) {
         let first = place.take().unwrap_or_else(|| Box::new(place::Vacant));
         let slot = place.slot();
-        let index = self.install(slot, first);
-        self.places.push((index, place));
+        self.install(slot, first, Some(place));
     }
 
     /// Add a member after the others.
     pub fn push(&mut self, mut member: Box<dyn FeatureEntry>) {
         if let Some(table) = (member.as_mut() as &mut dyn std::any::Any).downcast_mut::<Self>() {
             // Composing two scene kits never wraps one forwarding table in another.
-            for (at, (entry, (slot, _))) in table
-                .entries
-                .drain(..)
-                .zip(table.slots.drain(..))
-                .enumerate()
-            {
-                let index = self.install(slot, entry);
-                if let Some((_, place)) = table.places.iter().find(|(i, _)| *i == at) {
-                    self.places.push((index, place.clone()));
-                }
+            for (entry, slot) in table.entries.drain(..).zip(table.slots.drain(..)) {
+                self.install(slot.role, entry, slot.place);
             }
         } else {
-            self.install(member.declared().slot, member);
+            self.install(member.declared().slot, member, None);
         }
     }
 
@@ -71,24 +99,28 @@ impl FeatureTable {
         if slot == FeatureSlot::Additional {
             return None;
         }
-        self.slots.iter().position(|(id, _)| *id == slot)
+        self.slots.iter().position(|item| item.role == slot)
     }
 
-    fn install(&mut self, slot: FeatureSlot, member: Box<dyn FeatureEntry>) -> usize {
-        if let Some(index) = self.position(slot) {
-            self.places.retain(|(at, _)| *at != index);
-            self.replace(index, member);
-            return index;
+    fn install(
+        &mut self,
+        role: FeatureSlot,
+        member: Box<dyn FeatureEntry>,
+        place: Option<FeaturePlace>,
+    ) {
+        let slot = Slot {
+            role,
+            installation: Arc::new(()),
+            place,
+        };
+        self.staged = None;
+        if let Some(index) = self.position(role) {
+            self.entries[index] = member;
+            self.slots[index] = slot;
+        } else {
+            self.entries.push(member);
+            self.slots.push(slot);
         }
-        let index = self.entries.len();
-        self.entries.push(member);
-        self.slots.push((slot, 1));
-        index
-    }
-
-    fn replace(&mut self, index: usize, member: Box<dyn FeatureEntry>) {
-        self.entries[index] = member;
-        self.slots[index].1 = self.slots[index].1.wrapping_add(1);
     }
 
     fn rebuild_members(
@@ -457,7 +489,7 @@ impl FeatureTable {
 /// Retained state for one camera. A replaced slot cannot reuse the previous
 /// feature's history even when both features have the same Rust type.
 #[derive(Default)]
-pub struct TableViews(Vec<(u64, FeatureView)>);
+pub struct TableViews(Vec<(Option<Arc<()>>, FeatureView)>);
 
 impl RenderFeature for FeatureTable {
     type ViewState = TableViews;
@@ -511,19 +543,25 @@ impl RenderFeature for FeatureTable {
     }
     fn create_view(&self, surface: &SceneSurface<'_>) -> Result<TableViews, FrameError> {
         let mut views = Vec::with_capacity(self.entries.len());
-        for (entry, (_, generation)) in self.entries.iter().zip(&self.slots) {
-            views.push((*generation, entry.camera_storage(surface)?));
+        for (entry, slot) in self.entries.iter().zip(&self.slots) {
+            views.push((
+                Some(Arc::clone(&slot.installation)),
+                entry.camera_storage(surface)?,
+            ));
         }
         Ok(TableViews(views))
     }
     fn exchange_view(&mut self, state: &mut TableViews) {
         state.0.resize_with(self.entries.len(), Default::default);
-        for ((entry, (_, generation)), (saved, view)) in
+        for ((entry, slot), (saved, view)) in
             self.entries.iter_mut().zip(&self.slots).zip(&mut state.0)
         {
-            if *saved != *generation {
+            if saved
+                .as_ref()
+                .is_none_or(|id| !Arc::ptr_eq(id, &slot.installation))
+            {
                 *view = FeatureView::default();
-                *saved = *generation;
+                *saved = Some(Arc::clone(&slot.installation));
             }
             entry.swap_view(view);
         }
@@ -1060,17 +1098,22 @@ impl crate::contribution::FeatureQuality for FeatureTable {
         let primary_only = self.secondary_view_slots().is_empty();
         let mut changed = Vec::with_capacity(self.entries.len());
         let mut posted = vec![false; self.entries.len()];
-        for (index, place) in &self.places {
-            if let Some(member) = place.take() {
-                if self.entries[*index].owns_sun_path()
+        for ((entry, slot), changed) in self
+            .entries
+            .iter_mut()
+            .zip(&mut self.slots)
+            .zip(&mut posted)
+        {
+            if let Some(member) = slot.place.as_ref().and_then(FeaturePlace::take) {
+                if entry.owns_sun_path()
                     && !member.owns_sun_path()
                     && let Some(provider) = sun_path.as_deref_mut()
                 {
                     *provider = provider.disabled();
                 }
-                self.entries[*index] = member;
-                self.slots[*index].1 = self.slots[*index].1.wrapping_add(1);
-                posted[*index] = true;
+                *entry = member;
+                slot.installation = Arc::new(());
+                *changed = true;
             }
         }
         for (entry, posted) in self.entries.iter_mut().zip(posted) {
@@ -1095,7 +1138,9 @@ impl crate::contribution::FeatureQuality for FeatureTable {
         self.entries.iter_mut().all(|entry| entry.reprepare_ready())
     }
     fn wants_reprepare(&self) -> bool {
-        self.places.iter().any(|(_, place)| place.waits())
+        self.slots
+            .iter()
+            .any(|slot| slot.place.as_ref().is_some_and(FeaturePlace::waits))
             || self.entries.iter().any(|entry| entry.wants_reprepare())
     }
 }
@@ -1814,5 +1859,100 @@ mod view_tests {
         table.exchange_view(&mut second);
         assert_eq!(fresh.load(Ordering::Relaxed), 0);
         assert_eq!(trees.load(Ordering::Relaxed), 40);
+    }
+
+    #[test]
+    fn same_numbered_slot_in_another_table_cannot_claim_old_history() {
+        let mut saved = TableViews::default();
+        let old = Arc::new(AtomicU32::new(71));
+        let mut first =
+            FeatureTable::new(vec![Box::new(Pane(FeatureSlot::Water, Arc::clone(&old)))]);
+        first.exchange_view(&mut saved);
+        drop(first);
+
+        let fresh = Arc::new(AtomicU32::new(18));
+        let mut second =
+            FeatureTable::new(vec![Box::new(Pane(FeatureSlot::Water, Arc::clone(&fresh)))]);
+        second.exchange_view(&mut saved);
+        assert_eq!(
+            fresh.load(Ordering::Relaxed),
+            0,
+            "the second table needs a cold camera"
+        );
+        second.exchange_view(&mut saved);
+        assert_eq!(
+            fresh.load(Ordering::Relaxed),
+            18,
+            "the new camera still round trips"
+        );
+    }
+
+    #[test]
+    fn an_additional_place_cannot_install_a_second_water() {
+        let place = FeaturePlace::default();
+        place.put(Some(Box::new(Pane(FeatureSlot::Water, Arc::default()))));
+        let mut table = FeatureTable::new(vec![Box::new(Pane(FeatureSlot::Water, Arc::default()))]);
+        table.push_place(place);
+        assert_eq!(
+            table
+                .entries
+                .iter()
+                .filter(|entry| entry.declared().slot == FeatureSlot::Water)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_place_cannot_install_another_forwarding_table() {
+        let place = FeaturePlace::default();
+        place.put(Some(Box::new(FeatureTable::new(vec![Box::new(Pane(
+            FeatureSlot::Water,
+            Arc::default(),
+        ))]))));
+        let mut table = FeatureTable::default();
+        table.push_place(place);
+        assert!(
+            !table
+                .entries
+                .iter()
+                .any(|entry| (entry.as_ref() as &dyn std::any::Any).is::<FeatureTable>())
+        );
+    }
+
+    #[test]
+    fn refusing_a_mismatched_post_preserves_the_accepted_member() -> Result<(), FrameError> {
+        use crate::contribution::FeatureQuality as _;
+        let place = FeaturePlace::named(FeatureSlot::Rain);
+        let mut table = FeatureTable::default();
+        table.push_place(place.clone());
+        let next = Arc::new(AtomicU32::new(32));
+        place.try_put(Some(Box::new(Pane(FeatureSlot::Rain, Arc::clone(&next)))))?;
+        assert!(
+            place
+                .try_put(Some(Box::new(Pane(FeatureSlot::Water, Arc::default()))))
+                .is_err()
+        );
+        table.stage_reprepare(None);
+        table.exchange_view(&mut TableViews::default());
+        assert_eq!(next.load(Ordering::Relaxed), 0);
+        assert!(table.position(FeatureSlot::Water).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn flattened_places_follow_their_slot_until_an_explicit_replacement() {
+        use crate::contribution::FeatureQuality as _;
+        let place = FeaturePlace::named(FeatureSlot::Rain);
+        let mut inner = FeatureTable::default();
+        inner.push_place(place.clone());
+        let mut table = FeatureTable::new(vec![Box::new(inner)]);
+        place.put(Some(Box::new(Pane(FeatureSlot::Rain, Arc::default()))));
+        assert!(table.wants_reprepare());
+        table.stage_reprepare(None);
+        table.push(Box::new(Pane(FeatureSlot::Rain, Arc::default())));
+        place.put(None);
+        assert!(!table.wants_reprepare());
+        assert_eq!(table.position(FeatureSlot::Rain), Some(0));
     }
 }

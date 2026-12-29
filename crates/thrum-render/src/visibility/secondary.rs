@@ -1,12 +1,12 @@
 //! The same stable scan/scatter as camera visibility, with view-local tests
 //! and outputs. It never executes either occlusion phase or writes history.
-use super::{
-    Access, AccessKind, CompiledPass, FrameGraph, GpuTimings, GraphError, PassScope, PipelineKey,
-    TimingError, VisibilityPrepared, VisibilityTarget,
-};
+use super::{VisibilityPrepared, VisibilityTarget};
 use crate::binding;
-use crate::graph::PassBody;
+use crate::graph::{
+    Access, AccessKind, CompiledPass, FrameGraph, GraphError, PassBody, PassScope, PipelineKey,
+};
 use crate::pass_key::{PassKey, SecondaryStage};
+use crate::timing::{GpuTimings, TimingError};
 
 pub(crate) const PASS: &str = "secondary view visibility";
 #[derive(Clone)]

@@ -12,7 +12,7 @@ use crate::{
 };
 
 type Member = Box<dyn FeatureEntry>;
-type Post = Arc<Mutex<Option<Option<Member>>>>;
+type Post = Arc<Mutex<Option<Member>>>;
 
 /// Where a host puts the member of [`FeatureTable::push_place`](super::FeatureTable::push_place).
 /// A new member is prepared alone, before the next frame, along the path a change of quality takes:
@@ -30,16 +30,15 @@ impl FeaturePlace {
     pub(super) const fn slot(&self) -> crate::contribution::FeatureSlot {
         self.1
     }
-    /// Put a member here in place of the one there is, or leave the place empty.
-    pub fn put(&self, member: Option<Box<dyn FeatureEntry>>) {
-        if let Some(entry) = &member
-            && self.1 != crate::contribution::FeatureSlot::Additional
-            && entry.declared().slot != self.1
-        {
-            debug_assert!(false, "posted feature does not match the reserved slot");
-            return;
-        }
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(member);
+    pub(super) fn post(&self, member: Option<Member>) {
+        let next = member.unwrap_or_else(|| Box::new(Vacant));
+        let old = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(next);
+        // A feature destructor can post again. Drop it after releasing the lock.
+        drop(old);
     }
 
     pub(super) fn waits(&self) -> bool {
@@ -50,12 +49,7 @@ impl FeaturePlace {
     }
 
     pub(super) fn take(&self) -> Option<Member> {
-        let posted = self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()?;
-        Some(posted.unwrap_or_else(|| Box::new(Vacant)))
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 }
 

@@ -30,6 +30,11 @@ tick passes, after-opaque passes and what the opaque draw reads. Other hooks upl
 into the opaque pass and the Sun passes, serve [second cameras](../SCENE-VIEWS/DESIGN.md) and offer quality controls.
 `FeatureTable` (`contribution/list.rs`) joins members in the order the game chose.
 
+A named slot has one occupant. Adding a table flattens it. A `FeaturePlace` accepts one feature of its declared role,
+including `Additional` when that is the role. `try_put` rejects a nested table or mismatched role and leaves any accepted
+post in place. Each installation has its own identity. A camera keeps its history until that installation changes, even
+when a replacement uses the same slot number and Rust type.
+
 **`EffectState` (`features/effect/state.rs`) is an effect's clock and history book-keeping.**
 
 **`runtime/tick.rs` runs compute that belongs to the world tick**, in its own encoder, outside the frame graph.

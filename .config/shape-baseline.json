@@ -422,8 +422,6 @@
         "crates/thrum-game/src/weather.rs": 7,
         "crates/thrum-game/src/weather/lightning.rs": 4,
         "crates/thrum-game/src/weather/thunderhead.rs": 4,
-        "crates/thrum-render/src/atmosphere/gpu.rs": 1,
-        "crates/thrum-render/src/atmosphere/gpu/chart_schedule.rs": 1,
         "crates/thrum-render/src/features/entry.rs": 3,
         "crates/thrum-render/src/features/surface.rs": 1,
         "crates/thrum-render/src/features/view_state.rs": 1,
