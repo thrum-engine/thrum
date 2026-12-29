@@ -48,33 +48,7 @@ pub enum RayStructureSelection {
     PreparationFailed,
 }
 
-/// The requested or resolved method of surface Sun visibility.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum SunShadowMethod {
-    /// Raster cascades and caster heights.
-    #[default]
-    Maps,
-    /// Hard centre ray on the main view.
-    Traced,
-}
-
-/// The method that finds what stands between a scene's lamps and its surfaces.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LampShadowMethod {
-    /// Rays from the lamp through the scene's ray structure.
-    Traced,
-    /// What stands round the lamp, drawn on the faces of a cube.
-    Drawn,
-}
-
-/// Preferred or resolved source of a scene's ambient occlusion.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AmbientOcclusionMethod {
-    /// Gather visibility from the main view's depth.
-    ScreenSpace,
-    /// Trace visibility against the scene's ray structure.
-    Traced,
-}
+pub use crate::render_config::{AmbientOcclusionMethod, LampShadowMethod, SunShadowMethod};
 
 /// A visible change made to fit the complete pipeline on this device.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

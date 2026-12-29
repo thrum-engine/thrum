@@ -98,97 +98,114 @@ fn slot_asks_draw_a_camera_and_clip_without_touching_the_main_view() {
         return;
     };
     pollster::block_on(async {
-        let mut scene = SyntheticScene::grid(1).expect("scene");
-        scene.view = SyntheticView::perspective(
-            [0.0, 0.0, -2.0],
-            [0.0, 0.0, 0.5],
-            [0.0, 1.0, 0.0],
-            1.0,
-            1.0,
-            0.1,
-            20.0,
-        )
-        .expect("main");
-        scene.materials[0].base_rgba = [0.0, 0.0, 0.0, 1.0];
-        scene.materials[0].emissive_cutoff = [1024.0, 512.0, 256.0, 0.0];
-        let mut prepared = PreparedSynthetic::prepare_with_light(
-            &device,
-            &queue,
-            1,
-            &scene,
-            SyntheticLight {
-                irradiance: [0.0; 3],
-                ..SyntheticLight::default()
-            },
-        )
-        .await
-        .expect("prepared");
-        prepared
-            .prepare_secondary_views(
+        for (sun, rain) in [(false, false), (true, true), (false, true)] {
+            let mut scene = SyntheticScene::grid(1).expect("scene");
+            scene.view = SyntheticView::perspective(
+                [0.0, 0.0, -2.0],
+                [0.0, 0.0, 0.5],
+                [0.0, 1.0, 0.0],
+                1.0,
+                1.0,
+                0.1,
+                20.0,
+            )
+            .expect("main");
+            if rain {
+                scene.sun_shadows = sun;
+                scene.rain = Some([0..1, 1..1]);
+                scene.view = scene
+                    .view
+                    .with_rain(Some(crate::synthetic::Rain {
+                        wet: 1.0,
+                        falling: 0.6,
+                        ..crate::synthetic::Rain::default()
+                    }))
+                    .unwrap();
+            }
+            scene.materials[0].base_rgba = [0.0, 0.0, 0.0, 1.0];
+            scene.materials[0].emissive_cutoff = [1024.0, 512.0, 256.0, 0.0];
+            let mut prepared = PreparedSynthetic::prepare_with_light(
+                &device,
                 &queue,
-                &[SecondaryViewSlot::new(1.0).expect("declaration")],
-                [64, 64],
-                &scene.local_lights,
+                1,
+                &scene,
+                SyntheticLight {
+                    irradiance: [0.0; 3],
+                    ..SyntheticLight::default()
+                },
             )
-            .expect("slots");
-        prepared.set_contribution_passes(ContributionPasses {
-            upload: true,
-            compute: false,
-        });
-        let target = OffscreenTarget::new(&device, &prepared, 64, 64).expect("target");
-        let slot = prepared.secondary_handles[0].clone();
-        let camera = SyntheticView::perspective(
-            [0.0, 0.0, -2.0],
-            [0.0, 0.0, 0.5],
-            [0.0, 1.0, 0.0],
-            1.0,
-            1.0,
-            0.1,
-            20.0,
-        )
-        .expect("secondary");
-        let mut asker = Asker {
-            slot: slot.clone(),
-            request: Some(
-                SecondaryViewRequest::new(&camera, [64, 64], None, ViewAir::Camera)
-                    .expect("request"),
-            ),
-        };
-        let (full, main) = render(&device, &queue, &prepared, &target, &mut asker);
-        let covered = full
-            .iter()
-            .filter(|pixel| pixel[3].to_bits() == 1.0_f32.to_bits())
-            .count();
-        assert!(covered > 20, "view should see the box: {covered}");
-        for pixel in full.iter().filter(|pixel| pixel[3] > 0.0) {
-            assert_eq!(*pixel, [1.0, 0.5, 0.25, 1.0]);
+            .await
+            .expect("prepared");
+            prepared
+                .prepare_secondary_views(
+                    &queue,
+                    &[SecondaryViewSlot::new(1.0).expect("declaration")],
+                    [64, 64],
+                    &scene.local_lights,
+                )
+                .expect("slots");
+            prepared.set_contribution_passes(ContributionPasses {
+                upload: true,
+                compute: false,
+            });
+            let target = OffscreenTarget::new(&device, &prepared, 64, 64).expect("target");
+            let slot = prepared.secondary_handles[0].clone();
+            let camera = SyntheticView::perspective(
+                [0.0, 0.0, -2.0],
+                [0.0, 0.0, 0.5],
+                [0.0, 1.0, 0.0],
+                1.0,
+                1.0,
+                0.1,
+                20.0,
+            )
+            .expect("secondary");
+            let mut asker = Asker {
+                slot: slot.clone(),
+                request: Some(
+                    SecondaryViewRequest::new(&camera, [64, 64], None, ViewAir::Camera)
+                        .expect("request"),
+                ),
+            };
+            let (full, main) = render(&device, &queue, &prepared, &target, &mut asker);
+            let covered = full
+                .iter()
+                .filter(|pixel| pixel[3].to_bits() == 1.0_f32.to_bits())
+                .count();
+            assert!(covered > 20, "view should see the box: {covered}");
+            for pixel in full.iter().filter(|pixel| pixel[3] > 0.0) {
+                assert_eq!(*pixel, [1.0, 0.5, 0.25, 1.0]);
+            }
+            asker.request = Some(
+                SecondaryViewRequest::new(
+                    &camera,
+                    [64, 64],
+                    Some(
+                        crate::contribution::ViewClipPlane::new([0.0, 1.0, 0.0, 0.0])
+                            .expect("plane"),
+                    ),
+                    ViewAir::Camera,
+                )
+                .expect("clipped request"),
+            );
+            let (clipped, main_clipped) = render(&device, &queue, &prepared, &target, &mut asker);
+            assert_eq!(
+                main, main_clipped,
+                "clipping the secondary leaves main bytes intact"
+            );
+            let clipped_count = clipped.iter().filter(|pixel| pixel[3] > 0.0).count();
+            assert!(
+                clipped_count > 0 && clipped_count < covered,
+                "clip removes half the box: {clipped_count}/{covered}"
+            );
+            asker.request = None;
+            let (_, main_idle) = render(&device, &queue, &prepared, &target, &mut asker);
+            assert_eq!(main, main_idle, "an idle slot leaves main bytes intact");
+            assert!(
+                slot.asked().is_none(),
+                "asking does not survive the next upload"
+            );
         }
-        asker.request = Some(
-            SecondaryViewRequest::new(
-                &camera,
-                [64, 64],
-                Some(crate::contribution::ViewClipPlane::new([0.0, 1.0, 0.0, 0.0]).expect("plane")),
-                ViewAir::Camera,
-            )
-            .expect("clipped request"),
-        );
-        let (clipped, main_clipped) = render(&device, &queue, &prepared, &target, &mut asker);
-        assert_eq!(
-            main, main_clipped,
-            "clipping the secondary leaves main bytes intact"
-        );
-        let clipped_count = clipped.iter().filter(|pixel| pixel[3] > 0.0).count();
-        assert!(
-            clipped_count > 0 && clipped_count < covered,
-            "clip removes half the box: {clipped_count}/{covered}"
-        );
-        asker.request = None;
-        let (_, main_idle) = render(&device, &queue, &prepared, &target, &mut asker);
-        assert_eq!(main, main_idle, "an idle slot leaves main bytes intact");
-        assert!(
-            slot.asked().is_none(),
-            "asking does not survive the next upload"
-        );
     });
 }
 

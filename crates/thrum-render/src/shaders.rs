@@ -134,6 +134,8 @@ macro_rules! wgsl {
     };
     ("synthetic.wgsl") => {
         concat!(
+            $crate::shaders::wgsl!(@file "synthetic/forward/quad.wgsl"),
+            $crate::shaders::wgsl!(@file "synthetic/forward/height.wgsl"),
             $crate::shaders::wgsl!(@file "synthetic/forward/no_field.wgsl"),
             $crate::shaders::wgsl!(@file "synthetic/forward/dry_surface.wgsl"),
             $crate::shaders::wgsl!(@opaque_forward dry, $crate::shaders::wgsl!(@bytes "synthetic/forward/default_sun.wgsl"), colour)
@@ -197,7 +199,6 @@ macro_rules! wgsl {
             $crate::shaders::wgsl!("records/shadow_cascades.wgsl"),
             $crate::shaders::wgsl!(@file "records/cluster_head.wgsl"),
             $crate::shaders::wgsl!(@file "synthetic/plant_dissolve.wgsl"),
-            $crate::shaders::wgsl!(@file "synthetic/forward/quad.wgsl"),
             $crate::shaders::wgsl!(@file "records/material.wgsl"),
             $crate::shaders::wgsl!(@file "synthetic/drawn.wgsl"),
             "\n// thrum-wgsl-source: synthetic.wgsl\n",
@@ -432,14 +433,7 @@ macro_rules! wgsl {
 }
 pub(crate) use wgsl;
 
-#[derive(Clone, Copy)]
-pub(crate) enum CloudVariant {
-    Absent,
-    Sampled,
-    Gpu,
-    SampledGround,
-    GpuGround,
-}
+pub(crate) use crate::render_config::CloudVariant;
 
 impl CloudVariant {
     pub(crate) fn from_provider(provider: Option<&crate::atmosphere::SunOpticalDepth>) -> Self {
@@ -454,26 +448,6 @@ impl CloudVariant {
             Some(field) if field.gpu_written() => Self::Gpu,
             Some(_) => Self::Sampled,
             None => Self::Absent,
-        }
-    }
-
-    pub(crate) fn present(self) -> bool {
-        !matches!(self, Self::Absent)
-    }
-
-    pub(crate) fn gpu(self) -> bool {
-        matches!(self, Self::Gpu | Self::GpuGround)
-    }
-    pub(crate) fn ground(self) -> bool {
-        matches!(self, Self::SampledGround | Self::GpuGround)
-    }
-
-    /// The same field without its Ground band.
-    pub(crate) fn without_ground(self) -> Self {
-        match self {
-            Self::SampledGround => Self::Sampled,
-            Self::GpuGround => Self::Gpu,
-            other => other,
         }
     }
 
@@ -533,63 +507,9 @@ impl CloudVariant {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum AtmosphereVariant {
-    Absent,
-    Clear,
-    Shadowed,
-    ViewVolume(crate::atmosphere::gpu::view_volume::DepthGrid),
-}
+pub(crate) use crate::render_config::AtmosphereVariant;
 
-impl AtmosphereVariant {
-    pub(crate) fn new(present: bool, air_shadow: bool) -> Self {
-        match (present, air_shadow) {
-            (false, _) => Self::Absent,
-            (true, false) => Self::Clear,
-            (true, true) => Self::Shadowed,
-        }
-    }
-
-    pub(crate) fn present(self) -> bool {
-        !matches!(self, Self::Absent)
-    }
-
-    pub(crate) fn air_shadow(self) -> bool {
-        matches!(self, Self::Shadowed)
-    }
-}
-
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "shader variant flags mirror independent pipeline features"
-)]
-#[derive(Clone, Copy)]
-pub(crate) struct SceneVariant {
-    pub(crate) lighting: crate::atmosphere::overlay::Lighting,
-    pub(crate) charts: crate::atmosphere::overlay::ChartBindings,
-    pub(crate) atmosphere: AtmosphereVariant,
-    pub(crate) cloud: CloudVariant,
-    pub(crate) wetness: Option<crate::render_config::FieldProgram>,
-    pub(crate) sun_path: Option<&'static str>,
-    pub(crate) shadows: SunShadows,
-    pub(crate) mapped_sun: crate::synthetic::scene_source::MappedSunFilter,
-    pub(crate) sun: SunShadowMethod,
-    pub(crate) lamps: Option<LampShadowMethod>,
-    pub(crate) soft_sun: bool,
-    pub(crate) occlusion: Option<crate::capabilities::AmbientOcclusionMethod>,
-    /// LIGHTING's screen-space bounce, read by the light step.
-    pub(crate) bounce: bool,
-    /// LIGHTING's probe volume, replacing the environment's diffuse product in the light step.
-    pub(crate) probes: bool,
-    /// LIGHTING's thin translucent closure, composed only when a prepared material selects it.
-    pub(crate) translucent: bool,
-    /// LIGHTING's screen-space reflections, marched inside the forward light step.
-    pub(crate) reflections: bool,
-    /// Surfaces made by rule, asked for before the light step.
-    pub(crate) laid: bool,
-    /// Rain wets every surface that it reaches.
-    pub(crate) rain: bool,
-}
+pub(crate) use crate::render_config::SceneVariant;
 
 impl SceneVariant {
     /// A composed forward source with its surfaces made by rule, where this variant has them, for the
@@ -615,6 +535,57 @@ impl SceneVariant {
         } else {
             own
         }
+    }
+}
+
+impl crate::render_config::SceneShaderConfig {
+    /// Select and assemble this view's complete shader.
+    #[must_use]
+    pub fn source(self) -> String {
+        let shader = if self.secondary {
+            Shader::SecondaryScene(self.recipe)
+        } else {
+            Shader::Scene(self.recipe)
+        };
+        shader.source().into_owned()
+    }
+    /// Representative configurations for feature contract tests. Each is
+    /// assembled by the same catalog used by the device.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn examples() -> Vec<Self> {
+        let mut configs = Vec::new();
+        for variant in light_variants() {
+            configs.push(Self::for_draw(variant, false));
+            configs.push(Self::for_draw(variant, true));
+        }
+        let base = light_variants()[5];
+        for sun in [SunShadowMethod::Maps, SunShadowMethod::Traced] {
+            for lamps in [
+                None,
+                Some(LampShadowMethod::Drawn),
+                Some(LampShadowMethod::Traced),
+            ] {
+                configs.push(Self::for_draw(
+                    SceneVariant {
+                        sun,
+                        lamps,
+                        cloud: CloudVariant::Absent,
+                        ..base
+                    },
+                    false,
+                ));
+            }
+        }
+        configs.push(Self::for_draw(
+            SceneVariant {
+                shadows: SunShadows::Disabled,
+                cloud: CloudVariant::Absent,
+                ..base
+            },
+            false,
+        ));
+        configs
     }
 }
 

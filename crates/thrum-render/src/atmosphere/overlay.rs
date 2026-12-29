@@ -28,13 +28,7 @@ pub(crate) struct ReflectionTags {
 
 pub(crate) const CHART_LIGHTING_BYTES: u64 = size_of::<ChartLighting>() as u64;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum Lighting {
-    #[default]
-    Clear,
-    Overlay,
-    OverlayAndHaze,
-}
+pub(crate) use crate::render_config::Lighting;
 
 #[derive(Clone)]
 pub(super) struct Target {
@@ -271,13 +265,7 @@ fn append_cloud_factor(source: &mut String, cloud: CloudVariant, observer: &str)
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum ChartBindings {
-    Uniform,
-    Storage,
-    /// The first so many records of [`LENT`] are storage as well.
-    Lent(usize),
-}
+pub(crate) use crate::render_config::ChartBindings;
 
 /// Small records of the light group whose buffers are storage too, in the order that a stage short of
 /// uniform slots reads them from there.

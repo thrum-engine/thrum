@@ -226,6 +226,7 @@ impl PreparedSynthetic {
                 .capabilities
                 .recipe()
                 .expect("scene preparation admitted this generation's recipe"),
+            shader_config: self.surface.shader_config,
             shader_source: &self.surface.shader_source,
             dry_shader_source: self.surface.dry_shader_source.as_deref(),
             pipeline_layout: &self.surface.pipeline_layout,

@@ -29,13 +29,7 @@ pub(super) fn extent(depth_factor: u8) -> [u32; 3] {
     ]
 }
 
-/// The producer, resolve banks and all receivers must agree on slice positions.
-/// Coefficients may be present even on the clear atmosphere's grid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DepthGrid {
-    Quadratic,
-    Logarithmic,
-}
+pub(crate) use crate::render_config::DepthGrid;
 
 impl DepthGrid {
     pub(in crate::atmosphere) fn source(self, near: u32) -> String {

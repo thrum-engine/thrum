@@ -493,27 +493,18 @@ const fn ground_shadow_bridge(has_fast_shadows: bool) -> &'static str {
 }
 
 /// The scene's own source with the ground's shading after it, and the entries that end it.
-fn forward_source(scene: &str, entries: &str) -> String {
-    // A scene whose Sun is traced by rays takes the triangle that each pixel lies on as well.
-    let traced = scene.contains("fn shadow_tangent_surface(");
-    let has_rain = scene.contains("fn rain_wetted(");
+fn forward_source(scene: &str, config: thrum_render::SceneShaderConfig, entries: &str) -> String {
+    let traced = config.traced_sun();
+    let has_rain = config.rain();
     let has_weather_extra = has_rain;
-    let has_sun_path = scene.contains("fn sun_path(");
-    let has_fast_shadows = !traced
-        && scene.contains("fn sun_cascade_choice(")
-        && scene.contains("fn opaque_radiance(");
-    // One with no clouds has no name for their shade, and one whose lamps throw shadows wants the
-    // surface's own normal for them.
-    let clouds = if scene.contains("fn cloud_factor(") {
+    let has_sun_path = config.water_columns();
+    let has_fast_shadows = config.shadowed() && !traced;
+    let clouds = if config.clouds() {
         "cloud_factor(point)"
     } else {
         "1.0"
     };
-    let lamps = if scene.contains("screen_position: vec4<f32>, geometric_normal: vec3<f32>)") {
-        ", slope"
-    } else {
-        ""
-    };
+    let lamps = if config.lamp_shadows() { ", slope" } else { "" };
     let grass_weather = grass_weather_bridge(has_rain);
     let ground_weather = ground_weather_bridge(has_rain, has_weather_extra, has_sun_path);
     let ground_shadow = ground_shadow_bridge(has_fast_shadows);
@@ -545,13 +536,13 @@ fn forward_source(scene: &str, entries: &str) -> String {
     .join("\n")
 }
 
-fn picture_source(scene: &str) -> String {
+fn picture_source(scene: &str, config: thrum_render::SceneShaderConfig) -> String {
     let entries = concat!(include_str!("picture.wgsl"), include_str!("blades.wgsl"));
-    forward_source(scene, entries)
+    forward_source(scene, config, entries)
 }
 
-fn mirrored_source(scene: &str) -> String {
-    forward_source(scene, include_str!("mirrored.wgsl"))
+fn mirrored_source(scene: &str, config: thrum_render::SceneShaderConfig) -> String {
+    forward_source(scene, config, include_str!("mirrored.wgsl"))
 }
 
 fn caster_source() -> String {
@@ -658,7 +649,7 @@ impl Programs {
         let device = surface.device;
         let shading = Shading::new(
             device,
-            picture_source(surface.shader_source),
+            picture_source(surface.shader_source, surface.shader_config),
             [surface.view_layout, surface.light_layout],
             bindings,
         );
@@ -714,7 +705,7 @@ impl Mirrored {
     fn new(device: &DeviceSite, view: &SecondarySceneSurface<'_>, bindings: &Bindings) -> Self {
         let shading = Shading::new(
             device,
-            mirrored_source(view.shader_source),
+            mirrored_source(view.shader_source, view.shader_config),
             [view.view_layout, view.light_layout],
             bindings,
         );
@@ -1427,34 +1418,37 @@ mod tests {
     }
 
     #[test]
+    fn documenting_an_unused_operation_cannot_turn_it_on() {
+        let config = thrum_render::SceneShaderConfig::examples()
+            .into_iter()
+            .find(|c| !c.traced_sun() && !c.clouds() && !c.secondary())
+            .unwrap();
+        let scene = config.source();
+        let decorated =
+            format!("// fn shadow_tangent_surface( and fn cloud_factor( are absent\n{scene}");
+        compiles("a documented map", &picture_source(&decorated, config));
+    }
+
+    #[test]
     fn every_program_compiles_with_the_scenes_own_source() {
-        let sources = thrum_render::composed_sources();
-        let scenes: Vec<_> = sources
-            .iter()
-            .filter(|(name, _)| name.starts_with("Scene"))
-            .collect();
-        let traced = |source: &str| source.contains("fn shadow_tangent_surface(");
-        assert!(scenes.iter().any(|(_, scene)| traced(scene)));
-        assert!(scenes.iter().any(|(_, scene)| !traced(scene)));
-        // The longest of each kind has all that the others do.
-        for wanted in [false, true] {
-            let of_kind = scenes.iter().filter(|(_, scene)| traced(scene) == wanted);
-            let (name, scene) = of_kind.max_by_key(|(_, scene)| scene.len()).expect("one");
-            compiles(name, &picture_source(scene));
+        let scenes = thrum_render::SceneShaderConfig::examples();
+        assert!(scenes.iter().any(|config| config.traced_sun()));
+        assert!(
+            scenes
+                .iter()
+                .any(|config| !config.shadowed() && config.rain())
+        );
+        assert!(scenes.iter().any(|config| config.secondary()));
+        for config in scenes {
+            let source = config.source();
+            if config.secondary() {
+                compiles("mirror", &mirrored_source(&source, config));
+            } else {
+                compiles("ground", &picture_source(&source, config));
+            }
         }
-        // One without clouds, which has less to call.
-        let clear = scenes
-            .iter()
-            .find(|(_, scene)| !scene.contains("fn cloud_factor("));
-        let (name, scene) = clear.expect("a scene without clouds");
-        compiles(name, &picture_source(scene));
         compiles("grass", &crate::grass::grow_source());
         compiles("grass draws", &crate::grass::settle_source());
-        let beside = sources
-            .iter()
-            .filter(|(name, _)| name.starts_with("SecondaryScene"));
-        let (name, scene) = beside.max_by_key(|(_, scene)| scene.len()).expect("one");
-        compiles(name, &mirrored_source(scene));
         compiles("caster", &caster_source());
         compiles("paint", &paint_source());
         compiles("lay", include_str!("lay.wgsl"));

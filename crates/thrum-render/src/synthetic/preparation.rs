@@ -802,14 +802,14 @@ impl PreparedSynthetic {
                 atmosphere.as_ref(),
             )
         };
-        let (shader_source, shader, fragment_entry) = prepare_shader(
+        let (shader_source, shader, fragment_entry, shader_config) = prepare_shader(
             scene
                 .wetness
                 .as_ref()
                 .map(crate::wetness::WetnessProvider::program),
         );
         let (dry_shader_source, dry_shader) = if wetness.is_some() {
-            let (source, module, _) = prepare_shader(None);
+            let (source, module, _, _) = prepare_shader(None);
             (Some(source), Some(module))
         } else {
             (None, None)
@@ -1322,6 +1322,7 @@ impl PreparedSynthetic {
             air_shadow,
             atmosphere,
             surface: SurfaceParts {
+                shader_config,
                 shader_source,
                 dry_shader_source,
                 pipeline_layout: layout,

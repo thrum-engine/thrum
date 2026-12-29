@@ -10,34 +10,7 @@ use crate::capabilities::{
 };
 use crate::shaders::wgsl;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SunShadows {
-    Disabled,
-    Enabled,
-}
-
-impl From<bool> for SunShadows {
-    fn from(enabled: bool) -> Self {
-        if enabled {
-            Self::Enabled
-        } else {
-            Self::Disabled
-        }
-    }
-}
-
-/// Main views use angular coverage in the distant cascade. A secondary view
-/// has one local cascade and never reaches the distant-cascade operation.
-/// Browser WebGPU uses scalar depth lookup and accumulation.
-#[derive(Clone, Copy)]
-pub(crate) enum MappedSunFilter {
-    LocalGather,
-    LocalScalar,
-    WideGather,
-    WideScalar,
-    TerrainGather,
-    TerrainScalar,
-}
+pub(crate) use crate::render_config::{MappedSunFilter, SunShadows};
 
 impl MappedSunFilter {
     pub(super) fn for_main_view(backend: wgpu::Backend, terrain_aperture: bool) -> Self {
@@ -84,6 +57,7 @@ pub(super) fn prepare(
     String,
     crate::runtime::PipelineInput<wgpu::ShaderModule>,
     &'static str,
+    crate::render_config::SceneShaderConfig,
 ) {
     let variant = crate::shaders::SceneVariant {
         lighting: lighting.map_or(
@@ -118,7 +92,12 @@ pub(super) fn prepare(
         SunShadows::Enabled => "shadowed_fragment",
         SunShadows::Disabled => "fragment",
     };
-    (source, module, entry)
+    (
+        source,
+        module,
+        entry,
+        crate::render_config::SceneShaderConfig::for_draw(variant, false),
+    )
 }
 
 fn traced(
@@ -173,7 +152,7 @@ fn traced(
 }
 
 /// Assemble the two operations used by both ordinary and authored materials.
-fn weather_modules(mut out: String, cloud: bool, rays: bool) -> String {
+pub(super) fn weather_modules(mut out: String, cloud: bool, rays: bool) -> String {
     out.push_str(wgsl!("synthetic/forward/rain_surface.wgsl"));
     out.push_str(wgsl!("synthetic/forward/rain_rings.wgsl"));
     out.push_str(wgsl!("synthetic/forward/rain.wgsl"));
@@ -378,7 +357,38 @@ pub(super) fn surface_source(ambient: bool, sun_path: Option<SunShadows>) -> &'s
     }
 }
 
-fn compose_aerial(atmosphere: bool, aerial: &str, surface: &str, lighting: Lighting) -> String {
+#[derive(Clone, Copy)]
+enum ForwardPass {
+    Primary,
+    Mirror,
+    Late,
+}
+impl ForwardPass {
+    fn operations(self) -> &'static str {
+        match self {
+            Self::Primary => concat!(
+                wgsl!("synthetic/forward/quad.wgsl"),
+                wgsl!("synthetic/forward/height.wgsl")
+            ),
+            Self::Mirror => concat!(
+                wgsl!("synthetic/forward/quad.wgsl"),
+                wgsl!("synthetic/secondary/height.wgsl")
+            ),
+            Self::Late => concat!(
+                wgsl!("synthetic/forward/quad_alone.wgsl"),
+                wgsl!("synthetic/forward/height.wgsl")
+            ),
+        }
+    }
+}
+
+fn compose_aerial(
+    atmosphere: bool,
+    aerial: &str,
+    surface: &str,
+    lighting: Lighting,
+    pass: ForwardPass,
+) -> String {
     let environment = if atmosphere {
         format!(
             "{}\n{}\n{}",
@@ -390,7 +400,7 @@ fn compose_aerial(atmosphere: bool, aerial: &str, surface: &str, lighting: Light
         String::new()
     };
     format!(
-        "{}{}\n{}\n{}",
+        "{}{}\n{}\n{}\n{}",
         concat!(
             wgsl!("atmosphere/storage.wgsl"),
             "\n",
@@ -403,6 +413,7 @@ fn compose_aerial(atmosphere: bool, aerial: &str, surface: &str, lighting: Light
             wgsl!("environment_light.wgsl"),
             "\n"
         ),
+        pass.operations(),
         surface,
         aerial,
         environment
@@ -457,24 +468,11 @@ pub(super) fn secondary_with_lighting(
     } else {
         aerial
     };
-    let source = apply_providers(
-        compose_aerial(atmosphere, aerial, surface, lighting),
+    apply_providers(
+        compose_aerial(atmosphere, aerial, surface, lighting, ForwardPass::Mirror),
         cloud,
         shadows,
-    );
-    if shadows == SunShadows::Enabled {
-        // Cascades are view-local; only the distant top-down height layer is
-        // sampled from the scene's array. Keep the default source untouched.
-        format!(
-            "{}\n@group(0) @binding(7) var scene_height_maps: texture_depth_2d_array;",
-            source.replace(
-                "textureLoad(shadow_maps,texel_index,",
-                "textureLoad(scene_height_maps,texel_index,"
-            )
-        )
-    } else {
-        source
-    }
+    )
 }
 
 /// Each opaque draw consumes the same prepared source.
@@ -683,6 +681,9 @@ fn compose_bounce(
 }
 
 pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
+    forward(variant, ForwardPass::Primary)
+}
+fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass) -> String {
     let atmosphere = variant.atmosphere.present();
     let air_shadow = variant.atmosphere.air_shadow();
     let ambient = variant.occlusion.is_some();
@@ -719,13 +720,14 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
             "{}{resolve}",
             crate::atmosphere::gpu::view_volume::aerial_source(grid),
         );
-        compose_aerial(true, &aerial, surface, variant.lighting)
+        compose_aerial(true, &aerial, surface, variant.lighting, pass)
     } else {
         compose_aerial(
             atmosphere,
             &air_shadow::aerial_source(atmosphere, air_shadow, variant.lighting),
             surface,
             variant.lighting,
+            pass,
         )
     };
     let source = select_mapped_sun(source, variant.mapped_sun);
@@ -862,14 +864,13 @@ pub(crate) fn main_source(variant: crate::shaders::SceneVariant) -> String {
 /// A forward source with the scene's light as operations for a draw over the finished picture, by what
 /// the scene has: Sun shadows, clouds that shade the ground, and light that bounces. A particle is lit in
 /// its vertices and a mark only where it lies, so nothing there shares its work with a neighbour.
-pub(crate) fn late(forward: &str, shadowed: bool, cloud: bool) -> String {
-    let (before, after) = forward
-        .split_once(wgsl!("synthetic/forward/quad.wgsl"))
-        .expect("the light step holds what quads share");
-    let alone = wgsl!("synthetic/forward/quad_alone.wgsl");
-    let probes = forward.contains("fn probe_irradiance(");
-    let weather_ambient = !probes && forward.contains("fn weather_ambient_scale(");
-    let point_sun = if shadowed && !forward.contains("fn point_sun_visibility(") {
+pub(crate) fn late(variant: crate::shaders::SceneVariant) -> String {
+    let source = forward(variant, ForwardPass::Late);
+    let shadowed = variant.shadows == SunShadows::Enabled;
+    let cloud = variant.cloud.present();
+    let probes = variant.probes;
+    let weather_ambient = !probes && variant.rain;
+    let point_sun = if shadowed && variant.sun_path.is_none() {
         wgsl!("synthetic/forward/point_sun.wgsl")
     } else {
         ""
@@ -884,7 +885,7 @@ pub(crate) fn late(forward: &str, shadowed: bool, cloud: bool) -> String {
         "sky"
     };
     format!(
-        "{before}{alone}{after}\n{point_sun}
+        "{source}\n{point_sun}
 fn late_sun_seen(input: VertexOutput, receiver: ShadowReceiver) -> f32 {{ return {}; }}
 fn late_point_seen(at: vec3<f32>) -> f32 {{ return {}; }}
 fn late_cloud(at: vec3<f32>) -> f32 {{ return {}; }}
@@ -915,6 +916,7 @@ pub(super) mod fixtures {
             &air_shadow::aerial_source(atmosphere, air_shadow, lighting),
             surface_source(ambient, None),
             lighting,
+            super::ForwardPass::Primary,
         );
         dry_modules(crate::wetness::compose(raw, None))
     }
@@ -946,7 +948,7 @@ mod tests {
 
     #[test]
     fn a_late_draw_reads_the_light_of_every_scene() {
-        use crate::shaders::{AtmosphereVariant, CloudVariant, Shader, light_variants};
+        use crate::shaders::{AtmosphereVariant, CloudVariant, light_variants};
         use wgpu::naga;
 
         let mut scenes = light_variants().to_vec();
@@ -964,15 +966,13 @@ mod tests {
             scenes.push(scene);
         }
         for (at, scene) in scenes.into_iter().enumerate() {
-            let shadowed = scene.shadows == SunShadows::Enabled;
-            let cloud = !matches!(scene.cloud, CloudVariant::Absent);
             // What hangs in the air is lit in its vertices, where no pixel has a neighbour to share with.
             let late = format!(
                 "{}
                 @vertex fn hangs(@builtin(vertex_index) at: u32) -> @builtin(position) vec4<f32> {{
                     return vec4(late_ambient(vec3(f32(at)), vec3(0.0, 1.0, 0.0), 1.0), 1.0);
                 }}",
-                super::late(&Shader::Scene(scene).source(), shadowed, cloud)
+                super::late(scene)
             );
             let module = naga::front::wgsl::parse_str(&late)
                 .unwrap_or_else(|error| panic!("{at}: {}", error.emit_to_string(&late)));
@@ -1352,7 +1352,7 @@ mod ambient_occlusion_selection {
                 (Some(AmbientOcclusionMethod::ScreenSpace), true, false),
                 (Some(AmbientOcclusionMethod::ScreenSpace), true, true),
             ] {
-                let source = main_source(SceneVariant {
+                let variant = SceneVariant {
                     lighting,
                     atmosphere: AtmosphereVariant::Clear,
                     cloud: CloudVariant::Absent,
@@ -1371,7 +1371,8 @@ mod ambient_occlusion_selection {
                     reflections,
                     laid: false,
                     rain: true,
-                });
+                };
+                let source = main_source(variant);
                 let expected_sites = match (occlusion, reflections) {
                     (None, _) => 1,
                     (Some(_), true) => 2,
@@ -1395,7 +1396,7 @@ mod ambient_occlusion_selection {
                         "validation failed for lighting={label} occlusion={occlusion:?}: {err:?}"
                     )
                 });
-                let late_src = late(&source, true, false);
+                let late_src = late(variant);
                 assert!(late_src.contains("sky * weather_ambient_scale(normal)"));
                 let late_module =
                     wgpu::naga::front::wgsl::parse_str(&late_src).unwrap_or_else(|err| {
@@ -1439,7 +1440,7 @@ mod ambient_occlusion_selection {
                     let has_traced = (shadows == SunShadows::Enabled
                         && sun == SunShadowMethod::Traced)
                         || lamps == Some(LampShadowMethod::Traced);
-                    let source = main_source(SceneVariant {
+                    let variant = SceneVariant {
                         lighting: Lighting::OverlayAndHaze,
                         atmosphere: AtmosphereVariant::Shadowed,
                         cloud,
@@ -1458,7 +1459,8 @@ mod ambient_occlusion_selection {
                         reflections: false,
                         laid,
                         rain: true,
-                    });
+                    };
+                    let source = main_source(variant);
                     if has_cloud {
                         assert!(
                             source.contains(
@@ -1510,7 +1512,7 @@ mod ambient_occlusion_selection {
                         panic!("validation failed for cloud={cloud_label} sun={sun:?}: {err:?}")
                     });
                     if !laid {
-                        let late_src = late(&source, shadows == SunShadows::Enabled, has_cloud);
+                        let late_src = late(variant);
                         let late_module = wgpu::naga::front::wgsl::parse_str(&late_src)
                             .unwrap_or_else(|err| {
                                 panic!("late parse failed: {}", err.emit_to_string(&late_src))

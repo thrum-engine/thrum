@@ -121,6 +121,7 @@ pub(super) struct SecondaryPrepared {
     aux: wgpu::Buffer,
     layout: crate::runtime::PipelineInput<wgpu::BindGroupLayout>,
     pipelines: [crate::runtime::RenderPipeline; 3],
+    shader_config: crate::render_config::SceneShaderConfig,
     source: Arc<str>,
     key: PipelineKey,
     lighting: lighting::Lighting,
@@ -313,7 +314,7 @@ fn pass_entries(prepared: &PreparedSynthetic) -> [&'static str; 2] {
     } else {
         "vertex"
     };
-    let fragment = if prepared.shadow.is_some() {
+    let fragment = if prepared.shadowed() {
         "secondary_shadowed_fragment"
     } else {
         "secondary_fragment"
@@ -432,7 +433,10 @@ impl SecondaryPrepared {
             translucent: prepared.translucent,
             reflections: false,
             laid: prepared.laid.is_some(),
-            rain: false,
+            rain: prepared
+                .shadow
+                .as_ref()
+                .is_some_and(super::ShadowPrepared::has_rain),
         };
         let (source, shader) = crate::shaders::Shader::SecondaryScene(variant)
             .compile_with_source(device, PASS, false);
@@ -512,6 +516,7 @@ impl SecondaryPrepared {
             aux: buffer("secondary raster auxiliary", super::AUX_BYTES as u64),
             layout,
             pipelines,
+            shader_config: crate::render_config::SceneShaderConfig::for_draw(variant, true),
             source: source.into(),
             key: PipelineRole::Secondary {
                 view: index,
@@ -761,11 +766,12 @@ impl SecondaryPrepared {
     ) -> crate::contribution::SecondarySceneSurface<'a> {
         crate::contribution::SecondarySceneSurface {
             index,
+            shader_config: self.shader_config,
             shader_source: &self.source,
             view_layout: &self.layout,
             light_layout: &prepared.map_light_layout,
             material_layout: &prepared.surface.material_layout,
-            fragment_entry: if self.sun.is_some() {
+            fragment_entry: if prepared.shadowed() {
                 "secondary_shadowed_fragment"
             } else {
                 "secondary_fragment"
@@ -1086,7 +1092,12 @@ pub(crate) fn composed_source(variant: crate::shaders::SceneVariant) -> String {
     let scene = super::scene_source::select_mapped_sun(scene, variant.mapped_sun);
     let source =
         super::scene_source::cloud_variant(shader_source(&scene), variant.cloud, variant.charts);
-    let source = super::scene_source::dry_modules(crate::wetness::compose(source, variant.wetness));
+    let source = crate::wetness::compose(source, variant.wetness);
+    let source = if variant.rain {
+        super::scene_source::weather_modules(source, cloud, false)
+    } else {
+        super::scene_source::dry_modules(source)
+    };
     let source = crate::sun_path::compose(
         source,
         variant.sun_path,

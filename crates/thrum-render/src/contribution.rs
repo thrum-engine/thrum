@@ -337,6 +337,9 @@ pub const DEFAULT_REFLECTION_COLOUR: [f32; 3] = [0.5, 0.5, 0.5];
     reason = "what a prepared scene asks of its contributions, each on its own"
 )]
 pub struct SceneSurface<'a> {
+    /// Operations selected for the primary view, including its material reader.
+    pub shader_config: crate::render_config::SceneShaderConfig,
+
     /// Pixel capacity of the prepared scene attachments, when preparing a frame host.
     pub render_capacity: Option<[u32; 2]>,
     /// Whether the prepared scene uses ray queries.
@@ -633,9 +636,7 @@ impl SceneSurface<'_> {
     pub fn late_light_source(&self) -> Option<String> {
         self.environment?;
         Some(crate::synthetic::scene_source::late(
-            self.shader_source,
-            self.shadow.is_some(),
-            self.sun_optical_depth,
+            self.shader_config.recipe,
         ))
     }
 
@@ -1665,6 +1666,7 @@ impl RayInstances<'_> {
 
 /// Pieces of a prepared scene that a [`SceneSurface`] lends out.
 pub(crate) struct SurfaceParts {
+    pub(crate) shader_config: crate::render_config::SceneShaderConfig,
     pub(crate) shader_source: String,
     pub(crate) dry_shader_source: Option<String>,
     pub(crate) pipeline_layout: crate::runtime::PipelineInput<wgpu::PipelineLayout>,

@@ -70,6 +70,7 @@ pub mod sprite;
 #[doc(hidden)]
 pub use records::{RecordLayout, RecordMember, RecordScalar, layouts as record_layouts};
 #[doc(hidden)]
+pub use render_config::SceneShaderConfig;
 pub use shaders::{composed_source, composed_sources};
 mod command_recording;
 pub mod sun_path;

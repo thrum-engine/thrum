@@ -32,6 +32,8 @@ pub struct SecondaryViewFrame {
 /// textures: only the contribution that declares a slot receives its handle.
 #[derive(Clone)]
 pub struct SecondarySceneSurface<'a> {
+    /// Operations selected for this camera.
+    pub shader_config: crate::render_config::SceneShaderConfig,
     /// Stable index used by upload and draw callbacks.
     pub index: usize,
     /// The scene's shading, with the view fragment entries and clipping.

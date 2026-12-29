@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use thrum_render::contribution::{
-    CasterTargets, SceneShadowSurface, SceneSurface, SecondaryShadowCascade, compose_translucent,
+    CasterTargets, SceneShadowSurface, SceneSurface, SecondaryShadowCascade,
 };
 use thrum_render::runtime::{DeviceSite, PipelineInput, RenderPipeline};
 
@@ -117,8 +117,8 @@ fn views() -> String {
 
 /// What gives a pixel of a wood to a scene whose Sun is traced by rays, which wants the way its
 /// surface goes on as well.
-fn receives(scene: &str) -> &'static str {
-    if scene.contains("fn shadow_tangent_surface(") {
+fn receives(config: thrum_render::SceneShaderConfig) -> &'static str {
+    if config.traced_sun() {
         "fn wood_receives(plain: VertexOutput) -> VertexOutput {
             var output = plain;
             let near = plain.world_position - view.camera_xyz_time.xyz;
@@ -131,10 +131,10 @@ fn receives(scene: &str) -> &'static str {
 }
 
 /// WGSL of a wood in a shaded view, after its scene's own.
-fn shaded_source(scene: &str, entries: &str) -> String {
+fn shaded_source(config: thrum_render::SceneShaderConfig, entries: &str) -> String {
     [
-        &compose_translucent(scene.to_owned()),
-        receives(scene),
+        &config.with_transmission(true).source(),
+        receives(config),
         BEND,
         &views(),
         CARD,
@@ -150,12 +150,12 @@ fn shaded_source(scene: &str, entries: &str) -> String {
     .join("\n")
 }
 
-fn picture_source(scene: &str) -> String {
-    shaded_source(scene, include_str!("near_picture.wgsl"))
+fn picture_source(config: thrum_render::SceneShaderConfig) -> String {
+    shaded_source(config, include_str!("near_picture.wgsl"))
 }
 
-fn mirrored_source(scene: &str) -> String {
-    shaded_source(scene, include_str!("near_mirrored.wgsl"))
+fn mirrored_source(config: thrum_render::SceneShaderConfig) -> String {
+    shaded_source(config, include_str!("near_mirrored.wgsl"))
 }
 
 fn caster_source() -> String {
@@ -437,7 +437,7 @@ impl Programs {
         let relief = relief_layout(device);
         let main = Shaded::new(
             device,
-            picture_source(surface.shader_source),
+            picture_source(surface.shader_config),
             [
                 surface.view_layout,
                 surface.light_layout,
@@ -451,7 +451,7 @@ impl Programs {
         let mirrored = surface.secondary_surfaces.iter().map(|view| {
             Shaded::new(
                 device,
-                mirrored_source(view.shader_source),
+                mirrored_source(view.shader_config),
                 [
                     view.view_layout,
                     view.light_layout,

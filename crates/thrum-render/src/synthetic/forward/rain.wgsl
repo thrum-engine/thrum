@@ -22,7 +22,7 @@ struct RainReach {
 
 fn rain_depth(texel: vec2<i32>) -> f32 {
     let at = clamp(texel, vec2(0), vec2(i32(SHADOW_RAIN_SIZE) - 1));
-    return textureLoad(shadow_maps, at + vec2(0, i32(SHADOW_REFRACTED_SIZE)), SHADOW_HEIGHT_LAYER, 0);
+    return scene_height(at + vec2(0, i32(SHADOW_REFRACTED_SIZE)));
 }
 
 // Bilinearly sampled rain height probe relative to `here` (in metres), with validity dropping

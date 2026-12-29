@@ -622,7 +622,7 @@ fn horizon_visibility(receiver: ShadowReceiver) -> f32 {
         let uv = vec2(clip.x*0.5+0.5,0.5-clip.y*0.5);
         if any(uv<vec2(0.0)) || any(uv>vec2(1.0)) { break; }
         let texel_index = clamp(vec2<i32>(uv*extent),vec2(0),vec2<i32>(extent)-1);
-        let depth = textureLoad(shadow_maps,texel_index,i32(SHADOW_HEIGHT_LAYER),0);
+        let depth = scene_height(texel_index);
         if depth > 0.0 {
             let height = (depth-horizon.y)/horizon.x;
             steepest = max(steepest,(height-receiver.position.y-0.5*texel*0.25)/distance);
