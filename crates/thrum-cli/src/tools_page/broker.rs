@@ -19,6 +19,8 @@ const AWAY: &str = "The game is not attached or has too many requests";
 
 #[derive(Default)]
 pub(super) struct Broker {
+    /// Browser game that can open the paired tools document with F1.
+    pub(super) game_page: Option<String>,
     // Read-only receipts belong to the CLI watcher. They never enter
     // the game's command stream, even during a Chrome page replacement.
     pub(super) watch: Option<BTreeMap<String, u64>>,

@@ -75,6 +75,12 @@ impl Browser {
 pub(super) struct Bridge(Arc<Mutex<Broker>>, Arc<Condvar>);
 
 impl Bridge {
+    pub(super) fn game_page(&self, url: String) {
+        self.0.lock().expect("tools broker").game_page = Some(url);
+    }
+}
+
+impl Bridge {
     pub(crate) fn watching(&self) {
         self.0.lock().expect("tools broker").watch = Some(std::collections::BTreeMap::new());
     }
@@ -685,7 +691,12 @@ fn respond(
     let mut request = line.split_ascii_whitespace();
     let method = request.next().unwrap_or("").to_owned();
     let path = request.next().unwrap_or("").to_owned();
-    let Some(headers) = local.headers(&mut reader, 64 * 1024)? else {
+    let opener = if method == "GET" && path == "/" {
+        bridge.0.lock().expect("tools broker").game_page.clone()
+    } else {
+        None
+    };
+    let Some(headers) = local.read_headers(&mut reader, 64 * 1024, opener.as_deref())? else {
         return reply(
             &mut socket,
             "403 Forbidden",

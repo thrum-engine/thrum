@@ -365,6 +365,9 @@ impl Server {
         listener.set_nonblocking(true)?;
         let local = crate::loopback::Loopback::new(listener.local_addr()?.port())?;
         let address = format!("http://{}", listener.local_addr()?);
+        if let Some(bridge) = &tools {
+            bridge.game_page(format!("{address}/"));
+        }
         if announce {
             writeln!(io::stdout().lock(), "THRUM_GAME_URL={address}/")?;
         }

@@ -266,7 +266,7 @@ try {
     const all = expression => inspect(`toolsProof.filter(message => ${expression})`);
     const latest = async expression => (await all(expression)).at(-1);
 
-    await find('Array.from(document.querySelector("#prefab").options).some(option => option.value === "enemy")');
+    await find('Array.isArray(window.toolsProof) && Array.from(document.querySelector("#prefab")?.options ?? []).some(option => option.value === "enemy")');
     await inspect(`const prefab = document.querySelector('#prefab');
       prefab.value = 'enemy'; prefab.dispatchEvent(new Event('change'));`);
     await find('document.querySelector("#table-tick").textContent.startsWith("2,000")');

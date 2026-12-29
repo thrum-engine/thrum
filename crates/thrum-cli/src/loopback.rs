@@ -48,6 +48,17 @@ impl Loopback {
         reader: &mut impl BufRead,
         limit: usize,
     ) -> io::Result<Option<Headers>> {
+        self.read_headers(reader, limit, None)
+    }
+
+    /// The tools document opens on a second port. Only the exact game
+    /// paired at startup can initiate that browser navigation.
+    pub(crate) fn read_headers(
+        &self,
+        reader: &mut impl BufRead,
+        limit: usize,
+        opener: Option<&str>,
+    ) -> io::Result<Option<Headers>> {
         let mut result = Headers {
             local_origin: false,
             length: None,
@@ -59,6 +70,9 @@ impl Loopback {
         let mut authority = None;
         let mut origin = None;
         let mut site = None;
+        let mut referer = None;
+        let mut navigation = None;
+        let mut document = None;
         let mut line = String::new();
         for _ in 0..96 {
             line.clear();
@@ -67,6 +81,15 @@ impl Loopback {
                 let Some(host) = authority else {
                     return Ok(None);
                 };
+                if site == Some(true)
+                    && !(origin.is_none()
+                        && opener.is_some()
+                        && referer == Some(true)
+                        && navigation == Some(true)
+                        && document == Some(true))
+                {
+                    return Ok(None);
+                }
                 if let Some(sent) = origin {
                     if sent != host {
                         return Ok(None);
@@ -107,7 +130,21 @@ impl Loopback {
                     return Ok(None);
                 }
             } else if name.eq_ignore_ascii_case("sec-fetch-site") {
-                if !matches!(value, "same-origin" | "none") || site.replace(()).is_some() {
+                if !matches!(value, "same-origin" | "none" | "same-site")
+                    || site.replace(value == "same-site").is_some()
+                {
+                    return Ok(None);
+                }
+            } else if name.eq_ignore_ascii_case("referer") {
+                if referer.replace(Some(value) == opener).is_some() {
+                    return Ok(None);
+                }
+            } else if name.eq_ignore_ascii_case("sec-fetch-mode") {
+                if navigation.replace(value == "navigate").is_some() {
+                    return Ok(None);
+                }
+            } else if name.eq_ignore_ascii_case("sec-fetch-dest") {
+                if document.replace(value == "document").is_some() {
                     return Ok(None);
                 }
             } else if name.eq_ignore_ascii_case("authorization") {
@@ -145,6 +182,38 @@ impl Loopback {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_paired_game_can_navigate_to_the_other_loopback_port() -> io::Result<()> {
+        let tools = Loopback::new(9412)?;
+        let game = "http://127.0.0.1:9413/";
+        let request = format!(
+            "Host: 127.0.0.1:9412\r\nSec-Fetch-Site: same-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\nReferer: {game}\r\n\r\n"
+        );
+        assert!(
+            tools
+                .read_headers(&mut request.as_bytes(), 64, Some(game))?
+                .is_some()
+        );
+        // No route that lacks a paired opener can borrow this permission.
+        assert!(tools.headers(&mut request.as_bytes(), 64)?.is_none());
+        for other in [
+            request.replace("9413", "9414"),
+            request.replace("navigate", "cors"),
+            request.replace("document", "iframe"),
+            request.replace("Referer:", "Unknown:"),
+            request.replace("Referer:", "Origin: http://127.0.0.1:9412\r\nReferer:"),
+            request.replace("same-site", "cross-site"),
+            request.replace("Referer:", "Referer: http://127.0.0.1:9414/\r\nReferer:"),
+        ] {
+            assert!(
+                tools
+                    .read_headers(&mut other.as_bytes(), 64, Some(game))?
+                    .is_none()
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn only_a_single_local_origin_and_this_launch_can_control_the_page() -> io::Result<()> {
