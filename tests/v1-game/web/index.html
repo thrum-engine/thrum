@@ -402,10 +402,7 @@
           game.set_controls(x, y);
         };
         const clearControls = () => {
-          if (menuInput) {
-            menuInput.interrupt();
-            return;
-          }
+          if (menuInput) return;
           pressed.clear();
           updateControls();
         };
@@ -447,7 +444,10 @@
           // @proving
           canFrame: () => !spriteSweep && !cloudCheck?.hold,
           // @end
-          onHidden: clearControls,
+          onHidden() {
+            if (menuInput && !document.hidden) menuInput.interrupt();
+            else clearControls();
+          },
           beforeFrame() {
             syncBackingSize();
             if (exit) game.update_exit_profiler(qualify);

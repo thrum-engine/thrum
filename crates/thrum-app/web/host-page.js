@@ -1,5 +1,28 @@
 import { bindControls } from './thrum-controls.js';
 
+export const acceptsKeys = event => !(event.target instanceof Element &&
+  event.target.closest('button, input, select, textarea, [contenteditable]'));
+
+// Keyboard ownership is decided at keydown. Always release a held key, even when its
+// keyup arrives over an editor. The field keeps its default browser action.
+export function heldKeys() {
+  const keys = new Set();
+  return {
+    take(event) {
+      const accepted = acceptsKeys(event);
+      const down = event.type === 'keydown';
+      if (down) {
+        if (!accepted || (event.repeat && !keys.has(event.code))) return;
+        keys.add(event.code);
+      } else if (!keys.delete(event.code)) {
+        return;
+      }
+      return { down, accepted };
+    },
+    clear() { keys.clear(); },
+  };
+}
+
 // Drive the engine's wasm page interface. A page may decorate frames or provide
 // its own status text without handling timestamps, visibility or replacement.
 export function mountPage(game, {
@@ -72,11 +95,13 @@ export function mountPage(game, {
     }
     schedule();
   }
+  const held = heldKeys();
   function visibility() {
     if (stopped) return;
     try {
       if (!visible()) {
         cancelPending();
+        held.clear();
         if (physicalKeys) game.focus_lost();
         onHidden?.();
       }
@@ -97,17 +122,18 @@ export function mountPage(game, {
     schedule();
   });
   if (physicalKeys) {
-    const acceptsKeys = event => !(event.target instanceof Element &&
-      event.target.closest('input, button, select, textarea, [contenteditable]'));
     const key = event => {
-      if (!acceptsKeys(event)) return;
+      const delivery = held.take(event);
+      if (!delivery) return;
+      const { down, accepted } = delivery;
       try {
-        if (game.key(event.code, event.type === 'keydown', performance.now())) event.preventDefault();
+        if (game.key(event.code, down, performance.now()) && accepted) event.preventDefault();
       } catch (error) {
         fail(error, 'input');
       }
     };
     const release = () => {
+      held.clear();
       try {
         game.focus_lost();
       } catch (error) {

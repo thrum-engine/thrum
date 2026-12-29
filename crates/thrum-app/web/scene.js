@@ -24,7 +24,6 @@ try {
       pointer: (...args) => game.interface_pointer(...args),
       interrupt: (...args) => game.interface_interrupt(...args),
     }) : undefined;
-  if (input) window.addEventListener('blur', input.interrupt);
   const view = bindControls(document.querySelector('#controls'), game, { onError: report });
   if (query.has('params')) {
     const url = query.get('params');
@@ -43,7 +42,7 @@ try {
     controlView: view,
     recoveryButton: recover,
     physicalKeys: !input,
-    onHidden: input?.interrupt,
+    onHidden() { if (!document.hidden) input?.interrupt(); },
     beforeFrame() {
       if (!input) return;
       const { width, height } = canvas.getBoundingClientRect();

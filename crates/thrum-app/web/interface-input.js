@@ -1,16 +1,18 @@
+import { acceptsKeys, heldKeys } from './host-page.js';
+
 // Canvas contacts are sent in backing pixels, against the layout that last drew.
 export function mountInterfaceInput(canvas, input) {
+  const keys = heldKeys();
   const mouse = new Set();
   const touches = new Set();
   canvas.style.touchAction = 'none';
 
-  const acceptsKeys = event => !(event.target instanceof Element &&
-    event.target.closest('button, input, select, textarea, [contenteditable]'));
   const key = event => {
-    if (!acceptsKeys(event)) return;
-    const pasteShortcut = (event.metaKey || event.ctrlKey) && event.code === 'KeyV';
-    if (!pasteShortcut && !event.metaKey && !event.ctrlKey && !event.altKey) event.preventDefault();
-    input.key(event.code, event.type === 'keydown', event.repeat, event.shiftKey, performance.now());
+    const delivery = keys.take(event);
+    if (!delivery) return;
+    const { down, accepted } = delivery;
+    if (accepted && !event.metaKey && !event.ctrlKey && !event.altKey) event.preventDefault();
+    input.key(event.code, down, event.repeat, event.shiftKey, performance.now());
   };
   window.addEventListener('keydown', key);
   window.addEventListener('keyup', key);
@@ -80,11 +82,14 @@ export function mountInterfaceInput(canvas, input) {
   window.addEventListener('hashchange', fragment);
   fragment();
 
-  return {
-    interrupt() {
-      mouse.clear();
-      touches.clear();
-      input.interrupt(performance.now());
-    },
-  };
+  function interrupt() {
+    keys.clear();
+    mouse.clear();
+    touches.clear();
+    input.interrupt(performance.now());
+  }
+  window.addEventListener('blur', interrupt);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) interrupt(); });
+  document.addEventListener('focusin', event => { if (!acceptsKeys(event)) interrupt(); });
+  return { interrupt };
 }

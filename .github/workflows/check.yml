@@ -31,6 +31,7 @@ jobs:
           python3 scripts/test_repo_check.py
           python3 scripts/test_shape_rules.py
           python3 scripts/test_web_closure.py
+          node scripts/test_interface_input.mjs
       - name: Read the documents, the links and the crates' boundaries
         run: ./dev check-docs
       - name: Verify the isolated tool and engine dependency trees
