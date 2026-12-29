@@ -269,7 +269,7 @@ impl Report {
             choose(row, variant, failed.failure.kind.word().to_owned());
         }
         if let Some((table, ahead, behind)) = self.verdict.as_ref().and_then(|verdict| {
-            let table = tables.iter().find(|table| table.name == verdict.measure)?;
+            let table = tables.iter().find(|table| table.better.is_some())?;
             let named = |name: &String| names.iter().position(|known| known == name);
             Some((
                 table,
@@ -430,51 +430,57 @@ fn best(rows: impl Iterator<Item = (usize, f64)>) -> Option<usize> {
     most.map(|(row, _)| row)
 }
 
+/// Order can vary by seed. Do not mix a score with a goal or reverse a verdict
+/// just because a scenario uses the same label for two different readings.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+struct MetricSchema<'a> {
+    name: &'a str,
+    goal: bool,
+    better: Option<Better>,
+}
+
 /// Every measure the plays gave, and the seconds they lasted.
 fn tables(seeds: &[&[Option<Trial>]], ways: usize, tick_rate: u32) -> Vec<Table> {
-    let measures = seeds.iter().flat_map(|row| row.iter().flatten());
-    let mut tables: Vec<Table> = Vec::new();
-    // Every play of a scenario has the same measures; a failed one has none.
-    if let Some(trial) = measures.into_iter().find(|trial| trial.failure().is_none()) {
-        tables.extend(trial.measures.iter().map(|measure| Table {
-            name: measure.name.clone(),
-            goal: measure.goal,
-            better: measure.better,
-            values: Vec::new(),
-        }));
-    }
-    let finished = |variant: usize, row: &[Option<Trial>]| {
-        let trial = row.get(variant)?.as_ref()?;
-        trial.failure().is_none().then(|| trial.clone())
-    };
-    for (index, table) in tables.iter_mut().enumerate() {
-        let value = |variant, row: &&[Option<Trial>]| {
-            let trial = finished(variant, row)?;
-            trial
-                .measures
-                .get(index)?
-                .value
-                .filter(|value| value.is_finite())
-        };
-        table.values = (0..ways)
-            .map(|variant| seeds.iter().map(|row| value(variant, row)).collect())
-            .collect();
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a play's ticks are far below 2^53"
-    )]
-    let seconds = |variant, row: &&[Option<Trial>]| {
-        finished(variant, row).map(|trial| trial.ticks as f64 / f64::from(tick_rate.max(1)))
-    };
-    tables.push(Table {
+    let mut columns = BTreeMap::new();
+    let mut tables = Vec::new();
+    let mut seconds = Table {
         name: "seconds".to_owned(),
         goal: false,
         better: None,
-        values: (0..ways)
-            .map(|variant| seeds.iter().map(|row| seconds(variant, row)).collect())
-            .collect(),
-    });
+        values: vec![vec![None; seeds.len()]; ways],
+    };
+    for (seed, row) in seeds.iter().enumerate() {
+        for (variant, trial) in row.iter().take(ways).enumerate() {
+            let Some(play) = trial.as_ref().filter(|play| play.failure().is_none()) else {
+                continue;
+            };
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "a play's ticks are far below 2^53"
+            )]
+            let duration = play.ticks as f64 / f64::from(tick_rate.max(1));
+            seconds.values[variant][seed] = Some(duration);
+            for measure in &play.measures {
+                let schema = MetricSchema {
+                    name: &measure.name,
+                    goal: measure.goal,
+                    better: measure.better,
+                };
+                let index = columns.entry(schema).or_insert_with(|| {
+                    tables.push(Table {
+                        name: measure.name.clone(),
+                        goal: measure.goal,
+                        better: measure.better,
+                        values: vec![vec![None; seeds.len()]; ways],
+                    });
+                    tables.len() - 1
+                });
+                tables[*index].values[variant][seed] =
+                    measure.value.filter(|value| value.is_finite());
+            }
+        }
+    }
+    tables.push(seconds);
     tables
 }
 
@@ -587,6 +593,29 @@ mod tests {
                 measure("falls", false, Better::Less, falls),
             ],
         }
+    }
+
+    #[test]
+    fn measures_follow_name_goal_and_polarity_across_seeds() {
+        let first = played(true, 7.0);
+        let mut other = played(false, 23.0);
+        other.measures.reverse();
+        let mut extra = played(true, 4.0);
+        extra.measures[0].name = "swam".to_owned();
+        extra.measures[1].better = Some(Better::More);
+        let data = tables(&[&[Some(first)], &[Some(other)], &[Some(extra)]], 1, 60);
+        let falls = data
+            .iter()
+            .find(|t| t.name == "falls" && t.better == Some(Better::Less))
+            .unwrap();
+        assert_eq!(falls.values[0], [Some(7.0), Some(23.0), None]);
+        assert!(
+            data.iter()
+                .any(|t| t.name == "swam" && t.values[0] == [None, None, Some(1.0)])
+        );
+        assert!(data.iter().any(|t| t.name == "falls"
+            && t.better == Some(Better::More)
+            && t.values[0] == [None, None, Some(4.0)]));
     }
 
     fn broke(kind: FailureKind, message: &str, tick: u64) -> Trial {
