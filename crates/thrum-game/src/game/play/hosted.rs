@@ -2159,7 +2159,7 @@ impl SceneSource<Arc<PublicationPage>> for Source {
             .map_or_else(ExtractReport::default, |solids| {
                 let mut game = self.game.borrow_mut();
                 solids.follow_shades(self.assets.shades.surfaces.as_ref());
-                let report = solids.extract(into, page, &game);
+                let report = solids.extract(into, page, game.published_view());
                 game.session
                     .saves
                     .storage
@@ -2208,21 +2208,21 @@ impl SceneSource<Arc<PublicationPage>> for Source {
     #[cfg(not(thrum_flat))]
     fn sample_materials(&self, _: SourceTick, _: f32, table: &mut [MaterialRecord]) {
         if let Some(solids) = &self.solids {
-            solids.materials(&self.game.borrow_mut(), &self.assets, table);
+            solids.materials(self.game.borrow_mut().published_view(), &self.assets, table);
         }
     }
 
     #[cfg(not(thrum_flat))]
     fn sample_local_lights(&self, _: SourceTick, _: f32, lights: &mut [SyntheticPointLight]) {
         if self.solids.is_some() {
-            solids::Solids::lamps(&self.game.borrow_mut(), lights);
+            solids::Solids::lamps(self.game.borrow_mut().published_view(), lights);
         }
     }
 
     #[cfg(not(thrum_flat))]
     fn sample_rows(&self, source: SourceTick, alpha: f32, rows: &mut PictureRows<'_>) {
         if let Some(solids) = &self.solids {
-            solids.rows(&self.game.borrow_mut(), source, alpha, rows);
+            solids.rows(self.game.borrow_mut().published_view(), source, alpha, rows);
         }
     }
 

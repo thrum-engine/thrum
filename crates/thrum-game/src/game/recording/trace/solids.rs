@@ -43,6 +43,7 @@ impl super::Screen {
         crate::runtime::collect_entities(&world, &mut entities);
         for (entity, handle) in entities {
             let Some(shown) = game
+                .published_view()
                 .shown_model(showing, entity)
                 .filter(|shown| !shown.hidden)
             else {

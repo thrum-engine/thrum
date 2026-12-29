@@ -302,21 +302,17 @@ impl Props {
         &self,
         (models, shades): (&[CatalogModel], Option<&Surfaces>),
         solids: &Solids,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         source: SourceTick,
         alpha: f32,
     ) -> BTreeSet<usize> {
-        let Some(page) = game
-            .session
-            .world
-            .runtime
-            .latest()
+        let Some(page) = Some(game.page())
             .filter(|page| page.id().tick == source.tick && page.timeline() == source.timeline)
         else {
             return BTreeSet::new();
         };
         let looks = game.presentation.eye().looks.borrow();
-        let showing = game.standing(&page).showing(alpha, Some(&looks));
+        let showing = game.standing().showing(alpha, Some(&looks));
         let (mut list, mut joints) = self.spare.take();
         page.visit(|handle, _| {
             let (Some(id), Some(model)) = (
@@ -358,7 +354,7 @@ impl Props {
             };
             self.add((&mut list, &mut joints), (models, shades), &shown);
         });
-        super::wheels::from_assets(game, &page, showing, |handle, wheel| {
+        super::wheels::from_assets(game, page, showing, |handle, wheel| {
             let shown = Shown {
                 model: &wheel.model,
                 material: wheel.model.material,
@@ -374,9 +370,9 @@ impl Props {
             };
             self.add((&mut list, &mut joints), (models, shades), &shown);
         });
-        let state = &game.session.world.authority.state;
+        let state = game.state();
         let time = (
-            state.tick_number(source.tick),
+            game.tick(),
             state.way_through(alpha),
             game.definition.program.rate(),
         );
@@ -421,7 +417,13 @@ impl Source {
         if let (Some(props), Some(solids)) = (&self.assets.props, &self.solids) {
             let models = &self.assets.catalog.models;
             let made = (&models[..], self.assets.shades.surfaces.as_ref());
-            let shown = props.show(made, solids, &self.game.borrow_mut(), source, alpha);
+            let shown = props.show(
+                made,
+                solids,
+                self.game.borrow_mut().published_view(),
+                source,
+                alpha,
+            );
             if let Some(loading) = &self.assets.loading {
                 loading.borrow_mut().shown(&shown);
             }

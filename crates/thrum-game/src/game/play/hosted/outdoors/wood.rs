@@ -117,7 +117,7 @@ impl Woods {
             return;
         }
         self.draw(shown);
-        let air = lands::air(game, source, alpha);
+        let air = lands::air(game.published_view(), source, alpha);
         let seconds = air.seconds;
         self.feed.blow(WoodAir {
             wind: Arc::new(move |at| {

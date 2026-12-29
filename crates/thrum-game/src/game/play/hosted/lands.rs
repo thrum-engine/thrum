@@ -145,9 +145,9 @@ impl Lands {
     }
 
     /// Ask anew who stands in the grass near an eye, or anywhere while nobody has looked yet.
-    pub(super) fn ask_who_stands(&mut self, eye: Option<[f32; 3]>) {
+    pub(super) fn ask_who_stands(&mut self, game: crate::game::PublishedView<'_>) {
         let grass = self.has_grass();
-        self.trodden.ask(grass, eye);
+        self.trodden.ask(grass, meadow::Eyes::of(game));
     }
 
     /// Somebody stands here in a tick, and may have moved in it.
@@ -156,7 +156,12 @@ impl Lands {
     }
 
     /// Tell the grass of a picture what blows over it and who walks through it.
-    pub(super) fn show_grass(&mut self, game: &TestGame, source: SourceTick, alpha: f32) {
+    pub(super) fn show_grass(
+        &mut self,
+        game: crate::game::PublishedView<'_>,
+        source: SourceTick,
+        alpha: f32,
+    ) {
         if self.has_grass() {
             self.feed.blow(air(game, source, alpha));
             let walkers = self.parted(game, source, alpha);
@@ -167,7 +172,7 @@ impl Lands {
     /// Round whom the grass of a picture parts.
     pub(super) fn parted(
         &mut self,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         source: SourceTick,
         alpha: f32,
     ) -> Vec<thrum_land_gpu::Walker> {

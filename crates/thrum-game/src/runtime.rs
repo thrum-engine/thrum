@@ -1137,16 +1137,6 @@ impl AuthorityState {
         pause.still = pause.still.max(ticks);
     }
 
-    /// How far a picture is on its way through this tick. Nothing moved in one that stood still for
-    /// a blow, so its pictures are all of its end.
-    pub(crate) fn way_through(&self, alpha: f32) -> f32 {
-        if self.pause.as_ref().is_some_and(|pause| pause.stood) {
-            1.0
-        } else {
-            alpha
-        }
-    }
-
     /// Whether the game would be paused once these requests are applied.
     pub(crate) fn paused_after(&self, requests: &[PauseRequest]) -> bool {
         if requests.is_empty() {

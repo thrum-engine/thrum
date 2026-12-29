@@ -1,6 +1,6 @@
 //! What one picture shows of each entity's model, for the host's rows and for a test's readings.
 use crate::{
-    Entity, Model, Pose3d, Spot3d, TestGame, Transform3d,
+    Entity, Model, Pose3d, Spot3d, Transform3d,
     frame::{held::Shrink, model::PlayedPose, standing::Showing},
 };
 use thrum_core::Handle;
@@ -19,21 +19,13 @@ pub(super) struct ShownAs {
     pub(super) played: Option<PlayedPose>,
 }
 
-impl TestGame {
+impl super::PublishedView<'_> {
     /// The model an entity shows in a picture, or `None` when it shows none.
     pub(super) fn shown_model(&self, showing: Showing<'_>, entity: Entity) -> Option<ShownAs> {
-        if self
-            .session
-            .world
-            .authority
-            .state
-            .hierarchy
-            .tree
-            .is_disabled(entity)
-        {
+        if showing.standing.trees()[0].is_disabled(entity) {
             return None;
         }
-        let handle = self.session.world.runtime.handle(entity.stable())?;
+        let handle = showing.standing.handle(entity)?;
         let model = showing.standing.read::<Model>(handle)?;
         let stood = showing.shown::<Transform3d>(handle, entity)?;
         Some(ShownAs {
@@ -58,15 +50,10 @@ impl TestGame {
             looks
                 .models
                 .get(entity)?
-                .pose(self.presentation.viewers[0].seconds)
+                .pose(self.presentation.eye().seconds)
         });
         screened.or_else(|| {
-            let tick = self
-                .session
-                .world
-                .authority
-                .state
-                .tick_number(showing.standing.tick());
+            let tick = showing.standing.animation_tick();
             let rate = self.definition.program.rate();
             let played = model.played?;
             Some(played.pose(tick, showing.alpha, rate))
@@ -103,9 +90,9 @@ impl super::TestScreen<'_> {
         let page = self.0.session.world.runtime.latest()?;
         let alpha = self.0.presentation.viewers[0].drawn_alpha.unwrap_or(1.0);
         let showing = self.0.standing(&page).showing(alpha, Some(&looks));
-        let played = self.0.played_pose(showing, entity, &model);
+        let played = self.0.published_view().played_pose(showing, entity, &model);
         let mut look = looks.models.look(entity, model.material, at, played);
-        if let Some(shown) = self.0.shown_model(showing, entity) {
+        if let Some(shown) = self.0.published_view().shown_model(showing, entity) {
             look.scale = shown.scale;
             look.hidden = shown.hidden;
         }
@@ -131,7 +118,7 @@ impl super::TestScreen<'_> {
         let looks = self.0.presentation.viewers[0].looks.borrow();
         let alpha = self.0.presentation.viewers[0].drawn_alpha?;
         let showing = self.0.standing(&page).showing(alpha, Some(&looks));
-        let shown = self.0.shown_model(showing, entity)?;
+        let shown = self.0.published_view().shown_model(showing, entity)?;
         (!shown.hidden).then_some(shown.pose)
     }
 

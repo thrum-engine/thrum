@@ -177,8 +177,7 @@ impl Slab {
     /// The slab for a camera at `eye`. It reaches past the horizon of the sky's round Earth, so
     /// that none of the planet shows under the sky, and it stays where it is until the camera has
     /// gone a good part of the way to its edge or needs another size.
-    fn under(self, eye: [f32; 3]) -> Self {
-        let [x, height, z] = eye;
+    fn needed(height: f32) -> f32 {
         let height = height.abs();
         let curve = height.min(HIGHEST_AIR) / EARTH_RADIUS;
         // The way along a flat ground to where it meets the line of sight to the round horizon.
@@ -192,7 +191,44 @@ impl Slab {
         // is past the round horizon while the ground misses the point, and the planet shows. From
         // higher up the two are pixels apart.
         let needed = (8.0 * horizon).min(100_000.0).max(2.0 * horizon);
-        let needed = needed.min(Self::WIDEST);
+        needed.min(Self::WIDEST)
+    }
+
+    fn under(self, eye: [f32; 3]) -> Self {
+        let [x, height, z] = eye;
+        self.fit([x, z], Self::needed(height))
+    }
+
+    fn enclosing(self, mut eyes: impl Iterator<Item = [f32; 3]>, fallback: [f32; 3]) -> Self {
+        let Some(first) = eyes.next() else {
+            return self.under(fallback);
+        };
+        let Some(second) = eyes.next() else {
+            return self.under(first);
+        };
+        let mut low = [f32::INFINITY; 2];
+        let mut high = [f32::NEG_INFINITY; 2];
+        for [x, height, z] in [first, second].into_iter().chain(eyes) {
+            let margin = Self::needed(height);
+            for (i, p) in [x, z].into_iter().enumerate() {
+                low[i] = low[i].min(p - margin);
+                high[i] = high[i].max(p + margin);
+            }
+        }
+        let centre = [0, 1].map(|i| low[i].midpoint(high[i]));
+        let span = [0, 1].map(|i| high[i] - centre[i]);
+        let needed = span[0].max(span[1]).min(Self::WIDEST);
+        let mut slab = self.fit(centre, needed);
+        if (0..2).any(|i| (centre[i] - slab.centre[i]).abs() + span[i] > slab.half_width)
+            && slab.centre.map(f32::to_bits) != centre.map(f32::to_bits)
+        {
+            slab.centre = centre;
+            slab.laid = self.laid + 1;
+        }
+        slab
+    }
+
+    fn fit(self, [x, z]: [f32; 2], needed: f32) -> Self {
         let mut half_width = self.half_width;
         if half_width < needed || half_width > needed * 4.0 {
             half_width = Self::FIRST.half_width;
@@ -501,7 +537,12 @@ impl Solids {
     }
 
     /// Tell the grass of a picture what blows over it and who walks through it.
-    pub(super) fn show_grass(&self, game: &TestGame, source: SourceTick, alpha: f32) {
+    pub(super) fn show_grass(
+        &self,
+        game: crate::game::PublishedView<'_>,
+        source: SourceTick,
+        alpha: f32,
+    ) {
         if let Some(lands) = &mut self.retained.borrow_mut().lands {
             lands.show_grass(game, source, alpha);
         }
@@ -740,7 +781,7 @@ impl Solids {
     /// Write the table rows whose material or light changed: the world's, then this screen's.
     pub(super) fn materials(
         &self,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         assets: &AssetReader,
         table: &mut [MaterialRecord],
     ) {
@@ -777,7 +818,7 @@ impl Solids {
         }
         let looks = game.presentation.eye().looks.borrow();
         for (entity, dressing) in looks.models.iter() {
-            let Some(handle) = game.session.world.runtime.handle(entity.stable()) else {
+            let Some(handle) = game.presentation.published.slots.handle(entity.stable()) else {
                 continue;
             };
             let Some(own) = retained.materials.get(handle.slot as usize).copied() else {
@@ -794,7 +835,7 @@ impl Solids {
             let Some(entity) = look.entity else {
                 continue;
             };
-            let Some(handle) = game.session.world.runtime.handle(entity.stable()) else {
+            let Some(handle) = game.presentation.published.slots.handle(entity.stable()) else {
                 continue;
             };
             let Some(own) = retained.materials.get(handle.slot as usize).copied() else {
@@ -810,7 +851,7 @@ impl Solids {
     }
 
     /// The lamps of the picture the game last drew, in the places the scene was prepared with.
-    pub(super) fn lamps(game: &TestGame, places: &mut [SyntheticPointLight]) {
+    pub(super) fn lamps(game: crate::game::PublishedView<'_>, places: &mut [SyntheticPointLight]) {
         let looks = game.presentation.eye().looks.borrow();
         let mut lamps = looks.lamps.lights.iter().map(lamp);
         for place in places {
@@ -822,16 +863,12 @@ impl Solids {
     /// wheels of the cars, and the ground under a camera that has gone far.
     pub(super) fn rows(
         &self,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         source: SourceTick,
         alpha: f32,
         rows: &mut PictureRows<'_>,
     ) {
-        let Some(page) = game
-            .session
-            .world
-            .runtime
-            .latest()
+        let Some(page) = Some(game.page())
             .filter(|page| page.id().tick == source.tick && page.timeline() == source.timeline)
         else {
             return;
@@ -843,7 +880,7 @@ impl Solids {
         }
         let cuts = &retained.cuts;
         let looks = game.presentation.eye().looks.borrow();
-        let showing = game.standing(&page).showing(alpha, Some(&looks));
+        let showing = game.standing().showing(alpha, Some(&looks));
         let place = |rows: &mut PictureRows<'_>, entity: Entity| {
             let Some(shown) = game.shown_model(showing, entity) else {
                 return;
@@ -894,12 +931,12 @@ impl Solids {
             place(rows, entity);
         }
         for entity in &looks.lamps.carried {
-            if let Some(handle) = game.session.world.runtime.handle(entity.stable()) {
+            if let Some(handle) = game.presentation.published.slots.handle(entity.stable()) {
                 (0..POOLS).for_each(|pool| rows.of_carrier(self.slot(pool, handle.slot)));
             }
         }
         let shelf = retained.level.shelf();
-        retained.wheels.place(game, &page, showing, shelf, |row| {
+        retained.wheels.place(game, page, showing, shelf, |row| {
             rows.place(row);
         });
     }
@@ -908,10 +945,10 @@ impl Solids {
     /// before the first.
     pub(super) fn frame(
         &self,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         extent: [u32; 2],
     ) -> Result<SceneFrame, FrameError> {
-        let state = &game.session.world.authority.state;
+        let state = game.state();
         let shown = game.presentation.eye().shown_scene == Some(state.stage.scene_entry);
         let start = &game.definition.views[state.stage.scene];
         let view = game
@@ -933,7 +970,13 @@ impl Solids {
         }
         if level_ground(game).is_some() {
             let mut retained = self.retained.borrow_mut();
-            let slab = retained.ground[1].under(view.eye);
+            let eyes = game.viewers().iter().filter_map(|screen| {
+                screen
+                    .view3d
+                    .filter(|_| screen.shown_scene == Some(state.stage.scene_entry))
+                    .map(|view| view.eye)
+            });
+            let slab = retained.ground[1].enclosing(eyes, view.eye);
             retained.ground[1] = slab;
             far = far.max(slab.far(view.eye));
         }
@@ -977,22 +1020,16 @@ impl Solids {
             .filter(|_| shown);
         let lens = lens.unwrap_or_default();
         #[cfg(feature = "weather")]
-        let shade = game
-            .session
-            .world
-            .authority
-            .state
-            .weather()
-            .map_or(0.0, |weather| {
-                let shown = weather.shown(game.session.world.authority.state.rules_wait());
-                thrum_clouds::OpenSky::exposure_reduction(
-                    shown.tower,
-                    shown.travel,
-                    shown.kind,
-                    shown.coverage,
-                    view.eye,
-                )
-            });
+        let shade = game.state().weather().map_or(0.0, |weather| {
+            let shown = weather.shown(game.state().rules_wait());
+            thrum_clouds::OpenSky::exposure_reduction(
+                shown.tower,
+                shown.travel,
+                shown.kind,
+                shown.coverage,
+                view.eye,
+            )
+        });
         #[cfg(not(feature = "weather"))]
         let shade = 0.0;
         let exposure = game.presentation.look.exposure + brighter + lens.stops() - shade;
@@ -1004,27 +1041,14 @@ impl Solids {
                 .with_celestial_basis(stars(sky))?
                 .with_celestial_epoch(game.presentation.eye().view3d_cuts);
         }
-        self.clouds_below.show(
-            &sky,
-            game.session
-                .world
-                .authority
-                .state
-                .tick_number(game.session.world.runtime.tick()),
-            game.definition.program.rate(),
-        );
+        self.clouds_below
+            .show(&sky, game.tick(), game.definition.program.rate());
         let snow_cover = game
-            .session
-            .world
-            .authority
-            .state
+            .state()
             .weather()
             .map_or(0.0, |weather| weather.snow_cover_now().float());
         let dust_haze = game
-            .session
-            .world
-            .authority
-            .state
+            .state()
             .weather()
             .map_or(0.0, |weather| weather.dust_now().float());
         let mut air = air(sky, start.ground.as_ref(), eye.y, snow_cover, dust_haze)?;
@@ -1033,7 +1057,7 @@ impl Solids {
             air = air
                 .with_view_volume()
                 .with_overlay_exposure_adaptation()
-                .with_overlay_state(game.session.world.authority.state.sky_cover());
+                .with_overlay_state(game.state().sky_cover());
             seen = seen.with_overcast_adaptation()?;
         }
         Ok(SceneFrame {
@@ -1072,8 +1096,8 @@ fn glass(game: &TestGame) -> Option<crate::frame::lens::Glass> {
 }
 
 /// What the scene's ground is made of, where it is level to the horizon.
-fn level_ground(game: &TestGame) -> Option<Material> {
-    game.definition.views[game.session.world.authority.state.stage.scene]
+fn level_ground(game: crate::game::PublishedView<'_>) -> Option<Material> {
+    game.definition.views[game.state().stage.scene]
         .ground
         .as_ref()?
         .level()
@@ -1176,7 +1200,7 @@ fn lamp(look: &LightLook3d) -> SyntheticPointLight {
 
 /// A material that a screen shows on the model in a slot, laid as the world's own is.
 fn on_model(
-    game: &TestGame,
+    game: crate::game::PublishedView<'_>,
     handle: thrum_core::Handle,
     own: Covered,
     material: Material,
@@ -1184,8 +1208,8 @@ fn on_model(
     if material.cover.laid().is_none() || own.material.cover.laid().is_some() {
         return Covered { material, ..own };
     }
-    let page = game.session.world.runtime.latest();
-    let read = page.as_ref().and_then(|page| {
+    let page = game.page();
+    let read = (|| {
         let model = page.component::<Stored<Model>>(handle)?.0;
         let at = page.component::<Stored<Transform3d>>(handle)?.0;
         let stands = Stands::Free { seed: 0 };
@@ -1195,7 +1219,7 @@ fn on_model(
             [at.scale.float(); 3],
             stands,
         ))
-    });
+    })();
     read.unwrap_or(own)
 }
 
@@ -1343,13 +1367,13 @@ mod tests {
             solids.extract(
                 &mut rows,
                 &game.session.world.runtime.latest().unwrap(),
-                &game,
+                game.published_view(),
             );
             game.screen().picture(true)?;
             let mut retained = solids.retained.borrow_mut();
             let source = retained.source.unwrap();
             let lands = retained.lands.as_mut().unwrap();
-            parted = lands.parted(&game, source, 1.0);
+            parted = lands.parted(game.published_view(), source, 1.0);
         }
         // Four metres and a half of the player's own way, back to where the grass has risen again.
         let own = parted.iter().filter(|walker| walker.to[0].abs() < 0.1);
@@ -1442,8 +1466,8 @@ mod tests {
                 .stamp()
                 .wrapping_add(1);
             assert_eq!(
-                sparse.extract(&mut a, &page, &game),
-                full.extract(&mut b, &page, &game)
+                sparse.extract(&mut a, &page, game.published_view()),
+                full.extract(&mut b, &page, game.published_view())
             );
             let (left, right) = (a.frame(), b.frame());
             // A patch retires a piece in place, so its physical order can differ from a fresh walk.
@@ -1519,7 +1543,7 @@ mod tests {
             solids.extract(
                 &mut rows,
                 &game.session.world.runtime.latest().unwrap(),
-                game,
+                game.published_view(),
             );
             let frame = rows.frame();
             let row = frame.ids().iter().position(|id| *id == turret.0).unwrap();
@@ -1589,7 +1613,7 @@ mod tests {
                 let stood = showing.place::<Transform3d>(handle, entity).unwrap();
                 stood.pose.position
             };
-            solids.extract(&mut rows, &page, &game);
+            solids.extract(&mut rows, &page, game.published_view());
             let frame = rows.frame();
             for entity in [runner, flag] {
                 let row = frame.ids().iter().position(|id| *id == entity.0).unwrap();
@@ -1739,7 +1763,7 @@ mod tests {
             solids.extract(
                 &mut rows,
                 &game.session.world.runtime.latest().unwrap(),
-                &game,
+                game.published_view(),
             );
             let frame = rows.frame();
             for (entity, last) in [cart, load].into_iter().zip(&mut last) {
@@ -1755,6 +1779,23 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_single_stable_slab_reaches_every_player_horizon() {
+        let players = [
+            [-79_000.0, 4.0, 1.0],
+            [95_000.0, 1.0, -2.0],
+            [-250.0, 90.0, 4.0],
+        ];
+        let slab = Slab::FIRST.enclosing(players.into_iter(), players[0]);
+        for [x, y, z] in players {
+            let needed = Slab::needed(y);
+            for (p, c) in [x, z].into_iter().zip(slab.centre) {
+                assert!((p - c).abs() + needed <= slab.half_width);
+            }
+        }
+        assert_eq!(slab.enclosing(players.into_iter().rev(), players[1]), slab);
     }
 
     #[test]

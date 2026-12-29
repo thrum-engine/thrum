@@ -359,3 +359,22 @@ fn a_thin_wall_casts_the_shadow_of_what_it_goes_round() -> Result<(), Box<dyn st
 #[cfg(target_os = "macos")]
 #[derive(crate::Scene)]
 struct Second;
+
+#[test]
+fn shared_mesh_takes_the_finest_intersecting_view_in_either_order() {
+    let view = |z| View {
+        eye: [0.0, 0.0, z],
+        rotation: glam::Quat::IDENTITY,
+        fov: 60.0,
+        near: 0.1,
+        bend: 0.0,
+    };
+    let mesh = |cameras: [View; 2]| {
+        Near::LEVEL.finest(cameras.into_iter().map(|view| (view, 1.0)), [0.0; 3], 0.5)
+    };
+    let close = view(3.0);
+    let far = view(1000.0);
+    assert!(mesh([far, far]) < mesh([far, close]));
+    assert_eq!(mesh([far, close]), mesh([close, far]));
+    assert_eq!(mesh([far, view(-3.0)]), mesh([far, far]));
+}

@@ -37,10 +37,13 @@ impl Presentation {
         }
     }
 
-    #[cfg(thrum_play)]
     pub(super) fn eye(&self) -> &ViewerScreen {
         // At the first sample, extraction can precede seating the new players.
-        self.viewers.get(self.eye_index).unwrap_or(&self.viewers[0])
+        #[cfg(thrum_play)]
+        if let Some(eye) = self.viewers.get(self.eye_index) {
+            return eye;
+        }
+        &self.viewers[0]
     }
 
     fn seat_viewers(&mut self, definition: &GameDefinition) {

@@ -170,7 +170,7 @@ impl Wheels {
     /// Every row of the wheels in one picture.
     pub(super) fn place(
         &self,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         page: &PublicationPage,
         showing: Showing<'_>,
         shelf: &Shelf,
@@ -256,22 +256,22 @@ fn laid(model: &Model, pose: Pose3d) -> Pose3d {
 
 /// The wheels of a car as this picture shows them. Each looks out of the car along its own x.
 fn under(
-    game: &TestGame,
+    game: crate::game::PublishedView<'_>,
     page: &PublicationPage,
     showing: Showing<'_>,
     entity: Entity,
 ) -> Option<(Car, [Placed; WHEELS as usize])> {
-    let state = &game.session.world.authority.state;
+    let state = game.state();
     if state.hierarchy.tree.is_disabled(entity) {
         return None;
     }
-    let handle = game.session.world.runtime.handle(entity.stable())?;
+    let handle = showing.standing.handle(entity)?;
     let car = page.component::<Stored<Car>>(handle)?.0;
     let stood = showing.shown::<Transform3d>(handle, entity)?;
     if stood.hidden {
         return None;
     }
-    let lowest = game.get::<Collider3d>(entity).ok()?.lowest();
+    let lowest = showing.standing.read::<Collider3d>(handle)?.lowest();
     let before = page.previous_component::<Stored<Car>>(handle);
     let before = before.filter(|_| !showing.standing.cut(entity));
     #[expect(clippy::cast_precision_loss, reason = "a rate is a small number")]
@@ -320,7 +320,7 @@ pub(super) struct Hub {
 /// The wheels of a car where this picture shows them.
 #[cfg(feature = "dev")]
 pub(super) fn hubs(
-    game: &TestGame,
+    game: crate::game::PublishedView<'_>,
     page: &PublicationPage,
     showing: Showing<'_>,
     entity: Entity,
@@ -349,7 +349,7 @@ pub(super) struct Shown {
 
 /// The wheels in a picture that their game made from an asset.
 pub(super) fn from_assets(
-    game: &TestGame,
+    game: crate::game::PublishedView<'_>,
     page: &PublicationPage,
     showing: Showing<'_>,
     mut each: impl FnMut(thrum_core::Handle, Shown),
@@ -559,7 +559,9 @@ mod tests {
         let mut rows = Vec::new();
         let showing = game.standing(&page).showing(share, None);
         let shelf = Shelf::new(MeshRows::new(vec![Mesh::Cuboid.build()]), 1 << 27, &[]);
-        wheels.place(game, &page, showing, &shelf, |row| rows.push(row));
+        wheels.place(game.published_view(), &page, showing, &shelf, |row| {
+            rows.push(row);
+        });
         rows
     }
 
@@ -618,7 +620,7 @@ mod tests {
         let page = game.session.world.runtime.latest().unwrap();
         let mut keys = Vec::new();
         let showing = game.standing(&page).showing(1.0, None);
-        from_assets(&game, &page, showing, |_, shown| {
+        from_assets(game.published_view(), &page, showing, |_, shown| {
             let out = shown.pose.rotation.axes()[0].f32()[0];
             assert!(out.abs() > 0.1 && (out > 0.0) == (keys.len() % 2 == 1));
             keys.push(shown.key);

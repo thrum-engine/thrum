@@ -65,6 +65,32 @@ impl Near {
         self.clamp(power(0.0), power(0.3))
     }
 
+    /// A shared mesh must be fine enough for the closest player that can
+    /// actually see it. Test the bounding sphere against the four side planes.
+    pub(super) fn finest(
+        self,
+        views: impl Iterator<Item = (View, f32)>,
+        at: [f32; 3],
+        reach: f32,
+    ) -> Self {
+        let mut fallback = None;
+        let mut finest = None;
+        for (view, aspect) in views {
+            let near = self.seen(Some(view), at, reach);
+            fallback = Some(fallback.map_or(near, |other| near.min(other)));
+            let local =
+                view.rotation.conjugate() * (Vec3::from_array(at) - Vec3::from_array(view.eye));
+            let y = (view.fov.to_radians() / 2.0).tan();
+            let x = y * aspect;
+            let inside =
+                |axis: f32, slope: f32| axis.abs() <= -local.z * slope + reach * slope.hypot(1.0);
+            if reach - local.z >= view.near && inside(local.x, x) && inside(local.y, y) {
+                finest = Some(finest.map_or(near, |other| near.max(other)));
+            }
+        }
+        finest.or(fallback).unwrap_or(Self::LEVEL)
+    }
+
     /// Sides that keep a round within a third of a pixel, in fours.
     fn sides(self, radius: Num) -> i32 {
         let pixels = radius.float() * 4.0_f32.powi(i32::from(self.0));

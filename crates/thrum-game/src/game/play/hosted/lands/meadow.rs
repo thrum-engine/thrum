@@ -8,7 +8,7 @@ use thrum_render::extract::SourceTick;
 use crate::{
     Entity, Model, Num, Transform3d, Vec3, Weather,
     frame::model::Solid,
-    game::{TestGame, models::ShownAs},
+    game::models::ShownAs,
     level3d::{Grown, Placed, SoilAsset},
     weather,
 };
@@ -52,19 +52,23 @@ pub(super) fn look(grown: Grown, soil: SoilAsset, far_colour: [f32; 3]) -> Grass
 }
 
 /// Seconds of the game that a picture shows. They stand still while the rules do.
-fn seconds(game: &TestGame, source: SourceTick, alpha: f32) -> f64 {
-    let state = &game.session.world.authority.state;
+fn seconds(game: crate::game::PublishedView<'_>, _source: SourceTick, alpha: f32) -> f64 {
+    let state = game.state();
     let rate = f64::from(game.definition.program.rate().max(1));
     #[expect(clippy::cast_precision_loss, reason = "a tick count fits")]
-    let ticks = state.tick_number(source.tick).saturating_sub(1) as f64;
+    let ticks = game.tick().saturating_sub(1) as f64;
     (ticks + f64::from(state.way_through(alpha))) / rate
 }
 
 /// The air over the ground in a picture, by the scene's weather.
-pub(in super::super) fn air(game: &TestGame, source: SourceTick, alpha: f32) -> Air {
+pub(in super::super) fn air(
+    game: crate::game::PublishedView<'_>,
+    source: SourceTick,
+    alpha: f32,
+) -> Air {
     let seconds = seconds(game, source, alpha);
-    let state = &game.session.world.authority.state;
-    let weather = state.resources.get::<Weather>();
+    let state = game.state();
+    let weather = state.resource::<Weather>();
     let (wind, travel) = weather.map_or_else(
         || (STILL, STILL.map(|axis| f64::from(axis) * seconds)),
         |weather| {
@@ -162,8 +166,8 @@ struct Stands {
 pub(super) struct Trodden {
     /// There is grass to stand in.
     grass: bool,
-    /// The eye of the last picture.
-    eye: Option<[f32; 3]>,
+    /// The player eyes of the last picture.
+    eyes: Eyes,
     /// Everybody near it in the last tick.
     here: Vec<Stands>,
     trails: BTreeMap<Entity, Trail>,
@@ -174,18 +178,39 @@ fn between(a: [f32; 3], b: [f32; 3]) -> f32 {
     x.hypot(y).hypot(z)
 }
 
+/// Interaction is shared. Track a walker near *any* player, even if they are
+/// outside the first camera. Four eyes require no frame allocation.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Eyes([Option<[f32; 3]>; 4]);
+
+impl Eyes {
+    pub(super) fn of(game: crate::game::PublishedView<'_>) -> Self {
+        Self(std::array::from_fn(|i| {
+            game.viewers().get(i)?.view3d.map(|v| v.eye)
+        }))
+    }
+
+    fn away(self, at: [f32; 3]) -> f32 {
+        self.0
+            .into_iter()
+            .flatten()
+            .map(|eye| between(at, eye))
+            .reduce(f32::min)
+            .unwrap_or(0.0)
+    }
+}
+
 impl Trodden {
     /// Begin a tick's list of who stands near an eye.
-    pub(super) fn ask(&mut self, grass: bool, eye: Option<[f32; 3]>) {
-        (self.grass, self.eye) = (grass, eye);
+    pub(super) fn ask(&mut self, grass: bool, eyes: Eyes) {
+        (self.grass, self.eyes) = (grass, eyes);
         self.here.clear();
     }
 
     /// Somebody shows this model here, and may have moved in the tick.
     pub(super) fn stands(&mut self, entity: Entity, model: &Model, at: Transform3d, moved: bool) {
         // The eye may have come nearer by the time of the picture.
-        let near = |eye| between(at.position.f32(), eye) < 1.5 * SEEN;
-        if self.grass && self.eye.is_none_or(near) {
+        if self.grass && self.eyes.away(at.position.f32()) < 1.5 * SEEN {
             let under = Num::from(under(model)) * at.scale;
             let at = at.position - Vec3::UP * under;
             self.here.push(Stands { entity, at, moved });
@@ -194,16 +219,12 @@ impl Trodden {
 
     /// Those whom a picture's grass parts round, the nearest to the eye first. Nobody takes a place
     /// who is too far off to be seen or too high over the ground.
-    fn nearest(
-        &self,
-        eye: Option<[f32; 3]>,
-        ground: impl Fn(Vec3) -> Option<Num>,
-    ) -> Vec<(Entity, bool)> {
+    fn nearest(&self, eyes: Eyes, ground: impl Fn(Vec3) -> Option<Num>) -> Vec<(Entity, bool)> {
         let mut near: Vec<_> = self
             .here
             .iter()
             .filter_map(|stands| {
-                let away = eye.map_or(0.0, |eye| between(stands.at.f32(), eye));
+                let away = eyes.away(stands.at.f32());
                 let trail = self.trails.get(&stands.entity);
                 let walks = stands.moved || trail.is_some_and(|trail| trail.walks);
                 let behind = if walks { 0.0 } else { FIRST };
@@ -222,33 +243,22 @@ impl Trodden {
     /// The stretches that the grass of a picture parts round, the nearest to the eye first.
     pub(super) fn walkers(
         &mut self,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
         source: SourceTick,
         alpha: f32,
     ) -> Vec<Walker> {
-        let Some(page) = game
-            .session
-            .world
-            .runtime
-            .latest()
+        let Some(_) = Some(game.page())
             .filter(|page| page.id().tick == source.tick && page.timeline() == source.timeline)
         else {
             return Vec::new();
         };
         let now = seconds(game, source, alpha);
-        let looks = game.presentation.viewers[0].looks.borrow();
-        let showing = game.standing(&page).showing(alpha, Some(&looks));
-        let eye = game.presentation.viewers[0].view3d.map(|view| view.eye);
-        let land = game
-            .session
-            .world
-            .authority
-            .state
-            .environment
-            .level3d
-            .land();
+        let looks = game.presentation.eye().looks.borrow();
+        let showing = game.standing().showing(alpha, Some(&looks));
+        let eyes = Eyes::of(game);
+        let land = game.state().environment.level3d.land();
         let ground = |at: Vec3| Some(Num(land?.land().surface(at.x.0, at.z.0)?));
-        let nearest = self.nearest(eye, ground);
+        let nearest = self.nearest(eyes, ground);
         let mut before = std::mem::take(&mut self.trails);
         let mut found = Vec::new();
         for (entity, walks) in nearest {
@@ -263,7 +273,7 @@ impl Trodden {
             (trail.body, trail.walks) = (body, walks);
             trail.walk([x, y - under(&shown.model) * shown.scale[1], z], now);
             if !shown.hidden {
-                let away = eye.map_or(0.0, |eye| between(trail.at, eye));
+                let away = eyes.away(trail.at);
                 trail.stretches(now, |walker, age| found.push((away + 6.0 * age, walker)));
             }
             self.trails.insert(entity, trail);
@@ -330,6 +340,23 @@ mod tests {
     use crate::{Game, Scene, vec3};
 
     #[test]
+    fn distant_players_both_part_grass_without_a_corridor_of_walkers_between() {
+        let eyes = Eyes([Some([0.0; 3]), Some([1000.0, 0.0, 0.0]), None, None]);
+        let mut trodden = Trodden::default();
+        trodden.ask(true, eyes);
+        for (i, x) in [(1, 0), (2, 500), (3, 1000)] {
+            trodden.stands(
+                Entity(i),
+                &Model::cuboid(1, 1, 1),
+                Transform3d::at(x, 0, 0),
+                true,
+            );
+        }
+        let here = trodden.nearest(eyes, |p| Some(p.y));
+        assert_eq!(here, [(Entity(1), true), (Entity(3), true)]);
+    }
+
+    #[test]
     fn the_grass_leans_in_the_wind_that_rules_read() {
         let sky = |scene: &mut Scene| scene.weather(Weather::storm().wind(vec3(11, 0, -7)));
         let mut game = Game::new("Gale").scene(sky).test().expect("a game");
@@ -389,7 +416,7 @@ mod tests {
                     timeline: 0,
                 };
                 for alpha in [0.0, 0.5, 1.0] {
-                    let now = air(&game, source, alpha);
+                    let now = air(game.published_view(), source, alpha);
                     if let Some((_, last)) = seen {
                         let far = now.travel[0] - last.travel[0];
                         let time = now.seconds - last.seconds;
@@ -474,7 +501,9 @@ mod tests {
         let one = game.spawn((Transform3d::ORIGIN, *model)).expect("one");
         game.step().expect("a tick");
         let page = game.session.world.runtime.latest().expect("a page");
-        let shown = game.shown_model(game.standing(&page).showing(1.0, None), one);
+        let shown = game
+            .published_view()
+            .shown_model(game.standing(&page).showing(1.0, None), one);
         Body::of(&shown.expect("a model"), walks)
     }
 

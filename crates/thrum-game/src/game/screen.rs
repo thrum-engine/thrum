@@ -2866,3 +2866,16 @@ fn report_sprite_limit(screen: &mut crate::frame::ViewerScreen, hosted: bool) {
         screen.diagnostics.push(message);
     }
 }
+
+#[cfg(all(
+    thrum_play,
+    not(thrum_flat),
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+impl<'a> super::PublishedView<'a> {
+    pub(super) fn standing(self) -> Standing<'a> {
+        self.presentation
+            .eye()
+            .standing(self.state(), &self.presentation.published.slots)
+    }
+}

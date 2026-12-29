@@ -5,8 +5,8 @@ use thrum_render::extract::{RenderPatchSink, RenderSink};
 
 use super::{
     Covered, Entity, ExtractReport, For, Model, PARTS, POOLS, Pose3d, PublicationPage,
-    RenderExtractor, RenderRow, Retained, Solid, Solids, SourceTick, Stands, Stored, TestGame,
-    Transform3d, level_ground, life, parts, whole,
+    RenderExtractor, RenderRow, Retained, Solid, Solids, SourceTick, Stands, Stored, Transform3d,
+    level_ground, life, parts, whole,
 };
 use crate::frame::standing::Standing;
 
@@ -15,16 +15,17 @@ impl Solids {
         &self,
         into: &mut RenderExtractor,
         page: &PublicationPage,
-        game: &TestGame,
+        game: crate::game::PublishedView<'_>,
     ) -> ExtractReport {
+        debug_assert!(std::ptr::eq(page, game.page()));
         let id = page.id();
         let source = SourceTick {
             epoch: id.epoch.0,
             tick: id.tick,
             timeline: page.timeline(),
         };
-        let state = &game.session.world.authority.state;
-        let standing = game.standing(page);
+        let state = game.state();
+        let standing = game.standing();
         let mut held = self.retained.borrow_mut();
         let retained = &mut *held;
         let previous = retained.source.replace(source);
@@ -45,7 +46,7 @@ impl Solids {
         );
         if let Some(lands) = &mut retained.lands {
             lands.follow(&state.environment.level3d);
-            lands.ask_who_stands(game.presentation.viewers[0].view3d.map(|view| view.eye));
+            lands.ask_who_stands(game);
         }
         let endpoint = page.source_endpoint().map(|(id, timeline)| SourceTick {
             epoch: id.epoch.0,
@@ -108,7 +109,7 @@ impl Solids {
 
 struct Models<'a> {
     solids: &'a Solids,
-    game: &'a TestGame,
+    game: crate::game::PublishedView<'a>,
     standing: Standing<'a>,
     jumped: &'a std::collections::HashSet<Entity>,
     new_tick: bool,
@@ -189,16 +190,7 @@ impl Models<'_> {
         model: &Model,
         mut write: impl FnMut(u32, RenderRow),
     ) -> bool {
-        if self
-            .game
-            .session
-            .world
-            .authority
-            .state
-            .hierarchy
-            .tree
-            .is_disabled(entity)
-        {
+        if self.game.state().hierarchy.tree.is_disabled(entity) {
             return false;
         }
         let model = whole(model, retained.level.moving());
@@ -222,11 +214,11 @@ impl Models<'_> {
             let at = ends.now.position.f32();
             let reach =
                 (model.size.length() / 2 + model.off_centre().length()) * ends.now.scale.abs();
-            let near = retained.made[slot].1.seen(
-                self.game.presentation.viewers[0].view3d,
-                at,
-                reach.float(),
-            );
+            let cameras = self.game.viewers().iter().filter_map(|screen| {
+                let [w, h] = screen.rectangle.size();
+                Some((screen.view3d?, w / h))
+            });
+            let near = retained.made[slot].1.finest(cameras, at, reach.float());
             let mesh = retained.level.shelf().mesh(made, near, For::Tick);
             retained.made[slot] = (mesh, near);
         }

@@ -302,8 +302,8 @@ impl Source {
             let moment = (source, alpha);
             outdoors.show(&self.game.borrow_mut(), &self.assets, moment)?;
         }
-        solids.show_grass(&self.game.borrow_mut(), source, alpha);
-        let mut frame = solids.frame(&self.game.borrow_mut(), extent)?;
+        solids.show_grass(self.game.borrow_mut().published_view(), source, alpha);
+        let mut frame = solids.frame(self.game.borrow_mut().published_view(), extent)?;
         frame.view = frame.view.with_picture_seconds(seconds);
         #[cfg(feature = "weather")]
         if let Some(outdoors) = &self.outdoors {
@@ -328,7 +328,8 @@ impl Source {
     /// prepared.
     #[cfg(not(thrum_flat))]
     pub(super) fn view3d(&self, extent: [u32; 2]) -> Result<SceneFrame, FrameError> {
-        self.solids()?.frame(&self.game.borrow_mut(), extent)
+        self.solids()?
+            .frame(self.game.borrow_mut().published_view(), extent)
     }
 }
 

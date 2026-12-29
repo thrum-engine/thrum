@@ -1023,7 +1023,7 @@ struct GameDefinition {
     #[cfg(feature = "dev")]
     dev_key: Option<crate::Key>,
     local_settings: Vec<crate::settings::Local>,
-    effects: Arc<std::collections::BTreeMap<u128, crate::frame::particle::EffectSpec>>,
+    effects: Arc<std::collections::BTreeMap<u128, thrum_schema::effect::EffectSpec>>,
     players: LocalPlayers,
     look: crate::Look,
     visible: bool,
@@ -1097,6 +1097,49 @@ impl PublishedPair {
     }
 }
 
+/// What an extractor may see. The index, page, hierarchy, resources and
+/// animation clock all belong to one publication, even while the world runs.
+#[derive(Clone, Copy)]
+struct PublishedView<'a> {
+    definition: &'a GameDefinition,
+    presentation: &'a Presentation,
+}
+
+impl TestGame {
+    fn published_view(&self) -> PublishedView<'_> {
+        PublishedView {
+            definition: &self.definition,
+            presentation: &self.presentation,
+        }
+    }
+}
+
+#[cfg(all(
+    thrum_play,
+    not(thrum_flat),
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+impl<'a> PublishedView<'a> {
+    fn page(self) -> &'a thrum_core::sim::PublicationPage {
+        self.presentation.published.slots.page()
+    }
+
+    fn state(self) -> &'a crate::runtime::PublishedContext {
+        &self.presentation.published.current.context
+    }
+
+    fn tick(self) -> u64 {
+        self.state()
+            .pause
+            .as_ref()
+            .map_or_else(|| self.page().id().tick, |pause| pause.game_tick)
+    }
+
+    fn viewers(self) -> &'a [ViewerScreen] {
+        &self.presentation.viewers
+    }
+}
+
 /// All the dependencies available while a picture is being made.
 /// The session admits the completed submission once the driver is gone.
 struct FrameDriver<'a> {
@@ -1123,7 +1166,7 @@ struct Presentation {
     listening: bool,
     /// How a 3D game's pictures are drawn. A 2D game's are not.
     look: crate::Look,
-    effects: Arc<std::collections::BTreeMap<u128, crate::frame::particle::EffectSpec>>,
+    effects: Arc<std::collections::BTreeMap<u128, thrum_schema::effect::EffectSpec>>,
     /// What the maker was told that nothing shows.
     idle: idle::Idle,
     test_picture_discarded: bool,
@@ -1145,7 +1188,7 @@ pub struct TestGame {
 impl TestGame {
     pub(super) fn install_effects(
         &mut self,
-        effects: std::collections::BTreeMap<u128, crate::frame::particle::EffectSpec>,
+        effects: std::collections::BTreeMap<u128, thrum_schema::effect::EffectSpec>,
     ) {
         if effects.is_empty() {
             return;

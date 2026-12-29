@@ -1105,6 +1105,17 @@ impl crate::runtime::AuthorityState {
     pub(crate) fn weather(&self) -> Option<&Weather> {
         self.resources.get::<Weather>()
     }
+}
+
+#[cfg(all(
+    thrum_play,
+    not(thrum_flat),
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+impl crate::runtime::PublishedContext {
+    pub(crate) fn weather(&self) -> Option<&Weather> {
+        self.resources.values.get::<Weather>()
+    }
 
     /// How much of the sky is covered, and by which kind of cloud. A scene with no weather is clear.
     pub(crate) fn sky_cover(&self) -> [f32; 2] {

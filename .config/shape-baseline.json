@@ -155,8 +155,7 @@
       "version": 1,
       "files": {
         "crates/thrum-game/src/game/play/hosted/extraction.rs": 7,
-        "crates/thrum-game/src/game/play/hosted/solids.rs": 16,
-        "crates/thrum-game/src/game/play/hosted/solids/extract.rs": 2
+        "crates/thrum-game/src/game/play/hosted/solids.rs": 9
       }
     },
     "module-cycle": {

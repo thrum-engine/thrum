@@ -265,6 +265,10 @@ impl<'a> Standing<'a> {
         }
     }
 
+    pub(crate) fn animation_tick(self) -> u64 {
+        self.state.tick_number(self.tick())
+    }
+
     /// The runtime's tick these places are of.
     pub(crate) fn tick(self) -> u64 {
         match self.source {
