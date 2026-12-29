@@ -34,7 +34,7 @@ use crate::{
 };
 use wgpu::TextureViewDescriptor;
 
-use crate::ios_lease::{Leased, SurfaceLease, TickPermission};
+use crate::ios_lease::{ForegroundLease, Leased, SurfaceLease};
 
 mod replace;
 
@@ -490,7 +490,7 @@ impl<G: MobileGame> Owner<G> {
         .map_err(|error| error.to_string())?;
         let (mut host, presentation, scene) = SceneReady::split(prepared, self.origin);
         let request_epoch = Arc::new(AtomicU64::new(epoch));
-        host.set_tick_submission_permission(Box::new(TickPermission {
+        host.set_submission_lease(Box::new(ForegroundLease {
             lease: Arc::clone(&self.lease),
             request_epoch: Arc::clone(&request_epoch),
             background: Arc::clone(&self.signals.background),

@@ -180,7 +180,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         if let (Some(pane), Some(output)) = (self.active.pane, canvas) {
             pane.copy(&mut encoder, target.output_view().texture(), output)?;
         }
-        let submitted = self.queue.submit([encoder.finish()]);
+        let submitted = self
+            .gate
+            .capture(&self.queue, encoder)
+            .map_err(FrameError::InvalidState)?;
         self.prepared.submit_mesh_rows();
         if let Some(contribution) = self.contribution.as_mut() {
             contribution.submitted(false);

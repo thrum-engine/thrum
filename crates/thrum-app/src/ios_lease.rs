@@ -33,6 +33,7 @@ pub(crate) enum Take<S> {
 
 pub(crate) struct SurfaceLease<S> {
     epoch: AtomicU64,
+    installed: AtomicBool,
     /// The view extent the shell last observed, packed width << 32 | height.
     /// A witness only: the epoch, not this value, orders admission.
     extent: AtomicU64,
@@ -43,6 +44,7 @@ impl<S> SurfaceLease<S> {
     pub(crate) fn new() -> Self {
         Self {
             epoch: AtomicU64::new(1),
+            installed: AtomicBool::new(false),
             extent: AtomicU64::new(0),
             slot: Mutex::new(None),
         }
@@ -88,11 +90,13 @@ impl<S> SurfaceLease<S> {
             surface,
             configured: None,
         });
+        self.installed.store(true, Ordering::Release);
         Ok(epoch)
     }
 
     /// Shell only: remove the surface without waiting. Call `invalidate` first.
     pub(crate) fn try_take(&self) -> Take<S> {
+        self.installed.store(false, Ordering::Release);
         let mut slot = match self.slot.try_lock() {
             Ok(slot) => slot,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -124,20 +128,26 @@ impl<S> SurfaceLease<S> {
 
 /// Hold the installed surface across recording and submit, with a final
 /// foreground and request-epoch check inside that same lease section.
-pub(crate) struct TickPermission<S> {
+pub(crate) struct ForegroundLease<S> {
     pub(crate) lease: Arc<SurfaceLease<S>>,
     pub(crate) request_epoch: Arc<AtomicU64>,
     pub(crate) background: Arc<AtomicBool>,
 }
 
-impl<S: Send> thrum_render::runtime::TickSubmissionPermission for TickPermission<S> {
+impl<S: Send> thrum_render::runtime::SubmissionLease for ForegroundLease<S> {
+    fn permits_frame(&self) -> bool {
+        let epoch = self.request_epoch.load(Ordering::Acquire);
+        self.lease.installed.load(Ordering::Acquire)
+            && !self.lease.observed_extent().contains(&0)
+            && self.lease.is_current(epoch)
+            && !self.background.load(Ordering::Acquire)
+    }
+
     fn with_entry(&self, record: &mut dyn FnMut(&dyn Fn() -> bool)) {
         let epoch = self.request_epoch.load(Ordering::Acquire);
         self.lease.section(epoch, |_| {
-            if !self.background.load(Ordering::Acquire) {
-                record(&|| {
-                    !self.background.load(Ordering::Acquire) && self.lease.is_current(epoch)
-                });
+            if self.permits_frame() {
+                record(&|| self.permits_frame() && self.lease.is_current(epoch));
             }
         });
     }
@@ -151,13 +161,13 @@ mod tests {
 
     #[test]
     fn tick_permission_refuses_missing_stale_and_background_entries() {
-        use super::{AtomicBool, AtomicU64, Ordering, TickPermission};
-        use thrum_render::runtime::TickSubmissionPermission;
+        use super::{AtomicBool, AtomicU64, ForegroundLease, Ordering};
+        use thrum_render::runtime::SubmissionLease;
 
         let lease = Arc::new(SurfaceLease::new());
         let background = Arc::new(AtomicBool::new(false));
         let request_epoch = Arc::new(AtomicU64::new(lease.epoch()));
-        let permission = TickPermission {
+        let permission = ForegroundLease {
             lease: Arc::clone(&lease),
             request_epoch: Arc::clone(&request_epoch),
             background: Arc::clone(&background),
@@ -166,28 +176,34 @@ mod tests {
         permission.with_entry(refused);
 
         request_epoch.store(lease.try_install("surface").unwrap(), Ordering::Release);
+        lease.observe_extent([0, 360]);
+        assert!(!permission.permits_frame());
+        permission.with_entry(refused);
+        lease.observe_extent([640, 360]);
         let mut granted = false;
         permission.with_entry(&mut |confirm| granted = confirm());
-        assert!(granted);
+        assert!(granted && permission.permits_frame());
 
         let current = lease.invalidate();
         permission.with_entry(refused);
         request_epoch.store(current, Ordering::Release);
         background.store(true, Ordering::Release);
+        assert!(!permission.permits_frame());
         permission.with_entry(refused);
         assert!(matches!(lease.try_take(), Take::Taken("surface")));
     }
 
     #[test]
     fn tick_permission_rechecks_revocation_and_holds_the_surface_through_submit() {
-        use super::{AtomicBool, AtomicU64, Ordering, TickPermission};
-        use thrum_render::runtime::TickSubmissionPermission;
+        use super::{AtomicBool, AtomicU64, ForegroundLease, Ordering};
+        use thrum_render::runtime::SubmissionLease;
 
         for (suspend, after_confirmation) in [(false, false), (true, false), (true, true)] {
             let lease = Arc::new(SurfaceLease::new());
             let epoch = lease.try_install("surface").unwrap();
+            lease.observe_extent([640, 360]);
             let background = Arc::new(AtomicBool::new(false));
-            let permission = TickPermission {
+            let permission = ForegroundLease {
                 lease: Arc::clone(&lease),
                 request_epoch: Arc::new(AtomicU64::new(epoch)),
                 background: Arc::clone(&background),

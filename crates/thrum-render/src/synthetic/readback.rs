@@ -135,7 +135,7 @@ impl PixelReadback {
             depth.cancel();
         }
         if let Some(timer) = &mut self.copy_timing {
-            let _ = timer.timings.discard_unsubmitted(self.generation);
+            let _ = timer.timings.cancel_unsubmitted(self.generation);
         }
     }
     pub(super) fn check_target(&self, target: &OffscreenTarget) -> Result<(), RenderError> {

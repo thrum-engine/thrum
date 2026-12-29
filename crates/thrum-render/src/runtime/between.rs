@@ -34,7 +34,11 @@ pub(super) enum Between {}
 impl Between {
     pub(super) fn ready(
         _between: &mut Option<Self>,
-        _device: (&super::PipelineDevice, &wgpu::Queue),
+        _device: (
+            &super::PipelineDevice,
+            &wgpu::Queue,
+            &super::submission::SubmissionGate,
+        ),
         _surface: Option<&SurfaceOutput<'_>>,
     ) {
     }
@@ -112,7 +116,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             if between.show_drawn(&mut encoder, surface, self.active.interface.as_deref()) {
-                self.queue.submit([encoder.finish()]);
+                self.gate
+                    .capture(&self.queue, encoder)
+                    .map_err(FrameError::InvalidState)?;
                 return Ok(());
             }
         }
@@ -212,7 +218,11 @@ mod native {
         /// Have one for this surface, or none where MetalFX refuses.
         pub(in crate::runtime) fn ready(
             between: &mut Option<Self>,
-            (site, queue): (&PipelineDevice, &wgpu::Queue),
+            (site, queue, stage): (
+                &PipelineDevice,
+                &wgpu::Queue,
+                &super::super::submission::SubmissionGate,
+            ),
             surface: Option<&SurfaceOutput<'_>>,
         ) {
             if let Some(surface) = surface
@@ -220,11 +230,16 @@ mod native {
                     .as_ref()
                     .is_none_or(|between| between.extent != surface.extent)
             {
-                *between = Self::new(site, queue, surface.extent);
+                *between = Self::new(site, queue, stage, surface.extent);
             }
         }
 
-        fn new(site: &PipelineDevice, queue: &wgpu::Queue, extent: [u32; 2]) -> Option<Self> {
+        fn new(
+            site: &PipelineDevice,
+            queue: &wgpu::Queue,
+            stage: &super::super::submission::SubmissionGate,
+            extent: [u32; 2],
+        ) -> Option<Self> {
             let device: &wgpu::Device = site;
             let none = wgpu::TextureUsages::empty();
             let small = extent.map(|side| (side * SMALLER[0]).div_ceil(SMALLER[1]));
@@ -244,7 +259,7 @@ mod native {
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             clear(&mut encoder, &made_up.view);
-            queue.submit([encoder.finish()]);
+            stage.send(queue, [encoder.finish()])?;
 
             let shader = crate::shaders::Shader::Between.compile(site, "made-up pictures");
             let fragment = wgpu::ShaderStages::FRAGMENT;

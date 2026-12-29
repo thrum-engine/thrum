@@ -8,7 +8,7 @@ use std::{
 use thrum_render::present::SurfaceProfile;
 
 use super::{
-    InlineLifecycle, MobileGame, Owner, PrepareGpu, SceneReady, SceneRequest, TickPermission,
+    ForegroundLease, InlineLifecycle, MobileGame, Owner, PrepareGpu, SceneReady, SceneRequest,
 };
 
 impl<G: MobileGame> Owner<G> {
@@ -26,6 +26,7 @@ impl<G: MobileGame> Owner<G> {
         if background() || extent.contains(&0) || gpu.destroyed || gpu.watch.is_lost() {
             return Ok(None);
         }
+        gpu.request_epoch.store(epoch, Ordering::Release);
         // The last scene's GPU packets must retire before its host goes away.
         let retired = gpu.host.poll_completed();
         if gpu.watch.is_lost() {
@@ -56,7 +57,7 @@ impl<G: MobileGame> Owner<G> {
         }
         let (mut candidate, presentation, ready) =
             SceneReady::split(candidate.map_err(|error| error.to_string())?, origin);
-        candidate.set_tick_submission_permission(Box::new(TickPermission {
+        candidate.set_submission_lease(Box::new(ForegroundLease {
             lease: Arc::clone(&self.lease),
             request_epoch: Arc::clone(&gpu.request_epoch),
             background: Arc::clone(&self.signals.background),

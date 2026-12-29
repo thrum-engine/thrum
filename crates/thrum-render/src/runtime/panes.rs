@@ -9,6 +9,38 @@ use super::{
 };
 use std::mem::swap;
 
+impl RenderView {
+    /// Camera identity within this world.
+    #[must_use]
+    pub const fn id(&self) -> RenderViewId {
+        self.id
+    }
+
+    /// The physical pixel extent of one pane.
+    #[must_use]
+    pub const fn extent(&self) -> [u32; 2] {
+        match self.pane {
+            Some(pane) => pane.extent,
+            None => self.render_extent,
+        }
+    }
+
+    /// Last frame actually submitted for this camera. Preparing or abandoning a frame does not count.
+    #[must_use]
+    pub const fn last_submitted_frame_id(&self) -> Option<u64> {
+        self.last_submitted_frame_id
+    }
+
+    /// Would sampling a previous picture use a stale or unrelated frame?
+    #[must_use]
+    pub fn history_reset(&self, frame_id: u64) -> bool {
+        self.temporal == TemporalMode::ThrottledSupersampled
+            || self
+                .last_submitted_frame_id
+                .is_none_or(|last| last.wrapping_add(1) != frame_id)
+    }
+}
+
 impl ViewPane {
     /// Exact partition of a window for one to four local players. Any odd
     /// pixel belongs to the right or lower neighbour.
@@ -325,7 +357,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         pixels
             .copy_texture(&mut encoder, canvas, None)
             .map_err(FrameError::Render)?;
-        Ok((Some(pixels), self.queue.submit([encoder.finish()])))
+        Ok((
+            Some(pixels),
+            self.gate
+                .capture(&self.queue, encoder)
+                .map_err(FrameError::InvalidState)?,
+        ))
     }
 
     pub(super) fn prepare_extracted(
@@ -387,14 +424,19 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             self.active.slots[slot].target.pane_texture(),
             canvas,
         )?;
-        Self::submit_segments(
+        if !Self::submit_segments(
+            &self.gate,
             &self.queue,
             rendered.segments,
             rendered.encoder,
             None,
             None,
             (0, 0),
-        );
+        ) {
+            report.dropped_view = true;
+            self.invalidate_history();
+            return Ok(());
+        }
         if let Some(native) = rendered.native {
             let (completion, _) =
                 native.submitted(self.generation, self.next_submission_order, false);

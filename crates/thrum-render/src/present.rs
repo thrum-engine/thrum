@@ -19,14 +19,8 @@ const REVISION: u64 = 1;
 /// Name of the optional fifth timestamped V1 pass.
 pub const PASS_NAME: &str = PassKey::Surface.constant_name();
 
-/// One selected surface and its current nonzero pixel extent.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SurfaceProfile {
-    /// Pipeline target format, selected from the surface capabilities.
-    pub format: wgpu::TextureFormat,
-    /// Physical surface pixel extent, updated on resize.
-    pub extent: [u32; 2],
-}
+pub(crate) mod output;
+pub use output::SurfaceProfile;
 
 /// A presentation preparation or encode boundary could not be used.
 #[derive(Debug)]

@@ -5,7 +5,7 @@
 //! driver that counts pictures waits for [`all`] of them first.
 
 use js_sys::Array;
-use thrum_render::runtime::{PICTURE_ENCODERS, TickSubmissionPermission};
+use thrum_render::runtime::{PICTURE_ENCODERS, SubmissionLease};
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
 #[wasm_bindgen(module = "/src/web/pipelines.js")]
@@ -81,7 +81,13 @@ pub(super) async fn all() -> Result<(), String> {
 /// Refuses the work of a tick that lacks a pipeline, so that it is asked for again.
 pub(super) struct WholeTicks;
 
-impl TickSubmissionPermission for WholeTicks {
+impl SubmissionLease for WholeTicks {
+    fn permits_frame(&self) -> bool {
+        // The web host decides whether to hold a picture or show a fallback.
+        // Missing pipelines refuse the affected ticks separately.
+        true
+    }
+
     fn with_entry(&self, record: &mut dyn FnMut(&dyn Fn() -> bool)) {
         record(&|| !picture_misses());
     }

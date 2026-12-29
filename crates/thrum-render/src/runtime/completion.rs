@@ -17,6 +17,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         // Inspect every completed native segment before resolving any slot's
         // queries: a later failed slot must also forbid earlier readback work.
         self.check_native_completion()?;
+        if !self.gate.resume(&self.queue) {
+            return Ok(());
+        }
         self.collect_frame_timings();
         let numbered = self.numbered_frame_timing;
         // A browser target is released once its render completes; its optional
@@ -76,6 +79,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                         refusal = Some(refused);
                         admission_trace::refused(trace, generation, &sample, outstanding);
                     } else if slot.timing.queries.pending_frame().is_some() {
+                        if !self.gate.resume(&self.queue) {
+                            slot.state = SlotState::Rendering(sample);
+                            continue;
+                        }
                         let mut encoder = self
                             .device
                             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -85,7 +92,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                             .resolve_if_ready(generation, &mut encoder)
                         {
                             Ok(true) => {
-                                self.queue.submit([encoder.finish()]);
+                                self.gate.resolve(&self.queue, encoder);
                                 let submission = sample.submission_order;
                                 let free = usize::from(slot.report_storage_free());
                                 if can_defer {
@@ -154,6 +161,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         }
         if ready_refusal {
             // Report refusals without a batch also take the ordered path.
+            if !self.gate.resume(&self.queue) {
+                return Ok(());
+            }
             self.collect_frame_timings();
         }
         #[cfg(target_os = "macos")]

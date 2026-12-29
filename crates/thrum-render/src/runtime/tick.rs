@@ -7,13 +7,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-/// A shell's revocable right to submit a tick encoder.
-pub trait TickSubmissionPermission: wgpu::WasmNotSend {
-    /// Enter the shell's permission section or return without calling `record`.
-    /// Call it once while the section is held. Its argument rechecks the right
-    /// to submit while still inside that section.
-    fn with_entry(&self, record: &mut dyn FnMut(&dyn Fn() -> bool));
-}
+use super::submission::SubmissionLease;
 
 /// View-independent submissions and backpressure, counted over the host's lifetime.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,7 +22,6 @@ pub struct TickSubmissionStats {
 
 #[derive(Default)]
 pub(super) struct TickStage {
-    permission: Option<Box<dyn TickSubmissionPermission>>,
     outstanding: Vec<Arc<AtomicBool>>,
     stats: TickSubmissionStats,
     pub(super) timing_slot: Option<usize>,
@@ -43,11 +36,8 @@ impl TickStage {
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Install the shell's submission permission. It survives device replacement.
-    pub fn set_tick_submission_permission(
-        &mut self,
-        permission: Box<dyn TickSubmissionPermission>,
-    ) {
-        self.ticks.permission = Some(permission);
+    pub fn set_submission_lease(&mut self, permission: Box<dyn SubmissionLease>) {
+        self.gate.install(permission);
     }
 
     /// Maximum tick submissions in flight on this host, independent of view slots.
@@ -130,19 +120,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 tick_duration,
             ) {
                 Ok(encoder) => {
-                    if confirm() {
-                        self.queue.submit([encoder]);
-                        submitted = true;
-                    }
+                    submitted = confirm() && self.gate.send(&self.queue, [encoder]).is_some();
                 }
                 Err(fault) => error = Some(fault),
             }
         };
-        if let Some(permission) = &self.ticks.permission {
-            permission.with_entry(&mut record);
-        } else {
-            record(&|| true);
-        }
+        self.gate.with_entry(&mut record);
         self.ticks.timing_slot = timing_slot;
         if !submitted {
             self.discard_tick_timing_without_view();

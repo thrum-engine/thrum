@@ -106,7 +106,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Record a pick over the frame that was just submitted, when somebody asked for one.
     pub(super) fn record_pick(&mut self, slot: usize, source: SourceTick, submission: u64) {
         self.land_pick();
-        if self.active.pick.flying.is_some() {
+        if self.active.pick.flying.is_some() || !self.gate.permitted() {
             return;
         }
         let Some(ask) = self
@@ -191,10 +191,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             _ => return Err(RenderError::StaleTarget),
         };
         let (landing, layers) = probes.finish();
-        self.queue.submit([encoder.finish()]);
+        let sent = self.gate.send(&self.queue, [encoder.finish()]);
         if let Some(shaken) = shaken {
             shaken.restore(&self.queue);
         }
+        sent.ok_or(RenderError::StaleTarget)?;
         Ok(Taken {
             ask,
             source,

@@ -25,7 +25,7 @@ use crate::{
     error::RenderError,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     history::RenderViewId,
-    present::{PresentError, PresentationBinding, SurfacePresenter, SurfaceProfile},
+    present::{PresentError, PresentationBinding, SurfacePresenter},
     synthetic::{
         CaptureSource, CullMode, CullingCounts, CullingReason, CullingSelection, FrameLighting,
         NativeFrame, OffscreenTarget, PictureRows, PixelReadback, PreparedSynthetic, RenderScale,
@@ -63,6 +63,7 @@ mod leave_out;
 mod pick;
 mod picture_part;
 pub use crate::device::PipelineInput;
+pub use crate::present::output::{FrameConfig, SceneKind, SurfaceOutput, TemporalMode, ViewPane};
 pub use governor::GovernorFrame;
 use interface::prepare_interface;
 pub use picture_part::PicturePart;
@@ -74,6 +75,7 @@ mod recording;
 mod scene_replace;
 mod sprite_shader;
 mod sprites;
+mod submission;
 mod submitted_capture;
 mod surface_switch;
 mod tick;
@@ -98,11 +100,12 @@ pub use extent::{ExtentPrepareInputs, PreparedExtent};
 pub use extent_transition::{ExtentRequest, ExtentTransition};
 pub use pipeline::{ComputePipeline, RenderPipeline};
 pub use recording::PICTURE_ENCODERS;
+pub use submission::SubmissionLease;
 pub use submitted_capture::{CaptureLimits, SubmittedExposure, SubmittedImage};
 #[cfg(target_os = "macos")]
 pub use surface_switch::SurfaceLease;
 pub use surface_switch::{SurfaceSwitch, SurfaceSwitchOutcome, SurfaceSwitchRecord};
-pub use tick::{TickSubmissionPermission, TickSubmissionStats};
+pub use tick::TickSubmissionStats;
 pub use together::{CompileTogether, compile_together};
 pub use tokens::{AdvancedFrame, EncodedFrame};
 #[cfg(not(target_arch = "wasm32"))]
@@ -300,16 +303,6 @@ pub trait SceneSource<P> {
     /// The boxes that [`Self::marked`] things fill on the last picture, whose size is `extent`, in
     /// its pixels: left, top, right and bottom.
     fn mark_boxes(&mut self, _extent: [u32; 2], _boxes: Vec<Option<[f32; 4]>>) {}
-}
-
-/// Load-time selection of the prepared scene half.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SceneKind {
-    /// The default camera, lighting and opaque renderer.
-    #[default]
-    ThreeD,
-    /// Sprites at the output pixel extent, with fixed exposure.
-    TwoD,
 }
 
 /// Requests shared launch controls may offer when selecting a 2D scene.
@@ -772,34 +765,6 @@ pub struct DriveReport {
     pub wall: Duration,
 }
 
-/// An acquired texture view supplied by the platform's single surface owner.
-/// The platform calls `present` only when `DriveReport::surface_presented` is true.
-pub struct SurfaceOutput<'a> {
-    /// View of the exact acquired surface texture.
-    pub view: &'a wgpu::TextureView,
-    /// Its configured physical pixel extent.
-    pub extent: [u32; 2],
-}
-
-/// Internal scene resolution and optional surface selected by the platform.
-#[derive(Clone, Copy, Debug)]
-pub struct FrameConfig {
-    /// Scene/shadow-independent render extent; output may have another size.
-    pub render_extent: [u32; 2],
-    /// Current presentation target, absent for headless frames.
-    pub surface: Option<SurfaceProfile>,
-}
-
-impl FrameConfig {
-    /// Render without a surface at the caller's explicit pixel extent.
-    pub const fn offscreen(render_extent: [u32; 2]) -> Self {
-        Self {
-            render_extent,
-            surface: None,
-        }
-    }
-}
-
 enum SlotState {
     Free,
     Rendering(FrameSample),
@@ -868,16 +833,6 @@ struct RecordedScene {
     surface_wait: Duration,
 }
 
-/// Reconstruction policy selected by a camera. Sparse cameras supersample each update
-/// independently. A continuous camera can use its submitted temporal history.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum TemporalMode {
-    /// Accumulate consecutive submissions, cutting history at a gap.
-    EveryFrame,
-    /// Reconstruct the current picture without accumulating between updates.
-    ThrottledSupersampled,
-}
-
 /// Camera-local controls, interface, pick readbacks and the in-flight target ring. The scene
 /// and its world tick remain with the shared renderer when the active camera changes.
 pub struct RenderView {
@@ -896,15 +851,6 @@ pub struct RenderView {
     pick: pick::Desk,
 }
 
-/// A whole-pixel destination in the shared window.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct ViewPane {
-    /// Top left pixel.
-    pub origin: [u32; 2],
-    /// Number of pixels on each axis.
-    pub extent: [u32; 2],
-}
-
 struct ParkedView {
     view: RenderView,
     scene: Option<Box<ViewStorage>>,
@@ -915,38 +861,6 @@ struct SplitViews {
     window: [u32; 2],
     others: Vec<ParkedView>,
     output: [wgpu::Texture; IN_FLIGHT],
-}
-
-impl RenderView {
-    /// Camera identity within this world.
-    #[must_use]
-    pub const fn id(&self) -> RenderViewId {
-        self.id
-    }
-
-    /// The physical pixel extent of one pane.
-    #[must_use]
-    pub const fn extent(&self) -> [u32; 2] {
-        match self.pane {
-            Some(pane) => pane.extent,
-            None => self.render_extent,
-        }
-    }
-
-    /// Last frame actually submitted for this camera. Preparing or abandoning a frame does not count.
-    #[must_use]
-    pub const fn last_submitted_frame_id(&self) -> Option<u64> {
-        self.last_submitted_frame_id
-    }
-
-    /// Would sampling a previous picture use a stale or unrelated frame?
-    #[must_use]
-    pub fn history_reset(&self, frame_id: u64) -> bool {
-        self.temporal == TemporalMode::ThrottledSupersampled
-            || self
-                .last_submitted_frame_id
-                .is_none_or(|last| last.wrapping_add(1) != frame_id)
-    }
 }
 
 /// One fixed-clock simulation and prepared GPU scene. The device and queue
@@ -1003,6 +917,7 @@ pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     submitted_clock: Option<SubmittedFrameClock>,
     timing_requested: bool,
     ticks: tick::TickStage,
+    gate: submission::SubmissionGate,
     native_failed_generation: Option<u64>,
     dropped_views: u64,
     dropped_stale_views: u64,
@@ -1747,6 +1662,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             submitted_clock: None,
             timing_requested: true,
             ticks: tick::TickStage::default(),
+            gate: submission::SubmissionGate::default(),
             native_failed_generation: None,
             dropped_views: 0,
             dropped_stale_views: 0,
@@ -2584,13 +2500,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     }
 
     fn submit_segments(
+        stage: &submission::SubmissionGate,
         queue: &wgpu::Queue,
         segments: Vec<wgpu::CommandBuffer>,
         encoder: wgpu::CommandEncoder,
         recording: Option<&mut CommandRecording>,
         output_clock: Option<Clock>,
         (direct_commands, prepared_draws): (u32, u32),
-    ) {
+    ) -> bool {
         let observed = recording.is_some();
         let output = Clock::stop(output_clock);
         let clock = Clock::start(observed);
@@ -2598,7 +2515,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let finish = Clock::stop(clock);
         let command_buffers = segments.len() + 1;
         let clock = Clock::start(observed);
-        queue.submit(segments.into_iter().chain(std::iter::once(trailing)));
+        if stage
+            .send(queue, segments.into_iter().chain(std::iter::once(trailing)))
+            .is_none()
+        {
+            return false;
+        }
         let submit = Clock::stop(clock);
         if let Some(recording) = recording {
             recording.output = output;
@@ -2608,6 +2530,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             recording.direct_commands += direct_commands;
             recording.prepared_draws += prepared_draws;
         }
+        true
     }
 
     fn finish_encoded(
@@ -2676,7 +2599,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         command_recording::count_draws(observed);
         if makes_up {
             let site = self.prepared.capabilities().site();
-            between::Between::ready(&mut self.making_up.by, (site, &self.queue), surface);
+            between::Between::ready(
+                &mut self.making_up.by,
+                (site, &self.queue, &self.gate),
+                surface,
+            );
         }
         let canvas = self.making_up.by.as_ref().map(between::Between::canvas);
         let (surface_presented, surface_error) = presentation::encode_surface_pass(
@@ -2787,24 +2714,50 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 }
             }
         }
-        if let Some(frame) = slot.timing.queries.pending_frame() {
-            self.track_frame_counters(frame.submission_order);
-        }
         let stamp = self
             .admission_trace
             .as_mut()
             .map(|trace| trace.callback_stamp(self.generation, self.next_submission_order));
         let finished = self.governor_finished();
         let slot = &mut self.active.slots[slot_index];
-        slot.render_done.store(false, Ordering::Release);
-        Self::submit_segments(
+        if !Self::submit_segments(
+            &self.gate,
             &self.queue,
             segments,
             encoder,
             sample.command_recording.as_deref_mut(),
             output_clock,
             (direct_commands, prepared_draws),
-        );
+        ) {
+            if let Some(index) = capture_slot
+                && let Some(tap) = self.submitted_capture.as_mut()
+            {
+                tap.abandon(index);
+            }
+            if slot
+                .timing
+                .queries
+                .cancel_unsubmitted(self.generation)
+                .map_err(|error| FrameError::gpu("cancel frame at submission", error))?
+            {
+                self.timing_stats.gathered += 1;
+                self.timing_stats
+                    .refuse(crate::timing::TimingRefusal::Discarded);
+            }
+            self.invalidate_history();
+            self.dropped_views = self.dropped_views.saturating_add(1);
+            if self.presenter.is_some() && surface_presented {
+                self.dropped_surface = self.dropped_surface.saturating_add(1);
+            }
+            report.dropped_view = true;
+            report.made_up = false;
+            report.wall = wall_start.elapsed();
+            return Ok(());
+        }
+        slot.render_done.store(false, Ordering::Release);
+        if let Some(frame) = slot.timing.queries.pending_frame() {
+            self.track_frame_counters(frame.submission_order);
+        }
         let native = native.map(|native| {
             let (completion, segment) = native.submitted(
                 self.generation,
@@ -3031,7 +2984,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     fn flush_staged_uploads(&mut self) -> Result<(), FrameError> {
         self.check_native_completion()?;
-        tokens::staging_flush::flush(&self.queue);
+        if self.gate.permitted() {
+            tokens::staging_flush::flush(&self.queue);
+        }
         Ok(())
     }
 }

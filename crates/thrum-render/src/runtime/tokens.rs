@@ -391,6 +391,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> EncodedFrame<'_, W, V> {
         mut self,
         surface: Option<&SurfaceOutput<'_>>,
     ) -> Result<DriveReport, FrameError> {
+        if self
+            .ready
+            .as_ref()
+            .is_some_and(|ready| !ready.host.gate.permitted())
+        {
+            return Ok(self.cancel_background());
+        }
         if let Some(mut ready) = self.ready.take() {
             ready.recorded.surface_wait = self.encoded_at.elapsed();
             ready.host.finish_encoded(

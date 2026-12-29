@@ -366,6 +366,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.device_capabilities().pool().retire();
         self.retire_device_timings();
         self.ticks.retire_device();
+        self.gate.retire_device();
         let discarded = self.pending_frames().saturating_add(self.completed.len());
         self.dropped_reports = self
             .dropped_reports

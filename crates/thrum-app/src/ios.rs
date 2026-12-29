@@ -548,14 +548,25 @@ impl<G: MobileGame> Shell<G> {
         Ok(())
     }
 
+    fn revoke_foreground(&mut self) {
+        self.signals.background.store(true, Ordering::Release);
+        stop_display_link();
+        self.pending_target = None;
+        self.restore = false;
+        // A pending view has not joined UIKit. Release its layer before
+        // dropping the window so a late reply cannot install it while away.
+        if let Some((window, surface)) = self.pending_install.take() {
+            drop(surface);
+            drop(window);
+        }
+        self.release_surface();
+    }
+
     fn suspend(&mut self) -> Result<(), String> {
         if self.state == State::Suspended {
             return Ok(());
         }
-        stop_display_link();
-        self.signals.background.store(true, Ordering::Release);
-        self.pending_target = None;
-        self.release_surface();
+        self.revoke_foreground();
         self.clear_input()?;
         self.policy.request(true);
         self.state = State::Suspended;
@@ -1160,12 +1171,14 @@ impl<G: MobileGame> Shell<G> {
         Ok(())
     }
 
-    fn fail(&mut self, event_loop: &ActiveEventLoop, error: String) {
+    fn fail(&mut self, _event_loop: &ActiveEventLoop, error: String) {
+        self.revoke_foreground();
+        self.state = State::Suspended;
+        self.tell_controls();
         if let Some(name) = self.options.witness {
             witness::write_fault(name, &error);
         }
         self.error = Some(error);
-        event_loop.exit();
     }
 
     /// Time one UIKit callback; a long one would show UIKit waiting.
@@ -1178,6 +1191,9 @@ impl<G: MobileGame> Shell<G> {
         kind: &'static str,
         run: impl FnOnce(&mut Self, &ActiveEventLoop) -> Result<(), String>,
     ) {
+        if self.error.is_some() {
+            return;
+        }
         let start = Instant::now();
         // A held section or an outstanding recovery: a UIKit callback that
         // waited on the owner would show here.
@@ -1288,11 +1304,8 @@ impl<G: MobileGame> ApplicationHandler<ShellEvent> for Shell<G> {
             }
             return;
         }
-        self.timed(event_loop, "window", |shell, event_loop| match event {
-            WindowEvent::CloseRequested => {
-                event_loop.exit();
-                Ok(())
-            }
+        self.timed(event_loop, "window", |shell, _| match event {
+            WindowEvent::CloseRequested => shell.suspend(),
             WindowEvent::Touch(touch) => shell.touch(
                 touch.id,
                 touch.phase,

@@ -5,7 +5,7 @@ use super::super::{
     SlotState, SurfaceOutput,
     tests::{StaticScene, StaticWorld, sample},
 };
-use super::TickSubmissionPermission;
+use super::SubmissionLease;
 use crate::{
     capabilities::DeviceContext, extract::SourceTick, present::SurfaceProfile,
     synthetic::SyntheticScene,
@@ -423,6 +423,7 @@ enum Decision {
     Grant,
     RefuseEntry,
     RefuseConfirmation,
+    AfterEncoding,
 }
 
 struct Permission {
@@ -430,7 +431,19 @@ struct Permission {
     mail: Arc<Mutex<Mailbox>>,
 }
 
-impl TickSubmissionPermission for Permission {
+impl SubmissionLease for Permission {
+    fn permits_frame(&self) -> bool {
+        let mut decision = self.decision.lock().expect("test permission decision");
+        match *decision {
+            Decision::Grant => true,
+            Decision::AfterEncoding => {
+                *decision = Decision::RefuseConfirmation;
+                true
+            }
+            Decision::RefuseEntry | Decision::RefuseConfirmation => false,
+        }
+    }
+
     fn with_entry(&self, record: &mut dyn FnMut(&dyn Fn() -> bool)) {
         let decision = *self.decision.lock().expect("test permission decision");
         self.mail
@@ -472,7 +485,7 @@ fn tick_stage_lifecycle_permission_capture_without_rendering_and_timing() {
         let oracle = Oracle::seeded(0);
 
         let permission = Arc::new(Mutex::new(Decision::Grant));
-        f.host.set_tick_submission_permission(Box::new(Permission {
+        f.host.set_submission_lease(Box::new(Permission {
             decision: Arc::clone(&permission),
             mail: Arc::clone(&f.mail),
         }));
@@ -745,5 +758,63 @@ fn tick_stage_lifecycle_and_tick_stage_world_change_across_device_replacement() 
         let post = f.host.world().post_from_world(1);
         drop(f.host.advance(Duration::ZERO).unwrap());
         f.expect_answers(&[Oracle::seeded(frame.tick).answer(post)]);
+    });
+}
+
+#[test]
+fn foreground_revocation_blocks_a_recorded_frame_and_keeps_history_usable() {
+    pollster::block_on(async {
+        let Some(mut f) = Fixture::new("foreground_revocation").await else {
+            return;
+        };
+        f.attach(true);
+        f.draw();
+        f.finish_view();
+        let decision = Arc::new(Mutex::new(Decision::Grant));
+        f.host.set_submission_lease(Box::new(Permission {
+            decision: Arc::clone(&decision),
+            mail: Arc::clone(&f.mail),
+        }));
+        crate::timestamp_permit::hold();
+        f.host.set_timing_requested(true);
+        for refusing in [Decision::RefuseConfirmation, Decision::AfterEncoding] {
+            let flushes = crate::runtime::tokens::staging_flush::attempts();
+            let output = SurfaceOutput {
+                view: &f.drawable,
+                extent: PROFILE.extent,
+            };
+            let before = f.host.next_submission_order;
+            let encoded = f
+                .host
+                .advance(Duration::ZERO)
+                .unwrap()
+                .encode_scene()
+                .unwrap();
+            assert!(encoded.can_acquire_surface());
+            *decision.lock().unwrap() = refusing;
+            let report = encoded.submit(Some(&output)).unwrap();
+            assert!(report.dropped_view && !report.submitted && !report.surface_presented);
+            assert_eq!(f.host.next_submission_order, before);
+            assert_eq!(f.host.pending_frames(), 0);
+            assert_eq!(crate::runtime::tokens::staging_flush::attempts(), flushes);
+            assert_eq!(
+                f.host.render_view().history_reset_pending,
+                crate::runtime::ViewDiscontinuity::CameraCut
+            );
+            *decision.lock().unwrap() = Decision::Grant;
+            f.draw();
+            f.finish_view();
+            assert_eq!(f.host.next_submission_order, before + 1);
+        }
+        let flushes = crate::runtime::tokens::staging_flush::attempts();
+        let held = f
+            .host
+            .advance(Duration::ZERO)
+            .unwrap()
+            .encode_scene()
+            .unwrap();
+        *decision.lock().unwrap() = Decision::RefuseEntry;
+        drop(held);
+        assert_eq!(crate::runtime::tokens::staging_flush::attempts(), flushes);
     });
 }

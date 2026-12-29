@@ -293,6 +293,7 @@ thrum-render	runtime::tests::submitted_capture::surface_resize_admits_only_the_c
 thrum-render	runtime::tests::without_rendering::authority_only_pause_drains_backlog_and_preserves_resume_refusal_and_overload	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::without_rendering::destroyed_device_with_pending_work_does_not_block_authority_or_touch_presentation	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::without_rendering::invalid_time_and_partial_world_failure_do_not_repeat_committed_ticks	feature:thrum-render:creation-counters, workspace
+thrum-render	runtime::tick::tests::foreground_revocation_blocks_a_recorded_frame_and_keeps_history_usable	workspace, feature:thrum-render:creation-counters
 thrum-render	runtime::tick::tests::tick_stage_admission_answers_exactly_with_and_without_a_view	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tick::tests::tick_stage_lifecycle_and_tick_stage_world_change_across_device_replacement	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tick::tests::tick_stage_lifecycle_outstanding_submissions_refuse_at_the_bound_and_retry	feature:thrum-render:creation-counters, workspace

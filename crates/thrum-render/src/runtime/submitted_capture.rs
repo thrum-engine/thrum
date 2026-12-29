@@ -668,7 +668,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.check_native_completion()?;
         if let Some(tap) = self.retired_capture.iter_mut().find(|tap| tap.pending()) {
             let before = tap.omitted;
-            let result = tap.try_image(&self.device, &self.queue, self.generation);
+            let result = tap.try_image(&self.device, &self.queue, self.generation, &mut self.gate);
             if let Some(active) = &mut self.submitted_capture {
                 active.omitted += tap.omitted - before;
                 tap.trim_retired(&mut active.spare_timers);
@@ -689,7 +689,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         {
             return Err(FrameError::InvalidState("retired capture generation"));
         }
-        tap.try_image(&self.device, &self.queue, self.generation)
+        tap.try_image(&self.device, &self.queue, self.generation, &mut self.gate)
     }
 
     /// Return a writer's CPU lease to the bounded pool that issued it.
@@ -941,7 +941,11 @@ impl Tap {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         generation: u64,
+        stage: &mut super::submission::SubmissionGate,
     ) -> Result<Option<SubmittedImage>, FrameError> {
+        if !stage.resume(queue) {
+            return Ok(None);
+        }
         let tap = self;
         if let Some(segment) = tap
             .slots
@@ -977,7 +981,7 @@ impl Tap {
                         .map_err(|e| FrameError::gpu("copy timestamp resolution", e))?;
                 }
             }
-            queue.submit([encoder.finish()]);
+            stage.resolve(queue, encoder);
         }
         let oldest = tap
             .slots

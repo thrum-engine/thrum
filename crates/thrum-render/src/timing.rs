@@ -1185,6 +1185,20 @@ impl GpuTimings {
         self.discard_recorded(generation).map(|_| ())
     }
 
+    /// The finished command buffer was dropped without reaching the queue.
+    /// Forget its callback mailbox before reusing these timestamps.
+    pub(crate) fn cancel_unsubmitted(&mut self, generation: u64) -> Result<bool, TimingError> {
+        self.check_generation(generation)?;
+        if let Some(batch) = &mut self.enabled
+            && matches!(batch.phase, Phase::Rendering)
+        {
+            batch.completion = Completion::new();
+            batch.phase = Phase::Recording;
+            batch.frame = None;
+        }
+        self.discard_recorded(generation)
+    }
+
     pub(crate) fn discard_recorded(&mut self, generation: u64) -> Result<bool, TimingError> {
         self.check_generation(generation)?;
         let Some(enabled) = &mut self.enabled else {

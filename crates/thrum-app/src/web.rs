@@ -386,7 +386,7 @@ where
     }
     prepared
         .host
-        .set_tick_submission_permission(Box::new(pipelines::WholeTicks));
+        .set_submission_lease(Box::new(pipelines::WholeTicks));
     Ok(WebShell {
         canvas,
         adapter_name: gpu.adapter_name,
