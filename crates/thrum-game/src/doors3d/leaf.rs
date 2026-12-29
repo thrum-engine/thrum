@@ -247,7 +247,7 @@ impl Row {
         let door = &self.door;
         let there = if door.wanted { Num::ONE } else { Num::ZERO };
         let shuts = door.wanted && door.shuts_after.is_some();
-        door.share == there && !shuts && !door.yields
+        door.share == there && (!door.wanted || door.is_open()) && !shuts && !door.yields
     }
 
     /// The leaf's own transform when it has had this share of its time.
@@ -320,6 +320,25 @@ impl Row {
         } else {
             Num::ZERO
         };
+        // A later edit can remove the wall. Keep the existing pose when
+        // measuring the rest of the swing against the longer arc.
+        if self.door.wanted && self.door.share == 1 && !self.door.is_open() {
+            let gone = self.door.gone(self.door.share);
+            let room = self.free(level);
+            if room > self.door.most {
+                self.door.most = room;
+                let (mut low, mut high) = (Num::ZERO, Num::ONE);
+                for _ in 0..22 {
+                    let mid = (low + high) / 2;
+                    if self.door.gone(mid) > gone {
+                        high = mid;
+                    } else {
+                        low = mid;
+                    }
+                }
+                self.door.share = low;
+            }
+        }
         let before = self.door.share;
         let mut stopped = None;
         if before != there {
@@ -336,15 +355,27 @@ impl Row {
             // It comes as near as it can, to an eighth of a step.
             for part in [8, 4, 2, 1] {
                 let next = before + (there - before).clamp(-most, most) * Num::from(part) / 8;
-                stopped = self.met(near, before, next);
+                stopped = if self.door.wanted && self.door.most == 0 {
+                    Some(What::Thing)
+                } else {
+                    self.met(near, before, next)
+                };
                 if stopped.is_none() {
                     self.door.share = next;
                     break;
                 }
             }
-            self.wait(stopped, dt, used);
+            if before == 0 && self.door.share > 0 && !self.door.burst {
+                self.say(DoorUse::Opened, used);
+            }
             self.door.posed = self.own(self.door.share);
             self.place();
+        }
+        if self.door.wanted && self.door.share == 1 && !self.door.is_open() {
+            stopped = Some(What::Thing);
+        }
+        if before != there || stopped.is_some() {
+            self.wait(stopped, dt, used);
         }
         if self.door.share == 0 && before > 0 {
             self.door.burst = false;
@@ -354,7 +385,7 @@ impl Row {
         let kept = near.iter().any(inside);
         // As far open as it goes, whether a wall that is a body stops it or one of the level.
         let held = stopped.is_some_and(|what| what != What::Person);
-        let stays = self.door.share == 1 || held && self.door.is_open();
+        let stays = (self.door.share == 1 || held) && self.door.is_open();
         if self.door.wanted && stays && !kept {
             self.door.stood += dt;
             let after = self.door.shuts_after;
@@ -476,6 +507,10 @@ impl Row {
     fn choose_side(&mut self, level: &Level3d<'_>) {
         if !matches!(self.door.goes, Goes::Swings(_)) {
             self.door.most = Num::ONE;
+            return;
+        }
+        if matches!(self.door.goes,Goes::Swings(turns) if turns==0) {
+            self.door.most = Num::ZERO;
             return;
         }
         self.door.most = self.free(level);
@@ -744,8 +779,6 @@ fn hear(rows: &mut [Row], index: usize, used: &mut Emit<'_, DoorUsed3d>) {
         }
         if burst && !rows[index].door.is_open() {
             say(by, DoorUse::Burst);
-        } else if was_shut {
-            say(by, DoorUse::Opened);
         }
     }
     for index in [Some(index), twin].into_iter().flatten() {

@@ -757,3 +757,26 @@ fn a_door_without_its_step_or_its_collider_is_refused() -> Result {
     assert_eq!(game.step().expect_err("no collider").code(), "T0634");
     Ok(())
 }
+
+#[test]
+fn wall_blocked_swing_reports_one_jam_and_stays_shut() -> Result {
+    let mut game = started(&[
+        (vec3(0, 1.1, -0.17), vec3(1.2, 2.2, 0.2)),
+        (vec3(0, 1.1, 0.17), vec3(1.2, 2.2, 0.2)),
+    ]);
+    let leaf = hang(&mut game, 0.0, &Door3d::swings().one_way());
+    ask(&mut game, leaf, Asks::Open(SOUTH));
+    game.step_ticks(180)?;
+    let door = door(&game, leaf);
+    let events = heard(&game);
+    assert!(door.is_shut() && !door.is_open(), "{events:?}");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|&&how| how == DoorUse::Blocked)
+            .count(),
+        1
+    );
+    assert!(!events.contains(&DoorUse::Opened));
+    Ok(())
+}

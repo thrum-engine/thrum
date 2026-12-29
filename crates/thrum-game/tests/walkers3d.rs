@@ -385,10 +385,17 @@ fn what_waits_is_part_of_the_world() -> Result {
         format!("{ground:?}").matches("Changed {").count()
     };
     assert!(waits(&game) > 0, "nothing waits");
+    let handoff = game.__take_reload_handoff()?;
+    let (mut reloaded, kept, refusal, ..) = new_game(&posts).__start_for_reload(&handoff)?;
+    assert!(kept, "{refusal:?}");
+    assert_eq!(waits(&game), waits(&reloaded));
     game.start_recording()?;
     let mut seen = Vec::new();
     for _ in 0..90 {
         game.step()?;
+        reloaded.step()?;
+        assert_eq!(game.digest(), reloaded.digest());
+        assert_eq!(at(&game, who), at(&reloaded, who));
         seen.push(game.digest());
     }
     assert_eq!(waits(&game), 0);

@@ -598,7 +598,8 @@ impl Scratch {
                 let left = person && moved || row.strayed;
                 let near = person
                     && from_point(spot.at).distance(target) < walker.short.max(row.meets) + FOLLOWS
-                    && !(gates.near(spot.at) && gates.part(from_point(spot.at), target));
+                    && !(gates.near(spot.at)
+                        && gates.part(from_point(spot.at), target, [row.radius, row.height]));
                 if !left || near {
                     continue;
                 }
@@ -902,7 +903,7 @@ impl Scratch {
             return;
         }
         for ((_, walker, ..), row) in walkers.iter_mut().zip(&mut self.rows) {
-            row.barred = gates.barred(&mut walker.doors, tick.number().0);
+            row.barred = gates.barred(&mut walker.doors, tick.number().0, [row.radius, row.height]);
         }
     }
 
@@ -928,6 +929,7 @@ impl Scratch {
                 who,
                 at: at.position,
                 girth: row.radius,
+                height: row.height,
                 corners: &row.corners,
                 crossed: row.crossed,
                 passed: Seconds::lit(1.0) * (tick.dt() * i32::try_from(row.ticks).unwrap_or(1)),
@@ -996,7 +998,7 @@ impl Scratch {
                 // A shut leaf is a wall in ground that goes on beneath it.
                 let keeps = row.keeps.filter(|_| gates.near(spot.at));
                 Some(
-                    match keeps.and_then(|keeps| gates.stops(keeps, spot.at, to.at)) {
+                    match keeps.and_then(|keeps| gates.stops([keeps, row.height], spot.at, to.at)) {
                         Some(short) => land.slide(spot, short),
                         None => to,
                     },
@@ -1037,7 +1039,12 @@ impl Scratch {
                 let to = place.at + point(give);
                 let row = &self.rows[index];
                 let given = ground.ground(row.sort).slide(*place, to);
-                if !(row.keeps.is_some() && gates.part(from_point(place.at), from_point(given.at)))
+                if !(row.keeps.is_some()
+                    && gates.part(
+                        from_point(place.at),
+                        from_point(given.at),
+                        [row.radius, row.height],
+                    ))
                 {
                     *place = given;
                 }

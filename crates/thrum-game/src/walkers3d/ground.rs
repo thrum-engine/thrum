@@ -647,14 +647,18 @@ impl WalkersGround3d {
         if self.derived.iter().all(Option::is_some) {
             return;
         }
-        let stands = self.stands();
+        self.rebuild(level, &self.stands(), executor);
+    }
+
+    fn rebuild(&mut self, level: &Level3d<'_>, stands: &Stands, executor: Option<Executor>) {
+        self.derived.resize_with(self.memory.sorts.len(), || None);
         for index in 0..self.memory.sorts.len() {
             if self.derived[index].is_some() {
                 continue;
             }
             let sort = &self.memory.sorts[index];
             let agent = sort.agent;
-            let land = Land::new(level, &sort.on, &stands);
+            let land = Land::new(level, &sort.on, stands);
             let was = |tile: [i32; 2]| {
                 let mut changed = self.memory.changed.iter();
                 changed.find(|it| usize::from(it.sort) == index && it.tile == tile)
@@ -844,7 +848,10 @@ impl WalkersGround3d {
         if places.is_empty() {
             return;
         }
-        self.ready(before.0, None);
+        // The resource may just have been decoded. Rebuild the old
+        // polygons from the old obstacles, even if the caller has already
+        // recorded the new gates or boxes in memory.
+        self.rebuild(before.0, before.1, None);
         let Self { memory, derived } = self;
         for (index, sort) in memory.sorts.iter().enumerate() {
             let derived = derived[index].as_ref().expect("the ground is ready");
@@ -1512,12 +1519,22 @@ impl Data for WalkersGround3d {
     fn hand_over(&self, level: &Level3d<'_>) -> Vec<Vec<u8>> {
         let stands = self.stands();
         let mut tiles = Vec::new();
-        for (sort, derived) in self.memory.sorts.iter().zip(&self.derived) {
+        for (index, (sort, derived)) in self.memory.sorts.iter().zip(&self.derived).enumerate() {
             let Some(derived) = derived else { continue };
             let agent = sort.agent;
             let land = Land::new(level, &sort.on, &stands);
             tiles.extend(sort.made.iter().filter_map(|&made| {
                 let tile = turned(made);
+                // Pending repair already travels in the authority image.
+                // Its former shape must never be sold under the new key.
+                if self
+                    .memory
+                    .changed
+                    .iter()
+                    .any(|change| usize::from(change.sort) == index && change.tile == tile)
+                {
+                    return None;
+                }
                 let id = land.price(&agent, tile).1;
                 Some(derived.ground.tile(tile)?.to_stored(id))
             }));
@@ -1551,5 +1568,75 @@ impl Data for WalkersGround3d {
             "sorts": sorts,
             "crates_at_rest": self.memory.boxes.iter().filter(|crated| crated.rests).count(),
         })
+    }
+}
+
+#[cfg(test)]
+mod repair_tests {
+    use super::*;
+    use crate::{Game, Ground as Floor, Scene, vec3};
+    fn made(level: &Level3d<'_>) -> WalkersGround3d {
+        let mut ground = WalkersGround3d::default();
+        let sort = ground.sort_of(num(0.3), num(1.8), &[None; 4]).unwrap();
+        ground.settle_doors(level, &[(Entity(42), [vec3(2, -1, 2), vec3(4, 3, 4)])]);
+        ground.ready(level, None);
+        let stands = ground.stands();
+        let tile = [0, 0];
+        let which = &ground.memory.sorts[sort];
+        let id = Land::new(level, &which.on, &stands)
+            .price(&which.agent, tile)
+            .1;
+        ground.lay(level, &stands, sort, &[(tile, id)], None);
+        assert!(!ground.memory.sorts[0].made.is_empty());
+        ground
+    }
+    fn courier() -> crate::TestGame {
+        Game::new("Courier")
+            .scene(|s: &mut Scene| s.ground(Floor::flat().on(Layer::new("ground"))))
+            .test()
+            .unwrap()
+    }
+    #[test]
+    fn a_reloaded_gate_uses_its_last_tile_until_repairs_are_paid_for() {
+        let game = courier();
+        let level = game.level3d();
+        let mut old = made(&level);
+        let mut restored = WalkersGround3d {
+            memory: old.memory.clone(),
+            derived: Vec::new(),
+        };
+        for ground in [&mut old, &mut restored] {
+            ground.settle_doors(&level, &[]);
+        }
+        assert_eq!(old.memory.changed.len(), 1);
+        assert_eq!(old.memory.changed.len(), restored.memory.changed.len());
+        for (a, b) in old.memory.changed.iter().zip(&restored.memory.changed) {
+            assert_eq!(a.tile, b.tile);
+            assert!(
+                a.id == b.id && a.was.to_bytes() == b.was.to_bytes(),
+                "the old gate disappeared before the repair"
+            );
+        }
+    }
+    #[test]
+    fn ground_waiting_for_repairs_cannot_be_handed_over_as_mended() {
+        let game = courier();
+        let level = game.level3d();
+        let mut ground = made(&level);
+        ground.settle_doors(&level, &[]);
+        let changed = &ground.memory.changed[0];
+        let sort = &ground.memory.sorts[0];
+        let agent = sort.agent;
+        let tile = changed.tile;
+        let stands = ground.stands();
+        let land = Land::new(&level, &sort.on, &stands);
+        let current = land.price(&agent, tile).1;
+        let expected = TileBuilder::default().build(land.level, &agent, tile);
+        assert_ne!(current, changed.id);
+        assert!(expected.to_bytes() != changed.was.to_bytes());
+        assert!(!ground.hand_over(&level).iter().any(|bytes| {
+            NavTile::from_stored(&agent, tile, current, bytes)
+                .is_ok_and(|tile| tile.to_bytes() != expected.to_bytes())
+        }));
     }
 }

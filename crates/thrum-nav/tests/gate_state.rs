@@ -274,3 +274,19 @@ fn a_leaf_changes_no_tile_and_a_box_that_reaches_out_does() {
         Vec::<[i32; 2]>::new()
     );
 }
+
+#[test]
+fn one_stalled_opening_can_admit_only_the_short_thin_capsule() {
+    use thrum_nav::{NavPortalState, TravelState};
+    let n = Number::literal;
+    let gate = NavPortalState {
+        clear_width: n(0.75),
+        clear_height: n(1.6),
+        travel_state: TravelState::Blocked,
+        obstacle_revision: 17,
+    };
+    assert!(gate.admits(n(0.375), n(1.6)));
+    assert!(!gate.admits(n(0.38), n(1.6)));
+    assert!(!gate.admits(n(0.3), n(1.7)));
+    assert!(!gate.admits(n(0.3), n(0.1)));
+}

@@ -409,7 +409,7 @@ impl Door3d {
     /// fn safe(doors: Query<&Door3d>) -> bool { doors.iter().all(|door| door.is_shut()) }
     /// ```
     pub fn is_shut(&self) -> bool {
-        self.share == 0
+        self.gone(self.share) == 0
     }
 
     /// Whether somebody can walk through.
@@ -447,6 +447,40 @@ impl Door3d {
         match self.goes {
             Goes::Swings(turns) => (CLEARS / turns.abs().max(num(0.01))).min(NEARLY),
             Goes::Slides | Goes::Lifts => NEARLY,
+        }
+    }
+
+    /// Geometry made available to every agent, irrespective of how it
+    /// intends to use the opening. The projection of a swing onto the sill
+    /// stops occluding the opening at a quarter turn.
+    pub(crate) fn portal(&self) -> thrum_nav::NavPortalState {
+        use thrum_nav::TravelState;
+        let width = self.way.half * 2;
+        let height = self.way.height;
+        let gone = self.gone(self.share);
+        let (width, height) = match self.goes {
+            Goes::Swings(turns) => {
+                let angle = Angle::turns((turns.abs() * gone).min(num(0.25)));
+                (width * (Num::ONE - angle.cos().max(0)), height)
+            }
+            Goes::Slides => (width * gone, height),
+            Goes::Lifts => (width, height * gone),
+        };
+        let travel_state = if self.jammed {
+            TravelState::Blocked
+        } else if self.opens() && self.share < 1 {
+            TravelState::Opening
+        } else if !self.opens() && self.share > 0 {
+            TravelState::Closing
+        } else {
+            TravelState::Still
+        };
+        let geometry = u64::from(width.0.to_bits()) << 32 | u64::from(height.0.to_bits());
+        thrum_nav::NavPortalState {
+            clear_width: width.0,
+            clear_height: height.0,
+            travel_state,
+            obstacle_revision: geometry.rotate_left(2) ^ travel_state as u64,
         }
     }
 
@@ -641,4 +675,25 @@ pub fn step(
     posts: Doorposts<'_>,
 ) -> Result {
     leaf::step(&mut leaves, &bodies, posts)
+}
+
+#[cfg(test)]
+mod portal_tests {
+    use super::*;
+    #[test]
+    fn the_same_lift_is_clear_for_one_character_and_a_wall_for_another() {
+        let mut door = Door3d::lifts();
+        door.way.half = num(0.45);
+        door.way.height = num(2.4);
+        let closed = door.portal();
+        door.share = num(0.5);
+        door.wanted = true;
+        let half = door.portal();
+        assert_ne!(half.obstacle_revision, closed.obstacle_revision);
+        assert!(half.admits(num(0.25).0, num(1.1).0));
+        assert!(!half.admits(num(0.25).0, num(1.8).0));
+        assert!(!half.admits(num(0.5).0, num(1.1).0));
+        door.share = Num::ONE;
+        assert!(door.portal().admits(num(0.25).0, num(1.8).0));
+    }
 }

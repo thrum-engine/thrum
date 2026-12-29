@@ -15,6 +15,7 @@ mod input;
 mod mesh;
 mod overlay;
 mod poly;
+mod portal;
 mod query;
 mod raster;
 mod region;
@@ -41,6 +42,7 @@ pub use overlay::{
     LinkFault, OverlayGate, OverlayGeometry, OverlayLink, OverlayLinkState, OverlayPolygon,
     OverlayRoute, OverlayTile, OverlayTileState,
 };
+pub use portal::{NavPortalState, TravelState};
 pub use query::{
     GateCrossing, LinkStep, NavPath, NavPoint, NearLink, NextCorner, PathOutcome, Stale,
 };

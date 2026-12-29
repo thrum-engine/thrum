@@ -103,14 +103,15 @@ impl Hand {
     }
 
     /// Whether a door is of no use to him, however long he stands at it.
-    fn gives_up(&self, door: &Door3d) -> bool {
+    fn gives_up(&self, gate: &Gate, size: [Num; 2]) -> bool {
+        let door = &gate.door;
         match self.does {
             Does::Passes => false,
-            Does::Leaves => !door.is_open(),
+            Does::Leaves => !gate.admits(size),
             Does::Opens => {
-                !door.is_open() && (door.is_locked() && !self.unlocks || door.is_jammed())
+                !gate.admits(size) && (door.is_locked() && !self.unlocks || door.is_jammed())
             }
-            Does::Forces => !door.is_open() && door.is_jammed(),
+            Does::Forces => !gate.admits(size) && door.is_jammed(),
         }
     }
 
@@ -208,6 +209,7 @@ pub(super) struct Gate {
     pub(super) entity: Entity,
     pub(super) door: Door3d,
     way: Doorway,
+    portal: thrum_nav::NavPortalState,
     /// The number its ground has.
     number: u16,
 }
@@ -233,6 +235,7 @@ impl Gates {
                     entity,
                     door: *door,
                     way: *door.doorway()?,
+                    portal: door.portal(),
                     number: 0,
                 })
             })
@@ -263,17 +266,29 @@ impl Gates {
     }
 
     /// The doors that are walls to somebody, forgetting what he found out about the others.
-    pub(super) fn barred(&self, hand: &mut Hand, now: u64) -> Barred {
+    pub(super) fn barred(&self, hand: &mut Hand, now: u64, size: [Num; 2]) -> Barred {
         if hand.does == Does::Leaves {
-            let shut = self.0.iter().filter(|gate| !gate.door.is_open());
+            let shut = self.0.iter().filter(|gate| !gate.admits(size));
             return sorted(shut.map(|gate| gate.number));
         }
         let mut barred = Vec::new();
+        if !hand.passes() {
+            for gate in &self.0 {
+                if gate.way.half < size[0]
+                    || gate.way.height < size[1]
+                    || (gate.door.is_open()
+                        && gate.portal.travel_state == thrum_nav::TravelState::Still
+                        && !gate.admits(size))
+                {
+                    barred.push(gate.number);
+                }
+            }
+        }
         for index in 0..hand.tried.len() {
             let Some((door, until)) = hand.tried[index] else {
                 continue;
             };
-            let gate = self.get(door).filter(|gate| hand.gives_up(&gate.door));
+            let gate = self.get(door).filter(|gate| hand.gives_up(gate, size));
             // A tick that is long past or far ahead is from before a save was loaded.
             let holds = now < until && until - now <= 10_000;
             if let Some(gate) = gate.filter(|_| holds) {
@@ -335,17 +350,18 @@ impl Gates {
     }
 
     /// Whether a leaf that is not open lies between two places.
-    pub(super) fn part(&self, from: Vec3, to: Vec3) -> bool {
-        let mut shut = self.0.iter().filter(|gate| !gate.door.is_open());
+    pub(super) fn part(&self, from: Vec3, to: Vec3, size: [Num; 2]) -> bool {
+        let mut shut = self.0.iter().filter(|gate| !gate.admits(size));
         shut.any(|gate| gate.crosses(from, to).is_some())
     }
 
     /// Where somebody comes to who would go from one place to another, as he goes through no leaf that is
     /// not open. Nothing where none is in his way.
-    pub(super) fn stops(&self, girth: Num, from: Vector3, to: Vector3) -> Option<Vector3> {
+    pub(super) fn stops(&self, size: [Num; 2], from: Vector3, to: Vector3) -> Option<Vector3> {
+        let girth = size[0];
         let mut at = from_point(to);
         let mut stopped = false;
-        for gate in self.0.iter().filter(|gate| !gate.door.is_open()) {
+        for gate in self.0.iter().filter(|gate| !gate.admits(size)) {
             let faces = gate.way.faces();
             let before = level(from_point(from) - gate.way.sill);
             let now = level(at - gate.way.sill);
@@ -414,6 +430,7 @@ pub(super) struct Comer<'a> {
     pub(super) who: Entity,
     pub(super) at: Vec3,
     pub(super) girth: Num,
+    pub(super) height: Num,
     pub(super) corners: &'a [Vector3],
     pub(super) crossed: Option<Crossed>,
     /// How long it is since he last had a turn.
@@ -452,7 +469,7 @@ impl Gates {
                 how,
             });
         };
-        if gate.door.is_open() {
+        if gate.admits([comer.girth, comer.height]) {
             hand.at = None;
             if crossed.far < HOLDS {
                 if door.opens() {
@@ -554,6 +571,10 @@ impl Gates {
 }
 
 impl Gate {
+    fn admits(&self, [radius, height]: [Num; 2]) -> bool {
+        self.portal.admits(radius.0, height.0)
+    }
+
     /// The box whose ground is the doorway's own.
     fn corners(&self) -> [Vec3; 2] {
         let way = &self.way;
