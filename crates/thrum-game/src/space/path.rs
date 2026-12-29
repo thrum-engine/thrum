@@ -1,3 +1,5 @@
+pub(crate) mod edit;
+
 #[cfg(not(thrum_flat))]
 use crate::{Transform3d, Vec3};
 use std::{

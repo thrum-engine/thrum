@@ -162,7 +162,7 @@ pub use level3d::{
     MapAsset, Noise, Plants, Soil, SoilAsset, Terrain, Touched3d, Water, WaterAt,
 };
 pub use list::List;
-pub use number::{Num, Vec2, num, vec2};
+pub use number::{Num, Rect, Vec2, num, vec2};
 pub use physics::{Body2d, Contact2d, ContactKind, Physics2d};
 #[cfg(not(thrum_flat))]
 pub use physics3d::{
@@ -189,9 +189,12 @@ pub use sound::{
     PlayingMusic, RainOn, ShownSound, Sound, SoundAsset, SoundSpot, SoundingEntity, Unheard,
     UnheardSound,
 };
+pub use space::path::edit::Moving2d;
+#[cfg(not(thrum_flat))]
+pub use space::path::edit::Moving3d;
 pub use space::{
-    CellSize, Collider2d, Found, Hit, Layer, Layers, Motion, Move2d, Moved2d, Near, Rect, Side,
-    Space2d, SpaceLoan, Swept,
+    CellSize, Collider2d, Found, Hit, Layer, Layers, Motion, Move2d, Moved2d, Near, Side, Space2d,
+    SpaceLoan, Swept,
 };
 #[cfg(not(thrum_flat))]
 pub use space3d::{
@@ -205,9 +208,7 @@ pub use space3d::{
 /// ```
 pub use thrum_derive::Command;
 pub use time::{Cooldown, PhaseClock, Seconds, Tick, TickNumber, Timer, seconds};
-#[cfg(not(thrum_flat))]
-pub use transform::Moving3d;
-pub use transform::{Angle, Moving2d, Rot3, Transform2d, Transform3d, Vec3, vec3};
+pub use transform::{Angle, Rot3, Transform2d, Transform3d, Vec3, vec3};
 #[cfg(not(thrum_flat))]
 pub use walkers3d::{
     Goal3d, Going, Noises3d, Noticed3d, Senses3d, Walkable3d, Walker3d, Walkers3d,

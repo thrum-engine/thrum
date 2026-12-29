@@ -6,22 +6,7 @@ use crate::{Angle, Data, Num, Vec3, vec2, vec3};
 
 use crate::data::{DataReader, DataWriter, InvalidData, schema_id};
 
-use super::Rot3;
-
-/// Pure yaw keeps exact quarter turns and avoids normalization on the
-/// common path. Composed tilts store a unit quaternion, including roll.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Orientation {
-    Yaw(Angle),
-    Tilt(Quaternion),
-}
-
-#[derive(Data, Copy)]
-#[thrum_schema("thrum::__internal::transform::Quaternion", "transform::rotation")]
-pub(super) struct Quaternion {
-    vector: Vec3,
-    real: Num,
-}
+use super::{Orientation, Quaternion, Rot3};
 
 // A finite yaw is the original one-word encoding, including when nested in a
 // component or a save. The reserved nonfinite word cannot be a legitimate yaw.

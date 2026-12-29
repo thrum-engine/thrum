@@ -361,13 +361,6 @@ macro_rules! scalar_arithmetic {
                 rhs * self
             }
         }
-        impl Mul<crate::Vec3> for $scalar {
-            type Output = crate::Vec3;
-            #[inline]
-            fn mul(self, rhs: crate::Vec3) -> crate::Vec3 {
-                rhs * self
-            }
-        }
     )+};
 }
 scalar_arithmetic!(f32, i32);
@@ -616,7 +609,7 @@ impl Vec2 {
     /// let screen = Rect::new(vec2(0, 0), vec2(9, 6));
     /// assert_eq!(vec2(12, 1).clamp_to(screen), vec2(9, 1));
     /// ```
-    pub fn clamp_to(self, rect: crate::Rect) -> Self {
+    pub fn clamp_to(self, rect: Rect) -> Self {
         vec2(
             self.x.clamp(rect.min.x, rect.max.x),
             self.y.clamp(rect.min.y, rect.max.y),
@@ -733,5 +726,70 @@ impl<T: Into<Num>> DivAssign<T> for Vec2 {
     #[inline]
     fn div_assign(&mut self, rhs: T) {
         *self = *self / rhs;
+    }
+}
+
+/// The closed, axis-aligned bounds of a rectangle.
+#[derive(Data, Copy, Default)]
+#[thrum_schema("thrum::Rect", "space")]
+/// ```
+/// use thrum::prelude::*;
+/// let arena = Rect::new(vec2(-2, -1), vec2(2, 1));
+/// assert!(arena.contains(Vec2::ZERO));
+/// ```
+pub struct Rect {
+    /// Lower corner.
+    /// ```
+    /// use thrum::prelude::*;
+    /// assert_eq!(Rect::centered(Vec2::ZERO, 4, 2).min, vec2(-2, -1));
+    /// ```
+    pub min: Vec2,
+    /// Upper corner.
+    /// ```
+    /// use thrum::prelude::*;
+    /// assert_eq!(Rect::centered(Vec2::ZERO, 4, 2).max, vec2(2, 1));
+    /// ```
+    pub max: Vec2,
+}
+
+impl Rect {
+    /// Make a rectangle from its lower and upper corners.
+    /// ```
+    /// use thrum::prelude::*;
+    /// assert!(Rect::new(vec2(0, 0), vec2(2, 2)).contains(vec2(0, 2)));
+    /// ```
+    pub const fn new(min: Vec2, max: Vec2) -> Self {
+        Self { min, max }
+    }
+
+    /// Make a rectangle centred at the given point.
+    /// ```
+    /// use thrum::prelude::*;
+    /// assert_eq!(Rect::centered(vec2(1, 2), 4, 4).center(), vec2(1, 2));
+    /// ```
+    pub fn centered(centre: Vec2, width: impl Into<Num>, height: impl Into<Num>) -> Self {
+        let half = vec2(width, height) / 2;
+        Self::new(centre - half, centre + half)
+    }
+
+    /// The centre of the rectangle.
+    /// ```
+    /// use thrum::prelude::*;
+    /// assert_eq!(Rect::new(vec2(0, 2), vec2(4, 4)).center(), vec2(2, 3));
+    /// ```
+    pub fn center(self) -> Vec2 {
+        (self.min + self.max) / 2
+    }
+
+    /// Whether this point lies within the closed bounds.
+    /// ```
+    /// use thrum::prelude::*;
+    /// assert!(Rect::new(vec2(0, 0), vec2(2, 2)).contains(vec2(1, 1)));
+    /// ```
+    pub fn contains(self, point: Vec2) -> bool {
+        point.x >= self.min.x
+            && point.x <= self.max.x
+            && point.y >= self.min.y
+            && point.y <= self.max.y
     }
 }

@@ -6,15 +6,13 @@ use thrum_sim2d::{
     sweep_circles,
 };
 
-use crate::{Data, Entity, Error, Num, Vec2, vec2};
+use crate::{Data, Entity, Error, Num, Rect, Vec2, vec2};
 
 #[cfg(feature = "dev")]
 use crate::dev::seen::{self, Asked, Met, Reach};
 
 use super::path::{Path, times};
-use super::{
-    Body, Geometry, Layer, Move2d, Rect, Space2d, Standing, from_planar, planar, spatial_error,
-};
+use super::{Body, Geometry, Layer, Move2d, Space2d, Standing, from_planar, planar, spatial_error};
 
 /// A set of named collision layers.
 #[derive(Clone, Debug)]

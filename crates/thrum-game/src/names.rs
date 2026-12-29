@@ -33,6 +33,19 @@ pub(crate) fn engine(name: &str) -> bool {
 const MOVED: &[(&str, &str)] = &[
     ("thrum::ids::entity::Entity", "thrum::entity::Entity"),
     ("thrum::player::identity::Player", "thrum::player::Player"),
+    ("thrum::number::Rect", "thrum::space::Rect"),
+    (
+        "thrum::transform::Quaternion",
+        "thrum::transform::rotation::Quaternion",
+    ),
+    (
+        "thrum::space::path::edit::Moving2d",
+        "thrum::transform::Moving2d",
+    ),
+    (
+        "thrum::space::path::edit::Moving3d",
+        "thrum::transform::Moving3d",
+    ),
 ];
 
 /// Apply relocations at complete path boundaries. A move of Entity does
@@ -120,6 +133,12 @@ mod tests {
             (&b"thrum::"[..], &b"Angle"[..])
         );
         assert_eq!(reached("thrum_game"), (&b""[..], &b"thrum_game"[..]));
+    }
+
+    #[test]
+    fn the_registered_player_and_bounds_keep_their_original_stream_names() {
+        assert_eq!(type_name::<crate::Player>(), "thrum::player::Player");
+        assert_eq!(type_name::<crate::Rect>(), "thrum::space::Rect");
     }
 
     #[test]
