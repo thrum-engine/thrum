@@ -5,7 +5,9 @@
 use crate::features::shadow::bounds::ShadowBounds;
 use glam::Vec3;
 
-use super::{LampCarriers, LampMapRefresh, MAPS, map_of};
+use super::layout::map_of;
+use crate::lighting::lamps::MAPS;
+use crate::records::{LampCarriers, LampMapRefresh};
 
 type Lamp = [[f32; 4]; 5];
 type Cones = [[f32; 4]; 4];

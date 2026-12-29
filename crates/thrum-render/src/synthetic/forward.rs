@@ -28,14 +28,6 @@ pub(super) enum CameraDraw {
     AmbientReceiver,
 }
 
-pub(super) fn mesh_stage_visibility(features: wgpu::Features) -> wgpu::ShaderStages {
-    if features.contains(wgpu::Features::EXPERIMENTAL_MESH_SHADER) {
-        wgpu::ShaderStages::TASK | wgpu::ShaderStages::MESH
-    } else {
-        wgpu::ShaderStages::empty()
-    }
-}
-
 pub(super) fn view_entries(
     meshes: bool,
     camera_mode: super::CullMode,

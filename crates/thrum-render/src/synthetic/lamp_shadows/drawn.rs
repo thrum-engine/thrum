@@ -14,13 +14,14 @@ use glam::Vec3;
 use super::super::shadow::CasterBox;
 use super::super::{InstanceRecord, RenderError, mesh_arena::MeshRow};
 use super::faces::{self, Faces};
-use super::{FACES_OWNER, GROUP, MAPS, SIDE};
+use super::layout;
 use crate::binding;
 use crate::device::{ComputePipeline, PipelineDevice, RenderPipeline};
 use crate::graph::{
     Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
     ResourceId, ResourceScope,
 };
+use crate::lighting::lamps::MAPS;
 use crate::pass_key::PassKey;
 use crate::records::LAMP_CASTER_BITS as CASTER_BITS;
 use crate::records::{DrawnLampMaps, LampMapRefresh};
@@ -164,7 +165,7 @@ impl Recorded {
         let mut kept = [None; MAPS];
         let mut refresh = LampMapRefresh::zeroed();
         for (row, (seen, changes)) in round.into_iter().enumerate() {
-            let map = super::map_of(&due.maps[row]);
+            let map = layout::map_of(&due.maps[row]);
             let seen = seen.finish();
             let last = &mut self.round[map];
             if changes || last.seen != seen {
@@ -433,7 +434,7 @@ pub(super) fn append_graph(
             usage: wgpu::BufferUsages::STORAGE,
         },
         ResourceScope::History {
-            owner: FACES_OWNER + 1,
+            owner: layout::DRAWN_OWNER,
             epoch: base_key.device_generation,
             initialized: true,
         },
@@ -478,9 +479,7 @@ impl Drawn {
         let count = recorded.refresh.map_or(0, |refresh| refresh.count[0]);
         pass.set_pipeline(&self.fold);
         pass.set_bind_group(0, &self.fold_group, &[]);
-        // With no map to fill, one group that finds nothing to do still gives the pass its time.
-        let side = if count == 0 { 1 } else { SIDE / GROUP };
-        pass.dispatch_workgroups(side, side, count.max(1));
+        layout::dispatch(pass, count);
     }
 }
 

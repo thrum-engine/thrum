@@ -1,9 +1,55 @@
 //! Bind the passes of this picture to the camera resources selected at preparation.
 
 use super::{PreparedSynthetic, SceneContext, taau::Taau};
-use crate::{error::RenderError, graph::CompiledPass, pass_key::stages::BloomStage};
+use crate::{
+    error::RenderError,
+    graph::{CompiledPass, GraphColorAttachment},
+    pass_key::stages::BloomStage,
+};
 
 impl SceneContext<'_> {
+    pub(super) fn stars(&mut self, compiled: &CompiledPass) -> Result<(), RenderError> {
+        if !self.target.draw_stars {
+            return Ok(());
+        }
+        let (stars, target) = self
+            .prepared
+            .stars
+            .as_ref()
+            .zip(self.target.stars.as_ref())
+            .ok_or(RenderError::GraphPassMismatch)?;
+        let images = self.target;
+        let ids = self.graph_ids;
+        let background = self.prepared.background;
+        let exposure_side = self.exposure_side;
+        let mut pass = self.recording(compiled).render(
+            [
+                Some(GraphColorAttachment {
+                    resource: &ids.scene,
+                    range: 0..1,
+                    view: &images.scene_view,
+                    clear: background,
+                }),
+                Some(GraphColorAttachment {
+                    resource: &ids.motion,
+                    range: 0..1,
+                    view: &images.motion_view,
+                    clear: wgpu::Color::BLACK,
+                }),
+                Some(GraphColorAttachment {
+                    resource: &ids.reactive,
+                    range: 0..1,
+                    view: &images.reactive_view,
+                    clear: wgpu::Color::BLACK,
+                }),
+            ],
+            None,
+        )?;
+        images.set_drawn_viewport(&mut pass);
+        stars.draw(&mut pass, target, exposure_side);
+        Ok(())
+    }
+
     pub(super) fn camera_bloom(
         &mut self,
         stage: BloomStage,

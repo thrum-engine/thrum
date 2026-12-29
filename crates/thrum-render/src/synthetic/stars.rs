@@ -8,18 +8,17 @@ use wgpu::util::DeviceExt;
 
 use crate::atmosphere::AtmospherePrepared;
 use crate::graph::{
-    Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, PassScope, PipelineKey,
-    ResourceDescriptor, ResourceId, ResourceScope,
+    Access, AccessKind, FrameGraph, PassScope, PipelineKey, ResourceDescriptor, ResourceId,
+    ResourceScope,
 };
 
-use super::{
-    DirectionalLight, Projection, RenderError, SCENE_FORMAT, SceneContext, SyntheticView, exposure,
-};
+use super::{DirectionalLight, Projection, RenderError, SCENE_FORMAT, SyntheticView, exposure};
 
 mod daylight;
 pub(crate) mod program;
 
 pub(crate) const PASS_NAME: &str = PassKey::Stars.constant_name();
+const RECORD_BYTES: u64 = size_of::<[f32; 4]>() as u64;
 const UNIFORM_LEN: usize = size_of::<crate::records::StarView>();
 const UNIFORM_BYTES: u64 = UNIFORM_LEN as u64;
 #[derive(Clone)]
@@ -46,7 +45,7 @@ impl StarPrepared {
         view_volume: bool,
     ) -> Result<Self, RenderError> {
         let count = u32::try_from(records.len()).map_err(|_| RenderError::StarTableCapacity)?;
-        let bytes = u64::from(count) * 16;
+        let bytes = u64::from(count) * RECORD_BYTES;
         if count == 0 {
             return Err(RenderError::EmptyStarTable);
         }
@@ -80,7 +79,7 @@ impl StarPrepared {
         let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let sample = wgpu::TextureSampleType::Float { filterable: true };
         let mut entries = vec![
-            crate::binding::storage(0, vertex, true, 16),
+            crate::binding::storage(0, vertex, true, RECORD_BYTES),
             crate::binding::uniform(1, both, UNIFORM_BYTES),
             crate::binding::texture(
                 2,
@@ -95,7 +94,7 @@ impl StarPrepared {
                 if view_volume { both } else { vertex },
                 wgpu::SamplerBindingType::Filtering,
             ),
-            crate::binding::uniform(6, vertex, size_of::<crate::records::Atmosphere>() as u64),
+            crate::binding::uniform(6, vertex, crate::records::ATMOSPHERE_BYTES),
         ];
         if view_volume {
             entries.push(crate::binding::texture(
@@ -295,30 +294,40 @@ impl StarPrepared {
     }
 }
 
-impl super::SyntheticTargetInputs {
-    pub(super) fn star_key(&self) -> PipelineKey {
-        PipelineRole::Stars.key(self.key)
-    }
+/// Live image and atmosphere reads for one star pass. Each image belongs to this graph.
+pub(super) struct StarInputs<'a> {
+    pub(super) depth: &'a ResourceId,
+    pub(super) scene: &'a ResourceId,
+    pub(super) motion: &'a ResourceId,
+    pub(super) reactive: &'a ResourceId,
+    pub(super) exposure: &'a ResourceId,
+    pub(super) transmittance: &'a ResourceId,
+    pub(super) observer: &'a ResourceId,
+    pub(super) terminal: Option<Access>,
+    pub(super) temporal_inputs: bool,
+}
 
-    pub(super) fn append_stars(
+impl StarPrepared {
+    pub(super) fn append_graph(
         &self,
         graph: &mut FrameGraph,
         keys: &mut BTreeSet<PipelineKey>,
+        base: PipelineKey,
         opaque: usize,
-        (depth, scene, motion, reactive, exposure, transmittance, observer): (
-            &ResourceId,
-            &ResourceId,
-            &ResourceId,
-            &ResourceId,
-            &ResourceId,
-            &ResourceId,
-            &ResourceId,
-        ),
-    ) -> Result<Option<usize>, RenderError> {
-        let Some(stars) = &self.stars else {
-            return Ok(None);
-        };
-        let records = u64::from(stars.count) * 16;
+        inputs: StarInputs<'_>,
+    ) -> Result<usize, RenderError> {
+        let StarInputs {
+            depth,
+            scene,
+            motion,
+            reactive,
+            exposure,
+            transmittance,
+            observer,
+            terminal,
+            temporal_inputs,
+        } = inputs;
+        let records = u64::from(self.count) * RECORD_BYTES;
         let catalogue = graph.resource(
             ResourceDescriptor::Buffer {
                 bytes: records,
@@ -333,7 +342,7 @@ impl super::SyntheticTargetInputs {
             },
             ResourceScope::Imported { initialized: true },
         )?;
-        let key = self.star_key();
+        let key = PipelineRole::Stars.key(base);
         keys.insert(key);
         let pass = graph.declare(
             PassKey::Stars,
@@ -349,14 +358,18 @@ impl super::SyntheticTargetInputs {
                         AccessKind::UniformRead,
                     ),
                     (transmittance.clone(), 1, AccessKind::SampledRead),
-                    (observer.clone(), 80, AccessKind::UniformRead),
+                    (
+                        observer.clone(),
+                        crate::records::ATMOSPHERE_BYTES,
+                        AccessKind::UniformRead,
+                    ),
                     (depth.clone(), 1, AccessKind::SampledRead),
                     (scene.clone(), 1, AccessKind::AttachmentLoad),
                     (motion.clone(), 1, AccessKind::AttachmentLoad),
                     (
                         reactive.clone(),
                         1,
-                        if self.temporal_inputs {
+                        if temporal_inputs {
                             AccessKind::AttachmentLoad
                         } else {
                             AccessKind::AttachmentClear
@@ -365,7 +378,7 @@ impl super::SyntheticTargetInputs {
                 ]
                 .into_iter()
                 .map(|(resource, end, kind)| {
-                    let store = resource != *reactive || self.temporal_inputs;
+                    let store = resource != *reactive || temporal_inputs;
                     Access {
                         view: None,
                         resource,
@@ -374,64 +387,24 @@ impl super::SyntheticTargetInputs {
                         store,
                     }
                 })
-                .chain(
-                    self.atmosphere
-                        .as_ref()
-                        .and_then(|air| air.terminal_read(graph)),
-                )
+                .chain(terminal)
                 .collect(),
                 external_side_effect: false,
             },
         );
         graph.dependency(opaque, pass)?;
-        Ok(Some(pass))
+        Ok(pass)
     }
-}
 
-impl SceneContext<'_> {
-    pub(super) fn stars(&mut self, compiled: &CompiledPass) -> Result<(), RenderError> {
-        if !self.target.draw_stars {
-            return Ok(());
-        }
-        let (stars, target) = self
-            .prepared
-            .stars
-            .as_ref()
-            .zip(self.target.stars.as_ref())
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let mut pass = compiled
-            .begin_render(
-                self.encoder,
-                [
-                    Some(GraphColorAttachment {
-                        resource: &self.graph_ids.scene,
-                        range: 0..1,
-                        view: &self.target.scene_view,
-                        clear: self.prepared.background,
-                    }),
-                    Some(GraphColorAttachment {
-                        resource: &self.graph_ids.motion,
-                        range: 0..1,
-                        view: &self.target.motion_view,
-                        clear: wgpu::Color::BLACK,
-                    }),
-                    Some(GraphColorAttachment {
-                        resource: &self.graph_ids.reactive,
-                        range: 0..1,
-                        view: &self.target.reactive_view,
-                        clear: wgpu::Color::BLACK,
-                    }),
-                ],
-                None,
-                self.generation,
-                self.timings.as_deref_mut(),
-            )?
-            .ok_or(RenderError::GraphPassMismatch)?;
-        self.target.set_drawn_viewport(&mut pass);
-        pass.set_pipeline(&stars.pipeline);
-        pass.set_bind_group(0, &target.groups[self.exposure_side], &[]);
-        pass.draw(0..6, 0..stars.count);
-        Ok(())
+    pub(super) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: &StarTarget,
+        exposure_side: usize,
+    ) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &target.groups[exposure_side], &[]);
+        pass.draw(0..6, 0..self.count);
     }
 }
 

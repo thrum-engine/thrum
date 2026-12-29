@@ -2,8 +2,7 @@
 
 use super::super::super::SyntheticView;
 use super::super::super::rain::{Rain, Standing};
-use super::super::rained::Rained;
-use super::super::{DepthStore, FitInputs};
+use super::super::{DepthStore, FitInputs, Rained};
 use super::*;
 
 const WALK: f32 = 1.5 / 60.0;

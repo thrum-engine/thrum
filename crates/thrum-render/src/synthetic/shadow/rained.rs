@@ -7,7 +7,6 @@ use super::{
     depth_axis, kept, light_rotation,
 };
 use crate::features::shadow::sun::SunLayerKey;
-use crate::synthetic::rain::{Rain, Standing};
 
 const _: () = assert!(SHADOW_REFRACTED_SIZE + SHADOW_RAIN_SIZE <= SIZE);
 /// The near view's place is right of the height map, so this one lies below both.
@@ -17,13 +16,6 @@ const RADIUS: f32 = 32.0;
 /// The least that a thing moves before it is drawn again, in metres, times the share of a texel that
 /// shows.
 const STEP: f32 = 1.0;
-
-/// The rain that a scene can have.
-#[derive(Clone, Copy, Debug)]
-pub(in crate::synthetic) struct Rained {
-    pub(in crate::synthetic) standing: Standing,
-    pub(in crate::synthetic) now: Option<Rain>,
-}
 
 impl FitInputs {
     /// `casters` is round everything that is drawn, as for a map of the Sun.

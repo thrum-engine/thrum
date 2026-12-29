@@ -20,15 +20,14 @@ use crate::binding;
 use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
-use super::rain::Standing;
+use super::rain::{Rain, Standing};
 use super::view::SyntheticView;
 use super::{InstanceRecord, RenderError};
 use crate::graph::{CompiledPass, GraphDepthAttachment, ResourceId};
 use crate::records::{ShadowCascades, ShadowView};
 use crate::shader_constants::{
-    SHADOW_HEIGHT_LAYER, SHADOW_HEIGHT_SIZE, SHADOW_RAIN_SIZE, SHADOW_REFRACTED_SIZE,
-    SUN_ANGULAR_RADIUS, SUN_CASCADE_COUNT, SUN_OUTLINE_OFFSETS, SUN_OUTLINE_RADIUS,
-    SUN_OUTLINE_SAMPLES,
+    SHADOW_HEIGHT_SIZE, SHADOW_RAIN_SIZE, SHADOW_REFRACTED_SIZE, SUN_ANGULAR_RADIUS,
+    SUN_CASCADE_COUNT, SUN_OUTLINE_OFFSETS, SUN_OUTLINE_RADIUS,
 };
 
 /// Texels across a map. A cascade needs 2,048 of them to hold its receivers with a guard round
@@ -38,11 +37,6 @@ pub(super) const SAMPLE_BYTES: usize = size_of::<ShadowCascades>();
 const CASTER_VIEW_BYTES: usize = size_of::<ShadowView>();
 /// The caster view uniform's bytes, for graph ranges.
 pub(super) const CASTER_VIEW_RANGE: u64 = CASTER_VIEW_BYTES as u64;
-/// Sun cascades, then the top-down caster height map.
-pub(super) const MAPS: usize = LAYERS as usize;
-pub(super) const HEIGHT_LAYER: usize = SHADOW_HEIGHT_LAYER as usize;
-/// The same layer count for graph ranges and pipeline roles.
-pub(super) use crate::shader_constants::SHADOW_MAP_LAYERS as LAYERS;
 /// Half-extent of the height map around the camera. At 1024 texels this keeps
 /// 32 m terrain texels while covering peaks more than 12 km upstream.
 const HORIZON_RADIUS: f32 = 16384.0;
@@ -71,47 +65,15 @@ const UPSTREAM_RADII: f32 = 3.0;
 const LAST_UPSTREAM_DOUBLINGS: i32 = 4;
 pub(super) mod cast_width;
 pub(super) mod kept;
-pub(super) mod rained;
+mod layers;
+mod rained;
 mod refracted;
 mod secondary;
 mod upload;
-use rained::Rained;
-pub(super) use upload::layer_volume;
-
-pub(super) const OUTLINE_EXTRA: u32 = SUN_OUTLINE_SAMPLES - 1;
-pub(super) const SECONDARY_CASCADES: u32 = 2;
-pub(super) const SECONDARY_LAYERS: u32 = SECONDARY_CASCADES * SUN_OUTLINE_SAMPLES;
-
-pub(super) fn layer_sample(index: usize, base: usize) -> (usize, usize) {
-    if index < base {
-        (index, 0)
-    } else {
-        let offset = index - base;
-        (
-            offset / OUTLINE_EXTRA as usize,
-            offset % OUTLINE_EXTRA as usize + 1,
-        )
-    }
-}
-
-pub(super) fn drawing_layers(count: u32, outlines: u32) -> impl Iterator<Item = u32> {
-    (0..count)
-        .chain(LAYERS..LAYERS + outlines * OUTLINE_EXTRA)
-        .chain(std::iter::once(SHADOW_HEIGHT_LAYER))
-}
-
-pub(super) fn cascade_radius(count: u32, reach: f32, index: usize) -> f32 {
-    reach / (1u32 << (count as usize - index - 1)) as f32
-}
-
-pub(super) fn outline_count(count: u32, reach: f32) -> u32 {
-    u32::try_from(
-        (0..count as usize)
-            .take_while(|&index| cascade_radius(count, reach, index) <= SUN_OUTLINE_RADIUS)
-            .count(),
-    )
-    .expect("outline count fits the cascade count")
-}
+pub(super) use layers::{
+    HEIGHT_LAYER, LAYERS, MAPS, OUTLINE_EXTRA, SECONDARY_CASCADES, SECONDARY_LAYERS,
+    cascade_radius, drawing_layers, layer_sample, layer_volume, outline_count,
+};
 
 fn shifted_matrix(matrix: Mat4, offset: [f32; 2]) -> Mat4 {
     Mat4::from_translation(Vec3::new(-offset[0], offset[1], 0.0) * (2.0 / SIZE as f32)) * matrix
@@ -1043,6 +1005,14 @@ pub(super) struct LayerPass<'a> {
     )>,
 }
 
+fn mesh_stage_visibility(features: wgpu::Features) -> wgpu::ShaderStages {
+    if features.contains(wgpu::Features::EXPERIMENTAL_MESH_SHADER) {
+        wgpu::ShaderStages::TASK | wgpu::ShaderStages::MESH
+    } else {
+        wgpu::ShaderStages::empty()
+    }
+}
+
 /// The group 0 every caster pipeline reads its light's view from, a contribution's included.
 pub(super) fn caster_view_layout(
     device: &crate::device::PipelineDevice,
@@ -1051,7 +1021,7 @@ pub(super) fn caster_view_layout(
         label: Some("synthetic Sun cascade view"),
         entries: &[binding::uniform(
             0,
-            wgpu::ShaderStages::VERTEX | super::forward::mesh_stage_visibility(device.features()),
+            wgpu::ShaderStages::VERTEX | mesh_stage_visibility(device.features()),
             CASTER_VIEW_RANGE,
         )],
     })
@@ -1077,6 +1047,13 @@ impl ShadowTarget {
         });
         Self { views, array_view }
     }
+}
+
+/// The rain that a scene can have.
+#[derive(Clone, Copy, Debug)]
+struct Rained {
+    standing: Standing,
+    now: Option<Rain>,
 }
 
 #[derive(Clone, Copy)]

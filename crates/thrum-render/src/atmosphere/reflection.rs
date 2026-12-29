@@ -342,7 +342,7 @@ fn reflection_bindings(overlay: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
     let compute = wgpu::ShaderStages::COMPUTE;
     let sample = wgpu::TextureSampleType::Float { filterable: true };
     let mut entries = vec![
-        binding::uniform(0, compute, size_of::<crate::records::Atmosphere>() as u64),
+        binding::uniform(0, compute, crate::records::ATMOSPHERE_BYTES),
         binding::texture(1, compute, sample, wgpu::TextureViewDimension::D2),
         binding::sampler(2, compute, wgpu::SamplerBindingType::Filtering),
         binding::storage_texture(

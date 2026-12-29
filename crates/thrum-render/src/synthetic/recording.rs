@@ -28,6 +28,14 @@ impl<'a> PassRecording<'a> {
         }
     }
 
+    /// Suppress the timestamp pair for an empty pass, leaving its graph checks intact.
+    pub(super) fn timed(mut self, enabled: bool) -> Self {
+        if !enabled {
+            self.timings = None;
+        }
+        self
+    }
+
     pub(super) fn render<const N: usize>(
         self,
         colors: [Option<GraphColorAttachment<'_>>; N],

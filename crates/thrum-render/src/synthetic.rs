@@ -71,6 +71,7 @@ pub(crate) mod frame_stats;
 mod history_gpu;
 pub mod laid;
 mod lamp_shadows;
+mod lamps;
 mod lighting;
 use lighting::pack_frame_lighting;
 pub use lighting::{FrameLighting, PhotometricEnvironment, SyntheticLight};
@@ -1837,40 +1838,6 @@ impl PreparedSynthetic {
             overlay_written: false,
             exposure_side: self.history.write_side(),
         })
-    }
-}
-impl PreparedSynthetic {
-    /// The casters that lamp maps draw, with the mesh each row draws now.
-    fn lamp_casters<'a>(
-        &'a self,
-        lamps: &'a lamp_shadows::LampShadows,
-    ) -> impl Iterator<Item = lamp_shadows::Caster<'a>> {
-        let cube = &self.cube_draw;
-        let cube = [
-            cube.0.start,
-            cube.0.end - cube.0.start,
-            u32::try_from(cube.1).unwrap_or(0),
-        ];
-        (0..)
-            .zip(self.instance_upload.active_rows())
-            .filter_map(move |(row, (slot, instance))| {
-                let mesh = match &self.bucket_route {
-                    Some(route) if route.part_of(instance) == crate::hook::Part::Shaped => {
-                        return None;
-                    }
-                    Some(route) => lamp_shadows::Caster::mesh_of(
-                        self.mesh_arena.row(route.mesh_for_slot(slot))?,
-                    ),
-                    None => cube,
-                };
-                Some(lamp_shadows::Caster {
-                    row,
-                    instance,
-                    mesh,
-                    bounds: caster_box(self.caster_boxes.as_deref(), slot as usize),
-                    carried: lamps.carries(slot),
-                })
-            })
     }
 }
 #[cfg(feature = "creation-counters")]

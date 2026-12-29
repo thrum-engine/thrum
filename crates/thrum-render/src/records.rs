@@ -8,6 +8,8 @@ type Matrix = [[f32; 4]; 4];
 
 /// Every submitted colour readback reserves one exposure sample beside its pixels.
 pub(crate) const EXPOSURE_SAMPLE_BYTES: u64 = size_of::<ExposureSample>() as u64;
+/// The complete observer uniform, including the ground response at its tail.
+pub(crate) const ATMOSPHERE_BYTES: u64 = size_of::<Atmosphere>() as u64;
 
 macro_rules! records {
     ($($record:ident { $($field:ident: $ty:ty),+ $(,)? })+) => {

@@ -12,13 +12,15 @@ use crate::resources::quality::{QualityInvalidation, QualityKnob, QualitySetting
 use bytemuck::Zeroable;
 use glam::Vec3;
 
+use super::recording::PassRecording;
 use super::{RenderError, SyntheticPointLight};
 use crate::binding;
 use crate::capabilities::LampShadowMethod;
 use crate::device::{PipelineDevice, PipelineInput};
+use crate::features::entry::FeatureEntry;
 use crate::graph::{
-    Access, AccessKind, CompiledPass, FrameGraph, GraphDepthAttachment, PassBody, PassScope,
-    PipelineKey, ResourceDescriptor, ResourceId, ResourceScope,
+    Access, AccessKind, FrameGraph, GraphDepthAttachment, PassBody, PassScope, PipelineKey,
+    ResourceDescriptor, ResourceId, ResourceScope,
 };
 use crate::light_group as slots;
 use crate::pass_key::{PassKey, PipelineRole};
@@ -27,16 +29,12 @@ use crate::records::{LampCarriers, LampMapRefresh, LampMaps};
 mod drawn;
 mod faces;
 mod kept;
+mod layout;
 use crate::lighting::lamps::MAPS;
 pub(super) use drawn::Caster;
 use faces::Faces;
+use layout::{SIDE, map_of};
 
-/// Texels along a map's side, its gutter included.
-const SIDE: u32 = 512;
-/// The shader's workgroup side.
-const GROUP: u32 = 8;
-/// Names the images and buffers the maps keep between pictures.
-const FACES_OWNER: u64 = 0x4c4d_0002;
 /// How far a lamp may move between two pictures and still be the lamp its map was traced from.
 const SAME_LAMP: f32 = 1.0;
 
@@ -481,16 +479,6 @@ impl LampShadows {
     }
 }
 
-/// The number of the map that a lamp of a refresh has.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the lane holds the number of a map"
-)]
-fn map_of(lamp: &[[f32; 4]; 5]) -> usize {
-    lamp[1][3] as usize
-}
-
 /// The things that each lamp shines through, in the row of its map.
 fn shone_through(due: &LampMapRefresh, carried: &[(u32, [f32; 3])]) -> LampCarriers {
     let mut carriers = LampCarriers {
@@ -554,7 +542,7 @@ pub(super) fn append_graph(
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
         },
         ResourceScope::History {
-            owner: 0x4c4d_0001,
+            owner: layout::TRACED_OWNER,
             epoch: base_key.device_generation,
             initialized: true,
         },
@@ -576,70 +564,57 @@ pub(super) fn append_graph(
     Ok(faces)
 }
 
-impl super::SceneContext<'_> {
+impl LampShadows {
     /// Draw round the lamps that are due whatever their rays do not meet, or everything where there
     /// are no rays.
-    pub(super) fn lamp_casters(&mut self, pass: &CompiledPass) -> Result<(), RenderError> {
-        let prepared = self.prepared;
-        let lamps = prepared
-            .lamp_shadows
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?;
+    pub(super) fn record_casters<'a>(
+        &self,
+        recording: PassRecording<'_>,
+        image: &ResourceId,
+        contribution: Option<&dyn FeatureEntry>,
+        casters: impl Iterator<Item = Caster<'a>>,
+        scene: Option<(&wgpu::BindGroup, &wgpu::Buffer)>,
+    ) -> Result<(), RenderError> {
         let mut beyond = Vec::new();
-        if let Some(contribution) = self.contribution.as_deref() {
+        if let Some(contribution) = contribution {
             contribution.casters_beyond_rays(&mut beyond);
         }
-        let contribution = self.contribution.as_deref();
         let contribution =
             contribution.filter(|some| !beyond.is_empty() || some.shadow_bounds().is_some());
-        let (refresh, faced) = match &lamps.source {
+        let (refresh, faced) = match &self.source {
             Source::Traced(traced) => {
                 traced
                     .kept
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .faces(!beyond.is_empty());
-                let (refresh, faced) = faces::reached_first(&lamps.due, &beyond);
+                let (refresh, faced) = faces::reached_first(&self.due, &beyond);
                 traced
                     .queue
-                    .write_buffer(&lamps.refresh, 0, bytemuck::bytes_of(&refresh));
+                    .write_buffer(&self.refresh, 0, bytemuck::bytes_of(&refresh));
                 traced.faces.send(&traced.queue, &refresh, faced);
                 (Some(refresh), faced)
             }
             Source::Drawn(drawn) => {
-                let refresh = drawn.take_up(
-                    &lamps.due,
-                    prepared.lamp_casters(lamps),
-                    contribution.is_some(),
-                );
+                let refresh = drawn.take_up(&self.due, casters, contribution.is_some());
                 (refresh, refresh.map_or(0, |refresh| refresh.count[0]))
             }
         };
         // Tile-based GPUs write no trustworthy time for a pass that draws nothing.
-        let timings = self.timings.as_deref_mut().filter(|_| faced > 0);
-        let mut render = pass
-            .begin_render(
-                self.encoder,
-                [],
-                Some(GraphDepthAttachment {
-                    resource: self
-                        .graph_ids
-                        .lamp_faces
-                        .as_ref()
-                        .ok_or(RenderError::GraphPassMismatch)?,
-                    range: 0..1,
-                    view: &lamps.cube().image,
-                    clear: 0.0,
-                    renewed: false,
-                }),
-                self.generation,
-                timings,
-            )?
-            .ok_or(RenderError::GraphPassMismatch)?;
+        let mut render = recording.timed(faced > 0).render(
+            [],
+            Some(GraphDepthAttachment {
+                resource: image,
+                range: 0..1,
+                view: &self.cube().image,
+                clear: 0.0,
+                renewed: false,
+            }),
+        )?;
         let Some(refresh) = refresh.filter(|_| faced > 0) else {
             return Ok(());
         };
-        match (&lamps.source, contribution) {
+        match (&self.source, contribution) {
             (Source::Traced(traced), Some(contribution)) => {
                 traced.faces.draw_beyond_rays(
                     &mut render,
@@ -650,47 +625,38 @@ impl super::SceneContext<'_> {
             }
             (Source::Traced(_), None) => {}
             (Source::Drawn(drawn), contribution) => {
-                let buffers = prepared
-                    .mesh_arena
-                    .buffers()
-                    .ok_or(RenderError::GraphPassMismatch)?;
-                let scene = (prepared.history.read_group(), &buffers.indices);
+                let scene = scene.ok_or(RenderError::GraphPassMismatch)?;
                 drawn.draw(&refresh, &mut render, scene, contribution);
             }
         }
         Ok(())
     }
 
-    pub(super) fn lamp_maps(&mut self, pass: &CompiledPass) -> Result<(), RenderError> {
-        let lamps = self
-            .prepared
-            .lamp_shadows
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let group = match &lamps.source {
-            Source::Traced(_) => Some(self.prepared.lamp_structure_group()?),
+    pub(super) fn record_maps(
+        &self,
+        recording: PassRecording<'_>,
+        rays: impl FnOnce() -> Result<wgpu::BindGroup, RenderError>,
+    ) -> Result<(), RenderError> {
+        let group = match &self.source {
+            Source::Traced(_) => Some(rays()?),
             Source::Drawn(_) => None,
         };
-        let mut pass = pass
-            .begin_compute(self.encoder, self.generation, self.timings.as_deref_mut())?
-            .ok_or(RenderError::GraphPassMismatch)?;
-        match &lamps.source {
+        let mut pass = recording.compute()?;
+        match &self.source {
             Source::Traced(traced) => {
                 let mut kept = traced
                     .kept
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let mut carriers = shone_through(&lamps.due, &kept.carried);
-                kept.cones(&lamps.due, &mut carriers);
+                let mut carriers = shone_through(&self.due, &kept.carried);
+                kept.cones(&self.due, &mut carriers);
                 traced
                     .queue
                     .write_buffer(&traced.carriers, 0, bytemuck::bytes_of(&carriers));
-                let count = lamps.due.count[0];
+                let count = self.due.count[0];
                 pass.set_pipeline(&traced.trace);
                 pass.set_bind_group(0, group.as_ref(), &[]);
-                // With no lamp lit, one group that finds nothing to do still gives the pass its time.
-                let side = if count == 0 { 1 } else { SIDE / GROUP };
-                pass.dispatch_workgroups(side, side, count.max(1));
+                layout::dispatch(&mut pass, count);
             }
             Source::Drawn(drawn) => drawn.fold(&mut pass),
         }

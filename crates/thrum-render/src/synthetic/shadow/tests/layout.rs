@@ -1,4 +1,5 @@
 use super::*;
+use crate::shader_constants::SHADOW_HEIGHT_LAYER;
 
 fn view(eye: Vec3, target: Vec3, fov: f32, near: f32, far: f32) -> SyntheticView {
     SyntheticView::perspective(

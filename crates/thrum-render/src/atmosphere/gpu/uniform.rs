@@ -3,8 +3,8 @@
 
 use crate::atmosphere::{AtmosphereFrame, camera::Camera};
 
+pub(in crate::atmosphere) use crate::records::ATMOSPHERE_BYTES as UNIFORM_BYTES;
 pub(super) use crate::records::Atmosphere as AtmosphereUniform;
-pub(in crate::atmosphere) const UNIFORM_BYTES: u64 = size_of::<AtmosphereUniform>() as u64;
 
 pub(super) fn texture_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry {

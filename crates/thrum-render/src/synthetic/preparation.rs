@@ -1711,7 +1711,7 @@ fn light_layout_entries(
         light_entries.push(binding::uniform(
             slots::AERIAL_FRAME,
             wgpu::ShaderStages::FRAGMENT,
-            size_of::<crate::records::Atmosphere>() as u64,
+            crate::records::ATMOSPHERE_BYTES,
         ));
     }
     light_entries.push(binding::uniform(

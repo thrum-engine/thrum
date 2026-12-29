@@ -640,7 +640,7 @@ impl super::SyntheticTargetInputs {
             )?;
             incident_sun.push(Access::new(
                 observer.clone(),
-                0..size_of::<crate::records::Atmosphere>() as u64,
+                0..crate::records::ATMOSPHERE_BYTES,
                 AccessKind::UniformRead,
             ));
         }
@@ -806,6 +806,30 @@ impl super::SyntheticTargetInputs {
             (instance, history_write, history_bytes),
             &effect_resources.simulate,
         )?;
+        let append_stars = |graph: &mut FrameGraph, keys: &mut BTreeSet<PipelineKey>| {
+            let Some((stars, (transmittance, observer))) =
+                self.stars.as_ref().zip(atmosphere_inputs.as_ref())
+            else {
+                return Ok(None);
+            };
+            let inputs = super::stars::StarInputs {
+                depth: &depth,
+                scene: &scene,
+                motion: &motion,
+                reactive: &reactive,
+                exposure: &exposure_sample,
+                transmittance,
+                observer,
+                terminal: self
+                    .atmosphere
+                    .as_ref()
+                    .and_then(|air| air.terminal_read(graph)),
+                temporal_inputs: self.temporal_inputs,
+            };
+            stars
+                .append_graph(graph, keys, self.key, last_opaque, inputs)
+                .map(Some)
+        };
         // Late writers need a stable colour predecessor. Prepare the optional star
         // pass before them; it records only when this frame selects stars. Empty
         // effect declarations retain the original day/night graph variants below.
@@ -814,13 +838,7 @@ impl super::SyntheticTargetInputs {
         {
             None
         } else {
-            self.append_optional_stars(
-                &mut graph,
-                &mut prepared_keys,
-                last_opaque,
-                atmosphere_inputs.as_ref(),
-                (&depth, &scene, &motion, &reactive, &exposure_sample),
-            )?
+            append_stars(&mut graph, &mut prepared_keys)?
         };
         let late = self.append_after_opaque(
             &mut graph,
@@ -1183,13 +1201,7 @@ impl super::SyntheticTargetInputs {
         let stars = if early_stars.is_some() {
             None
         } else {
-            self.append_optional_stars(
-                &mut graph,
-                &mut prepared_keys,
-                last_opaque,
-                atmosphere_inputs.as_ref(),
-                (&depth, &scene, &motion, &reactive, &exposure_sample),
-            )?
+            append_stars(&mut graph, &mut prepared_keys)?
         };
         if let Some(stars) = stars {
             for pass in &for_the_next {
@@ -1374,40 +1386,6 @@ impl super::SyntheticTargetInputs {
                 Ok((surface, pass))
             })
             .transpose()
-    }
-
-    fn append_optional_stars(
-        &self,
-        graph: &mut FrameGraph,
-        keys: &mut BTreeSet<PipelineKey>,
-        forward: usize,
-        atmosphere: Option<&(ResourceId, ResourceId)>,
-        (depth, scene, motion, reactive, exposure): (
-            &ResourceId,
-            &ResourceId,
-            &ResourceId,
-            &ResourceId,
-            &ResourceId,
-        ),
-    ) -> Result<Option<usize>, RenderError> {
-        if let Some((transmittance, observer)) = atmosphere {
-            self.append_stars(
-                graph,
-                keys,
-                forward,
-                (
-                    depth,
-                    scene,
-                    motion,
-                    reactive,
-                    exposure,
-                    transmittance,
-                    observer,
-                ),
-            )
-        } else {
-            Ok(None)
-        }
     }
 
     fn append_frame_uniform_reads(

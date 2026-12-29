@@ -272,6 +272,20 @@ fn assert_variant(target: &OffscreenTarget, stars: bool) {
         assert_eq!(star.is_some(), stars);
         if let Some(star) = star {
             assert!(forward < star && star < tone);
+            // The shader reads the ground response at the end of the observer uniform.
+            let extent = size_of::<crate::records::Atmosphere>() as u64;
+            let observer = passes[star]
+                .reads
+                .iter()
+                .find(|read| {
+                    read.kind == AccessKind::UniformRead
+                        && matches!(
+                            plan.resource_descriptor(&read.resource),
+                            Some(ResourceDescriptor::Buffer { bytes, .. }) if *bytes == extent
+                        )
+                })
+                .expect("star atmosphere binding");
+            assert_eq!(observer.range, 0..extent);
         }
         let depth = passes[forward]
             .attachment_ops(&target.ids.depth, 0..1, 0.0)

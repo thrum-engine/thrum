@@ -9,12 +9,12 @@ use crate::features::shadow::{LampFace, SceneShadowSurface, SecondaryShadowCasca
 use bytemuck::Zeroable;
 use glam::{Mat4, Vec3, Vec4};
 
-use super::MAPS;
 use crate::device::{PipelineDevice, PipelineInput};
 use crate::graph::{
     Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
     ResourceId, ResourceScope,
 };
+use crate::lighting::lamps::MAPS;
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::{LampMapRefresh, ShadowView};
 use crate::synthetic::{Carrier, RenderError, shadow};
@@ -269,7 +269,7 @@ pub(super) fn append_graph(
             usage: USAGE,
         },
         ResourceScope::History {
-            owner: super::FACES_OWNER,
+            owner: super::layout::FACES_OWNER,
             epoch: base_key.device_generation,
             initialized: true,
         },

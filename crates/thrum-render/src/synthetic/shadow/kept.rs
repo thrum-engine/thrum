@@ -15,7 +15,8 @@ use glam::{Mat4, Vec3, Vec4};
 
 use super::super::InstanceRecord;
 use super::super::rain::Standing;
-use super::{CasterBox, HEIGHT_LAYER, MAPS};
+use super::caster::{CasterBox, caster_box};
+use super::layers::{HEIGHT_LAYER, MAPS};
 
 /// Every cascade, the height map, the near view under water and what stands in the rain.
 pub(in crate::synthetic) const SHEETS: usize = MAPS + 2;
@@ -342,7 +343,7 @@ impl Rows<'_> {
     }
 
     fn caster(&self, slot: u32) -> CasterBox {
-        super::super::caster_box(self.casters, slot as usize)
+        caster_box(self.casters, slot as usize)
     }
 
     fn stand(&self, slot: u32) -> Stand {
