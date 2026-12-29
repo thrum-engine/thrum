@@ -889,7 +889,6 @@
       "version": 1,
       "files": {
         "crates/thrum-render/src/shaders.rs": 1,
-        "crates/thrum-render/src/synthetic/translucent.rs": 2,
         "crates/thrum-water/src/caustics.rs": 1
       }
     },
@@ -899,7 +898,6 @@
         "crates/thrum-asset-gpu/src/material.rs": 3,
         "crates/thrum-render/src/atmosphere/products.rs": 2,
         "crates/thrum-render/src/shaders.rs": 1,
-        "crates/thrum-render/src/synthetic/scene_source.rs": 1,
         "crates/thrum-water/src/foam/gpu.rs": 2,
         "tests/mirror/src/pool.rs": 1
       }

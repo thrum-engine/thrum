@@ -1,5 +1,5 @@
     let colour = sun
-        + local_radiance(surface_base,metalness,roughness,n,v,input.world_position,input.position)
+        + local_radiance(surface_base,metalness,roughness,n,v,input.world_position,input.position,normalize(input.normal),transmission)
         + indirect
         + emission;
     // Keep scene radiance above one. Repair unsupported presentation arithmetic

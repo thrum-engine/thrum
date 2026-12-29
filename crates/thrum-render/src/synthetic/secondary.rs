@@ -1113,11 +1113,8 @@ pub(crate) fn material_program(variant: crate::shaders::SceneVariant, reader: &s
     } else {
         variant.charts.source(&source, 1)
     };
-    let source = if variant.translucent {
-        super::translucent::compose_translucent(source)
-    } else {
-        source
-    };
+    let source = super::scene_source::secondary_light(source);
+    let source = super::scene_source::surface_light(source, variant.translucent, variant.shadows);
     let mut source = source;
     source.push_str(reader);
     variant.laid(source, true)

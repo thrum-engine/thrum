@@ -5,8 +5,8 @@
 //! returns more light than it receives and reduces to the metallic-roughness
 //! closure at `transmission = 0`. Specular is unchanged.
 //!
-//! Both the CPU evaluator (for conservation and reduction guards and GPU
-//! ratio checks) and the idempotent WGSL composition live here.
+//! This CPU evaluator checks energy conservation and the ratios measured on the GPU.
+//! The matching light operations live in the forward shader modules.
 
 use std::f32::consts::PI;
 
@@ -174,223 +174,6 @@ pub fn indirect_diffuse_radiance(
         Vec3::ZERO
     };
     near + far
-}
-
-const DIRECT_BRDF_TRANSLUCENT_WGSL: &str = "\
-const TRANSLUCENT_SUN_OFFSET_M: f32 = 0.02;
-fn direct_brdf_translucent(base: vec3<f32>, metalness: f32, roughness: f32, n: vec3<f32>,
-                           l: vec3<f32>, v: vec3<f32>, irradiance: vec3<f32>, h: vec3<f32>,
-                           fresnel_power: f32, transmission: vec4<f32>) -> vec3<f32> {
-    let co = clamp(dot(n, v), 0.0, 1.0);
-    if co <= 0.0 { return vec3(0.0); }
-    let t = clamp(transmission.w, 0.0, 1.0);
-    let ci = dot(n, l);
-    if ci > 0.0 {
-        let ch = clamp(dot(n, h), 0.0, 1.0);
-        let alpha = ggx_alpha(roughness);
-        let a2 = alpha * alpha;
-        let d_base = (1.0 - ch * ch) + ch * ch * a2;
-        let d = a2 / (3.14159265359 * d_base * d_base);
-        let f0 = mix(vec3(0.04), base, metalness);
-        let fresnel = f0 + (vec3(1.0) - f0) * fresnel_power;
-        let cosine_scale = max(ci, co);
-        let ci_scaled = ci / cosine_scale;
-        let co_scaled = co / cosine_scale;
-        let smith_denominator = 2.0 * (ci_scaled * sqrt(a2 + (1.0 - a2) * co * co) + co_scaled * sqrt(a2 + (1.0 - a2) * ci * ci));
-        let specular_cosine = d * fresnel * ci_scaled / smith_denominator;
-        let diffuse = (1.0 - t) * (1.0 - metalness) * (vec3(1.0) - fresnel) * base / 3.14159265359;
-        return (diffuse * ci + specular_cosine) * irradiance;
-    }
-    let ci_far = -ci;
-    if t <= 0.0 || ci_far <= 0.0 { return vec3(0.0); }
-    let f0 = mix(vec3(0.04), base, metalness);
-    let fresnel_far = f0 + (vec3(1.0) - f0) * pow(clamp(1.0 - ci_far, 0.0, 1.0), 5.0);
-    return t * (1.0 - metalness) * (vec3(1.0) - fresnel_far) * transmission.rgb * base / 3.14159265359 * ci_far * irradiance;
-}
-";
-
-fn splice_all(source: &str, needle: &str, replacement: &str) -> String {
-    let parts: Vec<&str> = source.split(needle).collect();
-    parts.join(replacement)
-}
-
-fn splice_once(source: &str, needle: &str, replacement: &str, label: &str) -> String {
-    let (head, tail) = source
-        .split_once(needle)
-        .unwrap_or_else(|| panic!("translucent composition requires {label}"));
-    assert!(
-        !tail.contains(needle),
-        "translucent composition expected exactly one {label}"
-    );
-    format!("{head}{replacement}{tail}")
-}
-
-/// Compose the thin translucent closure into a prepared forward shader source.
-///
-/// Idempotent: calling this on a shader that already includes the closure returns it
-/// unchanged. Preserves the exact signatures of `opaque_radiance`, `indirect_radiance`
-/// and `direct_brdf` for external callers (such as water shaders), and composes no text
-/// into scenes that do not call this function.
-///
-/// # Panics
-/// Panics if `source` is not a composed scene forward shader containing `local_radiance`,
-/// `indirect_radiance`, `opaque_radiance`, an indirect diffuse term and the material Sun block.
-#[must_use]
-pub fn compose_translucent(mut source: String) -> String {
-    if source.contains("fn direct_brdf_translucent(") {
-        return source;
-    }
-
-    let has_shadows = source.contains("sun_visibility(input,receiver)");
-
-    // 1. Insert `direct_brdf_translucent` right before `fn local_radiance(`.
-    let local_pos = source
-        .find("fn local_radiance(")
-        .expect("translucent composition requires local_radiance");
-    source.insert_str(local_pos, DIRECT_BRDF_TRANSLUCENT_WGSL);
-
-    // 2. Extend `local_radiance` to accept `transmission: vec4<f32>` and shade both sides
-    //    through `direct_brdf_translucent` in the same cluster loop.
-    if source.contains("screen_position: vec4<f32>, geometric_normal: vec3<f32>)") {
-        source = splice_once(
-            &source,
-            "screen_position: vec4<f32>, geometric_normal: vec3<f32>)",
-            "screen_position: vec4<f32>, geometric_normal: vec3<f32>, transmission: vec4<f32>)",
-            "traced local_radiance signature",
-        );
-    } else {
-        source = splice_once(
-            &source,
-            "n: vec3<f32>, v: vec3<f32>, world_position: vec3<f32>, screen_position: vec4<f32>)",
-            "n: vec3<f32>, v: vec3<f32>, world_position: vec3<f32>, screen_position: vec4<f32>, transmission: vec4<f32>)",
-            "local_radiance signature",
-        );
-    }
-    source = splice_once(
-        &source,
-        "sum += direct_brdf(base,metalness,roughness,n,l,v,irradiance,h,fresnel_power);",
-        "sum += direct_brdf_translucent(base,metalness,roughness,n,l,v,irradiance,h,fresnel_power,transmission);",
-        "local_radiance direct_brdf call",
-    );
-    if source.contains("fn lamp_seen(") {
-        source = splice_once(
-            &source,
-            "let unasked = own || dot(n,l) <= 0.0;",
-            "let unasked = own || (dot(n,l) <= 0.0 && transmission.w <= 0.0);",
-            "the lamps that local_radiance asks no map about",
-        );
-    }
-
-    // 3. Keep `indirect_radiance` with its 8 parameters by forwarding to
-    //    `indirect_radiance_translucent`, and extend `ambient_indirect` with `transmission`.
-    let indirect_sig = "fn indirect_radiance(base: vec3<f32>, metalness: f32, roughness: f32,\n                     n: vec3<f32>, v: vec3<f32>, ao: f32,\n                     world_position: vec3<f32>, pixel_position: vec4<f32>) -> vec3<f32> {";
-    let indirect_wrapped = "fn indirect_radiance(base: vec3<f32>, metalness: f32, roughness: f32,\n                     n: vec3<f32>, v: vec3<f32>, ao: f32,\n                     world_position: vec3<f32>, pixel_position: vec4<f32>) -> vec3<f32> {\n    return indirect_radiance_translucent(base,metalness,roughness,n,v,ao,world_position,pixel_position,vec4(1.0,1.0,1.0,0.0));\n}\nfn indirect_radiance_translucent(base: vec3<f32>, metalness: f32, roughness: f32,\n                     n: vec3<f32>, v: vec3<f32>, ao: f32,\n                     world_position: vec3<f32>, pixel_position: vec4<f32>, transmission: vec4<f32>) -> vec3<f32> {";
-    source = splice_once(&source, indirect_sig, indirect_wrapped, "indirect_radiance");
-
-    let ambient_sig = "fn ambient_indirect(base: vec3<f32>, metalness: f32, roughness: f32,\n                     n: vec3<f32>, v: vec3<f32>, ao: f32,\n                     world_position: vec3<f32>, pixel_position: vec4<f32>, traced: f32) -> AmbientResponse {";
-    if source.contains(ambient_sig) {
-        source = splice_once(
-            &source,
-            ambient_sig,
-            "fn ambient_indirect(base: vec3<f32>, metalness: f32, roughness: f32,\n                     n: vec3<f32>, v: vec3<f32>, ao: f32,\n                     world_position: vec3<f32>, pixel_position: vec4<f32>, traced: f32, transmission: vec4<f32>) -> AmbientResponse {",
-            "ambient_indirect signature",
-        );
-        source = splice_all(
-            &source,
-            "let unoccluded = indirect_radiance(base,metalness,roughness,n,v,ao,world_position,pixel_position);",
-            "let unoccluded = indirect_radiance_translucent(base,metalness,roughness,n,v,ao,world_position,pixel_position,transmission);",
-        );
-    }
-
-    // 4. Update the diffuse term in every environment evaluation (clear, overlay, probes, plain)
-    //    so near-side diffuse scales by (1 - t) and far-side reads `ambient_irradiance(-n, ...)`.
-    let env_plain = "return ao*(1.0-metalness)*base*ambient_irradiance(n,world_position,pixel_position)/3.14159265359;";
-    let env_plain_rep = "let translucent_t=clamp(transmission.w,0.0,1.0);\n    var diffuse=(1.0-translucent_t)*ao*(1.0-metalness)*base*ambient_irradiance(n,world_position,pixel_position)/3.14159265359;\n    quad_enter(pixel_position);\n    if quad_any(translucent_t>0.0) {\n        diffuse+=translucent_t*transmission.rgb*ao*(1.0-metalness)*base*ambient_irradiance(-n,world_position,pixel_position)/3.14159265359;\n    }\n    return diffuse;";
-    let env_std =
-        "    let diffuse=ao*(1.0-metalness)*base*(vec3(1.0)-ess)*far_field/3.14159265359;";
-    let env_std_rep = "    var diffuse=(1.0-translucent_t)*ao*(1.0-metalness)*base*(vec3(1.0)-ess)*far_field/3.14159265359;\n    diffuse+=translucent_t*transmission.rgb*ao*(1.0-metalness)*base*(vec3(1.0)-ess)*behind/3.14159265359;";
-    // The pixels of a quad read this together too, so it stands beside the near side's light, before what a
-    // single pixel decides.
-    let env_far = "    let far_field=ambient_irradiance(n,world_position,pixel_position);";
-    let env_far_rep = "    let far_field=ambient_irradiance(n,world_position,pixel_position);\n    let translucent_t=clamp(transmission.w,0.0,1.0);\n    var behind=vec3(0.0);\n    quad_enter(pixel_position);\n    if quad_any(translucent_t>0.0) { behind=ambient_irradiance(-n,world_position,pixel_position); }";
-    let mut env_replaced = 0usize;
-    if source.contains(env_plain) {
-        env_replaced += source.matches(env_plain).count();
-        source = splice_all(&source, env_plain, env_plain_rep);
-    }
-    if source.contains(env_std) {
-        env_replaced += source.matches(env_std).count();
-        source = splice_all(&source, env_std, env_std_rep);
-        source = splice_all(&source, env_far, env_far_rep);
-    }
-    assert!(
-        env_replaced > 0,
-        "translucent composition found no indirect diffuse term"
-    );
-
-    // 5. Keep `opaque_radiance` with its 10 parameters by delegating to
-    //    `opaque_radiance_translucent`.
-    let opaque_sig = "fn opaque_radiance(input: VertexOutput, surface_base: vec3<f32>, metalness: f32, roughness: f32,\n                   n: vec3<f32>, v: vec3<f32>, surface_ao: f32, sun: vec3<f32>,\n                   emission: vec3<f32>, submerged: bool) -> vec4<f32> {";
-    let opaque_wrapped = "fn opaque_radiance(input: VertexOutput, surface_base: vec3<f32>, metalness: f32, roughness: f32,\n                   n: vec3<f32>, v: vec3<f32>, surface_ao: f32, sun: vec3<f32>,\n                   emission: vec3<f32>, submerged: bool) -> vec4<f32> {\n    return opaque_radiance_translucent(input, surface_base, metalness, roughness, n, v, surface_ao, sun, emission, submerged, vec4(1.0, 1.0, 1.0, 0.0));\n}\nfn opaque_radiance_translucent(input: VertexOutput, surface_base: vec3<f32>, metalness: f32, roughness: f32,\n                   n: vec3<f32>, v: vec3<f32>, surface_ao: f32, sun: vec3<f32>,\n                   emission: vec3<f32>, submerged: bool, transmission: vec4<f32>) -> vec4<f32> {";
-    source = splice_once(&source, opaque_sig, opaque_wrapped, "opaque_radiance");
-
-    // Update calls inside `opaque_radiance_translucent`.
-    source = splice_all(
-        &source,
-        "let indirect = indirect_radiance(surface_base,metalness,roughness,n,v,surface_ao,input.world_position,input.position)",
-        "let indirect = indirect_radiance_translucent(surface_base,metalness,roughness,n,v,surface_ao,input.world_position,input.position,transmission)",
-    );
-    source = splice_all(
-        &source,
-        "let response = ambient_indirect(surface_base,metalness,roughness,n,v,surface_ao,input.world_position,input.position,contact);",
-        "let response = ambient_indirect(surface_base,metalness,roughness,n,v,surface_ao,input.world_position,input.position,contact,transmission);",
-    );
-    source = splice_all(
-        &source,
-        " + screen_bounce_light(input, surface_base, metalness, surface_ao)",
-        " + (1.0 - clamp(transmission.w, 0.0, 1.0)) * screen_bounce_light(input, surface_base, metalness, surface_ao)",
-    );
-
-    if source.contains(
-        "local_radiance(surface_base,metalness,roughness,n,v,input.world_position,input.position,normalize(input.normal))",
-    ) {
-        source = splice_once(
-            &source,
-            "local_radiance(surface_base,metalness,roughness,n,v,input.world_position,input.position,normalize(input.normal))",
-            "local_radiance(surface_base,metalness,roughness,n,v,input.world_position,input.position,normalize(input.normal),transmission)",
-            "traced local_radiance call",
-        );
-    } else {
-        source = splice_once(
-            &source,
-            "local_radiance(surface_base,metalness,roughness,n,v,input.world_position,input.position)",
-            "local_radiance(surface_base,metalness,roughness,n,v,input.world_position,input.position,transmission)",
-            "local_radiance call",
-        );
-    }
-
-    // 6. Update `material_lighting.wgsl`'s Sun evaluation and call `opaque_radiance_translucent`.
-    let sun_irr = "cached_sun_irradiance";
-    let sun_irradiance_expr = format!("{sun_irr}*sun_factor*scene_cloud(input.world_position)");
-    let sun_arg = "sun + evaluate_weather_light(input.world_position, rain_facing, surface_base, metalness, roughness, n, v, rained.snow, sun_factor, cached_sun_irradiance)";
-    let old_sun_block = format!(
-        "    let sun = direct_brdf(surface_base,metalness,roughness,n,\n            light.direction_to_light.xyz,v,{sun_irradiance_expr},h,fresnel_power);\n    return opaque_radiance(input, surface_base, metalness, roughness, n, v, surface_ao,\n        {sun_arg}, material.emissive_cutoff.rgb*emissive.rgb, submerged);"
-    );
-    let far_vis = if has_shadows {
-        "        if shadowed && !submerged {\n            let far_receiver = ShadowReceiver(\n                receiver.position + light.direction_to_light.xyz * TRANSLUCENT_SUN_OFFSET_M,\n                receiver.dx,\n                receiver.dy,\n                -n,\n            );\n            effective_sun_factor = sun_visibility(input, far_receiver);\n        }\n"
-    } else {
-        ""
-    };
-    let effective_irr = format!("{sun_irr}*effective_sun_factor*scene_cloud(input.world_position)");
-    let new_sun_block = format!(
-        "    let surface_transmission = material.transmission;\n    var effective_sun_factor = sun_factor;\n    if surface_transmission.w > 0.0 && dot(-n, light.direction_to_light.xyz) > 0.0 {{\n{far_vis}    }}\n    let sun = direct_brdf_translucent(surface_base,metalness,roughness,n,\n            light.direction_to_light.xyz,v,{effective_irr},h,fresnel_power,surface_transmission);\n    return opaque_radiance_translucent(input, surface_base, metalness, roughness, n, v, surface_ao,\n        {sun_arg}, material.emissive_cutoff.rgb*emissive.rgb, submerged, surface_transmission);"
-    );
-    splice_once(
-        &source,
-        &old_sun_block,
-        &new_sun_block,
-        "material_lighting Sun block",
-    )
 }
 
 #[cfg(test)]
@@ -717,9 +500,12 @@ mod tests {
             });
             assert!(on_source.contains("fn direct_brdf_translucent("));
             assert_eq!(
-                compose_translucent(on_source.clone()),
+                crate::render_config::SceneShaderConfig::for_draw(base, false)
+                    .with_transmission(true)
+                    .with_transmission(true)
+                    .source(),
                 on_source,
-                "compose_translucent must be idempotent"
+                "a second request must reuse the same closure"
             );
             assert_eq!(
                 on_source.contains("dot(n,l) <= 0.0 && transmission.w <= 0.0"),
@@ -776,7 +562,9 @@ mod tests {
                 rain: true,
             };
             let opaque_rain = main_source(base);
-            let post_translucent = compose_translucent(opaque_rain.clone());
+            let post_translucent = crate::render_config::SceneShaderConfig::for_draw(base, false)
+                .with_transmission(true)
+                .source();
             let built_translucent = main_source(SceneVariant {
                 translucent: true,
                 ..base

@@ -110,7 +110,8 @@ fn local_irradiance(source: LocalSource, displacement: vec3<f32>, distance_squar
 // The part of its light that reaches what holds a lamp from every side.
 const HAND_FILL: f32 = 0.35;
 fn local_radiance(base: vec3<f32>, metalness: f32, roughness: f32,
-                  n: vec3<f32>, v: vec3<f32>, world_position: vec3<f32>, screen_position: vec4<f32>) -> vec3<f32> {
+                  n: vec3<f32>, v: vec3<f32>, world_position: vec3<f32>, screen_position: vec4<f32>,
+                  geometric_normal: vec3f, transmission: vec4f) -> vec3<f32> {
     if light.direction_to_light.w == 0.0 { return vec3(0.0); }
     var cluster = vec3<u32>(
         u32(clamp(floor((world_position.x+1.0)* (0.5 * f32(CLUSTER_X))),0.0,f32(CLUSTER_X - 1u))),
@@ -144,7 +145,8 @@ fn local_radiance(base: vec3<f32>, metalness: f32, roughness: f32,
         let distance = sqrt(distance_squared);
         var l = vec3(0.0,0.0,-1.0);
         if distance_squared > 0.000000000001 { l = displacement/distance; }
-        let irradiance = local_irradiance(source,displacement,distance_squared);
+        let arrives = local_irradiance(source,displacement,distance_squared);
+        let irradiance = lamp_arrival(lamp,own,n,l,world_position,geometric_normal,arrives,transmission);
         if all(irradiance <= vec3(0.0)) { continue; }
         let hv = l+v;
         var h = v;
@@ -153,7 +155,7 @@ fn local_radiance(base: vec3<f32>, metalness: f32, roughness: f32,
         // Up close a softened lamp is a wide light, so its glint on something smooth is wide and faint.
         let wide = select(0.25*sqrt(source.candela.w)/max(distance,0.05),0.0,own);
         let roughness = select(roughness,sqrt(min(1.0,ggx_alpha(roughness)+wide)),wide > 0.0);
-        sum += direct_brdf(base,metalness,roughness,n,l,v,irradiance,h,fresnel_power);
+        sum += surface_brdf(base,metalness,roughness,n,l,v,irradiance,h,fresnel_power,transmission);
         // A hand and a lantern are so close round the flame that they light each other.
         if own {
             let round = 0.5+0.5*dot(n,l);
@@ -590,10 +592,6 @@ fn ambient_source(n: vec3<f32>) -> vec3<f32> {
     // Signed SH coefficients are retained. Only the final reconstructed
     // irradiance is repaired; approximation risk is recorded by normal probes.
     return max(evaluate_sky_diffuse(environment_light.sky_diffuse,n),vec3(0.0));
-}
-
-fn ambient_irradiance(n: vec3<f32>, world_position: vec3<f32>, pixel_position: vec4<f32>) -> vec3<f32> {
-    return ambient_source(n);
 }
 
 // Fixed per-pipeline for contributed foliage. Ordinary scene materials retain

@@ -1,8 +1,6 @@
 //! Composition of the prepared scene's forward shader source, the text a
 //! [`crate::contribution::SceneSurface`] lends to contributions.
 
-use std::fmt::Write as _;
-
 use super::air_shadow;
 use crate::atmosphere::overlay::{self, Lighting};
 use crate::capabilities::{
@@ -117,7 +115,9 @@ fn traced(
         }
     }
     if let Some(method) = selection.lamps {
-        source = lamp_shadowed(&source, method);
+        source = lamp_shadowed(source, method);
+    } else {
+        source.push_str(wgsl!("synthetic/forward/unmapped_lamps.wgsl"));
     }
     if sun {
         source = format!(
@@ -234,30 +234,9 @@ fn weather_flash_sky_fill(at: vec3<f32>, facing: vec3<f32>, l_flash: vec3<f32>) 
     out
 }
 
-/// Ask the lamps' maps how much of each lamp's light arrives. A lamp behind the surface lights nothing, and is not
-/// asked about: `compose_translucent` asks about it after all for what light shines through.
-fn lamp_shadowed(source: &str, method: LampShadowMethod) -> String {
-    let mut shadowed = source.to_owned();
-    for (from, to) in [
-        (
-            "        let irradiance = local_irradiance(source,displacement,distance_squared);",
-            "        let arrives = local_irradiance(source,displacement,distance_squared);
-        let unasked = own || dot(n,l) <= 0.0;
-        let irradiance = arrives*lamp_seen(select(lamp,256u,unasked),world_position,geometric_normal,arrives);",
-        ),
-        (
-            "n: vec3<f32>, v: vec3<f32>, world_position: vec3<f32>, screen_position: vec4<f32>)",
-            "n: vec3<f32>, v: vec3<f32>, world_position: vec3<f32>, screen_position: vec4<f32>, geometric_normal: vec3<f32>)",
-        ),
-        (
-            "n,v,input.world_position,input.position)",
-            "n,v,input.world_position,input.position,normalize(input.normal))",
-        ),
-    ] {
-        // Lamps that shine through walls look plausible, so a lookup that no longer fits is an error.
-        assert!(shadowed.contains(from), "the lamp loop has no place for `{to}`");
-        shadowed = shadowed.replace(from, to);
-    }
+/// Keep the same lamp inputs for both paths. Only shadowed lamps have a lookup.
+fn lamp_shadowed(mut shadowed: String, method: LampShadowMethod) -> String {
+    shadowed.push_str(wgsl!("synthetic/forward/mapped_lamps.wgsl"));
     shadowed.push_str(wgsl!("synthetic/lamp_shadows/map.wgsl"));
     shadowed.push_str(wgsl!("synthetic/lamp_shadows/seen.wgsl"));
     shadowed.push_str(match method {
@@ -473,102 +452,46 @@ pub(super) fn select_mapped_sun(mut source: String, filter: MappedSunFilter) -> 
     source
 }
 
-/// LIGHTING's probe volume: replaces the far-field diffuse product in the one
-/// environment evaluation and scales the environment reflection by `open_sky`,
-/// so both `indirect_radiance` and `ambient_indirect` (for clear sky and sky overlay)
-/// read the same probes once and dim indoor sky reflections.
-fn compose_probes(mut source: String, has_environment: bool) -> String {
-    source.push('\n');
-    source.push_str(&super::probe_volume::read_wgsl(
-        1,
-        super::probe_volume::FORWARD_SLOTS,
-        super::probe_volume::Readers::Quad,
-    ));
-    let old_irradiance = "fn ambient_irradiance(n: vec3<f32>, world_position: vec3<f32>, pixel_position: vec4<f32>) -> vec3<f32> {\n    return ambient_source(n);\n}";
-    let new_irradiance = "fn ambient_irradiance(n: vec3<f32>, world_position: vec3<f32>, pixel_position: vec4<f32>) -> vec3<f32> {\n    let middle = quad_surface(world_position, n, probe_volume.eye.xyz, pixel_position);\n    return probe_irradiance(middle.position, middle.normal, probe_volume.eye.xyz, ambient_source(n));\n}";
-    let (head, tail) = source
-        .split_once(old_irradiance)
-        .expect("probe composition requires ambient_irradiance");
-    source = format!("{head}{new_irradiance}{tail}");
-    if has_environment {
-        // Every environment evaluation (indirect_radiance and ambient_indirect, whether clear sky or
-        // overlay) reads the probes once, and scales the environment by the open sky they see.
-        let surf_marker =
-            "    let diffuse=ao*(1.0-metalness)*base*(vec3(1.0)-ess)*far_field/3.14159265359;";
-        let surf_replacement = "    let environment_open_sky=probe_open_sky(far_field,ambient_source(n));\n    let diffuse=ao*(1.0-metalness)*base*(vec3(1.0)-ess)*far_field/3.14159265359;";
-        let surf_parts: Vec<&str> = source.split(surf_marker).collect();
-        let surf_count = surf_parts.len();
-        assert!(
-            surf_count > 1,
-            "probe composition found no environment_surface diffuse line"
-        );
-        source = surf_parts.join(surf_replacement);
-        // Both the whole of the reflection and what contact leaves of it, or a room has no
-        // contact shade.
-        let reflections: Vec<&str> = source.split("*environment*ess").collect();
-        assert!(
-            reflections.len() >= surf_count,
-            "probe composition must scale every environment reflection site"
-        );
-        source = reflections.join("*(environment_open_sky*environment)*ess");
+/// Choose the far-field source before composing the light step. Contact
+/// and reflections consume the same sample and the same open-sky factor.
+fn indirect_light(mut source: String, recipe: crate::shaders::SceneVariant) -> String {
+    if recipe.probes {
+        source.push_str(&super::probe_volume::read_wgsl(
+            1,
+            super::probe_volume::FORWARD_SLOTS,
+            super::probe_volume::Readers::Quad,
+        ));
+        source.push_str(wgsl!("synthetic/forward/probe_light.wgsl"));
+    } else if recipe.rain {
+        source.push_str(wgsl!("synthetic/forward/storm_light.wgsl"));
+    } else {
+        source.push_str(wgsl!("synthetic/forward/sky_light.wgsl"));
+    }
+    if recipe.reflections {
+        super::screen_reflection::compose_reflections(source, recipe.charts)
+    } else {
+        source.push_str(wgsl!(@no_reflections));
+        source
+    }
+}
+
+/// A thin material may see the Sun from behind. Only include the lookup
+/// on paths with a bound Sun map or acceleration structure.
+pub(super) fn surface_light(mut source: String, transmission: bool, shadows: SunShadows) -> String {
+    if transmission {
+        source.push_str(wgsl!("synthetic/forward/thin.wgsl"));
+        source.push_str(match shadows {
+            SunShadows::Enabled => wgsl!("synthetic/forward/transmitted_sun.wgsl"),
+            SunShadows::Disabled => wgsl!("synthetic/forward/front_sun.wgsl"),
+        });
+    } else {
+        source.push_str(wgsl!(@solid_light));
     }
     source
 }
 
-/// Weather scenes with ray-traced probe volumes disabled (`bounce(false)`): approximate valley
-/// horizon occlusion and realistic lower-hemisphere snow bounce so `Balanced` and `Performance`
-/// preserve `Standard` luminance and mood parity at zero texture-fetch cost.
-fn compose_weather_ambient(mut source: String, has_environment: bool, shadowed: bool) -> String {
-    let snow_expr = if shadowed {
-        "clamp(environment_light.weather.weather_surface.x, 0.0, 1.0)"
-    } else {
-        "0.0"
-    };
-    let _ = write!(
-        source,
-        "\nfn weather_ambient_scale(n: vec3<f32>) -> f32 {{\n\
-         \x20   let up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);\n\
-         \x20   let horizon = mix(0.68, 0.85, up);\n\
-         \x20   let snow = {snow_expr};\n\
-         \x20   let snow_bounce_fix = mix(1.0, 0.45, snow * (1.0 - up));\n\
-         \x20   let cloud = select(\n\
-         \x20       0.0,\n\
-         \x20       clamp(environment_light.sky_diffuse[4].w, 0.0, 1.0),\n\
-         \x20       environment_light.sky_diffuse[2].w != 0.0,\n\
-         \x20   );\n\
-         \x20   let overcast_valley = mix(1.0, 0.93, snow * cloud);\n\
-         \x20   return horizon * snow_bounce_fix * overcast_valley;\n\
-         }}\n\
-         fn weather_open_sky(far_field: vec3<f32>, sky: vec3<f32>) -> f32 {{\n\
-         \x20   let sky_lum = dot(sky, vec3<f32>(0.2126, 0.7152, 0.0722));\n\
-         \x20   if sky_lum <= 1e-4 {{ return 1.0; }}\n\
-         \x20   return clamp(dot(far_field, vec3<f32>(0.2126, 0.7152, 0.0722)) / sky_lum, 0.0, 1.0);\n\
-         }}\n"
-    );
-    let old_irradiance = "fn ambient_irradiance(n: vec3<f32>, world_position: vec3<f32>, pixel_position: vec4<f32>) -> vec3<f32> {\n    return ambient_source(n);\n}";
-    let new_irradiance = "fn ambient_irradiance(n: vec3<f32>, world_position: vec3<f32>, pixel_position: vec4<f32>) -> vec3<f32> {\n    return ambient_source(n) * weather_ambient_scale(n);\n}";
-    let (head, tail) = source
-        .split_once(old_irradiance)
-        .expect("weather ambient composition requires ambient_irradiance");
-    source = format!("{head}{new_irradiance}{tail}");
-    if has_environment {
-        let surf_marker =
-            "    let diffuse=ao*(1.0-metalness)*base*(vec3(1.0)-ess)*far_field/3.14159265359;";
-        let surf_replacement = "    let environment_open_sky=weather_open_sky(far_field,ambient_source(n));\n    let diffuse=ao*(1.0-metalness)*base*(vec3(1.0)-ess)*far_field/3.14159265359;";
-        let surf_parts: Vec<&str> = source.split(surf_marker).collect();
-        let surf_count = surf_parts.len();
-        assert!(
-            surf_count > 1,
-            "weather ambient composition found no environment_surface diffuse line"
-        );
-        source = surf_parts.join(surf_replacement);
-        let reflections: Vec<&str> = source.split("*environment*ess").collect();
-        assert!(
-            reflections.len() >= surf_count,
-            "weather ambient composition must scale every environment reflection site"
-        );
-        source = reflections.join("*(environment_open_sky*environment)*ess");
-    }
+pub(super) fn secondary_light(mut source: String) -> String {
+    source.push_str(wgsl!(@local_light));
     source
 }
 
@@ -665,44 +588,7 @@ fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass, reader: &st
     } else {
         source
     };
-    let source = if variant.probes {
-        compose_probes(
-            source,
-            !matches!(
-                variant.atmosphere,
-                crate::shaders::AtmosphereVariant::Absent
-            ),
-        )
-    } else {
-        source
-    };
-    let weather_ambient = !variant.probes && variant.rain;
-    let source = if weather_ambient {
-        compose_weather_ambient(
-            source,
-            !matches!(
-                variant.atmosphere,
-                crate::shaders::AtmosphereVariant::Absent
-            ),
-            variant.shadows == SunShadows::Enabled,
-        )
-    } else {
-        source
-    };
-    let source = if variant.reflections {
-        super::screen_reflection::compose_reflections(
-            source,
-            !matches!(
-                variant.atmosphere,
-                crate::shaders::AtmosphereVariant::Absent
-            ),
-            ambient,
-            variant.probes || weather_ambient,
-            variant.charts,
-        )
-    } else {
-        source
-    };
+    let source = indirect_light(source, variant);
     let source = cloud_variant(source, variant.cloud, variant.charts);
     let source = crate::wetness::compose(source, variant.wetness);
     let source = crate::sun_path::compose(
@@ -730,11 +616,7 @@ fn forward(variant: crate::shaders::SceneVariant, pass: ForwardPass, reader: &st
         },
         variant.soft_sun,
     );
-    let source = if variant.translucent {
-        super::translucent::compose_translucent(source)
-    } else {
-        source
-    };
+    let source = surface_light(source, variant.translucent, variant.shadows);
     let source = if variant.rain {
         // When hardware traced lamp shadows already bind `scene_structure` at group 1 binding 15
         // (the default `Look::standard()` path on RT hardware even when Sun shadows use maps or
@@ -838,7 +720,10 @@ pub(crate) mod fixtures {
             super::overlay::ChartBindings::Uniform,
         );
         let raw = super::select_mapped_sun(raw, super::MappedSunFilter::LocalGather);
-        with_table(dry_modules(crate::wetness::compose(raw, None)))
+        with_table(dry_modules(crate::wetness::compose(
+            super::surface_light(super::secondary_light(raw), false, SunShadows::Disabled),
+            None,
+        )))
     }
 
     /// A view changes only the decoder's ray origin/distance. The main source is
@@ -862,7 +747,10 @@ pub(crate) mod fixtures {
         };
         let raw = super::cloud_variant(raw, variant, super::overlay::ChartBindings::Uniform);
         let raw = super::select_mapped_sun(raw, super::MappedSunFilter::LocalGather);
-        with_table(dry_modules(crate::wetness::compose(raw, None)))
+        with_table(dry_modules(crate::wetness::compose(
+            super::surface_light(super::secondary_light(raw), false, SunShadows::Disabled),
+            None,
+        )))
     }
 }
 
@@ -1169,13 +1057,13 @@ mod ambient_occlusion_selection {
                 // Both terms of the occlusion loss come from the same
                 // environment evaluation, even with a mirrored sky.
                 let body = source
-                    .split_once("fn opaque_radiance(")
+                    .split_once("fn surface_radiance(")
                     .unwrap()
                     .1
                     .split_once("\n}")
                     .unwrap()
                     .0;
-                assert!(!body.contains("indirect_radiance("));
+                assert!(!body.contains("surface_indirect("));
                 assert_eq!(body.matches("ambient_indirect(").count(), 1);
                 for name in [
                     "ambient_contact",
@@ -1230,11 +1118,17 @@ mod ambient_occlusion_selection {
                 });
                 // With occlusion, the light contact leaves is dimmed as the whole of it is. A surface
                 // that asks what the frame shows there asks the sky once.
-                let expected_sites = match (occlusion, reflections) {
-                    (None, _) => 1,
-                    (Some(_), true) => 2,
-                    (Some(_), false) => 3,
-                };
+                let expected_sites = 1 + usize::from(occlusion.is_some());
+                assert_eq!(
+                    source.matches("ao*(env_share+hit_share)*ess").count(),
+                    expected_sites
+                );
+                assert_eq!(
+                    source
+                        .matches("min(ao, specular)*env_share*ess + ao*hit_share*ess")
+                        .count(),
+                    usize::from(occlusion.is_some())
+                );
                 assert_eq!(
                     source.matches("environment_open_sky*environment").count(),
                     expected_sites,
@@ -1304,11 +1198,17 @@ mod ambient_occlusion_selection {
                     rain: true,
                 };
                 let source = main_source(variant);
-                let expected_sites = match (occlusion, reflections) {
-                    (None, _) => 1,
-                    (Some(_), true) => 2,
-                    (Some(_), false) => 3,
-                };
+                let expected_sites = 1 + usize::from(occlusion.is_some());
+                assert_eq!(
+                    source.matches("ao*(env_share+hit_share)*ess").count(),
+                    expected_sites
+                );
+                assert_eq!(
+                    source
+                        .matches("min(ao, specular)*env_share*ess + ao*hit_share*ess")
+                        .count(),
+                    usize::from(occlusion.is_some())
+                );
                 assert_eq!(
                     source.matches("environment_open_sky*environment").count(),
                     expected_sites,

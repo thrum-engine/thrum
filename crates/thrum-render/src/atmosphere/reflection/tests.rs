@@ -42,6 +42,9 @@ fn ambient_irradiance(n: vec3<f32>, world_position: vec3<f32>, pixel_position: v
         *aerial_frame.sun_lux.w*aerial_frame.colour_brightness.rgb;
 }
 ",
+    "fn surface_open_sky(far_field: vec3f, n: vec3f) -> f32 { return 1.0; }\n",
+    crate::shaders::wgsl!("synthetic/forward/no_back_light.wgsl"),
+    crate::shaders::wgsl!("synthetic/forward/no_reflection.wgsl"),
     crate::shaders::wgsl!("synthetic_environment.wgsl"),
     r"
 @group(0) @binding(0) var<storage,read> queries: array<vec4<f32>>;

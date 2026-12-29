@@ -5,3 +5,8 @@
 fn indirect_radiance(base: vec3<f32>, metalness: f32, roughness: f32,
                      n: vec3<f32>, v: vec3<f32>, ao: f32,
                      world_position: vec3<f32>, pixel_position: vec4<f32>) -> vec3<f32> {
+    return surface_indirect(base,metalness,roughness,n,v,ao,world_position,pixel_position,vec4(1.0,1.0,1.0,0.0));
+}
+fn surface_indirect(base: vec3<f32>, metalness: f32, roughness: f32,
+                     n: vec3<f32>, v: vec3<f32>, ao: f32,
+                     world_position: vec3<f32>, pixel_position: vec4<f32>, transmission: vec4f) -> vec3<f32> {

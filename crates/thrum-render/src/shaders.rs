@@ -148,8 +148,30 @@ macro_rules! wgsl {
             $crate::shaders::wgsl!(@file "synthetic/forward/flat_aperture.wgsl")
         )
     };
+    (@no_reflections) => {
+        concat!(
+            $crate::shaders::wgsl!(@file "synthetic/forward/no_motion.wgsl"),
+            $crate::shaders::wgsl!(@file "synthetic/forward/no_reflection.wgsl")
+        )
+    };
+    (@solid_light) => {
+        concat!(
+            $crate::shaders::wgsl!(@file "synthetic/forward/solid.wgsl"),
+            $crate::shaders::wgsl!(@file "synthetic/forward/no_back_light.wgsl"),
+            $crate::shaders::wgsl!(@file "synthetic/forward/front_sun.wgsl")
+        )
+    };
+    (@local_light) => {
+        concat!(
+            $crate::shaders::wgsl!(@file "synthetic/forward/sky_light.wgsl"),
+            $crate::shaders::wgsl!(@file "synthetic/forward/unmapped_lamps.wgsl"),
+            $crate::shaders::wgsl!(@no_reflections)
+        )
+    };
     (@raw_surface) => {
         concat!(
+            $crate::shaders::wgsl!(@local_light),
+            $crate::shaders::wgsl!(@solid_light),
             $crate::shaders::wgsl!(@file "synthetic/forward/table.wgsl"),
             $crate::shaders::wgsl!(@file "synthetic/forward/quad.wgsl"),
             $crate::shaders::wgsl!(@drawn ""),
@@ -163,18 +185,18 @@ macro_rules! wgsl {
     };
     (@opaque_indirect colour) => { $crate::shaders::wgsl!(@indirect colour, "") };
     (@opaque_indirect ambient) => { $crate::shaders::wgsl!(@indirect ambient, "") };
-    (@opaque_indirect lit) => { $crate::shaders::wgsl!(@indirect colour, " + screen_bounce_light(input, surface_base, metalness, surface_ao)") };
-    (@opaque_indirect contact) => { $crate::shaders::wgsl!(@indirect ambient, " + screen_bounce_light(input, surface_base, metalness, surface_ao)") };
+    (@opaque_indirect lit) => { $crate::shaders::wgsl!(@indirect colour, " + (1.0 - clamp(transmission.w, 0.0, 1.0)) * screen_bounce_light(input, surface_base, metalness, surface_ao)") };
+    (@opaque_indirect contact) => { $crate::shaders::wgsl!(@indirect ambient, " + (1.0 - clamp(transmission.w, 0.0, 1.0)) * screen_bounce_light(input, surface_base, metalness, surface_ao)") };
     (@opaque_output lit) => { $crate::shaders::wgsl!(@opaque_output colour) };
     (@opaque_output contact) => { $crate::shaders::wgsl!(@opaque_output ambient) };
     (@indirect colour, $extra:literal) => {
         concat!(
-        "    let indirect = indirect_radiance(surface_base,metalness,roughness,n,v,surface_ao,input.world_position,input.position)", $extra, ";\n")
+        "    let indirect = surface_indirect(surface_base,metalness,roughness,n,v,surface_ao,input.world_position,input.position,transmission)", $extra, ";\n")
     };
     (@indirect ambient, $extra:literal) => {
         concat!(
         "    let contact = ambient_contact(input);
-    let response = ambient_indirect(surface_base,metalness,roughness,n,v,surface_ao,input.world_position,input.position,contact);
+    let response = ambient_indirect(surface_base,metalness,roughness,n,v,surface_ao,input.world_position,input.position,contact,transmission);
     let indirect = response.indirect", $extra, ";\n")
     };
     (@opaque_output colour) => {
@@ -276,7 +298,7 @@ macro_rules! wgsl {
             "\n// thrum-wgsl-end\n",
         )
     };
-    (@unoccluded_environment) => { "diffuse+ao*environment*ess" };
+    (@unoccluded_environment) => { "diffuse+ao*(env_share+hit_share)*ess" };
     (@ambient_environment) => {
         $crate::shaders::wgsl!(@ambient_environment_terms "    let environment=decode_sky_light(encoded,aerial_frame.sun_lux.w*aerial_frame.colour_brightness.rgb*seen_brightness(aerial_frame,encoded.rgb/SKY_LUT_GAIN));\n")
     };

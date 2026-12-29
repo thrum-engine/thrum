@@ -504,7 +504,6 @@ fn forward_source(scene: &str, config: thrum_render::SceneShaderConfig, entries:
     } else {
         "1.0"
     };
-    let lamps = if config.lamp_shadows() { ", slope" } else { "" };
     let grass_weather = grass_weather_bridge(has_rain);
     let ground_weather = ground_weather_bridge(has_rain, has_weather_extra, has_sun_path);
     let ground_shadow = ground_shadow_bridge(has_fast_shadows);
@@ -516,7 +515,7 @@ fn forward_source(scene: &str, config: thrum_render::SceneShaderConfig, entries:
             {ground_weather}
             fn grass_lamps(colour: vec3<f32>, rough: f32, normal: vec3<f32>, v: vec3<f32>,
                 point: vec3<f32>, pixel: vec4<f32>, slope: vec3<f32>) -> vec3<f32> {{
-                return local_radiance(colour, 0.0, rough, normal, v, point, pixel{lamps});
+                return local_radiance(colour, 0.0, rough, normal, v, point, pixel, slope, vec4(1.0,1.0,1.0,0.0));
             }}"
         ),
         &group(2),
