@@ -130,6 +130,7 @@ thrum-game	game::play::hosted::light_saves_tests::a_save_changes_the_look_of_a_r
 thrum-game	game::play::hosted::light_saves_tests::a_save_changes_the_sky_of_a_running_game_on_metal	workspace
 thrum-game	game::play::hosted::light_saves_tests::a_save_changes_what_the_ground_of_a_running_game_is_made_of_on_metal	workspace
 thrum-game	game::play::hosted::light_saves_tests::a_save_moves_and_clears_the_sea_of_cloud_below_a_running_game_on_metal	workspace
+thrum-game	game::play::hosted::light_saves_tests::two_players_see_their_own_half_of_a_2d_and_a_3d_window	workspace
 thrum-game	game::play::hosted::lights_tests::lights_on_metal	feature:thrum-game:multiplayer,dev, workspace
 thrum-game	game::play::hosted::made::tests::a_scene_opens_with_every_made_shape	feature:thrum-game:multiplayer,dev, workspace
 thrum-game	game::play::hosted::made::tests::a_thin_wall_casts_the_shadow_of_what_it_goes_round	feature:thrum-game:multiplayer,dev, workspace
@@ -139,6 +140,7 @@ thrum-game	game::play::hosted::pick::tests::a_picture_that_a_save_puts_off_is_an
 thrum-game	game::play::hosted::pick::tests::a_pixel_names_the_tree_of_a_wood	workspace
 thrum-game	game::play::hosted::pick::tests::a_pixel_names_what_drew_it_in_2d	feature:thrum-game:multiplayer,dev, workspace
 thrum-game	game::play::hosted::pick::tests::a_pixel_names_what_drew_it_in_3d	feature:thrum-game:multiplayer,dev, workspace
+thrum-game	game::play::hosted::pick::tests::an_old_pixel_reply_keeps_the_current_lookup	workspace
 thrum-game	game::play::hosted::sprite_looks_tests::sprite_looks_on_metal	feature:thrum-game:multiplayer,dev, workspace
 thrum-game	game::play::hosted::surfaces::tests::a_wall_has_its_pattern_near_and_its_mean_far_off	feature:thrum-game:multiplayer,dev, workspace
 thrum-land-gpu	among::tests::a_blade_ends_where_a_piece_of_the_level_begins	workspace

@@ -23,6 +23,10 @@ type FrameMetrics = ([f32; 2], [f32; 2], f32);
 
 #[derive(Default)]
 pub(super) struct Assets {
+    /// Wire values carry keys. A pending question keeps the names of the
+    /// catalog used to draw its picture, even through a hot replacement.
+    #[cfg(feature = "dev")]
+    pub(super) picture_names: std::sync::Arc<BTreeMap<u128, String>>,
     #[cfg(all(
         feature = "dev",
         thrum_ui,
@@ -331,6 +335,8 @@ impl Assets {
                 }
                 Record::Effect(EffectRecord { effect, spec }) => {
                     let id = schema_id(&effect, &[]);
+                    #[cfg(feature = "dev")]
+                    std::sync::Arc::make_mut(&mut assets.picture_names).insert(id, effect);
                     assets.effects.insert(id, spec);
                     continue;
                 }
@@ -369,6 +375,9 @@ impl Assets {
                         name,
                     };
                     read.parts = parts.map(part).collect();
+                    #[cfg(feature = "dev")]
+                    std::sync::Arc::make_mut(&mut assets.picture_names)
+                        .insert(read.id, read.name.clone());
                     assets.models.push(read);
                     continue;
                 }
@@ -427,9 +436,15 @@ impl Assets {
                 schema_id(&name, &[])
             };
             for name in description.frames {
+                #[cfg(feature = "dev")]
+                std::sync::Arc::make_mut(&mut assets.picture_names)
+                    .insert(id(&name), format!("{sheet}/{name}"));
                 assets.frames.insert(id(&name), frame(name));
             }
             for (name, clip) in description.clips {
+                #[cfg(feature = "dev")]
+                std::sync::Arc::make_mut(&mut assets.picture_names)
+                    .insert(id(&name), format!("{sheet}/{name}"));
                 assets.clips.insert(
                     id(&name),
                     Clip {

@@ -643,3 +643,36 @@ pub(super) fn solid() -> Outcome {
     assert!((307.0..320.0).contains(&right), "{through:?}");
     Ok(())
 }
+
+pub(super) fn pick_identity() -> Outcome {
+    let device = device()?;
+    let mut shown = Shown::new(flat_game().start()?, &device)?;
+    let source = shown.host.host_mut().source_mut();
+    let by = crate::dev::pointing::Asker::Person { pressed: true };
+    assert!(
+        source
+            .game
+            .borrow_mut()
+            .session
+            .dev_link
+            .as_mut()
+            .unwrap()
+            .pointing
+            .ask(at(1.0, 0.0), by)
+    );
+    let ask = source.next_pick().expect("pixel of a completed frame");
+    assert!(source.asked.is_some());
+    let refused = || Err(thrum_render::error::RenderError::TargetExtent);
+    assert!(
+        source
+            .answer_pick(ask.id.wrapping_add(1), refused())
+            .is_some()
+    );
+    assert!(
+        source.asked.is_some(),
+        "a late answer consumed the current names"
+    );
+    assert!(source.answer_pick(ask.id, refused()).is_none());
+    assert!(source.asked.is_none());
+    Ok(())
+}

@@ -141,7 +141,7 @@ impl Shades {
     /// Give the picture that the game's frame functions just drew its clocks, its values, its grade and its
     /// marks.
     pub(super) fn show(&self, game: &TestGame, solids: &Solids) {
-        let [time, scene_time] = game.presentation.viewers[0].shader_clocks;
+        let [time, scene_time] = game.presentation.eye().shader_clocks;
         if let Some(surfaces) = &self.surfaces {
             surfaces.shared.show(SurfacePicture {
                 time,
@@ -158,7 +158,9 @@ impl Shades {
                 game.definition.views[game.session.world.authority.state.stage.scene].shader;
             let shader =
                 named.and_then(|named| pictures.names.iter().position(|name| name == named.0));
-            let grade = game.presentation.viewers[0]
+            let grade = game
+                .presentation
+                .eye()
                 .value::<crate::Grade>()
                 .unwrap_or_default();
             pictures.shared.show(PictureChange {
@@ -232,7 +234,7 @@ impl Shades {
 
 /// Name the things that the picture's outlines go round.
 fn mark(marks: &Marks, game: &TestGame, solids: &Solids) {
-    let looks = game.presentation.viewers[0].looks.borrow();
+    let looks = game.presentation.eye().looks.borrow();
     let marked = looks.marked.iter().filter_map(|(entity, marked)| {
         let slot = game.session.world.runtime.handle(entity.stable())?.slot;
         let mark = Mark {
@@ -259,13 +261,15 @@ fn give<'a>(
     names: impl Iterator<Item = &'a str>,
     mut into: impl FnMut(usize, &[HookValue<'_>]),
 ) {
-    game.presentation.viewers[0].with_value::<crate::ShaderInputs, _>(|inputs| {
-        for (shader, name) in names.enumerate() {
-            let set = inputs.into_iter().flat_map(|inputs| inputs.of(name));
-            let values: Vec<_> = set.map(HookValue::from).collect();
-            into(shader, &values);
-        }
-    });
+    game.presentation
+        .eye()
+        .with_value::<crate::ShaderInputs, _>(|inputs| {
+            for (shader, name) in names.enumerate() {
+                let set = inputs.into_iter().flat_map(|inputs| inputs.of(name));
+                let values: Vec<_> = set.map(HookValue::from).collect();
+                into(shader, &values);
+            }
+        });
 }
 
 impl Surfaces {

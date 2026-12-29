@@ -38,3 +38,9 @@ fn a_save_changes_the_look_of_a_running_game_on_metal() -> metal::Outcome {
 fn a_save_changes_the_lighting_of_a_running_2d_game_on_metal() -> metal::Outcome {
     metal::flat()
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn two_players_see_their_own_half_of_a_2d_and_a_3d_window() -> metal::Outcome {
+    metal::split()
+}

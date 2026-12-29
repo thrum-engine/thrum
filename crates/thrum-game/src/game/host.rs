@@ -906,6 +906,8 @@ impl GameDefinition {
             },
             definition: Arc::clone(self),
             presentation: Presentation {
+                #[cfg(thrum_play)]
+                eye_index: 0,
                 #[cfg(not(thrum_flat))]
                 turns: Vec::new(),
                 published,

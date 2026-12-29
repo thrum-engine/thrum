@@ -210,6 +210,10 @@ impl Source {
         alpha: f32,
         extent: [u32; 2],
     ) -> Result<f32, String> {
+        if let Some(dt) = self.display_dt.get() {
+            return Ok(dt);
+        }
+        let extent = self.display_window.unwrap_or(extent);
         let mut game = self.game.borrow_mut();
         Self::page(&game, source)?;
         let now = game.presentation.viewers[0].observed;
@@ -260,6 +264,9 @@ impl Source {
             }
         }
         self.drawn.set(true);
+        if self.display_window.is_some() {
+            self.display_dt.set(Some(dt));
+        }
         Ok(dt)
     }
 
@@ -282,7 +289,7 @@ impl Source {
         if let Some(drawn) = &self.drawn3d {
             let game = self.game.borrow_mut();
             let uses = |uses: Option<&UsesDraw3d>| uses.map(|uses| uses.thrown.set(drawn.thrown()));
-            game.presentation.viewers[0].with_value::<UsesDraw3d, _>(uses);
+            game.presentation.eye().with_value::<UsesDraw3d, _>(uses);
         }
         let seconds = self
             .draw(source, alpha, extent)
@@ -305,10 +312,10 @@ impl Source {
         }
         if let Some(drawn) = &self.drawn3d {
             let game = self.game.borrow_mut();
-            drawn.write(&game.presentation.viewers[0], &self.assets.catalog);
+            drawn.write(game.presentation.eye(), &self.assets.catalog);
             #[cfg(target_arch = "wasm32")]
             {
-                let looks = game.presentation.viewers[0].looks.borrow();
+                let looks = game.presentation.eye().looks.borrow();
                 let info = looks.particles.as_deref();
                 let info = info.map_or((0, 0), |p| (p.last_settle_ns, p.settled3d.len()));
                 self.last_particles.set(info);

@@ -208,6 +208,8 @@ impl Hosted {
             overlay: world.overlay.clone(),
             clock: Cell::new(Duration::ZERO),
             drawn: Cell::new(false),
+            display_window: None,
+            display_dt: Cell::new(None),
             picture: None,
             rows: Vec::with_capacity(capacity as usize + 32),
             changes: Vec::new(),

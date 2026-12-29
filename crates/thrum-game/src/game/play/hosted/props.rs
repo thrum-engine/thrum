@@ -315,7 +315,7 @@ impl Props {
         else {
             return BTreeSet::new();
         };
-        let looks = game.presentation.viewers[0].looks.borrow();
+        let looks = game.presentation.eye().looks.borrow();
         let showing = game.standing(&page).showing(alpha, Some(&looks));
         let (mut list, mut joints) = self.spare.take();
         page.visit(|handle, _| {
@@ -335,7 +335,7 @@ impl Props {
             else {
                 return;
             };
-            if game.presentation.viewers[0].figures.waits(entity) {
+            if game.presentation.eye().figures.waits(entity) {
                 return;
             }
             let own = shown.model.material;
@@ -349,7 +349,7 @@ impl Props {
                 pose: shown.pose,
                 scale: shown.scale,
                 played: shown.played,
-                figure: game.presentation.viewers[0].figures.drawn(entity),
+                figure: game.presentation.eye().figures.drawn(entity),
                 held: shown.held,
                 key: u64::from(handle.slot),
                 life: solids.life(handle, shown.held.is_some()),

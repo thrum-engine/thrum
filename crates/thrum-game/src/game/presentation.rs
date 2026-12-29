@@ -25,16 +25,29 @@ impl Presentation {
         *departing = arriving;
     }
 
-    fn seat_viewers(&mut self, definition: &GameDefinition) {
+    pub(super) fn screen_count(&self, definition: &GameDefinition) -> usize {
         let world = &self.published.current;
         let scene = world.context.stage.scene;
         let view = &definition.views[scene];
         let split = view.players && view.split.per_player;
-        let count = if split {
+        if split {
             1 + self.viewers[0].input.friends.len()
         } else {
             1
-        };
+        }
+    }
+
+    #[cfg(thrum_play)]
+    pub(super) fn eye(&self) -> &ViewerScreen {
+        // At the first sample, extraction can precede seating the new players.
+        self.viewers.get(self.eye_index).unwrap_or(&self.viewers[0])
+    }
+
+    fn seat_viewers(&mut self, definition: &GameDefinition) {
+        let count = self.screen_count(definition);
+        let world = &self.published.current;
+        let scene = world.context.stage.scene;
+        let view = &definition.views[scene];
         debug_assert!(count <= 4);
         for at in 1..count {
             let player = self.viewers[0].input.friends[at - 1].player;

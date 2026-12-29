@@ -273,3 +273,80 @@ pub(super) fn flat() -> Outcome {
     ];
     walk(|| square(None), &saves, 2, 0.1)
 }
+
+fn together(flat: bool) -> Game {
+    let game = Game::new("Together");
+    let game = if flat { game } else { game.look(Look::plain()) };
+    game.local_players(LocalPlayers::up_to(2))
+        .scene(move |scene: &mut Scene| {
+            if flat {
+                scene.players().spawn(|| (Transform2d::at(0, 0),));
+            } else {
+                scene.players().spawn(|| (Transform3d::ORIGIN,));
+            }
+            scene.split(Split::per_player());
+            if flat {
+                scene.camera(Camera2d::fit(8.0, 8.0));
+                scene.on_enter(|mut entities: Entities<'_>| {
+                    for (x, color) in [(0, Color::RED), (20, Color::BLUE)] {
+                        entities.spawn((Transform2d::at(x, 0), Shape2d::rect(4, 4).color(color)));
+                    }
+                });
+                scene.each_frame(|me: Me, mut camera: Screen<'_, Camera2d>| {
+                    *camera = Camera2d::fit(8.0, 8.0)
+                        .centered_on(vec2(if me.player() == Player::FIRST { 0 } else { 20 }, 0));
+                });
+            } else {
+                scene.camera(Camera3d::looking_at([0.0, 3.0, 7.0], [0.0, 0.0, 0.0]).fov(50.0));
+                scene.on_enter(|mut level: LevelMut3d<'_>| {
+                    for (x, color) in [(0, Color::RED), (20, Color::BLUE)] {
+                        let block = Model::cuboid(3, 3, 1).material(color);
+                        level.add(block, vec3(x, 0, 0), Layer::new("block"));
+                    }
+                });
+                scene.each_frame(|me: Me, mut camera: Screen<'_, Camera3d>| {
+                    let x = if me.player() == Player::FIRST {
+                        0.0
+                    } else {
+                        20.0
+                    };
+                    *camera = Camera3d::looking_at([x, 3.0, 7.0], [x, 0.0, 0.0]).fov(50.0);
+                });
+            }
+        })
+}
+
+pub(super) fn split() -> Outcome {
+    let opened = device()?;
+    for flat in [true, false] {
+        let mut game = together(flat).test()?;
+        for down in [true, false] {
+            game.screen().key(Key::D, down);
+            game.step()?;
+            game.screen().advance(seconds(0.016))?;
+        }
+        let pad = game.plug_in_pad();
+        for button in [Pad::START, Pad::SOUTH] {
+            game.pad(pad).press(button);
+            game.step()?;
+            game.screen().advance(seconds(0.016))?;
+        }
+        assert_eq!(game.players().count(), 2);
+        let mut host = Offscreen::new(
+            Hosted::new(game, Assets::default(), None)?.offscreen(),
+            &opened.device,
+            &opened.capabilities,
+            &opened.queue,
+            EXTENT,
+        )?;
+        host.enable_capture(1)?;
+        let mut stage = Stage { host, pictures: 0 };
+        let pixels = stage.picture(3)?;
+        let [left, right] = [48, 144].map(|x| pixels[54 * 192 + x]);
+        assert!(
+            left[0] > left[2] && right[2] > right[0],
+            "flat {flat} left {left:?} right {right:?}"
+        );
+    }
+    Ok(())
+}

@@ -393,7 +393,7 @@ impl Retained {
 pub(super) enum Owner<'a> {
     /// The world slot of an entity's shape.
     Shape(u32),
-    Sprite(Entity),
+    Sprite(u32),
     Tile {
         piece: LevelPiece,
         map: u128,
@@ -417,8 +417,8 @@ impl Retained {
             return Some(Owner::Shape(slot));
         }
         let index = (slot - self.sprite_slot_start) as usize;
-        if let Some(sprite) = self.sprites.get(index) {
-            return sprite.map(|sprite| Owner::Sprite(sprite.entity));
+        if index < self.sprites.len() {
+            return Some(Owner::Sprite(slot - self.sprite_slot_start));
         }
         self.tiles.layers.iter().find_map(|(&piece, layer)| {
             let (_, row) = layer.rows.iter().find(|(known, _)| *known == slot)?;

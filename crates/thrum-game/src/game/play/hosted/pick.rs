@@ -64,6 +64,7 @@ struct Lamp {
 
 /// What a picture was drawn from, while a question about it is out.
 pub(super) struct Names {
+    assets: Arc<std::collections::BTreeMap<u128, String>>,
     page: Arc<PublicationPage>,
     level: Arc<crate::level3d::Recipe>,
     tiles: Arc<crate::level::Recipe>,
@@ -80,8 +81,12 @@ pub(super) struct Names {
     view: Option<([f64; 2], f64)>,
 }
 
-fn called(label: Option<&str>) -> Option<String> {
-    label.map(str::to_owned)
+impl Source {
+    fn called(&self, label: Option<&str>, id: u128) -> Option<String> {
+        label
+            .map(str::to_owned)
+            .or_else(|| self.assets.catalog.picture_names.get(&id).cloned())
+    }
 }
 
 /// The place of a thing in a list of runs.
@@ -129,7 +134,7 @@ impl Source {
         let bursts = bursts.iter().map(|group| Named {
             kind: "particles",
             shape: None,
-            asset: called(group.effect.label),
+            asset: self.called(group.effect.label, group.effect.id),
             on: on(group.spot),
             made: group.made,
         });
@@ -147,7 +152,7 @@ impl Source {
         let decals = decals.iter().map(|decal| Named {
             kind: "decal",
             shape: None,
-            asset: called(decal.drawn.sprite.label),
+            asset: self.called(decal.drawn.sprite.label, decal.drawn.sprite.id),
             on: decal.drawn.on,
             made: decal.made,
         });
@@ -176,6 +181,7 @@ impl Source {
         };
         let picture = self.picture.as_ref();
         Some(Names {
+            assets: Arc::clone(&self.assets.catalog.picture_names),
             page,
             level: Arc::clone(&state.environment.level3d.recipe),
             tiles: Arc::clone(&state.environment.level),
@@ -223,7 +229,7 @@ impl Source {
                 let named = Named {
                     kind: "sprite",
                     shape: None,
-                    asset: called(sprite.asset.label),
+                    asset: self.called(sprite.asset.label, sprite.asset.id),
                     on: None,
                     made: sprite.made,
                 };
@@ -234,7 +240,7 @@ impl Source {
             let named = Named {
                 kind: "particles",
                 shape: None,
-                asset: called(burst.effect.label),
+                asset: self.called(burst.effect.label, burst.effect.id),
                 on: None,
                 made: burst.made,
             };
@@ -267,7 +273,7 @@ impl Source {
                 let named = Named {
                     kind: "particles",
                     shape: None,
-                    asset: called(particle.effect.label),
+                    asset: self.called(particle.effect.label, particle.effect.id),
                     on: None,
                     made,
                 };
@@ -301,7 +307,6 @@ impl Source {
         id: u64,
         answer: Result<Picked, RenderError>,
     ) -> Option<Result<Picked, RenderError>> {
-        let names = self.asked.take();
         let mut game = self.game.borrow_mut();
         let Some(question) = game
             .session
@@ -311,7 +316,8 @@ impl Source {
         else {
             return Some(answer);
         };
-        let told = match (answer, names) {
+        // An answer from a retired device must leave the current lookup intact.
+        let told = match (answer, self.asked.take()) {
             (Ok(picked), Some(names)) => {
                 let answer = self.told(&game, &names, &picked);
                 let mark = self.mark_of(&game, &names, &picked, &answer);
@@ -446,13 +452,21 @@ impl Source {
         let rows = |map: u128| maps.get(&map).map_or(0, |map| map.size().1 as usize);
         match retained.owner(slot, rows) {
             Some(extraction::Owner::Shape(slot)) => slot_told(game, names, slot),
-            Some(extraction::Owner::Sprite(entity)) => {
-                let mut told = entity_told(game, entity);
-                let handle = game.session.world.runtime.handle(entity.stable());
+            Some(extraction::Owner::Sprite(index)) => {
+                let Some(id) = names.page.stable_id(index) else {
+                    return json!({"kind":"sprite","gone":true});
+                };
+                let mut told = entity_told(game, Entity(id.0));
+                let handle = names.page.handle(index);
                 let sprite =
                     handle.and_then(|handle| names.page.component::<Stored<Sprite>>(handle));
                 told["kind"] = "sprite".into();
-                let label = sprite.and_then(|sprite| sprite.0.asset.label);
+                let label = sprite.and_then(|sprite| {
+                    let asset = sprite.0.asset;
+                    asset
+                        .label
+                        .or_else(|| names.assets.get(&asset.id).map(String::as_str))
+                });
                 if let Some(asset) = label {
                     told["asset"] = asset.into();
                 }
@@ -668,7 +682,7 @@ fn slot_told(game: &TestGame, names: &Names, slot: u32) -> Value {
     };
     let mut told = entity_told(game, Entity(id.0));
     if let Some(model) = names.page.component::<Stored<Model>>(handle) {
-        model_told(&mut told, &model.0);
+        model_told(names, &mut told, &model.0);
     } else if let Some(shape) = names.page.component::<Stored<Shape2d>>(handle) {
         told["kind"] = "shape".into();
         told["shape"] = format!("{:?}", shape.0.shape).to_lowercase().into();
@@ -690,11 +704,16 @@ fn slot_told(game: &TestGame, names: &Names, slot: u32) -> Value {
     told
 }
 
-fn model_told(told: &mut Value, model: &Model) {
+fn model_told(names: &Names, told: &mut Value, model: &Model) {
     let shape = match model.solid {
         Solid::Asset(asset) => {
             told["kind"] = "model".into();
-            told["asset"] = json!(asset.name.label());
+            told["asset"] = json!(
+                asset
+                    .name
+                    .label()
+                    .or_else(|| names.assets.get(&asset.name.id()).map(String::as_str))
+            );
             return;
         }
         Solid::Cuboid => "cuboid",
@@ -718,14 +737,14 @@ fn piece_told(game: &TestGame, names: &Names, piece: u64, of: &Picked) -> Value 
         return told;
     };
     match drawn {
-        Some(Drawn::Model(model, _)) => model_told(&mut told, model),
+        Some(Drawn::Model(model, _)) => model_told(names, &mut told, model),
         Some(Drawn::Terrain(_)) => {
             told["kind"] = "ground".into();
             soil(&mut told, game, of);
         }
         None => {
             if let Some(model) = names.level.planted(piece) {
-                model_told(&mut told, model);
+                model_told(names, &mut told, model);
                 told["kind"] = "plant".into();
             }
         }

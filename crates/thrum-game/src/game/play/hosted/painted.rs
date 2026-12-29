@@ -19,12 +19,14 @@ impl Source {
             game.observe_layout(layout);
         }
         let (viewport_pts, insets_pts) = interface.touch_metrics(extent);
-        game.presentation.viewers[0]
-            .input
-            .touch
-            .set_viewport(viewport_pts, insets_pts);
-        game.sync_touch_bindings();
-        let draft = game.presentation.viewers[0].interface.borrow();
+        if game.presentation.eye_index == 0 {
+            game.presentation.viewers[0]
+                .input
+                .touch
+                .set_viewport(viewport_pts, insets_pts);
+            game.sync_touch_bindings();
+        }
+        let draft = game.presentation.eye().interface.borrow();
         #[cfg(not(thrum_flat))]
         let cover = self.assets.loading.as_ref();
         #[cfg(not(thrum_flat))]
@@ -37,16 +39,16 @@ impl Source {
         let groups = &draft.draft[..];
         let modal = groups.iter().any(|group| group.place.exclusive());
         let touch = (!modal)
-            .then(|| game.presentation.viewers[0].input.touch.overlay())
+            .then(|| game.presentation.eye().input.touch.overlay())
             .flatten();
         interface.enlarge(&game);
         interface.renew(&self.assets);
-        let groups =
-            if interface.awaits_art(&self.assets, groups, game.presentation.viewers[0].observed) {
-                &[]
-            } else {
-                groups
-            };
+        let groups = if interface.awaits_art(&self.assets, groups, game.presentation.eye().observed)
+        {
+            &[]
+        } else {
+            groups
+        };
         Some(interface.paint(extent, groups, touch.as_ref(), |_| {}))
     }
 }

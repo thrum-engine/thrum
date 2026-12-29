@@ -1108,6 +1108,9 @@ struct FrameDriver<'a> {
 
 /// The sights, sounds and feedback of one display. A redraw cannot advance the world.
 struct Presentation {
+    /// Screen selected by the renderer while sampling one display.
+    #[cfg(thrum_play)]
+    eye_index: usize,
     #[cfg(not(thrum_flat))]
     turns: Vec<input::ViewTurn>,
     published: PublishedPair,

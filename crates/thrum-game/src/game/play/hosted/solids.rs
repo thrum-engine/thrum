@@ -284,11 +284,7 @@ const fn mesh_of(pool: u32) -> u32 {
 
 /// What a glow of 1 is worth in this picture: in the material table of the shapes, and in a model's own.
 pub(super) fn glow(game: &TestGame) -> [f32; 2] {
-    let light = white_in(
-        game.presentation.viewers[0]
-            .value::<Sky>()
-            .unwrap_or_default(),
-    );
+    let light = white_in(game.presentation.eye().value::<Sky>().unwrap_or_default());
     [GLOW * light, super::props::GLOW]
 }
 
@@ -748,11 +744,7 @@ impl Solids {
         assets: &AssetReader,
         table: &mut [MaterialRecord],
     ) {
-        let light = white_in(
-            game.presentation.viewers[0]
-                .value::<Sky>()
-                .unwrap_or_default(),
-        );
+        let light = white_in(game.presentation.eye().value::<Sky>().unwrap_or_default());
         let mut retained = self.retained.borrow_mut();
         let retained = &mut *retained;
         retained.level.settle();
@@ -783,7 +775,7 @@ impl Solids {
         for slot in retained.changed.drain(..).chain(retained.dressed.drain(..)) {
             table.write(slot, &retained.materials[slot as usize]);
         }
-        let looks = game.presentation.viewers[0].looks.borrow();
+        let looks = game.presentation.eye().looks.borrow();
         for (entity, dressing) in looks.models.iter() {
             let Some(handle) = game.session.world.runtime.handle(entity.stable()) else {
                 continue;
@@ -819,7 +811,7 @@ impl Solids {
 
     /// The lamps of the picture the game last drew, in the places the scene was prepared with.
     pub(super) fn lamps(game: &TestGame, places: &mut [SyntheticPointLight]) {
-        let looks = game.presentation.viewers[0].looks.borrow();
+        let looks = game.presentation.eye().looks.borrow();
         let mut lamps = looks.lamps.lights.iter().map(lamp);
         for place in places {
             *place = lamps.next().unwrap_or(SyntheticPointLight::DARK);
@@ -850,7 +842,7 @@ impl Solids {
             rows.place(ground.row());
         }
         let cuts = &retained.cuts;
-        let looks = game.presentation.viewers[0].looks.borrow();
+        let looks = game.presentation.eye().looks.borrow();
         let showing = game.standing(&page).showing(alpha, Some(&looks));
         let place = |rows: &mut PictureRows<'_>, entity: Entity| {
             let Some(shown) = game.shown_model(showing, entity) else {
@@ -920,13 +912,17 @@ impl Solids {
         extent: [u32; 2],
     ) -> Result<SceneFrame, FrameError> {
         let state = &game.session.world.authority.state;
-        let shown = game.presentation.viewers[0].shown_scene == Some(state.stage.scene_entry);
+        let shown = game.presentation.eye().shown_scene == Some(state.stage.scene_entry);
         let start = &game.definition.views[state.stage.scene];
-        let view = game.presentation.viewers[0]
+        let view = game
+            .presentation
+            .eye()
             .view3d
             .filter(|_| shown)
             .unwrap_or_else(|| start.camera3d.unwrap_or_default().view());
-        let sky = game.presentation.viewers[0]
+        let sky = game
+            .presentation
+            .eye()
             .value::<Sky>()
             .filter(|_| shown)
             .unwrap_or(start.sky);
@@ -953,9 +949,11 @@ impl Solids {
             view.near,
             far,
         )?
-        .with_history_epoch(game.presentation.viewers[0].view3d_cuts);
+        .with_history_epoch(game.presentation.eye().view3d_cuts);
         let holds = shown
-            && game.presentation.viewers[0]
+            && game
+                .presentation
+                .eye()
                 .looks
                 .borrow()
                 .models
@@ -967,12 +965,14 @@ impl Solids {
         } else {
             seen
         };
-        let brighter = game.presentation.viewers[0].with_value(
+        let brighter = game.presentation.eye().with_value(
             |picture: Option<&crate::frame::menu::PictureOptions>| {
                 picture.map_or(0.0, crate::frame::menu::PictureOptions::stops)
             },
         );
-        let lens = game.presentation.viewers[0]
+        let lens = game
+            .presentation
+            .eye()
             .value::<crate::Lens>()
             .filter(|_| shown);
         let lens = lens.unwrap_or_default();
@@ -997,12 +997,12 @@ impl Solids {
         let shade = 0.0;
         let exposure = game.presentation.look.exposure + brighter + lens.stops() - shade;
         let mut seen = device_picture::meter_daylight(&seen, exposure, DARKEST_EV)?
-            .with_lens(lens.picture(view.bend, game.presentation.viewers[0].seconds_f64))?;
+            .with_lens(lens.picture(view.bend, game.presentation.eye().seconds_f64))?;
         // By day the sky outshines every star, and a view with none does not draw their pass.
         if sky.toward_sun()[1] < 0.0 {
             seen = seen
                 .with_celestial_basis(stars(sky))?
-                .with_celestial_epoch(game.presentation.viewers[0].view3d_cuts);
+                .with_celestial_epoch(game.presentation.eye().view3d_cuts);
         }
         self.clouds_below.show(
             &sky,

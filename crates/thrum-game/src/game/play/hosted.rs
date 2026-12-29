@@ -1986,6 +1986,8 @@ pub(super) struct Source {
     clock: Cell<Duration>,
     /// This host frame has drawn a picture.
     drawn: Cell<bool>,
+    display_window: Option<[u32; 2]>,
+    display_dt: Cell<Option<f32>>,
     picture: Option<Picture>,
     rows: Vec<SpriteRow>,
     changes: Vec<SpriteAppearanceChange>,
@@ -2094,6 +2096,20 @@ impl Source {
 }
 
 impl SceneSource<Arc<PublicationPage>> for Source {
+    fn local_views(&self) -> u8 {
+        let game = self.game.borrow_mut();
+        u8::try_from(game.presentation.screen_count(&game.definition)).expect("bounded local seats")
+    }
+
+    fn begin_views(&mut self, window: [u32; 2]) {
+        self.display_window = (self.local_views() > 1).then_some(window);
+        self.display_dt.set(None);
+    }
+
+    fn select_view(&mut self, seat: u8) {
+        self.game.borrow_mut().presentation.eye_index = usize::from(seat);
+    }
+
     #[cfg(thrum_ui)]
     fn interface_config(&self) -> Option<thrum_ui::InterfaceConfig> {
         self.interface
@@ -2257,8 +2273,9 @@ impl SceneSource<Arc<PublicationPage>> for Source {
     ) -> Result<SpriteView, FrameError> {
         let game = self.game.borrow_mut();
         let state = &game.session.world.authority.state;
-        let camera = if game.presentation.viewers[0].shown_scene == Some(state.stage.scene_entry) {
-            game.presentation.viewers[0]
+        let camera = if game.presentation.eye().shown_scene == Some(state.stage.scene_entry) {
+            game.presentation
+                .eye()
                 .value::<Camera2d>()
                 .unwrap_or_default()
         } else {
@@ -2333,7 +2350,9 @@ impl Source {
         let extent = extent.map(|axis| axis as f32);
         // `draw_sample` settled the rig before the frame functions. A frozen
         // trace's picture shows the rig as the trace's own draw left it.
-        let camera = game.presentation.viewers[0]
+        let camera = game
+            .presentation
+            .eye()
             .value::<Camera2d>()
             .unwrap_or_default();
         let (density, exact) = camera.bounds(extent);
@@ -2367,7 +2386,7 @@ impl Source {
             }
         }
         let state = &game.session.world.authority.state;
-        let looks = game.presentation.viewers[0].looks.borrow();
+        let looks = game.presentation.eye().looks.borrow();
         let game_time = crate::Seconds::from_ticks(
             state.tick_number(page.id().tick),
             game.definition.program.rate(),
@@ -2430,7 +2449,7 @@ impl Source {
             let frame = if let Some(playing) = dressing.and_then(|value| value.playing) {
                 self.assets.clip_frame(
                     playing.clip,
-                    (game.presentation.viewers[0].seconds - playing.since).max(0.0),
+                    (game.presentation.eye().seconds - playing.since).max(0.0),
                 )
             } else {
                 sprite
@@ -2448,7 +2467,7 @@ impl Source {
                     .map(|color| color.0.map(crate::Num::float)),
                 flash: dressing
                     .and_then(|value| value.flash)
-                    .filter(|flash| flash.plays(game.presentation.viewers[0].seconds))
+                    .filter(|flash| flash.plays(game.presentation.eye().seconds))
                     .map(|flash| [1.0, 1.0, 1.0, flash.strength]),
                 scale_multiplier: dressing.and_then(|value| value.scale),
                 pivot_offset: dressing.and_then(|value| value.offset),
@@ -2483,17 +2502,18 @@ impl Source {
             changes,
             ambient,
             lights,
-            clocks: game.presentation.viewers[0].shader_clocks,
-            shader_values: game.presentation.viewers[0].with_value::<crate::ShaderInputs, _>(
-                |inputs| {
+            clocks: game.presentation.eye().shader_clocks,
+            shader_values: game
+                .presentation
+                .eye()
+                .with_value::<crate::ShaderInputs, _>(|inputs| {
                     shader_inputs::fill(
                         game.definition.views[game.session.world.authority.state.stage.scene]
                             .shader,
                         inputs,
                         &mut self.shader_values,
                     )
-                },
-            ),
+                }),
         })
     }
 }
