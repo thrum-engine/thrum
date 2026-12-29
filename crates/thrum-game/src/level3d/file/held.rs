@@ -13,7 +13,7 @@ use thrum_scenery::{Kind, Thing, Wish};
 use super::{asset, light, posed, print, print_of, stretched, unstretched};
 use crate::{
     Collider3d, Data, Light3d, Model, Part, Result, Transform3d,
-    data::{DataWriter, Stored, names, schema_id},
+    data::{DataWriter, Stored},
     entity::{Spawn, SpawnValue},
     prefab::Field,
     rule::access::Column,
@@ -74,7 +74,6 @@ impl Held {
         } else {
             super::plain(&self.name)
         };
-        names::keep(schema_id(name, &[]), name);
         self.part = Part::from_name(name);
         on.push(self);
         on.len() - 1

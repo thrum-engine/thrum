@@ -74,3 +74,31 @@ impl PartialEq for Name {
         self.id() == other.id()
     }
 }
+
+/// Display labels for wire keys. No candidate can add a label to a running
+/// definition, including when both use the same Rust types.
+pub(crate) struct Names(std::collections::BTreeMap<u128, &'static str>);
+
+impl Names {
+    pub(crate) fn empty() -> Self {
+        Self(std::collections::BTreeMap::new())
+    }
+    pub(crate) fn keep(&mut self, id: u128, label: &'static str) {
+        self.0.insert(id, label);
+    }
+    pub(crate) fn from_literals(words: &[(&'static str, &'static str)]) -> Self {
+        let mut names = Self::default();
+        for &(model, label) in words {
+            let id = if model.is_empty() {
+                schema_id(label, &[])
+            } else {
+                schema_id(label, &[schema_id(model, &[])])
+            };
+            names.keep(id, label);
+        }
+        names
+    }
+    pub(crate) fn of(&self, id: u128) -> Option<&'static str> {
+        self.0.get(&id).copied()
+    }
+}

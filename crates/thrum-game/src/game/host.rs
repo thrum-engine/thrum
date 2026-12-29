@@ -56,6 +56,7 @@ impl Game {
             .map(|_| multiplayer::identity::describe(&self))
             .transpose()?;
         let Description {
+            labels,
             #[cfg(not(thrum_flat))]
             scenery,
             name,
@@ -166,6 +167,7 @@ impl Game {
                 .transpose()
                 .map_err(|error| Error::invalid("embedded content", error.to_string()))?;
             crate::content::Catalog::empty(
+                labels,
                 #[cfg(not(thrum_flat))]
                 scenery?,
             )

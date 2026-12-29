@@ -488,6 +488,7 @@ impl<T: ContentType> Table for Records<T> {
 /// let _ = thrum::__derive::ContentCatalog::default();
 /// ```
 pub struct Catalog {
+    pub(crate) labels: Arc<crate::ids::model::Names>,
     #[cfg(not(thrum_flat))]
     pub(crate) scenery: Arc<crate::ids::scenery::SceneryCatalog>,
     pub(crate) prefabs: Arc<crate::prefab::PrefabNames>,
@@ -573,9 +574,11 @@ impl Catalog {
     }
 
     pub(crate) fn empty(
+        labels: Arc<crate::ids::model::Names>,
         #[cfg(not(thrum_flat))] scenery: Arc<crate::ids::scenery::SceneryCatalog>,
     ) -> Self {
         Self {
+            labels,
             #[cfg(not(thrum_flat))]
             scenery,
             ..Self::default()

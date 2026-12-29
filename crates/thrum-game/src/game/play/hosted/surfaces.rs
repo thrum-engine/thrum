@@ -16,8 +16,8 @@ use super::{
 };
 use crate::{
     Model, Num, Pose3d, SoilAsset,
-    data::names,
     frame::model::{Laid, Material, Pattern, Shape, Solid},
+    ids::model::Names,
 };
 
 /// How much brighter than sunlit white a surface with a glow of one is. Much brighter and the
@@ -331,7 +331,7 @@ impl Shown {
 
     /// Take in what was read since the last picture. It is true when rows that show pictures have to be
     /// written again.
-    pub(super) fn follow(&mut self, catalog: &Assets) -> bool {
+    pub(super) fn follow(&mut self, catalog: &Assets, labels: &Names) -> bool {
         if self.places.is_empty() {
             return false;
         }
@@ -344,7 +344,7 @@ impl Shown {
             (None, None) => true,
             _ => false,
         };
-        let soils = self.places.iter().filter_map(|place| names::of(place.id));
+        let soils = self.places.iter().filter_map(|place| labels.of(place.id));
         let soils: Vec<_> = soils.map(SoilAsset::new).collect();
         let read = self.soils.follow(soils.into_iter());
         if same && !read && !self.new {
@@ -355,13 +355,13 @@ impl Shown {
         let mut list = Vec::new();
         let mut changed = false;
         for at in 0..self.places.len() {
-            let found = self
-                .read_one(self.places[at].id, catalog)
-                .map(|(pictures, tall, mean)| {
-                    let layer = u8::try_from(2 * list.len()).unwrap_or(u8::MAX);
-                    list.push(pictures);
-                    Found { layer, tall, mean }
-                });
+            let found =
+                self.read_one(self.places[at].id, catalog, labels)
+                    .map(|(pictures, tall, mean)| {
+                        let layer = u8::try_from(2 * list.len()).unwrap_or(u8::MAX);
+                        list.push(pictures);
+                        Found { layer, tall, mean }
+                    });
             changed |= self.places[at].here != found;
             self.places[at].here = found;
         }
@@ -382,8 +382,13 @@ impl Shown {
     }
 
     /// The pictures of an asset with their height for their width and their colour from far off.
-    fn read_one(&self, id: u128, catalog: &Assets) -> Option<(Pictures, f32, [f32; 3])> {
-        let soil = names::of(id).map(SoilAsset::new);
+    fn read_one(
+        &self,
+        id: u128,
+        catalog: &Assets,
+        labels: &Names,
+    ) -> Option<(Pictures, f32, [f32; 3])> {
+        let soil = labels.of(id).map(SoilAsset::new);
         let made = soil.and_then(|soil| SoilAsset::MADE.iter().position(|(made, _)| *made == soil));
         if let Some((made, soil)) = made.zip(soil) {
             let [r, g, b, _] = soil.colour().0.map(Num::float);

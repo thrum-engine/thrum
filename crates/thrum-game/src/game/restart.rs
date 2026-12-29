@@ -357,6 +357,23 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn opening_another_catalog_does_not_change_a_frozen_decoder() {
+        let own = crate::content::Catalog::default();
+        let data = encode(&crate::SoundAsset::new("other-library/ping")).unwrap();
+        let display = || {
+            let sound = decode::<crate::SoundAsset>(&data, &own).unwrap();
+            format!(
+                "{:?}",
+                sound.any().downcast_ref::<crate::SoundAsset>().unwrap()
+            )
+        };
+        let before = display();
+        let _other =
+            crate::game::assets::Assets::read(r#"[{"sound":"other-library/ping"}]"#, None).unwrap();
+        assert_eq!(display(), before);
+    }
+
     use super::*;
     use crate::prelude::{
         Offer, OfferId, Offers, PlayerStatus, Players, PlayersMut, Res, ResMut, Scenes,

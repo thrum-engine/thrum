@@ -486,6 +486,10 @@ impl<'a, 'storage> DataReader<'a, 'storage> {
         )
     }
 
+    pub(crate) fn asset_name(&self, id: u128) -> Option<&'static str> {
+        self.content()?.labels.of(id)
+    }
+
     pub(crate) fn content(&self) -> Option<&crate::content::Catalog> {
         self.1.as_ref().map(|trace| trace.content).or_else(|| {
             self.0

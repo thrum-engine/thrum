@@ -19,10 +19,7 @@ named!(Name);
 mod geometry {
     #[cfg(not(thrum_flat))]
     use crate::ids::scenery::ScenerySource;
-    use crate::{
-        Data, Vec3,
-        ids::{model::Name, schema_id},
-    };
+    use crate::{Data, Vec3, ids::model::Name};
     /// One glTF or GLB file in the game's `assets/` folder, and the box around it at rest.
     ///
     /// The asset catalog has a constant for each: `art::props::CRATE` is `assets/props/crate.glb`.
@@ -74,7 +71,7 @@ mod geometry {
             high: [f32; 3],
         ) -> Self {
             let mut asset = Self::new(name, low, high);
-            asset.name = Name::linked(schema_id(name, &[]), source);
+            asset.name = Name::linked(super::schema_id(name, &[]), source);
             asset
         }
 

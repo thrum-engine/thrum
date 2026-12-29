@@ -1,6 +1,6 @@
 //! What a tool can say of a world, it can say of the same world under other code.
 
-use crate::{TestGame, data::names, level3d::Drawn, prelude::*};
+use crate::{TestGame, ids::model::Names, level3d::Drawn, prelude::*};
 
 const SOLID: Layer = Layer::new("solid");
 const POST: ModelAsset = ModelAsset::new("reload/post", [-0.5, 0.0, -0.5], [0.5, 2.0, 0.5]);
@@ -36,7 +36,7 @@ fn goes_on(game: &mut TestGame, next: Game) -> Result<TestGame> {
 #[test]
 fn a_3d_world_that_goes_on_knows_its_lines_and_its_assets() -> Result {
     fn yard() -> Game {
-        Game::new("Yard").scene(|scene: &mut Scene| {
+        let mut game = Game::new("Yard").scene(|scene: &mut Scene| {
             scene.camera(Camera3d::default());
             scene.on_enter(|mut level: LevelMut3d<'_>, mut entities: Entities<'_>| {
                 level.load(
@@ -49,12 +49,10 @@ fn a_3d_world_that_goes_on_knows_its_lines_and_its_assets() -> Result {
                 level.place(Model::new(POST), vec3(9, 0, 0));
                 entities.spawn((Transform3d::at(5, 0, 0), Model::new(POST)));
             });
-        })
+        });
+        game.description.labels = std::sync::Arc::new(Names::from_literals(&[("", "reload/post")]));
+        game
     }
-    names::keep(
-        ModelAsset::new("reload/post", [0.0; 3], [1.0; 3]).name.id(),
-        "reload/post",
-    );
     let mut game = yard().test()?;
     // A rule's piece is no part of what entering the scene makes.
     game.run(|mut level: LevelMut3d<'_>| {
@@ -101,15 +99,17 @@ fn a_3d_world_that_goes_on_knows_its_lines_and_its_assets() -> Result {
 #[test]
 fn a_2d_world_that_goes_on_knows_its_lines_and_its_assets() -> Result {
     fn board() -> Game {
-        Game::new("Board").scene(|scene: &mut Scene| {
+        let mut game = Game::new("Board").scene(|scene: &mut Scene| {
             scene.camera(Camera2d::default());
             scene.on_enter(|mut level: LevelMut2d<'_>, mut entities: Entities<'_>| {
                 level.add_rect(Rect::new(vec2(0, 0), vec2(4, 1)), SOLID);
                 entities.spawn((Transform2d::at(1, 1), Sprite::new(DOT)));
             });
-        })
+        });
+        game.description.labels = std::sync::Arc::new(Names::from_literals(&[("", "reload/dot")]));
+        game
     }
-    names::keep(DOT.id, "reload/dot");
+
     let mut game = board().test()?;
     let find = |sprites: Query<'_, (Entity, &Sprite)>| {
         let (entity, sprite) = sprites.iter().next().expect("a sprite");

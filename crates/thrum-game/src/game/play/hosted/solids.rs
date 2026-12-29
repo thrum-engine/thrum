@@ -750,7 +750,9 @@ impl Solids {
         let mut retained = self.retained.borrow_mut();
         let retained = &mut *retained;
         retained.level.settle();
-        let pictured = retained.pictures.follow(&assets.catalog);
+        let pictured = retained
+            .pictures
+            .follow(&assets.catalog, &game.definition.program.content.labels);
         let mut table = Table {
             rows: table,
             light,

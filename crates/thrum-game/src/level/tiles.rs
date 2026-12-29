@@ -59,7 +59,7 @@ impl Mark {
 impl fmt::Debug for Mark {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         // One of a level file is told by the name that the file has.
-        if let Some(label) = self.label.or_else(|| crate::data::names::of(self.id)) {
+        if let Some(label) = self.label {
             write!(out, "{label:?}")
         } else {
             write!(out, "{:032x}", self.id)
@@ -111,9 +111,10 @@ impl Data for Mark {
     }
 
     fn read(reader: &mut DataReader<'_, '_>) -> std::result::Result<Self, InvalidData> {
+        let id = u128::read(reader)?;
         Ok(Self {
-            id: u128::read(reader)?,
-            label: None,
+            id,
+            label: reader.asset_name(id),
         })
     }
 }

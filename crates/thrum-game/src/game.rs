@@ -171,6 +171,7 @@ struct Art {
 }
 
 struct Description {
+    labels: Arc<crate::ids::model::Names>,
     #[cfg(not(thrum_flat))]
     scenery: Result<Arc<crate::ids::scenery::SceneryCatalog>>,
     name: String,
@@ -406,6 +407,7 @@ impl Game {
     )]
     pub fn new(name: impl Into<String>) -> NewGame {
         NewGame(Description {
+            labels: Arc::default(),
             #[cfg(not(thrum_flat))]
             scenery: crate::ids::scenery::SceneryCatalog::linked(crate::library::current()),
             name: name.into(),
@@ -610,6 +612,8 @@ impl Description {
         description.describe(&mut scene);
         self.scenes.push(scene.build(
             #[cfg(not(thrum_flat))]
+            &self.labels,
+            #[cfg(not(thrum_flat))]
             self.scenery.as_ref().ok(),
         ));
     }
@@ -723,6 +727,7 @@ macro_rules! settings {
 
         impl GamePart<$game> for RulesModule {
             fn apply(self, mut game: $game) -> $game {
+                game.$description.labels=Arc::new(crate::ids::model::Names::from_literals(self.names));
                 game.$description.rules_module = Some(self);
                 game
             }

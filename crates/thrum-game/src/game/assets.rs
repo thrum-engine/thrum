@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use crate::{
     ClipAsset, Error, Model, ModelAsset, ModelClip, Result, Sprite, SpriteAsset,
-    data::{Stored, names, schema_id},
+    data::{Stored, schema_id},
     frame::model::Solid,
     prefab::Prepared,
     rule::access::Column,
@@ -331,21 +331,17 @@ impl Assets {
                 }
                 Record::Effect(EffectRecord { effect, spec }) => {
                     let id = schema_id(&effect, &[]);
-                    names::keep(id, &effect);
                     assets.effects.insert(id, spec);
                     continue;
                 }
-                Record::Soil { soil } => {
-                    names::keep(schema_id(&soil, &[]), &soil);
+                Record::Soil { soil } | Record::Level { level: soil } => {
+                    if soil.is_empty() {
+                        return Err(Error::invalid("asset catalog", "an asset has no name"));
+                    }
                     continue;
                 }
                 Record::Map => continue,
-                Record::Level { level } => {
-                    names::keep(schema_id(&level, &[]), &level);
-                    continue;
-                }
                 Record::Sound { sound } => {
-                    names::keep(schema_id(&sound, &[]), &sound);
                     assets.sounds.push(sound);
                     continue;
                 }
@@ -373,10 +369,6 @@ impl Assets {
                         name,
                     };
                     read.parts = parts.map(part).collect();
-                    names::keep(read.id, &read.name);
-                    for clip in read.clips.iter().chain(&read.parts) {
-                        names::keep(clip.id, &clip.name);
-                    }
                     assets.models.push(read);
                     continue;
                 }
@@ -432,9 +424,7 @@ impl Assets {
             };
             let id = |name: &str| {
                 let name = format!("{sheet}/{name}");
-                let id = schema_id(&name, &[]);
-                names::keep(id, &name);
-                id
+                schema_id(&name, &[])
             };
             for name in description.frames {
                 assets.frames.insert(id(&name), frame(name));

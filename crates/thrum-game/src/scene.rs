@@ -192,12 +192,16 @@ impl Definition {
     }
 
     #[cfg(not(thrum_flat))]
-    fn bind_files(&mut self, scenery: &Arc<crate::ids::scenery::SceneryCatalog>) {
+    fn bind_files(
+        &mut self,
+        labels: &Arc<crate::ids::model::Names>,
+        scenery: &Arc<crate::ids::scenery::SceneryCatalog>,
+    ) {
         for at in 0..self.files.len() {
             let plan = &mut self.files[at];
             Arc::get_mut(plan)
                 .expect("a scene is completed once")
-                .bind(scenery);
+                .bind(labels, scenery);
             self.models.extend(plan.models());
             let plan = Arc::clone(plan);
             self.install_file(at, plan);
@@ -962,6 +966,7 @@ impl<S: SceneType> Scene<S> {
 
     pub(crate) fn build(
         mut self,
+        #[cfg(not(thrum_flat))] labels: &Arc<crate::ids::model::Names>,
         #[cfg(not(thrum_flat))] scenery: Option<&Arc<crate::ids::scenery::SceneryCatalog>>,
     ) -> Result<(SceneNames, Definition)> {
         if let Some(error) = self.definition.invalid.take() {
@@ -970,7 +975,7 @@ impl<S: SceneType> Scene<S> {
         check::phases(&mut self.definition)?;
         #[cfg(not(thrum_flat))]
         if let Some(scenery) = scenery {
-            self.definition.bind_files(scenery);
+            self.definition.bind_files(labels, scenery);
         }
         self.definition.complete_steps()?;
         let names = SceneNames {

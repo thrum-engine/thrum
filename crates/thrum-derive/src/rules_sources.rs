@@ -152,20 +152,94 @@ pub(super) fn layers() -> TokenStream {
             _ => drop(fs::read(&root).map(|text| files.insert(String::new(), text))),
         }
     }
-    let names = files.values().flat_map(|text| layers_of(text));
-    let names: BTreeSet<_> = names.collect();
-    quote!(&[#(#names),*])
+    let mut names = Symbols::default();
+    for file in files.values() {
+        if let Some(tokens) = std::str::from_utf8(file)
+            .ok()
+            .and_then(|text| text.parse().ok())
+        {
+            names.scan(tokens);
+        }
+    }
+    let layers = names.layers;
+    let assets = names
+        .assets
+        .into_iter()
+        .map(|(model, name)| quote!((#model,#name)));
+    quote!((&[#(#layers),*], &[#(#assets),*]))
 }
 
-fn layers_of(text: &[u8]) -> Vec<String> {
-    const MADE: &str = "Layer::new(";
-    let text = String::from_utf8_lossy(text);
-    let made = text.split(MADE).skip(1).filter_map(|rest| {
-        let rest = rest.trim_start().strip_prefix('"')?;
-        let (name, _) = rest.split_once('"')?;
-        (!name.contains(['\\', '\n'])).then(|| name.to_owned())
-    });
-    made.collect()
+/// A constant already knows its spelling. Keep those same literals beside
+/// the rules declaration for handles decoded on another thread. Token groups
+/// include macro bodies and nested modules but exclude comments and strings.
+#[derive(Default)]
+struct Symbols {
+    layers: BTreeSet<String>,
+    assets: BTreeSet<(String, String)>,
+}
+
+impl Symbols {
+    fn scan(&mut self, stream: TokenStream) {
+        use proc_macro2::{Delimiter, TokenTree};
+        let tokens: Vec<_> = stream.into_iter().collect();
+        for (index, token) in tokens.iter().enumerate() {
+            let TokenTree::Group(group) = token else {
+                continue;
+            };
+            self.scan(group.stream());
+            if group.delimiter() != Delimiter::Parenthesis || index < 4 {
+                continue;
+            }
+            let [
+                TokenTree::Ident(ty),
+                TokenTree::Punct(a),
+                TokenTree::Punct(b),
+                TokenTree::Ident(call),
+            ] = &tokens[index - 4..index]
+            else {
+                continue;
+            };
+            if a.as_char() != ':'
+                || b.as_char() != ':'
+                || !matches!(
+                    call.to_string().as_str(),
+                    "new" | "gait" | "__linked" | "named"
+                )
+            {
+                continue;
+            }
+            let mut words = group.stream().into_iter().filter_map(|word| match word {
+                TokenTree::Literal(text) => {
+                    syn::parse2::<syn::LitStr>(TokenTree::Literal(text).into())
+                        .ok()
+                        .map(|s| s.value())
+                }
+                _ => None,
+            });
+            let Some(name) = words.next() else { continue };
+            match ty.to_string().as_str() {
+                "Layer" => {
+                    self.layers.insert(name);
+                }
+                "ModelClip" | "Stance" | "Socket" | "Limbs" => {
+                    let part = if ty == "Limbs" {
+                        Some("LIMBS".into())
+                    } else {
+                        words.next()
+                    };
+                    if let Some(part) = part {
+                        self.assets.insert((name, part));
+                    }
+                }
+                "ModelAsset" | "LevelAsset" | "SoilAsset" | "EffectAsset" | "SoundAsset"
+                | "SpriteAsset" | "ClipAsset" | "TilesAsset" | "TileAsset" | "Sprite" | "Mark"
+                | "Part" => {
+                    self.assets.insert((String::new(), name));
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 fn is_rust_source(path: &Path) -> bool {
@@ -279,5 +353,33 @@ mod tests {
         let dry = r#"fn walls(level: LevelMut3d) { level.plant(oak); say("Water"); } // .pour(...)
         "#;
         assert!(!declares_water(dry.parse().expect("Rust tokens")));
+    }
+}
+
+#[cfg(test)]
+mod symbols {
+    #[test]
+    fn names_belong_to_their_module_even_under_formatting_and_macros() {
+        let mut got = super::Symbols::default();
+        got.scan(
+            r##"mod art {
+            const LOOM:SpriteAsset=::thrum::SpriteAsset :: new(r#"shed/loom"#);
+            // Layer::new("not a layer")
+            demo!(::thrum::ModelAsset::__linked(&super::LIB,"oak",[0.0;3],[1.0;3]));
+            Layer :: new ("bridge");
+            foo(ModelClip::gait("oak", "Run", 2.0, 0.3));
+        }"##
+            .parse()
+            .unwrap(),
+        );
+        assert_eq!(got.layers.into_iter().collect::<Vec<_>>(), ["bridge"]);
+        assert_eq!(
+            got.assets.into_iter().collect::<Vec<_>>(),
+            [
+                (String::new(), "oak".into()),
+                (String::new(), "shed/loom".into()),
+                ("oak".into(), "Run".into())
+            ]
+        );
     }
 }

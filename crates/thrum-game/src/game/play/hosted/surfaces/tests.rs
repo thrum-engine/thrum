@@ -74,8 +74,14 @@ fn a_surface_waits_in_its_own_colour_for_a_picture_and_then_shows_it() {
         assert_eq!(row.flags[0] & LAID, 0, "{material:?}");
         assert!(row.base_rgba[0] > row.base_rgba[2], "{row:?}");
     }
-    assert!(shown.follow(&catalog), "the soil that Thrum makes is there");
-    assert!(!shown.follow(&catalog), "and nothing is new");
+    assert!(
+        shown.follow(&catalog, &Names::default()),
+        "the soil that Thrum makes is there"
+    );
+    assert!(
+        !shown.follow(&catalog, &Names::default()),
+        "and nothing is new"
+    );
     let mut row =
         |material: Material| Covered::from(material).record(0.0, &mut shown).flags[0] & LAID;
     assert_eq!([row(rock), row(poster)], [LAID, 0]);

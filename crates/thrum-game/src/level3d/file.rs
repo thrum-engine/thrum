@@ -15,7 +15,7 @@ use crate::{
     __derive::{ContentField, WritableComponent},
     Camera3d, Collider3d, Data, Light3d, Mark, Model, ModelAsset, Prefab, Result, SolidLayer,
     Transform3d, Vec3,
-    data::{DataWriter, names, schema_id},
+    data::{DataWriter, schema_id},
     frame::model::Name,
     made::Made,
     prefab::{self, FieldTweak, Prepared},
@@ -360,6 +360,7 @@ pub(crate) struct Plan {
     layer: SolidLayer,
     pub(crate) made: Made,
     says: Says,
+    labels: Arc<crate::ids::model::Names>,
     scenery: Arc<SceneryCatalog>,
     print: u64,
 }
@@ -414,12 +415,18 @@ impl Plan {
                 spawns: Vec::new(),
                 properties: Vec::new(),
             },
+            labels: Arc::default(),
             scenery: Arc::default(),
             print: 0,
         }
     }
 
-    pub(crate) fn bind(&mut self, scenery: &Arc<SceneryCatalog>) {
+    pub(crate) fn bind(
+        &mut self,
+        labels: &Arc<crate::ids::model::Names>,
+        scenery: &Arc<SceneryCatalog>,
+    ) {
+        self.labels = Arc::clone(labels);
         self.scenery = Arc::clone(scenery);
         self.print = self.objects().print;
     }
@@ -442,6 +449,7 @@ impl Plan {
             BoundLevel {
                 level,
                 scenery: &self.scenery,
+                labels: &self.labels,
             },
             self.layer,
         )
@@ -479,6 +487,7 @@ impl Plan {
 struct BoundLevel<'a> {
     level: &'a Level,
     scenery: &'a SceneryCatalog,
+    labels: &'a crate::ids::model::Names,
 }
 
 impl std::ops::Deref for BoundLevel<'_> {
@@ -574,10 +583,13 @@ impl Says {
             let solid = match &thing.kind {
                 Kind::Mark => {
                     let mark = plain(&thing.name);
-                    names::keep(schema_id(mark, &[]), mark);
+                    let named = level
+                        .labels
+                        .of(schema_id(mark, &[]))
+                        .map_or_else(|| Mark::from_name(mark), Mark::new);
                     let pose = posed(thing.place, true);
-                    whole.bytes(&print_of(&(Mark::from_name(mark), pose)).to_le_bytes());
-                    objects.marks.push((Mark::from_name(mark), pose));
+                    whole.bytes(&print_of(&(named, pose)).to_le_bytes());
+                    objects.marks.push((named, pose));
                     continue;
                 }
                 Kind::Camera { .. } => continue,
@@ -759,7 +771,6 @@ fn posed(place: Place, scaled: bool) -> Transform3d {
 
 fn asset(model: &LevelModel, scenery: &SceneryCatalog) -> ModelAsset {
     let id = schema_id(&model.name, &[]);
-    names::keep(id, &model.name);
     ModelAsset::file_model(
         id,
         scenery,
