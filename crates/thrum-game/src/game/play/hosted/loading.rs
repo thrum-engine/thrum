@@ -52,7 +52,7 @@ impl Plan {
             .map(|view| {
                 view.models
                     .iter()
-                    .filter_map(|m| index(m.name.id))
+                    .filter_map(|m| index(m.name.id()))
                     .collect()
             })
             .collect();
@@ -74,7 +74,7 @@ impl Plan {
                 .and_then(|field| field.read().downcast_ref::<Model>().copied());
             for model in model.into_iter().chain(assets::wheel_of(prefab)) {
                 if let Solid::Asset(asset) = model.solid {
-                    anywhere.extend(index(asset.name.id));
+                    anywhere.extend(index(asset.name.id()));
                 }
             }
         }
@@ -95,7 +95,7 @@ impl Plan {
         let mut standing = Set::new();
         let mut add = |model: &Model| {
             if let Solid::Asset(asset) = model.solid {
-                let id = asset.name.id;
+                let id = asset.name.id();
                 standing.extend(self.models.iter().position(|(known, _)| *known == id));
             }
         };
@@ -272,7 +272,11 @@ impl Loading {
     /// Follow the game into the scene it is in, and see what has arrived.
     pub(super) fn follow(&mut self, game: &TestGame) {
         self.see(game, self.seen());
-        crate::scenery::make_ready(&mut self.solids);
+        game.definition
+            .program
+            .content
+            .scenery
+            .make_ready(&mut self.solids);
     }
 
     fn see(&mut self, game: &TestGame, seen: Seen) {

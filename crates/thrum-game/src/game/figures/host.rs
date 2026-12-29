@@ -364,7 +364,7 @@ fn placed(model: &Model, scale: f32) -> Option<(u128, Mat4)> {
         let foot = ((low + high) * 0.5).with_y(low.y);
         placed *= Mat4::from_translation(-foot);
     }
-    Some((asset.name.id, placed))
+    Some((asset.name.id(), placed))
 }
 
 impl Place {

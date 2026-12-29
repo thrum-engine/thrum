@@ -171,6 +171,8 @@ struct Art {
 }
 
 struct Description {
+    #[cfg(not(thrum_flat))]
+    scenery: Result<Arc<crate::ids::scenery::SceneryCatalog>>,
     name: String,
     scenes: Vec<Result<(SceneNames, Definition)>>,
     columns: Vec<Column>,
@@ -404,6 +406,8 @@ impl Game {
     )]
     pub fn new(name: impl Into<String>) -> NewGame {
         NewGame(Description {
+            #[cfg(not(thrum_flat))]
+            scenery: crate::ids::scenery::SceneryCatalog::linked(crate::library::current()),
             name: name.into(),
             scenes: Vec::new(),
             columns: Vec::new(),
@@ -604,7 +608,10 @@ impl Description {
     fn scene<S: SceneType, M>(&mut self, description: impl SceneDescription<S, M>) {
         let mut scene = Scene::default();
         description.describe(&mut scene);
-        self.scenes.push(scene.build());
+        self.scenes.push(scene.build(
+            #[cfg(not(thrum_flat))]
+            self.scenery.as_ref().ok(),
+        ));
     }
 }
 

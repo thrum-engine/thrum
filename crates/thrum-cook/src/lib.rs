@@ -80,7 +80,7 @@ pub use figure::report::{FigureClip, FigureReport, sdk_figure};
 pub use nav::{NavCookReport, cook_nav, cook_nav_reaching};
 pub use release::{ReleaseConfig, ReleaseError, ReleaseReport, release_folder};
 #[doc(hidden)]
-pub use scenery::{SceneryFound, sdk_scenery};
+pub use scenery::{SceneryFound, same_scenery_constants, sdk_scenery};
 pub use server::{AllowedOrigins, DevServer, Publications};
 #[doc(hidden)]
 pub use sheet::sdk::model::ListedModel;

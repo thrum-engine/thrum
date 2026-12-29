@@ -46,13 +46,13 @@ macro_rules! named {
             }
 
             #[cfg(feature = "dev")]
-            fn dev_read(&self) -> crate::dev::FieldValue {
+            fn dev_read(&self) -> crate::ids::FieldValue {
                 // Both authored and decoded handles have the same stable identity.
                 format!("0x{:032x}", { self.id }).into()
             }
 
             #[cfg(feature = "dev")]
-            fn dev_decode(value: &crate::dev::FieldValue) -> crate::Result<Self> {
+            fn dev_decode(value: &crate::ids::FieldValue) -> crate::Result<Self> {
                 let name = value
                     .as_str()
                     .filter(|name| !name.is_empty())
@@ -86,6 +86,37 @@ macro_rules! named {
     };
 }
 pub(crate) use named;
+
+impl Data for crate::ids::model::Name {
+    const SCHEMA: &'static str = "thrum::Name";
+    const MAX_ENCODED_BYTES: usize = 16;
+    fn same_encoding(&self, other: &Self) -> bool {
+        self == other
+    }
+    fn write(&self, writer: &mut DataWriter<'_, '_>) {
+        self.id().write(writer);
+    }
+    fn read(reader: &mut DataReader<'_, '_>) -> Result<Self, InvalidData> {
+        let id = u128::read(reader)?;
+        Ok(Self::resolved(
+            id,
+            crate::data::names::of(id),
+            #[cfg(not(thrum_flat))]
+            reader
+                .content()
+                .and_then(|catalog| catalog.scenery.source(id)),
+        ))
+    }
+    #[cfg(feature = "dev")]
+    fn dev_read(&self) -> crate::ids::FieldValue {
+        format!("0x{:032x}", self.id()).into()
+    }
+    #[cfg(feature = "dev")]
+    fn dev_decode(value: &crate::ids::FieldValue) -> crate::Result<Self> {
+        let name = SpriteAsset::dev_decode(value)?;
+        Ok(Self::resolved(name.id, name.label, None))
+    }
+}
 
 macro_rules! assets {
     ($($kind:ident, $meaning:literal);+ $(;)?) => {$(

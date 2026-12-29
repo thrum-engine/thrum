@@ -488,6 +488,8 @@ impl<T: ContentType> Table for Records<T> {
 /// let _ = thrum::__derive::ContentCatalog::default();
 /// ```
 pub struct Catalog {
+    #[cfg(not(thrum_flat))]
+    pub(crate) scenery: Arc<crate::ids::scenery::SceneryCatalog>,
     pub(crate) prefabs: Arc<crate::prefab::PrefabNames>,
     spellings: BTreeMap<(TypeId, u128), String>,
     /// Keep diagnostic and validation order independent of the process's type IDs.
@@ -570,7 +572,18 @@ impl Catalog {
         names
     }
 
+    pub(crate) fn empty(
+        #[cfg(not(thrum_flat))] scenery: Arc<crate::ids::scenery::SceneryCatalog>,
+    ) -> Self {
+        Self {
+            #[cfg(not(thrum_flat))]
+            scenery,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn compile<'a>(
+        self,
         sources: Vec<Source>,
         fixtures: Vec<Fixture>,
         embedded: Option<&BTreeMap<String, String>>,
@@ -581,7 +594,7 @@ impl Catalog {
     ) -> Result<Arc<Self>> {
         let mut result = Self {
             prefabs: Arc::clone(&prefabs.names),
-            ..Self::default()
+            ..self
         };
         for source in sources {
             #[cfg(all(target_os = "macos", thrum_play, feature = "dev"))]

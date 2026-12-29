@@ -1,6 +1,6 @@
 //! Models from the game's `assets/` folder, their clips, and what a model plays.
 use crate::{
-    Data, Num, Seconds, Tick, Vec3,
+    Data, Num, Seconds, Tick,
     data::{DataReader, DataWriter, InvalidData, schema_id},
     frame::look::named,
 };
@@ -16,62 +16,101 @@ pub(crate) struct Name {
 }
 named!(Name);
 
-/// One glTF or GLB file in the game's `assets/` folder, and the box around it at rest.
-///
-/// The asset catalog has a constant for each: `art::props::CRATE` is `assets/props/crate.glb`.
-///
-/// ```
-/// use thrum::prelude::*;
-/// const CRATE: ModelAsset = ModelAsset::new("props/crate", [-0.5, 0.0, -0.5], [0.5, 1.0, 0.5]);
-/// let _crate = Model::new(CRATE);
-/// ```
-#[derive(Data, Copy)]
-#[thrum_schema("thrum::ModelAsset", "frame::model::asset")]
-pub struct ModelAsset {
-    pub(crate) name: Name,
-    pub(crate) low: Vec3,
-    pub(crate) high: Vec3,
-}
-
-const fn point([x, y, z]: [f32; 3]) -> Vec3 {
-    Vec3::lit(x, y, z)
-}
-
-impl ModelAsset {
-    /// Name a model of the asset catalog and give the lowest and highest corners of its box, in
-    /// metres. The catalog writes this.
+mod geometry {
+    #[cfg(not(thrum_flat))]
+    use crate::ids::scenery::ScenerySource;
+    use crate::{
+        Data, Vec3,
+        ids::{model::Name, schema_id},
+    };
+    /// One glTF or GLB file in the game's `assets/` folder, and the box around it at rest.
     ///
-    /// ```
-    /// const LAMP: thrum::ModelAsset =
-    ///     thrum::ModelAsset::new("lamp", [-0.2, 0.0, -0.2], [0.2, 1.4, 0.2]);
-    /// ```
-    pub const fn new(name: &'static str, low: [f32; 3], high: [f32; 3]) -> Self {
-        Self {
-            name: Name {
-                id: schema_id(name, &[]),
-                label: Some(name),
-            },
-            low: point(low),
-            high: point(high),
-        }
-    }
-
-    /// The model's width, height and depth in its file, in metres.
+    /// The asset catalog has a constant for each: `art::props::CRATE` is `assets/props/crate.glb`.
     ///
     /// ```
     /// use thrum::prelude::*;
-    /// const CRATE: ModelAsset = ModelAsset::new("crate", [-1.0, 0.0, -1.0], [1.0, 1.0, 1.0]);
-    /// assert_eq!(CRATE.size(), vec3(2, 1, 2));
+    /// const CRATE: ModelAsset = ModelAsset::new("props/crate", [-0.5, 0.0, -0.5], [0.5, 1.0, 0.5]);
+    /// let _crate = Model::new(CRATE);
     /// ```
-    pub fn size(self) -> Vec3 {
-        self.high - self.low
+    #[derive(Data, Copy)]
+    #[thrum_schema("thrum::ModelAsset", "frame::model::asset")]
+    pub struct ModelAsset {
+        pub(crate) name: Name,
+        pub(crate) low: Vec3,
+        pub(crate) high: Vec3,
     }
 
-    /// The middle of the box.
-    pub(crate) fn middle(self) -> Vec3 {
-        (self.low + self.high) / 2
+    const fn point([x, y, z]: [f32; 3]) -> Vec3 {
+        Vec3::lit(x, y, z)
+    }
+
+    impl ModelAsset {
+        #[cfg(not(thrum_flat))]
+        pub(crate) fn file_model(
+            id: u128,
+            scenery: &crate::ids::scenery::SceneryCatalog,
+            low: Vec3,
+            high: Vec3,
+        ) -> Self {
+            Self {
+                name: Name::resolved(id, None, scenery.source(id)),
+                low,
+                high,
+            }
+        }
+
+        #[cfg(not(thrum_flat))]
+        /// Bind a generated constant to the file carried by its own library.
+        /// ```
+        /// use thrum::{ModelAsset, __derive::{NO_SCENERY,ScenerySource}};
+        /// static SOURCE: ScenerySource = ScenerySource::new(|| NO_SCENERY.as_slice().into());
+        /// const M: ModelAsset = ModelAsset::__linked(&SOURCE,"m",[0.0;3],[1.0;3]);
+        /// ```
+        #[doc(hidden)]
+        pub const fn __linked(
+            source: &'static ScenerySource,
+            name: &'static str,
+            low: [f32; 3],
+            high: [f32; 3],
+        ) -> Self {
+            let mut asset = Self::new(name, low, high);
+            asset.name = Name::linked(schema_id(name, &[]), source);
+            asset
+        }
+
+        /// Name a model of the asset catalog and give the lowest and highest corners of its box, in
+        /// metres. The catalog writes this.
+        ///
+        /// ```
+        /// const LAMP: thrum::ModelAsset =
+        ///     thrum::ModelAsset::new("lamp", [-0.2, 0.0, -0.2], [0.2, 1.4, 0.2]);
+        /// ```
+        pub const fn new(name: &'static str, low: [f32; 3], high: [f32; 3]) -> Self {
+            Self {
+                name: Name::Literal(name),
+                low: point(low),
+                high: point(high),
+            }
+        }
+
+        /// The model's width, height and depth in its file, in metres.
+        ///
+        /// ```
+        /// use thrum::prelude::*;
+        /// const CRATE: ModelAsset = ModelAsset::new("crate", [-1.0, 0.0, -1.0], [1.0, 1.0, 1.0]);
+        /// assert_eq!(CRATE.size(), vec3(2, 1, 2));
+        /// ```
+        pub fn size(self) -> Vec3 {
+            self.high - self.low
+        }
+
+        /// The middle of the box.
+        pub(crate) fn middle(self) -> Vec3 {
+            (self.low + self.high) / 2
+        }
     }
 }
+pub use geometry::ModelAsset;
 
 /// One clip of a model in the asset catalog, such as `art::fox::RUN`.
 ///

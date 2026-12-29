@@ -120,6 +120,12 @@ impl std::error::Error for HullError {}
 #[derive(Clone, Debug, Default)]
 pub struct Hulls(BTreeMap<u64, &'static ConvexHull>);
 
+impl FromIterator<&'static ConvexHull> for Hulls {
+    fn from_iter<I: IntoIterator<Item = &'static ConvexHull>>(hulls: I) -> Self {
+        Self(hulls.into_iter().map(|hull| (hull.id(), hull)).collect())
+    }
+}
+
 impl Hulls {
     /// The hull of these corners and faces, the one that is known if there is one. Each face names
     /// its corners anticlockwise as seen from outside.

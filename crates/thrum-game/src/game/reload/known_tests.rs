@@ -52,7 +52,7 @@ fn a_3d_world_that_goes_on_knows_its_lines_and_its_assets() -> Result {
         })
     }
     names::keep(
-        ModelAsset::new("reload/post", [0.0; 3], [1.0; 3]).name.id,
+        ModelAsset::new("reload/post", [0.0; 3], [1.0; 3]).name.id(),
         "reload/post",
     );
     let mut game = yard().test()?;

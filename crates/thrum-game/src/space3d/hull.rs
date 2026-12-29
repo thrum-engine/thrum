@@ -2,7 +2,6 @@
 
 use std::fmt;
 
-use thrum_scenery::Hull;
 use thrum_sim3d::{ConvexHull, PartShape, Vector3};
 
 use super::collider::{from_point, point};
@@ -21,13 +20,6 @@ pub(crate) struct HullPart {
 }
 
 impl HullPart {
-    /// A hull of a model's file, or none for one that no body can be made of.
-    pub(crate) fn of(hull: &Hull) -> Option<&'static ConvexHull> {
-        let corner = |&corner: &[f32; 3]| point(crate::scenery::place(corner));
-        let corners: Vec<_> = hull.corners.iter().map(corner).collect();
-        crate::scenery::keep_hull(&corners, &hull.faces)
-    }
-
     /// The part, and where its middle is from the model's origin.
     pub(crate) fn new(hull: &'static ConvexHull, size: Vec3) -> (Self, Vec3) {
         let middle = from_point(hull.middle());
@@ -97,7 +89,11 @@ impl Data for HullPart {
     }
 
     fn read(reader: &mut DataReader<'_, '_>) -> Result<Self, InvalidData> {
-        let hull = crate::scenery::hull(u64::read(reader)?).ok_or(InvalidData)?;
+        let id = u64::read(reader)?;
+        let hull = reader
+            .content()
+            .and_then(|catalog| catalog.scenery.hulls().find(id))
+            .ok_or(InvalidData)?;
         let size = Vec3::read(reader)?;
         Ok(Self { hull, size })
     }

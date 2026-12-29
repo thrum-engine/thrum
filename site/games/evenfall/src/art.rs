@@ -10,8 +10,12 @@
 ::thrum::__cloths!();
 
 /// person.
-pub const PERSON: ::thrum::ModelAsset =
-    ::thrum::ModelAsset::new("person", [-0.3696, 0.002, -0.31], [0.3696, 1.8023, 0.212]);
+pub const PERSON: ::thrum::ModelAsset = ::thrum::ModelAsset::__linked(
+    &__THRUM_SCENERY,
+    "person",
+    [-0.3696, 0.002, -0.31],
+    [0.3696, 1.8023, 0.212],
+);
 /// Assets in person.
 pub mod r#person {
     /// The clip "Carry" of person.

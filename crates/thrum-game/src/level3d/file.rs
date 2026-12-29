@@ -1,13 +1,11 @@
 //! A level that a modelling program saved, as a scene takes it: which layer its models are solid
 //! on, which objects are spawned as prefabs, and which are left out.
 //!
-//! What stands where is read from the program's table of its files ([`crate::scenery`]), so a save
-//! in the modelling program needs no Rust. [`bring`] holds the world to what the file says.
+//! Each scene takes a snapshot of the level from its own game definition.
+//! A replacement only changes a live game after the new definition is accepted.
 
-use std::{
-    marker::PhantomData,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
-};
+use crate::ids::scenery::{SceneryCatalog, ScenerySource};
+use std::sync::Arc;
 
 use thrum_core::profile::Digest;
 use thrum_scenery::{Kind, Lamp, Level, LevelModel, Place, Thing, Value, Wish};
@@ -74,18 +72,42 @@ impl LevelAsset {
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct LevelCamera {
+    source: Option<&'static ScenerySource>,
     level: &'static str,
     name: &'static str,
 }
 
 impl LevelCamera {
+    /// Bind a camera to the file from which the catalog was generated.
+    /// ```
+    /// use thrum::{LevelCamera, __derive::{NO_SCENERY,ScenerySource}};
+    /// static SOURCE: ScenerySource = ScenerySource::new(|| NO_SCENERY.as_slice().into());
+    /// const C: LevelCamera = LevelCamera::__linked(&SOURCE,"m","view");
+    /// ```
+    #[doc(hidden)]
+    pub const fn __linked(
+        source: &'static ScenerySource,
+        level: &'static str,
+        name: &'static str,
+    ) -> Self {
+        Self {
+            level,
+            name,
+            source: Some(source),
+        }
+    }
+
     /// Name a camera of a level file. The catalog writes this.
     ///
     /// ```
     /// const OVERVIEW: thrum::LevelCamera = thrum::LevelCamera::new("village", "Overview");
     /// ```
     pub const fn new(level: &'static str, name: &'static str) -> Self {
-        Self { level, name }
+        Self {
+            level,
+            name,
+            source: None,
+        }
     }
 
     /// The camera where the file has it, looking where it looks there.
@@ -96,7 +118,9 @@ impl LevelCamera {
     /// fn wide(scene: &mut Scene) { scene.camera(OVERVIEW.camera().fov(70.0)); }
     /// ```
     pub fn camera(self) -> Camera3d {
-        let level = scenery::level(schema_id(self.level, &[]));
+        let level = self
+            .source
+            .and_then(|source| source.level(schema_id(self.level, &[])));
         let found = level.as_ref().and_then(|level| {
             let mut things = level.things.iter();
             things.find_map(|thing| match thing.kind {
@@ -149,18 +173,12 @@ impl From<LevelCamera> for crate::SceneCamera {
 /// }
 /// ```
 pub struct LevelFile<'s> {
-    pub(crate) plan: &'static Plan,
-    /// The scene is being written while its file is spoken of.
-    pub(crate) scene: PhantomData<&'s mut ()>,
+    pub(crate) plan: &'s mut Plan,
 }
 
 impl LevelFile<'_> {
-    fn says(&self) -> MutexGuard<'_, Says> {
-        self.plan.says()
-    }
-
     fn wish(self, names: &str, wish: Wished) -> Self {
-        self.says().wishes.push((names.to_owned(), wish));
+        self.plan.says.wishes.push((names.to_owned(), wish));
         self
     }
 
@@ -224,7 +242,7 @@ impl LevelFile<'_> {
         reason = "each saying takes effect even when it ends the chain"
     )]
     pub fn spawns(self, names: &str, prefab: Prefab) -> Self {
-        self.says().spawns.push((names.to_owned(), prefab));
+        self.plan.says.spawns.push((names.to_owned(), prefab));
         self
     }
 
@@ -248,8 +266,8 @@ impl LevelFile<'_> {
         give: impl Fn(&mut T, V) + Send + Sync + 'static,
     ) -> Self {
         let give = Arc::new(give);
-        let prefabs = Arc::clone(&self.says().prefabs);
-        self.says().properties.push(Property {
+        let prefabs = Arc::clone(&self.plan.says.prefabs);
+        self.plan.says.properties.push(Property {
             water: V::declares_water(&mut Vec::new()),
             name: name.to_owned(),
             component: crate::names::type_name::<T>(),
@@ -334,8 +352,6 @@ struct Says {
     wishes: Vec<(String, Wished)>,
     spawns: Vec<(String, Prefab)>,
     properties: Vec<Property>,
-    /// The file as it was when it was last looked at, and one number for what the scene takes.
-    known: Option<(Weak<Level>, u64)>,
 }
 
 /// A scene's level file, with what the scene says of it.
@@ -343,7 +359,9 @@ pub(crate) struct Plan {
     pub(crate) level: LevelAsset,
     layer: SolidLayer,
     pub(crate) made: Made,
-    says: Mutex<Says>,
+    says: Says,
+    scenery: Arc<SceneryCatalog>,
+    print: u64,
 }
 
 /// A model, a lamp or an unseen shape of a file, as the level holds it.
@@ -390,42 +408,47 @@ impl Plan {
             level,
             layer,
             made,
-            says: Mutex::new(Says {
+            says: Says {
                 prefabs: Arc::new(prefab::PrefabNames::linked()),
                 wishes: Vec::new(),
                 spawns: Vec::new(),
                 properties: Vec::new(),
-                known: None,
-            }),
+            },
+            scenery: Arc::default(),
+            print: 0,
         }
     }
 
-    fn says(&self) -> MutexGuard<'_, Says> {
-        self.says.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(crate) fn bind(&mut self, scenery: &Arc<SceneryCatalog>) {
+        self.scenery = Arc::clone(scenery);
+        self.print = self.objects().print;
     }
 
-    /// What the scene takes from the file as it is now.
+    fn says(&self) -> &Says {
+        &self.says
+    }
+
+    fn file(&self) -> Option<Arc<Level>> {
+        self.scenery.level(self.level.name.id)
+    }
+
     fn objects(&self) -> Objects {
-        let level = scenery::level(self.level.name.id).unwrap_or_default();
-        self.sorted(&self.says(), &level)
+        let level = self.file().unwrap_or_default();
+        self.sorted(&self.says, &level)
     }
 
     fn sorted(&self, says: &Says, level: &Level) -> Objects {
-        says.sorted(level, self.layer)
+        says.sorted(
+            BoundLevel {
+                level,
+                scenery: &self.scenery,
+            },
+            self.layer,
+        )
     }
 
-    /// One number for all of that. A tick asks for it.
     fn print(&self) -> u64 {
-        let level = scenery::level(self.level.name.id).unwrap_or_default();
-        let mut says = self.says();
-        if let Some((known, print)) = &says.known
-            && known.as_ptr() == Arc::as_ptr(&level)
-        {
-            return *print;
-        }
-        let print = self.sorted(&says, &level).print;
-        says.known = Some((Arc::downgrade(&level), print));
-        print
+        self.print
     }
 
     pub(crate) fn declares_water(&self) -> bool {
@@ -435,7 +458,7 @@ impl Plan {
     /// How many pieces a scene keeps room for: those the file has, and more, so that few saves of it
     /// need a scene made anew.
     pub(crate) fn places(&self) -> usize {
-        let level = scenery::level(self.level.name.id).unwrap_or_default();
+        let level = self.file().unwrap_or_default();
         let pieces = |thing: &&Thing| !matches!(thing.kind, Kind::Mark | Kind::Camera { .. });
         let count = level.things.iter().filter(pieces).count() + 1;
         (count + count / 4 + 32).next_multiple_of(64)
@@ -443,9 +466,25 @@ impl Plan {
 
     /// The models that a picture of the level needs.
     pub(crate) fn models(&self) -> Vec<ModelAsset> {
-        let level = scenery::level(self.level.name.id);
+        let level = self.file();
         let level = level.iter().flat_map(|level| &level.models);
-        level.filter(|model| model.drawn).map(asset).collect()
+        level
+            .filter(|model| model.drawn)
+            .map(|model| asset(model, &self.scenery))
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct BoundLevel<'a> {
+    level: &'a Level,
+    scenery: &'a SceneryCatalog,
+}
+
+impl std::ops::Deref for BoundLevel<'_> {
+    type Target = Level;
+    fn deref(&self) -> &Level {
+        self.level
     }
 }
 
@@ -478,7 +517,7 @@ impl Says {
     }
 
     /// Work out what each object of a file is to the scene.
-    fn sorted(&self, level: &Level, layer: SolidLayer) -> Objects {
+    fn sorted(&self, level: BoundLevel<'_>, layer: SolidLayer) -> Objects {
         let mut objects = Objects::default();
         let mut whole = Digest::default();
         let mut names = std::collections::HashMap::<&str, u64>::new();
@@ -547,7 +586,7 @@ impl Says {
                     let Some(own) = level.models.get(*model as usize) else {
                         continue;
                     };
-                    let mut model = stretched(asset(own), thing.place);
+                    let mut model = stretched(asset(own, level.scenery), thing.place);
                     let mut on = on.map(|on| on.layer);
                     match solid {
                         Wish::AsItLooks => {}
@@ -597,7 +636,7 @@ impl Spawned {
 
 fn spawned(
     thing: &Thing,
-    level: &Level,
+    level: BoundLevel<'_>,
     object: u64,
     prefab: Prefab,
     properties: &[Property],
@@ -718,14 +757,15 @@ fn posed(place: Place, scaled: bool) -> Transform3d {
     }
 }
 
-fn asset(model: &LevelModel) -> ModelAsset {
+fn asset(model: &LevelModel, scenery: &SceneryCatalog) -> ModelAsset {
     let id = schema_id(&model.name, &[]);
     names::keep(id, &model.name);
-    ModelAsset {
-        name: Name { id, label: None },
-        low: scenery::place(model.low),
-        high: scenery::place(model.high),
-    }
+    ModelAsset::file_model(
+        id,
+        scenery,
+        scenery::place(model.low),
+        scenery::place(model.high),
+    )
 }
 
 /// A model as large as a copy of it is.
@@ -797,7 +837,7 @@ mod tests {
             things: vec![mark("Perch", &[("prefab", "owl")])],
             ..Level::default()
         };
-        let objects = plan.sorted(&plan.says(), &level);
+        let objects = plan.sorted(plan.says(), &level);
         assert_eq!(objects.spawned.len(), 1);
         assert_eq!(objects.marks.len(), 1);
     }

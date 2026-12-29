@@ -255,18 +255,18 @@ where
     }
 }
 
-impl<F: Fn() -> O + Copy + Send + Sync + 'static, O: 'static> ScheduledFunction<(), O> for F {
+impl<F: Fn() -> O + Send + Sync + 'static, O: 'static> ScheduledFunction<(), O> for F {
     fn schedule(self) -> Invocation<O> {
         Invocation {
             name: type_name::<F>(),
             identity: RuleIdentity::of::<F>(),
             stream: 0,
             signature: Signature::default(),
-            invoke: Box::new(move |_, _| crate::fault::caught(self)),
+            invoke: Box::new(move |_, _| crate::fault::caught(&self)),
         }
     }
 }
-impl<F: Fn() -> O + Copy + Send + Sync + 'static, O: 'static> ReadFunction<(), O> for F {}
+impl<F: Fn() -> O + Send + Sync + 'static, O: 'static> ReadFunction<(), O> for F {}
 
 fn stream(name: &str) -> u64 {
     name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
@@ -387,7 +387,7 @@ macro_rules! functions {
 
         impl<F, O, $($parameter,)*> ScheduledFunction<($($parameter,)*), O> for F
         where
-            F: Fn($($parameter),*) -> O + for<'t> Fn($($parameter::Item<'t>),*) -> O + Copy + Send + Sync + 'static,
+            F: Fn($($parameter),*) -> O + for<'t> Fn($($parameter::Item<'t>),*) -> O + Send + Sync + 'static,
             O: 'static,
             $($parameter: Param + 'static,)*
         {

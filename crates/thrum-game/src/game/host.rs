@@ -56,6 +56,8 @@ impl Game {
             .map(|_| multiplayer::identity::describe(&self))
             .transpose()?;
         let Description {
+            #[cfg(not(thrum_flat))]
+            scenery,
             name,
             scenes,
             mut columns,
@@ -163,7 +165,11 @@ impl Game {
                 .map(serde_json::from_str)
                 .transpose()
                 .map_err(|error| Error::invalid("embedded content", error.to_string()))?;
-            crate::content::Catalog::compile(
+            crate::content::Catalog::empty(
+                #[cfg(not(thrum_flat))]
+                scenery?,
+            )
+            .compile(
                 content,
                 fixtures,
                 embedded.as_ref(),

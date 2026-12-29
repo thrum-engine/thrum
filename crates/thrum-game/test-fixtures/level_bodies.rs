@@ -76,7 +76,8 @@ fn told(things: Vec<Thing>) {
         levels: vec![level],
         ..Scenery::default()
     };
-    thrum::__derive::carry_scenery(scenery.to_bytes().leak());
+    let source = thrum::__derive::ScenerySource::written(scenery.to_bytes());
+    thrum::__derive::carry_scenery(Box::leak(Box::new(source)));
 }
 
 fn lamp() -> Kind {
@@ -218,6 +219,12 @@ fn a_cart_is_as_solid_as_its_load() -> Result {
     game.step_for(seconds(1))?;
     let fallen = parts(&mut game)?[0].y;
     told(second);
+    let handoff = game.__take_reload_handoff()?;
+    let (next, kept, diagnostic, _, _) = yard(PrefabDef::new(()))
+        .scene(scene)
+        .__start_for_reload(&handoff)?;
+    assert!(kept, "{diagnostic:?}");
+    game = next;
     game.step()?;
     let (_, high) = top(&mut game)?.expect("the load");
     assert!((high - 1).abs() < num(0.001), "{high:?}");

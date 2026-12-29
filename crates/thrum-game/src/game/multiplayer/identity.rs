@@ -195,7 +195,7 @@ impl Identity {
         }
         // What is solid, and what stands in a level, is read by the rules like a record.
         #[cfg(not(thrum_flat))]
-        if let Some(print) = crate::scenery::print() {
+        if let Some(print) = content.scenery.print() {
             self.field(&print.to_le_bytes());
         }
         Ok(RuleSetIdentity(self.0.finalize().into()))

@@ -203,7 +203,7 @@ impl<'a> Watch<'a> {
                 let own = clip
                     .clip
                     .label
-                    .is_none_or(|label| ModelClip::id(asset.name.id, label) == clip.clip.id);
+                    .is_none_or(|label| ModelClip::id(asset.name.id(), label) == clip.clip.id);
                 if !own && !self.pictured {
                     let who = self.who(handle);
                     lines.extend(idle.once("ModelClip", self.scene, || {

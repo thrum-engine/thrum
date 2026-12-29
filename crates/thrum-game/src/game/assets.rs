@@ -661,7 +661,7 @@ impl Assets {
         let file = self
             .models
             .iter()
-            .find(|model| model.id == asset.name.id)
+            .find(|model| model.id == asset.name.id())
             .ok_or_else(|| missing_model(owner, asset))?;
         if let Some(clip) = model.played.map(|played| played.clip())
             && !file.clips.iter().any(|own| own.id == clip.clip.id)

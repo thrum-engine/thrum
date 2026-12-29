@@ -8,7 +8,7 @@
 use std::{any::Any, collections::HashMap};
 
 use thrum_core::sim::{EntityWriter, RegisteredWorldError};
-use thrum_scenery::{Kind, Level, Thing, Wish};
+use thrum_scenery::{Kind, Thing, Wish};
 
 use super::{asset, light, posed, print, print_of, stretched, unstretched};
 use crate::{
@@ -22,13 +22,13 @@ use crate::{
 };
 
 /// How a thing looks to a scene that spawns it: its model as the entity has it, and where it stands.
-pub(super) fn looks(thing: &Thing, level: &Level) -> (Option<Model>, Transform3d) {
+pub(super) fn looks(thing: &Thing, level: super::BoundLevel<'_>) -> (Option<Model>, Transform3d) {
     let model = match &thing.kind {
         Kind::Model { model, .. } => level.models.get(*model as usize),
         _ => None,
     };
     // A copy that is larger on every side alike is a larger entity, with everything on it.
-    let model = model.map(|model| stretched(asset(model), unstretched(thing.place)));
+    let model = model.map(|model| stretched(asset(model, level.scenery), unstretched(thing.place)));
     let pose = posed(thing.place, model.is_none() || super::alike(thing.place));
     (model, pose)
 }
@@ -47,7 +47,7 @@ pub(super) struct Held {
 }
 
 impl Held {
-    fn new(thing: &Thing, level: &Level, above: Transform3d) -> Self {
+    fn new(thing: &Thing, level: super::BoundLevel<'_>, above: Transform3d) -> Self {
         let (model, world) = looks(thing, level);
         let light = match &thing.kind {
             Kind::Lamp(lamp) => Some(Stored(light(lamp))),
@@ -171,7 +171,7 @@ impl<'l> Families<'l> {
     pub(super) fn hang(
         &mut self,
         thing: &'l Thing,
-        level: &Level,
+        level: super::BoundLevel<'_>,
         mut above: Way,
         (root, held): (Transform3d, &mut Vec<Held>),
     ) {
@@ -192,7 +192,7 @@ pub(super) struct Solids(Vec<(Model, Transform3d)>);
 impl Solids {
     /// Take the shape of an object that is as solid as its file wishes. `root` is where the entity
     /// stands.
-    pub(super) fn take(&mut self, thing: &Thing, level: &Level, root: Transform3d) {
+    pub(super) fn take(&mut self, thing: &Thing, level: super::BoundLevel<'_>, root: Transform3d) {
         let Kind::Model { solid, .. } = &thing.kind else {
             return;
         };

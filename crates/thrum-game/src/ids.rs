@@ -1,5 +1,14 @@
 //! Stable type and record identities. A field contributes its own identity in declaration order.
 
+/// JSON representation of a named value in a development build.
+#[cfg(feature = "dev")]
+#[doc(hidden)]
+pub type FieldValue = serde_json::Value;
+
+pub(crate) mod model;
+#[cfg(not(thrum_flat))]
+pub(crate) mod scenery;
+
 const SCHEMA_SEED: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
 
 /// Compose a portable schema fingerprint from a declaration and its field schemas.

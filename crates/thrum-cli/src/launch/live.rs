@@ -142,16 +142,19 @@ impl Live {
         plan.code |= host.code_unconfirmed;
         let scenery = self.base.join(catalog::SCENERY);
         let held = plan.world.then(|| crate::fs::read(&scenery).ok()).flatten();
-        let assets = if plan.code {
+        let assets = if plan.code || plan.world {
             let _gate = watch.admission();
             let assets = self.assets.refresh(&self.base, true)?;
             next = self.changes.read(keep_records)?;
-            Some(assets)
-        } else if plan.world {
-            // The running game reads what stands where. Its names in Rust wait for the next build.
-            let _gate = watch.admission();
-            let assets = self.assets.refresh(&self.base, true)?;
-            next = self.changes.read(keep_records)?;
+            if !plan.code {
+                // Placements use the data path. Model hulls and standalone
+                // cameras are values in generated code, even on a worker.
+                let current = crate::fs::read(&scenery).unwrap_or_default();
+                plan.code = !thrum_cook::same_scenery_constants(
+                    held.as_deref().unwrap_or_default(),
+                    &current,
+                );
+            }
             Some(assets)
         } else {
             None

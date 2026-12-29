@@ -94,7 +94,7 @@ pub(crate) struct Definition {
     pub(crate) level_limit: Option<usize>,
     /// The level files it brings in.
     #[cfg(not(thrum_flat))]
-    pub(crate) files: Vec<&'static crate::level3d::Plan>,
+    pub(crate) files: Vec<Arc<crate::level3d::Plan>>,
     pub(crate) phase_values: Vec<ValueRef>,
     pub(crate) first_phase: Option<usize>,
     pub(crate) known_phases: check::Phases,
@@ -184,23 +184,41 @@ impl Definition {
         layer: crate::SolidLayer,
         made: crate::made::Made,
     ) -> crate::LevelFile<'_> {
+        let plan = crate::level3d::Plan::new(level, layer, made);
+        self.files.push(Arc::new(plan));
+        let plan = Arc::get_mut(self.files.last_mut().expect("just inserted"))
+            .expect("file is still being described");
+        crate::LevelFile { plan }
+    }
+
+    #[cfg(not(thrum_flat))]
+    fn bind_files(&mut self, scenery: &Arc<crate::ids::scenery::SceneryCatalog>) {
+        for at in 0..self.files.len() {
+            let plan = &mut self.files[at];
+            Arc::get_mut(plan)
+                .expect("a scene is completed once")
+                .bind(scenery);
+            self.models.extend(plan.models());
+            let plan = Arc::clone(plan);
+            self.install_file(at, plan);
+        }
+    }
+
+    #[cfg(not(thrum_flat))]
+    fn install_file(&mut self, at: usize, plan: Arc<crate::level3d::Plan>) {
         use crate::{
             Collider3d, Entities, Entity, Level3d, LevelMut3d, Light3d, Model, Query, level3d,
         };
-        // A rule is copied, and a scene is made again only when its maker saves.
-        let plan: &'static level3d::Plan =
-            Box::leak(Box::new(level3d::Plan::new(level, layer, made)));
-        self.models.extend(plan.models());
-        let at = self.files.len();
+        let step = Arc::clone(&plan);
         let bring = move |mut level: LevelMut3d<'_>,
                           mut entities: Entities<'_>,
                           standing: Query<'_, (Entity, &level3d::Standing)>,
                           // What a file may give, for a game that names none of it.
                           _: Query<'_, (&Model, &Light3d, &Collider3d)>| {
-            level3d::bring_in(plan, &mut level, &mut entities, &standing);
+            level3d::bring_in(&step, &mut level, &mut entities, &standing);
         };
-        let changed = move |level: Level3d<'_>| !level3d::stands(plan, &level);
-        let mut entering = self.authored_rules(bring);
+        let changed = move |level: Level3d<'_>| !level3d::stands(&plan, &level);
+        let mut entering = self.authored_rules(bring.clone());
         let mut keeping = self.authored_rules(bring.when(changed));
         for rule in entering.iter_mut().chain(&mut keeping) {
             rule.invoke
@@ -213,11 +231,6 @@ impl Definition {
         }
         self.enter.insert(at, entering.remove(0));
         self.main.insert(at, (None, keeping.remove(0)));
-        self.files.push(plan);
-        crate::LevelFile {
-            plan,
-            scene: PhantomData,
-        }
     }
 
     /// Whether the scene says it has a level: tiles, or a count of level shapes.
@@ -947,11 +960,18 @@ impl<S: SceneType> Scene<S> {
         }
     }
 
-    pub(crate) fn build(mut self) -> Result<(SceneNames, Definition)> {
+    pub(crate) fn build(
+        mut self,
+        #[cfg(not(thrum_flat))] scenery: Option<&Arc<crate::ids::scenery::SceneryCatalog>>,
+    ) -> Result<(SceneNames, Definition)> {
         if let Some(error) = self.definition.invalid.take() {
             return Err(error);
         }
         check::phases(&mut self.definition)?;
+        #[cfg(not(thrum_flat))]
+        if let Some(scenery) = scenery {
+            self.definition.bind_files(scenery);
+        }
         self.definition.complete_steps()?;
         let names = SceneNames {
             id: TypeId::of::<S>(),

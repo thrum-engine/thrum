@@ -113,3 +113,20 @@ fn an_object_reaches_as_far_as_its_farthest_corner() {
     start.place.at = [0.0, -7.0, 2.0];
     assert!((level.reach(&start) - 7.0).abs() < 1e-6);
 }
+
+#[test]
+fn placements_can_change_alone_but_a_new_hull_or_camera_travels_with_its_code() {
+    let a = scenery();
+    let mut b = a.clone();
+    b.models[0].source = 11;
+    b.levels[0].source = 11;
+    b.levels[0].things[1].place.at[0] = 4.0;
+    assert!(a.same_constants(&b));
+    b.levels[0].things[3].place.at[2] = 9.0;
+    assert!(!a.same_constants(&b));
+    b.levels[0] = a.levels[0].clone();
+    b.models[0].surface = None;
+    assert!(!a.same_constants(&b));
+    b.models.clear();
+    assert!(!a.same_constants(&b));
+}

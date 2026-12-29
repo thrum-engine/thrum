@@ -1451,7 +1451,26 @@ fn render(module: &Module<'_>, indent: &str, output: &mut String) -> std::fmt::R
             writeln!(output, "{indent});")?;
             continue;
         }
-        let value = format!("::thrum::{constructor}({arguments});");
+        let value = if matches!(kind, "ModelAsset" | "LevelCamera") {
+            let parent = "super::".repeat(indent.len() / 4);
+            let source = format!("&{parent}__THRUM_SCENERY");
+            let call = format!("::thrum::{kind}::__linked");
+            let short = format!("{call}({source}, {arguments});");
+            if kind == "ModelAsset" && indent.len() + 4 + short.len() > RUSTFMT_WIDTH {
+                let (rest, high) = arguments.rsplit_once(", [").expect("model box");
+                let (model, low) = rest.rsplit_once(", [").expect("model box");
+                writeln!(output, "{name} {call}(")?;
+                writeln!(output, "{indent}    {source},")?;
+                writeln!(output, "{indent}    {model},")?;
+                writeln!(output, "{indent}    [{low},")?;
+                writeln!(output, "{indent}    [{high},")?;
+                writeln!(output, "{indent});")?;
+                continue;
+            }
+            short
+        } else {
+            format!("::thrum::{constructor}({arguments});")
+        };
         // As rustfmt has all but the longest, so that formatting a game seldom changes its catalog.
         if name.len() + 1 + value.len() > RUSTFMT_WIDTH {
             writeln!(output, "{name}\n{indent}    {value}")?;
@@ -1515,12 +1534,16 @@ mod tests {
 
 /// crate.
 pub const CRATE: ::thrum::ModelAsset =
-    ::thrum::ModelAsset::new("crate", [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+    ::thrum::ModelAsset::__linked(&__THRUM_SCENERY, "crate", [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
 /// Assets in props.
 pub mod r#props {
     /// props/fox.
-    pub const FOX: ::thrum::ModelAsset =
-        ::thrum::ModelAsset::new("props/fox", [-0.5, 0.0, -1.0], [0.5, 0.8, 1.0]);
+    pub const FOX: ::thrum::ModelAsset = ::thrum::ModelAsset::__linked(
+        &super::__THRUM_SCENERY,
+        "props/fox",
+        [-0.5, 0.0, -1.0],
+        [0.5, 0.8, 1.0],
+    );
     /// Assets in fox.
     pub mod r#fox {
         /// The clip "Run fast" of props/fox.
@@ -1573,7 +1596,7 @@ pub mod r#props {
         for line in [
             r#"pub const VILLAGE: ::thrum::LevelAsset = ::thrum::LevelAsset::new("village");"#,
             r#"pub const POST: ::thrum::Mark = ::thrum::Mark::new("Post");"#,
-            r#"::thrum::LevelCamera::new("village", "The square");"#,
+            r#"::thrum::LevelCamera::__linked(&super::__THRUM_SCENERY, "village", "The square");"#,
         ] {
             assert!(art.contains(line), "{line} in {art}");
         }

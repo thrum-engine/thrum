@@ -89,7 +89,7 @@ impl Props {
         let Solid::Asset(asset) = model.solid else {
             return None;
         };
-        let id = asset.name.id;
+        let id = asset.name.id();
         let index = models.iter().position(|model| model.id == id);
         if index.is_none() {
             self.tell(id, 0, || {
@@ -225,7 +225,7 @@ impl Props {
         let Solid::Asset(asset) = shown.model.solid else {
             return;
         };
-        let id = asset.name.id;
+        let id = asset.name.id();
         let Some(index) = models.iter().position(|model| model.id == id) else {
             self.tell(id, 0, || {
                 crate::game::assets::missing_model("a rule", asset)
@@ -389,7 +389,7 @@ impl Props {
         }
         for (_, wood) in state.level3d.woods() {
             if let Solid::Asset(asset) = wood.model().solid {
-                shown.extend(models.iter().position(|model| model.id == asset.name.id));
+                shown.extend(models.iter().position(|model| model.id == asset.name.id()));
             }
         }
         self.spare.replace(self.list.show_posed(list, joints));

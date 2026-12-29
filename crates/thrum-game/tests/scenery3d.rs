@@ -7,11 +7,13 @@ use thrum_scenery::{By, Hull, Scenery, Solids, Surface};
 const GROUND: Layer = Layer::new("ground");
 const WALLS: Layer = Layer::new("walls");
 /// A way through of two metres between two posts, under a lintel three metres up.
-const GATE: ModelAsset = ModelAsset::new("gate", [-2.0, 0.0, -0.25], [2.0, 4.0, 0.25]);
+const GATE: ModelAsset =
+    ModelAsset::__linked(&SOURCE, "gate", [-2.0, 0.0, -0.25], [2.0, 4.0, 0.25]);
 
 /// A drum that lies along x, and a stool of a seat on four legs.
-const DRUM: ModelAsset = ModelAsset::new("drum", [-0.5, 0.0, -0.4], [0.5, 0.8, 0.4]);
-const STOOL: ModelAsset = ModelAsset::new("stool", [-0.5, 0.0, -0.5], [0.5, 1.0, 0.5]);
+const DRUM: ModelAsset = ModelAsset::__linked(&SOURCE, "drum", [-0.5, 0.0, -0.4], [0.5, 0.8, 0.4]);
+const STOOL: ModelAsset =
+    ModelAsset::__linked(&SOURCE, "stool", [-0.5, 0.0, -0.5], [0.5, 1.0, 0.5]);
 /// A level file that holds one gate.
 const LANE: LevelAsset = LevelAsset::new("lane");
 
@@ -102,57 +104,60 @@ fn drum(sides: u8) -> Solids {
 }
 
 /// Tell the program of its files, as `src/art.world` does.
+static SOURCE: thrum::__derive::ScenerySource =
+    thrum::__derive::ScenerySource::new(|| bytes().into());
 fn told() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let gate = blocks(
-            "gate",
-            &[
-                [[-2.0, 0.0, -0.25], [-1.0, 3.0, 0.25]],
-                [[1.0, 0.0, -0.25], [2.0, 3.0, 0.25]],
-                [[-2.0, 3.0, -0.25], [2.0, 4.0, 0.25]],
-            ],
-        );
-        let leg = |x: f32, z: f32| [[x - 0.05, 0.0, z - 0.05], [x + 0.05, 0.9, z + 0.05]];
-        let stool = blocks(
-            "stool",
-            &[
-                [[-0.5, 0.9, -0.5], [0.5, 1.0, 0.5]],
-                leg(-0.4, -0.4),
-                leg(0.4, -0.4),
-                leg(-0.4, 0.4),
-                leg(0.4, 0.4),
-            ],
-        );
-        let lane = thrum_scenery::Level {
-            name: "lane".to_owned(),
-            models: vec![thrum_scenery::LevelModel {
-                name: "gate".to_owned(),
-                low: [-2.0, 0.0, -0.25],
-                high: [2.0, 4.0, 0.25],
-                drawn: true,
-            }],
-            things: vec![thrum_scenery::Thing {
-                name: "Gate".to_owned(),
-                under: Vec::new(),
-                place: thrum_scenery::Place {
-                    at: [0.0, 0.0, 30.0],
-                    ..thrum_scenery::Place::default()
-                },
-                kind: thrum_scenery::Kind::Model {
-                    model: 0,
-                    solid: thrum_scenery::Wish::AsItLooks,
-                },
-                values: Vec::new(),
-            }],
-            source: 0,
-        };
-        let scenery = Scenery {
-            models: vec![gate, drum(16), stool],
-            levels: vec![lane],
-        };
-        thrum::__derive::carry_scenery(scenery.to_bytes().leak());
-    });
+    thrum::__derive::carry_scenery(&SOURCE);
+}
+
+fn bytes() -> Vec<u8> {
+    let gate = blocks(
+        "gate",
+        &[
+            [[-2.0, 0.0, -0.25], [-1.0, 3.0, 0.25]],
+            [[1.0, 0.0, -0.25], [2.0, 3.0, 0.25]],
+            [[-2.0, 3.0, -0.25], [2.0, 4.0, 0.25]],
+        ],
+    );
+    let leg = |x: f32, z: f32| [[x - 0.05, 0.0, z - 0.05], [x + 0.05, 0.9, z + 0.05]];
+    let stool = blocks(
+        "stool",
+        &[
+            [[-0.5, 0.9, -0.5], [0.5, 1.0, 0.5]],
+            leg(-0.4, -0.4),
+            leg(0.4, -0.4),
+            leg(-0.4, 0.4),
+            leg(0.4, 0.4),
+        ],
+    );
+    let lane = thrum_scenery::Level {
+        name: "lane".to_owned(),
+        models: vec![thrum_scenery::LevelModel {
+            name: "gate".to_owned(),
+            low: [-2.0, 0.0, -0.25],
+            high: [2.0, 4.0, 0.25],
+            drawn: true,
+        }],
+        things: vec![thrum_scenery::Thing {
+            name: "Gate".to_owned(),
+            under: Vec::new(),
+            place: thrum_scenery::Place {
+                at: [0.0, 0.0, 30.0],
+                ..thrum_scenery::Place::default()
+            },
+            kind: thrum_scenery::Kind::Model {
+                model: 0,
+                solid: thrum_scenery::Wish::AsItLooks,
+            },
+            values: Vec::new(),
+        }],
+        source: 0,
+    };
+    let scenery = Scenery {
+        models: vec![gate, drum(16), stool],
+        levels: vec![lane],
+    };
+    scenery.to_bytes()
 }
 
 /// Where a test sends somebody who finds the way.

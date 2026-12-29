@@ -22,6 +22,17 @@ pub struct SceneryFound {
     pub made: [usize; 2],
 }
 
+/// Whether the new file can be applied while keeping all of the
+/// current library's generated model and camera constants.
+#[must_use]
+pub fn same_scenery_constants(old: &[u8], new: &[u8]) -> bool {
+    old == new
+        || match (Scenery::from_bytes(old), Scenery::from_bytes(new)) {
+            (Ok(before), Ok(after)) => before.same_constants(&after),
+            _ => false,
+        }
+}
+
 /// Read every model and level under `root`, and take from `known`, the bytes that were made last,
 /// what did not change. A file that cannot be read is left out, for the catalog to name.
 ///

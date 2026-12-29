@@ -5,7 +5,7 @@ use serde_json::Value;
 
 /// JSON field or group of fields copied for the dev link.
 #[doc(hidden)]
-pub type FieldValue = Value;
+pub use crate::ids::FieldValue;
 
 /// Build the field object of a game-data derive.
 #[doc(hidden)]

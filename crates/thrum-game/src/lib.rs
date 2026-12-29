@@ -491,6 +491,8 @@ pub mod __derive {
     pub use crate::game::{
         FirstScene, GamePart, Measured, Steering, link_cloths, link_figures, link_models,
     };
+    #[cfg(not(thrum_flat))]
+    pub use crate::ids::scenery::ScenerySource;
     pub use crate::input::aim::AimLimits;
     pub use crate::input::frame::{Admission as InputAdmission, Cursor as InputCursor};
     pub use crate::input::zoom::ZoomLimits;

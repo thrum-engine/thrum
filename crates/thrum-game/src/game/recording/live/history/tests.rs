@@ -127,10 +127,22 @@ fn a_kept_moment_holds_the_seconds_asked_for_and_the_very_tick() -> Result {
 fn a_long_play_forgets_its_beginning_and_no_more_than_that() -> Result {
     let mut live = game().test()?;
     live.retain_inputs()?;
-    live.step_ticks(18_500)?;
+    // A busy runner can preempt an image and stretch the last segment
+    // beyond 500 ticks. Exercise eviction with 185 equal, complete segments.
+    let length = super::stretch_length(std::time::Duration::ZERO, 10);
+    for _ in 0..185 {
+        live.session
+            .record
+            .trace_live
+            .as_mut()
+            .expect("retaining")
+            .history
+            .length = length;
+        live.step_ticks(100)?;
+    }
     let (first, latest) = live.retained_range().unwrap();
     assert_eq!(latest, 18_500);
-    assert!((400..=700).contains(&first), "{first}");
+    assert_eq!(first, 501);
     let there = go(&mut live, first)?;
     assert_eq!(there.committed_tick(), first);
     Ok(())

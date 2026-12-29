@@ -240,7 +240,7 @@ impl Plants {
         let writer = &mut DataWriter::new(&mut digest);
         match self.model.solid {
             model::Solid::Asset(asset) => {
-                let name = asset.name.id;
+                let name = asset.name.id();
                 name.write(writer);
                 // Its own size is the file's. One that the rule gives tells two plantings of it apart.
                 if self.model.size != asset.size() {

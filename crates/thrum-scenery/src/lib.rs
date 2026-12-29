@@ -203,6 +203,16 @@ pub enum Value {
     Group(Vec<(String, Value)>),
 }
 
+impl Solids {
+    /// Whether a generated model constant still supplies exactly these
+    /// static triangles and moving hulls. A newer source stamp alone
+    /// does not change the collision geometry.
+    #[must_use]
+    pub fn same_shape(&self, other: &Self) -> bool {
+        self.model == other.model && self.surface == other.surface && self.hulls == other.hulls
+    }
+}
+
 impl Level {
     /// How far an object reaches from the level's origin along any axis, in metres.
     #[must_use]
@@ -247,6 +257,29 @@ const MAGIC: [u8; 4] = *b"THRW";
 pub const VERSION: u32 = 1;
 
 impl Scenery {
+    /// Cameras and model constants work outside of any game or world.
+    /// Their data belongs to their library. The other level objects can
+    /// be replaced by a new description without recompiling the code.
+    #[must_use]
+    pub fn same_constants(&self, other: &Self) -> bool {
+        fn cameras(scenery: &Scenery) -> impl Iterator<Item = (&str, &Thing)> {
+            scenery.levels.iter().flat_map(|level| {
+                level
+                    .things
+                    .iter()
+                    .filter(|item| matches!(item.kind, Kind::Camera { .. }))
+                    .map(|item| (level.name.as_str(), item))
+            })
+        }
+        self.models.len() == other.models.len()
+            && self
+                .models
+                .iter()
+                .zip(&other.models)
+                .all(|(a, b)| a.same_shape(b))
+            && cameras(self).eq(cameras(other))
+    }
+
     /// The file's bytes.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {

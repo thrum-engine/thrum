@@ -9,7 +9,6 @@ use crate::{
     Collider3d, Error, Result,
     data::Stored,
     prefab::{self, Field, Prepared},
-    scenery,
 };
 
 /// The property that names an object's prefab.
@@ -36,7 +35,7 @@ impl Plan {
         if says.spawns.iter().any(|(_, own)| own.kept_key() == prefab) {
             return true;
         }
-        let level = scenery::level(self.level.name.id).unwrap_or_default();
+        let level = self.file().unwrap_or_default();
         level
             .things
             .iter()
@@ -46,7 +45,7 @@ impl Plan {
     /// Whether the file can be taken as the scene asks.
     pub(crate) fn check(&self, prefabs: &prefab::Catalog) -> Result {
         let name = self.name();
-        let Some(level) = scenery::level(self.level.name.id) else {
+        let Some(level) = self.file() else {
             return Err(Error::refused(
                 "T0636",
                 format!("level {name:?}"),
@@ -56,15 +55,15 @@ impl Plan {
         };
         let says = self.says();
         for thing in &level.things {
-            let checked = Self::near(&says, thing, &level)
-                .and_then(|()| Self::spawnable(&says, thing, prefabs));
+            let checked = Self::near(says, thing, &level)
+                .and_then(|()| Self::spawnable(says, thing, prefabs));
             if let Err((why, fix)) = checked {
                 let object = format!("object {:?} of level {name:?}", thing.name);
                 return Err(Error::refused("T0636", object, why, fix));
             }
         }
         // Every object is known to have a prefab that there is.
-        for own in self.sorted(&says, &level).spawned {
+        for own in self.sorted(says, &level).spawned {
             let prepared = prefabs.spawn(&own.prefab.spec())?;
             let (pose, collider) = (Stored(own.pose), own.collider.map(Stored));
             let given = collider.as_ref().map(|own| -> &dyn Field { own });
@@ -156,7 +155,7 @@ impl Plan {
     /// sentence each.
     pub(crate) fn unread(&self) -> Vec<String> {
         let name = self.name();
-        let Some(level) = scenery::level(self.level.name.id) else {
+        let Some(level) = self.file() else {
             return Vec::new();
         };
         let mut told = Vec::new();
@@ -192,7 +191,7 @@ impl Plan {
                 }
             }
         }
-        for own in self.sorted(&says, &level).spawned {
+        for own in self.sorted(says, &level).spawned {
             if let Some(many) = own.solids.too_many() {
                 told.push(format!(
                     "object {:?} of level {name:?}: {many} objects are solid with it, and a body \

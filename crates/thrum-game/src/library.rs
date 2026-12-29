@@ -16,6 +16,8 @@ use crate::{content::IdDeclaration, prefab::Declaration};
 
 #[derive(Default)]
 struct Declarations {
+    #[cfg(not(thrum_flat))]
+    scenery: Vec<&'static crate::ids::scenery::ScenerySource>,
     prefabs: Vec<&'static Declaration>,
     ids: Vec<&'static IdDeclaration>,
     art: Constructors,
@@ -72,6 +74,23 @@ thread_local! {
 
 fn lock_registry() -> std::sync::MutexGuard<'static, Registry> {
     REGISTRY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(not(thrum_flat))]
+pub(crate) fn register_scenery(source: &'static crate::ids::scenery::ScenerySource) {
+    let index = current();
+    let mut registry = lock_registry();
+    if registry
+        .seen
+        .insert((index, std::ptr::from_ref(source).addr()))
+    {
+        registry.sets[index].scenery.push(source);
+    }
+}
+
+#[cfg(not(thrum_flat))]
+pub(crate) fn scenery(set: usize) -> Vec<&'static crate::ids::scenery::ScenerySource> {
+    lock_registry().sets[set].scenery.clone()
 }
 
 pub(crate) fn register_prefab(declaration: &'static Declaration) {
@@ -180,6 +199,8 @@ pub fn __declarations_of<R>(module: &str, run: impl FnOnce() -> R) -> R {
     let linked = &registry.sets[current()];
     let own = Declarations {
         art: linked.art.clone(),
+        #[cfg(not(thrum_flat))]
+        scenery: linked.scenery.clone(),
         prefabs: linked
             .prefabs
             .iter()

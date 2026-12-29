@@ -694,7 +694,7 @@ fn model_told(told: &mut Value, model: &Model) {
     let shape = match model.solid {
         Solid::Asset(asset) => {
             told["kind"] = "model".into();
-            told["asset"] = json!(asset.name.label);
+            told["asset"] = json!(asset.name.label());
             return;
         }
         Solid::Cuboid => "cuboid",

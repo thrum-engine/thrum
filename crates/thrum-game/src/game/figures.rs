@@ -196,7 +196,7 @@ impl Figures {
         let Solid::Asset(asset) = model.solid else {
             return None;
         };
-        let id = asset.name.id;
+        let id = asset.name.id();
         let own = self.models.own.get(&id)?;
         let mut strays = named.iter().filter(|(_, name)| !own.contains(&{ name.id }));
         let &(kind, name) = strays.next()?;
@@ -226,7 +226,7 @@ impl Figures {
     fn fault(&mut self, model: &Model) -> Option<Error> {
         let (id, object, why) = match model.solid {
             Solid::Asset(asset) => {
-                let id = asset.name.id;
+                let id = asset.name.id();
                 let why = self.models.known.get(&id)?.as_ref().err()?.clone();
                 (id, format!("model {:?}", asset.name), why)
             }

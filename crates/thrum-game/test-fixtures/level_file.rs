@@ -76,7 +76,8 @@ fn told(things: Vec<Thing>) {
             source: 0,
         }],
     };
-    thrum::__derive::carry_scenery(scenery.to_bytes().leak());
+    let source = thrum::__derive::ScenerySource::written(scenery.to_bytes());
+    thrum::__derive::carry_scenery(Box::leak(Box::new(source)));
 }
 
 fn first() -> Vec<Thing> {
@@ -208,6 +209,19 @@ fn comes_in() -> Result {
     Ok(())
 }
 
+fn install(current: &mut TestGame) -> Result {
+    let ticks = std::num::NonZeroUsize::new(4).expect("some");
+    let handoff = current.__take_reload_handoff()?;
+    let (next, kept, diagnostic, _, _) = yard()
+        .scene(scene)
+        .test_setup()
+        .history_ticks(ticks)
+        .__start_for_reload(&handoff)?;
+    assert!(kept, "{diagnostic:?}");
+    *current = next;
+    Ok(())
+}
+
 fn a_save_changes_what_changed() -> Result {
     told(first());
     let mut game = game()?;
@@ -222,6 +236,7 @@ fn a_save_changes_what_changed() -> Result {
     second[4].values[0].1 = Value::Whole(99);
     second.push(thing("Chest.003", [5.0, 0.0, 5.0], BLOCK));
     told(second.clone());
+    install(&mut game)?;
     let before = game.digest();
     game.step()?;
     let after = game.digest();
@@ -242,6 +257,7 @@ fn a_save_changes_what_changed() -> Result {
     // The guard is put somewhere else, and nothing else happens.
     second[6].place.at = [0.0, 0.0, 20.0];
     told(second);
+    install(&mut game)?;
     game.step()?;
     assert_eq!(guard(&game).1.z, 20);
     assert_eq!(chests(&game).len(), 2);
