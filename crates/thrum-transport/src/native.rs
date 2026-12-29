@@ -105,19 +105,21 @@ impl Host {
         let stop = Arc::new(Notify::new());
         let shared = Arc::clone(&state);
         let stopped = Arc::clone(&stop);
+        let worker = farewell::starting().ok_or(LinkError::StartFailed)?;
         std::thread::Builder::new()
             .name("transport host".into())
             .spawn(move || {
-                let finish = Arc::clone(&stopped);
-                let _registered = farewell::register(move || finish.notify_one());
                 // Declared before the runtime, so it drops after the runtime has cancelled the link tasks.
                 let links = Links::default();
-                let result = runtime()
-                    .and_then(|rt| rt.block_on(serve(address, profile, &shared, &links, &stopped)));
+                let result = runtime().and_then(|rt| {
+                    let host = serve(address, profile, &shared, &links, &stopped);
+                    rt.block_on(farewell::on_exit(host, || stopped.notify_one()))
+                });
                 drop(links);
                 if result.is_err() {
                     shared.lock().expect("host state poisoned").failed = true;
                 }
+                drop(worker);
             })
             .map_err(|_| LinkError::StartFailed)?;
         Ok(Self { state, stop })
@@ -176,18 +178,21 @@ pub fn connect(ticket: &Ticket, profile: Profile) -> Result<Link, LinkError> {
     let link = Link::new(profile.clone());
     link.state.lock().expect("link state poisoned").clock = Some(Instant::now());
     let io = link.io();
+    let worker = farewell::starting().ok_or(LinkError::StartFailed)?;
     std::thread::Builder::new()
         .name("transport client".into())
         .spawn(move || {
-            let finish = io.io();
-            let _registered = farewell::register(move || finish.close(0));
-            let result = runtime().and_then(|rt| rt.block_on(client(address, hash, profile, &io)));
+            let result = runtime().and_then(|rt| {
+                let connection = client(address, hash, profile, &io);
+                rt.block_on(farewell::on_exit(connection, || io.close(0)))
+            });
             if let Err(error) = result {
                 io.state
                     .lock()
                     .expect("link state poisoned")
                     .close(unopened(&*error));
             }
+            drop(worker);
         })
         .map_err(|_| LinkError::StartFailed)?;
     Ok(link)

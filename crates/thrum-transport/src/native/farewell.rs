@@ -1,40 +1,60 @@
-//! A process that ends still tells its peers. The Mac's Quit command and `std::process::exit` run no destructor,
-//! so each network thread registers here, and C's exit asks them all to finish and waits a moment for it.
+//! Process exit wakes the I/O workers even when no destructor runs. Each worker
+//! closes its own endpoint on its runtime. Only the signal and count are shared.
 
 use std::{
-    sync::{Condvar, Mutex, Once, PoisonError},
+    sync::{
+        Condvar, Mutex, Once, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     time::Duration,
 };
+use tokio::sync::Notify;
 
-/// The longest a process waits at its end. A close leaves within a millisecond; the rest is for a peer whose
-/// next packet shows that it missed it.
+/// Bound the entire goodbye, including any packet sent again to a peer that missed the close.
 const LONGEST: Duration = Duration::from_millis(300);
-static THREADS: Mutex<Vec<Finish>> = Mutex::new(Vec::new());
-static FEWER: Condvar = Condvar::new();
+static QUITTING: AtomicBool = AtomicBool::new(false);
+static QUIT: Notify = Notify::const_new();
+static WORKERS: AtomicUsize = AtomicUsize::new(0);
+static GATE: Mutex<()> = Mutex::new(());
+static DONE: Condvar = Condvar::new();
 
-type Finish = (u64, Box<dyn Fn() + Send>);
+/// Count this worker from before spawn through the last close, including startup failure.
+pub(super) struct Worker(());
 
-/// Held by a network thread while it runs.
-pub(super) struct Registered(u64);
-
-/// Name what makes this thread close its links and return.
-pub(super) fn register(finish: impl Fn() + Send + 'static) -> Registered {
+pub(super) fn starting() -> Option<Worker> {
     static WAIT: Once = Once::new();
     WAIT.call_once(wait_at_exit);
-    let mut threads = THREADS.lock().unwrap_or_else(PoisonError::into_inner);
-    let id = threads.last().map_or(0, |(last, _)| last + 1);
-    threads.push((id, Box::new(finish)));
-    Registered(id)
+    let _gate = GATE.lock().unwrap_or_else(PoisonError::into_inner);
+    if QUITTING.load(Ordering::Acquire) {
+        return None;
+    }
+    WORKERS.fetch_add(1, Ordering::Relaxed);
+    Some(Worker(()))
 }
 
-impl Drop for Registered {
+impl Drop for Worker {
     fn drop(&mut self) {
-        THREADS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(id, _)| *id != self.0);
-        FEWER.notify_all();
+        let _gate = GATE.lock().unwrap_or_else(PoisonError::into_inner);
+        if WORKERS.fetch_sub(1, Ordering::Relaxed) == 1 {
+            DONE.notify_all();
+        }
     }
+}
+
+/// Keep the close operation in the worker's own future. Subscribe before checking
+/// the flag so an exit racing runtime startup cannot be missed.
+pub(super) async fn on_exit<T>(work: impl Future<Output = T>, close: impl FnOnce()) -> T {
+    let signal = QUIT.notified();
+    tokio::pin!(signal, work);
+    signal.as_mut().enable();
+    if !QUITTING.load(Ordering::Acquire) {
+        tokio::select! {
+            result = &mut work => return result,
+            () = &mut signal => {}
+        }
+    }
+    close();
+    work.await
 }
 
 #[expect(
@@ -51,9 +71,8 @@ fn wait_at_exit() {
 }
 
 extern "C" fn finish_all() {
-    let threads = THREADS.lock().unwrap_or_else(PoisonError::into_inner);
-    for (_, finish) in threads.iter() {
-        finish();
-    }
-    drop(FEWER.wait_timeout_while(threads, LONGEST, |threads| !threads.is_empty()));
+    let gate = GATE.lock().unwrap_or_else(PoisonError::into_inner);
+    QUITTING.store(true, Ordering::Release);
+    QUIT.notify_waiters();
+    drop(DONE.wait_timeout_while(gate, LONGEST, |()| WORKERS.load(Ordering::Relaxed) != 0));
 }

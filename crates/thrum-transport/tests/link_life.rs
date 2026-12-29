@@ -6,7 +6,7 @@ use std::{
 };
 
 use thrum_test_support::wait::until;
-use thrum_transport::{CloseReason, Event, Link, Profile, Ticket, native};
+use thrum_transport::{CloseReason, Event, Lane, Link, Profile, Ticket, native};
 
 const LONG: Duration = Duration::from_secs(5);
 
@@ -82,10 +82,20 @@ fn a_cancelled_connection_gives_its_socket_back_at_once() {
 fn a_process_that_quits_closes_its_links_first() {
     const TICKET: &str = "THRUM_TEST_QUITTING_CLIENT";
     if let Ok(ticket) = std::env::var(TICKET) {
-        // The process below: it holds an open link when it quits, and quitting drops nothing.
-        let link = native::connect(&ticket.parse().expect("ticket"), Profile::default());
-        let link = link.expect("client");
-        until("the link opens", LONG, || link.is_open().then_some(()));
+        // Both client workers and the host still own open sockets. Exiting drops nothing.
+        let ticket = ticket.parse().expect("ticket");
+        let clients: [Link; 2] =
+            std::array::from_fn(|_| native::connect(&ticket, Profile::default()).expect("client"));
+        until("both clients open", LONG, || {
+            clients.iter().all(Link::is_open).then_some(())
+        });
+        let (server, back) = host(Profile::default());
+        clients[0]
+            .send(Lane::Reliable, back.to_string().as_bytes(), 0)
+            .expect("return ticket");
+        let served = until("the return link", LONG, || server.accept());
+        let ready = until("the peer is ready", LONG, || served.receive(Lane::Reliable));
+        assert_eq!(ready, b"ready");
         std::process::exit(0);
     }
     let (host, ticket) = host(Profile::default());
@@ -98,7 +108,21 @@ fn a_process_that_quits_closes_its_links_first() {
         .stdout(std::process::Stdio::null())
         .spawn()
         .expect("a second process");
-    let served = until("a link", LONG, || host.accept());
-    assert_eq!(end(&served), CloseReason::Peer(0));
+    let served: [Link; 2] = std::array::from_fn(|_| until("a link", LONG, || host.accept()));
+    let ticket = until("the other host's ticket", LONG, || {
+        served.iter().find_map(|link| link.receive(Lane::Reliable))
+    });
+    let ticket = std::str::from_utf8(&ticket)
+        .expect("text")
+        .parse()
+        .expect("ticket");
+    let back = native::connect(&ticket, Profile::default()).expect("connect back");
+    until("the return link opens", LONG, || {
+        back.is_open().then_some(())
+    });
+    back.send(Lane::Reliable, b"ready", 0).expect("ready");
+    for link in [&back, &served[0], &served[1]] {
+        assert_eq!(end(link), CloseReason::Peer(0));
+    }
     assert!(quitting.wait().expect("its end").success());
 }
