@@ -156,7 +156,7 @@ fn policy_graph_reads_the_actual_diffuse_write_before_tone() {
         accesses: vec![Access {
             view: None,
             resource: environment_light.clone(),
-            range: 0..ENVIRONMENT_BYTES,
+            range: 0..crate::abi::light::SKY_BYTES,
             kind: AccessKind::StorageWrite,
             store: true,
         }],

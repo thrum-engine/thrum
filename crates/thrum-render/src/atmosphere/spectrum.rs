@@ -5,7 +5,7 @@
 
 use std::fmt::Write;
 
-use crate::light::LUMA;
+use crate::abi::light::LUMA;
 use glam::Vec3;
 
 pub(super) const WAVELENGTHS_NM: [f32; 8] = [

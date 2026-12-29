@@ -3,8 +3,8 @@
 
 use super::{
     FitInputs, FittedShadow, Mat4, Raster, RenderError, SHADOW_HEIGHT_SIZE, SHADOW_RAIN_SIZE,
-    SHADOW_REFRACTED_SIZE, SIZE, SecondaryShadowCascade, ShadowBounds, ShadowCascades,
-    ShadowPrepared, ShadowView, depth_axis, kept, light_rotation,
+    SHADOW_REFRACTED_SIZE, SIZE, SecondaryShadowCascade, ShadowBounds, ShadowPrepared, ShadowView,
+    depth_axis, kept, light_rotation,
 };
 use crate::contribution::SunLayerKey;
 use crate::synthetic::rain::{Rain, Standing};
@@ -30,7 +30,7 @@ impl FitInputs {
     pub(super) fn fit_rained(
         &self,
         casters: Option<ShadowBounds>,
-        samples: &mut ShadowCascades,
+        samples: &mut crate::abi::light::WeatherFrame,
     ) -> Result<(), RenderError> {
         let Some(rain) = self.rain.and_then(|rained| rained.now) else {
             return Ok(());
@@ -57,8 +57,8 @@ impl FitInputs {
 impl FittedShadow {
     pub(super) fn rain_view(&self) -> Option<ShadowView> {
         let standing = self.standing?;
-        (self.samples.rain_metrics[0] > 0.0).then_some(ShadowView {
-            light_view_proj: self.samples.rain_view_proj,
+        (self.weather.rain_metrics[0] > 0.0).then_some(ShadowView {
+            light_view_proj: self.weather.rain_view_proj,
             minimum_cast_width: [0.0, 0.0, f32::from(u8::from(self.held)), 0.0],
             drawn_part: kept::Patch::WHOLE.corners(),
             standing: standing.lanes(),

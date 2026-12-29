@@ -412,6 +412,8 @@ pub(crate) enum PassKey {
     LampCasters,
     /// Kept colour and depth copy for screen-space reflections.
     ScreenReflectionCopy,
+    /// Upload the view cluster's fitted weather record before lighting.
+    WeatherUpload,
     /// The scene contribution's upload stage.
     ContributionUpload,
     /// The scene contribution's compute pass.
@@ -570,6 +572,7 @@ impl PassKey {
             Self::AmbientReceiver => "ambient receiver raster",
             Self::ShadedSurfaces => "shaded surfaces",
             Self::Marks => "marks",
+            Self::WeatherUpload => "weather upload",
             Self::ContributionUpload => "contribution upload",
             Self::ContributionCompute => "contribution compute",
             Self::AfterOpaqueCopy => "effect refraction copy",
@@ -682,6 +685,7 @@ impl PassKey {
             Self::SpriteLights | Self::Sprites | Self::Interface => TimingCategory::Sprites,
             Self::Surface => TimingCategory::Surface,
             Self::CullingStats
+            | Self::WeatherUpload
             | Self::ContributionUpload
             | Self::AfterOpaqueCopy
             | Self::ForwardObservationCopy
@@ -741,6 +745,7 @@ impl PassKey {
             Self::Secondary { view, stage } => PipelineRole::Secondary { view, stage },
             Self::Surface => PipelineRole::Surface,
             Self::CullingStats
+            | Self::WeatherUpload
             | Self::ContributionUpload
             | Self::AfterOpaqueCopy
             | Self::ForwardObservationCopy

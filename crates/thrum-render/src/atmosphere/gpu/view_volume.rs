@@ -521,7 +521,7 @@ impl ViewVolume {
             entries.push(binding::uniform(
                 17,
                 Stages::COMPUTE,
-                crate::light::ENVIRONMENT_BYTES,
+                crate::abi::light::ENVIRONMENT_BYTES,
             ));
         }
         if medium.is_some() {

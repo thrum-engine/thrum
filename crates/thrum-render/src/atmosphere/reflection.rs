@@ -451,7 +451,7 @@ fn reflection_bindings(overlay: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
     if overlay {
         entries.extend([
             binding::texture(5, compute, sample, wgpu::TextureViewDimension::Cube),
-            binding::uniform(6, compute, crate::light::ENVIRONMENT_BYTES),
+            binding::uniform(6, compute, crate::abi::light::ENVIRONMENT_BYTES),
             binding::uniform(7, compute, super::overlay::CHART_LIGHTING_BYTES),
             binding::storage(8, compute, false, super::overlay::REFLECTION_TAGS_BYTES),
         ]);

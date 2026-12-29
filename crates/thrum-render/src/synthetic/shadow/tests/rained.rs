@@ -34,44 +34,48 @@ fn a_roof_of_the_level_keeps_the_rain_off_and_a_walker_does_not_gpu() {
     let Some((device, queue)) = observer::device("where the rain reaches", None) else {
         return;
     };
-    let open = |lean: f32, points: &[Vec3]| {
-        let source = receiver_observer(
-            points,
-            "result[id.x] = rain_reach(receiver.position, vec3(0.0, 1.0, 0.0)).open
+    for sun_shadows in [true, false] {
+        let open = |lean: f32, points: &[Vec3]| {
+            let source = receiver_observer(
+                points,
+                "result[id.x] = rain_reach(receiver.position, vec3(0.0, 1.0, 0.0)).open
                 + 0.0 * mapped_sun_visibility(vec3(0.0), receiver);",
+            );
+            let source = format!(
+                "{}\n{}\n{source}",
+                crate::shaders::wgsl!("synthetic/forward/rain_rings.wgsl"),
+                crate::shaders::wgsl!("synthetic/forward/rain.wgsl")
+            );
+            let mut scene = yard(lean);
+            scene.sun_shadows = sun_shadows;
+            observe_using(
+                &device,
+                &queue,
+                &scene,
+                Vec3::new(0.3, 0.8, 0.2).normalize(),
+                &observer::pipeline(&device, &source),
+                u32::try_from(points.len()).unwrap(),
+            )
+        };
+        let ground = |x: f32, z: f32| Vec3::new(x, 0.0, z);
+        let under_the_roof = ground(8.0, -8.0);
+        let on_the_roof = Vec3::new(8.0, 3.1, -8.0);
+        let points = [
+            ground(0.0, 4.0),
+            under_the_roof,
+            on_the_roof,
+            // Under what a walker holds up, and beyond where anything is looked at.
+            ground(-8.0, -8.0),
+            ground(90.0, 0.0),
+        ];
+        assert_eq!(open(0.0, &points), [1.0, 0.0, 1.0, 1.0, 1.0]);
+        // The rain comes from the right at 45 degrees and blows three metres in under the eaves.
+        let blown = open(
+            1.0,
+            &[ground(9.5, -8.0), ground(6.5, -8.0), ground(3.0, -8.0)],
         );
-        let source = format!(
-            "{}\n{}\n{source}",
-            crate::shaders::wgsl!("synthetic/forward/rain_rings.wgsl"),
-            crate::shaders::wgsl!("synthetic/forward/rain.wgsl")
-        );
-        observe_using(
-            &device,
-            &queue,
-            &yard(lean),
-            Vec3::new(0.3, 0.8, 0.2).normalize(),
-            &observer::pipeline(&device, &source),
-            u32::try_from(points.len()).unwrap(),
-        )
-    };
-    let ground = |x: f32, z: f32| Vec3::new(x, 0.0, z);
-    let under_the_roof = ground(8.0, -8.0);
-    let on_the_roof = Vec3::new(8.0, 3.1, -8.0);
-    let points = [
-        ground(0.0, 4.0),
-        under_the_roof,
-        on_the_roof,
-        // Under what a walker holds up, and beyond where anything is looked at.
-        ground(-8.0, -8.0),
-        ground(90.0, 0.0),
-    ];
-    assert_eq!(open(0.0, &points), [1.0, 0.0, 1.0, 1.0, 1.0]);
-    // The rain comes from the right at 45 degrees and blows three metres in under the eaves.
-    let blown = open(
-        1.0,
-        &[ground(9.5, -8.0), ground(6.5, -8.0), ground(3.0, -8.0)],
-    );
-    assert_eq!(blown, [1.0, 0.0, 0.0]);
+        assert_eq!(blown, [1.0, 0.0, 0.0]);
+    }
 }
 
 #[test]

@@ -123,7 +123,7 @@ impl DirectSun {
             texture(1),
             binding::sampler(2, stage, wgpu::SamplerBindingType::Filtering),
             binding::uniform(10, stage, size_of::<[f32; 4]>() as u64),
-            binding::uniform(11, stage, crate::light::DIRECTIONAL_BYTES),
+            binding::uniform(11, stage, crate::abi::light::DIRECTIONAL_BYTES),
         ];
         if cloud {
             entries.extend([texture(13), binding::uniform(14, stage, 0)]);
@@ -249,9 +249,9 @@ pub(crate) fn create(
     let buffer = |binding, bytes| binding::uniform(binding, visibility, bytes);
     let mut entries = vec![
         buffer(0, super::gpu::UNIFORM_BYTES),
-        buffer(3, crate::light::ENVIRONMENT_BYTES),
+        buffer(3, crate::abi::light::ENVIRONMENT_BYTES),
         buffer(10, size_of::<[f32; 4]>() as u64),
-        buffer(11, crate::light::DIRECTIONAL_BYTES),
+        buffer(11, crate::abi::light::DIRECTIONAL_BYTES),
     ];
     for (binding, view_dimension) in [
         (1, wgpu::TextureViewDimension::D2),

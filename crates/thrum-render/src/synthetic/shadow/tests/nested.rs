@@ -84,16 +84,19 @@ pub(super) fn observe_using(
     prepared.encode(&mut encoder, 29, &target, None).unwrap();
     queue.submit([encoder.finish()]);
 
-    let samples = &prepared.shadow.as_ref().unwrap().fitted.samples;
-    observer::read_visibility(
+    observer::read_drawn_visibility(
         device,
         queue,
         pipeline,
-        bytemuck::cast_ref(samples),
-        &target.shadow.as_ref().unwrap().array_view,
+        observer::VisibilityMaps {
+            uniform: &prepared.shadow.as_ref().unwrap().sample_buffer,
+            cascades: &target.shadow.as_ref().unwrap().array_view,
+            shared_height: None,
+            filter_cascades: true,
+            weather: scene.rain.as_ref().map(|_| &prepared.environment_light),
+        },
         [sun.x, sun.y, sun.z, 0.0],
         count,
-        true,
     )
 }
 
@@ -363,6 +366,7 @@ fn sun_cascades_gpu_low_sun_reach_is_radial_and_fades_to_height_map() {
         &queue,
         &observer::secondary_pipeline(&device, &visibility_observer(&points)),
         observer::VisibilityMaps {
+            weather: None,
             uniform,
             cascades,
             shared_height: Some(&height_view),

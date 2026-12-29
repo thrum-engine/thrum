@@ -60,7 +60,7 @@ impl DaylightBound {
 fn direct_horizontal_lux(light: &DirectionalLight) -> f32 {
     let vertical = light.direction_to_light[1].max(0.0);
     let rgb = glam::Vec4::from_array(light.irradiance).truncate();
-    vertical * rgb.dot(crate::light::LUMA)
+    vertical * rgb.dot(crate::abi::light::LUMA)
 }
 
 #[expect(

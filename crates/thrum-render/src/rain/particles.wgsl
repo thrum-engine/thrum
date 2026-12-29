@@ -204,22 +204,22 @@ fn lamp_light(at: vec3<f32>) -> vec3<f32> {
 }
 
 fn kept_off(at: vec3<f32>) -> bool {
-    let metrics = shadows.rain_metrics;
+    let metrics = environment_light.weather.rain_metrics;
     if metrics.x <= 0.0 || distance(at, shadows.eye.xyz) >= metrics.x { return false; }
-    let p = (shadows.rain_view_proj * vec4(at, 1.0)).xyz;
+    let p = (environment_light.weather.rain_view_proj * vec4(at, 1.0)).xyz;
     let texel = (p.xy * vec2(0.5, -0.5) + 0.5) * f32(SHADOW_RAIN_SIZE);
     return rain_depth(vec2<i32>(floor(texel))) > p.z;
 }
 
 // Project an (x, z) place onto the highest exposed surface in the precipitation height map.
 fn surface_under(over: vec3<f32>) -> vec4<f32> {
-    let metrics = shadows.rain_metrics;
+    let metrics = environment_light.weather.rain_metrics;
     if metrics.x <= 0.0 { return vec4(over, 0.0); }
-    let p = (shadows.rain_view_proj * vec4(over, 1.0)).xyz;
+    let p = (environment_light.weather.rain_view_proj * vec4(over, 1.0)).xyz;
     let texel = (p.xy * vec2(0.5, -0.5) + 0.5) * f32(SHADOW_RAIN_SIZE);
     let lands = rain_depth(vec2<i32>(floor(texel)));
     if lands <= 0.0 || lands >= 1.0 { return vec4(over, 0.0); }
-    let at = over + shadows.rain_from.xyz * ((lands - p.z) / metrics.z);
+    let at = over + environment_light.weather.rain_from.xyz * ((lands - p.z) / metrics.z);
     return vec4(at, 1.0);
 }
 
@@ -271,7 +271,7 @@ fn streak(corner: vec2<f32>, number: u32) -> Drop {
 fn splash(corner: vec2<f32>, number: u32) -> Drop {
     let cell = vec2(i32(number), 9);
     let eye = view.camera_xyz_time.xyz;
-    let metrics = shadows.rain_metrics;
+    let metrics = environment_light.weather.rain_metrics;
     // Half of splash instances anchor world-locked drip streams along roof overhang eaves so droplets
     // fall continuously from the outer roof lip rather than teleporting every splash cycle.
     if (number & 1u) == 0u && metrics.x > 0.0 {
@@ -280,7 +280,7 @@ fn splash(corner: vec2<f32>, number: u32) -> Drop {
             let eave_flat = eave_place.xy - eye.xz / SPLASH_SIDE;
             let eave_away = (eave_flat - floor(eave_flat) - 0.5) * SPLASH_SIDE;
             let eave_over = vec3(eye.x + eave_away.x, eye.y, eye.z + eave_away.y);
-            let ep = (shadows.rain_view_proj * vec4(eave_over, 1.0)).xyz;
+            let ep = (environment_light.weather.rain_view_proj * vec4(eave_over, 1.0)).xyz;
             let e_texel = (ep.xy * vec2(0.5, -0.5) + 0.5) * f32(SHADOW_RAIN_SIZE);
             let eti = vec2<i32>(floor(e_texel));
             let e_lands = rain_depth(eti);
@@ -307,12 +307,12 @@ fn splash(corner: vec2<f32>, number: u32) -> Drop {
                     let d1 = select(0.0, (e_lands - n1) * inv_z, n1 > 0.0);
                     let d2 = select(0.0, (e_lands - n2) * inv_z, n2 > 0.0);
                     let edge_texels = select(select(3.4, 2.4, d2 > 1.45), 1.4, d1 > 1.45);
-                    let rm = shadows.rain_view_proj;
+                    let rm = environment_light.weather.rain_view_proj;
                     let rx = vec3(rm[0].x, 0.0, rm[2].x);
                     let ry = vec3(-rm[0].y, 0.0, -rm[2].y);
                     let out_raw = rx * f32(out_step.x) + ry * f32(out_step.y);
                     let out_dir = out_raw / max(length(out_raw), 1e-4);
-                    let at_hit = eave_over + shadows.rain_from.xyz * ((e_lands - ep.z) * inv_z);
+                    let at_hit = eave_over + environment_light.weather.rain_from.xyz * ((e_lands - ep.z) * inv_z);
                     let eave_lip = at_hit + out_dir * (edge_texels * max(metrics.y, 0.06));
                     let fall_span = max(step_eave - 0.08, 0.12);
                     let fall_time = clamp(sqrt(2.0 * fall_span / 9.8), 0.30, 1.15);
@@ -349,12 +349,12 @@ fn splash(corner: vec2<f32>, number: u32) -> Drop {
     let flat_at = place.xy - eye.xz / SPLASH_SIDE;
     let away = (flat_at - floor(flat_at) - 0.5) * SPLASH_SIDE;
     let over = vec3(eye.x + away.x, eye.y, eye.z + away.y);
-    let p = (shadows.rain_view_proj * vec4(over, 1.0)).xyz;
+    let p = (environment_light.weather.rain_view_proj * vec4(over, 1.0)).xyz;
     let texel = (p.xy * vec2(0.5, -0.5) + 0.5) * f32(SHADOW_RAIN_SIZE);
     let ti = vec2<i32>(floor(texel));
     let lands = rain_depth(ti);
     if metrics.x <= 0.0 || lands <= 0.0 || lands >= 1.0 { return nothing(); }
-    let at = over + shadows.rain_from.xyz * ((lands - p.z) / metrics.z);
+    let at = over + environment_light.weather.rain_from.xyz * ((lands - p.z) / metrics.z);
     let far = ahead(at);
     let off = distance(at, eye);
     let size = SPLASH_SIZE * (0.7 + 0.6 * place.z);

@@ -1,7 +1,8 @@
 use super::*;
 use std::mem::offset_of;
 /// What the scene lends, with nothing in it.
-const LENT: &str = "
+const LENT: &str = concat!(include_str!("../environment_light.wgsl"),"
+@group(1) @binding(18) var<uniform> environment_light: EnvironmentLight;
 const SHADOW_RAIN_SIZE: u32 = 1024u;
 struct ViewRecord {
     view_proj: mat4x4<f32>, unjittered_view_proj: mat4x4<f32>, camera_xyz_time: vec4<f32>,
@@ -10,13 +11,6 @@ struct ViewAuxRecord { inverse_view_proj: mat4x4<f32>, viewport_inv_viewport: ve
 struct DirectionalLight { direction_to_light: vec4<f32>, irradiance: vec4<f32> }
 struct ShadowCascades {
     eye: vec4<f32>,
-    rain_view_proj: mat4x4<f32>,
-    rain_metrics: vec4<f32>,
-    rain_from: vec4<f32>,
-    rain_state: vec4<f32>,
-    weather_surface: vec4<f32>,
-    weather_wind: vec4<f32>,
-    weather_flash: vec4<f32>,
 }
 struct LateAir { transmission: vec3<f32>, scatter: vec3<f32> }
 @group(0) @binding(0) var<uniform> view: ViewRecord;
@@ -33,7 +27,7 @@ fn late_air(at: vec3<f32>, pixel: vec4<f32>) -> LateAir { return LateAir(at, pix
 fn rain_random(cell: vec2<i32>, seed: u32) -> vec3<f32> { return vec3(f32(cell.x), f32(cell.y), f32(seed)); }
 fn rain_noise(at: vec2<f32>) -> f32 { return at.x; }
 fn rain_depth(texel: vec2<i32>) -> f32 { return f32(texel.x); }
-";
+");
 
 #[test]
 fn the_shader_reads_the_record_as_it_is_written() {

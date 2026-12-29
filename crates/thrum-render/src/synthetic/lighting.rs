@@ -2,9 +2,9 @@
 
 use glam::Vec3;
 
+use crate::abi::light::DirectionalLight;
 use crate::atmosphere::AtmosphereFrame;
 use crate::error::RenderError;
-use crate::light::DirectionalLight;
 use crate::render_config::PRE_EXPOSURE;
 
 /// Bounded in-memory directional illumination, in linear working RGB. Direction

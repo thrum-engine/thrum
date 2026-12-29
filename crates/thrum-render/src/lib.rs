@@ -37,7 +37,6 @@ pub mod history;
 pub mod hook;
 #[cfg(any(live_shaders, test))]
 mod joined_text;
-mod light;
 mod light_group;
 #[cfg(any(live_shaders, test))]
 #[cfg_attr(

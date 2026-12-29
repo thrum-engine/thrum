@@ -57,20 +57,20 @@ fn weather_voronoi(p: vec2<f32>) -> vec2<f32> {
 // The slope of level water under falling drops, and beside it how rough the rings leave it that are too
 // far off to be seen one by one. `footprint` is the size of a pixel on the water, in metres.
 fn rain_rings(at: vec2<f32>, footprint: f32) -> vec3<f32> {
-    let falling = shadows.rain_state.y * (1.0 - smoothstep(0.12, 0.55, shadows.weather_surface.y));
+    let falling = environment_light.weather.rain_state.y * (1.0 - smoothstep(0.12, 0.55, environment_light.weather.weather_surface.y));
     if falling <= 0.0 { return vec3(0.0); }
     let seen = 1.0 - smoothstep(0.5, 2.4, footprint / RAIN_RING_WIDTH);
     let unseen = 0.24 * sqrt(falling) * (1.0 - seen);
     var slope = vec2(0.0);
     if seen > 0.0 {
-        let layers = select(3u, 5u, shadows.weather_surface.w >= 1.0);
+        let layers = select(3u, 5u, environment_light.weather.weather_surface.w >= 1.0);
         for (var layer = 0u; layer < layers; layer++) {
             let angle = 0.7 + 1.9 * f32(layer);
             let across = vec2(cos(angle), sin(angle));
             let along = vec2(-across.y, across.x);
             let turned = vec2(dot(at, across), dot(at, along)) / RAIN_RING_CELL + 17.3 * f32(layer);
             let cell = vec2<i32>(floor(turned));
-            let clock = shadows.rain_state.z / RAIN_RING_LIFE + rain_random(cell, layer).x;
+            let clock = environment_light.weather.rain_state.z / RAIN_RING_LIFE + rain_random(cell, layer).x;
             let drop = rain_random(cell, layer + 5u * u32(clock) + 5u);
             // A light rain leaves most places alone at any moment.
             if drop.z > 0.15 + 0.85 * sqrt(falling) { continue; }

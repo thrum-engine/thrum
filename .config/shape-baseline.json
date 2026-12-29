@@ -731,7 +731,7 @@
         "crates/thrum-render/src/pass_key.rs": 11,
         "crates/thrum-render/src/pick.rs": 2,
         "crates/thrum-render/src/pick/taken.rs": 1,
-        "crates/thrum-render/src/records.rs": 18,
+        "crates/thrum-render/src/records.rs": 16,
         "crates/thrum-render/src/shaders.rs": 84,
         "crates/thrum-render/src/sprite/graph.rs": 5,
         "crates/thrum-render/src/sprite/hook.rs": 10,

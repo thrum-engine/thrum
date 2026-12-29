@@ -362,6 +362,7 @@ pub(super) struct FittedShadow {
     count: u32,
     matrices: [Mat4; MAPS],
     samples: ShadowCascades,
+    weather: crate::abi::light::WeatherFrame,
     held: bool,
     /// What alone stops the rain, in a scene that can have some.
     standing: Option<Standing>,
@@ -825,6 +826,7 @@ impl ShadowPrepared {
         contribution: Option<&dyn SceneContribution>,
         receivers: &SunCasterVolume,
         cascades: bool,
+        environment: &wgpu::Buffer,
     ) -> Recording {
         let inputs = self.inputs();
         let bounds = contribution.and_then(SceneContribution::shadow_bounds);
@@ -888,6 +890,13 @@ impl ShadowPrepared {
             0,
             bytemuck::bytes_of(&recording.fit.samples),
         );
+        if self.has_rain() {
+            self.queue.write_buffer(
+                environment,
+                crate::abi::light::SKY_BYTES,
+                bytemuck::bytes_of(&recording.fit.weather),
+            );
+        }
         recording
     }
 
@@ -1246,7 +1255,8 @@ impl FitInputs {
             samples.cascade_metrics[index] = cascade.metrics(radius, self.store);
         }
         self.fit_refracted(&mut samples)?;
-        self.fit_rained(casters, &mut samples)?;
+        let mut weather = bytemuck::Zeroable::zeroed();
+        self.fit_rained(casters, &mut weather)?;
         if let Some((_, max_y)) = caster_height {
             let sun_y = sun.y;
             let minimum_sun_y = sun_y * SUN_ANGULAR_RADIUS.cos()
@@ -1264,6 +1274,7 @@ impl FitInputs {
             count,
             matrices,
             samples,
+            weather,
             held: self.store == DepthStore::Held,
             standing: self.rain.map(|rained| rained.standing),
         })

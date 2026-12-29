@@ -1975,9 +1975,9 @@ fn shader_source(
     let has_hollows = map.is_some_and(|map| map.hollows_entry().is_some());
     let has_rivers = map.is_some_and(MapGpu::has_rivers);
     let spill = map.is_some_and(MapGpu::has_spillway);
-    let shadowed = has_hollows || has_rivers || surface.sun_path.is_some();
+    let shadowed = has_hollows || has_rivers || surface.sun_path.is_some() || surface.rain;
     let sun_visibility = surface.point_sun_visibility_shader(shadowed);
-    let wind_speed = river_helpers::weather_wind_speed(surface, shadowed);
+    let wind_speed = river_helpers::weather_wind_speed(surface);
     let [ring, ringed, iced] = rain_rings(surface, shadowed);
     // The opt-out composition reproduces the existing surface source byte for byte.
     let (rain_geometry, rain_normal) = if rain {

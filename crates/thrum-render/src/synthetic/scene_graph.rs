@@ -1855,16 +1855,38 @@ impl super::SyntheticTargetInputs {
         let start = accesses.len();
         let environment_light = graph.resource(
             ResourceDescriptor::Buffer {
-                bytes: crate::light::ENVIRONMENT_BYTES,
+                bytes: crate::abi::light::ENVIRONMENT_BYTES,
                 usage: self.environment_light.usage(),
             },
             ResourceScope::Imported { initialized: true },
         )?;
-        accesses.push(Access::new(
-            environment_light.clone(),
-            0..crate::light::ENVIRONMENT_BYTES,
-            AccessKind::UniformRead,
-        ));
+        // The fit is prepared exactly once. The shelter and the sky have
+        // distinct producers even though they share a single uniform slot.
+        if self.near_suns == 2 {
+            graph.declare(
+                PassKey::WeatherUpload,
+                PassBody {
+                    scope: PassScope::View(1),
+                    pipeline: None,
+                    accesses: vec![Access::new(
+                        environment_light.clone(),
+                        crate::abi::light::WEATHER_RANGE,
+                        AccessKind::CopyWrite,
+                    )],
+                    external_side_effect: false,
+                },
+            );
+        }
+        for range in [
+            0..crate::abi::light::SKY_BYTES,
+            crate::abi::light::WEATHER_RANGE,
+        ] {
+            accesses.push(Access::new(
+                environment_light.clone(),
+                range,
+                AccessKind::UniformRead,
+            ));
+        }
         let atmosphere_inputs =
             self.append_environment(graph, keys, accesses, &environment_light)?;
         // Late consumers borrow these same producers through EnvironmentProducts.
@@ -2052,6 +2074,7 @@ impl super::SyntheticTargetInputs {
                 })
             }
             PassKey::Taau => B::new(id, PassKind::Compute, |frame, pass| frame.taau(pass)),
+            PassKey::WeatherUpload => B::new(id, PassKind::Copy, |frame, _| frame.record_sun()),
             PassKey::ContributionUpload => {
                 B::new(id, PassKind::Copy, |frame, _| frame.contribution_upload())
             }

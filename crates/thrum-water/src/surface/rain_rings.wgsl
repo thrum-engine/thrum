@@ -2,8 +2,8 @@
     // ice shelves, and damp surface waves/rain rings smoothly to a rigid sheet where frozen.
     var water_ice_mask = 0.0;
     var water_ice_edge = 0.0;
-    if shadows.weather_surface.y > 0.005 {
-        let weather_ice_cover = shadows.weather_surface.y;
+    if environment_light.weather.weather_surface.y > 0.005 {
+        let weather_ice_cover = environment_light.weather.weather_surface.y;
         let w_depth = max(0.0, row.level - row.bed);
         let w_speed = length(row.current);
 
@@ -59,7 +59,7 @@
             let resist = base_resist + edge_noise;
 
             // Crisp thin crystal freeze edge when freezing; softer wet slushy margin during active thaw.
-            let melt_edge = smoothstep(0.05, 0.72, shadows.weather_surface.z);
+            let melt_edge = smoothstep(0.05, 0.72, environment_light.weather.weather_surface.z);
             let edge_soft = mix(0.018, 0.088, melt_edge);
             water_ice_mask = smoothstep(resist - edge_soft, resist + edge_soft * 0.8, reach);
             // Tight frosted crystal lip (~15-30 cm) on freeze; slightly wider wet slushy margin on thaw.
@@ -80,13 +80,13 @@
             covariance *= damp * damp;
             // On Preset::Low, signal solid dry ice via unused fragment `row.previous_level`
             // so `water_optical_paths` skips SSR raymarching and displaced refraction lookups.
-            if water.overlay.w <= 2u && water_ice_mask >= 0.99 && shadows.weather_surface.z <= 0.05 {
+            if water.overlay.w <= 2u && water_ice_mask >= 0.99 && environment_light.weather.weather_surface.z <= 0.05 {
                 row.previous_level = -1.0e30;
             }
         }
     }
     // Drops ring liquid water whatever the wind does with it, and stop where water is frozen.
-    if shadows.rain_state.y > 0.005 && water_ice_mask < 0.995 {
+    if environment_light.weather.rain_state.y > 0.005 && water_ice_mask < 0.995 {
         let rain_rung = rain_rings(input.world.xz, sqrt(length(dx) * length(dy))) * (1.0 - water_ice_mask);
         slope += rain_rung.xy;
         let rain_rough = rain_rung.z * rain_rung.z;

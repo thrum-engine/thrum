@@ -70,6 +70,9 @@ scalar!(u32, Uint);
 scalar!(i32, Sint);
 scalar!(f32, Float);
 
+impl RecordField for crate::abi::light::WeatherFrame {
+    const KIND: Option<RecordScalar> = None;
+}
 impl RecordField for Segment {
     const KIND: Option<RecordScalar> = None;
 }
@@ -183,13 +186,6 @@ records! {
         horizon: [f32; 4],
         refracted_view_proj: Matrix,
         refracted_metrics: [f32; 4],
-        rain_view_proj: Matrix,
-        rain_metrics: [f32; 4],
-        rain_from: [f32; 4],
-        rain_state: [f32; 4],
-        weather_surface: [f32; 4],
-        weather_wind: [f32; 4],
-        weather_flash: [f32; 4],
     }
     ShadowView {
         light_view_proj: Matrix,
@@ -362,8 +358,9 @@ pub fn layouts() -> Vec<RecordLayout> {
     layouts.extend([
         layout!(crate::abi::MaterialRecord, "MaterialRecord", base_rgba as "base", emissive_cutoff, surface, flags, texture_layers, transmission),
         layout!(crate::abi::InstanceRecord, "InstanceRecord", current, previous, normal, ids),
-        layout!(crate::light::DirectionalLight, "DirectionalLight", direction_to_light, irradiance, half_vector_fresnel, ambient_irradiance),
-        layout!(crate::light::EnvironmentLight, "EnvironmentLight", horizontal_irradiance, sky_diffuse),
+        layout!(crate::abi::light::DirectionalLight, "DirectionalLight", direction_to_light, irradiance, half_vector_fresnel, ambient_irradiance),
+        layout!(crate::abi::light::EnvironmentLight, "EnvironmentLight", horizontal_irradiance, sky_diffuse, weather),
+        layout!(crate::abi::light::WeatherFrame, "WeatherFrame", rain_view_proj, rain_metrics, rain_from, rain_state, weather_surface, weather_wind, weather_flash),
         layout!(crate::contribution::SecondaryViewRecord, "SecondaryViewRecord", view_proj, inverse_view_proj, unjittered_view_proj, inverse_unjittered_view_proj, camera, extent, clip_plane, options),
         layout!(crate::atmosphere::GpuSunMapping, "GpuSunMapping", region, plane_drift, path_border, far, near, middle),
         layout!(crate::atmosphere::GroundBandMapping, "GroundBandMapping", region, top_m, border_m, padding),

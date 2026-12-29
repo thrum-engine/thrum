@@ -44,15 +44,15 @@ fn rain_probe(pos: vec2<f32>, here: f32, inv_span: f32) -> vec2<f32> {
 }
 
 fn rain_reach_ex(at: vec3<f32>, facing: vec3<f32>, need_hollow: bool) -> RainReach {
-    let metrics = shadows.rain_metrics;
+    let metrics = environment_light.weather.rain_metrics;
     let range = distance(at, shadows.eye.xyz);
     if metrics.x <= 0.0 || range >= metrics.x { return RainReach(1.0, true, 0.0); }
     let lifted = at + 2.0 * metrics.y * facing;
-    let p = (shadows.rain_view_proj * vec4(lifted, 1.0)).xyz;
+    let p = (environment_light.weather.rain_view_proj * vec4(lifted, 1.0)).xyz;
     let centre = (p.xy * vec2(0.5, -0.5) + 0.5) * f32(SHADOW_RAIN_SIZE) - 0.5;
     let far = smoothstep(0.75 * metrics.x, metrics.x, range);
     // On Low tier, use a single depth fetch and always skip hollow probes (9x fewer fetches).
-    if shadows.weather_surface.w < 0.5 {
+    if environment_light.weather.weather_surface.w < 0.5 {
         let depth = rain_depth(vec2<i32>(floor(centre + 0.5)));
         let open = f32(depth <= p.z + metrics.w);
         let stands = abs(depth - p.z) < 4.0 * metrics.y * metrics.z;
@@ -102,7 +102,7 @@ fn rain_reach(at: vec3<f32>, facing: vec3<f32>) -> RainReach {
 // 1.47x rotated 37 deg) with wide per-cell center jitter (0.16..0.84), sparse drop spawning, and
 // crisp concentric ring crests that shimmer in glossy reflections without darkening into charcoal rings.
 fn puddle_rain_rings(at: vec2<f32>, footprint: f32, detail: f32) -> vec3<f32> {
-    let falling = shadows.rain_state.y * (1.0 - smoothstep(0.12, 0.55, shadows.weather_surface.y));
+    let falling = environment_light.weather.rain_state.y * (1.0 - smoothstep(0.12, 0.55, environment_light.weather.weather_surface.y));
     if falling <= 0.0 { return vec3(0.0); }
     let width = 0.018;
     let seen = 1.0 - smoothstep(0.55, 2.8, footprint / width);
@@ -122,7 +122,7 @@ fn puddle_rain_rings(at: vec2<f32>, footprint: f32, detail: f32) -> vec3<f32> {
             let cell = vec2<i32>(floor(turned));
             let cell_h = rain_random(cell, 13u + 7u * layer);
             let life = 0.55 + 0.35 * cell_h.y;
-            let clock = shadows.rain_state.z / life + cell_h.x;
+            let clock = environment_light.weather.rain_state.z / life + cell_h.x;
             let turn = u32(max(floor(clock), 0.0));
             let drop = rain_random(cell, 29u + layer * 17u + turn * 11u);
             if drop.z > spawn_prob { continue; }
@@ -147,7 +147,7 @@ fn puddle_rain_rings(at: vec2<f32>, footprint: f32, detail: f32) -> vec3<f32> {
 }
 
 fn weather_wind_dir() -> vec2<f32> {
-    let w = shadows.weather_wind.xy;
+    let w = environment_light.weather.weather_wind.xy;
     let len = length(w);
     return select(vec2(1.0, 0.0), w / max(len, 1e-4), len > 0.05);
 }
@@ -157,15 +157,15 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
                coverage: u32) -> RainWetted {
     var out = RainWetted(base, metalness, roughness, normal, 0.0, 0.0, 1.0);
     // A hydrological receiver owns its water content, even when it is dry.
-    let wet = select(0.0, shadows.rain_state.x, coverage == 0u);
-    let falling = shadows.rain_state.y;
-    let clock = shadows.rain_state.z;
-    let temp = shadows.rain_state.w;
-    let snow_cover = shadows.weather_surface.x;
-    let ice_cover = shadows.weather_surface.y;
-    let melt = select(0.0, shadows.weather_surface.z, coverage == 0u);
-    let detail = shadows.weather_surface.w;
-    let dust = shadows.rain_from.w;
+    let wet = select(0.0, environment_light.weather.rain_state.x, coverage == 0u);
+    let falling = environment_light.weather.rain_state.y;
+    let clock = environment_light.weather.rain_state.z;
+    let temp = environment_light.weather.rain_state.w;
+    let snow_cover = environment_light.weather.weather_surface.x;
+    let ice_cover = environment_light.weather.weather_surface.y;
+    let melt = select(0.0, environment_light.weather.weather_surface.z, coverage == 0u);
+    let detail = environment_light.weather.weather_surface.w;
+    let dust = environment_light.weather.rain_from.w;
 
     // Ceilings, eaves, soffits, beam bottoms, and lower undersides stay 100% dry, bare, and matte.
     if facing.y <= 0.02 || (wet <= 0.0 && falling <= 0.0 && snow_cover <= 0.0 && ice_cover <= 0.0 && dust <= 0.0) {
@@ -179,8 +179,8 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
     let wall_ok = smoothstep(0.02, 0.05, facing.y);
     let top_up = smoothstep(0.05, 0.28, facing.y);
     let windward_wall = wall_ok * (1.0 - top_up)
-        * smoothstep(0.02, 0.30, max(dot(facing.xz, shadows.rain_from.xz), 0.0));
-    let top_catch = top_up * smoothstep(-0.05, 0.35, dot(facing, shadows.rain_from.xyz));
+        * smoothstep(0.02, 0.30, max(dot(facing.xz, environment_light.weather.rain_from.xz), 0.0));
+    let top_catch = top_up * smoothstep(-0.05, 0.35, dot(facing, environment_light.weather.rain_from.xyz));
     let faces_precip = clamp(top_catch + windward_wall * 0.78, 0.0, 1.0);
 
     // The producer identifies the substrate independently of paint, frost or dye.
@@ -202,8 +202,8 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
         * smoothstep(0.35, 0.95, facing.y);
     var fray_offset = vec3(0.0);
     if detail >= 0.5 && fray_amp > 0.005
-        && shadows.rain_metrics.x > 0.0
-        && distance(at, shadows.eye.xyz) < shadows.rain_metrics.x + 0.6
+        && environment_light.weather.rain_metrics.x > 0.0
+        && distance(at, shadows.eye.xyz) < environment_light.weather.rain_metrics.x + 0.6
     {
         let fray = vec2(rain_noise(at.xz * 1.15), rain_noise(at.zx * 1.15 + 31.0)) - 0.5;
         fray_offset = vec3(fray.x, 0.0, fray.y) * fray_amp;
@@ -411,7 +411,7 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
                 // calm/thawing weather when raindrop rings are absent.
                 var breeze_slope = vec2(0.0);
                 let calm_rain = 1.0 - smoothstep(0.04, 0.20, falling);
-                let wind_sp = length(shadows.weather_wind.xy);
+                let wind_sp = length(environment_light.weather.weather_wind.xy);
                 let breeze_gate = smoothstep(0.18, 0.45, pool) * calm_rain
                     * smoothstep(0.4, 4.0, wind_sp)
                     * (1.0 - smoothstep(0.04, 0.24, footprint))
@@ -567,10 +567,10 @@ fn rain_wetted(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, metalness: f32
         let wind_perp = vec2(-wind_dir.y, wind_dir.x);
         let along = dot(at.xz, wind_dir);
         let across = dot(at.xz, wind_perp);
-        let wind_speed = length(shadows.weather_wind.xy);
+        let wind_speed = length(environment_light.weather.weather_wind.xy);
         let wind_sculpt = clamp(wind_speed / 12.0, 0.0, 1.0);
         // Slow micro-creep along wind travel for surface sastrugi ripples while macro drifts stay anchored.
-        let travel_along = dot(shadows.weather_wind.zw, wind_dir) * 0.008;
+        let travel_along = dot(environment_light.weather.weather_wind.zw, wind_dir) * 0.008;
 
         // Wind-aligned macro drift mounds & sculpted sastrugi ripples.
         let drift_macro = rain_noise(vec2(along * 0.09, across * 0.24) + vec2(3.1, 7.4));

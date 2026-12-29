@@ -20,6 +20,7 @@ impl SceneContext<'_> {
                 self.contribution.as_deref(),
                 &receivers,
                 prepared.cascade_casters(),
+                &prepared.environment_light,
             ));
         }
         Ok(())

@@ -18,10 +18,10 @@ use super::{
     scene_source, storage_buffer, taau, temporal,
 };
 use crate::abi::AbiError;
+use crate::abi::light::{DIRECTIONAL_BYTES, ENVIRONMENT_BYTES};
 use crate::atmosphere::{AtmospherePrepared, CloudPrepared, ground_band};
 use crate::binding;
 use crate::capabilities::{GlobalIlluminationFallback, LampShadowMethod, RayProvider};
-use crate::light::{DIRECTIONAL_BYTES, ENVIRONMENT_BYTES};
 use crate::pass_key::PipelineRole;
 use crate::records::{CloudField, ClusterHead, LocalSource};
 use std::sync::Arc;
@@ -188,12 +188,10 @@ impl PreparedSynthetic {
         if refraction.is_some_and(|index| !index.is_finite() || index < 1.0) {
             return Err(RenderError::InvalidLighting);
         }
-        // The rain reads what stands in its way from the Sun's maps.
-        let standing = scene
-            .rain
-            .as_ref()
-            .filter(|_| shadow_enabled)
-            .map(super::rain::Standing::new);
+        // Rain and sunlight share the map allocation. Turning off one
+        // does not change the reach of the other.
+        let standing = scene.rain.as_ref().map(super::rain::Standing::new);
+        let shelter = shadow_enabled || standing.is_some();
         let mut features = LightFeatures {
             atmosphere: atmosphere_lit,
             overlay: scene.sky_overlay,
@@ -216,8 +214,8 @@ impl PreparedSynthetic {
         let requested = features;
         let (forward_weather, light_entries, mapped) = fit_lights(
             limits,
-            shadow_enabled,
-            atmosphere_lit && !view_volume,
+            shelter,
+            shadow_enabled && atmosphere_lit && !view_volume,
             &mut features,
         )?;
         let reductions = requested.reductions(features);
@@ -250,7 +248,7 @@ impl PreparedSynthetic {
             .any(|entry| entry.binding >= limits.max_bindings_per_bind_group)
             || atmosphere_lit
                 && limits.max_samplers_per_shader_stage
-                    < 3 + u32::from(shadow_enabled)
+                    < 3 + u32::from(shelter)
                         + u32::from(receiver.is_some())
                         + u32::from(probes_enabled)
         {
@@ -411,7 +409,7 @@ impl PreparedSynthetic {
         let view_entries = forward::view_entries(
             meshes.is_some(),
             camera_mode,
-            shadow_enabled.then(|| {
+            shelter.then(|| {
                 let mut stages = wgpu::ShaderStages::FRAGMENT;
                 stages.set(wgpu::ShaderStages::COMPUTE, sun_path.is_some());
                 // A falling drop asks in its vertices what is over it.
@@ -470,15 +468,13 @@ impl PreparedSynthetic {
             mapped_at_creation: false,
         });
         queue.write_buffer(&directional, 0, bytemuck::bytes_of(&light_data));
-        let mut environment_usage = wgpu::BufferUsages::UNIFORM;
-        if matches!(lighting, FrameLighting::Atmosphere(_)) {
-            environment_usage |= wgpu::BufferUsages::STORAGE;
-            #[cfg(all(test, feature = "creation-counters"))]
-            {
-                environment_usage |= wgpu::BufferUsages::COPY_SRC;
-            }
-        }
-        // WebGPU initializes this buffer to zero. Only the atmosphere can write it.
+        // A scene without an atmosphere keeps WebGPU's initial zeros in
+        // the sky range. The CPU writes the independent weather tail only.
+        let environment_usage = wgpu::BufferUsages::UNIFORM
+            | wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_DST;
+        #[cfg(all(test, feature = "creation-counters"))]
+        let environment_usage = environment_usage | wgpu::BufferUsages::COPY_SRC;
         let environment_light = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("environment light"),
             size: ENVIRONMENT_BYTES,
@@ -640,7 +636,7 @@ impl PreparedSynthetic {
             );
             lamps
         });
-        let shadow = if shadow_enabled {
+        let shadow = if shelter {
             let direction = packed_light_direction(&light_data);
             Some(ShadowPrepared::new(
                 device,
@@ -650,7 +646,10 @@ impl PreparedSynthetic {
                 direction,
                 (refraction, standing),
                 &instance_layout,
-                shadow_selection.sun == SunShadowMethod::Maps || sun_path.is_some() || view_volume,
+                shadow_enabled
+                    && (shadow_selection.sun == SunShadowMethod::Maps
+                        || sun_path.is_some()
+                        || view_volume),
             )?)
         } else {
             None
@@ -661,7 +660,7 @@ impl PreparedSynthetic {
         let copy_heights = false;
         let air_shadow = shadow
             .as_ref()
-            .filter(|_| atmosphere.is_some() && !view_volume)
+            .filter(|_| shadow_enabled && atmosphere.is_some() && !view_volume)
             .map(|shadow| AirShadowPrepared::new(device, shadow, &directional, copy_heights));
         let views: Vec<wgpu::TextureView> = classes
             .arrays()
@@ -783,11 +782,11 @@ impl PreparedSynthetic {
                 sun_path
                     .as_ref()
                     .map(crate::sun_path::SunPathTarget::source),
-                scene_source::SunShadows::from(shadow.is_some()),
+                scene_source::SunShadows::from(shadow_enabled),
                 shadow_selection,
                 scene_source::MappedSunFilter::for_main_view(
                     capabilities.adapter().backend,
-                    shadow.is_some(),
+                    shadow_enabled,
                 ),
                 (
                     soft_sun.is_some(),
@@ -1319,6 +1318,7 @@ impl PreparedSynthetic {
             presentation_light_clamps,
             background,
             shadow,
+            sun_shadows: shadow_enabled,
             air_shadow,
             atmosphere,
             surface: SurfaceParts {

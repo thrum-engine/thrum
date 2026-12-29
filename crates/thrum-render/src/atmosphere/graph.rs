@@ -346,7 +346,7 @@ impl AtmospherePrepared {
         accesses.append(&mut sun_reads);
         accesses.push(Access::new(
             environment_light,
-            0..crate::light::ENVIRONMENT_BYTES,
+            0..crate::abi::light::SKY_BYTES,
             AccessKind::StorageWrite,
         ));
         self.declare_stage(graph, keys, diffuse, accesses);
@@ -391,7 +391,7 @@ impl AtmospherePrepared {
         if cloud.is_some_and(|c| c.variant().gpu()) {
             accesses.push(Access::new(
                 sky.clone(),
-                0..crate::light::ENVIRONMENT_BYTES,
+                0..crate::abi::light::SKY_BYTES,
                 AccessKind::UniformRead,
             ));
         }
@@ -550,7 +550,7 @@ impl AtmospherePrepared {
                             cube.clone(),
                             Access::new(
                                 flags.clone(),
-                                0..crate::light::ENVIRONMENT_BYTES,
+                                0..crate::abi::light::SKY_BYTES,
                                 AccessKind::UniformRead,
                             ),
                             Access::new(

@@ -68,7 +68,7 @@ impl Gpu {
 
     fn light(&self) -> wgpu::Buffer {
         self.buffer(
-            crate::light::ENVIRONMENT_BYTES,
+            crate::abi::light::ENVIRONMENT_BYTES,
             wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::UNIFORM
                 | wgpu::BufferUsages::COPY_SRC,
@@ -126,7 +126,7 @@ impl Gpu {
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 cache: None,
             });
-        let count = sky.map_or(14 + crate::light::ENVIRONMENT_BYTES / 16, |t| {
+        let count = sky.map_or(14 + crate::abi::light::ENVIRONMENT_BYTES / 16, |t| {
             u64::from(t.width()) * u64::from(t.height())
         });
         let output = self.buffer(
@@ -174,7 +174,7 @@ impl Gpu {
                 0,
                 &output,
                 14 * 16,
-                crate::light::ENVIRONMENT_BYTES,
+                crate::abi::light::ENVIRONMENT_BYTES,
             );
         }
         self.collect(encoder, &output, count * 16)

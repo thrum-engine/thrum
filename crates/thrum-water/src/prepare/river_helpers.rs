@@ -37,9 +37,9 @@ pub(super) const fn river_bed_helpers(has_rivers: bool, river_receiver_join: boo
 }
 
 /// Horizontal weather wind speed in metres per second, or zero when the scene has no weather wind.
-pub(super) const fn weather_wind_speed(surface: &SceneSurface<'_>, shadowed: bool) -> &'static str {
-    if surface.rain && shadowed && surface.shadow.is_some() {
-        "fn weather_wind_speed() -> f32 { return length(shadows.weather_wind.xy); }"
+pub(super) const fn weather_wind_speed(surface: &SceneSurface<'_>) -> &'static str {
+    if surface.rain {
+        "fn weather_wind_speed() -> f32 { return length(environment_light.weather.weather_wind.xy); }"
     } else {
         "fn weather_wind_speed() -> f32 { return 0.0; }"
     }

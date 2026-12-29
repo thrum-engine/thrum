@@ -1032,7 +1032,7 @@ fn prepare_diffuse(
         entries: &[
             binding::uniform(0, visibility, UNIFORM_BYTES),
             binding::sampler(2, visibility, wgpu::SamplerBindingType::Filtering),
-            binding::storage(3, visibility, false, crate::light::ENVIRONMENT_BYTES),
+            binding::storage(3, visibility, false, crate::abi::light::ENVIRONMENT_BYTES),
         ]
         .into_iter()
         .chain(chart_layout(AtmosphereStage::Diffuse, visibility))

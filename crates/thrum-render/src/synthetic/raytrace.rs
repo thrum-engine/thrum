@@ -634,7 +634,7 @@ fn transform(row: &crate::abi::InstanceRecord, alpha: f32) -> [f32; 12] {
 
 impl PreparedSynthetic {
     pub(super) fn uses_shadow_rays(&self) -> bool {
-        (self.shadow.is_some() && !self.surface_uses_cascades())
+        (self.sun_shadows && !self.surface_uses_cascades())
             || self.shadow_selection.lamps == Some(LampShadowMethod::Traced)
     }
 

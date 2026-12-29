@@ -288,18 +288,18 @@ const fn grass_weather_bridge(has_rain: bool) -> &'static str {
     if has_rain {
         "struct GrassWeather { wet: f32, snow: f32, ice: f32, dust: f32, flash: f32, melt: f32 }
         fn grass_weather_open(root: vec3<f32>) -> f32 {
-            let wet = shadows.rain_state.x;
-            let snow = shadows.weather_surface.x;
-            let ice = shadows.weather_surface.y;
-            let dust = shadows.rain_from.w;
-            let flash = shadows.weather_flash.w;
+            let wet = environment_light.weather.rain_state.x;
+            let snow = environment_light.weather.weather_surface.x;
+            let ice = environment_light.weather.weather_surface.y;
+            let dust = environment_light.weather.rain_from.w;
+            let flash = environment_light.weather.weather_flash.w;
             if wet <= 0.0 && snow <= 0.0 && ice <= 0.0 && dust <= 0.0 && flash <= 0.0 {
                 return 1.0;
             }
-            let metrics = shadows.rain_metrics;
+            let metrics = environment_light.weather.rain_metrics;
             let range = distance(root, shadows.eye.xyz);
             if metrics.x <= 0.0 || range >= metrics.x { return 1.0; }
-            let p = (shadows.rain_view_proj * vec4(root + vec3(0.0, 2.0 * metrics.y, 0.0), 1.0)).xyz;
+            let p = (environment_light.weather.rain_view_proj * vec4(root + vec3(0.0, 2.0 * metrics.y, 0.0), 1.0)).xyz;
             let texel = (p.xy * vec2(0.5, -0.5) + 0.5) * f32(SHADOW_RAIN_SIZE);
             let base = vec2<i32>(floor(texel));
             let bias = p.z + metrics.w;
@@ -319,18 +319,18 @@ const fn grass_weather_bridge(has_rain: bool) -> &'static str {
             return mix(open, 1.0, far);
         }
         fn grass_snow_weight(open: f32) -> f32 {
-            let snow = shadows.weather_surface.x;
-            let melt = shadows.weather_surface.z;
+            let snow = environment_light.weather.weather_surface.x;
+            let melt = environment_light.weather.weather_surface.z;
             if snow <= 0.25 { return 0.0; }
             return smoothstep(0.25, 0.92, snow) * (1.0 - smoothstep(0.08, 0.65, melt)) * open;
         }
         fn grass_weather_factors(at: vec3<f32>, slope: vec3<f32>, open: f32) -> GrassWeather {
-            let wet = shadows.rain_state.x;
-            let snow = shadows.weather_surface.x;
-            let ice = shadows.weather_surface.y;
-            let melt = shadows.weather_surface.z;
-            let dust = shadows.rain_from.w;
-            let flash = shadows.weather_flash.w;
+            let wet = environment_light.weather.rain_state.x;
+            let snow = environment_light.weather.weather_surface.x;
+            let ice = environment_light.weather.weather_surface.y;
+            let melt = environment_light.weather.weather_surface.z;
+            let dust = environment_light.weather.rain_from.w;
+            let flash = environment_light.weather.weather_flash.w;
             if wet <= 0.0 && snow <= 0.0 && ice <= 0.0 && dust <= 0.0 && flash <= 0.0 && melt <= 0.0 {
                 return GrassWeather(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
             }
@@ -346,7 +346,7 @@ const fn grass_weather_bridge(has_rain: bool) -> &'static str {
                 let sky_lux = dot(sky_rgb, vec3(0.2126, 0.7152, 0.0722));
                 let day_share = smoothstep(2.0, 600.0, sky_lux);
                 let flash_key = mix(0.00028, 1.0, day_share);
-                let to_bolt = shadows.weather_flash.xyz - at;
+                let to_bolt = environment_light.weather.weather_flash.xyz - at;
                 let dist2 = dot(to_bolt, to_bolt);
                 let l_bolt = to_bolt / sqrt(max(dist2, 1.0));
                 let l_flash = normalize(mix(vec3(0.0, 1.0, 0.0), l_bolt, 0.78));
@@ -384,14 +384,14 @@ fn ground_weather_bridge(has_rain: bool, has_weather_extra: bool, has_sun_path: 
             {}
         }}",
         if has_rain {
-            "return smoothstep(0.55, 0.75, shadows.weather_surface.x) * (1.0 - smoothstep(0.01, 0.08, shadows.weather_surface.z));"
+            "return smoothstep(0.55, 0.75, environment_light.weather.weather_surface.x) * (1.0 - smoothstep(0.01, 0.08, environment_light.weather.weather_surface.z));"
         } else {
             "return 0.0;"
         },
         "let r = evaluate_weather_surface(at, facing, base, metalness, roughness, normal, dx, dy, 1u);
             return GroundWetted(r.base, r.metalness, r.roughness, r.normal, r.snow);",
         if has_weather_extra {
-            "if snow > 0.05 || shadows.weather_flash.w > 0.001 {
+            "if snow > 0.05 || environment_light.weather.weather_flash.w > 0.001 {
                 return evaluate_weather_light(at, facing, base, metalness, roughness, n, v, snow, sun_factor, raw_sun);
             }
             return vec3(0.0);"

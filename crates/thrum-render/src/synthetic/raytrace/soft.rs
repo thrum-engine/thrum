@@ -158,7 +158,7 @@ impl SoftPipelines {
             vec![
                 uniform,
                 depth,
-                binding::uniform(2, COMPUTE, crate::light::DIRECTIONAL_BYTES),
+                binding::uniform(2, COMPUTE, crate::abi::light::DIRECTIONAL_BYTES),
                 write(3, RAY_FORMAT),
             ],
             vec![uniform, rays, write(5, RAY_FORMAT)],
@@ -697,7 +697,7 @@ impl SyntheticTargetInputs {
                     Access::new(structure.clone(), 0..1, AccessKind::RayQuery),
                     Access::new(
                         light.clone(),
-                        0..crate::light::DIRECTIONAL_BYTES,
+                        0..crate::abi::light::DIRECTIONAL_BYTES,
                         AccessKind::UniformRead,
                     ),
                 ],

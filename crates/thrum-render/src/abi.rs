@@ -1,5 +1,7 @@
 //! CPU/WGSL revision 2: column-major matrices, typed storage-buffer records and D2 arrays.
 
+pub(crate) mod light;
+
 use glam::{Mat3, Quat, Vec3};
 
 /// Shared material/instance ABI revision.

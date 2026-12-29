@@ -97,7 +97,7 @@ fn encoded_constant_sky_integrates_in_physical_illuminance_units() {
         });
         let directional = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("constant sky illuminance"),
-            size: crate::light::ENVIRONMENT_BYTES,
+            size: crate::abi::light::ENVIRONMENT_BYTES,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
@@ -122,7 +122,7 @@ fn encoded_constant_sky_integrates_in_physical_illuminance_units() {
             &device,
             &mut encoder,
             &directional,
-            ..crate::light::ENVIRONMENT_BYTES,
+            ..crate::abi::light::ENVIRONMENT_BYTES,
         );
         let submission = queue.submit([encoder.finish()]);
         let bytes = readback.wait(&device, submission);

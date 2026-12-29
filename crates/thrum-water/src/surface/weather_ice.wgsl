@@ -1,6 +1,6 @@
 // Glacial ice, fractures, bubbles, thaw pools, snow, lightning.
 let wd = max(0.0, row.level - row.bed); let wdg = smoothstep(0.06, 0.24, wd);
-let ws = shadows.weather_surface; let im = water_ice_mask; let ie = water_ice_edge;
+let ws = environment_light.weather.weather_surface; let im = water_ice_mask; let ie = water_ice_edge;
 if OPTICS_ENABLED && ws.x > 0.01 && im < 0.995 {
  let sub = smoothstep(0.003, 0.04, wd) * smoothstep(0.01, 0.10, ws.x) * (1.0 - im);
  if sub > 0.002 && paths.behind.b > 1e-4 {
@@ -33,7 +33,7 @@ if im > 0.004 || ie > 0.004 {
  let sd = smoothstep(0.15, 0.92, ws.x) * (1.0 - 0.88 * md);
  var sm = -1.0; var sb = 0.0; var ss = 0.98;
  if sd > 0.02 && im > 0.35 && wdg > 0.004 {
-  let wv = shadows.weather_wind.xy; let wl = length(wv);
+  let wv = environment_light.weather.weather_wind.xy; let wl = length(wv);
   let wd2 = select(vec2(1.0, 0.0), wv / max(wl, 1e-4), wl > 0.05);
   let sa = dot(p0, wd2); let sc = dot(p0, vec2(-wd2.y, wd2.x));
   let ed = select(0.0, rain_noise(p0 * 0.22 + vec2(9.1, 3.4)) - 0.5, ws.w >= 0.5);
@@ -267,17 +267,17 @@ if im > 0.004 || ie > 0.004 {
   light = mix(light, mix(vec3(0.09, 0.16, 0.22) * ipi, er, sr), ew * mr * (0.50 + 0.50 * gr) * 0.74);
  }
 }
-let wf = shadows.weather_flash.w;
+let wf = environment_light.weather.weather_flash.w;
 if wf > 0.001 {
  let sky_lux = dot(environment_light.horizontal_irradiance.rgb, vec3(0.2126, 0.7152, 0.0722));
  let day_share = smoothstep(2.0, 600.0, sky_lux);
  let flash_key = mix(0.00042, 1.0, day_share);
- let tb = shadows.weather_flash.xz - input.world.xz; let bd = max(length(tb), 1.0); let bdir = tb / bd;
- let lf = normalize(vec3(bdir.x, clamp(shadows.weather_flash.y * 0.26 / bd, 0.12, 0.52), bdir.y));
+ let tb = environment_light.weather.weather_flash.xz - input.world.xz; let bd = max(length(tb), 1.0); let bdir = tb / bd;
+ let lf = normalize(vec3(bdir.x, clamp(environment_light.weather.weather_flash.y * 0.26 / bd, 0.12, 0.52), bdir.y));
  let nhf = max(dot(n, normalize(lf + v)), 0.0); let rf = reflect(-v, n);
  let az = max(dot(rf.xz / max(length(rf.xz), 1e-4), bdir), 0.0);
  let vz = max(dot(-v.xz / max(length(v.xz), 1e-4), bdir), 0.0);
- let top = clamp(shadows.weather_flash.y / bd, 0.32, 0.98);
+ let top = clamp(environment_light.weather.weather_flash.y / bd, 0.32, 0.98);
  let col = smoothstep(-0.06, 0.05, rf.y) * (1.0 - smoothstep(top, top + 0.25, rf.y));
  let liq = 1.0 - im; let att = 1.0 / (1.0 + bd * bd / 24000.0);
  let rd = 0.28 + 0.92 * smoothstep(-0.12, 0.22, dot(n.xz, -bdir) + 0.08 * (1.0 - liq));

@@ -35,6 +35,7 @@ pub(crate) fn fixed() -> impl Iterator<Item = PassKey> {
         PassKey::TemporalExposure,
         PassKey::TemporalWitness,
         PassKey::Taau,
+        PassKey::WeatherUpload,
         PassKey::ContributionUpload,
         PassKey::ContributionCompute,
         PassKey::AfterOpaqueCopy,

@@ -42,7 +42,7 @@ fn evaluate_weather_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, met
 
             // Crisp multi-layer pinpoint diamond ice-crystal glints strictly under sharp unclouded direct sunbeams
             // (zero overcast disco-glitter under snow decks, blizzards, shadows, or dusk/night).
-            if snow > 0.25 && sun_factor > 0.45 && facing.y > 0.45 && shadows.weather_surface.w >= 1.0
+            if snow > 0.25 && sun_factor > 0.45 && facing.y > 0.45 && environment_light.weather.weather_surface.w >= 1.0
                 && nl > 0.02
             {
                 let sparkle_sky_open = (1.0 - smoothstep(0.35, 0.65, cloud_cover)) * local_cloud_open;
@@ -110,9 +110,9 @@ fn evaluate_weather_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, met
     //      window-mullion shafts (falling back to precipitation shelter when rays are absent).
     //    - Instant sky/window bounce fill (`weather_flash_sky_fill`) adds cool electric-blue
     //      storm atmosphere without persistent probe ghosting (0.0 in closed windowless rooms).
-    let flash_power = shadows.weather_flash.w;
+    let flash_power = environment_light.weather.weather_flash.w;
     if flash_power > 0.001 {
-        let strike_at = shadows.weather_flash.xyz;
+        let strike_at = environment_light.weather.weather_flash.xyz;
         let to_bolt_xz = strike_at.xz - at.xz;
         let horiz_dist = max(length(to_bolt_xz), 1.0);
         let sky_rgb = select(

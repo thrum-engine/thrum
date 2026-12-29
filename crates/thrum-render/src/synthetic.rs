@@ -6,6 +6,7 @@
 //! a checked constant-light presentation handoff and the general render scene
 //! remain open.
 
+use crate::abi::light::{DIRECTIONAL_BYTES, DirectionalLight};
 use crate::abi::{self, InstanceRecord, MaterialRecord, TextureClasses};
 use crate::atmosphere::{AtmospherePrepared, CloudPrepared, SunOpticalDepth};
 use crate::capabilities::{DeviceCapabilities, RayStructureSelection};
@@ -20,7 +21,6 @@ use crate::graph::{
     ResourceId,
 };
 use crate::graph_record::{ExecutableGraph, RecordFamily};
-use crate::light::{DIRECTIONAL_BYTES, DirectionalLight};
 use crate::pass_key::PipelineRole;
 use crate::timing::GpuTimings;
 use crate::visibility::casters::{CasterCulling, CasterInputs};
@@ -676,6 +676,7 @@ pub struct PreparedSynthetic {
     dropped_light_references: usize,
     presentation_light_clamps: usize,
     background: wgpu::Color,
+    sun_shadows: bool,
     shadow: Option<ShadowPrepared>,
     /// Sun shadow heights for the air, with shadows under atmosphere lighting.
     air_shadow: Option<AirShadowPrepared>,
@@ -1246,10 +1247,13 @@ impl PreparedSynthetic {
     }
 
     fn surface_uses_cascades(&self) -> bool {
-        self.shadow_selection.sun == SunShadowMethod::Maps
+        self.sun_shadows && self.shadow_selection.sun == SunShadowMethod::Maps
     }
 
     fn cascade_casters(&self) -> bool {
+        if !self.sun_shadows {
+            return false;
+        }
         self.surface_uses_cascades()
             || self.sun_path.is_some()
             || self
@@ -1383,7 +1387,7 @@ impl PreparedSynthetic {
     }
     /// Whether the prepared scene has Sun shadow maps.
     pub fn shadowed(&self) -> bool {
-        self.shadow.is_some()
+        self.sun_shadows
     }
     pub(crate) fn pending_view(&self) -> Option<&SyntheticView> {
         self.pending_view.as_ref()

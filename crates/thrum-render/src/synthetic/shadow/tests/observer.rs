@@ -148,6 +148,7 @@ pub(super) fn read_visibility(
         pipeline,
         VisibilityMaps {
             uniform: &uniform,
+            weather: None,
             cascades: maps,
             shared_height: None,
             filter_cascades,
@@ -160,6 +161,7 @@ pub(super) fn read_visibility(
 #[derive(Clone, Copy)]
 pub(super) struct VisibilityMaps<'a> {
     pub uniform: &'a wgpu::Buffer,
+    pub weather: Option<&'a wgpu::Buffer>,
     pub cascades: &'a wgpu::TextureView,
     pub shared_height: Option<&'a wgpu::TextureView>,
     pub filter_cascades: bool,
@@ -203,7 +205,7 @@ pub(super) fn read_drawn_visibility(
         layout: &pipeline.get_bind_group_layout(0),
         entries: &entries,
     });
-    let light_record = crate::light::DirectionalLight {
+    let light_record = crate::abi::light::DirectionalLight {
         direction_to_light: direction,
         ..Default::default()
     };
@@ -212,13 +214,20 @@ pub(super) fn read_drawn_visibility(
         contents: bytemuck::bytes_of(&light_record),
         usage: wgpu::BufferUsages::UNIFORM,
     });
+    let mut bindings = vec![wgpu::BindGroupEntry {
+        binding: 0,
+        resource: light.as_entire_binding(),
+    }];
+    if let Some(weather) = maps.weather {
+        bindings.push(wgpu::BindGroupEntry {
+            binding: 18,
+            resource: weather.as_entire_binding(),
+        });
+    }
     let light_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout: &pipeline.get_bind_group_layout(1),
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: light.as_entire_binding(),
-        }],
+        entries: &bindings,
     });
     let size = u64::from(count) * 4;
     let output = device.create_buffer(&wgpu::BufferDescriptor {

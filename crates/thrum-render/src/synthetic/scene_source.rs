@@ -609,7 +609,7 @@ fn compose_probes(mut source: String, has_environment: bool) -> String {
 /// preserve `Standard` luminance and mood parity at zero texture-fetch cost.
 fn compose_weather_ambient(mut source: String, has_environment: bool, shadowed: bool) -> String {
     let snow_expr = if shadowed {
-        "clamp(shadows.weather_surface.x, 0.0, 1.0)"
+        "clamp(environment_light.weather.weather_surface.x, 0.0, 1.0)"
     } else {
         "0.0"
     };

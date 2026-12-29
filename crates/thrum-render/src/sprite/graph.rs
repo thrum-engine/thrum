@@ -957,6 +957,7 @@ fn bind(plan: CompiledGraph) -> Result<ExecutableGraph<SpriteGraph>, RenderError
                 | PassKey::DepthPrepass
                 | PassKey::DepthPyramid
                 | PassKey::FinalCull
+                | PassKey::WeatherUpload
                 | PassKey::CullingStats
                 | PassKey::TemporalExposure
                 | PassKey::TemporalWitness

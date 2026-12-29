@@ -1,7 +1,7 @@
 mod attachment;
 
 use super::super::*;
-use crate::{atmosphere::AtmosphereFrame, light::EnvironmentLight, synthetic::*};
+use crate::{abi::light::EnvironmentLight, atmosphere::AtmosphereFrame, synthetic::*};
 
 #[derive(Debug)]
 struct Sample {
@@ -68,6 +68,7 @@ fn resolve(
     let environment = EnvironmentLight {
         horizontal_irradiance: values[12..16].try_into().unwrap(),
         sky_diffuse: [[0.0; 4]; 9],
+        weather: bytemuck::Zeroable::zeroed(),
     };
     queue.write_buffer(directional, 0, bytemuck::bytes_of(&directional_light));
     queue.write_buffer(environment_light, 0, bytemuck::bytes_of(&environment));

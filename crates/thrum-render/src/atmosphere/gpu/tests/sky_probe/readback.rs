@@ -1,10 +1,10 @@
 //! Read the production LUTs through sampled access, without adding test-only
 //! resource usages or paths to the renderer.
 
+use crate::abi::light::EnvironmentLight;
 use crate::atmosphere::AtmosphereFrame;
 use crate::atmosphere::gpu::AtmospherePrepared;
 use crate::atmosphere::stage::Chart;
-use crate::light::EnvironmentLight;
 use crate::synthetic::SyntheticView;
 
 const READ_SHADER: &str = r"
@@ -34,7 +34,7 @@ impl Probe {
     pub(super) fn new(device: &wgpu::Device, queue: &wgpu::Queue, directions: &[[f32; 4]]) -> Self {
         let environment = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("reference environment output"),
-            size: crate::light::ENVIRONMENT_BYTES,
+            size: crate::abi::light::ENVIRONMENT_BYTES,
             usage: wgpu::BufferUsages::UNIFORM
                 | wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_SRC,

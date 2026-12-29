@@ -4,13 +4,13 @@
 use super::{
     DisplayOverlay, PRE_EXPOSURE, RenderError, SdrToneMap, display::display_selectors, history_gpu,
 };
+use crate::abi::light::{DIRECTIONAL_BYTES, ENVIRONMENT_BYTES};
 use crate::binding;
 use crate::graph::PassBody;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphError, PassScope, PipelineKey,
     ResourceDescriptor, ResourceId, ResourceScope,
 };
-use crate::light::{DIRECTIONAL_BYTES, ENVIRONMENT_BYTES};
 use crate::pass_key::PassKey;
 use crate::shader_constants::{EXPOSURE_FACES_SUN, EXPOSURE_INCIDENT, EXPOSURE_LOW_LIGHT};
 use crate::shaders::wgsl;
@@ -441,7 +441,7 @@ impl ExposureResolve {
         }
         for (resource, bytes) in [
             (directional, DIRECTIONAL_BYTES),
-            (environment_light, ENVIRONMENT_BYTES),
+            (environment_light, crate::abi::light::SKY_BYTES),
         ] {
             accesses.push(Access::new(resource, 0..bytes, AccessKind::UniformRead));
         }

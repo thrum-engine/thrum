@@ -28,11 +28,29 @@ impl DirectionalLight {
 
 #[repr(C, align(16))]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct WeatherFrame {
+    pub(crate) rain_view_proj: [[f32; 4]; 4],
+    pub(crate) rain_metrics: [f32; 4],
+    pub(crate) rain_from: [f32; 4],
+    pub(crate) rain_state: [f32; 4],
+    pub(crate) weather_surface: [f32; 4],
+    pub(crate) weather_wind: [f32; 4],
+    pub(crate) weather_flash: [f32; 4],
+}
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct EnvironmentLight {
     /// The final lane is zero until valid, then one plus the negative probe count.
     pub(crate) horizontal_irradiance: [f32; 4],
     pub(crate) sky_diffuse: [[f32; 4]; 9],
+    /// Filled by the CPU from the same fitted shelter used for precipitation.
+    pub(crate) weather: WeatherFrame,
 }
+
+pub(crate) const SKY_BYTES: u64 = std::mem::offset_of!(EnvironmentLight, weather) as u64;
+pub(crate) const WEATHER_RANGE: std::ops::Range<u64> = SKY_BYTES..ENVIRONMENT_BYTES;
+const _: () = assert!(SKY_BYTES == 160 && ENVIRONMENT_BYTES == 320);
 
 pub(crate) const DIRECTIONAL_BYTES: u64 = size_of::<DirectionalLight>() as u64;
 pub(crate) const ENVIRONMENT_BYTES: u64 = size_of::<EnvironmentLight>() as u64;
