@@ -177,6 +177,19 @@ pub(super) fn validate_access(
 }
 
 impl FrameGraph {
+    pub(crate) fn for_device(capabilities: &DeviceContext) -> Self {
+        #[cfg(not(feature = "test-support"))]
+        {
+            let _ = capabilities;
+            Self::default()
+        }
+        #[cfg(feature = "test-support")]
+        Self {
+            audit: Some(capabilities.graphs.clone()),
+            ..Self::default()
+        }
+    }
+
     /// Compile against the immutable capability record of the target generation.
     /// Use this for device-bound graphs; `compile` alone validates topology only.
     /// # Errors

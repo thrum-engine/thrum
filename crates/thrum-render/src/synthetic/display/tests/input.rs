@@ -244,6 +244,7 @@ fn prepared_reconstruction_texture_uses_declared_copy_to_tone_hazard_and_same_sd
                 &binding,
                 pass,
                 ToneOutput {
+                    draws: &crate::device::draws::DrawCounts::default(),
                     resource: &output,
                     view: &view,
                     exposure_side: prepared.history.write_side(),

@@ -560,6 +560,13 @@ pub use DeviceContext as DeviceCapabilities;
 /// The shared creation authority, admitted hardware facts and recipe of one GPU generation.
 #[derive(Clone, Debug)]
 pub struct DeviceContext {
+    #[cfg(all(
+        feature = "creation-counters",
+        any(target_os = "macos", target_os = "ios")
+    ))]
+    pub(crate) timestamp_probe: Option<crate::device::timestamp::TimestampProbe>,
+    #[cfg(feature = "test-support")]
+    pub(crate) graphs: crate::device::audit::GraphAudit,
     /// The generation's pipeline creation authority, minted once here and
     /// shared by every clone of this record.
     site: PipelineDevice,
@@ -583,6 +590,25 @@ pub struct DeviceContext {
 }
 
 impl DeviceContext {
+    #[cfg(all(
+        feature = "creation-counters",
+        any(target_os = "macos", target_os = "ios")
+    ))]
+    /// Return a handle observing Metal timestamp admission. Other handles are unchanged.
+    #[must_use]
+    pub fn observing_timestamps(&self, witness: crate::device::timestamp::TimestampProbe) -> Self {
+        let mut context = self.clone();
+        context.timestamp_probe = Some(witness);
+        context
+    }
+
+    /// Successful device-bound graph compiles, including those on preparation threads.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn surface_graph_compiles(&self) -> crate::device::audit::SurfaceGraphCompiles {
+        self.graphs.read()
+    }
+
     /// Hardware facts used for portable layout and format selection.
     #[must_use]
     pub const fn capabilities(&self) -> &crate::device::DeviceCapabilities {
@@ -751,6 +777,13 @@ impl DeviceContext {
             recipe: Ok(Recipe::Portable),
             preferred_recipe: None,
             preferred_recipe_declined: None,
+            #[cfg(feature = "test-support")]
+            graphs: crate::device::audit::GraphAudit::default(),
+            #[cfg(all(
+                feature = "creation-counters",
+                any(target_os = "macos", target_os = "ios")
+            ))]
+            timestamp_probe: None,
             ray_failure: Arc::default(),
             reconstructor: Reconstructor::Taau,
             site,

@@ -24,7 +24,7 @@ pub use query_sets::create_timestamp_query_set;
     feature = "creation-counters",
     any(target_os = "macos", target_os = "ios")
 ))]
-pub use query_sets::{TimestampQueryRequestStage, with_timestamp_query_request_probe};
+pub use query_sets::{TimestampProbe, TimestampQueryRequestStage, observed_timestamp_query_set};
 
 /// The timing bucket a pass declares. Every graph pass names one, and the frame
 /// timing feed sums each bucket by it, never by a pass's name, so a renamed pass
@@ -936,7 +936,16 @@ impl GpuTimings {
         }
         let counts = max_passes.map(|passes| passes.checked_mul(2).unwrap_or(0));
         let device = capabilities.device();
-        let queries = query_sets::allocate(device, "thrum pass timestamps", counts)?;
+        let queries = query_sets::allocate(
+            device,
+            "thrum pass timestamps",
+            counts,
+            #[cfg(all(
+                feature = "creation-counters",
+                any(target_os = "macos", target_os = "ios")
+            ))]
+            capabilities.timestamp_probe.as_ref(),
+        )?;
         let mut capacities = max_passes.into_iter();
         Ok(queries.map(|query| Self {
             generation,

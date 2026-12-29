@@ -332,6 +332,13 @@ pub(super) enum FrameTarget {
 }
 
 impl FrameTarget {
+    pub(super) fn draws(&self) -> &crate::device::draws::DrawCounts {
+        match self {
+            Self::TwoD(target) => &target.draws,
+            Self::ThreeD(target) => &target.draws,
+        }
+    }
+
     pub(super) fn take_culling_counts_if_3d(&mut self) -> Option<crate::synthetic::CullingCounts> {
         match self {
             Self::ThreeD(target) => target.take_culling_counts(),

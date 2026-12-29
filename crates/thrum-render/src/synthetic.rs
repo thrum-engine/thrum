@@ -931,6 +931,7 @@ impl SceneContext<'_> {
             return traced.encode(self, pass);
         }
         let output = ToneOutput {
+            draws: &self.target.draws,
             resource: &self.graph_ids.output,
             view: &self.target.view,
             exposure_side: self.exposure_side,
@@ -2359,6 +2360,7 @@ struct SceneGraphs<G> {
 /// Generation-bound offscreen target. Retain while encoded/submitted work uses
 /// it; actual old/new allocation retirement belongs to the executor's fences.
 pub struct OffscreenTarget {
+    pub(crate) draws: crate::device::draws::DrawCounts,
     secondary: Vec<wgpu::BindGroup>,
     pub(crate) native: Option<Arc<NativeBinding>>,
     effects: after_opaque::TargetEffects,
@@ -2747,6 +2749,7 @@ impl OffscreenTarget {
             observation_selection,
         )?;
         Ok(Self {
+            draws: crate::device::draws::DrawCounts::default(),
             secondary,
             native,
             capture_source,

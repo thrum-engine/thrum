@@ -978,8 +978,14 @@ impl AtmospherePrepared {
         }));
     }
 
-    pub(crate) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, exposure_side: usize) {
+    pub(crate) fn draw<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        exposure_side: usize,
+        draws: &crate::device::draws::DrawCounts,
+    ) {
         crate::command_recording::draw_fullscreen(
+            draws,
             pass,
             &self.sky_pipeline,
             &[&self.sky_groups[exposure_side]],

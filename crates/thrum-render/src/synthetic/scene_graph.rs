@@ -404,7 +404,7 @@ impl super::SyntheticTargetInputs {
         observation: ForwardObservationMode,
     ) -> Result<CompiledScene, RenderError> {
         self.validate_target_extent([width, height])?;
-        let mut graph = FrameGraph::default();
+        let mut graph = FrameGraph::for_device(&self.capabilities);
         let (material, instance) = self.instance_material_resources(&mut graph)?;
         let (history_read, history_write, history_bytes) = self.history_resources(&mut graph)?;
         let mesh = self.mesh_arena_reads(&mut graph)?;
@@ -1977,6 +1977,7 @@ impl super::SyntheticTargetInputs {
                         frame.timings.as_deref_mut(),
                         (presenter, binding),
                         frame.interface,
+                        &frame.target.draws,
                     );
                 }
                 presenter

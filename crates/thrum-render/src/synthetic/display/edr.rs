@@ -116,6 +116,7 @@ impl EdrTone {
         timings: Option<&mut GpuTimings>,
         (presenter, binding): (&SurfacePresenter, &PresentationBinding),
         overlay: Option<&crate::sprite::interface::PreparedInterface>,
+        draws: &crate::device::draws::DrawCounts,
     ) -> Result<(), RenderError> {
         if output.view.texture().format() != wgpu::TextureFormat::Rgba16Float {
             return Err(RenderError::TargetExtent);
@@ -141,6 +142,7 @@ impl EdrTone {
             .ok_or(RenderError::GraphPassMismatch)?;
         presenter.set_viewport(&mut pass, binding);
         crate::command_recording::draw_fullscreen(
+            draws,
             &mut pass,
             &self.pipeline,
             &[group, &self.group],

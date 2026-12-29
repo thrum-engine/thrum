@@ -22,8 +22,8 @@ mod metal {
         runtime::{FrameConfig, FrameError, FrameSample, RenderWorld, SurfaceOutput},
         synthetic::{FrameLighting, RayBuildProbe, SyntheticLight, SyntheticScene},
         timing::{
-            TimestampQueryRequestStage, TimingError, create_timestamp_query_set,
-            with_timestamp_query_request_probe,
+            TimestampProbe, TimestampQueryRequestStage, TimingError, create_timestamp_query_set,
+            observed_timestamp_query_set,
         },
     };
     use thrum_test_support::{Gpu, Profile, Restriction};
@@ -428,22 +428,24 @@ mod metal {
     }
 
     fn contend<T: Send, U: Send>(
-        first: impl FnOnce() -> T + Send,
-        second: impl FnOnce() -> U + Send,
+        first: impl FnOnce(TimestampProbe) -> T + Send,
+        second: impl FnOnce(TimestampProbe) -> U + Send,
     ) -> (T, U) {
         std::thread::scope(|scope| {
             let (admitted, trial_complete) = mpsc::channel();
             let (release, resume) = mpsc::channel();
             let first = scope.spawn(move || {
-                with_timestamp_query_request_probe(
-                    move |stage| {
-                        if stage == TimestampQueryRequestStage::Admitted {
-                            admitted.send(()).expect("trial observer");
-                            resume.recv_timeout(DEADLINE).expect("release trial");
-                        }
-                    },
-                    first,
-                )
+                let resume = Mutex::new(resume);
+                first(TimestampProbe::new(move |stage| {
+                    if stage == TimestampQueryRequestStage::Admitted {
+                        admitted.send(()).expect("trial observer");
+                        resume
+                            .lock()
+                            .expect("trial receiver")
+                            .recv_timeout(DEADLINE)
+                            .expect("release trial");
+                    }
+                }))
             });
             trial_complete
                 .recv_timeout(DEADLINE)
@@ -451,14 +453,11 @@ mod metal {
             let (arrived, waiting) = mpsc::channel();
             let (finished, answer) = mpsc::channel();
             scope.spawn(move || {
-                let result = with_timestamp_query_request_probe(
-                    move |stage| {
-                        if stage == TimestampQueryRequestStage::Waiting {
-                            arrived.send(()).expect("waiting observer");
-                        }
-                    },
-                    second,
-                );
+                let result = second(TimestampProbe::new(move |stage| {
+                    if stage == TimestampQueryRequestStage::Waiting {
+                        arrived.send(()).expect("waiting observer");
+                    }
+                }));
                 finished
                     .send(result)
                     .unwrap_or_else(|_| panic!("answer observer"));
@@ -494,8 +493,16 @@ mod metal {
         {
             let _left_sets = hold(&left, METAL_LIMIT / 2 - 1 - SLOTS);
             let _right_sets = hold(&right, METAL_LIMIT / 2 - 1 - SLOTS);
-            let prepare = || host(&left_caps, &left_queue, false, false);
-            let single = || query(&right);
+            let prepare = |probe| {
+                host(
+                    &left_caps.observing_timestamps(probe),
+                    &left_queue,
+                    false,
+                    false,
+                )
+            };
+            let single =
+                |probe| observed_timestamp_query_set(&right, "Metal limit witness", 2, &probe);
             match order {
                 Order::HostFirst => {
                     let (prepared, single) = contend(prepare, single);

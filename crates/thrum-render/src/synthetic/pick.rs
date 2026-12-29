@@ -216,7 +216,7 @@ impl PreparedSynthetic {
             target.set_drawn_viewport(&mut pass);
             pass.set_scissor_rect(probes.pixel[0], probes.pixel[1], 1, 1);
             if let Some(atmosphere) = self.atmosphere.as_ref().filter(|_| first) {
-                atmosphere.draw(&mut pass, look.frame.exposure_side);
+                atmosphere.draw(&mut pass, look.frame.exposure_side, &target.draws);
             }
             self.bind_forward(
                 &mut pass,

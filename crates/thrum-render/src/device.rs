@@ -7,8 +7,16 @@ pub(crate) mod creation_off;
 #[cfg(not(feature = "creation-counters"))]
 pub(crate) use creation_off as creation;
 
+#[cfg(feature = "test-support")]
+pub(crate) mod audit;
+pub(crate) mod draws;
 mod observer;
 mod pool;
+#[cfg(all(
+    feature = "creation-counters",
+    any(target_os = "macos", target_os = "ios")
+))]
+pub(crate) mod timestamp;
 pub use pool::{DeviceGeneration, DevicePool, PoolLease, ProductSerial};
 mod preparation_inputs;
 pub use creation::PipelineDevice;

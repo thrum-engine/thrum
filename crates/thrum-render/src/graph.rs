@@ -472,6 +472,8 @@ struct SelectedRead {
 /// retain the plan across frames with the same resource and pipeline closure.
 #[derive(Default)]
 pub struct FrameGraph {
+    #[cfg(feature = "test-support")]
+    audit: Option<crate::device::audit::GraphAudit>,
     async_eligible: BTreeSet<usize>,
     resources: Vec<Resource>,
     passes: Vec<Pass>,
@@ -2129,12 +2131,14 @@ impl FrameGraph {
             }
         }
         #[cfg(feature = "test-support")]
-        crate::registry_audit::compiled(
-            order.len(),
-            order
-                .iter()
-                .any(|&index| self.keys[index] == Some(PassKey::Surface)),
-        );
+        if let Some(audit) = &self.audit {
+            audit.compiled(
+                order.len(),
+                order
+                    .iter()
+                    .any(|&index| self.keys[index] == Some(PassKey::Surface)),
+            );
+        }
         Ok(CompiledGraph {
             async_eligible: order
                 .iter()

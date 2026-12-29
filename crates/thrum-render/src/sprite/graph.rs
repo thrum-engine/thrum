@@ -44,6 +44,7 @@ pub(crate) struct PreparedSprites {
 }
 
 pub(crate) struct SpriteTarget {
+    pub(crate) draws: crate::device::draws::DrawCounts,
     pub(crate) view_id: crate::history::RenderViewId,
     pub(crate) extent: [u32; 2],
     source: CaptureSource,
@@ -444,7 +445,7 @@ impl SpriteTarget {
             return Err(RenderError::TargetExtent);
         }
 
-        let mut graph = FrameGraph::default();
+        let mut graph = FrameGraph::for_device(capabilities);
         let scene = graph.resource(
             attachment_descriptor(extent, SCENE_FORMAT),
             ResourceScope::Transient,
@@ -587,6 +588,7 @@ impl SpriteTarget {
             .map(|view| interface::sdr_view(view.texture()));
         let tone_input = prepared.tone.bind(device, &scene_view);
         let mut target = Self {
+            draws: crate::device::draws::DrawCounts::default(),
             view_id: crate::history::RenderViewId::PRIMARY,
             extent,
             source,
@@ -1133,6 +1135,7 @@ fn record_present(frame: &mut RecordContext<'_>, pass: &CompiledPass) -> Result<
                 frame.timings.as_deref_mut(),
                 (presenter, binding),
                 frame.interface,
+                &frame.target.draws,
             );
     }
     presenter

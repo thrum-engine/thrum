@@ -311,6 +311,7 @@ struct ToneInput {
 /// Execute-time output of the SDR stage. Surface acquisition remains later.
 #[derive(Clone, Copy)]
 pub(crate) struct ToneOutput<'a> {
+    pub(super) draws: &'a crate::device::draws::DrawCounts,
     /// Declared Rgba8Unorm intermediate, retained until presentation/capture.
     pub resource: &'a ResourceId,
     /// Physical view of that intermediate.
@@ -814,6 +815,7 @@ impl SdrToneStage {
         let side = output.exposure_side;
         let (tone, bound) = self.drawn(input);
         crate::command_recording::draw_fullscreen(
+            output.draws,
             &mut pass,
             &tone.pipeline,
             &[&bound.groups[side]],

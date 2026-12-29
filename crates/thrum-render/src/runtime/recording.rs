@@ -71,7 +71,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let readback = capture.map(|(_, readback)| readback);
         let contribution = self.contribution.as_deref_mut();
         let prepare = Clock::stop(preparation);
-        command_recording::count_draws(observed);
+        slot.target.draws().take();
         let scene = Clock::start(observed);
         let encoded = match (&self.prepared, &slot.target) {
             (PreparedRenderer::ThreeD(scene), FrameTarget::ThreeD(target)) => scene
@@ -107,7 +107,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             _ => Err(RenderError::StaleTarget),
         };
         let scene = Clock::stop(scene);
-        let (direct_commands, prepared_draws) = command_recording::take_draw_counts();
+        let (direct_commands, prepared_draws) = slot.target.draws().take();
         if let Err(error) = encoded {
             drop(encoder);
             if let Some(index) = capture_slot

@@ -5,7 +5,6 @@ use std::time::Duration;
 use thrum_render::{
     capabilities::DeviceContext,
     present::{PASS_NAME, SurfaceProfile},
-    registry_audit::surface_graph_compiles,
     runtime::{FrameConfig, SurfaceOutput},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene},
 };
@@ -25,7 +24,14 @@ fn resize_and_rotation_compile_only_host_graphs_and_present_once() {
         };
         let mut scene = SyntheticScene::grid(1).unwrap();
         scene.sun_shadows = false;
-        let initial = surface_graph_compiles();
+        // The same adapter, device and numeric generation still do not
+        // make an independently opened context part of this test's host.
+        let other = DeviceContext::capture(&gpu.adapter, &device, 7);
+        let initial = capabilities.surface_graph_compiles();
+        assert_eq!(
+            initial,
+            thrum_render::registry_audit::SurfaceGraphCompiles::default()
+        );
         let mut host = support::host_with_config(
             &capabilities,
             &queue,
@@ -37,13 +43,27 @@ fn resize_and_rotation_compile_only_host_graphs_and_present_once() {
             },
         )
         .await;
-        assert_eq!(surface_graph_compiles().surface_only, initial.surface_only);
+        assert_eq!(
+            capabilities.surface_graph_compiles().surface_only,
+            initial.surface_only
+        );
         for extent in [[48, 24], [24, 48]] {
-            let before = surface_graph_compiles();
+            let before = capabilities.surface_graph_compiles();
             assert!(host.resize_scene_surface(extent).unwrap());
-            let after = surface_graph_compiles();
+            let after = capabilities.surface_graph_compiles();
             assert_eq!(after.surface_only, before.surface_only);
             assert!(after.scene_and_surface > before.scene_and_surface);
+            assert_eq!(other.surface_graph_compiles(), initial);
+            std::thread::scope(|scope| {
+                let reader = capabilities.clone();
+                assert_eq!(
+                    scope
+                        .spawn(move || reader.surface_graph_compiles())
+                        .join()
+                        .unwrap(),
+                    after
+                );
+            });
             for capture in [false, true] {
                 let graph = host.scene_graph_variant(capture).unwrap();
                 assert_eq!(
@@ -82,7 +102,7 @@ fn resize_and_rotation_compile_only_host_graphs_and_present_once() {
             );
             assert_eq!(sample.gpu_present_ns, timings.get(PASS_NAME));
             assert_eq!(
-                surface_graph_compiles(),
+                capabilities.surface_graph_compiles(),
                 after,
                 "frame encoding compiles no graph"
             );

@@ -125,7 +125,7 @@ impl PreparedSynthetic {
         )?;
         target.set_drawn_viewport(&mut pass);
         if let Some(atmosphere) = self.atmosphere.as_ref() {
-            atmosphere.draw(&mut pass, exposure_side);
+            atmosphere.draw(&mut pass, exposure_side, &target.draws);
         }
         self.bind_forward(
             &mut pass,

@@ -2,13 +2,8 @@
 //! frame graph. The bound buffers and textures receive their usual live writes.
 
 use crate::runtime::Instant;
-#[cfg(target_os = "macos")]
-use std::cell::Cell;
 #[cfg(all(target_os = "macos", any(test, feature = "creation-counters")))]
 use std::sync::OnceLock;
-
-#[cfg(target_os = "macos")]
-const DIAGNOSTIC_BUILD: bool = cfg!(any(test, feature = "creation-counters"));
 
 /// Explicit arm of a Mac command-recording diagnostic.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -205,56 +200,19 @@ pub(crate) fn fullscreen_bundle(
     encoder.finish(&wgpu::RenderBundleDescriptor { label: Some(label) })
 }
 
-#[cfg(target_os = "macos")]
-thread_local! {
-    static DRAW_COUNTS: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
-}
-
-pub(crate) fn count_draws(run: bool) {
-    #[cfg(target_os = "macos")]
-    if DIAGNOSTIC_BUILD && run {
-        DRAW_COUNTS.set(Some((0, 0)));
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = run;
-}
-
-pub(crate) fn take_draw_counts() -> (u32, u32) {
-    #[cfg(target_os = "macos")]
-    {
-        if DIAGNOSTIC_BUILD {
-            DRAW_COUNTS.take().unwrap_or_default()
-        } else {
-            (0, 0)
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        (0, 0)
-    }
-}
-
 pub(crate) fn draw_fullscreen(
+    counts: &crate::device::draws::DrawCounts,
     pass: &mut wgpu::RenderPass<'_>,
     pipeline: &crate::runtime::RenderPipeline,
     groups: &[&wgpu::BindGroup],
     bundle: Option<&wgpu::RenderBundle>,
 ) {
-    #[cfg(target_os = "macos")]
-    if DIAGNOSTIC_BUILD {
-        DRAW_COUNTS.update(|counts| {
-            counts.map(|(direct, prepared)| {
-                if bundle.is_some() {
-                    (direct, prepared + 1)
-                } else {
-                    (
-                        direct + 2 + u32::try_from(groups.len()).expect("fullscreen bindings"),
-                        prepared,
-                    )
-                }
-            })
-        });
+    #[cfg(all(target_os = "macos", any(test, feature = "creation-counters")))]
+    if observed() {
+        counts.draw(bundle.is_some(), groups.len());
     }
+    #[cfg(not(all(target_os = "macos", any(test, feature = "creation-counters"))))]
+    let _ = counts;
     if let Some(bundle) = bundle {
         pass.execute_bundles([bundle]);
     } else {

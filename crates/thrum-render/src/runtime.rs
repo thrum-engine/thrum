@@ -2607,7 +2607,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .submitted_capture
             .as_ref()
             .is_some_and(|tap| tap.source == CaptureSource::Edr);
-        command_recording::count_draws(observed);
+        slot.target.draws().take();
         if makes_up {
             let site = self.prepared.capabilities().site();
             between::Between::ready(
@@ -2650,7 +2650,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 self.active.interface.as_deref(),
             );
         }
-        let (direct_commands, prepared_draws) = command_recording::take_draw_counts();
+        let (direct_commands, prepared_draws) = slot.target.draws().take();
         if let Some(stats) = &mut sample.interface
             && let Some(stage) = &self.active.interface
         {

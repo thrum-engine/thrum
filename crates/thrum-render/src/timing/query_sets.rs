@@ -8,7 +8,25 @@ mod metal;
     feature = "creation-counters",
     any(target_os = "macos", target_os = "ios")
 ))]
-pub use metal::{TimestampQueryRequestStage, with_timestamp_query_request_probe};
+pub use crate::device::timestamp::{TimestampProbe, TimestampQueryRequestStage};
+
+#[cfg(all(
+    feature = "creation-counters",
+    any(target_os = "macos", target_os = "ios")
+))]
+/// Allocate with a caller-provided observer for contention tests.
+///
+/// # Errors
+/// The same capacity, feature and allocation checks as [`create_timestamp_query_set`].
+pub fn observed_timestamp_query_set(
+    device: &wgpu::Device,
+    label: &str,
+    count: u32,
+    witness: &TimestampProbe,
+) -> Result<wgpu::QuerySet, TimingError> {
+    let [query] = allocate(device, label, [count], Some(witness))?;
+    Ok(query)
+}
 
 /// Allocate a timestamp query set on a device with timestamp queries enabled.
 /// Use this for all timestamp allocations that share a process with the frame
@@ -23,7 +41,16 @@ pub fn create_timestamp_query_set(
     label: &str,
     count: u32,
 ) -> Result<wgpu::QuerySet, TimingError> {
-    let [query] = allocate(device, label, [count])?;
+    let [query] = allocate(
+        device,
+        label,
+        [count],
+        #[cfg(all(
+            feature = "creation-counters",
+            any(target_os = "macos", target_os = "ios")
+        ))]
+        None,
+    )?;
     Ok(query)
 }
 
@@ -31,6 +58,11 @@ pub(super) fn allocate<const N: usize>(
     device: &wgpu::Device,
     label: &str,
     counts: [u32; N],
+    #[cfg(all(
+        feature = "creation-counters",
+        any(target_os = "macos", target_os = "ios")
+    ))]
+    probe: Option<&TimestampProbe>,
 ) -> Result<[wgpu::QuerySet; N], TimingError> {
     if counts
         .iter()
@@ -43,7 +75,12 @@ pub(super) fn allocate<const N: usize>(
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    let _admission = metal::admit(device, &counts)?;
+    let _admission = metal::admit(
+        device,
+        &counts,
+        #[cfg(feature = "creation-counters")]
+        probe,
+    )?;
 
     Ok(counts.map(|count| {
         device.create_query_set(&wgpu::QuerySetDescriptor {
