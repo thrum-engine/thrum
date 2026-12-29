@@ -10,22 +10,18 @@ fn one_program_serves_two_worlds_with_opposite_conditions_and_private_loans() {
     #[derive(Resource)]
     struct Gate(bool);
 
-    fn start(open: bool) -> super::TestGame {
-        Game::new("Two worlds")
-            .resource(Meter(0))
-            .resource(Gate(open))
-            .scene(|scene: &mut Scene| {
-                scene.rules(
-                    (
-                        |mut gate: ResMut<'_, Gate>| gate.0 = false,
-                        |mut meter: ResMut<'_, Meter>| meter.0 += 1,
-                    )
-                        .when(|gate: Res<'_, Gate>| gate.0),
-                );
-            })
-            .test()
-            .unwrap()
-    }
+    let described = Game::new("Two worlds")
+        .resource(Meter(0))
+        .resource(Gate(true))
+        .scene(|scene: &mut Scene| {
+            scene.rules(
+                (
+                    |mut gate: ResMut<'_, Gate>| gate.0 = false,
+                    |mut meter: ResMut<'_, Meter>| meter.0 += 1,
+                )
+                    .when(|gate: Res<'_, Gate>| gate.0),
+            );
+        });
     shared::<crate::frame::FrameTable>();
     shared::<crate::frame::FrameCallback>();
     shared::<crate::rule::Invocation<()>>();
@@ -34,15 +30,29 @@ fn one_program_serves_two_worlds_with_opposite_conditions_and_private_loans() {
     shared::<crate::scene::Program>();
     shared::<super::GameDefinition>();
 
-    let mut open = start(true);
-    let definition = Arc::clone(&open.definition);
+    let entry = super::restart::Entry::Ordinary;
+    let value = (described.first)();
+    let (definition, launch) = described.compile(value, entry.epoch()).unwrap();
+    let other = super::Launch {
+        value: Arc::clone(&launch.value),
+        setup: super::save::Setup::default(),
+        crew: None,
+        mode: super::SessionMode::Solo,
+    };
+    let mut open = definition
+        .start(launch, 1, super::DEFAULT_HISTORY, &entry)
+        .unwrap();
+    let mut shut = definition
+        .start(other, 2, super::DEFAULT_HISTORY, &entry)
+        .unwrap();
+    assert!(Arc::ptr_eq(&open.definition, &shut.definition));
+    assert!(std::ptr::eq(
+        open.session.world.runtime.schedule(),
+        shut.session.world.runtime.schedule()
+    ));
+    shut.set_resource(Gate(false)).unwrap();
     std::thread::scope(|scope| {
         let other = scope.spawn(move || {
-            let mut shut = start(false);
-            shut.session.world.authority.bound =
-                definition.program.bind(&shut.session.world.runtime);
-            shut.session.world.authority.program = Arc::clone(&definition.program);
-            shut.definition = definition;
             for _ in 0..50 {
                 shut.step().unwrap();
                 assert_eq!(shut.resource::<Meter>().unwrap().0, 0);

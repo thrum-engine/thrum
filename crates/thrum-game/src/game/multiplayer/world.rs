@@ -2,7 +2,7 @@ use crate::game::SessionMode;
 use thrum_core::{
     WorldEpoch,
     profile::StateBytes,
-    sim::{GameRuntime, InputFrame, RuleSetIdentity, RuntimeHistory},
+    sim::{InputFrame, RuleSetIdentity, RuntimeHistory},
 };
 use thrum_network::session::{Host, RosterEvents, SLOTS, Settings, World};
 
@@ -447,21 +447,11 @@ impl MatchWorld {
         );
         let game = &mut self.game;
         let capacity = game.session.world.runtime.read().capacity();
-        let (mut registry, systems) = game.definition.program.match_runtime_parts()?;
-        if game.session.world.authority.state.presentation {
-            crate::game::register_picture_columns(
-                &mut registry,
-                game.definition
-                    .frames
-                    .iter()
-                    .flatten()
-                    .flat_map(|callback| callback.columns.iter().copied()),
-                game.is_3d(),
-            )?;
-        }
-        let mut runtime =
-            GameRuntime::new_published_with_rule_boundaries(epoch, capacity, registry, systems)
-                .map_err(|why| Error::invalid("match baseline", why.to_string()))?;
+        let mut runtime = game
+            .definition
+            .blueprint
+            .start_with_rule_boundaries(epoch, capacity, thrum_core::sim::PublicationLane::Inline)
+            .map_err(|why| Error::invalid("match baseline", why.to_string()))?;
         runtime.set_crew_policy(game.session.world.runtime.crew_policy());
         let mut state = game
             .session

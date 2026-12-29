@@ -9,7 +9,7 @@ use crate::{
     data::DataReader,
     player::{FIRST_SEATS, SEAT_COUNT},
     runtime::{State, Value, ValueRef},
-    scene::SceneNames,
+    scene::Program,
 };
 
 const LIMIT: usize = 64 * 1024;
@@ -184,19 +184,14 @@ impl Entry {
         }
     }
 
-    pub(super) fn select(
-        &self,
-        value: &mut ValueRef,
-        scenes: &[(SceneNames, crate::scene::Definition)],
-        content: &crate::content::Catalog,
-    ) -> Result<Option<String>> {
+    pub(super) fn select(&self, value: &mut ValueRef, program: &Program) -> Result<Option<String>> {
         if let Self::Replay { start, .. } = self {
             *value = start
-                .resolve(scenes, content)
+                .resolve(program)
                 .map_err(|why| crate::Error::invalid("recording entry", why))?;
         }
         if let Self::Resume(restart) = self {
-            match restart.resolve(scenes, content) {
+            match restart.resolve(program) {
                 Ok(resumed) => *value = resumed,
                 Err(issue) => return Ok(Some(restart.warning(&issue, value.label()))),
             }
@@ -204,7 +199,7 @@ impl Entry {
         if let Self::Reload(handoff) = self
             && let Some(restart) = &handoff.restart
         {
-            match restart.resolve(scenes, content) {
+            match restart.resolve(program) {
                 Ok(resumed) => *value = resumed,
                 Err(issue) => return Ok(Some(restart.warning(&issue, value.label()))),
             }
@@ -282,21 +277,20 @@ impl Restart {
         })
     }
 
-    pub(super) fn resolve(
-        &self,
-        scenes: &[(SceneNames, crate::scene::Definition)],
-        content: &crate::content::Catalog,
-    ) -> std::result::Result<ValueRef, String> {
-        let (names, _) = scenes
+    pub(super) fn resolve(&self, program: &Program) -> std::result::Result<ValueRef, String> {
+        let (_, names) = program
+            .names()
+            .0
             .iter()
-            .find(|(_, def)| def.label == self.scene)
+            .enumerate()
+            .find(|(index, _)| program.scene_label(*index) == self.scene)
             .ok_or("its name is gone")?;
         let known =
             [names.saved, names.schema, names.former_schema].map(|schema| format!("{schema:032x}"));
         if !known.contains(&self.schema) {
             return Err("its fields changed".into());
         }
-        (names.portable)(&self.bytes, content)
+        (names.portable)(&self.bytes, &program.content)
     }
 
     pub(super) fn warning(&self, issue: &str, fallback: &str) -> String {

@@ -49,7 +49,7 @@ impl RunningGame {
                         .and_then(|()| super::Opening::new(game, ([127, 0, 0, 1], 0).into()));
                     match opened {
                         Ok(opening) => {
-                            if let Some(checkpoint) = &game.session.lobby_checkpoint {
+                            if let Some(checkpoint) = &game.definition.lobby_checkpoint {
                                 checkpoint.seed(
                                     &mut game.session.world.authority,
                                     &mut game.session.saves.storage,

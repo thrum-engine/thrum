@@ -80,6 +80,7 @@ struct ScenePlan {
 struct Slot {
     step: Arc<Step>,
     columns: Vec<(Column, AccessMode)>,
+    #[cfg(feature = "dev")]
     writes_structure: bool,
 }
 
@@ -770,6 +771,7 @@ impl Program {
             slots.push(Slot {
                 step: Arc::new(step),
                 columns: accesses,
+                #[cfg(feature = "dev")]
                 writes_structure,
             });
         }
@@ -819,18 +821,6 @@ impl Program {
             },
             dispatch,
         )
-    }
-
-    #[cfg(feature = "multiplayer")]
-    pub(crate) fn match_runtime_parts(
-        &self,
-    ) -> Result<(ComponentRegistry, Vec<RegisteredSystem<Authority>>)> {
-        let registry = Self::registry_for(&self.columns, &self.scenes, self.epoch)?;
-        let systems = (0_u32..)
-            .zip(&self.slots)
-            .map(|(id, slot)| Self::registered_system(id, &slot.columns, slot.writes_structure))
-            .collect();
-        Ok((registry, systems))
     }
 
     pub(crate) fn bind(&self, runtime: &GameRuntime<Authority>) -> WorldBindings {

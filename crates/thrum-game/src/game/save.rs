@@ -84,7 +84,16 @@ pub(super) fn check_progress<'a>(
     Ok(())
 }
 
+#[cfg(feature = "multiplayer")]
+pub(super) fn profiles(persisted: &[Persisted]) -> Vec<profile::Spec> {
+    persisted.iter().filter_map(|entry| entry.profile).collect()
+}
+
 impl Persisted {
+    pub(super) const fn kind(&self) -> TypeId {
+        self.kind
+    }
+
     /// The type of the value the slot keeps.
     pub(super) const fn saves(&self) -> TypeId {
         self.saves
@@ -300,7 +309,7 @@ pub(crate) struct Storage {
     observed: Vec<Option<Box<dyn Value>>>,
     /// Progress slots the next confirmed tick writes even when their value has not changed.
     again: BTreeSet<usize>,
-    persisted: Vec<Persisted>,
+    persisted: Arc<[Persisted]>,
     /// Input values from before any of the first scene's entry rules.
     pub(super) starting: StartingValues,
     undo: Vec<Undo>,
@@ -323,7 +332,7 @@ struct Undo {
 impl Setup {
     pub(super) fn start(
         self,
-        persisted: Vec<Persisted>,
+        persisted: Arc<[Persisted]>,
         shared: &[crate::settings::Shared],
         state: &mut State,
         content: &Arc<crate::content::Catalog>,
@@ -380,7 +389,7 @@ impl Setup {
                 .bytes
                 .insert(slot.name().into(), Arc::new(bytes));
         }
-        for entry in &storage.persisted {
+        for entry in storage.persisted.iter() {
             if state.resources.types().contains(&entry.kind) {
                 return Err(Error::invalid(
                     entry.name,
@@ -611,14 +620,6 @@ impl Storage {
 
     pub(super) fn confirmed(&mut self, state: &State, tick: u64, oldest: u64) {
         self.confirmed_for(state, tick, oldest, true, Some(Player::FIRST));
-    }
-
-    #[cfg(feature = "multiplayer")]
-    pub(crate) fn profiles(&self) -> Vec<profile::Spec> {
-        self.persisted
-            .iter()
-            .filter_map(|entry| entry.profile)
-            .collect()
     }
 
     #[cfg(feature = "multiplayer")]
