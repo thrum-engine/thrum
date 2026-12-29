@@ -415,7 +415,7 @@ impl Engine {
 /// The function the host calls. `engine` is the crate that reaches the engine, or its shared library.
 fn entry_source(library: &str, engine: &str) -> String {
     format!(
-        "extern crate {engine};\n#[unsafe(no_mangle)]\npub extern \"C\" fn __thrum_dev_build_game() {{\n    {engine}::__dev_deliver_game({library}::game);\n}}\n"
+        "extern crate {engine};\n#[unsafe(no_mangle)]\npub extern \"C\" fn __thrum_dev_build_game_v2(out:&mut Option<{engine}::Result<{engine}::Game>>) {{\n    *out=Some({engine}::__dev_deliver_game({library}::game));\n}}\n"
     )
 }
 
@@ -450,7 +450,7 @@ fn link_alone(linker: &Path, work: &Path, objects: &[&Path], output: &Path) -> R
     link.args(["-dylib", "-arch", architecture])
         .args(["-platform_version", "macos", "11.0", "11.0"])
         .args(["-no_fixup_chains", "-undefined", "dynamic_lookup"])
-        .args(["-exported_symbol", "___thrum_dev_build_game", "-o"])
+        .args(["-exported_symbol", "___thrum_dev_build_game_v2", "-o"])
         .arg(output)
         .arg(&system);
     for object in objects {

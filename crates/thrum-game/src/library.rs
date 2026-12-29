@@ -8,8 +8,8 @@
 
 use std::{
     any::Any,
-    cell::Cell,
     sync::{LazyLock, Mutex, PoisonError},
+    thread::{self, ThreadId},
 };
 
 use crate::{content::IdDeclaration, prefab::Declaration};
@@ -40,8 +40,8 @@ impl Constructors {
 /// A generated constructor may run before the entry point, while the
 /// dynamic loader is still attaching an untrusted replacement.
 pub(crate) fn register_art<T: Copy + Send + Sync + 'static>(factory: &'static T) {
-    let index = LOADING.with(Cell::get).unwrap_or(0);
     let mut registry = lock_registry();
+    let index = registry.active().unwrap_or(0);
     let constructors = &mut registry.sets[index].art;
     if constructors.get::<T>().is_none() {
         constructors.0.push(factory);
@@ -54,13 +54,45 @@ pub(crate) fn constructors(set: usize) -> Constructors {
 
 struct Registry {
     sets: Vec<Declarations>,
+    // Only the loader consults this stack. The compiled definition
+    // owns every table its rules can read.
+    constructing: Vec<(ThreadId, usize)>,
     seen: std::collections::HashSet<(usize, usize)>,
 }
 
 impl Registry {
+    fn active(&self) -> Option<usize> {
+        if self.constructing.is_empty() {
+            return None;
+        }
+        let thread = thread::current().id();
+        self.constructing
+            .iter()
+            .rev()
+            .find(|(owner, _)| *owner == thread)
+            .map(|(_, set)| *set)
+    }
+    fn enter(&mut self, set: usize) {
+        self.constructing.push((thread::current().id(), set));
+    }
+    fn leave(&mut self, set: usize) {
+        let thread = thread::current().id();
+        let index = self
+            .constructing
+            .iter()
+            .rposition(|(owner, _)| *owner == thread)
+            .expect("an active game library");
+        assert_eq!(
+            self.constructing[index].1, set,
+            "mismatched game library load scope"
+        );
+        self.constructing.remove(index);
+    }
+
     fn new() -> Self {
         Self {
             sets: vec![Declarations::default()],
+            constructing: Vec::new(),
             seen: std::collections::HashSet::new(),
         }
     }
@@ -68,18 +100,14 @@ impl Registry {
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(|| Mutex::new(Registry::new()));
 
-thread_local! {
-    static LOADING: Cell<Option<usize>> = const { Cell::new(None) };
-}
-
 fn lock_registry() -> std::sync::MutexGuard<'static, Registry> {
     REGISTRY.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(not(thrum_flat))]
 pub(crate) fn register_scenery(source: &'static crate::ids::scenery::ScenerySource) {
-    let index = current();
     let mut registry = lock_registry();
+    let index = registry.active().unwrap_or(0);
     if registry
         .seen
         .insert((index, std::ptr::from_ref(source).addr()))
@@ -94,8 +122,8 @@ pub(crate) fn scenery(set: usize) -> Vec<&'static crate::ids::scenery::ScenerySo
 }
 
 pub(crate) fn register_prefab(declaration: &'static Declaration) {
-    let index = LOADING.with(Cell::get).unwrap_or(0);
     let mut registry = lock_registry();
+    let index = registry.active().unwrap_or(0);
     if registry
         .seen
         .insert((index, std::ptr::from_ref(declaration).addr()))
@@ -105,8 +133,8 @@ pub(crate) fn register_prefab(declaration: &'static Declaration) {
 }
 
 pub(crate) fn register_id(declaration: &'static IdDeclaration) {
-    let index = LOADING.with(Cell::get).unwrap_or(0);
     let mut registry = lock_registry();
+    let index = registry.active().unwrap_or(0);
     if registry
         .seen
         .insert((index, std::ptr::from_ref(declaration).addr()))
@@ -117,43 +145,33 @@ pub(crate) fn register_id(declaration: &'static IdDeclaration) {
 
 pub(crate) fn begin_load() -> usize {
     let mut registry = lock_registry();
+    assert!(
+        registry.active().is_none(),
+        "nested game library loads are not supported"
+    );
     let index = registry.sets.len();
     registry.sets.push(Declarations::default());
-    drop(registry);
-    LOADING.with(|cell| {
-        assert!(
-            cell.get().is_none(),
-            "nested game library loads are not supported"
-        );
-        cell.set(Some(index));
-    });
+    registry.enter(index);
     index
 }
 
 pub(crate) fn end_load(index: usize) {
-    LOADING.with(|cell| {
-        assert_eq!(
-            cell.get(),
-            Some(index),
-            "mismatched game library load scope"
-        );
-        cell.set(None);
-    });
+    lock_registry().leave(index);
 }
 
 pub(crate) fn current() -> usize {
-    LOADING.with(Cell::get).unwrap_or(0)
+    lock_registry().active().unwrap_or(0)
 }
 
 pub(crate) fn with_set<R>(set: usize, run: impl FnOnce() -> R) -> R {
-    struct Guard(Option<usize>);
+    struct Guard(usize);
     impl Drop for Guard {
         fn drop(&mut self) {
-            LOADING.with(|cell| cell.set(self.0));
+            end_load(self.0);
         }
     }
-    let previous = LOADING.with(|cell| cell.replace(Some(set)));
-    let _guard = Guard(previous);
+    lock_registry().enter(set);
+    let _guard = Guard(set);
     run()
 }
 
@@ -196,7 +214,7 @@ pub fn __declarations_of<R>(module: &str, run: impl FnOnce() -> R) -> R {
             .is_some_and(|rest| rest.starts_with(" at ") || rest.starts_with("::"))
     };
     let mut registry = lock_registry();
-    let linked = &registry.sets[current()];
+    let linked = &registry.sets[registry.active().unwrap_or(0)];
     let own = Declarations {
         art: linked.art.clone(),
         #[cfg(not(thrum_flat))]
@@ -236,5 +254,5 @@ pub fn __library_load_scope<R>(run: impl FnOnce() -> R) -> R {
     }
     let set = begin_load();
     let _guard = Guard(set);
-    with_set(set, run)
+    run()
 }

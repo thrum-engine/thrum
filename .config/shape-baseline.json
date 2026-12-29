@@ -830,7 +830,6 @@
         "crates/thrum-game/src/game/play/hosted/lens_tests/metal.rs": 1,
         "crates/thrum-game/src/game/play/web.rs": 1,
         "crates/thrum-game/src/game/playtest/explore/player.rs": 1,
-        "crates/thrum-game/src/library.rs": 1,
         "crates/thrum-game/src/space/path.rs": 1,
         "crates/thrum-render/src/command_recording.rs": 1,
         "crates/thrum-render/src/live_shaders.rs": 1,

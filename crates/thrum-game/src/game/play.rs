@@ -24,18 +24,21 @@ mod window;
 use super::Game;
 use crate::Result;
 
-/// Make a [`Game`] with the function of a dynamically loaded macOS development library, and deliver it.
+/// Construct a candidate inside its library's checked panic boundary.
+///
+/// # Errors
+/// Returns the refusal from constructing this game.
 ///
 /// ```
 /// # #[cfg(all(feature = "dev", feature = "play", target_os = "macos"))]
 /// fn deliver(game: fn() -> thrum::Game) {
-///     thrum::__dev_deliver_game(game);
+///     let _candidate=thrum::__dev_deliver_game(game);
 /// }
 /// ```
 #[cfg(all(feature = "dev", target_os = "macos"))]
 #[doc(hidden)]
-pub fn __dev_deliver_game(game: fn() -> Game) {
-    mac::host_dylib::deliver_game(crate::fault::made(game));
+pub fn __dev_deliver_game(game: fn() -> Game) -> Result<Game> {
+    crate::fault::made(game)
 }
 
 /// Entry point for the persistent macOS two-part development host.
