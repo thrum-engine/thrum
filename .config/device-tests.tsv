@@ -260,6 +260,9 @@ thrum-render	runtime::tests::device::view_history::four_player_views_submit_one_
 thrum-render	runtime::tests::device::view_history::m2_forced_submission_refusal_resets_without_publishing_the_candidate	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::view_history::m2_history_commits_in_submission_order_with_two_in_flight_and_cancelled_acquisition	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::view_history::m2_temporal_passes_preserve_named_timing_layout	feature:thrum-render:creation-counters, workspace
+thrum-render	runtime::tests::device::view_history::replacement::failed_replacement_retires_detached_work_before_the_owner_disappears	workspace
+thrum-render	runtime::tests::device::view_history::replacement::same_graph_replacement_refuses_detached_extent_from_previous_installation	workspace
+thrum-render	runtime::tests::device::view_history::replacement::unchanged_passes_still_require_the_new_features_camera_bindings	workspace
 thrum-render	runtime::tests::device::web_frame_admission::web_frame_admission_releases_completed_targets_and_refuses_stale_completions	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::invalid_lighting_retains_upload_work_after_cpu_scene_mutation	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::lagging_or_replayed_publication_is_shed_before_camera_scene_mutation_or_submission	feature:thrum-render:creation-counters, workspace

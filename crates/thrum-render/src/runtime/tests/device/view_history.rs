@@ -443,3 +443,212 @@ fn four_player_views_submit_one_window_with_distinct_histories() {
         assert_eq!(host.active.extent(), [64, 64]);
     });
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod replacement {
+    use super::{Host, Policy, gpu, host};
+    use crate::{
+        contribution::{
+            ContributionFrame, ContributionPasses, EffectGraph, ExtentResizeJob, FeatureCameras,
+            FeatureCapabilities, FeatureDraw, FeatureEffects, FeatureEntry, FeatureLate,
+            FeaturePicking, FeaturePlace, FeatureQuality, FeatureShadows, FeatureSlot,
+            FeatureTable, RenderFeature, SceneSurface, SecondaryResize, ShadowCapability,
+            ViewSupport,
+        },
+        runtime::FrameError,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    };
+
+    #[derive(Clone)]
+    struct Eye {
+        installed: Arc<AtomicU32>,
+        cameras: Arc<AtomicU32>,
+        refuses: bool,
+    }
+    impl Eye {
+        fn new(id: u32) -> Self {
+            Self {
+                installed: Arc::new(AtomicU32::new(id)),
+                cameras: Arc::default(),
+                refuses: false,
+            }
+        }
+    }
+    impl RenderFeature for Eye {
+        type ViewState = ();
+        fn capabilities(&self) -> FeatureCapabilities {
+            FeatureCapabilities {
+                slot: FeatureSlot::Rain,
+                shadows: ShadowCapability::None,
+                views: ViewSupport::Primary,
+                ray_instances: false,
+            }
+        }
+        fn create_view(&self, _: &SceneSurface<'_>) -> Result<(), FrameError> {
+            self.cameras.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+        fn exchange_view(&mut self, (): &mut ()) {}
+    }
+    impl FeatureDraw for Eye {}
+    impl FeatureLate for Eye {}
+    impl FeaturePicking for Eye {}
+    impl FeatureShadows for Eye {}
+    impl FeatureEffects for Eye {}
+    impl FeatureQuality for Eye {}
+    impl FeatureCameras for Eye {
+        fn needs_render_capacity(&self, _: [u32; 2]) -> bool {
+            true
+        }
+        fn extent_resize_job(
+            &self,
+            _: [u32; 2],
+            _: bool,
+        ) -> Result<Option<ExtentResizeJob>, FrameError> {
+            let from = self.installed.load(Ordering::Relaxed);
+            Ok(Some(Box::new(move |_| {
+                Ok(SecondaryResize::new(
+                    EffectGraph::default(),
+                    move |owner: &mut Self| {
+                        owner.installed.store(from, Ordering::Relaxed);
+                    },
+                ))
+            })))
+        }
+    }
+    impl FeatureEntry for Eye {
+        fn passes(&self) -> ContributionPasses {
+            ContributionPasses::default()
+        }
+        fn rebuild(&mut self, _: &SceneSurface<'_>) -> Result<(), FrameError> {
+            if self.refuses {
+                return Err(FrameError::InvalidState("refused replacement"));
+            }
+            Ok(())
+        }
+        fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
+    }
+
+    async fn mounted(name: &str, players: u8) -> Option<(Host, FeaturePlace, Eye)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let test_gpu = thrum_test_support::gpu_on(name, &instance)?;
+        let (capabilities, queue) = gpu(&test_gpu, 7).await;
+        let mut world = host(
+            &capabilities,
+            &queue,
+            Policy {
+                players,
+                ..Policy::default()
+            },
+        )
+        .await;
+        let old = Eye::new(71);
+        let place = FeaturePlace::named(FeatureSlot::Rain);
+        place.put(Some(Box::new(old.clone())));
+        let mut table = FeatureTable::default();
+        table.push_place(place.clone());
+        world
+            .attach_scene_contribution(Box::new(table))
+            .expect("original scene");
+        Some((world, place, old))
+    }
+
+    #[test]
+    fn unchanged_passes_still_require_the_new_features_camera_bindings() {
+        pollster::block_on(async {
+            let Some((mut world, place, old)) = mounted(
+                "unchanged_passes_still_require_the_new_features_camera_bindings",
+                2,
+            )
+            .await
+            else {
+                return;
+            };
+            world.prepare_grid().expect("two players");
+            assert_eq!(old.cameras.load(Ordering::Relaxed), 1);
+            let fresh = Eye::new(18);
+            place.put(Some(Box::new(fresh.clone())));
+            world.reprepare_scene_contribution().expect("same graph");
+            world.prepare_grid().expect("same layout");
+            assert_eq!(
+                fresh.cameras.load(Ordering::Relaxed),
+                1,
+                "player two needs the new feature's camera resources"
+            );
+            world.prepare_grid().expect("steady layout");
+            assert_eq!(
+                fresh.cameras.load(Ordering::Relaxed),
+                1,
+                "a stable camera is retained"
+            );
+        });
+    }
+
+    #[test]
+    fn same_graph_replacement_refuses_detached_extent_from_previous_installation() {
+        pollster::block_on(async {
+            let Some((mut world, place, _)) = mounted(
+                "same_graph_replacement_refuses_detached_extent_from_previous_installation",
+                1,
+            )
+            .await
+            else {
+                return;
+            };
+            let prepare = |world: &Host| {
+                world
+                    .extent_prepare_inputs([96, 48])
+                    .expect("inputs")
+                    .build(&AtomicBool::new(false))
+                    .expect("extent")
+                    .expect("still wanted")
+            };
+            let previous = prepare(&world);
+            assert!(world.admits_extent(&previous));
+            let fresh = Eye::new(18);
+            place.put(Some(Box::new(fresh.clone())));
+            world.reprepare_scene_contribution().expect("same graph");
+            let accepted = world.publish_extent(previous);
+            assert_eq!(
+                fresh.installed.load(Ordering::Relaxed),
+                18,
+                "stale worker result wrote through to the replacement"
+            );
+            assert!(!accepted, "previous installation has retired");
+            let current = prepare(&world);
+            assert!(world.publish_extent(current), "a new request can finish");
+        });
+    }
+
+    #[test]
+    fn failed_replacement_retires_detached_work_before_the_owner_disappears() {
+        pollster::block_on(async {
+            let Some((mut world, place, _)) = mounted(
+                "failed_replacement_retires_detached_work_before_the_owner_disappears",
+                1,
+            )
+            .await
+            else {
+                return;
+            };
+            let previous = world
+                .extent_prepare_inputs([96, 48])
+                .expect("inputs")
+                .build(&AtomicBool::new(false))
+                .expect("extent")
+                .expect("still wanted");
+            let mut refused = Eye::new(18);
+            refused.refuses = true;
+            place.put(Some(Box::new(refused)));
+            assert!(world.reprepare_scene_contribution().is_err());
+            assert!(world.contribution_error().is_some());
+            assert!(
+                !world.admits_extent(&previous),
+                "detached work lost its owner"
+            );
+        });
+    }
+}

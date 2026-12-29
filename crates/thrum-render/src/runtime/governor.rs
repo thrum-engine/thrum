@@ -180,6 +180,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 "re-preparation waits for submitted frames to complete",
             ));
         }
+        // Staging can replace or detach a feature even when all passes and
+        // target formats stay the same. Invalidate its detached work before
+        // mutation and bind each parked camera to the new member on next use.
+        self.visual_owner = Arc::new(());
+        if self.panes.is_some() || self.monitors.is_some() {
+            self.discard_split();
+        }
         let mut provider = self.scene.sun_path;
         if let Some(contribution) = &mut self.contribution {
             contribution.stage_reprepare(provider.as_mut());
