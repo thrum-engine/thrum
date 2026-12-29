@@ -265,6 +265,12 @@ try {
     const view = name => inspect(`document.querySelector('[data-view="${name}"]').click()`);
     const all = expression => inspect(`toolsProof.filter(message => ${expression})`);
     const latest = async expression => (await all(expression)).at(-1);
+    // Each refresh also asks for scene_values. Both responses have controls,
+    // even for a 2D game with an empty scene panel. Match the request by id.
+    const gameSettings = () => inspect(`(() => {
+        const ids = new Set(toolsProof.filter(m => m.request?.request === "settings").map(m => m.request.id));
+        return toolsProof.findLast(m => ids.has(m.id) && m.result?.controls);
+    })()`);
 
     await find('Array.isArray(window.toolsProof) && Array.from(document.querySelector("#prefab")?.options ?? []).some(option => option.value === "enemy")');
     await inspect(`const prefab = document.querySelector('#prefab');
@@ -288,7 +294,7 @@ try {
             await tools.command("Input.dispatchMouseEvent", {...button, type, button: "left", clickCount: 1});
         }
         await find(`document.querySelector('[aria-label="Crowd speed"]')?.getBoundingClientRect().width > 0`);
-        const settings = await latest("message.result?.controls");
+        const settings = await gameSettings();
         assert(settings.result.controls.some(control => control.label === "Crowd speed"));
         await json("background-input.json", {f1Opened: url, click: button, settings});
     } else {
@@ -425,7 +431,7 @@ try {
 
     await view("settings");
     await find('document.querySelector(\'[aria-label="Crowd speed"]\')');
-    const settings = await latest("message.result?.controls");
+    const settings = await gameSettings();
     assert.deepEqual(settings.result.controls.map(({owner}) => owner).sort(), ["local", "local", "shared"]);
     const sharedControl = settings.result.controls.find(control => control.owner === "shared");
     assert.deepEqual([sharedControl.min, sharedControl.max, sharedControl.step], [0, 8, 1]);
@@ -452,7 +458,7 @@ try {
     await intensityPointer("mouseMoved", 0.75);
     await intensityPointer("mouseReleased", 0.75);
     const continuous = await wait(async () => {
-        const latestSettings = await latest("message.result?.controls");
+        const latestSettings = await gameSettings();
         const canonical = latestSettings?.result.controls.find(control => control.label === "Status intensity");
         const shown = await inspect(sliderRead("Status intensity"));
         return canonical?.value > 0.5 && canonical.value < 0.9 && shown.value === canonical.value &&
@@ -502,7 +508,7 @@ try {
     await inspect(`document.querySelector('[aria-label="Bright status"]').click()`);
     await find("toolsProof.filter(message => message.request?.request === 'set_setting').length >= 2");
     const updated = await wait(async () => {
-        const result = await latest("message.result?.controls");
+        const result = await gameSettings();
         return result?.result.controls.find(control => control.label === "Bright status")?.value ? result : null;
     }, "updated canonical settings");
     const speed = updated.result.controls.find(control => control.owner === "shared").value;
