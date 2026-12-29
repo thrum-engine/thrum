@@ -421,17 +421,17 @@ impl Presentation {
     }
 }
 
-/// The immutable projection used alongside the screens during one picture.
-/// Only entering a scene can reapply locally tuned settings.
+/// Shared frame inputs. Apply scene-entry tuning before exposing these
+/// references to a frame, including when another viewer enters later.
+/// Copy also makes a new exclusive reference in this projection a compile error.
+#[derive(Clone, Copy)]
 pub(crate) struct FrameInputs<'a> {
     endpoints: &'a PublishedPair,
     events: Option<&'a EventRing>,
     saves: &'a save::SaveView,
     settings: &'a [crate::settings::Local],
     effects: &'a std::collections::BTreeMap<u128, thrum_schema::effect::EffectSpec>,
-    look: &'a mut crate::Look,
-    #[cfg(feature = "dev")]
-    tuned: &'a mut Tuned,
+    look: &'a crate::Look,
 }
 
 impl<'a> FrameInputs<'a> {
@@ -455,13 +455,18 @@ impl<'a> FrameInputs<'a> {
     pub(crate) fn look(&self) -> crate::Look {
         *self.look
     }
-    #[cfg(feature = "dev")]
-    pub(crate) fn retune(&mut self, apply: impl FnOnce(&mut Tuned, &mut crate::Look)) {
-        apply(self.tuned, self.look);
-    }
 }
 
 impl Presentation {
+    #[cfg(feature = "dev")]
+    pub(crate) fn retune_scene(
+        &mut self,
+        viewer: usize,
+        apply: impl FnOnce(&mut Tuned, &mut ViewerScreen, &mut crate::Look),
+    ) {
+        apply(&mut self.tuned, &mut self.viewers[viewer], &mut self.look);
+    }
+
     pub(crate) fn frame_inputs(&mut self) -> (FrameInputs<'_>, &mut [ViewerScreen]) {
         (
             FrameInputs {
@@ -470,9 +475,7 @@ impl Presentation {
                 saves: &self.saves,
                 settings: &self.local_settings,
                 effects: &self.effects,
-                look: &mut self.look,
-                #[cfg(feature = "dev")]
-                tuned: &mut self.tuned,
+                look: &self.look,
             },
             &mut self.viewers,
         )

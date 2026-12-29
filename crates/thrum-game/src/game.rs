@@ -112,7 +112,6 @@ mod settings;
 mod work;
 pub use input::{Steering, TestPlayer};
 pub use rules_module::RulesModule;
-pub use screen::TestScreen;
 pub use seating::{LocalPlayers, TestPad};
 
 macro_rules! example {
@@ -1158,6 +1157,15 @@ impl<'a> PublishedView<'a> {
         self.presentation.viewers()
     }
 }
+
+/// The local screen of a windowless game.
+///
+/// ```
+/// use thrum::prelude::*;
+/// let mut game = Game::new("Room").scene(|_: &mut Scene| {}).test().unwrap();
+/// let _screen = game.screen();
+/// ```
+pub struct TestScreen<'t>(&'t mut TestGame);
 
 /// All the dependencies available while a picture is being made.
 /// The session admits the completed submission once the driver is gone.

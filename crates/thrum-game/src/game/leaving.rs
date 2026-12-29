@@ -4,7 +4,7 @@
 //! the new scene's. So the frame functions of the scene that was left read what they were on the way to,
 //! as in a last picture of it that nobody sees: its sounds are heard and what it keeps on this screen is
 //! kept, and what it drew goes with it.
-use super::{GameDefinition, Presentation, screen::finish_sound};
+use super::{GameDefinition, Presentation, screen::presenter::finish_sound};
 use crate::{
     Frame,
     frame::{FrameCallback, Picture, events::at_the_end, menu::Offered},
