@@ -7,13 +7,14 @@
 //! remain open.
 
 use crate::abi::light::{DIRECTIONAL_BYTES, DirectionalLight};
-use crate::abi::{self, InstanceRecord, MaterialRecord, TextureClasses};
+use crate::abi::{self, InstanceRecord, TextureClasses};
 use crate::atmosphere::{AtmospherePrepared, CloudPrepared, SunOpticalDepth};
 pub use crate::capabilities::culling::{CullMode, CullingReason, CullingSelection};
 use crate::capabilities::{DeviceContext, RayStructureSelection};
 pub use crate::capabilities::{
     HitRadianceSelection, LampShadowMethod, ShadowSelection, SunShadowMethod,
 };
+use crate::device::draws::draw_witness_usage;
 use crate::features::effect::declaration::EffectGraph;
 use crate::features::effect::state::EffectTime;
 use crate::features::entry::FeatureEntry;
@@ -97,7 +98,7 @@ pub(crate) mod readback;
 pub use crate::render_config::scale::RenderScale;
 #[cfg(feature = "creation-counters")]
 mod scale_witness;
-mod scene_apply;
+mod scene;
 mod scene_graph;
 pub(crate) mod scene_source;
 mod screen_occlusion;
@@ -155,9 +156,13 @@ use history_gpu::TransformHistory;
 use mesh_arena::{ArenaLimits, MeshArena};
 use mesh_route::{BucketRoute, MeshSelection, admit_meshes};
 pub use rain::Rain;
-pub use scene_apply::{PictureRows, SceneApplyReport};
-use shadow::{CasterBox, ShadowPrepared, ShadowTarget};
+pub use scene::{
+    SyntheticScene,
+    apply::{PictureRows, SceneApplyReport},
+};
+use shadow::{CasterBox, ShadowPrepared, ShadowTarget, caster::caster_box};
 use stars::{StarPrepared, StarTarget};
+pub use upload::InstanceUploadReport;
 use upload::{InstanceUpload, PackedInstances};
 pub use view::SyntheticView;
 pub(crate) use view::ViewDiscontinuity;
@@ -169,369 +174,21 @@ use crate::render_config::{MOTION_FORMAT, REACTIVE_FORMAT, SCENE_FORMAT};
 
 const VIEW_BYTES: usize = view::VIEW_BYTES;
 const VIEW_SLOTS: u32 = 2;
-/// Immutable CPU scene, converted at prepare time rather than each draw.
-#[derive(Clone, Debug)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent scene preparation requests"
-)]
-pub struct SyntheticScene {
-    /// Ask preparation for a scene-wide ray structure for diagnostics.
-    /// Preparation falls back to the ordinary scene if the device or recipe cannot trace.
-    pub ray_structure: bool,
-    /// Optional Sun-path optical-depth provider. Presence is fixed at prepare
-    /// time. Metadata and same-sized contents may change on the live frame.
-    pub sun_optical_depth: Option<SunOpticalDepth>,
-    /// Optional Sun-path illumination, fixed when this scene is prepared.
-    pub sun_path: Option<crate::sun_path::SunPathProvider>,
-    /// Optional ground wetness field. Its presence and shape are fixed at preparation.
-    pub wetness: Option<crate::wetness::WetnessProvider>,
-    /// Allocate a world-space cloud sky overlay for a scene contribution.
-    pub sky_overlay: bool,
-    /// Nonempty storage-buffer material table. Its length is the most rows the
-    /// running scene can hold: [`Self::reserve_materials`] adds spare ones, and
-    /// [`crate::runtime::SceneSource::sample_materials`] fills and changes them.
-    pub materials: Vec<MaterialRecord>,
-    /// Nonempty indexed draw instances.
-    pub instances: Vec<InstanceRecord>,
-    /// First logical part reserved for per-eye appearances. Shadows and rays
-    /// only see the preceding canonical slots. Fixed at scene preparation.
-    pub override_base: Option<u32>,
-    /// Fixed-view local sources for the synthetic diagnostic. Game light
-    /// ownership and live extraction belong to the later V3 scene bridge.
-    pub local_lights: Vec<SyntheticPointLight>,
-    /// Unjittered camera used for this prepared view.
-    pub view: SyntheticView,
-    /// Prepare the Sun shadow maps; off avoids their maps and passes.
-    pub sun_shadows: bool,
-    /// Main view's Sun visibility method, when the Sun casts shadows.
-    pub sun_shadow_method: SunShadowMethod,
-    /// Prepare soft Sun visibility when the scene resolves to traced Sun shadows.
-    pub sun_penumbra: bool,
-    /// Ask for hard shadows from the main view's local lights.
-    pub lamp_shadows: bool,
-    /// Prepare radiance at a hit and its hit table for reflected rays.
-    pub ray_hit_radiance: bool,
-    /// Ambient occlusion requested for this scene.
-    pub ambient_occlusion: crate::capabilities::AmbientOcclusionRequest,
-    /// Global illumination requested for this scene (LIGHTING).
-    pub global_illumination: crate::capabilities::GlobalIlluminationRequest,
-    /// Camera chain stages requested for this scene (POST-PROCESS).
-    pub camera_chain: crate::capabilities::CameraChainRequest,
-    /// Glossy reflections requested for this scene (LIGHTING).
-    pub reflections: crate::capabilities::ReflectionsRequest,
-    /// Camera opaque draw: the direct oracle or GPU frustum compaction.
-    pub camera_culling: CullMode,
-    /// Draw surfaces made by rule, whose rows of the table [`laid::Laid::on`] writes, with these pictures
-    /// beside them. Presence is fixed at preparation.
-    pub laid: Option<laid::Pictures>,
-    /// The game's own surface shaders, which what stands here may wear.
-    pub surfaces: Option<crate::hook::SurfaceShaders>,
-    /// What the game does to its finished pictures: its own function, and a grade.
-    pub picture: Option<crate::hook::PictureShaders>,
-    /// What the game marks in its pictures.
-    pub marks: Option<marks::Marks>,
-    /// Optional immutable unit equatorial directions with incident lux in w.
-    pub star_catalogue: Option<&'static [[f32; 4]]>,
-    /// The text of a lens, for a scene that some pictures look through one at. A view says what it
-    /// does with [`SyntheticView::with_lens`].
-    pub lens: Option<LensShader>,
-    /// The slots of what stands still in the level, for a scene that it can rain on: in two ranges,
-    /// of which one may be empty. They keep the rain off what is under them. A view says how it rains
-    /// with [`SyntheticView::with_rain`]. Rain needs the Sun's shadow maps, and a scene without them
-    /// stays dry.
-    pub rain: Option<[std::ops::Range<u32>; 2]>,
-    /// Each instance slot's stable mesh choice. A live selection prepares the
-    /// newest committed geometry on reconstruction. `None` draws the unit cube.
-    pub meshes: Option<Arc<SyntheticMeshes>>,
-    /// Authored row indices in [`SyntheticMeshes::meshes`] that are aloft.
-    /// They cast into the Sun cascades that admit their width and are omitted from the terrain
-    /// horizon. The mark is fixed at preparation and survives row replacement.
-    /// Preparation refuses indices outside the selected mesh table.
-    pub aloft_mesh_rows: Vec<u32>,
-    /// The extraction `instances` last followed.
-    applied: Option<u64>,
-    /// Slots the last picture placed for itself.
-    pictured: Vec<u32>,
-    /// The slots that are somebody who carries a lamp in this picture, or are worn or held by them.
-    carried: Vec<u32>,
-}
-
 pub use mesh::{MeshVertex as SyntheticVertex, SyntheticMesh};
 pub use mesh_selection::{SyntheticMeshChoice, SyntheticMeshes};
-
-impl SyntheticScene {
-    pub(crate) fn keeps_changing(&self) -> bool {
-        self.surfaces
-            .as_ref()
-            .is_some_and(crate::hook::SurfaceShaders::keeps_changing)
-            || self
-                .picture
-                .as_ref()
-                .is_some_and(crate::hook::PictureShaders::keeps_changing)
-    }
-
-    pub(crate) fn ray_admission(&self, capabilities: &DeviceContext) -> RayStructureSelection {
-        self.ray_admission_with_contribution(capabilities, false)
-    }
-
-    pub(crate) fn ray_admission_with_contribution(
-        &self,
-        capabilities: &DeviceContext,
-        contribution_requests_hit_radiance: bool,
-    ) -> RayStructureSelection {
-        capabilities.resolve_ray_structure(
-            self.ray_structure
-                || self.ray_hit_radiance
-                || contribution_requests_hit_radiance
-                || self.view.traced_geometry()
-                || self.view.traced_reflection()
-                || self.sun_shadow_method == SunShadowMethod::Traced
-                || self.lamp_shadows
-                || matches!(
-                    self.ambient_occlusion,
-                    crate::capabilities::AmbientOcclusionRequest::Radius {
-                        preferred: crate::capabilities::AmbientOcclusionMethod::Traced,
-                        ..
-                    }
-                )
-                || matches!(
-                    self.global_illumination,
-                    crate::capabilities::GlobalIlluminationRequest::Probes { .. }
-                ),
-        )
-    }
-
-    /// Empty CPU storage for a host that never enters the 3D renderer.
-    pub(crate) fn empty() -> Self {
-        Self {
-            ray_structure: false,
-            ray_hit_radiance: false,
-            sun_shadow_method: SunShadowMethod::Maps,
-            sun_penumbra: false,
-            lamp_shadows: false,
-            ambient_occlusion: crate::capabilities::AmbientOcclusionRequest::Off,
-            global_illumination: crate::capabilities::GlobalIlluminationRequest::Off,
-            camera_chain: crate::capabilities::CameraChainRequest::NONE,
-            reflections: crate::capabilities::ReflectionsRequest::Off,
-            sun_optical_depth: None,
-            wetness: None,
-            sun_path: None,
-            sky_overlay: false,
-            materials: Vec::new(),
-            instances: Vec::new(),
-            local_lights: Vec::new(),
-            view: SyntheticView::default(),
-            sun_shadows: false,
-            camera_culling: CullMode::Direct,
-            star_catalogue: None,
-            laid: None,
-            surfaces: None,
-            picture: None,
-            marks: None,
-            lens: None,
-            rain: None,
-            meshes: None,
-            aloft_mesh_rows: Vec::new(),
-            override_base: None,
-            applied: None,
-            pictured: Vec::new(),
-            carried: Vec::new(),
-        }
-    }
-
-    /// A scene for a game whose rows say everything: `slots` places that start
-    /// empty, the material table, and the meshes a row chooses among. A row
-    /// that names no mesh draws the first one.
-    ///
-    /// ```
-    /// use thrum_render::abi::MaterialRecord;
-    /// use thrum_render::synthetic::{SyntheticMesh, SyntheticScene, SyntheticVertex};
-    /// use thrum_render::synthetic::mesh_rows::MeshRows;
-    ///
-    /// let triangle = SyntheticMesh {
-    ///     vertices: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
-    ///         .map(|position| SyntheticVertex {
-    ///             position,
-    ///             normal: [0.0, 0.0, 1.0],
-    ///             uv: [0.0; 2],
-    ///             tangent: [1.0, 0.0, 0.0, 1.0],
-    ///         })
-    ///         .to_vec(),
-    ///     indices: vec![0, 1, 2],
-    /// };
-    /// // Room for 500 things, 8 more meshes and 32 more materials. Keep a clone
-    /// // of `meshes` to add to while the scene runs.
-    /// let meshes = MeshRows::new(vec![triangle]).with_spare_meshes(8);
-    /// let mut scene = SyntheticScene::for_rows(500, vec![MaterialRecord::default()], &meshes)?;
-    /// scene.reserve_materials(32);
-    /// scene.sun_shadows = true;
-    /// assert!(scene.instances.iter().all(|slot| !slot.is_active()));
-    /// # Ok::<(), thrum_render::error::RenderError>(())
-    /// ```
-    ///
-    /// # Errors
-    /// Refuses zero slots or more than one million.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(
-            clippy::arc_with_non_send_sync,
-            reason = "the browser device is not Send; the browser host is single-threaded"
-        )
-    )]
-    pub fn for_rows(
-        slots: u32,
-        materials: Vec<MaterialRecord>,
-        meshes: &mesh_rows::MeshRows,
-    ) -> Result<Self, RenderError> {
-        let mut scene = Self::grid(slots)?;
-        for (slot, instance) in (0..).zip(&mut scene.instances) {
-            *instance = InstanceRecord::identity(slot, 0);
-            instance.deactivate();
-        }
-        scene.materials = materials;
-        let authored = meshes.authored();
-        let first = if authored.is_empty() {
-            SyntheticMeshChoice::Cube
-        } else {
-            SyntheticMeshChoice::Mesh(0)
-        };
-        scene.meshes = Some(Arc::new(SyntheticMeshes {
-            meshes: authored,
-            slots: vec![first; scene.instances.len()],
-            updates: Some(meshes.clone()),
-        }));
-        Ok(scene)
-    }
-
-    /// Generate a bounded regular grid. Instance IDs remain stable; one draw
-    /// renders the active prefix. The default view uses the historical orthographic
-    /// diagnostic coordinates; callers may supply a checked perspective view.
-    /// # Errors
-    /// Refuses zero instances or more than one million diagnostic instances.
-    pub fn grid(count: u32) -> Result<Self, RenderError> {
-        if count == 0 || count > 1_000_000 {
-            return Err(RenderError::GridInstanceCount);
-        }
-        let side = (count - 1).isqrt() + 1;
-        let cell = 1.8 / side as f32;
-        let materials = vec![
-            MaterialRecord {
-                base_rgba: [0.8, 0.2, 0.1, 1.0],
-                ..Default::default()
-            },
-            MaterialRecord {
-                base_rgba: [0.1, 0.5, 0.9, 1.0],
-                surface: [1.0, 0.3, 0.2, 1.0],
-                ..Default::default()
-            },
-        ];
-        let instances = (0..count)
-            .map(|index| {
-                let mut instance = InstanceRecord::identity(index, index % 2);
-                // A fixed orthonormal rotation exposes three differently lit faces.
-                let (sx, cx) = 0.35_f32.sin_cos();
-                let (sy, cy) = 0.5_f32.sin_cos();
-                let columns = [
-                    [cy, 0.0, -sy],
-                    [sy * sx, cx, cy * sx],
-                    [sy * cx, -sx, cy * cx],
-                ];
-                let scale = (cell * 0.3).min(0.3);
-                for (axis, column) in columns.into_iter().enumerate() {
-                    for (row, value) in column.into_iter().enumerate() {
-                        instance.current[axis][row] = value * scale;
-                        instance.normal[axis][row] = value / scale;
-                    }
-                }
-                instance.current[3][2] = 0.5;
-                instance.current[3][0] = -0.9 + cell * (index % side) as f32 + cell * 0.5;
-                instance.current[3][1] = -0.9 + cell * (index / side) as f32 + cell * 0.5;
-                instance.previous = instance.current;
-                instance
-            })
-            .collect();
-        Ok(Self {
-            sun_optical_depth: None,
-            wetness: None,
-            sun_path: None,
-            sky_overlay: false,
-            materials,
-            instances,
-            local_lights: Vec::new(),
-            view: SyntheticView::default(),
-            sun_shadows: false,
-            sun_shadow_method: SunShadowMethod::Maps,
-            sun_penumbra: false,
-            lamp_shadows: false,
-            ambient_occlusion: crate::capabilities::AmbientOcclusionRequest::Off,
-            global_illumination: crate::capabilities::GlobalIlluminationRequest::Off,
-            camera_chain: crate::capabilities::CameraChainRequest::NONE,
-            reflections: crate::capabilities::ReflectionsRequest::Off,
-            camera_culling: CullMode::Direct,
-            star_catalogue: None,
-            laid: None,
-            surfaces: None,
-            picture: None,
-            marks: None,
-            lens: None,
-            rain: None,
-            meshes: None,
-            aloft_mesh_rows: Vec::new(),
-            override_base: None,
-            applied: None,
-            pictured: Vec::new(),
-            carried: Vec::new(),
-            ray_structure: false,
-            ray_hit_radiance: false,
-        })
-    }
-}
-
-/// A slot's caster box: its selected mesh bounds, or the legacy unit cube.
-fn caster_box(boxes: Option<&[CasterBox]>, slot: usize) -> CasterBox {
-    boxes
-        .and_then(|boxes| boxes.get(slot).copied())
-        .unwrap_or(CasterBox::UNIT)
-}
 
 fn packed_light_direction(data: &DirectionalLight) -> Vec3 {
     glam::Vec4::from_array(data.direction_to_light).truncate()
 }
 
-/// Work enqueued for one instance-table update. Bytes count payload sent to
-/// the queue, not driver staging overhead or GPU transfer time.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct InstanceUploadReport {
-    /// Rows whose packed ABI bytes changed since the preceding submitted view.
-    pub changed_rows: usize,
-    /// Malformed presentation rows kept at their previously valid GPU value.
-    pub dropped_invalid: usize,
-    /// Queue write calls made for this update.
-    pub writes: usize,
-    /// Payload bytes enqueued, including unchanged rows in a full fallback.
-    pub bytes: usize,
-}
-
-/// A surface's cached light group follows the acceleration structure,
-/// the exposure buffers of this eye and its selected probe atlas.
-#[derive(PartialEq)]
-struct LightKey {
-    tlas: Option<wgpu::Tlas>,
-    exposure: wgpu::Buffer,
-    volume: Option<wgpu::Buffer>,
-}
-type LightCache<T> = std::sync::Mutex<Option<(LightKey, T)>>;
+use forward::cache::{LightCache, LightKey};
 
 impl PreparedSynthetic {
-    fn light_key(&self, tlas: Option<&wgpu::Tlas>) -> LightKey {
+    fn light_key<'a>(&'a self, tlas: Option<&'a wgpu::Tlas>) -> LightKey<'a> {
         LightKey {
-            tlas: tlas.cloned(),
-            exposure: self.exposure.samples[0].clone(),
-            volume: self
-                .probe_volume
-                .as_ref()
-                .map(|probes| probes.record().clone()),
+            tlas,
+            exposure: &self.exposure.samples[0],
+            volume: self.probe_volume.as_ref().map(|probes| probes.record()),
         }
     }
 }
@@ -1604,7 +1261,7 @@ impl PreparedSynthetic {
         let marked = self.marked();
         self.display.change(queue, &view, [drawn, output], marked);
         if let Some(lamps) = &mut self.lamp_shadows {
-            lamps.update(queue, (&scene.local_lights, &scene.carried), view.eye());
+            lamps.update(queue, (&scene.local_lights, scene.carried()), view.eye());
         }
         if let Some(hits) = &mut self.hit_radiance {
             hits.lamps = crate::lighting::lamps::hit_lamps(&scene.local_lights, view.eye());
@@ -2187,14 +1844,6 @@ fn storage_buffer(
     });
     queue.write_buffer(&buffer, 0, data);
     buffer
-}
-
-const fn draw_witness_usage() -> wgpu::BufferUsages {
-    if cfg!(feature = "creation-counters") {
-        wgpu::BufferUsages::COPY_SRC
-    } else {
-        wgpu::BufferUsages::empty()
-    }
 }
 
 #[cfg(feature = "creation-counters")]

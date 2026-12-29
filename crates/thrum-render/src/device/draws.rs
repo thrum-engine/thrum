@@ -38,6 +38,15 @@ impl DrawCounts {
     }
 }
 
+/// Only creation diagnostics read back the bytes of a draw.
+pub(crate) const fn draw_witness_usage() -> wgpu::BufferUsages {
+    if cfg!(feature = "creation-counters") {
+        wgpu::BufferUsages::COPY_SRC
+    } else {
+        wgpu::BufferUsages::empty()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

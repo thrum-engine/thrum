@@ -86,7 +86,7 @@ fn fire(shots: Events<Shot>, me: Me, mut camera: Screen<Camera3d>, mut shown: Sh
 | Need | Today | Where |
 | --- | --- | --- |
 | Camera roll, near plane, `pitch`, `offset`, `shake` | Built. A shake is laid on after the frame functions; `ray` and `eye` come before it | `thrum-game/src/frame/camera3d.rs:69-130`, `:494`, `:578`, `:777`; `thrum-game/src/game/camera3d.rs:98-126` |
-| A model moved for one picture | A placed row is not blended between ticks, and its motion runs from the last submitted picture of the same slot and generation | `thrum-game/src/frame/model.rs:229-287`; `thrum-game/src/game/play/hosted/solids.rs:355-420`; `thrum-render/src/synthetic/scene_apply.rs:258-314` |
+| A model moved for one picture | A placed row is not blended between ticks, and its motion runs from the last submitted picture of the same slot and generation | `thrum-game/src/frame/model.rs:229-287`; `thrum-game/src/game/play/hosted/solids.rs:355-420`; `thrum-render/src/synthetic/scene/apply.rs` |
 | Children under their parent; glTF models and clips; lamps | Being built: `stood`; `ModelInstances`; `Light3d`, `ScreenLights3d::gather`, 64 shown unless `Look::lamps` says | `kit3d` `thrum-game/src/game/models.rs`; `models3d` `hosted/props.rs`; `light3d` `frame/light3d.rs` |
 | Exposure in stops | `meter_daylight(view, compensation_ev, darkest)`, to which the SDK gives the look's, the player's and the lens's | `thrum-app/src/device_picture.rs`; `solids.rs:462` |
 | Placed sound | The mixer has 3D places and an oriented listener | `thrum-audio/src/spatial.rs`, `handle.rs:590-740` |

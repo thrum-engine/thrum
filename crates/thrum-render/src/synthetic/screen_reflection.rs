@@ -2,7 +2,7 @@
 //! the view's one kept copy of the last submitted frame's colour and depth.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use glam::{Mat4, Vec2, Vec3};
 
@@ -692,7 +692,7 @@ pub(super) struct Target {
     exposure: wgpu::Buffer,
     frame: wgpu::Buffer,
     copy_groups: [wgpu::BindGroup; 2],
-    lights: crate::synthetic::LightCache<[wgpu::BindGroup; 2]>,
+    lights: crate::synthetic::forward::cache::LightCache<[wgpu::BindGroup; 2]>,
 }
 
 impl Target {
@@ -753,7 +753,7 @@ impl Target {
             exposure,
             frame,
             copy_groups,
-            lights: Mutex::new(None),
+            lights: crate::synthetic::forward::cache::LightCache::new(),
         }
     }
 
@@ -810,22 +810,11 @@ impl Target {
         tlas: Option<&wgpu::Tlas>,
         side: usize,
     ) -> Result<wgpu::BindGroup, RenderError> {
-        let mut cached = self
-            .lights
-            .lock()
-            .map_err(|_| RenderError::GraphPassMismatch)?;
-        let key = scene.light_key(tlas);
-        if cached.as_ref().is_none_or(|(old, _)| *old != key) {
-            *cached = Some((
-                key,
-                scene.create_ambient_light_groups(tlas, None, None, None, Some(self)),
-            ));
-        }
-        Ok(cached
-            .as_ref()
-            .expect("screen-space reflection light groups")
-            .1[side]
-            .clone())
+        self.lights.group(
+            scene.light_key(tlas),
+            || Ok(scene.create_ambient_light_groups(tlas, None, None, None, Some(self))),
+            |groups| &groups[side],
+        )
     }
 
     /// Borrow the kept frame's colour-and-depth view (one copy a view, lent to any caller).
@@ -890,9 +879,7 @@ impl super::OffscreenTarget {
                 &target.exposure,
                 &target.frame,
             );
-            if let Ok(mut lights) = target.lights.lock() {
-                *lights = None;
-            }
+            target.lights.invalidate();
         }
     }
 }

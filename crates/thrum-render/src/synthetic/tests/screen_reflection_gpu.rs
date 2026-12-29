@@ -2,6 +2,7 @@
 //! step against the view's one kept copy of the last submitted frame.
 
 use super::*;
+use crate::abi::MaterialRecord;
 use crate::atmosphere::AtmosphereFrame;
 use crate::capabilities::{
     AmbientOcclusionMethod, AmbientOcclusionRequest, DeviceProfile, GlobalIlluminationRequest,

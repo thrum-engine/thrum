@@ -1,8 +1,5 @@
 //! Screen-space visibility from the submitted opaque depth and motion targets.
-use std::{
-    collections::BTreeSet,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeSet, sync::Arc};
 
 use super::{
     OffscreenTarget, PreparedSynthetic, SceneContext, SyntheticTargetInputs, SyntheticView,
@@ -115,7 +112,7 @@ pub(super) struct Target {
     resolve: [wgpu::BindGroup; 2],
     bounce: Option<BounceTarget>,
     contact: bool,
-    lights: crate::synthetic::LightCache<LightGroups>,
+    lights: crate::synthetic::forward::cache::LightCache<LightGroups>,
 }
 
 struct BounceTarget {
@@ -582,7 +579,7 @@ impl Target {
             resolve,
             bounce,
             contact: pipelines.contact,
-            lights: Mutex::new(None),
+            lights: crate::synthetic::forward::cache::LightCache::new(),
         }
     }
 
@@ -637,15 +634,10 @@ impl Target {
         reflections: Option<&super::screen_reflection::Target>,
         opacity_side: usize,
     ) -> Result<wgpu::BindGroup, RenderError> {
-        let mut cache = self
-            .lights
-            .lock()
-            .map_err(|_| RenderError::GraphPassMismatch)?;
-        let key = scene.light_key(tlas);
-        if cache.as_ref().is_none_or(|(old, _)| *old != key) {
-            *cache = Some((
-                key,
-                std::array::from_fn(|side| {
+        self.lights.group(
+            scene.light_key(tlas),
+            || {
+                Ok(std::array::from_fn(|side| {
                     scene.create_ambient_light_groups(
                         tlas,
                         soft.map(|soft| (soft, side)),
@@ -654,14 +646,10 @@ impl Target {
                         self.bounce_inputs(side),
                         reflections,
                     )
-                }),
-            ));
-        }
-        Ok(cache
-            .as_ref()
-            .expect("screen-space occlusion light groups")
-            .1[1 - scene.history.write_side()][opacity_side]
-            .clone())
+                }))
+            },
+            |groups| &groups[1 - scene.history.write_side()][opacity_side],
+        )
     }
 }
 
@@ -807,9 +795,7 @@ impl OffscreenTarget {
                 );
             }
             // Light groups bind the history views; rebuild them for the shared pair.
-            if let Ok(mut lights) = target.lights.lock() {
-                *lights = None;
-            }
+            target.lights.invalidate();
         }
     }
 }

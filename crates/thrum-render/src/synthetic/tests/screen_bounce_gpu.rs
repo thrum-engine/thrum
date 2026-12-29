@@ -1,6 +1,7 @@
 //! LIGHTING WP1 on Metal: the screen-space bounce inside the occlusion gather,
 //! with the production forward and screen-space passes.
 use super::*;
+use crate::abi::MaterialRecord;
 use crate::capabilities::{
     AmbientOcclusionMethod::{ScreenSpace, Traced},
     AmbientOcclusionRequest, DeviceProfile, GlobalIlluminationFallback, GlobalIlluminationMethod,

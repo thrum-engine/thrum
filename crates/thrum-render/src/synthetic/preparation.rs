@@ -699,7 +699,7 @@ impl PreparedSynthetic {
             let mut lamps = LampShadows::new(device, queue, method, &instance_layout);
             lamps.update(
                 queue,
-                (&scene.local_lights, &scene.carried),
+                (&scene.local_lights, scene.carried()),
                 scene.view.eye(),
             );
             lamps
@@ -1326,7 +1326,7 @@ impl PreparedSynthetic {
             ray_structure_selection,
             shadow_selection,
             lamp_shadows,
-            still_light_groups: std::sync::Mutex::new(None),
+            still_light_groups: forward::cache::LightCache::new(),
             soft_sun,
             ambient,
             ambient_selection,

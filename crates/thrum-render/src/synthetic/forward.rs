@@ -4,6 +4,7 @@
 
 use super::mesh_arena::MeshId;
 use crate::binding;
+pub(super) mod cache;
 mod light;
 use super::{
     CompiledPass, FeatureEntry, GpuTimings, GraphColorAttachment, GraphDepthAttachment,

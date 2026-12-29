@@ -2,6 +2,7 @@
 //! the light it gives, how it follows a change, and what a cut, a jump, a new device, a discarded
 //! picture and a failed preparation do to it.
 use super::*;
+use crate::abi::MaterialRecord;
 use crate::atmosphere::AtmosphereFrame;
 use crate::capabilities::{
     AmbientOcclusionMethod::ScreenSpace, AmbientOcclusionRequest, DeviceProfile,

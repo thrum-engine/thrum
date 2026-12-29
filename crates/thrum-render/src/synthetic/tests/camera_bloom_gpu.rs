@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
+use crate::abi::MaterialRecord;
 use crate::capabilities::{CameraChainRequest, CameraEffects, DeviceProfile, Recipe};
 use crate::graph::{
     Access, AccessKind, FrameGraph, GraphTextures, PassBody, PassScope, PipelineKey,

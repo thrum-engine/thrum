@@ -430,7 +430,7 @@ impl PictureRows<'_> {
 
     /// Say that what one slot draws in this picture is somebody who carries a lamp, or is worn or held by
     /// them, whether the tick or the picture placed it. The lamp they stand round
-    /// ([`Carrier`](super::Carrier)) shines through it.
+    /// ([`Carrier`](crate::lighting::lamps::Carrier)) shines through it.
     pub fn of_carrier(&mut self, slot: u32) {
         self.carried.push(slot);
     }

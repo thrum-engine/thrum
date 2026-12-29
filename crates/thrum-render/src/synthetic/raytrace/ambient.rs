@@ -1,9 +1,6 @@
 //! Radius-bounded ambient visibility published after submission.
 use crate::light_group as slots;
-use std::{
-    collections::BTreeSet,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeSet, sync::Arc};
 
 use super::{
     super::{
@@ -92,7 +89,7 @@ pub(in crate::synthetic) struct Target {
     uniform: wgpu::Buffer,
     depth: wgpu::BindGroup,
     groups: [[wgpu::BindGroup; 2]; 2],
-    lights: crate::synthetic::LightCache<LightGroups>,
+    lights: crate::synthetic::forward::cache::LightCache<LightGroups>,
 }
 
 impl Target {
@@ -388,15 +385,10 @@ impl Target {
         bounce: impl Fn(usize) -> Option<crate::synthetic::screen_occlusion::BounceInputs<'a>>,
         reflections: Option<&crate::synthetic::screen_reflection::Target>,
     ) -> Result<wgpu::BindGroup, RenderError> {
-        let mut groups = self
-            .lights
-            .lock()
-            .map_err(|_| RenderError::GraphPassMismatch)?;
-        let key = scene.light_key(Some(tlas));
-        if groups.as_ref().is_none_or(|(old, _)| *old != key) {
-            *groups = Some((
-                key,
-                std::array::from_fn(|side| {
+        self.lights.group(
+            scene.light_key(Some(tlas)),
+            || {
+                Ok(std::array::from_fn(|side| {
                     scene
                         .create_ray_light_groups(
                             tlas,
@@ -406,10 +398,10 @@ impl Target {
                             reflections,
                         )
                         .expect("prepared ambient lights")
-                }),
-            ));
-        }
-        Ok(groups.as_ref().expect("ambient light cache").1[history][exposure].clone())
+                }))
+            },
+            |groups| &groups[history][exposure],
+        )
     }
 }
 
@@ -445,7 +437,7 @@ impl SyntheticTargetInputs {
             uniform,
             depth,
             groups,
-            lights: Mutex::new(None),
+            lights: crate::synthetic::forward::cache::LightCache::new(),
         })
     }
 

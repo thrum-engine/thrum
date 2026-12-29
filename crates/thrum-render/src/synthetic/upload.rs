@@ -4,7 +4,21 @@ use std::ops::Range;
 
 use crate::abi::{self, InstanceRecord};
 
-use super::{InstanceUploadReport, RenderError};
+use crate::error::RenderError;
+
+/// Work enqueued for one instance-table update. Bytes count payload sent to
+/// the queue, not driver staging overhead or GPU transfer time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InstanceUploadReport {
+    /// Rows whose packed ABI bytes changed since the preceding submitted view.
+    pub changed_rows: usize,
+    /// Malformed presentation rows kept at their previously valid GPU value.
+    pub dropped_invalid: usize,
+    /// Queue write calls made for this update.
+    pub writes: usize,
+    /// Payload bytes enqueued, including unchanged rows in a full fallback.
+    pub bytes: usize,
+}
 
 const MAX_PARTIAL_WRITES: usize = 64;
 

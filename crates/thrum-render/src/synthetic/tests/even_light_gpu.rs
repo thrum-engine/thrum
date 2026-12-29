@@ -7,6 +7,7 @@ use super::probe_volume_gpu::{
     sky_light,
 };
 use super::*;
+use crate::abi::MaterialRecord;
 use glam::{Mat3, Vec3};
 
 /// The way to a Sun so many degrees up and round.

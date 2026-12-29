@@ -767,21 +767,16 @@ impl PreparedSynthetic {
         tlas: Option<&wgpu::Tlas>,
         side: usize,
     ) -> Result<wgpu::BindGroup, RenderError> {
-        let key = self.light_key(tlas);
-        let mut cached = self
-            .still_light_groups
-            .lock()
-            .map_err(|_| RenderError::GraphPassMismatch)?;
-        if cached.as_ref().is_none_or(|(old, _)| *old != key) {
-            let groups = match tlas {
-                None => self.create_ambient_light_groups(None, None, None, None, None),
+        self.still_light_groups.group(
+            self.light_key(tlas),
+            || match tlas {
+                None => Ok(self.create_ambient_light_groups(None, None, None, None, None)),
                 Some(tlas) => self
                     .create_ray_light_groups(tlas, None, None, None, None)
-                    .ok_or(RenderError::GraphPassMismatch)?,
-            };
-            *cached = Some((key, groups));
-        }
-        Ok(cached.as_ref().expect("camera light groups").1[side].clone())
+                    .ok_or(RenderError::GraphPassMismatch),
+            },
+            |groups| &groups[side],
+        )
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn retained_ray_meshes(&self) -> Option<RetainedRayMeshes> {
