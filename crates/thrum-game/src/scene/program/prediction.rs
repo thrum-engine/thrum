@@ -47,7 +47,9 @@ impl Program {
             }
             if let Some(more) = std::iter::once(&rule.invoke.signature)
                 .chain(rule.conditions.iter().map(|condition| &condition.signature))
-                .find_map(|signature| signature.needs_the_world())
+                .find_map(|signature| {
+                    signature.needs_the_world(|id| crate::physics::Hooks::for_column(id).is_some())
+                })
             {
                 waits.get_or_insert_with(|| (rule.invoke.name, more.to_owned()));
                 continue;

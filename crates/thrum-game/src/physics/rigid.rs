@@ -120,15 +120,14 @@ pub(crate) struct Hooks {
 }
 
 impl Hooks {
-    /// Resolve the body adapter as part of binding a column. The dispatch
-    /// is constant for each monomorphization and links no 3D code in flat builds.
-    pub(crate) fn for_column<T: Data>() -> Option<&'static Self> {
-        if TypeId::of::<T>() == TypeId::of::<Body2d>() {
+    /// The physics adapters know which registered columns take part.
+    pub(crate) fn for_column(id: TypeId) -> Option<&'static Self> {
+        if id == TypeId::of::<Body2d>() {
             const FLAT: Hooks = Hooks::of::<Body2d>();
             return Some(&FLAT);
         }
         #[cfg(not(thrum_flat))]
-        if TypeId::of::<T>() == TypeId::of::<crate::Body3d>() {
+        if id == TypeId::of::<crate::Body3d>() {
             const SOLID: Hooks = Hooks::of::<crate::Body3d>();
             return Some(&SOLID);
         }
@@ -212,7 +211,9 @@ static TWO: Hooks = Hooks::of::<Body2d>();
 /// The bodies of a game with these components. Those in 2D are always among them, since a
 /// polygon collider is refused where it has no body.
 pub(crate) fn bodies(columns: &[Column]) -> impl Iterator<Item = &'static Hooks> + '_ {
-    let named = columns.iter().filter_map(|column| column.rigid);
+    let named = columns
+        .iter()
+        .filter_map(|column| Hooks::for_column(column.type_id));
     std::iter::once(&TWO).chain(named.filter(|hooks| hooks.collider_id != TWO.collider_id))
 }
 

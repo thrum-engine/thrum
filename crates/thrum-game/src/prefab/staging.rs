@@ -2,78 +2,11 @@ use std::{any::Any, collections::HashMap, sync::Mutex};
 
 use thrum_core::sim::{EntityWriter, RegisteredWorldError};
 
-use crate::{Component, Data, Entity, Result, data::Stored, rule::access::Column};
+use crate::{Component, Entity, Result, rule::access::Column};
 
 use super::{Field, FieldTweak, PlacementEdits, Prepared, SpawnPatches};
 
-pub(crate) trait StagedColumn: Send + Sync {
-    fn column(&self) -> Column;
-    fn append(&mut self, entity: Entity, value: &dyn Any);
-    fn get(&self, entity: Entity) -> Option<&dyn Any>;
-    fn fill(
-        &self,
-        entity: Entity,
-        writer: &mut EntityWriter<'_>,
-    ) -> std::result::Result<(), RegisteredWorldError>;
-    fn clear(&mut self);
-    fn reserve(&mut self, capacity: usize);
-}
-
-pub(crate) struct Values<T>(Vec<(Entity, T)>);
-
-impl<T: Data> Values<T> {
-    pub(crate) fn allocate(capacity: usize) -> Box<dyn StagedColumn> {
-        Box::new(Self(Vec::with_capacity(capacity)))
-    }
-
-    fn index(&self, entity: Entity) -> Option<usize> {
-        self.0.binary_search_by_key(&entity, |row| row.0).ok()
-    }
-}
-
-impl<T: Data> StagedColumn for Values<T> {
-    fn column(&self) -> Column {
-        Column::of::<T>()
-    }
-
-    fn append(&mut self, entity: Entity, value: &dyn Any) {
-        let value = value
-            .downcast_ref::<T>()
-            .expect("staging column type")
-            .clone();
-        if let Some(last) = self.0.last_mut()
-            && last.0 == entity
-        {
-            last.1 = value;
-        } else {
-            self.0.push((entity, value));
-        }
-    }
-
-    fn get(&self, entity: Entity) -> Option<&dyn Any> {
-        self.index(entity)
-            .map(|index| -> &dyn Any { &self.0[index].1 })
-    }
-
-    fn fill(
-        &self,
-        entity: Entity,
-        writer: &mut EntityWriter<'_>,
-    ) -> std::result::Result<(), RegisteredWorldError> {
-        if let Some(index) = self.index(entity) {
-            writer.add(Stored(self.0[index].1.clone()))?;
-        }
-        Ok(())
-    }
-
-    fn clear(&mut self) {
-        self.0.clear();
-    }
-
-    fn reserve(&mut self, capacity: usize) {
-        self.0.reserve(capacity.saturating_sub(self.0.len()));
-    }
-}
+use crate::definition::column::StagedColumn;
 
 #[derive(Default)]
 pub(crate) struct Staging {

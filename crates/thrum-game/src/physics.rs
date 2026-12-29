@@ -40,6 +40,7 @@ use crate::{
 
 mod rigid;
 
+#[cfg(feature = "multiplayer")]
 pub(crate) use rigid::Hooks;
 pub(crate) use rigid::{
     Change, MOVED, Moved, Rigid, SETTINGS, Seat, bodies, note_written, refused,

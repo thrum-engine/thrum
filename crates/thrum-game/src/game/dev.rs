@@ -1834,8 +1834,16 @@ impl TestGame {
                 let (entity, handle) = self.dev_entity(entity)?;
                 let program = self.definition.program();
                 let mut names = crate::ids::layer::EditNames::new(&program.content.prefabs);
-                let replace = (self.dev_column(name)?.edit)(
-                    &program.content,
+                let column = self.dev_column(name)?;
+                if column.type_id == std::any::TypeId::of::<crate::Player>()
+                    || column.type_id == std::any::TypeId::of::<Origin>()
+                {
+                    return Err(Error::invalid(
+                        crate::names::presented(column.name),
+                        "the engine owns that component",
+                    ));
+                }
+                let replace = (column.edit)(
                     &mut names,
                     self.session.world().authority().bindings(),
                     &self.session.world().read(),
@@ -1843,6 +1851,9 @@ impl TestGame {
                     field,
                     value,
                 )?;
+                program.content.check_value(replace.as_ref(), || {
+                    crate::names::presented(column.name).into_owned()
+                })?;
                 Ok(WorldEdit::Component(entity, replace, names.layers))
             }
             DevEdit::Resource { name, field, value } => self.dev_resource_edit(name, field, value),

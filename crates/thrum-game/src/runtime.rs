@@ -1375,24 +1375,13 @@ impl Candidate {
 }
 
 #[cfg(feature = "dev")]
-pub(crate) trait ComponentEdit: Send + Sync {
-    fn apply(&self, entity: Entity, changes: &mut crate::entity::Changes);
-}
-
-#[cfg(feature = "dev")]
-pub(crate) struct SetComponent<T>(pub(crate) T);
-
-#[cfg(feature = "dev")]
-impl<T: Data> ComponentEdit for SetComponent<T> {
-    fn apply(&self, entity: Entity, changes: &mut crate::entity::Changes) {
-        changes.dev_set(entity, self.0.clone());
-    }
-}
-
-#[cfg(feature = "dev")]
 #[derive(Clone)]
 pub(crate) enum WorldEdit {
-    Component(Entity, Arc<dyn ComponentEdit>, Vec<String>),
+    Component(
+        Entity,
+        Arc<dyn crate::definition::column::PreparedComponent>,
+        Vec<String>,
+    ),
     Resource(ValueRef, Vec<String>),
     Spawn(Arc<crate::prefab::Prepared>),
     Despawn(Entity),

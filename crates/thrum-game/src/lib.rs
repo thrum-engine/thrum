@@ -20,6 +20,7 @@ extern crate self as thrum;
 mod choice;
 mod content;
 mod data;
+mod definition;
 #[cfg(feature = "dev")]
 mod dev;
 #[cfg(not(thrum_flat))]

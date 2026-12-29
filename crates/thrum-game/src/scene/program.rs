@@ -1486,7 +1486,7 @@ impl Program {
         changes.prepare_player_edits(call.candidate, &entities, world.capacity());
         let result = (|| {
             match edit {
-                WorldEdit::Component(entity, value, _) => value.apply(*entity, &mut changes),
+                WorldEdit::Component(entity, value, _) => changes.dev_set(*entity, value.as_ref()),
                 WorldEdit::Spawn(prefab) => changes.dev_spawn(prefab)?,
                 WorldEdit::Despawn(entity) => {
                     if !changes.retire(*entity) {

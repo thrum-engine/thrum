@@ -6,16 +6,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+pub(crate) use crate::definition::column::QueuedComponent;
+use crate::definition::column::{ComponentChange, add};
 #[cfg(feature = "dev")]
 use crate::ids::location::Made;
 use crate::{Data, Entity, physics::Change as BodyChange, save::kept::component};
 
-use thrum_core::{
-    Handle,
-    sim::{
-        ComponentWrite, Edit, EditWriter, EntityWriter, RegisteredWorldError, RuleBarrier,
-        StructuralPermit, WorldRead,
-    },
+use thrum_core::sim::{
+    Edit, EditWriter, EntityWriter, RegisteredWorldError, RuleBarrier, StructuralPermit, WorldRead,
 };
 
 use crate::{
@@ -74,15 +72,6 @@ impl SpawnValue for () {
     }
     fn columns(&self, _: &mut dyn FnMut(Column)) {}
     fn fields(&self, _: &mut dyn FnMut(&dyn crate::prefab::Field)) {}
-}
-
-/// Give an entity that is being born a component. One that nothing in the game reads has no column to
-/// lie in, and [`Changes::check`] has told the maker of it.
-fn add<T: Data>(writer: &mut EntityWriter<'_>, value: T) -> Written {
-    match writer.add(Stored(value)) {
-        Ok(_) | Err(RegisteredWorldError::UnregisteredComponent) => Ok(()),
-        Err(error) => Err(error),
-    }
 }
 
 macro_rules! bundle {
@@ -215,8 +204,16 @@ impl Changes {
         }
     }
 
-    pub(crate) fn dev_set<T: Data>(&mut self, entity: Entity, value: T) {
-        self.set_explicit(entity, ComponentChange(Some(Stored(value))));
+    pub(crate) fn dev_set(
+        &mut self,
+        entity: Entity,
+        value: &dyn crate::definition::column::PreparedComponent,
+    ) {
+        // The admission holds exactly one structural edit on a live entity.
+        debug_assert!(self.sets.is_empty() && self.spawns.is_empty() && !self.has_moves);
+        let change = value.prepare(&mut self.pool.lock().expect("structural edit pool").components);
+        self.set_index.insert((entity, value.id()), self.sets.len());
+        self.sets.push((entity, change));
     }
 
     pub(crate) fn dev_spawn(&mut self, prefab: &Arc<Prepared>) -> Result {
@@ -952,69 +949,6 @@ fn capacity_error(rule: &str) -> Error {
     )
 }
 
-pub(crate) trait QueuedComponent: Send + Sync {
-    fn as_any_mut(&mut self) -> &mut dyn Any;
-    fn column(&self) -> Column;
-    fn any(&self) -> &dyn Any;
-    fn value(&self) -> Option<&dyn Any>;
-    fn edit(
-        &self,
-        world: &WorldRead<'_>,
-        handle: Handle,
-        bindings: &Bindings,
-    ) -> Option<ComponentWrite>;
-    /// Give an entity that is being born the new value, if there is one.
-    fn fill(&self, writer: &mut EntityWriter<'_>) -> Written;
-}
-
-type Written = core::result::Result<(), RegisteredWorldError>;
-
-struct ComponentChange<T: Data>(Option<Stored<T>>);
-
-impl<T: Data> QueuedComponent for ComponentChange<T> {
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
-    fn column(&self) -> Column {
-        Column::of::<T>()
-    }
-    fn value(&self) -> Option<&dyn Any> {
-        self.0.as_ref().map(|value| -> &dyn Any { value })
-    }
-
-    fn any(&self) -> &dyn Any {
-        self.0
-            .as_ref()
-            .expect("only insert and replace use the value")
-    }
-    fn edit(
-        &self,
-        world: &WorldRead<'_>,
-        handle: Handle,
-        bindings: &Bindings,
-    ) -> Option<ComponentWrite> {
-        let permit = bindings.write::<T>();
-        let present = world.has_component(handle, self.column().key);
-        match (&self.0, present) {
-            (Some(next), true) => {
-                let unchanged = world
-                    .with(bindings.read::<T>(), handle, |current| current == next)
-                    .expect("registered component on a live entity");
-                (!unchanged).then(|| ComponentWrite::replace(permit, handle))
-            }
-            (Some(_), false) => Some(ComponentWrite::insert(permit, handle)),
-            (None, true) => Some(ComponentWrite::remove(permit, handle)),
-            (None, false) => None,
-        }
-    }
-    fn fill(&self, writer: &mut EntityWriter<'_>) -> Written {
-        if let Some(Stored(value)) = &self.0 {
-            add(writer, value.clone())?;
-        }
-        Ok(())
-    }
-}
-
 // SAFETY: This adapter only lends its own scratch and acquires no column loans.
 #[expect(unsafe_code, reason = "trusted SDK parameter adapter")]
 unsafe impl Param for Entities<'_> {
@@ -1184,20 +1118,7 @@ impl EditPool {
     }
 
     fn component<T: Data>(&mut self, value: ComponentChange<T>) -> Box<dyn QueuedComponent> {
-        if let Some(index) = self
-            .components
-            .iter_mut()
-            .position(|edit| edit.as_any_mut().is::<ComponentChange<T>>())
-        {
-            let mut edit = self.components.swap_remove(index);
-            *edit
-                .as_any_mut()
-                .downcast_mut::<ComponentChange<T>>()
-                .expect("same component type") = value;
-            edit
-        } else {
-            Box::new(value)
-        }
+        value.pooled(&mut self.components)
     }
 }
 
