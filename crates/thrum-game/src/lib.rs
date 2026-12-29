@@ -133,8 +133,8 @@ pub use frame::{
     OverView, Panel, ShownText, Size, Skin, SlotView, Style, Theme, Words,
 };
 pub use game::{
-    Game, LocalPlayers, NewGame, Playtest, PlaytestNumber, Recording, RulesModule, Split, TestGame,
-    TestPad, TestPlayer, TestScreen, TestSetup,
+    BotTurn, Game, LocalPlayers, NewGame, Playtest, PlaytestNumber, Recording, RulesModule, Split,
+    TestGame, TestPad, TestPlayer, TestScreen, TestSetup,
 };
 #[cfg(feature = "multiplayer")]
 pub use game::{

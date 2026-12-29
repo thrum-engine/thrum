@@ -110,11 +110,11 @@ use rules::{Ground, Home, Legs, Path, Stepped, Walker};
 fn walk_home(test: &mut Playtest) {
     test.lasts(seconds(4));
     let mut pace = Num::ONE;
-    test.bot(move |game, random| {
-        if random.chance(num(0.1)) {
-            pace = random.between(num(0.5), num(1.0));
+    test.turn(move |mut turn| {
+        if turn.random().chance(num(0.1)) {
+            pace = turn.random().between(num(0.5), num(1.0));
         }
-        game.steer(Legs::WALK, pace);
+        turn.controls().steer(Legs::WALK, pace);
         Ok(())
     });
     measure(test);

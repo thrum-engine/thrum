@@ -15,7 +15,17 @@ mod explore;
 #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
 mod worker;
 
-type Bot = Box<dyn FnMut(&mut TestGame, &mut Random) -> Result>;
+mod turn;
+type LegacyBot = Box<dyn FnMut(&mut TestGame, &mut Random) -> Result>;
+
+#[cfg_attr(
+    any(not(feature = "dev"), target_arch = "wasm32"),
+    expect(dead_code, reason = "only a native worker plays the scenario")
+)]
+enum Bot {
+    Legacy(LegacyBot),
+    Turn(Box<dyn FnMut(super::BotTurn<'_>) -> Result>),
+}
 type Condition = Box<dyn Fn(&TestGame) -> Result<bool>>;
 type Reading = Box<dyn Fn(&TestGame) -> Result<Option<f64>>>;
 
@@ -99,12 +109,8 @@ enum Source {
     Goal { met: Condition, reached: bool },
     /// Read once, when the play is over.
     Last(Reading),
-    /// Events so far. The function returns how many are waiting to be read.
-    Events {
-        waiting: fn(&TestGame) -> usize,
-        before: usize,
-        count: u64,
-    },
+    /// One registered count of fresh emissions, including the first entry.
+    Events(std::any::TypeId),
     /// Times the condition has become true.
     Times {
         met: Condition,
@@ -213,6 +219,24 @@ impl Playtest {
         self.lasts = time.into();
     }
 
+    /// Work a player's controls without authority to step, rewind or edit the game.
+    /// Each turn can read the previous tick's events. Unread events expire when the turn ends.
+    ///
+    /// ```
+    /// use thrum::{Playtest, prelude::*};
+    /// #[derive(Actions)]
+    /// struct Run { #[bind(Key::Space)] jump: Button }
+    /// fn jump(test: &mut Playtest) {
+    ///     test.turn(|mut turn| {
+    ///         if turn.random().below(6) == 0 { turn.controls().press(Run::JUMP); }
+    ///         Ok(())
+    ///     });
+    /// }
+    /// ```
+    pub fn turn(&mut self, play: impl FnMut(super::BotTurn<'_>) -> Result + 'static) {
+        self.bot = Some(Bot::Turn(Box::new(play)));
+    }
+
     /// Let this bot play. It runs before every tick, reads the game and works its controls.
     ///
     /// The bot plays as a person does, through [`TestGame::press`], [`TestGame::hold`],
@@ -236,7 +260,7 @@ impl Playtest {
     /// }
     /// ```
     pub fn bot(&mut self, play: impl FnMut(&mut TestGame, &mut Random) -> Result + 'static) {
-        self.bot = Some(Box::new(play));
+        self.bot = Some(Bot::Legacy(Box::new(play)));
     }
 
     /// Play the input of a run recorded with `thrum run --record best.thrum-rec`, from the scene it
@@ -334,11 +358,7 @@ impl Playtest {
     /// fn rooftops(test: &mut Playtest) { test.count::<Jumped>("jumps"); }
     /// ```
     pub fn count<E: Event>(&mut self, name: impl Into<String>) -> &mut PlaytestNumber {
-        let events = Source::Events {
-            waiting: |game| game.session.world.authority.events.read::<E>().len(),
-            before: 0,
-            count: 0,
-        };
+        let events = Source::Events(std::any::TypeId::of::<E>());
         self.read(name, events)
     }
 

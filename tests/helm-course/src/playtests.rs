@@ -11,11 +11,9 @@ pub const STEERED_TICKS: u64 = 6;
 /// Steer right for six ticks, let go, and see whether the ship comes to rest on the mark.
 pub fn reach_the_mark(test: &mut Playtest) {
     test.lasts(seconds(2));
-    test.bot(|game, _| {
-        game.steer(
-            Pilot::STEER,
-            i32::from(game.committed_tick() < STEERED_TICKS),
-        );
+    test.turn(|mut turn| {
+        let steering = i32::from(turn.committed_tick() < STEERED_TICKS);
+        turn.controls().steer(Pilot::STEER, steering);
         Ok(())
     });
     test.goal("settled", |game| {

@@ -70,7 +70,7 @@ impl TestGame {
         self.presentation.screen.outbox.get_mut().clear();
         self.presentation.screen.reset_pose_cuts();
         self.presentation.screen.drop_kicks();
-        self.session.world.authority.events.clear();
+        self.session.inbox.clear();
         if let Some(events) = &mut self.presentation.frames_events {
             *events = crate::frame::events::EventRing::default();
             let none = events.counts_through(None);

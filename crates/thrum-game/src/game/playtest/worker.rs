@@ -18,7 +18,7 @@ use thrum_playtest::protocol::{
     Answer, BEAT, Better, End, Failure, FailureKind, MARK, Measure, Offered, Play, Settings, Trial,
 };
 
-use super::{Playtest, PlaytestNumber, Scenario, Source};
+use super::{Bot, Playtest, PlaytestNumber, Scenario, Source};
 use crate::{
     Error, Random, Result,
     game::{Game, TestGame, recording::Hands, restart},
@@ -235,6 +235,14 @@ impl Game {
         // Each trial already occupies a worker. Install before both ordinary
         // scene entry and playback so neither can wake another crew.
         self.crew = Some(thrum_core::sim::CrewPolicy::Serial);
+        let count = test
+            .numbers
+            .iter()
+            .filter_map(|number| match number.source {
+                Source::Events(kind) => Some(kind),
+                _ => None,
+            });
+        self.mode = crate::game::SessionMode::trial(count, test.bot.is_some());
         let (changed, _) = self.with_settings(settings)?;
         let set = !changed.is_empty();
         self.description.resources.extend(changed);
@@ -294,7 +302,19 @@ impl Playtest {
         chances: &mut Random,
         hands: &mut Option<Hands>,
     ) -> std::result::Result<Option<End>, Broken> {
-        if let Some(bot) = &mut self.bot {
+        if let Some(Bot::Turn(bot)) = &mut self.bot {
+            let player = world.first_here();
+            let session = &mut world.session;
+            bot(crate::BotTurn {
+                queries: session.world.queries(&session.inputs.roster),
+                controls: crate::TestPlayer::for_bot(&mut session.sampler, player),
+                inbox: &mut session.inbox,
+                random: chances,
+            })
+            .map_err(by("the bot"))?;
+            session.inbox.clear();
+        }
+        if let Some(Bot::Legacy(bot)) = &mut self.bot {
             let before = (world.committed_tick(), world.session.record.edits);
             bot(world, chances).map_err(by("the bot"))?;
             if (world.committed_tick(), world.session.record.edits) != before {
@@ -303,14 +323,6 @@ impl Playtest {
                     "it changed the world or stepped it. A bot only reads the game and works its controls",
                 );
                 return Err(by("the bot")(why));
-            }
-        }
-        for number in &mut self.numbers {
-            if let Source::Events {
-                waiting, before, ..
-            } = &mut number.source
-            {
-                *before = waiting(world);
             }
         }
         match hands {
@@ -348,19 +360,12 @@ impl PlaytestNumber {
                 *reached = met(world)?;
                 return Ok(reached.then(|| End::Goal(self.name.clone())));
             }
-            Source::Events {
-                waiting,
-                before,
-                count,
-            } => {
-                *count += waiting(world).saturating_sub(*before) as u64;
-            }
             Source::Times { met, held, count } => {
                 let holds = met(world)?;
                 *count += u64::from(holds && !*held);
                 *held = holds;
             }
-            Source::Last(_) => {}
+            Source::Last(_) | Source::Events(_) => {}
         }
         Ok(None)
     }
@@ -374,7 +379,8 @@ impl PlaytestNumber {
         let value = match self.source {
             Source::Goal { reached, .. } => Some(f64::from(u8::from(reached))),
             Source::Last(read) => read(world).map_err(by(self.name.as_str()))?,
-            Source::Events { count, .. } | Source::Times { count, .. } => Some(count as f64),
+            Source::Events(kind) => Some(world.session.mode.count(kind) as f64),
+            Source::Times { count, .. } => Some(count as f64),
         };
         Ok(Measure {
             name: self.name,
@@ -505,6 +511,79 @@ pub(super) fn unread(why: &serde_json::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::{Game, Playtest, Settings};
+
+    #[derive(crate::Event)]
+    struct Bell([u64; 32]);
+
+    fn ring(mut events: crate::Emit<'_, Bell>) {
+        events.send(Bell([17; 32]));
+    }
+
+    fn counted() -> (f64, usize) {
+        let game = Game::new("Clock")
+            .max_entities(1)
+            .scene(|scene: &mut crate::Scene| {
+                scene.on_enter(ring);
+                scene.rules(ring);
+            });
+        let mut test = Playtest::bare(17);
+        test.count::<Bell>("chimes");
+        let (mut world, mut hands) = game.start_play(&mut test, &Settings::new()).unwrap();
+        let mut random = crate::Random::for_bot(17);
+        for _ in 0..1024 {
+            assert!(matches!(
+                test.step(&mut world, &mut random, &mut hands),
+                Ok(None)
+            ));
+        }
+        let count = test
+            .numbers
+            .pop()
+            .unwrap()
+            .at_end(&world)
+            .ok()
+            .unwrap()
+            .value
+            .unwrap();
+        let retained_trial_event_bytes = world.events::<Bell>().len() * size_of::<Bell>();
+        (count, retained_trial_event_bytes)
+    }
+
+    #[test]
+    fn trial_counts_from_the_first_scene_entry() {
+        assert_eq!(counted().0, 1025.0);
+    }
+
+    #[test]
+    fn trial_without_a_reader_retains_no_unread_event_bytes() {
+        assert_eq!(counted().1, 0);
+    }
+
+    #[test]
+    fn reading_a_bot_inbox_does_not_consume_a_counter() {
+        let game = Game::new("One reader").scene(|scene: &mut crate::Scene| {
+            scene.on_enter(ring);
+            scene.rules(ring);
+        });
+        let mut test = Playtest::bare(1);
+        test.turn(|mut turn| {
+            if turn.committed_tick() != 1 {
+                assert_eq!(turn.events::<Bell>().len(), 1);
+            }
+            Ok(())
+        });
+        test.count::<Bell>("chimes");
+        let (mut world, mut hands) = game.start_play(&mut test, &Settings::new()).unwrap();
+        let mut random = crate::Random::for_bot(1);
+        for _ in 0..12 {
+            assert!(matches!(
+                test.step(&mut world, &mut random, &mut hands),
+                Ok(None)
+            ));
+        }
+        let count = test.numbers.pop().unwrap().at_end(&world).ok().unwrap();
+        assert_eq!(count.value, Some(13.0));
+    }
 
     #[test]
     fn a_trial_borrows_no_helpers() {

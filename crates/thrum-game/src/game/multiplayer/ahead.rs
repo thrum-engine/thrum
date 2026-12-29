@@ -297,12 +297,7 @@ impl MatchWorld {
             .predicted_events
             .certain(&events, |_| 0);
         if !self.game.session.hosted {
-            self.game
-                .session
-                .world
-                .authority
-                .events
-                .collect(&mut events);
+            self.game.session.inbox.collect(&mut events);
         }
         true
     }

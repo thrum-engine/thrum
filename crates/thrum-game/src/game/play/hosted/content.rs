@@ -36,7 +36,7 @@ pub(super) fn ready(
         game.step()?;
     }
     game.session.hosted = true;
-    game.session.world.authority.events.clear();
+    game.session.inbox.clear();
     Ok(())
 }
 

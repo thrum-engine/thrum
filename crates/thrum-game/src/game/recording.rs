@@ -1044,6 +1044,7 @@ impl Game {
         let carry = reading(&run.actions, part.as_ref(), maps);
         // A recording with no commit is a playback too, so a trace of its root still knows which
         // rules made it.
+        game.session.mode = super::SessionMode::Replay;
         game.session.record.playback = Some(Playback {
             compare,
             rules: run.rules,
@@ -1157,6 +1158,7 @@ impl TestGame {
                 .sampler
                 .resume(&self.session.world.authority.state.input);
             self.session.record.replay_finished = true;
+            self.session.mode = super::SessionMode::Solo;
         }
         Ok(())
     }

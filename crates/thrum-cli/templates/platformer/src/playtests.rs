@@ -9,16 +9,19 @@ use crate::rules::*;
 pub fn rooftops(test: &mut Playtest) {
     test.lasts(seconds(10));
     let mut leap = num(13.0);
-    test.bot(move |game, random| {
-        let x = place(game)?.x;
-        game.steer(Controls::RUN, 1);
+    test.turn(move |mut turn| {
+        let x = turn
+            .get::<Transform2d>(turn.character(Player::FIRST)?)?
+            .position
+            .x;
+        turn.controls().steer(Controls::RUN, 1);
         if x < 11 {
-            leap = random.between(num(11.0), num(14.5));
+            leap = turn.random().between(num(11.0), num(14.5));
         }
         if x > leap && x < 17 {
-            game.hold(Controls::JUMP);
+            turn.controls().hold(Controls::JUMP);
         } else {
-            game.release(Controls::JUMP);
+            turn.controls().release(Controls::JUMP);
         }
         Ok(())
     });

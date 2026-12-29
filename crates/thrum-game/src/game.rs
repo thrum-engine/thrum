@@ -22,13 +22,12 @@ use crate::{
     prefab::{Authored, Catalog, Fields},
     rule::{
         Invocation, ReadContextParts, RuleFunction, RuleNames, RuleOrigin, RuleShape,
-        access::{self, Column},
+        access::{Bindings, Column},
         params::Context,
-        query::matching,
     },
     runtime::{
-        Authority, Candidate, EventBuffers, Operation, State, Transition, ValueRef,
-        collect_entities, history_error, operation_result,
+        Authority, Candidate, EventBuffers, Operation, State, Transition, ValueRef, history_error,
+        operation_result,
     },
     scene::{Definition, Names, Program, SceneDescription, SceneNames},
     settings::For,
@@ -37,6 +36,8 @@ use crate::{
 const DEFAULT_HISTORY: NonZeroUsize = NonZeroUsize::new(512).expect("positive history");
 
 mod assets;
+mod session;
+use session::SessionMode;
 #[cfg(not(thrum_flat))]
 pub(crate) mod figures;
 #[doc(hidden)]
@@ -83,6 +84,7 @@ pub use multiplayer::{
 };
 mod playtest;
 pub use playtest::{Measured, Playtest, PlaytestNumber};
+mod queries;
 pub(crate) mod recording;
 pub use recording::Recording;
 #[cfg(thrum_play)]
@@ -214,6 +216,7 @@ struct Description {
 #[must_use]
 pub struct Game {
     description: Description,
+    mode: SessionMode,
     crew: Option<CrewPolicy>,
     first: fn() -> ValueRef,
 }
@@ -880,7 +883,6 @@ impl Game {
             #[cfg(feature = "dev")]
             profile: None,
             state,
-            events: EventBuffers::default(),
             operation: Operation::Start(index, value),
             program: Arc::new(program),
             bound,
@@ -969,6 +971,8 @@ impl Game {
             }
             _ => {}
         }
+        let mut mode = self.mode;
+        let mut inbox = EventBuffers::default();
         if !installed_image {
             runtime.publish_initial(&mut authority, &mut candidate);
             runtime
@@ -995,7 +999,11 @@ impl Game {
                     Keep::After(&|_| 0),
                 );
             }
-            authority.events.collect(&mut candidate.events);
+            if mode.deliver(candidate.events.lengths()) {
+                inbox.collect(&mut candidate.events);
+            } else {
+                candidate.events.clear();
+            }
             authority.operation = Operation::Tick;
         }
         let history = RuntimeHistory::new(&runtime, &authority, history_ticks);
@@ -1046,6 +1054,8 @@ impl Game {
         let program = Arc::clone(&authority.program);
         let mut game = TestGame {
             session: RunSession {
+                mode,
+                inbox,
                 restart_warning: if installed_image {
                     None
                 } else {
@@ -1327,6 +1337,7 @@ impl NewGame {
         self.0.scene(description);
         Game {
             description: self.0,
+            mode: SessionMode::Solo,
             crew: None,
             first: || Arc::new(S::first_value()),
         }
@@ -1643,6 +1654,32 @@ struct WorldRun {
     history_ticks: NonZeroUsize,
 }
 
+/// Immutable facts shared by a test and a bot. No edit, history or advance capability.
+struct Queries<'a> {
+    state: &'a State,
+    runtime: &'a GameRuntime<Authority>,
+    bindings: &'a Bindings,
+    program: &'a Program,
+    seats: &'a [RosterChange],
+}
+
+/// One turn of a playtest bot, before input is admitted.
+///
+/// Only its own controls, inbox and random stream can change.
+///
+/// ```
+/// fn wait(turn: thrum::BotTurn<'_>) -> thrum::Result {
+///     let _tick = turn.committed_tick();
+///     Ok(())
+/// }
+/// ```
+pub struct BotTurn<'a> {
+    queries: Queries<'a>,
+    controls: TestPlayer<'a>,
+    inbox: &'a mut EventBuffers,
+    random: &'a mut crate::Random,
+}
+
 /// The recording and playback cursors for one branch of this run.
 struct RecordingState {
     #[cfg(feature = "dev")]
@@ -1682,6 +1719,8 @@ struct SaveCoordinator {
 
 /// Owns admission, rewind, persistence and the mode in which a world advances.
 struct RunSession {
+    mode: SessionMode,
+    inbox: EventBuffers,
     restart_warning: Option<String>,
     /// The scene entry whose standing 3D level this code's own was refused in place of, and the
     /// level the standing one was last brought up to.
@@ -1855,11 +1894,10 @@ impl TestGame {
     /// ```
     #[cfg(not(thrum_flat))]
     pub fn level3d(&self) -> crate::Level3d<'_> {
-        let state = &self.session.world.authority.state;
-        state.level3d.view(
-            None,
-            crate::Num::ratio(1, u64::from(self.definition.program.rate())),
-        )
+        self.session
+            .world
+            .queries(&self.session.inputs.roster)
+            .level3d()
     }
 
     /// Count the fixed collision builds during this test run.
@@ -2259,24 +2297,10 @@ impl TestGame {
     /// assert!(game.character(Player::FIRST).is_err());
     /// ```
     pub fn character(&self, player: crate::Player) -> Result<Entity> {
-        self.players().character(player).ok_or_else(|| {
-            let cause = if self.players().status(player) != crate::PlayerStatus::Gone {
-                "the player has no character"
-            } else if self.session.inputs.roster.iter().any(|change| {
-                matches!(change,
-                RosterChange::Join { seat, .. } if *seat == player.seat())
-            }) {
-                "the player is still joining"
-            } else {
-                "no such player is here"
-            };
-            Error::refused(
-                "T0507",
-                format!("{player:?}"),
-                cause,
-                "Use a current player with a spawned character.",
-            )
-        })
+        self.session
+            .world
+            .queries(&self.session.inputs.roster)
+            .character(player)
     }
 
     /// Re-admit one retained tick after rewinding.
@@ -2345,13 +2369,15 @@ impl TestGame {
             .discard_prefix::<crate::CharacterSpawned>(
                 self.session.world.candidate.carried_arrivals,
             );
-        if self.session.hosted {
+        let read = self
+            .session
+            .mode
+            .deliver(self.session.world.candidate.events.lengths());
+        if self.session.hosted || !read {
             self.session.world.candidate.events.clear();
         } else {
             self.session
-                .world
-                .authority
-                .events
+                .inbox
                 .collect(&mut self.session.world.candidate.events);
         }
     }
@@ -2505,7 +2531,7 @@ impl TestGame {
         self.presentation.screen.speaker.get_mut().drop_travelling();
         self.presentation.screen.drop_kicks();
         self.record_pose_cuts();
-        self.session.world.authority.events.clear();
+        self.session.inbox.clear();
         if let Some(events) = &mut self.presentation.frames_events {
             let tick = self.session.world.runtime.tick();
             let lost_counts = events.truncate(tick);
@@ -2646,29 +2672,10 @@ impl TestGame {
     /// # Errors
     /// The entity is gone or the component is absent.
     pub fn get<T: Component>(&self, entity: Entity) -> Result<T> {
-        let world = self.session.world.runtime.read();
-        let column = Column::of::<T>();
-        if let Some(handle) = world.handle(entity.stable())
-            && world.has_component(handle, column.key)
-        {
-            return world
-                .with(
-                    self.session.world.authority.bindings().read::<T>(),
-                    handle,
-                    |stored| stored.0,
-                )
-                .map_err(|error| Error::invalid(format!("entity {entity}"), error.to_string()));
-        }
-        if self.is_unread(column) {
-            let subject = format!("{entity:?} and {}", crate::scene::check::short(column.name));
-            return Err(access::never_kept("T0502", subject, column));
-        }
-        Err(Error::refused(
-            "T0502",
-            format!("entity {entity} and {}", type_name::<T>()),
-            "entity is gone or lacks the component",
-            "Use a live entity that holds the requested component.",
-        ))
+        self.session
+            .world
+            .queries(&self.session.inputs.roster)
+            .get::<T>(entity)
     }
 
     #[doc = harness_example!("Read a copy of a resource in the current world.", "assert_eq!(game.resource::<Score>().unwrap().0, 0);")]
@@ -2677,18 +2684,8 @@ impl TestGame {
     pub fn resource<T: Data>(&self) -> Result<T> {
         self.session
             .world
-            .authority
-            .state
+            .queries(&self.session.inputs.roster)
             .resource::<T>()
-            .cloned()
-            .ok_or_else(|| {
-                Error::refused(
-                    "T0201",
-                    type_name::<T>(),
-                    "this world does not provide the resource",
-                    "Register the value with Game::resource or scene.resource.",
-                )
-            })
     }
 
     #[doc = harness_example!("Change a registered resource at the current tick.", "game.set_resource(Score(2)).unwrap();", "assert_eq!(game.resource::<Score>().unwrap().0, 2);")]
@@ -2710,10 +2707,10 @@ impl TestGame {
 
     #[doc = harness_example!("Find all matching live entities in spawn order.", "let a = game.spawn((Health(3),)).unwrap();", "let b = game.spawn((Health(5),)).unwrap();", "assert_eq!(game.find::<With<Health>>(), [a, b]);")]
     pub fn find<F: Filter>(&self) -> Vec<Entity> {
-        let world = self.session.world.runtime.read();
-        let mut entities = Vec::new();
-        collect_entities(&world, &mut entities);
-        matching::<F>(&world, &entities, &self.session.world.authority.state.tree)
+        self.session
+            .world
+            .queries(&self.session.inputs.roster)
+            .find::<F>()
     }
 
     #[doc = harness_example!("Count live entities that match a filter.", "game.spawn((Health(3),)).unwrap();", "assert_eq!(game.count::<With<Health>>(), 1);")]
@@ -2721,35 +2718,14 @@ impl TestGame {
         u32::try_from(self.find::<F>().len()).unwrap_or(u32::MAX)
     }
 
-    /// Whether nothing in the game reads a component, so that the world leaves it out.
-    fn is_unread(&self, column: Column) -> bool {
-        let known = &self.definition.program.columns;
-        !known.iter().any(|known| known.key == column.key)
-    }
-
     #[doc = harness_example!("Find the sole entity that matches a filter.", "let entity = game.spawn((Health(3),)).unwrap();", "assert_eq!(game.single::<With<Health>>().unwrap(), entity);")]
     /// # Errors
     /// The filter matches zero entities or more than one.
     pub fn single<F: Filter>(&self) -> Result<Entity> {
-        let entities = self.find::<F>();
-        if let [entity] = entities.as_slice() {
-            return Ok(*entity);
-        }
-        let mut asked = access::Projection::default();
-        F::describe(&mut asked);
-        if let Some(column) = asked.present.iter().find(|column| self.is_unread(**column)) {
-            return Err(access::never_kept(
-                "T0304",
-                type_name::<F>().to_owned(),
-                *column,
-            ));
-        }
-        Err(Error::refused(
-            "T0304",
-            type_name::<F>(),
-            format!("Single matched {} entities", entities.len()),
-            "Ensure that exactly one entity matches, or use find.",
-        ))
+        self.session
+            .world
+            .queries(&self.session.inputs.roster)
+            .single::<F>()
     }
 
     #[doc = harness_example!("Read the current phase's typed value.", "assert_eq!(game.phase::<Stage>().unwrap(), Stage::Play);")]
@@ -2853,7 +2829,7 @@ impl TestGame {
 
     #[doc = harness_example!("Read events of this type since the preceding read.", "game.step().unwrap();", "assert_eq!(game.events::<Point>(), [Point]);", "assert!(game.events::<Point>().is_empty());")]
     pub fn events<E: Event>(&mut self) -> Vec<E> {
-        self.session.world.authority.events.take::<E>()
+        self.session.inbox.take::<E>()
     }
 
     #[doc = harness_example!("Run one rule or closure immediately at the current tick.", "game.run(|mut score: ResMut<Score>| score.0 += 1).unwrap();", "assert_eq!(game.resource::<Score>().unwrap().0, 1);")]
@@ -2948,9 +2924,7 @@ impl TestGame {
             self.collect_frame_events();
         }
         self.session
-            .world
-            .authority
-            .events
+            .inbox
             .collect(&mut self.session.world.candidate.events);
         if changed {
             self.record_pose_cuts();

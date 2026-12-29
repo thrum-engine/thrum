@@ -415,7 +415,14 @@ pub struct TestPlayer<'a> {
     player: Player,
 }
 
-impl TestPlayer<'_> {
+impl<'a> TestPlayer<'a> {
+    #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+    pub(super) fn for_bot(sampler: &'a mut Sampler, player: Player) -> Self {
+        Self {
+            sampler: Some(sampler),
+            player,
+        }
+    }
     /// Edit one field of this player's sample, and the same field of the test's own controls,
     /// which a screen's devices are added to when the screen is sampled.
     fn edit<A: Actions, T>(&mut self, action: Action<A, T>, edit: impl Fn(&mut T)) {

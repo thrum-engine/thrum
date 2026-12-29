@@ -1472,7 +1472,6 @@ pub(crate) struct Authority {
     #[cfg(feature = "dev")]
     pub(crate) profile: Option<crate::dev::Profile>,
     pub(crate) state: State,
-    pub(crate) events: EventBuffers,
     pub(crate) operation: Operation,
     pub(crate) program: Arc<crate::scene::Program>,
     pub(crate) bound: crate::scene::WorldBindings,

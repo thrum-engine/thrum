@@ -1,3 +1,4 @@
+use crate::game::SessionMode;
 use thrum_core::{
     WorldEpoch,
     profile::{StateBytes, StateDecodeError},
@@ -91,7 +92,6 @@ pub(super) struct MatchWorld {
     pub(super) identity: RuleSetIdentity,
     pub(super) limit: usize,
     pub(super) controller_rules: Option<std::sync::Arc<crate::scene::ControllerRules>>,
-    role: Role,
     pub(super) local_stay: Option<crate::Player>,
     profile_send: Option<ProfileSend>,
     pub(super) guesses: super::ahead::Guesses,
@@ -154,15 +154,11 @@ impl MatchWorld {
         id: [u8; 16],
         now: u64,
     ) -> Result<Host<Self, Wire>> {
-        let listen = match self.role {
-            Role::Listen => true,
-            Role::Headless => false,
-            Role::Replica { .. } => {
-                return Err(Error::invalid(
-                    "match host",
-                    "a replica cannot host a match",
-                ));
-            }
+        let SessionMode::MatchHost { listen } = self.game.session.mode else {
+            return Err(Error::invalid(
+                "match host",
+                "a replica cannot host a match",
+            ));
         };
         let own = self.settings()?;
         let player_limit = self
@@ -200,10 +196,15 @@ impl MatchWorld {
             controller_rules,
             identity,
             limit,
-            role,
             local_stay: matches!(role, Role::Listen).then_some(crate::Player::FIRST),
             profile_send: None,
             guesses: super::ahead::Guesses::default(),
+        };
+        world.game.session.mode = match role {
+            Role::Listen | Role::Headless => SessionMode::MatchHost {
+                listen: matches!(role, Role::Listen),
+            },
+            Role::Replica { windowed_host } => SessionMode::MatchGuest { windowed_host },
         };
         world.guesses.waits = waits;
         world.game.session.match_screen = Some(match role {
@@ -326,7 +327,7 @@ impl MatchWorld {
     }
 
     pub(super) const fn is_authority(&self) -> bool {
-        self.role.is_authority()
+        matches!(self.game.session.mode, SessionMode::MatchHost { .. })
     }
 
     fn confirm_owned_saves(&mut self) {
@@ -334,7 +335,7 @@ impl MatchWorld {
             &self.game.session.world.authority.state,
             self.game.session.world.runtime.tick(),
             self.game.session.world.history.oldest_tick(),
-            self.role.is_authority(),
+            self.is_authority(),
             self.local_stay,
         );
         self.game.report_notices();
@@ -465,15 +466,15 @@ impl MatchWorld {
         #[cfg(feature = "dev")]
         self.game.__dev_pump();
         let windowed = matches!(
-            self.role,
-            Role::Listen
-                | Role::Replica {
+            self.game.session.mode,
+            SessionMode::MatchHost { listen: true }
+                | SessionMode::MatchGuest {
                     windowed_host: true
                 }
         );
         self.game.commit_session_input(frames, events, windowed)?;
         let saves = std::mem::take(&mut self.game.session.world.candidate.save_requests);
-        if self.role.is_authority() {
+        if self.is_authority() {
             self.game.save_committed_requests(saves);
         }
         self.confirm_owned_saves();
@@ -486,6 +487,7 @@ impl MatchWorld {
     #[cfg(thrum_play)]
     pub(super) fn go_home(mut self, tick: u64, image: &[u8]) -> Result<TestGame> {
         self.install_image(tick, image, crate::game::save::Storage::bring_progress)?;
+        self.game.session.mode = SessionMode::Solo;
         Ok(self.game)
     }
 
@@ -533,7 +535,7 @@ impl MatchWorld {
         adjust(&mut game.session.saves.storage, &mut state);
         game.session.world.authority.bound = game.definition.program.bind(&runtime);
         game.session.world.authority.state = state;
-        game.session.world.authority.events.clear();
+        game.session.inbox.clear();
         game.session.world.authority.inputs = TickInputs::default();
         game.session.world.candidate = Candidate {
             notes: thrum_core::noted::Notes::default(),

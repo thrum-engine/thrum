@@ -313,7 +313,7 @@ impl Hosted {
         cooked: Option<CookedSource>,
     ) -> crate::Result<Self> {
         game.session.hosted = true;
-        game.session.world.authority.events.clear();
+        game.session.inbox.clear();
         #[cfg(not(thrum_flat))]
         let art = game.definition.art;
         #[cfg(not(thrum_flat))]

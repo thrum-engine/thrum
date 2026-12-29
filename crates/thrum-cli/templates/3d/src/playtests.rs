@@ -9,23 +9,24 @@ use crate::rules::{BEACON, Climb, EMBERS, Walk};
 pub fn climb(test: &mut Playtest) {
     test.lasts(seconds(40));
     let mut reach = num(0.9);
-    test.bot(move |game, random| {
-        let hero = game.character(Player::FIRST)?;
-        let at = game.get::<Transform3d>(hero)?.position;
-        let next = EMBERS.get(game.resource::<Climb>()?.embers as usize);
+    test.turn(move |mut turn| {
+        let hero = turn.character(Player::FIRST)?;
+        let at = turn.get::<Transform3d>(hero)?.position;
+        let next = EMBERS.get(turn.resource::<Climb>()?.embers as usize);
         let goal = next.map_or(BEACON, |&[x, y, z]| vec3(x, y, z));
         let way = vec3(goal.x - at.x, 0, goal.z - at.z).normalized_or_zero();
         // Looking north, a push up walks north.
-        game.steer(Walk::LOOK, (Angle::ZERO, Angle::ZERO));
-        game.steer(Walk::GO, vec2(way.x, -way.z));
-        if random.chance(num(0.1)) {
-            reach = random.between(num(0.5), num(1.1));
+        turn.controls()
+            .steer(Walk::LOOK, (Angle::ZERO, Angle::ZERO));
+        turn.controls().steer(Walk::GO, vec2(way.x, -way.z));
+        if turn.random().chance(num(0.1)) {
+            reach = turn.random().between(num(0.5), num(1.1));
         }
         let ahead = at + way * reach;
-        let ground = game.level3d().ground_height(ahead.x, ahead.z);
+        let ground = turn.level3d().ground_height(ahead.x, ahead.z);
         let step = ground.map_or(num(-9.0), |ground| ground - at.y);
         if step.abs() > 0.35 {
-            game.press(Walk::JUMP);
+            turn.controls().press(Walk::JUMP);
         }
         Ok(())
     });
