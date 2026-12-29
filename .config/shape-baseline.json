@@ -853,7 +853,6 @@
         "crates/thrum-render/src/command_recording.rs": 1,
         "crates/thrum-render/src/live_shaders.rs": 1,
         "crates/thrum-render/src/registry_audit.rs": 1,
-        "crates/thrum-render/src/runtime/creation.rs": 1,
         "crates/thrum-render/src/shaders.rs": 1,
         "crates/thrum-render/src/timestamp_permit.rs": 1,
         "crates/thrum-render/src/timing/query_sets/metal.rs": 1

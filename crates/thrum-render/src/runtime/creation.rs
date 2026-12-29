@@ -26,10 +26,9 @@
 //! on the thread that made the generation ready); others are *unattributed*.
 
 use std::{
-    cell::RefCell,
     fmt,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError, Weak,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     thread,
@@ -447,7 +446,7 @@ impl DeviceSite {
         #[cfg(not(native_pinned_metal))]
         let pipeline = create();
         if let Some(ledger) = &self.0.ledger {
-            record(ledger, PipelineKind::Render, desc.label);
+            ledger.event(PipelineKind::Render, desc.label);
         }
         pipeline
     }
@@ -467,7 +466,7 @@ impl DeviceSite {
         #[cfg(not(native_pinned_metal))]
         let pipeline = create();
         if let Some(ledger) = &self.0.ledger {
-            record(ledger, PipelineKind::Compute, desc.label);
+            ledger.event(PipelineKind::Compute, desc.label);
         }
         pipeline
     }
@@ -487,7 +486,7 @@ impl DeviceSite {
         #[cfg(not(native_pinned_metal))]
         let pipeline = create();
         if let Some(ledger) = &self.0.ledger {
-            record(ledger, PipelineKind::Mesh, desc.label);
+            ledger.event(PipelineKind::Mesh, desc.label);
         }
         pipeline
     }
@@ -498,18 +497,18 @@ impl DeviceSite {
             return None;
         }
         let ledger = self.0.ledger.as_ref()?;
-        let scope = event_scope(ledger);
-        event_region(&ledger.lock(), scope).filter(|(phase, _)| *phase != CreationPhase::Play)
+        let state = ledger.lock();
+        Some(event_region(&state).unwrap_or_else(|| unscoped_region(&state)))
+            .filter(|(phase, _)| *phase != CreationPhase::Play)
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(crate) fn native_prepared(&self, counted: bool, elapsed: std::time::Duration) {
         if let Some(ledger) = &self.0.ledger {
-            let scope = event_scope(ledger);
             let mut state = ledger.lock();
             if counted {
                 let (phase, label) =
-                    event_region(&state, scope).unwrap_or_else(|| unscoped_region(&state));
+                    event_region(&state).unwrap_or_else(|| unscoped_region(&state));
                 let thread = thread_name();
                 let rows = &mut state.report.native_creations;
                 if let Some(row) = rows
@@ -573,38 +572,6 @@ impl fmt::Debug for DeviceSite {
         device.field("metal_preparation", &self.0.metal);
         device.finish()
     }
-}
-
-/// An open region on this thread.
-struct Scope {
-    ledger: Weak<CreationLedger>,
-    id: u64,
-}
-
-thread_local! {
-    static SCOPES: RefCell<Vec<Scope>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Record one pipeline creation on `ledger`: in the innermost region this
-/// thread has open on that same ledger, else unscoped.
-fn record(ledger: &Arc<CreationLedger>, kind: PipelineKind, name: Option<&str>) {
-    let scope = event_scope(ledger);
-    if scope.is_some_and(|id| ledger.event(Some(id), kind, name)) {
-        return;
-    }
-    ledger.event(None, kind, name);
-}
-
-fn event_scope(ledger: &Arc<CreationLedger>) -> Option<u64> {
-    let target = Arc::as_ptr(ledger);
-    SCOPES.with_borrow_mut(|scopes| {
-        scopes.retain(|scope| scope.ledger.strong_count() > 0);
-        scopes
-            .iter()
-            .rev()
-            .find(|scope| scope.ledger.as_ptr() == target)
-            .map(|scope| scope.id)
-    })
 }
 
 /// The host's shared handle to its generation's ledger; empty for an
@@ -702,16 +669,7 @@ struct OpenRegion {
 
 impl Drop for OpenRegion {
     fn drop(&mut self) {
-        let id = self.id;
-        let ledger = Arc::as_ptr(&self.ledger);
-        let popped = SCOPES.with_borrow_mut(|scopes| {
-            let index = scopes
-                .iter()
-                .rposition(|scope| scope.id == id && scope.ledger.as_ptr() == ledger)?;
-            scopes.remove(index);
-            Some(())
-        });
-        self.ledger.close(id, popped.is_none());
+        self.ledger.close(self.id);
     }
 }
 
@@ -753,15 +711,16 @@ fn thread_name() -> String {
         .map_or_else(|| format!("{:?}", current.id()), str::to_owned)
 }
 
-fn event_region(state: &State, scope: Option<u64>) -> Option<(CreationPhase, &'static str)> {
-    match scope {
-        Some(id) => state
-            .open
-            .iter()
-            .find(|open| open.id == id)
-            .map(|open| (open.phase, open.label)),
-        None => Some(unscoped_region(state)),
-    }
+// An open region is already in this device's ledger. Resolve it under the same lock as
+// the event so a concurrent close cannot change attribution between lookup and recording.
+fn event_region(state: &State) -> Option<(CreationPhase, &'static str)> {
+    let thread = thread::current().id();
+    state
+        .open
+        .iter()
+        .rev()
+        .find(|region| region.thread_id == thread)
+        .map(|region| (region.phase, region.label))
 }
 
 fn unscoped_region(state: &State) -> (CreationPhase, &'static str) {
@@ -828,12 +787,6 @@ impl CreationLedger {
             thread_id: thread::current().id(),
         });
         drop(state);
-        SCOPES.with_borrow_mut(|scopes| {
-            scopes.push(Scope {
-                ledger: Arc::downgrade(self),
-                id,
-            });
-        });
         OpenRegion {
             ledger: Arc::clone(self),
             id,
@@ -851,20 +804,20 @@ impl CreationLedger {
         }
     }
 
-    fn close(&self, id: u64, migrated: bool) {
+    fn close(&self, id: u64) {
         let mut state = self.lock();
         self.flush(&mut state);
-        state.open.retain(|open| open.id != id);
+        let Some(at) = state.open.iter().position(|open| open.id == id) else {
+            return;
+        };
+        let migrated = state.open.remove(at).thread_id != thread::current().id();
         state.report.migrated_regions += u64::from(migrated);
     }
 
-    /// Record one pipeline event, in region `scope` if it is still open.
-    /// Returns false, recording nothing, for a scope that has closed.
-    fn event(&self, scope: Option<u64>, kind: PipelineKind, name: Option<&str>) -> bool {
+    fn event(&self, kind: PipelineKind, name: Option<&str>) {
         let mut state = self.lock();
-        let Some((phase, label)) = event_region(&state, scope) else {
-            return false;
-        };
+        let scope = event_region(&state);
+        let (phase, label) = scope.unwrap_or_else(|| unscoped_region(&state));
         let thread = thread_name();
         if scope.is_none() && phase == CreationPhase::Play {
             state.report.violations += 1;
@@ -908,7 +861,6 @@ impl CreationLedger {
             PipelineKind::Compute => rows[index].compute += 1,
             PipelineKind::Mesh => rows[index].mesh += 1,
         }
-        true
     }
 
     /// The generation is ready: later unscoped pipelines are violations. A
