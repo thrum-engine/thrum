@@ -130,7 +130,6 @@ struct DrawFrame {
 }
 
 pub(super) struct Caustics {
-    first: usize,
     texture: wgpu::Texture,
     filter: filter::Filter,
     columns: Option<Columns>,
@@ -163,7 +162,6 @@ impl Caustics {
             &[wgpu::BindGroupLayoutEntry],
             &[wgpu::BindGroupEntry<'_>],
         ),
-        first: usize,
         isolated_flow: bool,
         wake: SurfaceWake,
         (optics, projection): (Option<super::Optics>, CausticProjection),
@@ -341,7 +339,6 @@ impl Caustics {
             surface.sun_path.map(|target| &target.field),
         );
         Ok(Self {
-            first,
             texture,
             filter,
             columns,
@@ -533,7 +530,7 @@ impl Caustics {
     }
 
     fn first_rung(&self) -> usize {
-        self.first + 1 + usize::from(matches!(self.projection, Projection::Cells(_)))
+        1 + usize::from(matches!(self.projection, Projection::Cells(_)))
     }
 
     pub(super) fn runs(&self, index: usize) -> bool {
@@ -567,31 +564,6 @@ impl Caustics {
         self.targets.get(pass)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn draw_targets(&self) -> Vec<(usize, EffectDrawTarget)> {
-        let first = self.first_rung();
-        let mut targets: Vec<_> = self
-            .targets
-            .iter()
-            .enumerate()
-            .map(|(offset, target)| (first + offset, target.clone()))
-            .collect();
-        if let Some(columns) = &self.columns {
-            targets.push((
-                first + (RUNGS + filter::PASSES) as usize,
-                columns.target.clone(),
-            ));
-        }
-        targets
-    }
-
-    pub(super) fn contains(&self, index: usize) -> bool {
-        let end = self.first_rung()
-            + (RUNGS + filter::PASSES) as usize
-            + usize::from(self.columns.is_some());
-        (self.first..end).contains(&index)
-    }
-
     pub(super) fn encode(
         &self,
         index: usize,
@@ -599,7 +571,7 @@ impl Caustics {
         frame: &ContributionFrame,
     ) {
         let values = self.current.expect("caustic values");
-        if index == self.first {
+        if index == 0 {
             self.rays.encode(
                 pass,
                 &self.frame,
@@ -611,7 +583,7 @@ impl Caustics {
             return;
         }
         if let Projection::Cells(flux) = &self.projection
-            && index == self.first + 1
+            && index == 1
         {
             flux.encode(pass, &self.frame, values);
             return;

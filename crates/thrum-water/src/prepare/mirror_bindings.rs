@@ -116,11 +116,14 @@ impl Prepared {
         extent: Option<[u32; 2]>,
         secondary: bool,
     ) -> Option<ExtentResizeJob> {
-        let mirrors = self
-            .mirrors
-            .as_ref()
-            .filter(|_| secondary)
-            .map(|m| (self.mirror_index().expect("mirror pass"), m.resize()));
+        let mirrors = self.mirrors.as_ref().filter(|_| secondary).map(|m| {
+            (
+                self.roster
+                    .position(super::WaterDrawKey::Mirror)
+                    .expect("mirror pass"),
+                m.resize(),
+            )
+        });
         let lens = self
             .lens_history
             .as_ref()
@@ -128,7 +131,9 @@ impl Prepared {
             .filter(|(h, e)| h.needs_capacity(*e))
             .map(|(h, e)| {
                 (
-                    self.lens_resolve_index().expect("resolve"),
+                    self.roster
+                        .position(super::WaterDrawKey::LensResolve)
+                        .expect("resolve"),
                     h.resize(e),
                     self.lens_cut.as_ref().expect("cut").resize_writer(),
                     self.glass.as_ref().map(super::Glass::resize_reader),
@@ -141,7 +146,9 @@ impl Prepared {
             .filter(|(d, e)| d.needs_capacity(*e))
             .map(|(d, e)| {
                 (
-                    self.overlay_depth_index().expect("overlay pass"),
+                    self.roster
+                        .position(super::WaterDrawKey::OverlayDepth)
+                        .expect("overlay pass"),
                     d.resize(e),
                 )
             });
@@ -151,15 +158,7 @@ impl Prepared {
         let mut graph = self.graph();
         // These attachments have fixed world resolution. A replacement
         // graph must still lend every rung and the column pass their views.
-        let targets: Vec<_> = (0..graph.passes.len())
-            .filter_map(|index| {
-                self.caustics
-                    .as_ref()?
-                    .target(index)
-                    .cloned()
-                    .map(|view| (index, view))
-            })
-            .collect();
+        let targets = self.draw_targets();
         let mut surface = self.surface_bindings.clone();
         let mut film = self.film_mirror_bindings.clone();
         let mut layer = self.overlay_bindings.clone();
@@ -201,9 +200,11 @@ impl Prepared {
                 .as_ref()
                 .and(film.as_ref())
                 .map(|b| b.bind("standing film field"));
+            let installed = graph.clone();
             Ok(
                 SecondaryResize::new(graph, move |water: &mut crate::Water| {
                     let p = water.prepared.as_mut().expect("prepared water");
+                    p.roster.graph = installed;
                     if let Some(group) = group {
                         p.surface_bindings = surface;
                         p.group = group;

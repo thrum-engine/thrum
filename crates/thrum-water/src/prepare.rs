@@ -3,7 +3,10 @@ mod carried;
 pub(crate) mod frame_tests;
 pub(crate) mod hollow_tiles;
 mod mesh;
+mod passes;
 mod pipeline;
+use passes::Roster;
+pub(super) use passes::{WaterDrawKey, WaterPassKey};
 mod portable;
 mod river_helpers;
 mod spray;
@@ -64,7 +67,7 @@ pub(super) struct Prepared {
     pub(super) caustics: Option<Caustics>,
     pub(super) shafts: Option<shafts::Shafts>,
     pub(super) ambient: Option<thrum_sea::Ambient>,
-    pub(super) ambient_passes: usize,
+    pub(super) roster: Roster,
     pub(super) wave_history: Option<super::wave_history::WaveHistory>,
     pub(super) rain: Option<Rain>,
     pub(super) query: Option<Readback>,
@@ -205,68 +208,6 @@ fn rain_streaks_declaration() -> AfterOpaquePass {
     }
 }
 impl Prepared {
-    fn surface_index(&self) -> usize {
-        self.before_lens_history_index()
-            + usize::from(self.shafts.is_some())
-            + 2 * usize::from(self.lens_history.is_some())
-    }
-
-    fn before_lens_history_index(&self) -> usize {
-        self.gather_index()
-            + usize::from(self.gather.is_some())
-            + usize::from(self.film.is_some())
-            + usize::from(self.lens_cut.is_some())
-    }
-
-    pub(super) fn lens_resolve_index(&self) -> Option<usize> {
-        self.lens_history
-            .as_ref()
-            .map(|_| self.before_lens_history_index())
-    }
-
-    pub(super) fn lens_compare_index(&self) -> Option<usize> {
-        self.lens_history.as_ref().map(|_| self.surface_index() - 1)
-    }
-
-    pub(super) fn spray_index(&self) -> Option<usize> {
-        self.airborne().then(|| self.surface_index() + 1)
-    }
-
-    pub(super) fn rain_streaks_index(&self) -> Option<usize> {
-        self.rain_streaks
-            .as_ref()
-            .map(|_| self.surface_index() + usize::from(self.airborne()) + 1)
-    }
-
-    pub(super) fn overlay_depth_index(&self) -> Option<usize> {
-        self.overlay_depth
-            .as_ref()
-            .map(|_| self.diagnostics_index())
-    }
-
-    pub(super) fn overlay_index(&self) -> Option<usize> {
-        self.overlay
-            .as_ref()
-            .map(|_| self.diagnostics_index() + usize::from(self.overlay_depth.is_some()))
-    }
-
-    pub(super) fn glass_at(&self, index: usize, draw: bool) -> Option<&Glass> {
-        self.glass
-            .as_ref()
-            .filter(|_| index == self.glass_index() + usize::from(draw))
-    }
-
-    fn diagnostics_index(&self) -> usize {
-        self.glass_index() + 2 * usize::from(self.glass.is_some())
-    }
-
-    fn glass_index(&self) -> usize {
-        self.surface_index()
-            + usize::from(self.airborne())
-            + usize::from(self.rain_streaks.is_some())
-            + 1
-    }
-
     pub(super) fn draw_rain_streaks(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -448,96 +389,143 @@ impl Prepared {
         })
     }
 
-    pub(super) fn surf_cache_index(&self) -> usize {
-        self.ambient_passes + usize::from(self.interaction.is_some())
-    }
-
-    pub(super) fn rain_offset(&self) -> usize {
-        self.surf_cache_index()
-            + usize::from(self.surf_cache.is_some())
-            + usize::from(self.foam.is_some())
-    }
-
-    pub(super) fn shaft_index(&self) -> Option<usize> {
-        self.shafts
-            .as_ref()
-            .map(|_| self.before_lens_history_index() + usize::from(self.lens_history.is_some()))
-    }
-
-    pub(super) fn mirror_index(&self) -> Option<usize> {
-        self.mirrors.as_ref().map(|_| 0)
-    }
-
-    pub(super) fn mirror_visibility_index(&self) -> Option<usize> {
-        self.mirror_visibility
-            .as_ref()
-            .map(|_| usize::from(self.mirrors.is_some()))
-    }
-
-    pub(super) fn sheet_offset(&self) -> usize {
-        usize::from(self.mirrors.is_some()) + usize::from(self.mirror_visibility.is_some())
-    }
-
-    pub(super) fn gather_index(&self) -> usize {
-        self.sheet_offset() + 2 * usize::from(self.sheet.is_some())
-    }
-
     pub(super) fn graph(&self) -> EffectGraph {
+        self.roster.graph.clone()
+    }
+
+    pub(super) fn target(
+        &self,
+        index: usize,
+    ) -> Option<&thrum_render::contribution::EffectDrawTarget> {
+        let local = self.roster.caustic(index)?;
+        self.caustics.as_ref()?.target(local)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn draw_targets(
+        &self,
+    ) -> Vec<(usize, thrum_render::contribution::EffectDrawTarget)> {
+        (0..self.roster.effects.len())
+            .filter_map(|index| self.target(index).cloned().map(|view| (index, view)))
+            .collect()
+    }
+
+    fn declare_cut(
+        &self,
+        keys: &mut Roster,
+        graph: &mut EffectGraph,
+        surface: &mut AfterOpaquePass,
+        gather_index: usize,
+    ) -> Option<thrum_render::contribution::EffectAccess> {
+        use thrum_render::{
+            contribution::EffectAccess,
+            graph::{AccessKind, ResourceDescriptor, ResourceScope},
+        };
+        let cut = self.lens_cut.as_ref()?;
+        let buffer = cut.output();
+        let resource = graph.resources.len();
+        graph.resources.push((
+            ResourceDescriptor::Buffer {
+                bytes: buffer.size(),
+                usage: buffer.usage(),
+            },
+            ResourceScope::Persistent {
+                owner: 0x6c65_6e73,
+                epoch: 0,
+                initialized: true,
+            },
+        ));
+        let read = EffectAccess {
+            resource,
+            range: 0..buffer.size(),
+            kind: AccessKind::StorageRead,
+            view: None,
+            history: None,
+        };
+        let mut pass = Cut::declaration(gather_index);
+        pass.accesses.clone_from(&surface.accesses);
+        pass.accesses.push(EffectAccess {
+            kind: AccessKind::StorageWrite,
+            ..read.clone()
+        });
+        // Its roster index follows the gather, before either water draw.
+        keys.after.push(WaterDrawKey::LensCut);
+        graph.after_opaque.push(pass);
+        surface.accesses.push(read.clone());
+        Some(read)
+    }
+
+    fn declare(&self) -> Roster {
+        let mut keys = Roster::default();
         let mut graph = self
             .ambient
             .as_ref()
             .map_or_else(EffectGraph::default, thrum_sea::Ambient::graph);
+        let flow = self
+            .ambient
+            .as_ref()
+            .and_then(thrum_sea::Ambient::flow_pass_start);
+        keys.extend(graph.passes.len(), |i| {
+            if flow.is_some_and(|first| i >= first) {
+                WaterPassKey::Flow(i)
+            } else {
+                WaterPassKey::Ambient(i)
+            }
+        });
         graph.late_sun_visibility = self
             .map
             .as_ref()
             .is_some_and(|map| map.hollows_entry().is_some() || map.has_rivers());
-        let wake = self
-            .interaction
-            .as_ref()
-            .map(|interaction| interaction.declare(&mut graph));
+        let wake = self.interaction.as_ref().map(|interaction| {
+            keys.effects.push(WaterPassKey::Interaction);
+            interaction.declare(&mut graph)
+        });
         if self.query.is_some() {
             Readback::declare(self.ambient.as_ref(), &mut graph, wake.clone());
         }
         let surface_gather = self.gather.as_ref().is_some_and(|gather| gather.surface);
         let mut surface = declaration(surface_gather);
-        let gather_index = self.gather_index();
-        if surface_gather {
-            surface.images = optics::sampled(gather_index);
-        }
         surface.accesses = self
             .ambient
             .as_ref()
             .map_or_else(Vec::new, thrum_sea::Ambient::filtered_accesses);
         surface.accesses.extend(wake.clone());
         let mut caustic_reads = self.caustics.as_ref().map(|_| surface.accesses.clone());
-        let surf_cache = self
-            .surf_cache
-            .as_ref()
-            .map(|cache| cache.declare(&mut graph));
-        let foam_read = self
-            .foam
-            .as_ref()
-            .map(|foam| foam.declare(&mut graph, surface.accesses.clone()));
+        let surf_cache = self.surf_cache.as_ref().map(|cache| {
+            keys.effects.push(WaterPassKey::SurfCache);
+            cache.declare(&mut graph)
+        });
+        let foam_read = self.foam.as_ref().map(|foam| {
+            keys.effects.push(WaterPassKey::Foam);
+            foam.declare(&mut graph, surface.accesses.clone())
+        });
         surface.accesses.extend(foam_read.clone());
         if let Some(rain) = &self.rain {
             let bands = rain.bands.declare(&mut graph);
+            keys.extend(graph.passes.len(), WaterPassKey::Rain);
             if let Some(reads) = &mut caustic_reads {
                 reads.extend_from_slice(&bands);
             }
             surface.accesses.extend(bands);
         }
         graph.opaque_reads.clear();
-        let caustic_field = self
-            .caustics
-            .as_ref()
-            .zip(caustic_reads.as_ref())
-            .and_then(|(caustics, reads)| caustics.declare(&mut graph, reads));
+        let caustic_field =
+            self.caustics
+                .as_ref()
+                .zip(caustic_reads.as_ref())
+                .and_then(|(caustics, reads)| {
+                    let field = caustics.declare(&mut graph, reads);
+                    keys.extend(graph.passes.len(), WaterPassKey::Caustics);
+                    field
+                });
         if let Some(mirrors) = &self.mirrors {
+            keys.after.push(WaterDrawKey::Mirror);
             surface.accesses.extend(mirrors.declare(&mut graph));
         }
         // The mirror filter only reads secondary views. Sample main opaque
         // depth before the sheet or the water surface can write to it.
         if let Some(visibility) = &self.mirror_visibility {
+            keys.after.push(WaterDrawKey::Visibility);
             visibility.declare(&mut graph);
         }
         if self.sheet.is_some() {
@@ -546,12 +534,19 @@ impl Prepared {
             sheet.accesses.extend(foam_read);
             let mut translucent = falls::declaration(true);
             translucent.accesses.clone_from(&sheet.accesses);
+            keys.after
+                .extend([WaterDrawKey::Sheet, WaterDrawKey::TranslucentSheet]);
             graph.after_opaque.extend([sheet, translucent]);
         }
+        let gather_index = graph.after_opaque.len();
+        if surface_gather {
+            surface.images = optics::sampled(gather_index);
+        }
         if self.gather.is_some() {
+            keys.after.push(WaterDrawKey::Gather);
             graph.after_opaque.push(optics::declaration());
         }
-        if self.film.is_some() {
+        let film = self.film.as_ref().map(|_| {
             let mut film = film_declaration(self.standing_film);
             if self.standing_film {
                 film.images = optics::sampled(gather_index);
@@ -560,59 +555,27 @@ impl Prepared {
             if let Some((cache, access)) = self.surf_cache.as_ref().zip(surf_cache.as_ref()) {
                 film.accesses.extend(cache.coating_read(access));
             }
+            film
+        });
+        surface.accesses.extend(surf_cache);
+        let cut_input = self.declare_cut(&mut keys, &mut graph, &mut surface, gather_index);
+        if let Some(film) = film {
+            keys.after.push(WaterDrawKey::Film);
             graph.after_opaque.push(film);
         }
-        surface.accesses.extend(surf_cache);
-        let mut cut_input = None;
-        if let Some(cut) = &self.lens_cut {
-            use thrum_render::{
-                contribution::EffectAccess,
-                graph::{AccessKind, ResourceDescriptor, ResourceScope},
-            };
-            let buffer = cut.output();
-            let resource = graph.resources.len();
-            graph.resources.push((
-                ResourceDescriptor::Buffer {
-                    bytes: buffer.size(),
-                    usage: buffer.usage(),
-                },
-                ResourceScope::Persistent {
-                    owner: 0x6c65_6e73,
-                    epoch: 0,
-                    initialized: true,
-                },
-            ));
-            let read = EffectAccess {
-                resource,
-                range: 0..buffer.size(),
-                kind: AccessKind::StorageRead,
-                view: None,
-                history: None,
-            };
-            let mut pass = Cut::declaration(gather_index);
-            pass.accesses.clone_from(&surface.accesses);
-            pass.accesses.push(EffectAccess {
-                kind: AccessKind::StorageWrite,
-                ..read.clone()
-            });
-            // Its roster index follows the gather, before either water draw.
-            graph
-                .after_opaque
-                .insert(gather_index + usize::from(self.gather.is_some()), pass);
-            cut_input = Some(read.clone());
-            surface.accesses.push(read);
-        }
-        let lens_coverage = self
-            .lens_history
-            .as_ref()
-            .map(|history| history.declare(&mut graph, &surface.accesses));
+        let lens_coverage = self.lens_history.as_ref().map(|history| {
+            keys.after.push(WaterDrawKey::LensResolve);
+            history.declare(&mut graph, &surface.accesses)
+        });
         if let Some((shafts, field)) = self.shafts.as_ref().zip(caustic_field) {
+            keys.after.push(WaterDrawKey::Shafts);
             let read = shafts.declare(&mut graph, field, &surface.accesses, gather_index);
             surface.accesses.push(read);
         }
         if let Some(read) = lens_coverage.clone() {
             let mut reject = History::compare_pass();
             reject.accesses.push(read.clone());
+            keys.after.push(WaterDrawKey::LensCompare);
             graph.after_opaque.push(reject);
             surface.accesses.push(read);
         }
@@ -620,18 +583,23 @@ impl Prepared {
         if let Some(work) = &self.river_work {
             surface.accesses.push(river_work::declare(work, &mut graph));
         }
+        keys.after.push(WaterDrawKey::Surface);
         graph.after_opaque.push(surface);
         if self.airborne() {
             let mut spray = spray::declaration();
             spray.accesses.clone_from(&surface_accesses);
+            keys.after.push(WaterDrawKey::Spray);
             graph.after_opaque.push(spray);
         }
         if self.rain_streaks.is_some() {
             let mut streaks = rain_streaks_declaration();
             streaks.accesses.clone_from(&surface_accesses);
+            keys.after.push(WaterDrawKey::Streaks);
             graph.after_opaque.push(streaks);
         }
         if let Some(glass) = &self.glass {
+            keys.after
+                .extend([WaterDrawKey::WetGlass, WaterDrawKey::DrawGlass]);
             glass.declare(
                 &mut graph,
                 cut_input.expect("lens cut"),
@@ -642,11 +610,24 @@ impl Prepared {
             let mut overlay = overlay_declaration();
             overlay.accesses = surface_accesses;
             if let Some(depth) = &self.overlay_depth {
+                keys.after.push(WaterDrawKey::OverlayDepth);
                 overlay.accesses.push(depth.declare(&mut graph));
             }
+            keys.after.push(WaterDrawKey::Overlay);
             graph.after_opaque.push(overlay);
         }
-        graph
+        assert_eq!(
+            keys.effects.len(),
+            graph.passes.len(),
+            "water effect declarations"
+        );
+        assert_eq!(
+            keys.after.len(),
+            graph.after_opaque.len(),
+            "water draw declarations"
+        );
+        keys.graph = graph;
+        keys
     }
 }
 #[expect(
@@ -767,9 +748,6 @@ pub(super) fn new(
             .map_err(|error| error.to_string())?,
         )
     };
-    let ambient_passes = ambient
-        .as_ref()
-        .map_or(0, |ambient| ambient.graph().passes.len());
     let flow = flow_profile
         .zip(
             ambient
@@ -1193,13 +1171,6 @@ pub(super) fn new(
         .as_ref()
         .filter(|_| profile.rain_streaks)
         .map(|field| field.streak_resources(device));
-    let first_caustic = profile.caustics.then(|| {
-        ambient_passes
-            + usize::from(interaction.is_some())
-            + usize::from(surf_cache.is_some())
-            + usize::from(foam.is_some())
-            + rain.as_ref().map_or(0, |_| thrum_sea::rain::PASS_COUNT)
-    });
     let pipelines = surface_pipelines(
         surface,
         (&layout, &entries, &bindings),
@@ -1225,7 +1196,7 @@ pub(super) fn new(
             standing_film,
             film_resources.as_ref().map(|(layout, _)| layout),
         ),
-        first_caustic,
+        profile.caustics,
         (
             profile.optics,
             shaft_image.is_some(),
@@ -1305,11 +1276,11 @@ pub(super) fn new(
             .map(|draw| draw.indices(reduced).len())
             .sum()
     });
-    Ok(Prepared {
+    let mut prepared = Prepared {
         caustics: pipelines.caustics,
         shafts,
         ambient,
-        ambient_passes,
+        roster: Roster::default(),
         wave_history,
         rain,
         query,
@@ -1367,7 +1338,9 @@ pub(super) fn new(
         recorded_indices: std::sync::atomic::AtomicUsize::new(0),
         hollow_tiles: hollow_tiles::HollowTiles::new(device, geometry.hollow_tiles)?,
         indices,
-    })
+    };
+    prepared.roster = prepared.declare();
+    Ok(prepared)
 }
 
 fn has_shore(map: &thrum_water_model::Map) -> bool {
@@ -1549,7 +1522,7 @@ fn surface_pipelines(
         bool,
         Option<&wgpu::BindGroupLayout>,
     ),
-    first_caustic: Option<usize>,
+    has_caustics: bool,
     (caustic_optics, shafts, projection): (Option<optics::Optics>, bool, super::CausticProjection),
     (field_overlay, overlay_inputs, overlay_shore, overlay_depth, spray, rain_streaks_layout): (
         bool,
@@ -1587,7 +1560,7 @@ fn surface_pipelines(
         && plunging
         && !tidal_grid
         && !matches!(waves, SurfaceWaves::Still);
-    let bed_caustics = first_caustic.is_some() && surface.sun_path.is_some();
+    let bed_caustics = has_caustics && surface.sun_path.is_some();
     let assemble = |optics, track_history| {
         let mut source = format!(
             "const PLUNGING_SURF: bool = {plunging};\nconst RUNUP_SURF: bool = {runup};\nconst HOLLOW_MIRROR_ENABLED: bool = {mirror};\nconst BED_CAUSTICS: bool = {bed_caustics};\n"
@@ -1718,13 +1691,12 @@ fn surface_pipelines(
     if depth_first {
         ordinary_source.push_str(include_str!("surface/sea_depth.wgsl"));
     }
-    let caustics = first_caustic
-        .map(|index| {
+    let caustics = has_caustics
+        .then(|| {
             Caustics::new(
                 surface,
                 &ordinary_source,
                 (layout, entries, bindings),
-                index,
                 map.and_then(MapGpu::isolated_flow).is_some(),
                 if interaction.is_some() {
                     SurfaceWake::Present

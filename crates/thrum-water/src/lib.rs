@@ -23,6 +23,7 @@ pub mod map_gpu;
 mod optics;
 mod overlay;
 mod prepare;
+use prepare::{WaterDrawKey, WaterPassKey};
 pub mod quality;
 pub mod query;
 mod rain;
@@ -1352,10 +1353,7 @@ impl SceneContribution for Water {
         let profile = self.effective_profile_for(support);
         let (prepared, previous_report) = self.prepare_state(surface, profile, None)?;
         let graph = prepared.graph();
-        let draw_targets = prepared
-            .caustics
-            .as_ref()
-            .map_or_default(caustics::Caustics::draw_targets);
+        let draw_targets = prepared.draw_targets();
         Ok(thrum_render::contribution::ContributionCandidate::new(
             self.passes(),
             graph,
@@ -1623,7 +1621,7 @@ impl SceneContribution for Water {
         // footprint during a hitch. Give the first view back current water
         // only, then resume motion from that submitted view.
         let gale_hitch = self.recorded_crest.active()
-            && p.spray_index().is_some()
+            && p.roster.position(WaterDrawKey::Spray).is_some()
             && self
                 .previous
                 .is_some_and(|p| frame.time.tick.saturating_sub(p.endpoint.tick) > 8);
@@ -2082,7 +2080,7 @@ impl SceneContribution for Water {
         &self,
         index: usize,
     ) -> Option<&thrum_render::contribution::EffectDrawTarget> {
-        self.prepared.as_ref()?.caustics.as_ref()?.target(index)
+        self.prepared.as_ref()?.target(index)
     }
     fn draw_effect(
         &mut self,
@@ -2091,75 +2089,61 @@ impl SceneContribution for Water {
         frame: &ContributionFrame,
     ) {
         if let Some(p) = &self.prepared
+            && let Some(local) = p.roster.caustic(index)
             && let Some(caustics) = &p.caustics
         {
-            caustics.draw(index, pass, frame, p.render_group());
+            caustics.draw(local, pass, frame, p.render_group());
         }
     }
     fn effect_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
-        self.prepared.as_ref().is_some_and(|p| {
-            if let Some(caustics) = p
-                .caustics
-                .as_ref()
-                .filter(|caustics| caustics.contains(index))
-            {
-                !frame.time.capture && caustics.runs(index)
-            } else if index < p.ambient_passes
-                && let Some(ambient) = &p.ambient
-            {
-                if ambient
-                    .flow_pass_start()
-                    .is_some_and(|start| index >= start)
-                {
-                    self.flow.as_ref().is_some_and(flow::Flow::runs)
-                } else {
-                    ambient.pass_has_work(index)
-                }
-            } else if index == p.ambient_passes
-                && let Some(interaction) = &p.interaction
-            {
-                interaction.pending()
-            } else if index == p.surf_cache_index() && p.surf_cache.is_some() {
-                true
-            } else if index >= p.rain_offset() {
-                p.rain.as_ref().is_some_and(|rain| rain.pending)
-            } else {
-                p.foam.as_ref().is_some_and(foam::Foam::pending)
+        let Some(p) = &self.prepared else {
+            return false;
+        };
+        let Some(key) = p.roster.effect(index) else {
+            return false;
+        };
+        match key {
+            WaterPassKey::Ambient(local) => {
+                p.ambient.as_ref().expect("ambient").pass_has_work(local)
             }
-        })
+            WaterPassKey::Flow(_) => self.flow.as_ref().is_some_and(flow::Flow::runs),
+            WaterPassKey::Interaction => p.interaction.as_ref().expect("interaction").pending(),
+            WaterPassKey::SurfCache => true,
+            WaterPassKey::Foam => p.foam.as_ref().expect("foam").pending(),
+            WaterPassKey::Rain(_) => p.rain.as_ref().expect("rain").pending,
+            WaterPassKey::Caustics(local) => {
+                !frame.time.capture && p.caustics.as_ref().expect("caustics").runs(local)
+            }
+        }
     }
+
     fn encode_effect(
         &mut self,
         index: usize,
         pass: &mut wgpu::ComputePass<'_>,
         frame: &ContributionFrame,
     ) {
-        if let Some(p) = &self.prepared {
-            if let Some(caustics) = p
+        let Some(p) = &self.prepared else {
+            return;
+        };
+        let Some(key) = p.roster.effect(index) else {
+            return;
+        };
+        match key {
+            WaterPassKey::Ambient(local) | WaterPassKey::Flow(local) => p
+                .ambient
+                .as_ref()
+                .expect("ambient")
+                .encode_pass(local, pass),
+            WaterPassKey::Interaction => p.interaction.as_ref().expect("interaction").encode(pass),
+            WaterPassKey::SurfCache => p.surf_cache.as_ref().expect("surf cache").encode(pass),
+            WaterPassKey::Foam => p.foam.as_ref().expect("foam").encode(pass),
+            WaterPassKey::Rain(local) => p.rain.as_ref().expect("rain").bands.encode(local, pass),
+            WaterPassKey::Caustics(local) => p
                 .caustics
                 .as_ref()
-                .filter(|caustics| caustics.contains(index))
-            {
-                caustics.encode(index, pass, frame);
-            } else if index < p.ambient_passes
-                && let Some(ambient) = &p.ambient
-            {
-                ambient.encode_pass(index, pass);
-            } else if index == p.ambient_passes
-                && let Some(interaction) = &p.interaction
-            {
-                interaction.encode(pass);
-            } else if index == p.surf_cache_index()
-                && let Some(cache) = &p.surf_cache
-            {
-                cache.encode(pass);
-            } else if index >= p.rain_offset() {
-                if let Some(rain) = &p.rain {
-                    rain.bands.encode(index - p.rain_offset(), pass);
-                }
-            } else if let Some(foam) = &p.foam {
-                foam.encode(pass);
-            }
+                .expect("caustics")
+                .encode(local, pass, frame),
         }
     }
     fn tick_has_work(&self, _index: usize) -> bool {
@@ -2199,13 +2183,13 @@ impl SceneContribution for Water {
                     .as_ref()
                     .is_some_and(|flow| flow.needs_query(time))
                 && let Some(ambient) = &mut p.ambient
-                && let Some(first) = ambient.flow_pass_start()
+                && ambient.flow_pass_start().is_some()
             {
                 // Tick submissions may come between any two displayed frames.
                 // Reconstruct the one field at the source frame's time before
                 // reading it, including points posted since that view was made.
                 ambient.upload_flow(&p.queue, time);
-                for index in first..p.ambient_passes {
+                for index in p.roster.flow() {
                     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                         label: Some("river flow bands for query"),
                         timestamp_writes: None,
@@ -2253,75 +2237,82 @@ impl SceneContribution for Water {
         frame: &ContributionFrame,
     ) {
         if let Some(p) = &self.prepared {
-            if let Some(glass) = p.glass_at(index, true) {
-                glass.draw(pass);
+            let Some(key) = p.roster.draw(index) else {
                 return;
-            }
-            if p.lens_compare_index() == Some(index) {
-                let under = p.underwater.as_ref().expect("lens medium pipeline");
-                pass.set_pipeline(&under.lens_medium);
-                pass.set_bind_group(
-                    2,
-                    p.environment
-                        .group(frame.exposure_side)
-                        .expect("exposure side"),
-                    &[],
-                );
-                pass.set_bind_group(3, p.render_group(), &[]);
-                let header = p.lens_cut.as_ref().expect("prepared lens").output();
-                pass.set_vertex_buffer(0, header.slice(8..16));
-                pass.draw(0..3, 0..1);
-                return;
-            }
-            if p.spray_index() == Some(index) {
-                let crest = self.recorded_crest.active()
-                    || matches!(self.foam_source, FoamSource::Plunging);
-                p.draw_spray(pass, frame, crest);
-                return;
-            }
-            if p.rain_streaks_index() == Some(index) {
-                if p.rain
-                    .as_ref()
-                    .is_some_and(|rain| rain.streak_intensity() > 0.0)
-                {
-                    p.draw_rain_streaks(pass, frame);
+            };
+            let film = match key {
+                WaterDrawKey::DrawGlass => return p.glass.as_ref().expect("glass").draw(pass),
+                WaterDrawKey::LensCompare => {
+                    let under = p.underwater.as_ref().expect("lens medium pipeline");
+                    pass.set_pipeline(&under.lens_medium);
+                    pass.set_bind_group(
+                        2,
+                        p.environment
+                            .group(frame.exposure_side)
+                            .expect("exposure side"),
+                        &[],
+                    );
+                    pass.set_bind_group(3, p.render_group(), &[]);
+                    let header = p.lens_cut.as_ref().expect("prepared lens").output();
+                    pass.set_vertex_buffer(0, header.slice(8..16));
+                    pass.draw(0..3, 0..1);
+                    return;
                 }
-                return;
-            }
-            if p.overlay_index() == Some(index) {
-                if self.recorded_overlay == FieldOverlay::Queries as u32 {
-                    if let Some(markers) = &p.query_markers {
-                        markers.draw(
+                WaterDrawKey::Spray => {
+                    let crest = self.recorded_crest.active()
+                        || matches!(self.foam_source, FoamSource::Plunging);
+                    p.draw_spray(pass, frame, crest);
+                    return;
+                }
+                WaterDrawKey::Streaks => {
+                    if p.rain
+                        .as_ref()
+                        .is_some_and(|rain| rain.streak_intensity() > 0.0)
+                    {
+                        p.draw_rain_streaks(pass, frame);
+                    }
+                    return;
+                }
+                WaterDrawKey::Overlay => {
+                    if self.recorded_overlay == FieldOverlay::Queries as u32 {
+                        if let Some(markers) = &p.query_markers {
+                            markers.draw(
+                                pass,
+                                p.environment
+                                    .group(frame.exposure_side)
+                                    .expect("exposure side"),
+                            );
+                        }
+                    } else {
+                        p.draw_overlay(
                             pass,
-                            p.environment
-                                .group(frame.exposure_side)
-                                .expect("exposure side"),
+                            frame,
+                            self.cache_quality.knobs()[3].value == 1,
+                            self.offshore_displacement,
                         );
                     }
-                } else {
-                    p.draw_overlay(
+                    return;
+                }
+                WaterDrawKey::Sheet | WaterDrawKey::TranslucentSheet => {
+                    p.sheet.as_ref().expect("waterfall pass").draw(
                         pass,
                         frame,
-                        self.cache_quality.knobs()[3].value == 1,
-                        self.offshore_displacement,
+                        &p.environment,
+                        key == WaterDrawKey::TranslucentSheet,
                     );
+                    return;
                 }
-                return;
-            }
-            let gather_index = p.gather_index();
-            if (p.sheet_offset()..gather_index).contains(&index) {
-                p.sheet.as_ref().expect("waterfall pass").draw(
-                    pass,
-                    frame,
-                    &p.environment,
-                    index == p.sheet_offset() + 1,
-                );
-                return;
-            }
-            let index = index - gather_index;
-            let film = p.film.as_ref().filter(|_| {
-                index == usize::from(p.gather.is_some()) + usize::from(p.lens_cut.is_some())
-            });
+                WaterDrawKey::Film => Some(p.film.as_ref().expect("film")),
+                WaterDrawKey::Surface => None,
+                WaterDrawKey::Mirror
+                | WaterDrawKey::Visibility
+                | WaterDrawKey::Gather
+                | WaterDrawKey::Shafts
+                | WaterDrawKey::LensCut
+                | WaterDrawKey::LensResolve
+                | WaterDrawKey::WetGlass
+                | WaterDrawKey::OverlayDepth => return,
+            };
             let under = p.underwater.as_ref().filter(|_| {
                 p.gather.as_ref().is_some_and(|gather| gather.under)
                     || p.lens_history
@@ -2417,39 +2408,42 @@ impl SceneContribution for Water {
         }
     }
     fn after_opaque_runs(&self, index: usize, _: &ContributionFrame) -> bool {
-        self.prepared.as_ref().is_some_and(|p| {
-            if let Some(glass) = p.glass_at(index, true).or_else(|| p.glass_at(index, false)) {
-                glass.runs()
-            } else if p.overlay_index() == Some(index) {
-                self.recorded_overlay != 0
-            } else if p.overlay_depth_index() == Some(index) {
-                self.recorded_overlay != 0 && self.recorded_overlay != FieldOverlay::Queries as u32
-            } else if p.mirror_visibility_index() == Some(index) {
-                p.mirror_visibility
-                    .as_ref()
-                    .is_some_and(optics::mirror::visibility::Visibility::active)
-            } else if p.mirror_index() == Some(index) {
-                p.mirrors
-                    .as_ref()
-                    .is_some_and(optics::mirror::Mirrors::active)
-            } else if index == p.gather_index() {
-                p.gather.as_ref().is_some_and(optics::Gather::runs)
-            } else if p.shaft_index() == Some(index) || p.lens_resolve_index() == Some(index) {
-                p.gather.as_ref().is_some_and(|gather| gather.under)
-            } else if p.rain_streaks_index() == Some(index) {
-                p.rain
-                    .as_ref()
-                    .is_some_and(|rain| rain.streak_intensity() > 0.0)
-            } else if p.lens_compare_index() == Some(index) {
-                p.lens_history
-                    .as_ref()
-                    .is_some_and(underwater::history::History::compares)
-            } else {
-                p.lens_cut
-                    .as_ref()
-                    .is_some_and(underwater::cut_gpu::Cut::runs)
+        let Some(p) = &self.prepared else {
+            return false;
+        };
+        let Some(key) = p.roster.draw(index) else {
+            return false;
+        };
+        match key {
+            WaterDrawKey::DrawGlass | WaterDrawKey::WetGlass => {
+                p.glass.as_ref().expect("glass").runs()
             }
-        })
+            WaterDrawKey::Overlay => self.recorded_overlay != 0,
+            WaterDrawKey::OverlayDepth => {
+                self.recorded_overlay != 0 && self.recorded_overlay != FieldOverlay::Queries as u32
+            }
+            WaterDrawKey::Visibility => p
+                .mirror_visibility
+                .as_ref()
+                .expect("mirror visibility")
+                .active(),
+            WaterDrawKey::Mirror => p.mirrors.as_ref().expect("mirrors").active(),
+            WaterDrawKey::Gather => p.gather.as_ref().expect("gather").runs(),
+            WaterDrawKey::Shafts | WaterDrawKey::LensResolve => {
+                p.gather.as_ref().is_some_and(|g| g.under)
+            }
+            WaterDrawKey::Streaks => p
+                .rain
+                .as_ref()
+                .is_some_and(|rain| rain.streak_intensity() > 0.0),
+            WaterDrawKey::LensCompare => p.lens_history.as_ref().expect("lens history").compares(),
+            WaterDrawKey::LensCut => p.lens_cut.as_ref().expect("lens cut").runs(),
+            WaterDrawKey::Sheet
+            | WaterDrawKey::TranslucentSheet
+            | WaterDrawKey::Film
+            | WaterDrawKey::Surface
+            | WaterDrawKey::Spray => true,
+        }
     }
 
     fn encode_after_opaque(
@@ -2458,34 +2452,32 @@ impl SceneContribution for Water {
         pass: &mut wgpu::ComputePass<'_>,
         frame: &ContributionFrame,
     ) {
-        if let Some(p) = &self.prepared {
-            if let Some(glass) = p.glass_at(index, false) {
-                glass.encode(pass);
-            } else if p.mirror_visibility_index() == Some(index) {
-                p.mirror_visibility
-                    .as_ref()
-                    .expect("prepared mirror visibility")
-                    .encode(pass);
-            } else if p.mirror_index() == Some(index) {
-                p.mirrors
-                    .as_ref()
-                    .expect("prepared water mirrors")
-                    .encode(pass);
-            } else if index == p.gather_index() {
-                if let Some(gather) = &p.gather {
-                    gather.encode(
-                        pass,
-                        p.environment
-                            .group(frame.exposure_side)
-                            .expect("exposure side"),
-                    );
-                }
-            } else if p.lens_resolve_index() == Some(index) {
-                p.lens_cut
-                    .as_ref()
-                    .expect("lens resolver")
-                    .resolve(pass, frame.render_extent);
-            } else if p.shaft_index() == Some(index) {
+        let Some(p) = &self.prepared else {
+            return;
+        };
+        let Some(key) = p.roster.draw(index) else {
+            return;
+        };
+        match key {
+            WaterDrawKey::WetGlass => p.glass.as_ref().expect("glass").encode(pass),
+            WaterDrawKey::Visibility => p
+                .mirror_visibility
+                .as_ref()
+                .expect("mirror visibility")
+                .encode(pass),
+            WaterDrawKey::Mirror => p.mirrors.as_ref().expect("water mirrors").encode(pass),
+            WaterDrawKey::Gather => p.gather.as_ref().expect("gather").encode(
+                pass,
+                p.environment
+                    .group(frame.exposure_side)
+                    .expect("exposure side"),
+            ),
+            WaterDrawKey::LensResolve => p
+                .lens_cut
+                .as_ref()
+                .expect("lens resolver")
+                .resolve(pass, frame.render_extent),
+            WaterDrawKey::Shafts => {
                 let quality = caustics::quality::Values::read(
                     self.light_quality.as_ref().expect("shaft quality"),
                 );
@@ -2493,19 +2485,27 @@ impl SceneContribution for Water {
                     .as_ref()
                     .expect("shaft pass")
                     .encode(pass, frame, quality.shaft_divisor);
-            } else if p.overlay_depth_index() == Some(index) {
-                p.overlay_depth
-                    .as_ref()
-                    .expect("overlay depth pass")
-                    .encode(pass, frame);
-            } else if let Some(cut) = &p.lens_cut {
-                cut.encode(pass);
             }
+            WaterDrawKey::OverlayDepth => p
+                .overlay_depth
+                .as_ref()
+                .expect("overlay depth")
+                .encode(pass, frame),
+            WaterDrawKey::LensCut => p.lens_cut.as_ref().expect("lens cut").encode(pass),
+            WaterDrawKey::Overlay
+            | WaterDrawKey::DrawGlass
+            | WaterDrawKey::Streaks
+            | WaterDrawKey::LensCompare
+            | WaterDrawKey::Sheet
+            | WaterDrawKey::TranslucentSheet
+            | WaterDrawKey::Film
+            | WaterDrawKey::Surface
+            | WaterDrawKey::Spray => {}
         }
     }
     fn encode_after_opaque_readback(&mut self, index: usize, encoder: &mut wgpu::CommandEncoder) {
         if let Some(p) = &mut self.prepared
-            && p.mirror_visibility_index() == Some(index)
+            && p.roster.draw(index) == Some(WaterDrawKey::Visibility)
             && let Some(visibility) = &mut p.mirror_visibility
         {
             visibility.copy(encoder);
