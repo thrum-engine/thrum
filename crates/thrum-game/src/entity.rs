@@ -291,6 +291,7 @@ impl Changes {
             &candidate.state,
             &mut candidate.shapes,
         )?;
+        self.family_edits.clear();
         candidate.state.next_entity = self.next_entity;
         Ok(())
     }
@@ -371,6 +372,76 @@ impl Changes {
     }
 }
 
+/// Latest parent overrides and a compact chain of staged moves per parent.
+/// Only retirement needs the reverse links. Build them lazily so spawning
+/// alone still only appends to the original, ordered edit buffer.
+#[derive(Default)]
+struct Retirement {
+    indexed: usize,
+    parents: std::collections::HashMap<Entity, Option<Entity>>,
+    heads: std::collections::HashMap<Entity, usize>,
+    links: Vec<(Entity, Option<usize>)>,
+    pending: Vec<Entity>,
+    retired: std::collections::HashSet<Entity>,
+    applied: std::collections::HashSet<Entity>,
+    visits: usize,
+}
+impl Retirement {
+    fn clear(&mut self) {
+        self.indexed = 0;
+        self.parents.clear();
+        self.heads.clear();
+        self.links.clear();
+        self.pending.clear();
+        self.retired.clear();
+        self.applied.clear();
+        self.visits = 0;
+    }
+
+    fn take(
+        &mut self,
+        root: Entity,
+        edits: &[FamilyEdit],
+        tree: &family::Tree,
+        births: &[(Entity, Birth)],
+    ) -> usize {
+        for edit in &edits[self.indexed..] {
+            if let FamilyEdit::Move(child, parent, _, _) = *edit {
+                self.parents.insert(child, parent);
+                if let Some(parent) = parent {
+                    let prior = self.heads.insert(parent, self.links.len());
+                    self.links.push((child, prior));
+                }
+            }
+        }
+        self.indexed = edits.len();
+        self.pending.push(root);
+        let mut count = 0;
+        while let Some(entity) = self.pending.pop() {
+            self.visits += 1;
+            if !self.retired.insert(entity) {
+                continue;
+            }
+            count += usize::from(births.binary_search_by_key(&entity, |row| row.0).is_ok());
+            for child in tree.children(entity) {
+                if !self.parents.contains_key(child) {
+                    self.pending.push(*child);
+                }
+            }
+            let mut cursor = self.heads.get(&entity).copied();
+            while let Some(index) = cursor {
+                let (child, next) = self.links[index];
+                // A later move takes precedence over this older edge.
+                if self.parents[&child] == Some(entity) {
+                    self.pending.push(child);
+                }
+                cursor = next;
+            }
+        }
+        count
+    }
+}
+
 #[derive(Default)]
 #[doc(hidden)]
 /// Scratch used by the structural edits of one rule.
@@ -385,6 +456,8 @@ pub struct Changes {
     /// Where the spawns stand, as far as the rule has asked.
     places: newborn::Places,
     family_retired: Vec<Entity>,
+    retirement: Retirement,
+    set_index: std::collections::HashMap<(Entity, TypeId), usize>,
     error: Option<Error>,
     pub(crate) prefabs: Arc<Catalog>,
     kept_roots: Vec<(Entity, u128)>,
@@ -451,6 +524,8 @@ impl Changes {
                 .extend(self.sets.drain(..).map(|(_, edit)| edit));
         }
         self.despawns.clear();
+        self.retirement.clear();
+        self.set_index.clear();
         self.family_edits.clear();
         self.kept_roots.clear();
         self.kept_glyphs.clear();
@@ -672,10 +747,9 @@ impl Changes {
     fn set<T: Data>(&mut self, entity: Entity, change: ComponentChange<T>) {
         if let Some(index) = self.birth_index(entity) {
             self.spawns[index].1.set(change, &self.pool);
-        } else if let Some((_, stored)) = self.sets.iter_mut().find(|(known, change)| {
-            *known == entity && change.column().key == Column::of::<T>().key
-        }) {
-            *stored
+        } else if let Some(&index) = self.set_index.get(&(entity, TypeId::of::<T>())) {
+            *self.sets[index]
+                .1
                 .as_any_mut()
                 .downcast_mut::<ComponentChange<T>>()
                 .expect("same component type") = change;
@@ -685,6 +759,8 @@ impl Changes {
                 .lock()
                 .expect("structural edit pool")
                 .component(change);
+            self.set_index
+                .insert((entity, TypeId::of::<T>()), self.sets.len());
             self.sets.push((entity, change));
         }
     }
@@ -724,20 +800,11 @@ impl Changes {
     }
 
     fn reserve_for_retired_births(&mut self, entity: Entity) {
+        let retired =
+            self.retirement
+                .take(entity, &self.family_edits, &self.family.tree, &self.spawns);
         let Some(limit) = self.prefab_capacity else {
             return;
-        };
-        let retired = if self.family.tree.empty() && self.family_edits.is_empty() {
-            usize::from(self.birth_index(entity).is_some())
-        } else {
-            self.spawns
-                .iter()
-                .filter(|(birth, _)| {
-                    !self.retiring(*birth)
-                        && (*birth == entity
-                            || self.has_ancestor(*birth, |parent| parent == entity))
-                })
-                .count()
         };
         if retired != 0 {
             // A reserved life can be retired and its capacity reused in the
@@ -760,35 +827,7 @@ impl Changes {
     }
 
     fn retiring(&self, entity: Entity) -> bool {
-        if self.despawns.is_empty() {
-            return false;
-        }
-        if self.despawns.contains(&entity) {
-            return true;
-        }
-        self.has_ancestor(entity, |parent| self.despawns.contains(&parent))
-    }
-
-    fn has_ancestor(&self, mut entity: Entity, mut matches: impl FnMut(Entity) -> bool) -> bool {
-        // A staged cycle will be refused at the barrier. The hop budget
-        // keeps this synchronous answer bounded in that invalid batch.
-        for _ in 0..self.family.len() + self.spawns.len() {
-            let parent = self
-                .family_edits
-                .iter()
-                .rev()
-                .find_map(|edit| match *edit {
-                    FamilyEdit::Move(child, parent, ..) if child == entity => Some(parent),
-                    _ => None,
-                })
-                .unwrap_or_else(|| self.family.tree.parent(entity));
-            let Some(parent) = parent else { break };
-            if matches(parent) {
-                return true;
-            }
-            entity = parent;
-        }
-        false
+        self.retirement.retired.contains(&entity)
     }
 
     fn check(
@@ -909,7 +948,7 @@ impl Changes {
             spawn_edit(permit, edits, candidate, entity.stable(), value);
         }
         for (entity, change) in self.sets.drain(..) {
-            if self.despawns.contains(&entity) {
+            if self.retirement.retired.contains(&entity) {
                 self.pool
                     .lock()
                     .expect("structural edit pool")
@@ -1436,7 +1475,7 @@ impl Changes {
                     candidate.hierarchy_rows.invalidate();
                     let tree = Arc::make_mut(tree);
                     for entity in [Some(child), parent].into_iter().flatten() {
-                        if !self.knows(entity) || self.family_retired.contains(&entity) {
+                        if !self.knows(entity) || self.retirement.applied.contains(&entity) {
                             return Err(Error::refused(
                                 "T0313",
                                 format!("entity {entity}"),
@@ -1475,7 +1514,7 @@ impl Changes {
                     mark_changed_family(tree, child, &mut candidate.changed_entities);
                 }
                 FamilyEdit::Disable(entity, disabled) => {
-                    if !self.family_retired.contains(&entity) {
+                    if !self.retirement.applied.contains(&entity) {
                         candidate.hierarchy_rows.invalidate();
                         let tree = Arc::make_mut(tree);
                         tree.disable(entity, disabled);
@@ -1485,6 +1524,9 @@ impl Changes {
                 FamilyEdit::Retire(entity) => {
                     let start = self.family_retired.len();
                     mark_family(tree, entity, &mut self.family_retired);
+                    self.retirement
+                        .applied
+                        .extend(&self.family_retired[start..]);
                     if !tree.empty() {
                         candidate.hierarchy_rows.invalidate();
                         if candidate.state.presentation {
@@ -1496,15 +1538,14 @@ impl Changes {
                             }
                         }
                         let tree = Arc::make_mut(tree);
-                        for &retired in &self.family_retired[start..] {
-                            tree.retire(retired);
-                        }
+                        tree.retire_family(&self.family_retired[start..]);
                     }
                 }
             }
         }
 
-        self.family_edits.clear();
+        // The shape barrier still needs pure reparentings with no local
+        // transform write. Keep the edits until check has recorded them.
         self.despawns.append(&mut self.family_retired);
         self.despawns.sort_unstable();
         self.despawns.dedup();
@@ -1516,14 +1557,10 @@ impl Changes {
         if self.despawns.is_empty() {
             return;
         }
-        let mut index = 0;
-        while index < self.spawns.len() {
-            if self.despawns.contains(&self.spawns[index].0) {
-                let (_, value) = self.spawns.remove(index);
-                value.recycle(&mut self.pool.lock().expect("structural edit pool"));
-            } else {
-                index += 1;
-            }
+        let mut pool = self.pool.lock().expect("structural edit pool");
+        let retired = &self.retirement.retired;
+        for (_, birth) in self.spawns.extract_if(.., |(id, _)| retired.contains(id)) {
+            birth.recycle(&mut pool);
         }
     }
 
@@ -1537,10 +1574,9 @@ impl Changes {
         if let Some(index) = self.birth_index(entity) {
             return self.spawns[index].1.get::<T>(&self.staging);
         }
-        if let Some((_, change)) = self.sets.iter().find(|(id, change)| {
-            *id == entity && change.column().type_id == Column::of::<T>().type_id
-        }) {
-            return change
+        if let Some(&index) = self.set_index.get(&(entity, TypeId::of::<T>())) {
+            return self.sets[index]
+                .1
                 .value()
                 .and_then(|value| value.downcast_ref::<Stored<T>>())
                 .map(|value| value.0);
@@ -1868,5 +1904,46 @@ impl Detach<'_> {
     /// ```
     pub fn at(self, pose: impl Into<Pose>) {
         self.0.stage(Reparent::At(pose.into()));
+    }
+}
+
+#[cfg(test)]
+mod retirement_tests {
+    use super::{Changes, FamilyEdit, Reparent};
+    const PAIRS: usize = 256;
+
+    #[test]
+    fn retiring_a_batch_visits_each_staged_life_once() {
+        let start = PAIRS * 2;
+        let mut batch = Changes {
+            prefab_capacity: Some(start),
+            ..Changes::default()
+        };
+        let mut roots = Vec::new();
+        for _ in 0..PAIRS {
+            let parent = batch.spawn(());
+            let child = batch.spawn(());
+            batch.queue_family_birth(FamilyEdit::Move(child, Some(parent), Reparent::Local, None));
+            roots.push((parent, child));
+        }
+        let [(first, _), (_, second_child)] = [roots[0], roots[1]];
+        batch.queue_family(FamilyEdit::Move(
+            second_child,
+            Some(first),
+            Reparent::Local,
+            None,
+        ));
+        for (parent, child) in roots {
+            assert!(batch.retire(parent));
+            assert!(!batch.retire(child));
+        }
+        assert_eq!(batch.prefab_capacity, Some(2 * start));
+        assert!(
+            batch.retirement.visits <= start + 1,
+            "{} visits for {start} births",
+            batch.retirement.visits
+        );
+        batch.cancel_births();
+        assert!(batch.spawns.is_empty());
     }
 }

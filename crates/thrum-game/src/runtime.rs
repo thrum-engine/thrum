@@ -1644,11 +1644,12 @@ impl TickGame for Authority {
             let entities = Arc::get_mut(&mut candidate.entities).expect("directory loans ended");
             if !candidate.retired_entities.is_empty() {
                 candidate.hierarchy_rows.invalidate();
-            }
-            for entity in candidate.retired_entities.drain(..) {
-                if let Ok(index) = entities.binary_search_by_key(&entity, |row| row.0) {
-                    entities.remove(index);
-                }
+                candidate.retired_entities.sort_unstable();
+                let mut gone = candidate.retired_entities.iter().peekable();
+                entities.retain(|(id, _)| {
+                    while gone.next_if(|&old| old < id).is_some() {}
+                    gone.peek() != Some(&id)
+                });
             }
             for &entity in &candidate.spawned_entities {
                 let handle = world

@@ -1121,3 +1121,23 @@ fn the_shape_barrier_uses_final_values_in_both_query_orders_and_rolls_back() -> 
     assert_eq!(body(&game, first).mass_now(), expected);
     Ok(())
 }
+
+#[test]
+fn detaching_without_writing_a_transform_settles_the_lost_scale() -> Result {
+    let mut game = started(|scene| scene.rules(physics3d::step));
+    let parent = game.spawn((Transform3d::at(5, 10, 0).scaled(2),))?;
+    let rock = game.spawn(ball_at(0, 0, 0))?;
+    let before = body(&game, rock).mass_now();
+    hang(&mut game, rock, parent, Transform3d::at(0, 0, -1));
+    game.step()?;
+    assert!(close(body(&game, rock).mass_now(), before * 8, 0.01));
+    game.run(move |mut entities: Entities<'_>| {
+        entities.detach(rock).keep_local();
+    })?;
+    assert!(
+        close(body(&game, rock).mass_now(), before, 0.01),
+        "mass after detach {:?}",
+        body(&game, rock).mass_now()
+    );
+    Ok(())
+}

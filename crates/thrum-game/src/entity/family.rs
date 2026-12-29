@@ -394,11 +394,18 @@ impl Tree {
         }
     }
 
-    pub(crate) fn retire(&mut self, entity: Entity) {
-        self.detach(entity);
-        let disabled = self.disabled.remove(&entity);
-        if self.hidden.remove(&entity) || disabled {
-            self.stamp.renew();
+    /// The complete, ordered subtree is going away. Only its root can
+    /// have a surviving parent, so only that sibling list needs compaction.
+    pub(super) fn retire_family(&mut self, entities: &[Entity]) {
+        self.detach(entities[0]);
+        for entity in entities {
+            let removed = self.parents.remove(entity).is_some();
+            self.children.remove(entity);
+            self.parts.remove(entity);
+            let disabled = self.disabled.remove(entity);
+            if self.hidden.remove(entity) || disabled || removed {
+                self.stamp.renew();
+            }
         }
     }
 
