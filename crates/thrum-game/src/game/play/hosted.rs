@@ -12,12 +12,6 @@ use thrum_core::{
     sim::{PublicationPage, WorldAdvance, WorldPublication},
 };
 use thrum_render::products::CookedSource;
-#[cfg(not(thrum_flat))]
-use thrum_render::{
-    abi::MaterialRecord,
-    solid::Solid,
-    synthetic::{PictureRows, SyntheticPointLight},
-};
 use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource},
@@ -26,6 +20,12 @@ use thrum_render::{
         SpriteSink, SpriteView,
     },
     synthetic::FrameLighting,
+};
+#[cfg(not(thrum_flat))]
+use thrum_render::{
+    runtime::MaterialRows,
+    solid::Solid,
+    synthetic::{PictureRows, SyntheticPointLight},
 };
 
 use super::{
@@ -2351,7 +2351,7 @@ impl SceneSource<Arc<PublicationPage>> for Source {
     }
 
     #[cfg(not(thrum_flat))]
-    fn sample_materials(&self, _: SourceTick, _: f32, table: &mut [MaterialRecord]) {
+    fn sample_material_rows(&self, _: SourceTick, _: f32, table: MaterialRows<'_>) {
         if let Some(solids) = &self.solids {
             solids.materials(self.game.borrow_mut().published_view(), &self.assets, table);
         }

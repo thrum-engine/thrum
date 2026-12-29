@@ -131,10 +131,11 @@ impl Seen {
                 seen.press(body.carries(vector(press.point)), way, load);
             }
         }
+        let columns = wheels::CarColumns::new(page);
         for entry in left.cars() {
             let entity = Entity(entry.id.0);
             let Some(body) = body(entry.id) else { continue };
-            let Some(hubs) = wheels::hubs(game.published_view(), page, showing, entity) else {
+            let Some(hubs) = wheels::hubs(game.published_view(), &columns, showing, entity) else {
                 continue;
             };
             for (wheel, hub) in entry.car.wheels().iter().zip(hubs) {

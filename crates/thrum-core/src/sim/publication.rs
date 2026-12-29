@@ -1026,6 +1026,23 @@ impl<'a, T: 'static> PublishedColumn<'a, T> {
         self.column.is_some()
     }
 
+    /// Visit present values in live slot order and return how many rows were examined.
+    /// An unselected type costs no row walk. The page supplies the row, so no handle or
+    /// directory lookup is repeated for each selected value.
+    pub fn visit(&self, mut visit: impl FnMut(Handle, StableId, &'a T)) -> usize {
+        let Some(column) = self.column else {
+            return 0;
+        };
+        let mut rows = 0;
+        self.page.visit_rows(|handle, id, row| {
+            rows += 1;
+            if let Some(value) = column.row(row) {
+                visit(handle, id, value);
+            }
+        });
+        rows
+    }
+
     fn row(&self, handle: Handle) -> Option<usize> {
         (self.page.handle(handle.slot) == Some(handle))
             .then(|| row_of(self.page.columns.directory.as_ref(), handle.slot as usize))

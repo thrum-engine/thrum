@@ -27,11 +27,22 @@ pub(super) struct ShownAs {
 impl super::PublishedView<'_> {
     /// The model an entity shows in a picture, or `None` when it shows none.
     pub(super) fn shown_model(&self, showing: Showing<'_>, entity: Entity) -> Option<ShownAs> {
+        let handle = showing.standing.handle(entity)?;
+        let model = showing.standing.read::<Model>(handle)?;
+        self.resolved_model(showing, entity, handle, model)
+    }
+
+    /// An extractor walking a bound model column has already resolved this identity.
+    pub(super) fn resolved_model(
+        &self,
+        showing: Showing<'_>,
+        entity: Entity,
+        handle: Handle,
+        model: Model,
+    ) -> Option<ShownAs> {
         if showing.standing.trees()[0].is_disabled(entity) {
             return None;
         }
-        let handle = showing.standing.handle(entity)?;
-        let model = showing.standing.read::<Model>(handle)?;
         let stood = showing.shown::<Transform3d>(handle, entity)?;
         Some(ShownAs {
             handle,

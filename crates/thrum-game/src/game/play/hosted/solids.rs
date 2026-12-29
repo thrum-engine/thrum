@@ -155,6 +155,8 @@ struct Retained {
     tree_stamp: u64,
     /// Models that depend on the eye or on another entity, even when their own rows stand still.
     revisit: Vec<u32>,
+    #[cfg(debug_assertions)]
+    complete_walks: usize,
     /// The daylight the glowing rows were written for.
     light: f32,
 }
@@ -311,15 +313,15 @@ pub(super) fn glow(game: crate::game::PublishedView<'_>) -> [f32; 2] {
 }
 
 /// The renderer's material table while a picture's rows are written into it.
-struct Table<'a> {
-    rows: &'a mut [MaterialRecord],
+struct Table<'a, 'rows> {
+    rows: thrum_render::runtime::MaterialRows<'rows>,
     /// The luminance of a white surface in this daylight.
     light: f32,
     pictures: &'a mut Shown,
     shades: Option<&'a Surfaces>,
 }
 
-impl Table<'_> {
+impl Table<'_, '_> {
     fn wear(&self, row: usize, material: &Material) {
         if let Some(shades) = self.shades {
             shades
@@ -649,6 +651,8 @@ impl Solids {
                 source: None,
                 tree_stamp: 0,
                 revisit: Vec::new(),
+                #[cfg(debug_assertions)]
+                complete_walks: 0,
                 // No daylight matches it, so the first picture writes the whole table.
                 light: f32::NAN,
             }),
@@ -796,7 +800,7 @@ impl Solids {
         &self,
         game: crate::game::PublishedView<'_>,
         assets: &AssetReader,
-        table: &mut [MaterialRecord],
+        table: thrum_render::runtime::MaterialRows<'_>,
     ) {
         let light = white_in(game.presentation.eye().value::<Sky>().unwrap_or_default());
         let mut retained = self.retained.borrow_mut();
@@ -806,6 +810,9 @@ impl Solids {
             .pictures
             .follow(&assets.catalog, &game.definition.program.content.labels);
         let feeds = std::mem::take(&mut retained.pictures.changed_cameras);
+        // A replaced table has no record of a previous screen's rows,
+        // even if this source still has its extraction cache.
+        let refresh = table.needs_full_refresh() || retained.light.is_nan();
         let mut table = Table {
             rows: table,
             light,
@@ -816,13 +823,12 @@ impl Solids {
             table.ground(ground);
         }
         let relit = retained.light.to_bits() != light.to_bits();
-        let first = retained.light.is_nan();
         retained.light = light;
-        if relit || pictured || feeds {
+        if refresh || relit || pictured || feeds {
             for (slot, covered) in (0..).zip(&retained.materials) {
                 let material = &covered.material;
                 let glows = relit && material.glow > crate::Num::ZERO;
-                if first
+                if refresh
                     || glows
                     || (pictured && material.cover.laid().is_some())
                     || (feeds && covered.shows_camera())
@@ -1445,6 +1451,116 @@ mod tests {
             |walker: &thrum_land_gpu::Walker| (walker.to[0] - 2.0).hypot(walker.to[1] - 4.0) < 0.01;
         assert!(parted.iter().any(waits));
         assert!(parted.len() > 40, "{} of the drove", parted.len());
+        Ok(())
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_asset_pass_binds_columns_once_and_skips_an_absent_car_column() -> crate::Result {
+        use super::super::props;
+        use crate::{game::assets::CatalogModel, prelude::*};
+        const CART: ModelAsset = ModelAsset::new("cart", [0.0, 1.0, 0.0], [2.0, 2.0, 4.0]);
+        let models = [CatalogModel::new(
+            "cart".into(),
+            [0.0, 1.0, 0.0],
+            [2.0, 2.0, 4.0],
+            Vec::new(),
+        )];
+        let props = props::Props::new(&models, Some(props::LINK)).unwrap();
+        let mut work = Vec::new();
+        for count in [2, 1024] {
+            let mut game = Game::new("Carts")
+                .max_entities(1024)
+                .scene(|scene: &mut Scene| {
+                    scene.camera(Camera3d::default());
+                })
+                .test()?;
+            for i in 0..count {
+                game.spawn((Transform3d::at(i, 0, 0), Model::new(CART)))?;
+            }
+            game.step()?;
+            let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
+            let solids = Solids::of(
+                game.render_setup(),
+                capacity,
+                Reconstruction::Off,
+                1 << 27,
+                (None, nothing()),
+            );
+            let view = game.published_view();
+            let page = view.page();
+            let source = SourceTick {
+                epoch: page.id().epoch.0,
+                tick: page.id().tick,
+                timeline: page.timeline(),
+            };
+            let before = page.columns_resolved();
+            let shown = props.show((&models, None), &solids, view, source, 1.0);
+            assert_eq!(shown.into_iter().collect::<Vec<_>>(), [0]);
+            work.push(page.columns_resolved() - before);
+            let cars = page.bind::<Stored<Car>>();
+            assert_eq!(cars.visit(|_, _, _| panic!("the scene has no cars")), 0);
+        }
+        println!("asset and wheel column resolutions for 2 and 1024 models {work:?}");
+        assert_eq!(work[0], work[1]);
+        Ok(())
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn only_a_current_meadow_needs_the_standing_models_again() -> crate::Result {
+        use crate::prelude::*;
+
+        fn field(soil: Option<SoilAsset>) -> Result<TestGame> {
+            Game::new("Ground")
+                .scene(move |scene: &mut Scene| {
+                    if let Some(soil) = soil {
+                        scene.ground(Terrain::shaped(64, 1, |_, _| Num::ZERO).material(soil));
+                    }
+                    scene.camera(Camera3d::default());
+                })
+                .test()
+        }
+
+        // Any scene can have prepared the shared terrain host.
+        let meadow = field(Some(SoilAsset::GRASS))?;
+        for soil in [None, Some(SoilAsset::SAND), Some(SoilAsset::GRASS)] {
+            let mut game = field(soil)?;
+            for i in 0..64 {
+                game.spawn((Transform3d::at(i, 0, 0), Model::cuboid(1, 1, 1)))?;
+            }
+            let capacity = u32::try_from(game.session.world.runtime.read().capacity()).unwrap();
+            let lands = Lands::of(meadow.render_setup(), None).unwrap();
+            let solids = Solids::of(
+                game.render_setup(),
+                capacity,
+                Reconstruction::Off,
+                1 << 27,
+                (Some(lands), nothing()),
+            );
+            let rows = (capacity * POOLS + 1) as usize;
+            let mut into = RenderExtractor::new(rows, rows);
+            for _ in 0..3 {
+                game.step()?;
+                solids.extract(
+                    &mut into,
+                    &game.session.world.runtime.latest().unwrap(),
+                    game.published_view(),
+                );
+            }
+            let before = solids.retained.borrow().complete_walks;
+            game.step()?;
+            solids.extract(
+                &mut into,
+                &game.session.world.runtime.latest().unwrap(),
+                game.published_view(),
+            );
+            assert_eq!(
+                solids.retained.borrow().complete_walks - before,
+                usize::from(soil == Some(SoilAsset::GRASS)),
+                "{soil:?}"
+            );
+        }
         Ok(())
     }
 

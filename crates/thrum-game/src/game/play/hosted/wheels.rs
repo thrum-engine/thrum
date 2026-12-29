@@ -4,7 +4,7 @@
 //! They have rows and materials of their own behind the level's, so a car can appear at any tick.
 //! A wheel that the game made from an asset is drawn among the picture's models instead.
 use glam::{Mat3, Vec3};
-use thrum_core::sim::PublicationPage;
+use thrum_core::sim::{PublicationPage, PublishedColumn};
 use thrum_render::{
     extract::RenderRow,
     synthetic::{SyntheticMesh, SyntheticVertex},
@@ -134,10 +134,7 @@ impl Wheels {
             return;
         }
         self.cars.clear();
-        page.visit(|handle, identity| {
-            let Some(car) = page.component::<Stored<Car>>(handle) else {
-                return;
-            };
+        page.bind::<Stored<Car>>().visit(|handle, identity, car| {
             if from_asset(&car.0).is_some() {
                 return;
             }
@@ -172,8 +169,12 @@ impl Wheels {
         mut place: impl FnMut(RenderRow),
     ) {
         let [first, material] = self.first;
+        if self.cars.is_empty() {
+            return;
+        }
+        let columns = CarColumns::new(page);
         for (at, &(entity, life)) in (0..).zip(&self.cars) {
-            let Some((car, wheels)) = under(game, page, showing, entity) else {
+            let Some((car, wheels)) = under(game, &columns, showing, entity) else {
                 continue;
             };
             let model = car.wheel_model();
@@ -248,10 +249,25 @@ fn laid(model: &Model, pose: Pose3d) -> Pose3d {
     }
 }
 
+/// Bind the two car inputs once for all wheel placements in this picture.
+pub(super) struct CarColumns<'a> {
+    cars: PublishedColumn<'a, Stored<Car>>,
+    shapes: PublishedColumn<'a, Stored<Collider3d>>,
+}
+
+impl<'a> CarColumns<'a> {
+    pub(super) fn new(page: &'a PublicationPage) -> Self {
+        Self {
+            cars: page.bind(),
+            shapes: page.bind(),
+        }
+    }
+}
+
 /// The wheels of a car as this picture shows them. Each looks out of the car along its own x.
 fn under<'a>(
     game: crate::game::PublishedView<'_>,
-    page: &'a PublicationPage,
+    columns: &CarColumns<'a>,
     showing: Showing<'_>,
     entity: Entity,
 ) -> Option<(&'a Car, [Placed; WHEELS as usize])> {
@@ -260,13 +276,13 @@ fn under<'a>(
         return None;
     }
     let handle = showing.standing.handle(entity)?;
-    let car = &page.component::<Stored<Car>>(handle)?.0;
+    let car = &columns.cars.current(handle)?.0;
     let stood = showing.shown::<Transform3d>(handle, entity)?;
     if stood.hidden {
         return None;
     }
-    let lowest = showing.standing.read::<Collider3d>(handle)?.lowest();
-    let before = page.previous_component::<Stored<Car>>(handle);
+    let lowest = columns.shapes.current(handle)?.0.lowest();
+    let before = columns.cars.previous(handle);
     let before = before.filter(|_| !showing.standing.cut(entity));
     #[expect(clippy::cast_precision_loss, reason = "a rate is a small number")]
     let dt = 1.0 / game.definition.program.rate() as f32;
@@ -315,11 +331,11 @@ pub(super) struct Hub {
 #[cfg(feature = "dev")]
 pub(super) fn hubs(
     game: crate::game::PublishedView<'_>,
-    page: &PublicationPage,
+    columns: &CarColumns<'_>,
     showing: Showing<'_>,
     entity: Entity,
 ) -> Option<[Hub; WHEELS as usize]> {
-    let (car, wheels) = under(game, page, showing, entity)?;
+    let (car, wheels) = under(game, columns, showing, entity)?;
     let [radius, _] = car.wheel_size();
     Some(wheels.map(|wheel| Hub {
         radius: radius * wheel.scale[1],
@@ -348,16 +364,14 @@ pub(super) fn from_assets(
     showing: Showing<'_>,
     mut each: impl FnMut(thrum_core::Handle, Shown),
 ) {
-    page.visit(|handle, identity| {
-        let Some(model) = page
-            .component::<Stored<Car>>(handle)
-            .and_then(|car| from_asset(&car.0))
-        else {
+    let columns = CarColumns::new(page);
+    columns.cars.visit(|handle, identity, car| {
+        let Some(model) = from_asset(&car.0) else {
             return;
         };
         let entity = Entity(identity.0);
         for (wheel, placed) in (0_u64..).zip(
-            under(game, page, showing, entity)
+            under(game, &columns, showing, entity)
                 .map(|(_, wheels)| wheels)
                 .into_iter()
                 .flatten(),

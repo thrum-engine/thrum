@@ -3,7 +3,10 @@
 //!
 //! The list is written once for each picture, after its frame functions. Only a game whose
 //! catalog has models names the code that draws it: the catalog's own source installs it.
-use std::{cell::RefCell, collections::BTreeSet};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use glam::{Mat3, Mat4, Vec3};
 use thrum_asset_gpu::{
@@ -51,6 +54,9 @@ type Lists = (Vec<ModelInstance>, Vec<[[f32; 4]; 4]>);
 /// The models of a running 3D game.
 pub(in crate::game::play) struct Props {
     list: ModelInstances,
+    // Catalog order determines GPU indices. Keep the first occurrence of each name.
+    models: BTreeMap<u128, usize>,
+    clips: BTreeMap<(usize, u128), usize>,
     spare: RefCell<Lists>,
     /// The mistakes already told, by asset and clip.
     told: RefCell<BTreeSet<(u128, u128)>>,
@@ -63,6 +69,14 @@ impl Props {
         factory: Option<Make>,
     ) -> Option<Self> {
         let Make(draw) = factory.filter(|_| !models.is_empty())?;
+        let mut indices = BTreeMap::new();
+        let mut clips = BTreeMap::new();
+        for (index, model) in models.iter().enumerate() {
+            indices.entry(model.id).or_insert(index);
+            for (position, clip) in model.clips.iter().enumerate() {
+                clips.entry((index, clip.id)).or_insert(position);
+            }
+        }
         let models = models
             .iter()
             .map(|model| InstancedModel {
@@ -74,6 +88,8 @@ impl Props {
             .collect();
         Some(Self {
             list: draw(models),
+            models: indices,
+            clips,
             spare: RefCell::default(),
             told: RefCell::default(),
         })
@@ -90,7 +106,7 @@ impl Props {
             return None;
         };
         let id = asset.name.id();
-        let index = models.iter().position(|model| model.id == id);
+        let index = self.models.get(&id).copied();
         if index.is_none() {
             self.tell(id, 0, || {
                 crate::game::assets::missing_model("a planting", asset)
@@ -229,7 +245,7 @@ impl Props {
             return;
         };
         let id = asset.name.id();
-        let Some(index) = models.iter().position(|model| model.id == id) else {
+        let Some(index) = self.models.get(&id).copied() else {
             self.tell(id, 0, || {
                 crate::game::assets::missing_model("a rule", asset)
             });
@@ -251,7 +267,7 @@ impl Props {
             Mat4::from_cols(x, y, z, Vec3::from_array(at).extend(1.0))
         });
         let clip = |(clip, seconds, looping): (ModelClip, f32, bool)| {
-            let found = file.clips.iter().position(|own| own.id == clip.clip.id);
+            let found = self.clips.get(&(index, clip.clip.id)).copied();
             if found.is_none() {
                 self.tell(id, clip.clip.id, || {
                     crate::game::assets::missing_model_clip("a rule", asset, clip)
@@ -301,7 +317,7 @@ impl Props {
     }
 
     /// Write the list of one picture, and say which models it shows.
-    fn show(
+    pub(super) fn show(
         &self,
         (models, shades): (&[CatalogModel], Option<&Surfaces>),
         solids: &Solids,
@@ -317,19 +333,13 @@ impl Props {
         let looks = game.presentation.eye().looks.borrow();
         let showing = game.standing().showing(alpha, Some(&looks));
         let (mut list, mut joints) = self.spare.take();
-        page.visit(|handle, _| {
-            let (Some(id), Some(model)) = (
-                page.stable_id(handle.slot),
-                page.component::<Stored<Model>>(handle),
-            ) else {
-                return;
-            };
+        page.bind::<Stored<Model>>().visit(|handle, id, model| {
             if !matches!(model.0.solid, Solid::Asset(_)) {
                 return;
             }
             let entity = Entity(id.0);
             let Some(shown) = game
-                .shown_model(showing, entity)
+                .resolved_model(showing, entity, handle, model.0.clone())
                 .filter(|shown| !shown.hidden)
             else {
                 return;
@@ -395,7 +405,7 @@ impl Props {
         }
         for (_, wood) in state.environment.level3d.woods() {
             if let Solid::Asset(asset) = wood.model().solid {
-                shown.extend(models.iter().position(|model| model.id == asset.name.id()));
+                shown.extend(self.models.get(&asset.name.id()).copied());
             }
         }
         self.spare.replace(self.list.show_posed(list, joints));

@@ -132,9 +132,10 @@ impl Lands {
     }
 
     /// Ask anew who stands in the grass near an eye, or anywhere while nobody has looked yet.
-    pub(super) fn ask_who_stands(&mut self, game: crate::game::PublishedView<'_>) {
+    pub(super) fn ask_who_stands(&mut self, game: crate::game::PublishedView<'_>) -> bool {
         let grass = self.has_grass();
         self.trodden.ask(grass, meadow::Eyes::of(game));
+        grass
     }
 
     /// Somebody stands here in a tick, and may have moved in it.

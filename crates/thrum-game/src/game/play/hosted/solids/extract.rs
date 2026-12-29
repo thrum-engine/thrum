@@ -44,10 +44,11 @@ impl Solids {
                 retained.changed.push(material);
             },
         );
-        if let Some(lands) = &mut retained.lands {
+        // Another scene may own a meadow. Only the ground on this page needs its walkers.
+        let meadow = retained.lands.as_mut().is_some_and(|lands| {
             lands.follow(&state.environment.level3d);
-            lands.ask_who_stands(game);
-        }
+            lands.ask_who_stands(game)
+        });
         let endpoint = page.source_endpoint().map(|(id, timeline)| SourceTick {
             epoch: id.epoch.0,
             tick: id.tick,
@@ -70,7 +71,7 @@ impl Solids {
             && visits < all - all / 4
             && !new_tree
             && !relaid
-            && retained.lands.is_none()
+            && !meadow
             && game.presentation.primary().pending_pose_cuts.is_empty()
             && state.hierarchy.cuts.identities().is_empty();
         drop(held);
@@ -123,6 +124,10 @@ impl Models<'_> {
         }
         for row in retained.level.standing() {
             sink.push_row(*row);
+        }
+        #[cfg(debug_assertions)]
+        {
+            retained.complete_walks += 1;
         }
         retained.revisit.clear();
         retained.swinging.clear();
