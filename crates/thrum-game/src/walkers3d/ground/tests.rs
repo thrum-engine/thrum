@@ -156,3 +156,147 @@ fn a_matching_loan_shares_the_index_and_rewind_rebuilds_it_from_its_own_boxes() 
     assert_eq!(cache.finish(rolled_back), saved);
     assert!(cache.take(&empty).resting.is_none());
 }
+
+/// A single strip of joined tiles, with a different door across the whole width of each one.
+fn passage(level: &Level3d<'_>, count: u16) -> GroundWork {
+    let mut work = GroundWork::default();
+    let sort = work.sort_of(num(0.5), num(1.8), &[None; 4]).unwrap();
+    let doors: Vec<_> = (0..count)
+        .map(|i| {
+            let at = i32::from(i) * 8 + 4;
+            (
+                Entity(u128::from(i) + 1),
+                [vec3(at - 1, -1, -1), vec3(at + 1, 3, 9)],
+            )
+        })
+        .collect();
+    work.settle_doors(level, &doors);
+    work.ready(level, None);
+    let stands = work.stands();
+    let which = work.sort(sort);
+    let land = Land::new(level, &which.on, &stands);
+    let tiles: Vec<_> = (0..count)
+        .map(|i| {
+            let tile = [i32::from(i), 0];
+            (tile, land.price(&which.agent, tile).1)
+        })
+        .collect();
+    work.lay(level, &stands, sort, &tiles, None);
+    work
+}
+
+fn through_passage(work: &mut GroundWork, count: u16) {
+    let open = work.ground(0);
+    let ends =
+        [1, i32::from(count) * 8 - 1].map(|x| open.toward(point(vec3(x, 0, 4)), |_| true).unwrap());
+    assert_eq!(open.island(ends[0].poly), open.island(ends[1].poly));
+    let mut goals = Vec::new();
+    let mut asks = Vec::new();
+    let mut expected = Vec::new();
+    for gate in 1..=count {
+        let closed = open.walled(&[gate]).expect("the gate has its own polygons");
+        assert_ne!(closed.island(ends[0].poly), closed.island(ends[1].poly));
+        for (start, goal) in [(ends[0], ends[1]), (ends[1], ends[0])] {
+            let mut reference = Tree::new(&closed, goal.poly);
+            assert!(!reference.grow_to(&closed, start.poly, &mut u32::MAX.clone()));
+            expected.push(reference.settled());
+            asks.push(Ask {
+                from: start.poly,
+                goal: goals.len(),
+            });
+            goals.push(Leads {
+                sort: 0,
+                barred: vec![gate],
+                poly: goal.poly,
+            });
+        }
+    }
+    let (found, known) = work.find(&goals, &asks);
+    let crossed = known.iter().filter(|&&reached| reached).count();
+    assert_eq!(crossed, 0, "walked through a shut door");
+    for ((tree, goal), settled) in found.iter().zip(&goals).zip(expected) {
+        let land = work.under(goal);
+        assert_ne!(land.island(ends[0].poly), land.island(ends[1].poly));
+        assert_eq!(tree.settled(), settled);
+        let from = if goal.poly == ends[0].poly {
+            ends[1]
+        } else {
+            ends[0]
+        };
+        let to = if goal.poly == ends[0].poly {
+            ends[0]
+        } else {
+            ends[1]
+        };
+        assert!(tree.lead(land, from, to.at).is_none());
+    }
+}
+
+#[test]
+fn the_seventeenth_set_of_shut_doors_cannot_open_an_earlier_one() {
+    let game = game();
+    let level = game.level3d();
+    let count = 18;
+    let mut work = passage(&level, count);
+    through_passage(&mut work, count);
+    let distinct = usize::from(count);
+    assert_eq!(work.derived(0).walled.len(), distinct);
+    let held: Vec<_> = work
+        .derived(0)
+        .walled
+        .values()
+        .map(Arc::downgrade)
+        .collect();
+    let cache = NavCache::default();
+    let saved = cache.finish(work);
+    assert_eq!(
+        held.iter().filter(|w| w.upgrade().is_some()).count(),
+        WALLED
+    );
+
+    let mut warm = cache.take(&saved);
+    assert_eq!(warm.derived(0).walled.len(), WALLED);
+    through_passage(&mut warm, count);
+    assert_eq!(warm.derived(0).walled.len(), distinct);
+    assert_eq!(
+        held.iter().filter(|w| w.upgrade().is_some()).count(),
+        WALLED
+    );
+    assert!(Arc::ptr_eq(&warm.memory, &saved.memory));
+    let same = cache.finish(warm);
+    let seen = cache.snapshot(&same, &level);
+    assert_eq!(seen.derived(0).walled.len(), distinct);
+    drop(seen);
+    let mut future = cache.take(&same);
+    future.find(&[], &[]);
+    let future = cache.finish(future);
+    assert!(future.memory.sorts[0].ways.is_empty());
+
+    // A replay of this tick must reconstruct the same tree progress, independent
+    // of the old cache, the wire round trip or which worker regrows each tree.
+    let mut state = thrum_core::profile::StateBytes::new(64 << 10);
+    state.record(|digest| saved.write(&mut DataWriter::new(digest)));
+    let bytes = state.into_bytes().unwrap();
+    let mut input = thrum_core::profile::StateReader::new(&bytes, bytes.len()).unwrap();
+    let decoded = WalkersGround3d::read(&mut DataReader::new(&mut input)).unwrap();
+    assert!(input.is_finished());
+    assert_eq!(decoded, saved);
+    for (state, executor) in [
+        (&saved, None),
+        (&decoded, Some(Executor::serial())),
+        (&decoded, Some(Executor::shuffled(7))),
+        (&decoded, Some(Executor::of(2))),
+    ] {
+        let mut restored = cache.take(state);
+        assert!(restored.derived.is_empty());
+        restored.ready(&level, executor);
+        assert_eq!(restored.derived(0).trees.len(), 2 * distinct);
+        let partitions = restored.derived(0).walled.clone();
+        assert_eq!(partitions.len(), distinct);
+        through_passage(&mut restored, count);
+        for (closed, before) in &partitions {
+            assert!(Arc::ptr_eq(before, &restored.derived(0).walled[closed]));
+        }
+        assert_eq!(cache.finish(restored), saved);
+    }
+}

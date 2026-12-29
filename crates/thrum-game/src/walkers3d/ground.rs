@@ -42,7 +42,7 @@ const ARRIVES: u64 = 60_000;
 const LEAST: u64 = 6_084;
 /// Ways a tick settles in all its trees.
 const SETTLES: u32 = 10_000;
-/// How many sets of doors that are walls to somebody have their ground kept.
+/// Door sets to keep between steps. Every set in the current batch stays live.
 const WALLED: usize = 16;
 /// The most sorts of walker a scene has.
 pub(super) const SORTS: usize = 4;
@@ -165,6 +165,35 @@ struct Derived {
     cover: Option<(Arc<Cover>, usize)>,
 }
 
+impl Derived {
+    /// Share a single partition among all goals with these doors shut. A
+    /// door whose tiles are not made yet cannot change the open ground.
+    fn prepare(&mut self, barred: &Barred) {
+        if barred.is_empty() || self.walled.contains_key(barred) {
+            return;
+        }
+        let ground = self
+            .ground
+            .walled(barred)
+            .map_or_else(|| Arc::clone(&self.ground), Arc::new);
+        self.walled.insert(barred.clone(), ground);
+    }
+
+    fn prepare_goals(&mut self, sort: &Sort) {
+        for (barred, _) in sort.ways.keys() {
+            self.prepare(barred);
+        }
+    }
+
+    fn prepared(&self, barred: &Barred) -> Option<&Ground> {
+        if barred.is_empty() {
+            Some(&self.ground)
+        } else {
+            self.walled.get(barred).map(Arc::as_ref)
+        }
+    }
+}
+
 /// The ground under a scene's walkers: the step's own world state.
 /// ```
 /// fn kept(ground: &thrum::walkers3d::WalkersGround3d) -> bool {
@@ -234,10 +263,16 @@ impl NavCache {
     pub(crate) fn finish(&self, work: GroundWork) -> WalkersGround3d {
         let GroundWork {
             memory,
-            derived,
+            mut derived,
             resting,
             kept,
         } = work;
+        // Only now are growth, steering and hearing finished with the batch.
+        for sort in derived.iter_mut().flatten() {
+            while sort.walled.len() > WALLED {
+                sort.walled.pop_last();
+            }
+        }
         let lease = Arc::new(());
         *self.slot() = Cached {
             previous: Arc::downgrade(&lease),
@@ -265,6 +300,12 @@ impl NavCache {
             kept: Kept::default(),
         };
         view.ready(level, None);
+        // The live cache can have kept a tree but evicted its partition.
+        for (sort, derived) in view.memory.sorts.iter().zip(&mut view.derived) {
+            if let Some(derived) = derived {
+                derived.prepare_goals(sort);
+            }
+        }
         view
     }
 
@@ -842,28 +883,26 @@ impl GroundWork {
             );
             let mut ground = Ground::new(agent);
             ground.put(&made);
+            let mut derived = Derived {
+                ground: Arc::new(ground),
+                walled: BTreeMap::new(),
+                trees: BTreeMap::new(),
+                cover: None,
+            };
+            derived.prepare_goals(sort);
             let mut trees: Vec<_> = sort.ways.keys().map(|way| (way.clone(), None)).collect();
-            let barred = sort.ways.keys().filter(|(barred, _)| !barred.is_empty());
-            let walled: BTreeMap<Barred, Arc<Ground>> = barred
-                .map(|(barred, _)| (barred.clone(), Arc::new(wall(&ground, barred))))
-                .collect();
             let regrow = |(way, tree): &mut ((Barred, PolyRef), Option<Arc<Tree>>)| {
-                let ground = walled.get(&way.0).map_or(&ground, |walled| &**walled);
+                let ground = derived.prepared(&way.0).expect("prepared for each goal");
                 *tree = Some(Arc::new(regrown(ground, way.1, sort.ways.get(way))));
             };
-            if let Some(executor) = executor {
-                executor.for_each_mut(&mut trees, regrow);
-            }
-            let trees = trees
+            executor
+                .unwrap_or_else(Executor::serial)
+                .for_each_mut(&mut trees, regrow);
+            derived.trees = trees
                 .into_iter()
-                .filter_map(|(goal, tree)| Some((goal, tree?)));
-            let trees = trees.collect();
-            self.derived[index] = Some(Derived {
-                ground: Arc::new(ground),
-                walled,
-                trees,
-                cover: None,
-            });
+                .map(|(key, tree)| (key, tree.expect("regrown")))
+                .collect();
+            self.derived[index] = Some(derived);
         }
     }
 
@@ -875,18 +914,8 @@ impl GroundWork {
     /// The ground of a sort for those to whom some doors are walls.
     pub(super) fn walled(&mut self, sort: usize, barred: &Barred) -> &Ground {
         let derived = self.derived_mut(sort);
-        if barred.is_empty() {
-            return &derived.ground;
-        }
-        // Doors come and go, and what is made anew costs less than keeping it all.
-        if derived.walled.len() >= WALLED && !derived.walled.contains_key(barred) {
-            derived.walled.clear();
-        }
-        let ground = &derived.ground;
-        derived
-            .walled
-            .entry(barred.clone())
-            .or_insert_with(|| Arc::new(wall(ground, barred)))
+        derived.prepare(barred);
+        derived.prepared(barred).expect("just prepared")
     }
 
     /// The made ground of every sort, for a picture. A sort's ground lies over that of the one before.
@@ -917,7 +946,7 @@ impl GroundWork {
         let sort = self.known(radius, height, on)?;
         let derived = self.derived[sort].as_ref()?;
         let near = [radius.0, (STEP + num(0.1)).0];
-        let ground = derived.walled.get(barred).unwrap_or(&derived.ground);
+        let ground = derived.prepared(barred)?;
         let from = ground.nearest(point(at), near, |_| true)?;
         let island = ground.island(from.poly);
         let goal = ground.toward(point(goal), |run| Some(run) == island)?;
@@ -1376,22 +1405,24 @@ impl GroundWork {
 
     /// The tree of a goal with as many ways settled as the world remembers.
     fn tree(&mut self, sort: usize, barred: &Barred, goal: PolyRef) -> &Arc<Tree> {
-        self.walled(sort, barred);
         let way = (barred.clone(), goal);
         let settled = self.memory.sorts[sort].ways.get(&way).copied();
-        let derived = self.derived[sort].as_mut().expect("the ground is ready");
-        let ground = derived.walled.get(barred).unwrap_or(&derived.ground);
-        let trees = &mut derived.trees;
-        trees
+        let derived = self.derived_mut(sort);
+        derived.prepare(barred);
+        let ground = if barred.is_empty() {
+            &derived.ground
+        } else {
+            &derived.walled[barred]
+        };
+        derived
+            .trees
             .entry(way)
             .or_insert_with(|| Arc::new(regrown(ground, goal, settled.as_ref())))
     }
 
-    /// The ground that a goal's ways lead over, once somebody has asked for its tree.
-    pub(super) fn under(&self, goal: &Leads) -> &Ground {
-        let derived = self.derived(goal.sort);
-        let walled = derived.walled.get(&goal.barred);
-        walled.unwrap_or(&derived.ground)
+    /// The ground that a goal's ways lead over.
+    pub(super) fn under(&mut self, goal: &Leads) -> &Ground {
+        self.walled(goal.sort, &goal.barred)
     }
 
     /// Find ways for whoever wants one, those first who have waited longest. Gives the tree of each goal
@@ -1519,10 +1550,6 @@ pub(super) struct Leads {
     pub(super) sort: usize,
     pub(super) barred: Barred,
     pub(super) poly: PolyRef,
-}
-
-fn wall(ground: &Ground, barred: &Barred) -> Ground {
-    ground.walled(barred).unwrap_or_else(|| ground.clone())
 }
 
 /// The tree of a goal with as many ways settled as it had, if it had any.
