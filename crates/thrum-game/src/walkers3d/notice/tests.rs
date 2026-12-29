@@ -180,3 +180,171 @@ fn many_people_share_the_look_budget_and_take_turns_after_a_rewind() {
         assert_eq!(game.digest(), digest);
     }
 }
+
+fn barrier(shape: Shape) -> Blocker {
+    Blocker {
+        whole: Entity(100),
+        layer: Layer::new("wall"),
+        shape,
+    }
+}
+
+fn sphere(center: Vec3, radius: Num) -> Shape {
+    Shape::Sphere {
+        center: point(center),
+        radius: radius.0,
+    }
+}
+
+#[test]
+fn the_index_is_paid_for_by_misses_and_never_by_the_first_crate() {
+    let far = || (0..512).map(|i| barrier(sphere(vec3(i, 2, 7), Num::ONE)));
+    for first in [false, true] {
+        let front = first.then(|| barrier(sphere(Vec3::X * 5, Num::ONE)));
+        let hides = Hides {
+            parts: front.into_iter().chain(far()).collect(),
+            ..Hides::default()
+        };
+        let mut tested = 0;
+        for look in 0..64 {
+            let from = Vec3::ZERO;
+            let way = Vec3::X * 10;
+            let hit = hides.any(
+                from,
+                way,
+                |_| true,
+                |shape| {
+                    tested += 1;
+                    stops(shape, from, way).is_some()
+                },
+            );
+            assert_eq!(hit, first);
+            if look == 0 {
+                assert!(hides.index.get().is_none());
+            }
+        }
+        assert_eq!(tested, if first { 64 } else { 0 });
+        assert_eq!(hides.index.get().is_some(), !first);
+    }
+}
+
+#[test]
+fn bounded_looks_match_every_exact_hit_including_contact_beyond_the_end() {
+    let beyond = sphere(vec3(num(10.25) + Num::ratio(1, 128), 0, 0), num(0.25));
+    assert_eq!(stops(beyond, Vec3::ZERO, Vec3::X * 10), Some(Num::ONE));
+    let mut parts = vec![barrier(beyond)];
+    for n in 0..96 {
+        let at = vec3((n * 17) % 31 - 15, (n * 13) % 11 - 5, (n * 23) % 37 - 18);
+        let shape = match n % 3 {
+            0 => sphere(at, num(0.375)),
+            1 => Shape::Capsule {
+                ends: [point(at), point(at + Vec3::Y * 2)],
+                radius: num(0.25).0,
+            },
+            _ => Shape::Cuboid {
+                center: point(at),
+                half_edges: [vec3(3, 0, 4), Vec3::Y, vec3(-4, 0, 3)].map(point),
+            },
+        };
+        parts.push(barrier(shape));
+    }
+    let hides = Hides {
+        parts,
+        ..Hides::default()
+    };
+    let check = |from: Vec3, way: Vec3| {
+        let mut expected: Vec<_> = hides
+            .parts
+            .iter()
+            .filter_map(|part| stops(part.shape, from, way))
+            .map(|t| t.0.to_bits())
+            .collect();
+        let mut actual = Vec::new();
+        hides.any(
+            from,
+            way,
+            |_| true,
+            |shape| {
+                if let Some(t) = stops(shape, from, way) {
+                    actual.push(t.0.to_bits());
+                }
+                false
+            },
+        );
+        actual.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(actual, expected, "from {from:?} along {way:?}");
+    };
+    check(Vec3::ZERO, Vec3::X * 10);
+    for i in 0..128 {
+        let from = vec3(i % 23 - 11, i % 7 - 3, 10 - (i * 3) % 21);
+        let way = vec3(9 - i % 19, (i * 3) % 5 - 2, (i * 7) % 23 - 11);
+        check(from, way);
+    }
+    assert!(hides.index.get().is_some());
+    check(Vec3::ZERO, Vec3::X * 10);
+    check(Vec3::ZERO, Vec3::ZERO);
+}
+
+#[test]
+fn both_looks_respect_family_named_walls_sensors_and_initial_depth() {
+    use crate::{Game, Scene};
+    let game = Game::new("Hide").scene(|_: &mut Scene| {}).test().unwrap();
+    let level = game.level3d();
+    let people = Layer::new("people");
+    let wall = Layer::new("wall");
+    let fence = Layer::new("fence");
+    let mut observer = watcher(Entity(1));
+    observer.eyes = vec3(0, 2, 0);
+    let mut person = visible(2, people, vec3(10, 0, 0));
+    person.eyes = vec3(10, 2, 0);
+    person.middle = vec3(10, 1, 0);
+    let senses = Senses3d::of(people);
+    let named = senses.walls(wall);
+    let mut tree = Tree::default();
+    tree.attach(Entity(3), observer.who, None).unwrap();
+    tree.attach(Entity(4), person.who, None).unwrap();
+    let solid = Collider3d::sphere(1).on(wall);
+    let watched = Collider3d::sphere(1).on(people);
+    let ignored = Collider3d::sphere(1).on(fence);
+    let sensor = Collider3d::sphere(1).sensor().on(wall);
+    let small = Collider3d::sphere(0.125).on(wall);
+    let at = Transform3d::at(5, 2, 0);
+    for both in [false, true] {
+        let mut others: Vec<_> = (0_u16..48)
+            .map(|id| {
+                (
+                    Entity(u128::from(id) + 100),
+                    Transform3d::at(i32::from(id), 0, 8),
+                    &solid,
+                )
+            })
+            .collect();
+        others.extend([
+            (Entity(3), at, &solid),
+            (Entity(4), at, &solid),
+            (Entity(5), at, &watched),
+            (Entity(6), at, &ignored),
+            (Entity(7), at, &sensor),
+            (Entity(8), Transform3d::at(0, 2, 0), &solid),
+            (Entity(9), at, &small),
+        ]);
+        if both {
+            others.push((Entity(10), Transform3d::at(5, 1.5, 0), &small));
+        }
+        let count = others.len();
+        let hides = Hides::of(&tree, others.into_iter());
+        assert_eq!(hides.parts.len(), count - 1);
+        for _ in 0..20 {
+            // The fence hides from the broad look. Naming only the wall
+            // leaves the middle visible unless the second little solid is there.
+            assert_eq!(
+                observer.views(&senses, &person, &hides, &level),
+                View::Hidden
+            );
+            let expected = if both { View::Hidden } else { View::Seen };
+            assert_eq!(observer.views(&named, &person, &hides, &level), expected);
+        }
+        assert!(hides.index.get().is_some());
+    }
+}

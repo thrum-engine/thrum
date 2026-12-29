@@ -4,7 +4,9 @@
 //! the level, so it is done ten times a second, and a tick has a fixed number of looks: those who have
 //! waited longest come first.
 
-use thrum_sim3d::Shape;
+use std::cell::{Cell, OnceCell};
+
+use thrum_sim3d::{BoundsIndex, Shape, SweepGap, Vector3};
 
 use crate::{
     Collider3d, Entity, Error, Family, Layer, Level3d, Num, Result, Seconds, Tick, Transform3d,
@@ -62,8 +64,17 @@ pub(super) struct Body {
     middle: Vec3,
 }
 
-/// What a crate or a door hides with.
+/// The non-walkers that can hide somebody this tick. A few looks on
+/// mostly empty lines are cheaper than building an index for each scene.
+#[derive(Default)]
 pub(super) struct Hides {
+    parts: Vec<Blocker>,
+    skipped: Cell<usize>,
+    index: OnceCell<BoundsIndex>,
+}
+
+/// What a crate or a door hides with.
+struct Blocker {
     /// What it is a part of: nobody's own things hide him, or anything from him.
     whole: Entity,
     layer: Layer,
@@ -149,7 +160,7 @@ impl Watcher {
     }
 
     /// Whether something hides what is behind it from him.
-    fn minds(&self, senses: &Senses3d, hide: &Hides) -> bool {
+    fn minds(&self, senses: &Senses3d, hide: &Blocker) -> bool {
         let named = senses.walls;
         hide.whole != self.whole
             && !senses.of.contains(&Some(hide.layer))
@@ -158,12 +169,7 @@ impl Watcher {
 
     /// What he sees of the scene at the height of his eyes, as corners round from where he is.
     #[cfg(all(feature = "dev", thrum_play))]
-    pub(super) fn cone(
-        &self,
-        senses: &Senses3d,
-        hides: &[Hides],
-        level: &Level3d<'_>,
-    ) -> Vec<Vec3> {
+    pub(super) fn cone(&self, senses: &Senses3d, hides: &Hides, level: &Level3d<'_>) -> Vec<Vec3> {
         const PARTS: i32 = 40;
         let ahead = vec3(self.facing.x, 0, self.facing.z).normalized_or_zero();
         let side = vec3(ahead.z, 0, -ahead.x);
@@ -172,9 +178,15 @@ impl Watcher {
             let turn = crate::Angle::turns(senses.half * (Num::from(part * 2) / PARTS - 1));
             let way = (ahead * turn.cos() + side * turn.sin()) * senses.reach;
             let mut far = nearest(level, senses, self.eyes, way);
-            for hide in hides.iter().filter(|hide| self.minds(senses, hide)) {
-                far = far.min(stops(hide.shape, self.eyes, way).unwrap_or(Num::ONE));
-            }
+            hides.any(
+                self.eyes,
+                way,
+                |hide| self.minds(senses, hide),
+                |shape| {
+                    far = far.min(stops(shape, self.eyes, way).unwrap_or(Num::ONE));
+                    false
+                },
+            );
             corners.push(self.eyes + way * far);
         }
         corners
@@ -185,7 +197,7 @@ impl Watcher {
         &self,
         senses: &Senses3d,
         body: &Body,
-        hides: &[Hides],
+        hides: &Hides,
         level: &Level3d<'_>,
     ) -> View {
         let near = senses.at.distance(body.feet) <= BESIDE;
@@ -205,11 +217,11 @@ impl Watcher {
                 };
                 continue;
             }
-            let mut others = hides
-                .iter()
-                .filter(|hide| hide.whole != body.whole && self.minds(senses, hide));
+            let other = |hide: &Blocker| hide.whole != body.whole && self.minds(senses, hide);
             if clear(level, Some(senses), self.eyes, to)
-                && !others.any(|hide| stops(hide.shape, self.eyes, way).is_some())
+                && !hides.any(self.eyes, way, other, |shape| {
+                    stops(shape, self.eyes, way).is_some()
+                })
             {
                 return View::Seen;
             }
@@ -256,19 +268,86 @@ impl Hides {
     pub(super) fn of<'a>(
         tree: &Tree,
         others: impl Iterator<Item = (Entity, Transform3d, &'a Collider3d)>,
-    ) -> Vec<Self> {
+    ) -> Self {
         let solids = others.filter(|(_, _, collider)| !collider.is_sensor());
-        solids
+        let parts = solids
             .flat_map(|(who, at, collider)| {
                 let whole = whole(tree, who);
-                collider.parts().iter().map(move |part| Self {
+                collider.parts().iter().map(move |part| Blocker {
                     whole,
                     layer: collider.layer(),
                     shape: part.placed(at),
                 })
             })
-            .collect()
+            .collect();
+        Self {
+            parts,
+            ..Self::default()
+        }
     }
+
+    /// Check only eligible solids whose closed bounds reach the line.
+    /// A short look, or one stopped by its first crate, need not build a tree.
+    fn any(
+        &self,
+        from: Vec3,
+        way: Vec3,
+        eligible: impl Fn(&Blocker) -> bool,
+        mut check: impl FnMut(Shape) -> bool,
+    ) -> bool {
+        if self.parts.is_empty() {
+            return false;
+        }
+        let [low, high] = sight_bounds(from, way);
+        // Count only checks an index could have saved. Leave a small set
+        // linear, and build after eight full passes' worth of misses.
+        if self.parts.len() >= 16 && self.skipped.get() >= self.parts.len().saturating_mul(8) {
+            let index = self.index.get_or_init(|| {
+                let mut index = BoundsIndex::default();
+                index.build(self.parts.iter().map(|part| part.shape.bounds().into()));
+                index
+            });
+            let mut found = false;
+            index.visit(low, high, |position, _| {
+                let part = &self.parts[position];
+                if !found && eligible(part) {
+                    found = check(part.shape);
+                }
+            });
+            return found;
+        }
+        let mut skipped = self.skipped.get();
+        let found = self.parts.iter().filter(|part| eligible(part)).any(|part| {
+            let (min, max) = part.shape.bounds();
+            if min.x <= high.x
+                && max.x >= low.x
+                && min.y <= high.y
+                && max.y >= low.y
+                && min.z <= high.z
+                && max.z >= low.z
+            {
+                check(part.shape)
+            } else {
+                skipped = skipped.saturating_add(1);
+                false
+            }
+        });
+        self.skipped.set(skipped);
+        found
+    }
+}
+
+/// The exact ray accepts contact just past the end. Use the same two
+/// tolerances as the collider tree for that allowance and bounds rounding.
+fn sight_bounds(from: Vec3, way: Vec3) -> [Vector3; 2] {
+    let a = point(from);
+    let b = a + point(way);
+    let gap = SweepGap::Tolerance.units();
+    let pad = Vector3::new(gap + gap, gap + gap, gap + gap);
+    [
+        Vector3::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z)) - pad,
+        Vector3::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z)) + pad,
+    ]
 }
 
 /// One who has senses, with what he knows as it will be after the tick.
@@ -440,7 +519,7 @@ fn look(
     bodies.extend(people.filter_map(|(who, own, collider, _)| {
         Body::new(tree, who, &place(family, who, own), collider)
     }));
-    let mut solids: Option<Vec<Hides>> = None;
+    let mut solids = None;
     let mut near = Vec::new();
     let mut seen = Vec::new();
     let mut left = LOOKS;
@@ -453,21 +532,19 @@ fn look(
         } = &mut minds[index];
         candidates(watcher, senses, &bodies, &mut near);
         left = left.saturating_sub(near.len().max(1));
-        let hides = match &solids {
-            _ if near.is_empty() => &[][..],
-            Some(solids) => solids,
-            None => {
-                let others = others.iter();
-                let others =
-                    others.map(|(who, own, collider, _)| (who, place(family, who, own), collider));
-                solids.insert(Hides::of(tree, others))
-            }
-        };
         seen.clear();
-        for &(.., position) in &near {
-            let body = &bodies[position];
-            if watcher.views(senses, body, hides, level) == View::Seen {
-                seen.push(*body);
+        if !near.is_empty() {
+            let hides = solids.get_or_insert_with(|| {
+                let others = others
+                    .iter()
+                    .map(|(who, own, collider, _)| (who, place(family, who, own), collider));
+                Hides::of(tree, others)
+            });
+            for &(.., position) in &near {
+                let body = &bodies[position];
+                if watcher.views(senses, body, hides, level) == View::Seen {
+                    seen.push(*body);
+                }
             }
         }
         senses.see(&seen, tick);

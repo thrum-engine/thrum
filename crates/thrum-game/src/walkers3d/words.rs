@@ -25,7 +25,7 @@ const UNSEEN: usize = 3;
 /// Everything with a place in the scene that a mind can have to do with.
 pub(crate) struct Around {
     pub(crate) things: Vec<Thing>,
-    hides: Vec<Hides>,
+    hides: Hides,
 }
 
 /// Something in the scene, as the tools read it.
