@@ -441,10 +441,7 @@ impl PreparedScene {
             })
             .map_err(FrameError::EffectGraph)?;
         self.prepared
-            .set_contribution_owners(crate::timing::ContributionOwners::of(
-                contribution,
-                &candidate.graph,
-            ));
+            .set_contribution_owners(candidate.owners(contribution));
         self.prepared.set_effect_graph(candidate.graph.clone());
         let mut passes = candidate.passes;
         passes.upload |= self.prepared.secondary_view_count() != 0;

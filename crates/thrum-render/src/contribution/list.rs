@@ -89,10 +89,10 @@ impl SceneContributions {
         })
     }
 
-    pub(crate) fn rebuild_entries<E>(
+    pub(crate) fn rebuild_entries(
         &mut self,
-        mut rebuild: impl FnMut(&mut dyn SceneContribution) -> Result<(), E>,
-    ) -> Result<(), E> {
+        mut rebuild: impl FnMut(&mut dyn SceneContribution) -> Result<(), FrameError>,
+    ) -> Result<(), FrameError> {
         self.pass_counts.clear();
         self.tick_counts.clear();
         self.after_counts.clear();
@@ -102,9 +102,27 @@ impl SceneContributions {
                 return Err(error);
             }
             let graph = entry.effect_graph();
+            graph
+                .validate()
+                .map_err(FrameError::EffectGraph)
+                .inspect_err(|_| self.refused.set(Some(entry.name())))?;
             self.pass_counts.push(graph.passes.len());
             self.tick_counts.push(graph.tick_passes.len());
             self.after_counts.push(graph.after_opaque.len());
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn validate_member(
+        graph: &super::EffectGraph,
+        targets: &std::collections::BTreeMap<usize, super::EffectDrawTarget>,
+    ) -> Result<(), FrameError> {
+        graph.validate().map_err(FrameError::EffectGraph)?;
+        if targets.keys().any(|&index| index >= graph.passes.len()) {
+            return Err(FrameError::InvalidState(
+                "effect draw target lies outside its feature",
+            ));
         }
         Ok(())
     }
@@ -170,19 +188,20 @@ impl SceneContributions {
                 let (graph, targets) = replacement.as_ref().map_or((graph, targets), |next| {
                     (next.graph.clone(), next.draw_targets.clone())
                 });
+                Self::validate_member(&graph, &targets)?;
                 draw_targets.extend(
                     targets
                         .into_iter()
-                        .filter(|(index, _)| *index < graph.passes.len())
                         .map(|(index, target)| (first_pass + index, target)),
                 );
                 first_pass += graph.passes.len();
                 graphs.push(graph);
                 replacements.push(replacement);
             }
-            Ok(super::SecondaryResize::new(
-                Self::combined_graph(graphs),
-                move |owner: &mut Self| {
+            let combined = Self::combined_graph(graphs);
+            combined.validate().map_err(FrameError::EffectGraph)?;
+            Ok(
+                super::SecondaryResize::new(combined, move |owner: &mut Self| {
                     for (index, replacement) in replacements.into_iter().enumerate() {
                         if let Some(next) = replacement {
                             owner.pass_counts[index] = next.graph.passes.len();
@@ -191,9 +210,9 @@ impl SceneContributions {
                             next.publish(owner.entries[index].as_mut());
                         }
                     }
-                },
+                })
+                .with_effect_draw_targets(draw_targets),
             )
-            .with_effect_draw_targets(draw_targets))
         })))
     }
 
@@ -208,7 +227,12 @@ impl SceneContributions {
             .entries
             .iter()
             .map(|member| {
-                prepare(member.as_ref()).inspect_err(|_| self.refused.set(Some(member.name())))
+                prepare(member.as_ref())
+                    .and_then(|candidate| {
+                        Self::validate_member(&candidate.graph, &candidate.draw_targets)?;
+                        Ok(candidate)
+                    })
+                    .inspect_err(|_| self.refused.set(Some(member.name())))
             })
             .collect::<Result<Vec<_>, _>>()?;
         let passes = candidates
@@ -219,6 +243,20 @@ impl SceneContributions {
                 passes
             });
         let graph = Self::combined_graph(candidates.iter().map(|member| member.graph.clone()));
+        graph.validate().map_err(FrameError::EffectGraph)?;
+        let owners = crate::timing::ContributionOwners::of(self, &super::EffectGraph::default())
+            .combined(
+                self.entries
+                    .iter()
+                    .zip(&candidates)
+                    .map(|(entry, candidate)| {
+                        (
+                            candidate.passes.upload,
+                            candidate.passes.compute,
+                            candidate.owners(entry.as_ref()),
+                        )
+                    }),
+            );
         let initialization = candidates
             .iter_mut()
             .flat_map(|candidate| std::mem::take(&mut candidate.initialization))
@@ -229,7 +267,6 @@ impl SceneContributions {
             draw_targets.extend(
                 std::mem::take(&mut candidate.draw_targets)
                     .into_iter()
-                    .filter(|(index, _)| *index < candidate.graph.passes.len())
                     .map(|(index, target)| (first_pass + index, target)),
             );
             first_pass += candidate.graph.passes.len();
@@ -246,6 +283,7 @@ impl SceneContributions {
                     candidate.commit(entry.as_mut());
                 }
             })
+            .with_owners(Some(owners))
             .with_initialization(initialization)
             .with_effect_draw_targets(draw_targets),
         )
@@ -278,35 +316,40 @@ impl SceneContributions {
         let mut graph = super::EffectGraph::default();
         for (member, mut declaration) in declarations.into_iter().enumerate() {
             let offset = graph.resources.len();
+            // The public infallible declaration also runs before preparation.
+            // Keep invalid local references invalid under every nesting depth.
+            let local = declaration.resources.len();
+            let relocate = |index: usize| {
+                if index < local {
+                    offset + index
+                } else {
+                    usize::MAX
+                }
+            };
             for pass in &mut declaration.passes {
                 pass.name = format!("effect {member}: {}", pass.name);
-                for access in &mut pass.accesses {
-                    access.resource = if access.resource < declaration.resources.len() {
-                        offset + access.resource
-                    } else {
-                        usize::MAX
-                    };
-                }
             }
             for pass in &mut declaration.tick_passes {
                 pass.name = format!("effect {member}: {}", pass.name);
-                for read in &mut pass.reads {
-                    // Preserve an invalid member-local index for preparation to
-                    // refuse, even if it would name another member's resource.
-                    read.resource = if read.resource < declaration.resources.len() {
-                        offset + read.resource
-                    } else {
-                        usize::MAX
-                    };
-                }
             }
-            for access in declaration.opaque_reads.iter_mut().chain(
-                declaration
-                    .after_opaque
-                    .iter_mut()
-                    .flat_map(|pass| pass.accesses.iter_mut()),
-            ) {
-                access.resource += offset;
+            let simulate = declaration
+                .passes
+                .iter_mut()
+                .flat_map(|pass| &mut pass.accesses);
+            let ticks = declaration
+                .tick_passes
+                .iter_mut()
+                .flat_map(|pass| &mut pass.reads);
+            let late = declaration
+                .after_opaque
+                .iter_mut()
+                .flat_map(|pass| &mut pass.accesses);
+            for access in simulate
+                .chain(ticks)
+                .chain(late)
+                .chain(&mut declaration.opaque_reads)
+            {
+                access.resource = relocate(access.resource);
             }
             let mut owners = std::collections::BTreeMap::new();
             for (_, scope) in &mut declaration.resources {
@@ -327,28 +370,31 @@ impl SceneContributions {
                         .sun_paths
                         .into_iter()
                         .map(|path| super::SunPathResources {
-                            optical_depth: path.optical_depth + offset,
-                            mapping: path.mapping + offset,
+                            optical_depth: relocate(path.optical_depth),
+                            mapping: relocate(path.mapping),
                         }),
                 );
             graph
                 .view_volume_media
                 .extend(declaration.view_volume_media.into_iter().map(|input| {
                     super::ViewVolumeResources {
-                        coefficients: input.coefficients + offset,
-                        ground_band: input.ground_band.map(|index| index + offset),
+                        coefficients: relocate(input.coefficients),
+                        ground_band: input.ground_band.map(relocate),
                     }
                 }));
-            graph.sky_overlays.extend(
-                declaration
-                    .sky_overlays
-                    .into_iter()
-                    .map(|index| index + offset),
-            );
+            graph
+                .sky_overlays
+                .extend(declaration.sky_overlays.into_iter().map(relocate));
             let first = graph.passes.len();
             graph
                 .chained
-                .extend(declaration.chained.into_iter().map(|index| index + first));
+                .extend(declaration.chained.into_iter().map(|index| {
+                    if (1..declaration.passes.len()).contains(&index) {
+                        first + index
+                    } else {
+                        usize::MAX
+                    }
+                }));
             graph.passes.extend(declaration.passes);
             graph.tick_passes.extend(declaration.tick_passes);
             let after_count = declaration.after_opaque.len();
@@ -514,6 +560,10 @@ impl SceneContribution for SceneContributions {
             .max()
             .unwrap_or_default()
     }
+    fn owns_sun_path(&self) -> bool {
+        self.entries.iter().any(|feature| feature.owns_sun_path())
+    }
+
     fn stage_reprepare(&mut self, mut sun_path: Option<&mut crate::sun_path::SunPathProvider>) {
         // With identical primary bindings and no secondary views, siblings can
         // keep their validated materials. Recount all graph offsets either way.
@@ -523,6 +573,12 @@ impl SceneContribution for SceneContributions {
         let mut posted = vec![false; self.entries.len()];
         for (index, place) in &self.places {
             if let Some(member) = place.take() {
+                if self.entries[*index].owns_sun_path()
+                    && !member.owns_sun_path()
+                    && let Some(provider) = sun_path.as_deref_mut()
+                {
+                    *provider = provider.disabled();
+                }
                 self.entries[*index] = member;
                 posted[*index] = true;
             }
@@ -531,7 +587,12 @@ impl SceneContribution for SceneContributions {
             let pending = posted || entry.wants_reprepare();
             changed.push(pending);
             if pending {
-                entry.stage_reprepare(sun_path.as_deref_mut());
+                let provider = if entry.owns_sun_path() {
+                    sun_path.as_deref_mut()
+                } else {
+                    None
+                };
+                entry.stage_reprepare(provider);
             }
         }
         self.staged = (primary_only
@@ -787,7 +848,12 @@ impl SceneContribution for SceneContributions {
         self.after_counts.clear();
         for entry in &mut self.entries {
             entry.rebuild_2d(surface)?;
-            self.pass_counts.push(entry.effect_graph().passes.len());
+            let graph = entry.effect_graph();
+            graph.validate().map_err(FrameError::EffectGraph)?;
+            graph
+                .validate_2d_stages()
+                .map_err(FrameError::EffectGraph)?;
+            self.pass_counts.push(graph.passes.len());
             self.after_counts.push(0);
         }
         Ok(())
@@ -1017,6 +1083,165 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     type Seen = Arc<Mutex<Vec<&'static str>>>;
+
+    fn member_graph() -> super::super::EffectGraph {
+        use super::super::{EffectCadence, EffectGraph, EffectPass};
+        use crate::graph::{ResourceDescriptor, ResourceScope};
+        EffectGraph {
+            resources: vec![(
+                ResourceDescriptor::Buffer {
+                    bytes: 4,
+                    usage: wgpu::BufferUsages::STORAGE,
+                },
+                ResourceScope::Persistent {
+                    owner: 0,
+                    epoch: 0,
+                    initialized: true,
+                },
+            )],
+            passes: vec![EffectPass {
+                name: "compute".to_owned(),
+                cadence: EffectCadence::EveryFrame,
+                async_eligible: false,
+                accesses: Vec::new(),
+            }],
+            ..EffectGraph::default()
+        }
+    }
+
+    #[test]
+    fn member_opaque_and_late_reads_never_alias_a_sibling() {
+        use super::super::{
+            AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, EffectAccess, EffectCadence,
+        };
+        for late in [false, true] {
+            for id in [0, 1, usize::MAX] {
+                let read = EffectAccess {
+                    resource: id,
+                    range: 0..4,
+                    kind: crate::graph::AccessKind::StorageRead,
+                    view: None,
+                    history: None,
+                };
+                let mut member = member_graph();
+                if late {
+                    member.after_opaque.push(AfterOpaquePass {
+                        name: "late".to_owned(),
+                        kind: AfterOpaqueKind::Render,
+                        cadence: EffectCadence::EveryFrame,
+                        accesses: vec![read],
+                        depth: false,
+                        write_depth: false,
+                        refraction: false,
+                        images: AfterOpaqueImages::None,
+                    });
+                } else {
+                    member.opaque_reads.push(read);
+                }
+                let combined =
+                    SceneContributions::combined_graph([member_graph(), member, member_graph()]);
+                assert_eq!(
+                    combined.validate().is_ok(),
+                    id == 0,
+                    "late={late} resource={id}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn member_compute_chains_need_a_predecessor_in_the_same_member() {
+        for index in [0, 1, usize::MAX] {
+            let mut member = member_graph();
+            member.chained.push(index);
+            let graph =
+                SceneContributions::combined_graph([member_graph(), member, member_graph()]);
+            assert!(
+                graph.validate().is_err(),
+                "index {index} crossed a member boundary"
+            );
+        }
+    }
+    #[test]
+    fn member_provider_handles_never_escape_their_own_table() {
+        use super::super::{SunPathResources, ViewVolumeResources};
+        for index in [1, usize::MAX] {
+            let mut member = member_graph();
+            member.sky_overlays.push(index);
+            member.sun_paths.push(SunPathResources {
+                optical_depth: index,
+                mapping: index,
+            });
+            member.view_volume_media.push(ViewVolumeResources {
+                coefficients: index,
+                ground_band: Some(index),
+            });
+            let graph =
+                SceneContributions::combined_graph([member_graph(), member, member_graph()]);
+            for id in [
+                graph.sky_overlays[0],
+                graph.sun_paths[0].optical_depth,
+                graph.sun_paths[0].mapping,
+                graph.view_volume_media[0].coefficients,
+                graph.view_volume_media[0].ground_band.unwrap(),
+            ] {
+                assert!(
+                    id >= graph.resources.len(),
+                    "provider bound to sibling resource {id}"
+                );
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn member_timing_uses_the_graph_that_is_about_to_be_published() -> Result<(), FrameError> {
+        use crate::contribution::{ContributionCandidate, EffectGraph};
+        use crate::timing::{ContributedPass, ContributionOwners, PassOwners, ScenePassContext};
+        struct Layer(&'static str, EffectGraph);
+        impl SceneContribution for Layer {
+            fn passes(&self) -> ContributionPasses {
+                ContributionPasses::default()
+            }
+            fn rebuild(&mut self, _: &SceneSurface<'_>) -> Result<(), FrameError> {
+                Ok(())
+            }
+            fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
+            fn effect_graph(&self) -> EffectGraph {
+                self.1.clone()
+            }
+            fn pass_owners(&self, _: ContributedPass) -> PassOwners {
+                PassOwners::system(self.0)
+            }
+        }
+        let mut group = SceneContributions::new(vec![
+            Box::new(Layer("clouds", EffectGraph::default())),
+            Box::new(Layer("lake", member_graph())),
+        ]);
+        let candidate = group.prepare_members(|_| {
+            let graph = member_graph();
+            Ok(ContributionCandidate::new(
+                ContributionPasses::default(),
+                graph.clone(),
+                move |owner: &mut Layer| owner.1 = graph,
+            ))
+        })?;
+        let read = |owners: &ContributionOwners, index| {
+            owners.resolve(
+                crate::pass_key::PassKey::Effect(index),
+                &PassOwners::none(),
+                ScenePassContext::default(),
+            )
+        };
+        let staged = candidate.owners(&group);
+        assert_eq!(read(&staged, 0), PassOwners::system("clouds"));
+        assert_eq!(read(&staged, 1), PassOwners::system("lake"));
+        candidate.commit(&mut group);
+        let installed = ContributionOwners::of(&group, &group.effect_graph());
+        for i in [0, 1] {
+            assert_eq!(read(&staged, i), read(&installed, i));
+        }
+        Ok(())
+    }
 
     #[test]
     fn simulate_draw_rules_reject_an_index_into_the_next_member() {

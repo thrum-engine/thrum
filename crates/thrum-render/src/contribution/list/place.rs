@@ -7,7 +7,6 @@ use crate::{
         ContributionFrame, ContributionPasses, SceneContribution, SceneDrawStage, SceneSurface,
     },
     runtime::FrameError,
-    sun_path::SunPathProvider,
 };
 
 type Member = Box<dyn SceneContribution>;
@@ -77,19 +76,13 @@ impl SceneContribution for Vacant {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
-
-    /// Whatever bent the Sun's light here has gone.
-    fn stage_reprepare(&mut self, sun_path: Option<&mut SunPathProvider>) {
-        if let Some(provider) = sun_path {
-            *provider = provider.disabled();
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::SceneContributions;
     use super::*;
+    use crate::sun_path::SunPathProvider;
 
     struct Lake(Arc<Mutex<Vec<&'static str>>>, &'static str);
 
@@ -107,9 +100,29 @@ mod tests {
 
         fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {}
 
+        fn owns_sun_path(&self) -> bool {
+            self.1 == "water"
+        }
         fn stage_reprepare(&mut self, _: Option<&mut SunPathProvider>) {
             self.0.lock().unwrap().push(self.1);
         }
+    }
+
+    #[test]
+    fn member_removing_a_wood_or_rain_slot_keeps_the_water_lighting() {
+        let mut provider = SunPathProvider::new("optical", 16, 4);
+        let mut list = SceneContributions::new(Vec::new());
+        let woods = ScenePlace::default();
+        woods.put(Some(Box::new(Lake(Arc::default(), "wood"))));
+        list.push_place(woods.clone());
+        woods.put(None);
+        list.stage_reprepare(Some(&mut provider));
+        assert!(provider.active().is_some());
+        woods.put(Some(Box::new(Lake(Arc::default(), "water"))));
+        list.stage_reprepare(Some(&mut provider));
+        woods.put(None);
+        list.stage_reprepare(Some(&mut provider));
+        assert!(provider.active().is_none());
     }
 
     #[test]

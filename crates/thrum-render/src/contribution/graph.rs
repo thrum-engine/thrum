@@ -158,7 +158,8 @@ impl EffectResources {
 impl EffectGraph {
     /// Encode the passes declared from `first` on together, as the steps of one job.
     pub fn chain_from(&mut self, first: usize) {
-        self.chained.extend(first + 1..self.passes.len());
+        self.chained
+            .extend(first.saturating_add(1)..self.passes.len());
     }
 
     /// The passes that share an encoder with this one, itself among them.
@@ -388,6 +389,13 @@ impl EffectGraph {
 
         self.validate_simulate_draws()?;
         self.validate_chains()?;
+        if self
+            .sky_overlays
+            .iter()
+            .any(|&index| index >= self.resources.len())
+        {
+            return Err(Error::UnknownEffectResource);
+        }
         self.sun_path_read_indices()?;
         self.medium_read()?;
         self.ground_band_read_index()?;

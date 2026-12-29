@@ -56,6 +56,17 @@
 //! [`EffectTime::capture`] and run no state producer. Physical ping-pong addressing remains the
 //! effect's shader responsibility; the diagnostic uses a world-addressed periodic integer field.
 
+impl crate::timing::ContributionOwners {
+    pub(crate) fn of(feature: &dyn SceneContribution, graph: &EffectGraph) -> Self {
+        Self::collect(
+            feature.secondary_views_enabled(),
+            graph.passes.len(),
+            graph.after_opaque.len(),
+            |pass| feature.pass_owners(pass),
+        )
+    }
+}
+
 mod after_opaque;
 mod casters;
 mod graph;
@@ -147,6 +158,7 @@ impl SecondaryResize {
 pub struct ContributionCandidate {
     pub(crate) passes: ContributionPasses,
     pub(crate) graph: EffectGraph,
+    owners: Option<crate::timing::ContributionOwners>,
     commit: PublishSecondary,
     pub(crate) initialization: Vec<wgpu::CommandBuffer>,
     pub(crate) draw_targets: std::collections::BTreeMap<usize, EffectDrawTarget>,
@@ -167,6 +179,7 @@ impl ContributionCandidate {
         Self {
             passes,
             graph,
+            owners: None,
             initialization: Vec::new(),
             draw_targets: std::collections::BTreeMap::new(),
             commit: Box::new(move |owner| {
@@ -206,13 +219,29 @@ impl ContributionCandidate {
         let Self {
             passes,
             graph,
+            owners,
             commit,
             initialization,
             draw_targets,
         } = self;
         Self::new(passes, graph, move |owner| commit(member(owner)))
+            .with_owners(owners)
             .with_initialization(initialization)
             .with_effect_draw_targets(draw_targets)
+    }
+
+    fn with_owners(mut self, owners: Option<crate::timing::ContributionOwners>) -> Self {
+        self.owners = owners;
+        self
+    }
+
+    pub(crate) fn owners(
+        &self,
+        source: &dyn SceneContribution,
+    ) -> crate::timing::ContributionOwners {
+        self.owners
+            .clone()
+            .unwrap_or_else(|| crate::timing::ContributionOwners::of(source, &self.graph))
     }
 
     pub(crate) fn commit(self, owner: &mut dyn SceneContribution) {
@@ -1178,6 +1207,11 @@ pub trait SceneContribution: wgpu::WasmNotSend + std::any::Any {
     fn wants_reprepare(&self) -> bool {
         false
     }
+    /// Whether this feature owns the sunlight field when it is replaced.
+    fn owns_sun_path(&self) -> bool {
+        false
+    }
+
     /// Commit pending presentation choices before the host reads view declarations.
     /// A registered Sun-path producer can enable or disable its field here. The host
     /// prepares the matching lighting layout before rebuilding members.

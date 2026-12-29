@@ -10,7 +10,7 @@ use thrum_sea::{ForcingField, ForcingPublication, PreparedForcing};
 use thrum_sea_model::{Cascade, Component, LongWaves, Spectrum, Transition};
 use thrum_water_model::{Map, ShelterEnergies, Surface, limit};
 
-use crate::{WaterError, offshore_displacement, optics::MirrorRoughness, records};
+use crate::{WaterError, bounds::offshore_displacement, optics::MirrorRoughness, records};
 
 type BasinEnergies = Vec<(usize, ShelterEnergies)>;
 

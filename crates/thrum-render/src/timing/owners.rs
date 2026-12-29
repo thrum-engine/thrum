@@ -202,32 +202,66 @@ struct ContributionOwnersInner {
 }
 
 impl ContributionOwners {
-    /// Ask `contribution` for the owners of each pass its prepared `graph` declares.
-    pub(crate) fn of(
-        contribution: &dyn crate::contribution::SceneContribution,
-        graph: &crate::contribution::EffectGraph,
+    /// Resolve labels in declaration order while the contributing graph is available.
+    pub(crate) fn collect(
+        secondary: bool,
+        effects: usize,
+        after_opaque: usize,
+        labels: impl Fn(ContributedPass) -> PassOwners,
     ) -> Self {
         let non_empty = |owners: PassOwners| (!owners.is_empty()).then_some(owners);
-        let secondary = contribution.secondary_views_enabled();
         Self(Some(Arc::new(ContributionOwnersInner {
-            opaque: non_empty(contribution.pass_owners(ContributedPass::Opaque)),
-            shadow: non_empty(contribution.pass_owners(ContributedPass::Shadow)),
-            ambient_receiver: non_empty(contribution.pass_owners(ContributedPass::AmbientReceiver)),
+            opaque: non_empty(labels(ContributedPass::Opaque)),
+            shadow: non_empty(labels(ContributedPass::Shadow)),
+            ambient_receiver: non_empty(labels(ContributedPass::AmbientReceiver)),
             secondary_opaque: secondary
-                .then(|| contribution.pass_owners(ContributedPass::SecondaryOpaque))
+                .then(|| labels(ContributedPass::SecondaryOpaque))
                 .and_then(non_empty),
             secondary_shadow: secondary
-                .then(|| contribution.pass_owners(ContributedPass::SecondaryShadow))
+                .then(|| labels(ContributedPass::SecondaryShadow))
                 .and_then(non_empty),
-            upload: Some(contribution.pass_owners(ContributedPass::Upload)),
-            compute: Some(contribution.pass_owners(ContributedPass::Compute)),
-            effects: (0..graph.passes.len())
-                .map(|index| contribution.pass_owners(ContributedPass::Effect(index)))
+            upload: Some(labels(ContributedPass::Upload)),
+            compute: Some(labels(ContributedPass::Compute)),
+            effects: (0..effects)
+                .map(|index| labels(ContributedPass::Effect(index)))
                 .collect(),
-            after_opaque: (0..graph.after_opaque.len())
-                .map(|index| contribution.pass_owners(ContributedPass::AfterOpaque(index)))
+            after_opaque: (0..after_opaque)
+                .map(|index| labels(ContributedPass::AfterOpaque(index)))
                 .collect(),
         })))
+    }
+
+    /// Member-local indices belong to the candidate until it is installed.
+    /// Flatten the candidate labels in graph order, including nested groups.
+    /// Asking the live table to route these indices can attribute a new
+    /// feature's first compute pass to its old neighbour.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn combined(
+        mut self,
+        prepared: impl IntoIterator<Item = (bool, bool, Self)>,
+    ) -> Self {
+        let Some(inner) = self.0.as_mut().and_then(Arc::get_mut) else {
+            unreachable!("fresh ownership table")
+        };
+        let mut upload = PassOwners::none();
+        let mut compute = PassOwners::none();
+        for (uploads, computes, member) in prepared {
+            let item = member
+                .0
+                .as_deref()
+                .expect("prepared feature declares its owners");
+            if uploads && let Some(part) = &item.upload {
+                upload = upload.union(part);
+            }
+            if computes && let Some(part) = &item.compute {
+                compute = compute.union(part);
+            }
+            inner.effects.extend_from_slice(&item.effects);
+            inner.after_opaque.extend_from_slice(&item.after_opaque);
+        }
+        inner.upload = Some(upload);
+        inner.compute = Some(compute);
+        self
     }
 
     /// The owners of a declared pass: its contribution's for a contributed pass, the actual
