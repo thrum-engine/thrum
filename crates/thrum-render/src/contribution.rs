@@ -959,6 +959,8 @@ impl LampsReached {
 /// Per-frame camera facts a contribution may need on the CPU (for example to cull).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContributionFrame {
+    /// Camera that owns this pass, its history and its audience.
+    pub view_id: crate::history::RenderViewId,
     /// Source clock of this recording; captures are explicitly read-only.
     pub time: EffectTime,
     /// Resolved exposure side used by this frame's forward pass, also used to

@@ -62,7 +62,7 @@ fn shaded_vertex(row: u32, at: vec3<f32>, before: vec3<f32>, normal: vec3<f32>, 
     let values = options.x >> 16u;
     let by = live_matrix(row);
     let scale = shaded_scale(by);
-    let facing = options.y >> 1u;
+    let facing = options.y >> 9u;
     var output: ShadedVertex;
     shaded_ready(values, false);
     let moved = shaded_moved(by, scale, at, normal, uv);
@@ -78,6 +78,9 @@ fn shaded_vertex(row: u32, at: vec3<f32>, before: vec3<f32>, normal: vec3<f32>, 
         return output;
     }
     output.position = view.view_proj * vec4(output.world, 1.0);
+    if ((options.y >> 1u) & view.audience) == 0u {
+        output.position = vec4(2.0, 2.0, 2.0, 1.0);
+    }
     output.current_clip = view.unjittered_view_proj * vec4(output.world, 1.0);
     output.history_valid = options.y & 1u;
     var old_world = output.world;

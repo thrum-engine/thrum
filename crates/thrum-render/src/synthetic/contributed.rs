@@ -333,6 +333,7 @@ impl PreparedSynthetic {
     pub(crate) fn contribution_frame(&self, render_extent: [u32; 2]) -> ContributionFrame {
         let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
         ContributionFrame {
+            view_id: self.view_id,
             time: self.effect_time,
             exposure_side: self.history.write_side(),
             environment: self

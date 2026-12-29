@@ -290,6 +290,7 @@ impl Props {
                 .held
                 .map(|_| Mat3::from_mat4(transform).to_cols_array_2d()),
             casts_shadows: shown.held.is_none(),
+            audience_mask: u8::MAX,
             of_carrier: shown.of_carrier,
             stands: shown.stands,
             worn: shades.and_then(|shades| shades.worn(&shown.material, false)),

@@ -89,6 +89,7 @@ fn frame(x: f32, y: f32) -> ContributionFrame {
     )
     .expect("view");
     ContributionFrame {
+        view_id: thrum_render::history::RenderViewId::PRIMARY,
         time: EffectTime {
             epoch: 1,
             timeline: 0,

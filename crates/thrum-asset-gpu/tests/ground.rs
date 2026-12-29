@@ -438,6 +438,7 @@ fn frame(camera: [f32; 3]) -> ContributionFrame {
                 Vec3::Y,
             );
     ContributionFrame {
+        view_id: thrum_render::history::RenderViewId::PRIMARY,
         time: EffectTime {
             epoch: 1,
             timeline: 1,

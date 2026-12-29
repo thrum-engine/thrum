@@ -921,6 +921,7 @@ impl FeatureEntry for ParticipantContribution {
 
 fn dummy_contribution_frame() -> ContributionFrame {
     ContributionFrame {
+        view_id: crate::history::RenderViewId::PRIMARY,
         time: crate::contribution::EffectTime {
             epoch: 1,
             timeline: 1,

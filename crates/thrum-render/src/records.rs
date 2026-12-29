@@ -146,7 +146,7 @@ records! {
         mip_bias: f32,
         jitter_phase: u32,
         hand: f32,
-        padding: u32,
+        audience: u32,
     }
     ViewAuxRecord {
         inverse_view_proj: Matrix,

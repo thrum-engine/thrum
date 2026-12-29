@@ -1535,6 +1535,7 @@ impl PreparedSynthetic {
         let next_revision = self.frame_revision.wrapping_add(1);
         let view_offset = self.view_stride * u32::from(next_revision & 1 != 0);
         let mut record = view.view_record(&self.view_sample, f32::from_bits(self.exposure_bits));
+        record.audience = u32::from(self.view_id.audience());
         if drawn != output {
             record.mip_bias = (drawn[0] as f32 / output[0] as f32).log2() - 1.0;
         }

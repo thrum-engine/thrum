@@ -132,6 +132,7 @@ mod tests {
             pixel_error: 5.0,
         };
         let mut frame = ContributionFrame {
+            view_id: thrum_render::history::RenderViewId::PRIMARY,
             time: EffectTime {
                 epoch: 1,
                 timeline: 1,

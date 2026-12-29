@@ -902,7 +902,7 @@ impl SyntheticView {
             mip_bias: -1.0,
             jitter_phase: phase,
             hand: self.hand,
-            padding: 0,
+            audience: 1,
         }
     }
 
@@ -1166,6 +1166,7 @@ mod temporal_tests {
             expected[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         }
         expected[228..232].copy_from_slice(&7_u32.to_le_bytes());
+        expected[236..240].copy_from_slice(&1_u32.to_le_bytes());
         assert_eq!(record, expected);
         let source = super::super::scene_source::fixtures::compose(false, false, false);
         let module = wgpu::naga::front::wgsl::parse_str(&source).unwrap();

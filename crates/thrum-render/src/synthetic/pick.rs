@@ -77,6 +77,7 @@ impl PreparedSynthetic {
         let shifted = (shift * Mat4::from_cols_array_2d(&whole)).to_cols_array_2d();
         let offset = self.view_stride * u32::from(target.frame_revision & 1 != 0);
         let mut record = view.view_record(&self.view_sample, f32::from_bits(self.exposure_bits));
+        record.audience = u32::from(self.view_id.audience());
         if drawn != target.extent() {
             record.mip_bias = (drawn[0] as f32 / target.extent()[0] as f32).log2() - 1.0;
         }

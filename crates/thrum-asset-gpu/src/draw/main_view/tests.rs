@@ -19,6 +19,7 @@ fn frame(camera: Vec3, target: Vec3, extent: [u32; 2]) -> ContributionFrame {
     );
     let view_proj = projection * glam::camera::rh::view::look_at_mat4(camera, target, Vec3::Y);
     ContributionFrame {
+        view_id: thrum_render::history::RenderViewId::PRIMARY,
         time: EffectTime {
             epoch: 1,
             timeline: 1,

@@ -173,6 +173,7 @@ fn frame([x, z]: [f32; 2], height: f32) -> ContributionFrame {
     )
     .expect("fixture view");
     ContributionFrame {
+        view_id: thrum_render::history::RenderViewId::PRIMARY,
         time: EffectTime {
             epoch: 1,
             timeline: 0,

@@ -58,6 +58,9 @@ pub struct ModelInstance {
     /// Whether it casts shadows and other surfaces' rays meet it. One drawn in front of the eye
     /// does not: it is not where it seems to be.
     pub casts_shadows: bool,
+    /// Player and camera bits that can see this appearance. Its world-space
+    /// shadow remains controlled independently by `casts_shadows`.
+    pub audience_mask: u8,
     /// Whether it is somebody who carries a lamp, or is worn or held by them. The lamp they stand round
     /// ([`Carrier`](thrum_render::synthetic::Carrier)) shines through it.
     pub of_carrier: bool,

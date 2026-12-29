@@ -5,7 +5,7 @@ fn live_vertex(row: u32, position: vec3<f32>, before: vec3<f32>, normal: vec3<f3
     let by = live_matrix(row);
     let world = live_point(by, position);
     let moved = options.y & 1u;
-    let facing = options.y >> 1u;
+    let facing = options.y >> 9u;
     let turned = live_normal(live_matrix(select(row, facing, facing != 0u)), normal);
     let flat = turned / (abs(turned.x) + abs(turned.y) + abs(turned.z));
     let folded = select((1.0 - abs(flat.yx)) * select(vec2(-1.0), vec2(1.0), flat.xy >= vec2(0.0)),
@@ -15,6 +15,9 @@ fn live_vertex(row: u32, position: vec3<f32>, before: vec3<f32>, normal: vec3<f3
     var output = cooked_vertex_at(view, world, folded, uv, still, moved);
     // Above it is the row of a surface shader's values.
     output.material = options.x & 0xffffu;
+    if ((options.y >> 1u) & view.audience) == 0u {
+        output.position = vec4(2.0, 2.0, 2.0, 1.0);
+    }
     if moved != 0u {
         let old = live_point(live_matrix(row + 3u), before);
         output.clip_delta = view.previous_view_proj * vec4(old, 1.0) - output.current_clip;

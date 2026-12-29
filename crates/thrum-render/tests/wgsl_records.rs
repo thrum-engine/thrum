@@ -134,12 +134,12 @@ fn a_new_bound_struct_requires_a_host_record() {
 }
 
 #[test]
-#[should_panic(expected = "ViewRecord.padding scalar kind")]
+#[should_panic(expected = "ViewRecord.audience scalar kind")]
 fn a_same_size_type_change_fails() {
     let source = thrum_render::composed_source("Scene");
     let changed = source.replace(
-        "hand: f32,\n    padding: u32",
-        "hand: f32,\n    padding: i32",
+        "hand: f32,\n    audience: u32",
+        "hand: f32,\n    audience: i32",
     );
     assert_ne!(source, changed, "mutated the bound view declaration");
     check(&changed, "mutated scene", &thrum_render::record_layouts());
@@ -203,7 +203,7 @@ fn synthetic_view_record_matches_scene_wgsl_layout_and_offsets() {
             ("mip_bias", 224),
             ("jitter_phase", 228),
             ("hand", 232),
-            ("padding", 236),
+            ("audience", 236),
         ]
     );
 

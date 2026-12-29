@@ -56,6 +56,7 @@ fn copy(at: [f32; 3], look: InstanceLook, pose: Option<InstancePose>) -> ModelIn
         pose,
         normals: None,
         casts_shadows: true,
+        audience_mask: u8::MAX,
         of_carrier: false,
         stands: false,
         worn: None,
@@ -190,6 +191,16 @@ fn a_list_shows_each_copy_as_it_is_and_draws_a_thousand_at_once() {
         ["blue", "none", "blue"],
         "paint covers a model that a clip moves"
     );
+    let mut second_seat = copy(here, paint, Some(pose));
+    second_seat.audience_mask = 2;
+    assert_eq!(
+        seen(vec![second_seat]),
+        ["none"; 3],
+        "a rig can hide from one eye"
+    );
+    let mut first_seat = copy(here, paint, Some(pose));
+    first_seat.audience_mask = 1;
+    assert_eq!(seen(vec![first_seat]), ["blue", "none", "blue"]);
     // Half way from the door below to the door above, it is where it rests.
     let middle = InstanceClips {
         from: Some(at(1, 0.0)),

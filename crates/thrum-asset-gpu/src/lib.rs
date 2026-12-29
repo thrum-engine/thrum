@@ -2625,6 +2625,7 @@ impl FeatureEntry for CookedAssets {
             .filter(|bound| bound.has_meshes())
             .map(|bound| {
                 let frame = ContributionFrame {
+                    view_id: thrum_render::history::RenderViewId::PRIMARY,
                     time: thrum_render::contribution::EffectTime {
                         epoch: 1,
                         timeline: 1,

@@ -293,6 +293,7 @@ impl PreparedSynthetic {
     fn steady_view(&self, device: &wgpu::Device) -> wgpu::Buffer {
         let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
         let mut record = view.view_record(&self.view_sample, f32::from_bits(self.exposure_bits));
+        record.audience = u32::from(self.view_id.audience());
         record.view_proj = view.view_proj_columns();
         let mut bytes = vec![0_u8; self.view_stride as usize + size_of_val(&record)];
         for at in [0, self.view_stride as usize] {

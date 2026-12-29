@@ -8,5 +8,5 @@ struct ViewRecord {
     jitter_phase: u32,
     // What is closer to the eye than this is drawn in the player's hand, small.
     hand: f32,
-    padding: u32,
+    audience: u32,
 }

@@ -388,6 +388,7 @@ struct Copied {
     row: u32,
     bounds: ShadowBounds,
     main: bool,
+    audience_mask: u8,
     casts: bool,
     /// A lamp that makes its shadows in this frame reaches it.
     by_lamp: bool,
@@ -746,7 +747,8 @@ impl State {
             };
             self.stats.shown += 1;
             let (centre, half) = ((low + high) / 2.0, (high - low) / 2.0);
-            let in_main = main.sees(centre, half);
+            let in_main =
+                copy.audience_mask & frame.view_id.audience() != 0 && main.sees(centre, half);
             let in_view = in_main || others.iter().any(|view| view.sees(centre, half));
             let transform = rows(transform);
             // One that stays where it is keeps its place in the Sun's maps while the camera looks
@@ -834,7 +836,7 @@ impl State {
                 });
                 let options = [
                     wear.look(copy.look) & 0xffff | values << 16,
-                    facing << 1 | u32::from(old.is_some()),
+                    facing << 9 | u32::from(copy.audience_mask) << 1 | u32::from(old.is_some()),
                     was.stood.row(),
                     old.map_or(0, |old| old.stood.row()),
                 ];
@@ -843,6 +845,7 @@ impl State {
                     row: u32::try_from(self.data.len()).unwrap_or(u32::MAX),
                     bounds,
                     main: in_main,
+                    audience_mask: copy.audience_mask,
                     casts,
                     by_lamp,
                     traced: copy.casts_shadows,
@@ -864,8 +867,13 @@ impl State {
         let third = second + u32::try_from(self.before.poses.len()).unwrap_or(0);
         for options in self.data.iter_mut().skip(COPY_ROWS - 1).step_by(COPY_ROWS) {
             let [look, moved, now, before] = options.map(f32::to_bits);
-            let facing = (moved >> 1).checked_sub(1).map_or(0, |at| third + at * 3);
-            let placed = [look, facing << 1 | moved & 1, first + now, second + before];
+            let facing = (moved >> 9).checked_sub(1).map_or(0, |at| third + at * 3);
+            let placed = [
+                look,
+                facing << 9 | moved & 0x1ff,
+                first + now,
+                second + before,
+            ];
             *options = placed.map(f32::from_bits);
         }
         self.data.extend_from_slice(&self.now.poses);
@@ -898,7 +906,8 @@ impl State {
         for view in views {
             let matrix = view.record.view_proj;
             list(entries, List::View(view.index), &|copy| {
-                copy.bounds.overlaps_clip(matrix)
+                copy.audience_mask & frame.view_id.audience() != 0
+                    && copy.bounds.overlaps_clip(matrix)
             });
         }
         let locals = views.iter().flat_map(|view| view.sun_layers.as_slice());

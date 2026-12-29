@@ -232,6 +232,7 @@ fn a_nested_member_that_refuses_a_scene_is_named() {
 
 fn assert_routing(list: &FeatureTable, routed: bool) {
     let frame = ContributionFrame {
+        view_id: crate::history::RenderViewId::PRIMARY,
         time: crate::contribution::EffectTime {
             epoch: 1,
             timeline: 1,

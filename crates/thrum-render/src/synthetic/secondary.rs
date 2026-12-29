@@ -703,6 +703,7 @@ impl SecondaryPrepared {
         request: &SecondaryViewRequest,
         view: &SyntheticView,
         exposure: f32,
+        audience: u8,
     ) -> SecondaryViewRecord {
         let raster = view.raster_projection();
         let unjittered = glam::Mat4::from_cols_array_2d(&view.view_proj_columns());
@@ -729,8 +730,10 @@ impl SecondaryPrepared {
                 0.0,
             ],
         };
+        let mut secondary = view.view_record(view, exposure);
+        secondary.audience = u32::from(audience);
         self.queue
-            .write_buffer(&self.view, 0, &view.pack_view(view, exposure));
+            .write_buffer(&self.view, 0, bytemuck::bytes_of(&secondary));
         self.queue.write_buffer(
             &self.aux,
             0,
@@ -815,6 +818,7 @@ impl PreparedSynthetic {
                     request,
                     &camera,
                     f32::from_bits(self.exposure_bits),
+                    self.view_id.audience(),
                 );
                 let casters = self
                     .shadow

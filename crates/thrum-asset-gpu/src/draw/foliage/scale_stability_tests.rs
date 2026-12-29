@@ -79,6 +79,7 @@ fn jittered(m: Mat4, extent: [u32; 2], phase: u32) -> Mat4 {
 
 fn frame(m: Mat4, eye: Vec3, extent: [u32; 2], phase: u32) -> ContributionFrame {
     ContributionFrame {
+        view_id: thrum_render::history::RenderViewId::PRIMARY,
         time: EffectTime {
             epoch: 1,
             timeline: 1,

@@ -374,6 +374,7 @@ impl SpriteTarget {
         let mut projection = self.camera_relative_projection();
         projection.w_axis = translation;
         Ok(ContributionFrame {
+            view_id: crate::history::RenderViewId::PRIMARY,
             time,
             generation: self.generation,
             view_proj: projection.to_cols_array_2d(),
