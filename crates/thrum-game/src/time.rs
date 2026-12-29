@@ -330,7 +330,7 @@ impl Window {
     fn write_fields(&self, writer: &mut crate::__derive::DataWriter<'_, '_>) {
         if let Some(tick) = writer.save_tick {
             let duration = self.end.0.wrapping_sub(self.start.0);
-            let left = self.end.0.saturating_sub(tick.number.0).min(duration);
+            let left = self.end.0.saturating_sub(tick.number).min(duration);
             Seconds::from_ticks(duration, tick.rate).write(writer);
             Seconds::from_ticks(left, tick.rate).write(writer);
         } else {
@@ -349,8 +349,8 @@ impl Window {
                 return Err(crate::__derive::InvalidData);
             }
             Ok(Self {
-                start: TickNumber(tick.number.0.wrapping_sub(duration - left)),
-                end: TickNumber(tick.number.0.saturating_add(left)),
+                start: TickNumber(tick.number.wrapping_sub(duration - left)),
+                end: TickNumber(tick.number.saturating_add(left)),
             })
         } else {
             Ok(Self {

@@ -29,7 +29,7 @@ impl super::Authority {
             bytes,
             limit,
             context: crate::data::ImageContext {
-                content: std::sync::Arc::clone(&self.program.content),
+                content: std::sync::Arc::<crate::content::Catalog>::clone(&self.program.content),
                 record_names: std::collections::BTreeMap::new(),
                 map_names: std::collections::BTreeMap::new(),
                 offer_types: std::collections::BTreeMap::new(),

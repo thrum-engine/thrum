@@ -104,7 +104,7 @@ impl Data for crate::ids::model::Name {
             #[cfg(not(thrum_flat))]
             reader
                 .content()
-                .and_then(|catalog| catalog.scenery.source(id)),
+                .and_then(|catalog| catalog.scenery().source(id)),
         ))
     }
     #[cfg(feature = "dev")]

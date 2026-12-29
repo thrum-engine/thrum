@@ -18,18 +18,8 @@ pub(crate) const FIRST_SEATS: usize = 4;
 /// The people who can play at one machine.
 pub(crate) const PLACES: usize = 4;
 
-/// One player's stay in a seat. A later occupant receives a new identity.
-#[derive(Data, Copy, Eq, Hash)]
-#[thrum_schema("thrum::Player", "player")]
-#[data(codec = Self)]
-///
-/// ```
-/// assert_eq!(thrum::Player::FIRST.index(), 0);
-/// ```
-pub struct Player {
-    seat: u8,
-    stay: u32,
-}
+mod identity;
+pub use identity::Player;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(remote = "Player")]
@@ -643,6 +633,15 @@ impl Roster {
 /// ```
 pub struct Players<'t>(pub(crate) &'t Roster);
 
+impl crate::data::PlayerSeats for Players<'_> {
+    fn seated(self) -> usize {
+        self.0.seated()
+    }
+    fn player_at(self, seat: usize) -> Option<Player> {
+        self.0.occupant(seat).map(|entry| entry.player)
+    }
+}
+
 impl Players<'_> {
     /// The current players in seat order.
     ///
@@ -925,16 +924,16 @@ impl<T: Data + Default> Data for PerPlayer<T> {
         crate::dev::fields_value([("<seat>", row()), ("departed", serde_json::json!([row()]))])
     }
 
-    fn update_players(&mut self, players: Players<'_>, new_tick: bool) {
+    fn update_players(&mut self, players: impl crate::data::PlayerSeats, new_tick: bool) {
         if new_tick {
             self.departed.clear();
         }
-        let seated = players.0.seated().max(FIRST_SEATS);
+        let seated = players.seated().max(FIRST_SEATS);
         while self.seats.len() < seated {
             self.seats.push((None, T::default()));
         }
         for (seat, (holder, value)) in self.seats.iter_mut().enumerate() {
-            let current = players.0.occupant(seat).map(|entry| entry.player);
+            let current = players.player_at(seat);
             if current == *holder {
                 continue;
             }

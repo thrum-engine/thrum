@@ -494,7 +494,8 @@ pub mod __derive {
     pub use wasm_bindgen as WebBinding;
 
     pub use crate::data::{
-        DataReader, DataWriter, FrameComponent, InvalidData, WritableComponent, schema_id,
+        DataReader, DataWriter, FrameComponent, InvalidData, PlayerSeats, WritableComponent,
+        schema_id,
     };
     pub use crate::entity::{Changes, family::FamilyRows};
     pub use crate::frame::actions::ActionMap;
@@ -523,7 +524,9 @@ pub mod __derive {
     };
     pub use crate::prefab::{MultipleInputs, SpawnInput};
     pub use crate::rule::access::Column;
-    pub use crate::rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly, StepWork};
+    pub use crate::rule::params::{
+        Context, ControlArgument, Param, ParameterList, ReadContext, ReadOnly, StepWork,
+    };
     pub use crate::rule::query::Rows;
     pub use crate::rule::{
         Function, Group, Invocation, ReadFunction, Rule, RuleFunction, RuleOutput,

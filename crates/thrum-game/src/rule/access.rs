@@ -85,7 +85,7 @@ impl Column {
                     })
                     .ok()
             },
-            rigid: T::rigid(),
+            rigid: crate::physics::Hooks::for_column::<T>(),
             stage: crate::prefab::staging::Values::<T>::allocate,
             #[cfg(feature = "dev")]
             inspect: |bindings, world, handle, field, layers| {

@@ -252,7 +252,10 @@ impl SlotBytes {
             return Loaded::Failed("save payload exceeds its limit".into());
         };
         let mut reader = DataReader::checking(&mut encoded, content);
-        reader.2 = Some(tick);
+        reader.2 = Some(crate::data::SaveTick {
+            number: tick.number.0,
+            rate: tick.rate,
+        });
         match T::__decode(SaveHeader { version, schema }, payload, &mut reader).and_then(|value| {
             value.__validate()?;
             value.__check(&SaveCheck { content, prefabs })?;
@@ -309,7 +312,10 @@ fn payload_for<T: SaveType>(value: &T, tick: crate::Tick) -> Result<Vec<u8>> {
     let mut result = Ok(());
     encoded.record(|digest| {
         let mut writer = DataWriter::new(digest);
-        writer.save_tick = Some(tick);
+        writer.save_tick = Some(crate::data::SaveTick {
+            number: tick.number.0,
+            rate: tick.rate,
+        });
         result = value.__write(&mut writer);
     });
     result?;

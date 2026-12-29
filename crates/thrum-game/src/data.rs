@@ -193,7 +193,7 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     /// use thrum::{Data, PerPlayer, Players};
     /// fn update(tally: &mut PerPlayer<u32>, players: Players<'_>) { tally.update_players(players, true); }
     /// ```
-    fn update_players(&mut self, _players: crate::Players<'_>, _new_tick: bool) {}
+    fn update_players(&mut self, _players: impl PlayerSeats, _new_tick: bool) {}
 
     /// The value of a resource that comes with the SDK's rule that takes it.
     #[doc(hidden)]
@@ -204,42 +204,6 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     /// ```
     fn provided() -> Option<Self> {
         None
-    }
-
-    /// How a rigid body meets the collider and transform beside it. None for other values.
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// use thrum::{Body2d, Data, Num};
-    /// assert!(Body2d::rigid().is_some() && Num::rigid().is_none());
-    /// ```
-    fn rigid() -> Option<&'static crate::physics::Hooks> {
-        None
-    }
-
-    /// Describe a shared reference in a control function.
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// use thrum::{Data, Transform2d, __derive::ParameterList};
-    /// Transform2d::describe_control("position", &mut ParameterList::default());
-    /// ```
-    fn describe_control(name: &str, list: &mut crate::__derive::ParameterList) {
-        list.character::<Self>(name, false);
-    }
-
-    /// Copy a shared control argument into that invocation's scratch.
-    ///
-    /// # Errors
-    /// A component or input map required by the control function is absent.
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// use thrum::{Data, Result, Transform2d, __derive::ReadContext};
-    /// fn position(context: &ReadContext<'_>) -> Result<Transform2d> { Transform2d::read_control(context) }
-    /// ```
-    fn read_control(context: &crate::__derive::ReadContext<'_>) -> crate::Result<Self> {
-        context.character_component::<Self>()
     }
 }
 
@@ -388,7 +352,7 @@ type VisitId<'a> = dyn FnMut(std::any::TypeId, u128, Option<&str>) + 'a;
 pub struct DataWriter<'a, 'storage> {
     pub(crate) digest: &'a mut Digest<'storage>,
     content_ids: Option<&'a mut VisitId<'a>>,
-    pub(crate) save_tick: Option<crate::Tick>,
+    pub(crate) save_tick: Option<SaveTick>,
     /// Leave out every measure, a number with a fraction or an angle, and write who and what alone. This says
     /// what an entity is called.
     pub(crate) who: Option<&'a dyn Fn(crate::Entity) -> u128>,
@@ -438,18 +402,50 @@ impl<'a, 'storage> DataWriter<'a, 'storage> {
 pub struct DataReader<'a, 'storage>(
     pub(crate) &'a mut StateReader<'storage>,
     Option<FieldTrace<'a>>,
-    pub(crate) Option<crate::Tick>,
+    pub(crate) Option<SaveTick>,
 );
 
+/// The two quantities needed to convert an absolute deadline into a portable duration.
+#[derive(Clone, Copy)]
+pub(crate) struct SaveTick {
+    pub(crate) number: u64,
+    pub(crate) rate: u32,
+}
+
+/// The lookups a decoder may ask of the destination. It cannot reach the program.
+pub(crate) trait ImageSource: Send + Sync {
+    fn has_record(&self, kind: std::any::TypeId, key: u128) -> bool;
+    fn asset_name(&self, id: u128) -> Option<&'static str>;
+    #[cfg(not(thrum_flat))]
+    fn scenery(&self) -> &crate::ids::scenery::SceneryCatalog;
+    fn prefabs(&self) -> &crate::ids::prefab::PrefabNames;
+}
+
+/// The roster projection used by generated data codecs.
+///
+/// ```
+/// fn update(players: thrum::Players<'_>) {
+///     fn read(_: impl thrum::__derive::PlayerSeats) {}
+///     read(players);
+/// }
+/// ```
+#[doc(hidden)]
+pub trait PlayerSeats: Copy {
+    /// Number of seat positions in the roster, including holes.
+    fn seated(self) -> usize;
+    /// The current occupant, with its generation.
+    fn player_at(self, seat: usize) -> Option<crate::Player>;
+}
+
 struct FieldTrace<'a> {
-    content: &'a crate::content::Catalog,
+    content: &'a dyn ImageSource,
     owner: Option<String>,
     fields: Vec<&'static str>,
     issue: Option<String>,
 }
 
 pub(crate) struct ImageContext {
-    pub(crate) content: std::sync::Arc<crate::content::Catalog>,
+    pub(crate) content: std::sync::Arc<dyn ImageSource>,
     pub(crate) record_names: std::collections::BTreeMap<u128, String>,
     pub(crate) map_names: std::collections::BTreeMap<u128, String>,
     pub(crate) offer_types: std::collections::BTreeMap<u128, String>,
@@ -482,14 +478,14 @@ impl<'a, 'storage> DataReader<'a, 'storage> {
 
     pub(crate) fn checking(
         reader: &'a mut StateReader<'storage>,
-        content: &'a crate::content::Catalog,
+        content: &'a dyn ImageSource,
     ) -> Self {
         Self::checking_for(reader, content, None)
     }
 
     pub(crate) fn checking_for(
         reader: &'a mut StateReader<'storage>,
-        content: &'a crate::content::Catalog,
+        content: &'a dyn ImageSource,
         owner: Option<String>,
     ) -> Self {
         Self(
@@ -505,10 +501,10 @@ impl<'a, 'storage> DataReader<'a, 'storage> {
     }
 
     pub(crate) fn asset_name(&self, id: u128) -> Option<&'static str> {
-        self.content()?.labels.of(id)
+        self.content()?.asset_name(id)
     }
 
-    pub(crate) fn content(&self) -> Option<&crate::content::Catalog> {
+    pub(crate) fn content(&self) -> Option<&dyn ImageSource> {
         self.1.as_ref().map(|trace| trace.content).or_else(|| {
             self.0
                 .given::<ImageContext>()
@@ -791,7 +787,7 @@ impl<T: Data> Data for Option<T> {
         }
     }
 
-    fn update_players(&mut self, players: crate::Players<'_>, new_tick: bool) {
+    fn update_players(&mut self, players: impl PlayerSeats, new_tick: bool) {
         if let Some(value) = self {
             value.update_players(players, new_tick);
         }
@@ -891,7 +887,7 @@ impl<T: Data, const N: usize> Data for [T; N] {
         crate::dev::sequence_shape(T::dev_shape(), "length", N)
     }
 
-    fn update_players(&mut self, players: crate::Players<'_>, new_tick: bool) {
+    fn update_players(&mut self, players: impl PlayerSeats, new_tick: bool) {
         for value in self {
             value.update_players(players, new_tick);
         }
@@ -963,7 +959,7 @@ macro_rules! tuple_data {
                 serde_json::Value::Array(vec![$($ty::dev_shape()),+])
             }
 
-            fn update_players(&mut self, players: crate::Players<'_>, new_tick: bool) {
+            fn update_players(&mut self, players: impl PlayerSeats, new_tick: bool) {
                 $(self.$index.update_players(players, new_tick);)+
             }
         }
@@ -1008,7 +1004,7 @@ impl<T: Data> StateDecode for Stored<T> {
         if let Some(content) = context {
             let mut data_reader = DataReader::checking_for(
                 reader,
-                &content,
+                content.as_ref(),
                 Some(format!("component {}", T::SCHEMA)),
             );
             T::read(&mut data_reader)

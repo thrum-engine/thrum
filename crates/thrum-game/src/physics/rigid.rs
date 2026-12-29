@@ -107,14 +107,8 @@ impl<T: Transform> Seat<T> {
     }
 }
 
-/// One kind of rigid body, for code that does not know its type.
-///
-/// ```
-/// use thrum::Data;
-/// assert!(thrum::Num::rigid().is_none() && thrum::Body2d::rigid().is_some());
-/// ```
-#[doc(hidden)]
-pub struct Hooks {
+/// Operations belonging to each of the two physics adapters.
+pub(crate) struct Hooks {
     pub(crate) collider_id: TypeId,
     pub(crate) body: fn() -> Column,
     pub(crate) collider: fn() -> Column,
@@ -126,6 +120,21 @@ pub struct Hooks {
 }
 
 impl Hooks {
+    /// Resolve the body adapter as part of binding a column. The dispatch
+    /// is constant for each monomorphization and links no 3D code in flat builds.
+    pub(crate) fn for_column<T: Data>() -> Option<&'static Self> {
+        if TypeId::of::<T>() == TypeId::of::<Body2d>() {
+            const FLAT: Hooks = Hooks::of::<Body2d>();
+            return Some(&FLAT);
+        }
+        #[cfg(not(thrum_flat))]
+        if TypeId::of::<T>() == TypeId::of::<crate::Body3d>() {
+            const SOLID: Hooks = Hooks::of::<crate::Body3d>();
+            return Some(&SOLID);
+        }
+        None
+    }
+
     pub(crate) const fn of<B: Rigid>() -> Self {
         Self {
             collider_id: TypeId::of::<B::Collider>(),

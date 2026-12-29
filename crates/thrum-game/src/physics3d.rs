@@ -43,7 +43,7 @@ use crate::{
     Rot3, Tick, Transform3d, Vec3,
     data::{DataReader, DataWriter, InvalidData, Stored},
     entity::family::Climb,
-    physics::{Hooks, MOVED, Moved, Rigid, SETTINGS, STEP3D_NAME, Seat, refused},
+    physics::{MOVED, Moved, Rigid, SETTINGS, STEP3D_NAME, Seat, refused},
     solid_layer::Feel,
     space3d::{Solid, from_point, point},
     transform::Transform as _,
@@ -565,11 +565,6 @@ impl Rigid for Body3d {
 }
 
 impl Data for Body3d {
-    fn rigid() -> Option<&'static Hooks> {
-        const HOOKS: Hooks = Hooks::of::<Body3d>();
-        Some(&HOOKS)
-    }
-
     const SPATIAL: bool = true;
     const SCHEMA: &'static str = "thrum::Body3d";
     const FORMER_SCHEMA: &'static str =
@@ -832,7 +827,7 @@ impl Data for PhysicsContacts3d {
     fn read(reader: &mut DataReader<'_, '_>) -> Result<Self, InvalidData> {
         // A body at rest is kept with its shape.
         if let Some(catalog) = reader.content() {
-            let hulls = std::sync::Arc::clone(catalog.scenery.hulls());
+            let hulls = std::sync::Arc::clone(catalog.scenery().hulls());
             reader.0.give(hulls);
         }
         let contacts = Contacts::decode(reader.0).map_err(|_| InvalidData)?;

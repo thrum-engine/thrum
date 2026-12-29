@@ -381,9 +381,45 @@ unsafe impl Param for StepWork<'_> {
     }
 }
 
+/// A shared control argument is a character component or a declared input map.
+/// ```
+/// use thrum::{Transform2d, __derive::ControlArgument};
+/// fn control<T: ControlArgument>() {}
+/// control::<Transform2d>();
+/// ```
+#[doc(hidden)]
+pub trait ControlArgument: Data {
+    /// Describe a shared reference in a control function.
+    #[doc(hidden)]
+    ///
+    /// ```
+    /// use thrum::{Transform2d, __derive::{ControlArgument, ParameterList}};
+    /// Transform2d::describe_control("position", &mut ParameterList::default());
+    /// ```
+    fn describe_control(name: &str, list: &mut ParameterList) {
+        list.character::<Self>(name, false);
+    }
+
+    /// Copy a shared control argument into that invocation's scratch.
+    ///
+    /// # Errors
+    /// A component or input map required by the control function is absent.
+    #[doc(hidden)]
+    ///
+    /// ```
+    /// use thrum::{Result, Transform2d, __derive::{ControlArgument, ReadContext}};
+    /// fn position(context: &ReadContext<'_>) -> Result<Transform2d> { Transform2d::read_control(context) }
+    /// ```
+    fn read_control(context: &ReadContext<'_>) -> Result<Self> {
+        context.character_component::<Self>()
+    }
+}
+
+impl<T: crate::Component> ControlArgument for T {}
+
 // SAFETY: A shared control reference lends a copy in this parameter's scratch.
 #[expect(unsafe_code, reason = "trusted SDK control adapter")]
-unsafe impl<T: Data> Param for &T {
+unsafe impl<T: ControlArgument> Param for &T {
     type State = Option<T>;
     type Item<'t> = &'t T;
     fn describe(name: &str, list: &mut ParameterList) {

@@ -1,7 +1,7 @@
 use std::ops::{Index, IndexMut};
 
 use crate::{
-    Data, Players,
+    Data,
     data::{DataReader, DataWriter, InvalidData, schema_id},
 };
 
@@ -376,7 +376,7 @@ impl<T: Data, const N: usize> Data for List<T, N> {
         crate::dev::sequence_shape(T::dev_shape(), "most", N)
     }
 
-    fn update_players(&mut self, players: Players<'_>, new_tick: bool) {
+    fn update_players(&mut self, players: impl crate::data::PlayerSeats, new_tick: bool) {
         for item in self.iter_mut() {
             item.update_players(players, new_tick);
         }

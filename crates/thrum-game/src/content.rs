@@ -546,6 +546,22 @@ pub(crate) fn property<T: ContentField>(
     Ok(value)
 }
 
+impl crate::data::ImageSource for Catalog {
+    fn has_record(&self, kind: TypeId, key: u128) -> bool {
+        self.has_record(kind, key)
+    }
+    fn asset_name(&self, id: u128) -> Option<&'static str> {
+        self.labels.of(id)
+    }
+    #[cfg(not(thrum_flat))]
+    fn scenery(&self) -> &crate::ids::scenery::SceneryCatalog {
+        &self.scenery
+    }
+    fn prefabs(&self) -> &crate::ids::prefab::PrefabNames {
+        &self.prefabs
+    }
+}
+
 impl Catalog {
     fn lookup(&self, kind: TypeId) -> Option<&dyn Table> {
         let index = self

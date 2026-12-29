@@ -30,7 +30,10 @@ pub(crate) fn engine(name: &str) -> bool {
 /// A declaration's original module is part of early recordings, even
 /// when its type appears inside another type. Keep both paths qualified
 /// as a game spells them. The type's schema has its own explicit origin.
-const MOVED: &[(&str, &str)] = &[("thrum::ids::entity::Entity", "thrum::entity::Entity")];
+const MOVED: &[(&str, &str)] = &[
+    ("thrum::ids::entity::Entity", "thrum::entity::Entity"),
+    ("thrum::player::identity::Player", "thrum::player::Player"),
+];
 
 /// Apply relocations at complete path boundaries. A move of Entity does
 /// not change EntityRef or an unrelated crate's path ending in thrum.

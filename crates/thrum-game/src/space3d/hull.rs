@@ -92,7 +92,7 @@ impl Data for HullPart {
         let id = u64::read(reader)?;
         let hull = reader
             .content()
-            .and_then(|catalog| catalog.scenery.hulls().find(id))
+            .and_then(|catalog| catalog.scenery().hulls().find(id))
             .ok_or(InvalidData)?;
         let size = Vec3::read(reader)?;
         Ok(Self { hull, size })

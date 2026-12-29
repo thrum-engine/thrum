@@ -410,21 +410,24 @@ fn expand_actions(input: &DeriveInput, shared: bool) -> syn::Result<Tokens> {
     };
     let control = shared.then(|| {
         quote! {
+            impl ::thrum::__derive::ControlArgument for #name {
             fn describe_control(name: &str, list: &mut ::thrum::__derive::ParameterList) {
                 list.control_input::<Self>(name);
             }
             fn read_control(context: &::thrum::__derive::ReadContext<'_>) -> ::thrum::Result<Self> {
                 context.control_input::<Self>()
             }
+            }
         }
     });
     let data = if shared {
-        Some(expand_data_with(input, None, control.as_ref())?)
+        Some(expand_data(input, None)?)
     } else {
         None
     };
     Ok(quote! {
         #data
+        #control
         #looks
         #implementation
         impl ::thrum::__derive::ScreenActions for #name {
@@ -761,10 +764,6 @@ fn expand_dev_fields(variants: &[(Tokens, &Fields)], has_variants: bool) -> Toke
     }
 }
 
-fn expand_data(input: &DeriveInput, marker: Option<&str>) -> syn::Result<Tokens> {
-    expand_data_with(input, marker, None)
-}
-
 fn shared_component(input: &DeriveInput) -> syn::Result<bool> {
     let mut options = input
         .attrs
@@ -819,11 +818,7 @@ fn marker_impl(
     })
 }
 
-fn expand_data_with(
-    input: &DeriveInput,
-    marker: Option<&str>,
-    control: Option<&Tokens>,
-) -> syn::Result<Tokens> {
+fn expand_data(input: &DeriveInput, marker: Option<&str>) -> syn::Result<Tokens> {
     let name = &input.ident;
     let mut generics = input.generics.clone();
     let (write, read, declaration, variants) = match &input.data {
@@ -992,10 +987,9 @@ fn expand_data_with(
                 #decoded
             }
             #dev_fields
-            fn update_players(&mut self, players: ::thrum::Players<'_>, new_tick: bool) {
+            fn update_players(&mut self, players: impl ::thrum::__derive::PlayerSeats, new_tick: bool) {
                 match self { #(#update,)* }
             }
-            #control
         }
         #marker
     })

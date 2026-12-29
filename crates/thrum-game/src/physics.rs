@@ -40,8 +40,7 @@ use crate::{
 
 mod rigid;
 
-#[doc(hidden)]
-pub use rigid::Hooks;
+pub(crate) use rigid::Hooks;
 pub(crate) use rigid::{
     Change, MOVED, Moved, Rigid, SETTINGS, Seat, bodies, note_written, refused,
 };
@@ -659,11 +658,6 @@ fn angle_of(rotation: Rotation, geometry: Geometry) -> Angle {
 }
 
 impl Data for Body2d {
-    fn rigid() -> Option<&'static Hooks> {
-        const HOOKS: Hooks = Hooks::of::<Body2d>();
-        Some(&HOOKS)
-    }
-
     const SCHEMA: &'static str = "thrum::Body2d";
     const FORMER_SCHEMA: &'static str = "thrum::physics::Body2d(thrum-sim2d body, kind, shaped, density, mass, upright, acceleration, placed, turned, on)";
     const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);

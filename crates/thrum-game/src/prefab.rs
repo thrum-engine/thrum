@@ -85,7 +85,7 @@ impl<N: Data> Data for Prefab<N> {
         let key = u128::read(reader)?;
         if let Some(item) = reader
             .content()
-            .and_then(|content| content.prefabs.lookup(key))
+            .and_then(|content| content.prefabs().lookup(key))
         {
             if item.requirement() == Self::__requirement() {
                 return Ok(Self::__declared(item));
