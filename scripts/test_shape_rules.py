@@ -837,6 +837,23 @@ slow-timeout = { period = "10s" }
         self.assertIn("`# Apart: ", errors)
         self.assertIn("patterns.md#an-existing-test-binary", errors)
 
+    def test_quick_checks_a_new_unit_test_against_its_unchanged_target_flags(self):
+        manifest = "crates/engine/Cargo.toml"
+        parent = "crates/engine/src/lib.rs"
+        child = "crates/engine/src/lower.rs"
+        self.write(parent, "mod lower;\n")
+        self.write(child, "#[test]\nfn distance() {}\n")
+        self.assertIn("test = false", "\n".join(self.found("test-flags", child)))
+        self.write(manifest, '[package]\nname = "engine"\n[lib]\ndoctest = false\n')
+        self.assertEqual(self.found("test-flags", child), [])
+        self.write(manifest, '[package]\nname = "engine"\n[lib]\ntest = false\ndoctest = false\n')
+        self.assertIn("test = false", "\n".join(self.found("test-flags", manifest)))
+        self.write(child, "")
+        self.assertEqual(self.found("test-flags", parent), [])
+        self.write(manifest, '[package]\nname = "engine"\n[lib]\ndoctest = false\n')
+        (self.root / child).unlink()
+        self.assertIn("holds no unit test", "\n".join(self.found("test-flags", child)))
+
     def test_the_test_flags_say_what_a_target_holds(self):
         def manifest(lib, bin):
             self.write("crates/sums/Cargo.toml", f'[package]\nname = "sums"\n[lib]\n{lib}\n'

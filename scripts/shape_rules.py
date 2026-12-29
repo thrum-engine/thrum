@@ -81,10 +81,15 @@ def inventory(root, only=None, known=None):
         sites["script-caller"] = [(p, 1) for p in uncalled_scripts(root, paths)]
         sites["bench-runner"] = list(unrun_benches(root, paths, manifests))
         sites["test-binary"] = extra_test_binaries(root, paths, manifests)
-        refusals += [(path, line, "test-flags", why) for path, line, why in test_flags(root, paths, manifests)]
-    else:
+    # A newly added test can silently disappear when the owning library
+    # disables its test binary. Inspect every sibling even on a deletion.
+    affected = manifests
+    if only is not None:
         only = set(only)
+        owners = {parent for name in only if name.endswith((".rs", "Cargo.toml")) for parent in Path(name).parents}
+        affected = {folder: manifest for folder, manifest in manifests.items() if folder in owners}
         paths = [path for path in paths if path in only]
+    refusals += [(path, line, "test-flags", why) for path, line, why in test_flags(root, everything, affected)]
     if only is None or NEXTEST in only:
         sites["limit-exempt"], refused = limit_exempt(root, paths)
         refusals += [(path, line, "limit-exempt", why) for path, line, why in refused]

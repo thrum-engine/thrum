@@ -406,7 +406,9 @@ pub(crate) fn select_read(dir: &Path, graph: &Graph, paths: &[String]) -> Select
                     || reached
                         .get(&format!("scripts/{suite}"))
                         .and_then(Option::as_ref)
-                        .is_some_and(|reads| reads.iter().any(|read| paths.contains(read)))
+                        // Unknown dependencies must run too. Otherwise a single unreadable
+                        // import silently disables the suite, even on edits to the suite itself.
+                        .is_none_or(|reads| reads.iter().any(|read| paths.contains(read)))
             })
             .collect(),
     )

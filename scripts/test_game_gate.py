@@ -49,7 +49,7 @@ test_role="support"
 proving_ground="scratch-game"
 ''')
         for script in ("game_gate.py", "shape_rules.py", "shape_matchers.py", "device_tests.py",
-                       "thrum_projects.py", "rust_compiler.py"):
+                       "thrum_projects.py", "rust_compiler.py", "rust_imports.py"):
             self.write(self.engine / "scripts" / script, (ROOT / "scripts" / script).read_text())
         self.write(self.engine / "rust-toolchain.toml", (ROOT / "rust-toolchain.toml").read_text())
         self.init(self.engine)

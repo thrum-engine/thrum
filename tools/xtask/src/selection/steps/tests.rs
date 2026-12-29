@@ -67,6 +67,32 @@ fn assert_every_step(selection: &CheckSelection) {
 }
 
 #[test]
+fn quick_runs_the_guard_fixtures_when_a_guard_or_its_dependencies_change() {
+    let inputs = [
+        ("shape_rules.py", "test_shape_rules.py"),
+        ("test_shape_rules.py", "test_shape_rules.py"),
+        ("rust_imports.py", "test_shape_rules.py"),
+        ("shape_matchers.py", "test_shape_rules.py"),
+        ("repo_check.py", "test_repo_check.py"),
+        ("test_repo_check.py", "test_repo_check.py"),
+    ];
+    let changes = inputs.map(|(script, _)| format!("scripts/{script}"));
+    let roots = [
+        "scripts/test_shape_rules.py".to_owned(),
+        "scripts/test_repo_check.py".to_owned(),
+    ];
+    let dependencies = suites::script_closures(&root(), &changes, &roots).unwrap();
+    let selection = suites::select_read(&root(), checkout(), &changes);
+    for ((script, suite), path) in inputs.into_iter().zip(&changes) {
+        let reads = dependencies[&format!("scripts/{suite}")]
+            .as_ref()
+            .expect("the fixture imports must all resolve");
+        assert!(reads.contains(path), "{script} must run {suite}");
+        assert!(selection.includes(suite));
+    }
+}
+
+#[test]
 fn step_selection_of_a_plans_file_runs_the_guards_and_docs_checks_and_compiles_nothing() {
     // Through the whole selection, as `./dev selection --paths` reads it.
     let selection = CheckSelection::for_paths(

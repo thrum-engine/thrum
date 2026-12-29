@@ -78,8 +78,9 @@ class ScriptInputs:
                 if b"\0" in data:  # Binary inputs are leaves, not source.
                     return edges
                 text = data.decode("utf-8")
-        except FileNotFoundError:
-            # A deleted input remains in the closure and matches its changed path.
+        except (FileNotFoundError, IsADirectoryError):
+            # A deleted input or tracked directory symlink remains an input.
+            # Neither contains script text to follow here.
             return edges
         except (OSError, SyntaxError, UnicodeError, LookupError, ValueError):
             return None  # The suite's inputs are not established.

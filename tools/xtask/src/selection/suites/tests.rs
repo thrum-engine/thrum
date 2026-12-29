@@ -21,6 +21,7 @@ fn suite_inputs_follow_imports_and_spelled_filenames_transitively() {
             "scripts/dotted/sibling.py",
             "scripts/dotted/spelled.sh",
             "scripts/from_import.py",
+            "scripts/licences",
             "scripts/mentioned.py",
             "scripts/plain.py",
             root,
@@ -36,7 +37,7 @@ fn script_input_fixture(dir: &Path, punctuation: bool) -> Result<Dependencies, B
             r#"import plain
 import dotted.reader as entry
 from scripts import from_import
-# The scratch fixture writes mentioned.py.
+# The scratch fixture writes mentioned.py and opens licences.
 Path("scratch").joinpath("deleted.py")
 Path("scripts") / ("assembled" + ".py")
 importlib.import_module("loaded")
@@ -63,6 +64,8 @@ assert "not_more.py and more.py.bak and .more.py and more.py..bak" in message
         std::fs::write(file, contents)?;
         candidates.insert(path.to_owned());
     }
+    std::fs::create_dir_all(dir.join("scripts/licences"))?;
+    candidates.insert("scripts/licences".to_owned());
     if punctuation {
         candidates.insert("scripts/name with spaces.py".to_owned());
     }
