@@ -2014,3 +2014,47 @@ fn a_stationary_kinematic_floor_wakes_sleepers_when_its_support_changes() {
         );
     }
 }
+
+#[test]
+fn resizing_several_posts_wakes_only_the_islands_they_reach() {
+    let mut game = start_marked(|scene| {
+        scene.on_enter(|mut level: LevelMut2d<'_>, mut entities: Entities<'_>| {
+            level.add_rect(Rect::new(vec2(-10, -1), vec2(30, 0)), Layer::new("ground"));
+            for x in [8, -2] {
+                entities.spawn((
+                    Transform2d::at(x, 0.5),
+                    Body2d::fixed(),
+                    Collider2d::rect(1, 1),
+                    Support,
+                ));
+            }
+            for x in [0, 10, 20] {
+                entities.spawn((
+                    Transform2d::at(x, 0.5),
+                    Body2d::dynamic(),
+                    Collider2d::rect(1, 1),
+                    Upper,
+                ));
+            }
+        });
+        scene.rules(physics::step);
+    });
+    let sleeping = |game: &mut TestGame| {
+        game.run(|q: Query<'_, &Body2d, With<Upper>>| {
+            q.iter().map(Body2d::asleep).collect::<Vec<_>>()
+        })
+        .unwrap()
+    };
+    steps(&mut game, 120);
+    assert_eq!(sleeping(&mut game), [true, true, true]);
+    game.run(|mut q: Query<'_, &mut Collider2d, With<Support>>| {
+        for post in &mut q {
+            *post = Collider2d::rect(3.6, 1);
+        }
+    })
+    .unwrap();
+    game.step().unwrap();
+    assert_eq!(sleeping(&mut game), [false, false, true]);
+    steps(&mut game, 180);
+    assert_eq!(sleeping(&mut game), [true, true, true]);
+}

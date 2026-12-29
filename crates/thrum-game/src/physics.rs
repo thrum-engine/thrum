@@ -1101,6 +1101,8 @@ struct Scratch {
     level: LevelBodies,
     events: Vec<thrum_sim2d::bodies::ContactEvent>,
     carried: Vec<Carried>,
+    /// Supports to retire together before the solver tests which islands wake.
+    moved_supports: Vec<StableId>,
     /// The bodies whose entities are attached to others, in entity order.
     attached: Vec<Attached>,
     /// Each body's shape by its place among the bodies, with the geometry and scale it came from.
@@ -1355,6 +1357,7 @@ fn run(
     settings.report_threshold = physics.report_above.map_or(N::literal(f32::MAX), |n| n.0);
     scratch.entries.clear();
     scratch.carried.clear();
+    scratch.moved_supports.clear();
     scratch.events.clear();
     scratch.attached.clear();
     scratch.gone.clear();
@@ -1419,7 +1422,7 @@ fn run(
             || body2d.kind != Kind::Dynamic
                 && (resized || moved == Some(Moved::Rehung) || left && body2d.kind == Kind::Fixed)
         {
-            contacts.contacts.moved_support(entity.stable());
+            scratch.moved_supports.push(entity.stable());
         }
         if let Some(moved) = moved.filter(|_| left) {
             stood.position = planar(at.position);
@@ -1466,6 +1469,9 @@ fn run(
         scratch.entries.push(entry);
     }
     let count = scratch.entries.len();
+    contacts
+        .contacts
+        .moved_supports(&mut scratch.moved_supports);
     scratch.level.follow(level);
     let stepped = scratch.step.step_among(
         &settings,

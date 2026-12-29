@@ -71,6 +71,44 @@ impl Contacts {
         }
     }
 
+    /// Treat a batch of relocated supports as newly placed on the next step.
+    /// The caller's scratch may be reordered. Duplicate and unknown IDs have
+    /// no effect. Every surviving support moves at most once.
+    pub fn moved_supports(&mut self, moved: &mut [StableId]) {
+        if let [id] = moved {
+            self.moved_support(*id);
+            return;
+        }
+        let Some(ids) = &mut self.supports else {
+            return;
+        };
+        if moved.is_empty() || ids.is_empty() {
+            return;
+        }
+        moved.sort_unstable();
+        let mut read = ids.partition_point(|id| *id < moved[0]);
+        let mut write = read;
+        let mut next = 0;
+        while read < ids.len() && next < moved.len() {
+            match ids[read].cmp(&moved[next]) {
+                std::cmp::Ordering::Less => {
+                    ids[write] = ids[read];
+                    write += 1;
+                    read += 1;
+                }
+                std::cmp::Ordering::Equal => {
+                    read += 1;
+                    next += 1;
+                }
+                std::cmp::Ordering::Greater => next += 1,
+            }
+        }
+        if read != write {
+            ids.copy_within(read.., write);
+            ids.truncate(ids.len() - (read - write));
+        }
+    }
+
     /// Pairs held, touching or about to.
     pub fn len(&self) -> usize {
         self.pairs.len()
@@ -245,4 +283,42 @@ pub struct ContactEvent {
     pub speed: N,
     /// The normal impulse the pair exchanged in the tick, along `normal`.
     pub impulse: N,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Contacts, StableId};
+
+    #[test]
+    fn moved_supports_preserve_the_sorted_remainder_and_reuse_its_storage() {
+        let ids = (0..4096)
+            .map(|id| StableId(2 * id))
+            .chain([StableId(1 << 127), StableId(u128::MAX)])
+            .collect::<Vec<_>>();
+        let mut changed = ids.iter().copied().rev().step_by(3).collect::<Vec<_>>();
+        changed.extend([
+            StableId(1),
+            StableId(2),
+            StableId(2),
+            StableId(508),
+            StableId(100_000),
+        ]);
+        for mut moved in [vec![], vec![StableId(4)], changed, ids.clone()] {
+            let mut original = Contacts::editable();
+            original.supports = Some(ids.clone());
+            let mut batched = original.clone();
+            let capacity = batched.supports.as_ref().unwrap().capacity();
+            for id in &moved {
+                original.moved_support(*id);
+            }
+            batched.moved_supports(&mut moved);
+            assert_eq!(batched, original);
+            assert_eq!(batched.supports.as_ref().unwrap().capacity(), capacity);
+            batched.moved_supports(&mut moved);
+            assert_eq!(batched, original);
+            let mut untracked = Contacts::new();
+            untracked.moved_supports(&mut moved);
+            assert_eq!(untracked, Contacts::new());
+        }
+    }
 }
