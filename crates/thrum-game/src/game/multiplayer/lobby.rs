@@ -280,7 +280,6 @@ fn picture(
         ui.title("Lobby");
         ui.text(reason);
         if let Some(label) = session.retry_label()
-            && super::closing::retry_helps(reason)
             && ui
                 .button(label)
                 .pressed_by(if label == "Host again" {
@@ -644,9 +643,10 @@ impl TestGame {
             ..Panel::default()
         });
         self.session.match_screen = Some(MatchScreen::Loading);
-        self.presentation.screen.session.state = super::SessionState::Closed {
-            reason: super::closing::refused(reason).into(),
-        };
+        self.presentation
+            .screen
+            .session
+            .close(super::closing::CloseReason::Refused(reason));
     }
 
     /// A new link asks the host again, so an earlier refusal no longer stands.

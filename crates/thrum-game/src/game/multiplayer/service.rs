@@ -7,36 +7,8 @@ use thrum_network::session::PlayerToken;
 /// The characters of an invite code, as the match service draws them.
 const ALPHABET: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
-/// The words the lobby shows for a match of another build of the game.
-pub(crate) const BUILD_MISMATCH: &str =
-    "This match runs a different version of the game. Update to the host's version to join.";
-
-/// The words the lobby shows for a match that speaks another network protocol.
-pub(crate) const PROTOCOL_MISMATCH: &str =
-    "This match uses a different network protocol. Update the game to join.";
-
-const TOO_LARGE: &str =
-    "This game asked too much of the match service at once. Update the game, or tell its makers.";
-const NOT_UNDERSTOOD: &str =
-    "The match service did not understand this game. Update the game, or tell its makers.";
-
-/// Whether asking again can change a closed lobby's outcome: not for another build of the game,
-/// nor for a request the service cannot read, which this build will send again unchanged.
-pub(crate) fn retry_helps(reason: &str) -> bool {
-    ![
-        BUILD_MISMATCH,
-        PROTOCOL_MISMATCH,
-        TOO_LARGE,
-        NOT_UNDERSTOOD,
-        UNTRUSTED,
-    ]
-    .contains(&reason)
-}
-
-/// The lobby's line for a request with no readable answer.
-pub(crate) const UNREADABLE: &str = "The match service could not be reached. Try again shortly.";
-pub(crate) const UNTRUSTED: &str =
-    "This device does not trust the match service's certificate. Tell the game's makers.";
+use super::closing::CloseReason;
+pub(crate) use super::closing::{UNREADABLE, Word};
 
 /// A match found through a match service: its code and the link that opens it.
 ///
@@ -179,86 +151,6 @@ impl Ask {
     }
 }
 
-/// One of the nine words the match service refuses with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Word {
-    Full,
-    TooManyRequests,
-    HostDidNotStart,
-    OtherBuild,
-    NoSuchMatch,
-    TooLarge,
-    TooSlow,
-    NotUnderstood,
-    Busy,
-}
-
-impl Word {
-    pub(crate) const ALL: [Self; 9] = [
-        Self::Full,
-        Self::TooManyRequests,
-        Self::HostDidNotStart,
-        Self::OtherBuild,
-        Self::NoSuchMatch,
-        Self::TooLarge,
-        Self::TooSlow,
-        Self::NotUnderstood,
-        Self::Busy,
-    ];
-
-    pub(crate) const fn word(self) -> &'static str {
-        match self {
-            Self::Full => "full",
-            Self::TooManyRequests => "too_many_requests",
-            Self::HostDidNotStart => "host_did_not_start",
-            Self::OtherBuild => "other_build",
-            Self::NoSuchMatch => "no_such_match",
-            Self::TooLarge => "too_large",
-            Self::TooSlow => "too_slow",
-            Self::NotUnderstood => "not_understood",
-            Self::Busy => "busy",
-        }
-    }
-
-    pub(crate) fn read(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|known| known.word() == word)
-    }
-
-    /// The HTTP status the service sends with this word.
-    pub(crate) const fn status(self) -> u16 {
-        match self {
-            Self::Full | Self::HostDidNotStart | Self::Busy => 503,
-            Self::TooManyRequests => 429,
-            Self::OtherBuild => 409,
-            Self::NoSuchMatch => 404,
-            Self::TooLarge => 413,
-            Self::TooSlow => 408,
-            Self::NotUnderstood => 400,
-        }
-    }
-
-    /// The standard lobby's line for this refusal.
-    pub(crate) const fn line(self) -> &'static str {
-        match self {
-            Self::Full => "The match service has no room for another match. Try again later.",
-            Self::TooManyRequests => {
-                "Too many requests reached the match service. Try again shortly."
-            }
-            Self::HostDidNotStart => {
-                "The match service could not start a match. Try again shortly."
-            }
-            Self::OtherBuild => BUILD_MISMATCH,
-            Self::NoSuchMatch => "No match has that code. Check the code and try again.",
-            Self::TooLarge => TOO_LARGE,
-            Self::NotUnderstood => NOT_UNDERSTOOD,
-            Self::TooSlow => {
-                "The request was too slow to reach the match service. Try again shortly."
-            }
-            Self::Busy => "The match service is busy. Try again shortly.",
-        }
-    }
-}
-
 /// Why a request to the service came back with nothing to read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unanswered {
@@ -317,12 +209,13 @@ impl Answer {
         }
     }
 
-    pub(crate) fn line(&self) -> Option<&'static str> {
+    fn failure(&self) -> CloseReason {
         match self {
-            Self::Refused(word) => Some(word.line()),
-            Self::Unreadable => Some(UNREADABLE),
-            Self::Untrusted => Some(UNTRUSTED),
-            Self::Created { .. } | Self::Resolved { .. } => None,
+            Self::Refused(word) => CloseReason::Service(*word),
+            Self::Untrusted => CloseReason::Untrusted,
+            Self::Unreadable | Self::Created { .. } | Self::Resolved { .. } => {
+                CloseReason::Unreadable
+            }
         }
     }
 }
@@ -447,10 +340,12 @@ mod tests {
             Answer::Unreadable
         );
         assert_eq!(
-            Answer::read(&Ask::Create, Err(Unanswered::Untrusted)).line(),
-            Some(UNTRUSTED)
+            Answer::read(&Ask::Create, Err(Unanswered::Untrusted))
+                .failure()
+                .message(),
+            super::super::closing::UNTRUSTED
         );
-        assert!(!retry_helps(UNTRUSTED));
+        assert!(!CloseReason::Untrusted.retry_helps());
     }
 
     #[test]
@@ -468,6 +363,7 @@ mod tests {
 /// A Host or Join the screen asked of the match service, waiting for its answer.
 #[derive(Clone, Debug)]
 pub(crate) struct Asking {
+    attempt: std::sync::Arc<()>,
     pub(crate) ask: Ask,
     pub(crate) url: String,
     pub(crate) body: String,
@@ -496,11 +392,14 @@ impl crate::TestGame {
             Intent::Leave => return None,
         };
         let asking = Asking {
+            attempt: std::sync::Arc::new(()),
             url: format!("{}{}", line.service, ask.path()),
             body: ask.body(rule_set),
             ask,
         };
         let session = &mut self.presentation.screen.session;
+        session.pending_lookup = Some(std::sync::Arc::clone(&asking.attempt));
+        session.closed = None;
         session.last_ask = Some(intent.clone());
         session.last_ticket = None;
         session.invite = None;
@@ -518,15 +417,21 @@ impl crate::TestGame {
         asking: &Asking,
         reply: Result<(u16, &[u8]), Unanswered>,
     ) -> Option<Found> {
+        let session = &mut self.presentation.screen.session;
+        if !session
+            .pending_lookup
+            .as_ref()
+            .is_some_and(|id| std::sync::Arc::ptr_eq(id, &asking.attempt))
+        {
+            return None;
+        }
+        session.pending_lookup = None;
         let answer = Answer::read(&asking.ask, reply);
         let (code, ticket, hosted) = match (answer, &asking.ask) {
             (Answer::Created { code, ticket }, Ask::Create) => (code, ticket, true),
             (Answer::Resolved { ticket }, Ask::Resolve(code)) => (code.clone(), ticket, false),
             (answer, _) => {
-                let line = answer.line().unwrap_or(UNREADABLE);
-                self.presentation.screen.session.state = super::SessionState::Closed {
-                    reason: line.into(),
-                };
+                session.close(answer.failure());
                 return None;
             }
         };

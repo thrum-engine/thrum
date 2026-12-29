@@ -2,17 +2,115 @@
 //! they can do about it.
 
 use thrum_network::session::{Close, EndReason, Refusal};
-use thrum_transport::{CloseReason, RULE_BROKEN, WENT_AWAY};
+use thrum_transport::{CloseReason as LinkClose, RULE_BROKEN, WENT_AWAY};
 
-use super::service::{BUILD_MISMATCH, PROTOCOL_MISMATCH};
+/// The words the lobby shows for a match of another build of the game.
+pub(crate) const BUILD_MISMATCH: &str =
+    "This match runs a different version of the game. Update to the host's version to join.";
+
+/// The words the lobby shows for a match that speaks another network protocol.
+pub(crate) const PROTOCOL_MISMATCH: &str =
+    "This match uses a different network protocol. Update the game to join.";
+
+const TOO_LARGE: &str =
+    "This game asked too much of the match service at once. Update the game, or tell its makers.";
+const NOT_UNDERSTOOD: &str =
+    "The match service did not understand this game. Update the game, or tell its makers.";
+
+/// The lobby's line for a request with no readable answer.
+pub(crate) const UNREADABLE: &str = "The match service could not be reached. Try again shortly.";
+pub(crate) const UNTRUSTED: &str =
+    "This device does not trust the match service's certificate. Tell the game's makers.";
+
+/// One of the nine words the match service refuses with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Word {
+    Full,
+    TooManyRequests,
+    HostDidNotStart,
+    OtherBuild,
+    NoSuchMatch,
+    TooLarge,
+    TooSlow,
+    NotUnderstood,
+    Busy,
+}
+
+impl Word {
+    pub(crate) const ALL: [Self; 9] = [
+        Self::Full,
+        Self::TooManyRequests,
+        Self::HostDidNotStart,
+        Self::OtherBuild,
+        Self::NoSuchMatch,
+        Self::TooLarge,
+        Self::TooSlow,
+        Self::NotUnderstood,
+        Self::Busy,
+    ];
+
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::TooManyRequests => "too_many_requests",
+            Self::HostDidNotStart => "host_did_not_start",
+            Self::OtherBuild => "other_build",
+            Self::NoSuchMatch => "no_such_match",
+            Self::TooLarge => "too_large",
+            Self::TooSlow => "too_slow",
+            Self::NotUnderstood => "not_understood",
+            Self::Busy => "busy",
+        }
+    }
+
+    pub(crate) fn read(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|known| known.word() == word)
+    }
+
+    /// The HTTP status the service sends with this word.
+    pub(crate) const fn status(self) -> u16 {
+        match self {
+            Self::Full | Self::HostDidNotStart | Self::Busy => 503,
+            Self::TooManyRequests => 429,
+            Self::OtherBuild => 409,
+            Self::NoSuchMatch => 404,
+            Self::TooLarge => 413,
+            Self::TooSlow => 408,
+            Self::NotUnderstood => 400,
+        }
+    }
+
+    /// The standard lobby's line for this refusal.
+    pub(crate) const fn line(self) -> &'static str {
+        match self {
+            Self::Full => "The match service has no room for another match. Try again later.",
+            Self::TooManyRequests => {
+                "Too many requests reached the match service. Try again shortly."
+            }
+            Self::HostDidNotStart => {
+                "The match service could not start a match. Try again shortly."
+            }
+            Self::OtherBuild => BUILD_MISMATCH,
+            Self::NoSuchMatch => "No match has that code. Check the code and try again.",
+            Self::TooLarge => TOO_LARGE,
+            Self::NotUnderstood => NOT_UNDERSTOOD,
+            Self::TooSlow => {
+                "The request was too slow to reach the match service. Try again shortly."
+            }
+            Self::Busy => "The match service is busy. Try again shortly.",
+        }
+    }
+}
 
 const FULL: &str = "The match is full. Try again when a seat is free.";
 pub(super) const OVER: &str = "This match has ended. Host a new one, or join another.";
 pub(super) const HOST_ENDED: &str = "The host ended the match.";
 pub(super) const REPLACED: &str =
     "You joined this match again from somewhere else, so it closed here.";
+#[cfg(any(thrum_play, test))]
 pub(super) const NOT_A_TICKET: &str =
     "That is not a whole join ticket. Copy it again from the host's lobby.";
+#[cfg(any(thrum_play, test))]
 pub(super) const NO_NETWORK: &str =
     "This machine could not open a network connection. Check its network, then try again.";
 #[cfg(any(target_os = "macos", test))]
@@ -43,24 +141,24 @@ pub(super) const fn ended(reason: EndReason) -> &'static str {
 }
 
 /// `seated` is whether the player had been given a seat.
-pub(super) const fn closed(reason: &CloseReason, seated: bool) -> &'static str {
+pub(super) const fn closed(reason: &LinkClose, seated: bool) -> &'static str {
     const LOST: &str =
         "The connection to the match was lost. Check your network, then join it again.";
     const UNCLEAR: &str = "The host and this machine could not understand each other. Update both games, then join again.";
     match reason {
-        CloseReason::Local(_) => "You left the match.",
-        CloseReason::Full => FULL,
-        CloseReason::Refused => {
+        LinkClose::Local(_) => "You left the match.",
+        LinkClose::Full => FULL,
+        LinkClose::Refused => {
             "The host did not let this machine in. The match may be full, or it may be over. Ask the host, then try again."
         }
-        CloseReason::TimedOut if !seated => {
+        LinkClose::TimedOut if !seated => {
             "The host did not answer. Check that the match is still open and that you are on its network, then try again."
         }
-        CloseReason::TimedOut | CloseReason::Transport => LOST,
-        CloseReason::Protocol | CloseReason::Peer(RULE_BROKEN) => UNCLEAR,
+        LinkClose::TimedOut | LinkClose::Transport => LOST,
+        LinkClose::Protocol | LinkClose::Peer(RULE_BROKEN) => UNCLEAR,
         // A host that goes without a word closes with no reason at all.
-        CloseReason::Peer(WENT_AWAY) => HOST_ENDED,
-        CloseReason::Peer(code) => match Close::from_code(*code) {
+        LinkClose::Peer(WENT_AWAY) => HOST_ENDED,
+        LinkClose::Peer(code) => match Close::from_code(*code) {
             Some(Close::Protocol) => UNCLEAR,
             Some(Close::Silent) => LOST,
             Some(Close::Synchronization) => {
@@ -86,10 +184,60 @@ pub(super) const fn closed(reason: &CloseReason, seated: bool) -> &'static str {
     }
 }
 
-/// Whether trying the same match again can end differently.
-pub(super) fn retry_helps(reason: &str) -> bool {
-    ![OVER, HOST_ENDED, REPLACED, NOT_A_TICKET].contains(&reason)
-        && super::service::retry_helps(reason)
+/// Keep the protocol disposition until the lobby has chosen its action.
+/// Localized text is an output and never determines whether to offer Retry.
+#[derive(Clone, Debug)]
+pub(super) enum CloseReason {
+    Transport(LinkClose, bool),
+    Refused(Refusal),
+    Ended(EndReason),
+    Service(Word),
+    Untrusted,
+    Unreadable,
+    #[cfg(thrum_play)]
+    InvalidTicket,
+    #[cfg(thrum_play)]
+    Startup(String),
+}
+
+impl CloseReason {
+    pub(super) fn message(&self) -> &str {
+        match self {
+            Self::Transport(why, seated) => closed(why, *seated),
+            Self::Refused(why) => refused(*why),
+            Self::Ended(why) => ended(*why),
+            Self::Service(word) => word.line(),
+            Self::Untrusted => UNTRUSTED,
+            Self::Unreadable => UNREADABLE,
+            #[cfg(thrum_play)]
+            Self::InvalidTicket => NOT_A_TICKET,
+            #[cfg(thrum_play)]
+            Self::Startup(message) => message,
+        }
+    }
+
+    pub(super) fn retry_helps(&self) -> bool {
+        match self {
+            Self::Refused(reason) => matches!(reason, Refusal::Full),
+            Self::Transport(LinkClose::Peer(code), _) => {
+                *code != WENT_AWAY
+                    && !matches!(
+                        Close::from_code(*code),
+                        Some(Close::Ended | Close::Complete | Close::Left | Close::Replaced)
+                    )
+            }
+            Self::Transport(_, _) | Self::Unreadable => true,
+            Self::Ended(_) | Self::Untrusted => false,
+            Self::Service(word) => !matches!(
+                word,
+                Word::OtherBuild | Word::TooLarge | Word::NotUnderstood
+            ),
+            #[cfg(thrum_play)]
+            Self::InvalidTicket => false,
+            #[cfg(thrum_play)]
+            Self::Startup(_) => true,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -117,31 +265,34 @@ mod tests {
         for seated in [false, true] {
             lines.extend(
                 [
-                    CloseReason::Local(0),
-                    CloseReason::TimedOut,
-                    CloseReason::Full,
-                    CloseReason::Refused,
-                    CloseReason::Protocol,
-                    CloseReason::Transport,
+                    LinkClose::Local(0),
+                    LinkClose::TimedOut,
+                    LinkClose::Full,
+                    LinkClose::Refused,
+                    LinkClose::Protocol,
+                    LinkClose::Transport,
                 ]
                 .map(|reason| closed(&reason, seated)),
             );
-            lines.extend((0..=12).map(|code| closed(&CloseReason::Peer(code), seated)));
+            lines.extend((0..=12).map(|code| closed(&LinkClose::Peer(code), seated)));
             // Only a host that ended the match, or went, is said to have ended it.
             for (code, says) in [
                 (WENT_AWAY, HOST_ENDED),
                 (Close::Ended as u32, HOST_ENDED),
-                (RULE_BROKEN, closed(&CloseReason::Protocol, seated)),
+                (RULE_BROKEN, closed(&LinkClose::Protocol, seated)),
             ] {
-                assert_eq!(closed(&CloseReason::Peer(code), seated), says);
+                assert_eq!(closed(&LinkClose::Peer(code), seated), says);
             }
             for code in [12, 0x1234, u32::MAX] {
-                let unknown = closed(&CloseReason::Peer(code), seated);
-                assert!(unknown.contains("does not know") && retry_helps(unknown));
+                let unknown = closed(&LinkClose::Peer(code), seated);
+                assert!(
+                    unknown.contains("does not know")
+                        && CloseReason::Transport(LinkClose::Peer(code), seated).retry_helps()
+                );
                 lines.push(unknown);
             }
         }
-        lines.extend(super::super::service::Word::ALL.map(super::super::service::Word::line));
+        lines.extend(Word::ALL.map(Word::line));
         for line in lines {
             assert!(
                 line.ends_with('.') && !line.contains(['(', '_', '`', '{', ':']),

@@ -45,6 +45,8 @@ pub(in crate::game) enum Intent {
 
 #[derive(Default)]
 pub(crate) struct ScreenSession {
+    pub(super) pending_lookup: Option<std::sync::Arc<()>>,
+    pub(super) closed: Option<super::closing::CloseReason>,
     pub(in crate::game) enabled: bool,
     pub(in crate::game) state: SessionState,
     pub(in crate::game) intent: RefCell<Option<Intent>>,
@@ -67,6 +69,16 @@ pub(crate) struct ScreenSession {
     pub(in crate::game) ticket_copy_result: Option<bool>,
     #[cfg(thrum_play)]
     pub(in crate::game) home: Option<(u64, Vec<u8>)>,
+}
+
+impl ScreenSession {
+    pub(super) fn close(&mut self, reason: super::closing::CloseReason) {
+        self.state = SessionState::Closed {
+            reason: reason.message().to_owned(),
+        };
+        self.closed = Some(reason);
+        self.pending_lookup = None;
+    }
 }
 
 /// Host or join a match from a frame function.
@@ -202,6 +214,9 @@ impl Session<'_> {
 
     /// The label of the lobby's button that asks again.
     pub(super) fn retry_label(&self) -> Option<&'static str> {
+        if self.0.closed.as_ref().is_some_and(|why| !why.retry_helps()) {
+            return None;
+        }
         match self.0.last_ask {
             Some(Intent::Host) => Some("Host again"),
             Some(Intent::Join(_)) => Some("Join again"),

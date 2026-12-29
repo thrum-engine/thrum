@@ -2,7 +2,8 @@
 //! player who drops comes back to their seat.
 
 use crate::game::multiplayer::{
-    service::{BUILD_MISMATCH, UNREADABLE, Word, rule_set_hex},
+    closing::BUILD_MISMATCH,
+    service::{UNREADABLE, Word, rule_set_hex},
     tests::fixture_game,
 };
 use crate::prelude::*;
@@ -252,7 +253,10 @@ fn every_refusal_has_its_own_line_and_unreadable_answers_ask_again() {
         assert!(machine.screen().has_text(word.line()), "{word:?}");
         assert_eq!(
             machine.screen().has_text("Host again"),
-            crate::game::multiplayer::service::retry_helps(word.line()),
+            !matches!(
+                word,
+                Word::OtherBuild | Word::NotUnderstood | Word::TooLarge
+            ),
             "{word:?}"
         );
         assert!(lines.insert(word.line()));

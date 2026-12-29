@@ -358,3 +358,72 @@ fn the_host_trace_has_one_row_for_every_tick_in_a_catch_up() -> Result {
     assert!(host.trace.is_none());
     Ok(())
 }
+
+fn pending_lookup(game: &mut crate::TestGame) -> std::net::TcpListener {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    game.presentation.screen.session.service = Some((
+        crate::game::multiplayer::service::Line {
+            service: format!("http://{}", listener.local_addr().unwrap()),
+            page: None,
+        },
+        "a".repeat(64),
+    ));
+    listener
+}
+
+#[test]
+fn an_old_refused_guest_cannot_replace_the_new_lookup_status() {
+    let mut table = Table::new(two_seats, false);
+    for _ in 0..2 {
+        let guest = table.join();
+        table.seated(guest);
+    }
+    let full = table.join();
+    assert!(table.told(full).contains("full"));
+    let _pending = pending_lookup(&mut table.guests[full]);
+    *table.guests[full]
+        .presentation
+        .screen
+        .session
+        .intent
+        .get_mut() = Some(Intent::Join("K7QW3M9X".into()));
+    table.step();
+    let session = &table.guests[full].presentation.screen.session;
+    assert!(session.courier.is_some());
+    assert!(
+        matches!(session.state, SessionState::Joining { .. }),
+        "{:?}",
+        session.state
+    );
+    assert!(matches!(&table.guests[full], RunningGame::Solo(_)));
+}
+
+#[test]
+fn late_answers_cannot_finish_another_attempt_even_for_the_same_code() -> Result {
+    use crate::game::multiplayer::service::Unanswered;
+    let mut game = fixture_game(two_seats()).test()?;
+    let _pending = pending_lookup(&mut game);
+    let intent = Intent::Join("K7QW3M9X".into());
+    let old = game.service_asking(&intent).unwrap();
+    let current = game.service_asking(&intent).unwrap();
+    assert!(
+        game.service_answered(&old, Err(Unanswered::Untrusted))
+            .is_none()
+    );
+    assert!(matches!(
+        game.presentation.screen.session.state,
+        SessionState::Joining { .. }
+    ));
+    assert!(
+        game.service_answered(&current, Err(Unanswered::Unreachable))
+            .is_none()
+    );
+    let complete = game.presentation.screen.session.state.clone();
+    assert!(matches!(complete, SessionState::Closed { .. }));
+    assert!(
+        game.service_answered(&current, Err(Unanswered::Untrusted))
+            .is_none()
+    );
+    assert_eq!(game.presentation.screen.session.state, complete);
+    Ok(())
+}

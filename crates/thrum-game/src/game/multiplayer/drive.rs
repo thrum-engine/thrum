@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 
+use super::closing::CloseReason;
 use thrum_network::session::{ClientState, Controls, Host, PredictionEvent, SessionError};
 
 use super::{MatchScreen, Result, SessionState, world::MatchWorld};
@@ -117,10 +118,6 @@ pub(super) fn advance_replica(
     } else {
         None
     };
-    let closed = matches!(
-        replica.state(),
-        ClientState::Refused(_) | ClientState::Ended(..) | ClientState::Closed(_)
-    );
     // Welcome reserves a slot before installing its world image. A fresh
     // guest can still have a solo occupant in that slot, not the admitted stay.
     let seated = matches!(
@@ -128,19 +125,16 @@ pub(super) fn advance_replica(
         ClientState::Playing | ClientState::Behind | ClientState::Ended(..)
     );
     let status = match replica.state() {
-        ClientState::Refused(reason) => SessionState::Closed {
-            reason: super::closing::refused(*reason).into(),
-        },
-        ClientState::Ended(reason, _) => SessionState::Closed {
-            reason: super::closing::ended(*reason).into(),
-        },
-        ClientState::Closed(reason) => SessionState::Closed {
-            reason: super::closing::closed(reason, replica.slot().is_some()).into(),
-        },
+        ClientState::Refused(reason) => Err(CloseReason::Refused(*reason)),
+        ClientState::Ended(reason, _) => Err(CloseReason::Ended(*reason)),
+        ClientState::Closed(reason) => Err(CloseReason::Transport(
+            reason.clone(),
+            replica.slot().is_some(),
+        )),
         ClientState::Playing | ClientState::Behind
             if replica.world().game.presentation.screen.session.hosted =>
         {
-            SessionState::Hosting {
+            Ok(SessionState::Hosting {
                 ticket: None,
                 invite: replica
                     .world()
@@ -151,20 +145,28 @@ pub(super) fn advance_replica(
                     .invite
                     .clone(),
                 players: replica.world().game.players().count(),
-            }
+            })
         }
-        ClientState::Playing | ClientState::Behind => SessionState::Playing,
-        ClientState::Connecting | ClientState::Negotiating => SessionState::Joining {
+        ClientState::Playing | ClientState::Behind => Ok(SessionState::Playing),
+        ClientState::Connecting | ClientState::Negotiating => Ok(SessionState::Joining {
             progress: "Contacting the host",
-        },
-        ClientState::Synchronizing | ClientState::Repairing => SessionState::Joining {
+        }),
+        ClientState::Synchronizing | ClientState::Repairing => Ok(SessionState::Joining {
             progress: "Receiving the match",
-        },
+        }),
     };
     let token = replica.token();
     let world = replica.world_mut();
     world.game.keep_stay(token);
-    world.game.presentation.screen.session.state = status;
+    let closed = status.is_err();
+    let session = &mut world.game.presentation.screen.session;
+    match status {
+        Ok(state) => {
+            session.closed = None;
+            session.state = state;
+        }
+        Err(reason) => session.close(reason),
+    }
     world.game.presentation.screen.outbox_closed = closed;
     if closed {
         world.game.presentation.screen.outbox.get_mut().clear();

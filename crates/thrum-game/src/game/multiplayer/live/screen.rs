@@ -9,11 +9,21 @@ use crate::{
 
 impl RunningGame {
     pub(super) fn apply_screen_request(&mut self, now: u64) -> Result {
-        self.receive_service_reply(now)?;
         let intent = self.presentation.screen.session.intent.get_mut().take();
+        if intent.is_none() {
+            return self.receive_service_reply(now);
+        }
+        // A new explicit decision owns this frame, including a leave that
+        // raced with a successful reply. Stop the old guest before asking
+        // again so it cannot overwrite the new progress or refusal.
+        self.presentation.screen.session.pending_lookup = None;
+        self.presentation.screen.session.courier = None;
+        if matches!(intent, Some(Intent::Join(_) | Intent::Host)) && matches!(self, Self::Guest(_))
+        {
+            self.return_home()?;
+        }
         if let Some(intent) = &intent
-            && matches!(self, Self::Solo(_) | Self::Guest(_))
-            && self.presentation.screen.session.courier.is_none()
+            && matches!(self, Self::Solo(_))
             && let Some(asking) = self.service_asking(intent)
         {
             // A game that names a match service hosts and joins by code through it.
@@ -24,7 +34,6 @@ impl RunningGame {
         match intent {
             None => Ok(()),
             Some(Intent::Leave) => {
-                self.presentation.screen.session.courier = None;
                 self.presentation.screen.session.last_ask = None;
                 self.return_home()
             }
@@ -107,9 +116,10 @@ impl RunningGame {
         token: Option<thrum_network::session::PlayerToken>,
     ) -> Result {
         let ticket = MatchTicket::read(text.trim())
-            .map_err(|_| closing::NOT_A_TICKET)
+            .map_err(|_| closing::CloseReason::InvalidTicket)
             .and_then(|ticket| {
-                let link = guest_link(&ticket.carrier).map_err(|_| closing::NO_NETWORK)?;
+                let link = guest_link(&ticket.carrier)
+                    .map_err(|_| closing::CloseReason::Startup(closing::NO_NETWORK.into()))?;
                 Ok((ticket, link))
             });
         match ticket {
@@ -119,7 +129,7 @@ impl RunningGame {
                     if let Err(error) =
                         self.save_session_home(mode_identity(identity, ticket.windowed))
                     {
-                        self.close_session(did_not_start(&error));
+                        self.close_session(closing::CloseReason::Startup(did_not_start(&error)));
                         self.presentation.screen.session.last_ticket = Some(text);
                         return Ok(());
                     }
@@ -130,7 +140,7 @@ impl RunningGame {
                 }
             }
             Err(why) => {
-                self.close_session(why.into());
+                self.close_session(why);
                 self.presentation.screen.session.last_ticket = Some(text);
             }
         }
@@ -138,14 +148,14 @@ impl RunningGame {
     }
 
     /// Leave the solo game running, with its lobby saying why there is no match.
-    fn close_session(&mut self, reason: String) {
+    fn close_session(&mut self, reason: closing::CloseReason) {
         self.presentation.screen.outbox_closed = true;
-        self.presentation.screen.session.state = SessionState::Closed { reason };
+        self.presentation.screen.session.close(reason);
     }
 
     #[cfg(target_os = "macos")]
     fn hosting_failed(&mut self, reason: String) {
-        self.close_session(reason);
+        self.close_session(closing::CloseReason::Startup(reason));
         self.presentation.screen.session.last_ask = Some(Intent::Host);
     }
 
@@ -178,6 +188,8 @@ impl RunningGame {
             }
             Self::Switching => unreachable!("match role is being replaced"),
         };
+        game.presentation.screen.session.pending_lookup = None;
+        game.presentation.screen.session.closed = None;
         game.presentation.screen.session.state = SessionState::Alone;
         game.presentation.screen.session.last_ticket = None;
         game.presentation.screen.session.invite = None;
