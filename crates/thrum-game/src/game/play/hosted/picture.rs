@@ -255,7 +255,7 @@ impl Source {
         }
         #[cfg(all(thrum_ui, feature = "multiplayer", target_arch = "wasm32"))]
         {
-            if let Some(written) = super::super::web::take_copy_result() {
+            if let Some(written) = self.clipboard_reply.borrow().take() {
                 game.session.connection.ticket_copy_result = Some(written);
             }
             if let Some(text) = game.presentation.viewers[0]
@@ -265,7 +265,9 @@ impl Source {
                 .get_mut()
                 .take()
             {
-                super::super::web::copy_text(&text);
+                let answer = std::rc::Rc::new(std::cell::Cell::new(None));
+                self.clipboard_reply.replace(std::rc::Rc::clone(&answer));
+                super::super::web::copy_text(&text, answer);
             }
         }
         self.drawn.set(true);

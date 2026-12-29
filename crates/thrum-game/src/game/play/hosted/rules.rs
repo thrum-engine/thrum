@@ -1,0 +1,203 @@
+//! A native host can lend one admitted tick to its rules thread. Only the
+//! simulation and the buffers for that call cross the thread boundary.
+//! The recording, save backend and queues of later requests stay at home.
+
+use std::time::{Duration, Instant};
+
+use thrum_core::sim::RuntimeEndpoint;
+use thrum_render::frame::{FrameWorker, SendFault};
+
+use crate::{
+    Error, Result,
+    game::{TestGame, WorldRun, admission::Admission},
+    player::{AdmittedInput, TickInputs},
+    runtime::{CommitPolicy, TripOutputs},
+};
+
+struct Trip {
+    world: Box<WorldRun>,
+    input: Box<TickInputs>,
+    policy: CommitPolicy,
+    outputs: TripOutputs,
+}
+
+struct Return {
+    trip: Trip,
+    result: Result<RuntimeEndpoint>,
+    elapsed: Duration,
+}
+
+fn execute(mut trip: Trip) -> Return {
+    let start = Instant::now();
+    thrum_core::sim::starting_frame_work();
+    let result = AdmittedInput::check(&trip.input).and_then(|input| {
+        trip.world
+            .advance(input, true, trip.policy, &mut trip.outputs)
+    });
+    Return {
+        trip,
+        result,
+        elapsed: start.elapsed(),
+    }
+}
+
+pub(super) struct RulesWorker {
+    lane: FrameWorker<Trip, Return>,
+    input: Option<Box<TickInputs>>,
+    pending: Option<Admission>,
+}
+
+impl RulesWorker {
+    pub(super) fn open() -> std::io::Result<Self> {
+        Ok(Self {
+            lane: FrameWorker::start("thrum-rules", execute, || {})?,
+            input: Some(Box::default()),
+            pending: None,
+        })
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// The request is flushed before the worker can take it. The original
+    /// stays available for restore fallback and settlement by the session.
+    pub(super) fn send(&mut self, game: &mut TestGame) -> Result {
+        if self.busy() {
+            return Err(Error::invalid("rules", "a tick is already in flight"));
+        }
+        game.session.world.runtime.prepare_worker_publication();
+        game.prepare_lent_display();
+        let admission = game.admit_tick()?;
+        let session = &mut game.session;
+        let mut input = self.input.take().expect("one free input per idle worker");
+        input.as_mut().clone_from(&session.inputs);
+        let trip = Trip {
+            world: session.world.lend(),
+            input,
+            policy: admission.policy,
+            outputs: std::mem::take(&mut session.outputs),
+        };
+        match self.lane.try_send(trip) {
+            Ok(()) => {
+                self.pending = Some(admission);
+                Ok(())
+            }
+            Err(SendFault::Busy(trip) | SendFault::Closed(trip)) => {
+                // A failed handoff still owes the recorder exactly one outcome.
+                self.complete(game, admission, execute(trip)).map(drop)
+            }
+        }
+    }
+
+    pub(super) fn poll(&mut self, game: &mut TestGame) -> Result<Option<Duration>> {
+        let Some(reply) = self.lane.try_recv() else {
+            if self.busy() && self.lane.is_closed() {
+                return Err(Error::invalid(
+                    "rules",
+                    "the rules worker stopped during a tick",
+                ));
+            }
+            return Ok(None);
+        };
+        let admission = self.pending.take().expect("one admission for every return");
+        self.complete(game, admission, reply).map(Some)
+    }
+
+    fn complete(
+        &mut self,
+        game: &mut TestGame,
+        admission: Admission,
+        returned: Return,
+    ) -> Result<Duration> {
+        let Return {
+            trip,
+            result,
+            elapsed,
+        } = returned;
+        self.input = Some(trip.input);
+        game.session.world.receive(trip.world);
+        game.session.outputs = trip.outputs;
+        game.settle_tick(admission, result)?;
+        game.settle_lent_display()?;
+        Ok(elapsed)
+    }
+}
+
+/// Keep light games inline. A measured tick that spends at least a quarter
+/// of a 120 Hz picture on rules makes the next tick eligible for a trip.
+#[derive(Default)]
+pub(super) enum Pace {
+    #[default]
+    Inline,
+    Measuring,
+    Threaded(Box<RulesWorker>),
+}
+
+impl Pace {
+    pub(super) fn live(interactive: bool) -> Self {
+        if interactive {
+            Self::Measuring
+        } else {
+            Self::Inline
+        }
+    }
+
+    pub(super) fn observe(&mut self, time: Duration, ticks: u32) {
+        if matches!(self, Self::Measuring)
+            && ticks > 0
+            && time / ticks >= Duration::from_micros(2083)
+        {
+            *self =
+                RulesWorker::open().map_or(Self::Inline, |worker| Self::Threaded(Box::new(worker)));
+        }
+    }
+
+    pub(super) fn worker(&mut self) -> Option<&mut RulesWorker> {
+        match self {
+            Self::Threaded(worker) => Some(worker.as_mut()),
+            Self::Measuring | Self::Inline => None,
+        }
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        matches!(self, Self::Threaded(worker) if worker.busy())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Game, Scene};
+
+    #[test]
+    fn one_worker_keeps_one_world_across_ticks_and_a_display_can_read_the_other_endpoint() -> Result
+    {
+        let template = || Game::new("One lane").scene(|_: &mut Scene| {}).test();
+        let mut direct = template()?;
+        let mut hosted = template()?;
+        let mut rules = RulesWorker::open().unwrap();
+        let world = std::ptr::from_ref(&*hosted.session.world);
+        for tick in 0..64 {
+            direct.step()?;
+            rules.send(&mut hosted)?;
+            assert!(rules.busy());
+            assert!(hosted.session.world.present().is_none());
+            assert!(rules.send(&mut hosted).is_err());
+            assert_eq!(hosted.published_view().tick(), tick);
+            hosted
+                .driver()
+                .render(1.0 / 120.0, Some(1.0), Some([160.0, 90.0]), true)?;
+            let start = Instant::now();
+            while rules.poll(&mut hosted)?.is_none() {
+                assert!(start.elapsed() < Duration::from_secs(10));
+                std::thread::yield_now();
+            }
+            assert_eq!(std::ptr::from_ref(&*hosted.session.world), world);
+            assert!(!rules.busy());
+            assert_eq!(hosted.published_view().tick(), tick + 1);
+            assert_eq!(hosted.digest(), direct.digest());
+        }
+        Ok(())
+    }
+}

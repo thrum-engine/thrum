@@ -8,6 +8,15 @@ use super::{
     aim::{Aims, LookSource},
 };
 
+#[cfg(not(thrum_flat))]
+pub(crate) struct ViewTurn {
+    pub(crate) map: &'static str,
+    pub(crate) field: &'static str,
+    pub(crate) chosen: Option<Aim>,
+    pub(crate) current: Option<Aim>,
+    pub(crate) replay: bool,
+}
+
 /// The action maps driven by a screen's devices.
 ///
 /// ```

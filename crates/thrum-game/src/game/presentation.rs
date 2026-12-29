@@ -46,7 +46,7 @@ impl Presentation {
         &self.viewers[0]
     }
 
-    fn seat_viewers(&mut self, definition: &GameDefinition) {
+    pub(super) fn seat_viewers(&mut self, definition: &GameDefinition) {
         let count = self.screen_count(definition);
         let world = &self.published.current;
         let scene = world.context.stage.scene;
@@ -143,14 +143,18 @@ impl TestGame {
         let mut alpha = None;
         for viewer in 0..count {
             #[cfg(not(thrum_flat))]
-            self.project_looks(viewer);
+            if self.session.world.present().is_some() {
+                self.project_looks(viewer);
+            }
             let screen = &mut self.presentation.viewers[viewer];
             screen.rectangle = ViewRect::for_player(full, count, viewer);
-            screen
-                .submission
-                .asked_options
-                .get_mut()
-                .clone_from(&self.session.inputs.settings);
+            if self.session.world.present().is_some() {
+                screen
+                    .submission
+                    .asked_options
+                    .get_mut()
+                    .clone_from(&self.session.inputs.settings);
+            }
             let area = if count == 1 {
                 viewport
             } else {
@@ -161,13 +165,15 @@ impl TestGame {
             let drawn = driver.render(dt, sample_alpha, area, world_is_theirs && viewer == 0)?;
             alpha.get_or_insert(drawn);
         }
-        self.gather_submissions();
+        if self.session.world.present().is_some() {
+            self.gather_submissions();
+        }
         Ok(alpha.expect("primary screen"))
     }
 
     /// Requests are admitted in seat order, preserving the player that
     /// produced each message. Only the primary owns files and world settings.
-    fn gather_submissions(&mut self) {
+    pub(super) fn gather_submissions(&mut self) {
         let Some((primary, others)) = self.presentation.viewers.split_first_mut() else {
             return;
         };

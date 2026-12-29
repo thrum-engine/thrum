@@ -886,7 +886,7 @@ impl GameDefinition {
                 match_network: dev::MatchNetworkState::default(),
                 #[cfg(feature = "dev")]
                 dev_key: self.dev_key,
-                world: super::WorldSeat(Some(Box::new(world))),
+                world: super::seat::WorldSeat::new(world),
                 record: RecordingState {
                     displaced: recording::Displaced::default(),
                     #[cfg(feature = "dev")]
@@ -922,10 +922,10 @@ impl GameDefinition {
             },
             definition: Arc::clone(self),
             presentation: Presentation {
+                #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
+                lent_picture: false,
                 #[cfg(thrum_play)]
                 eye_index: 0,
-                #[cfg(not(thrum_flat))]
-                turns: Vec::new(),
                 published,
                 saves: save::SaveView::default(),
                 #[cfg(feature = "dev")]

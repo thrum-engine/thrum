@@ -74,6 +74,8 @@ mod pixel;
 mod prepare;
 #[cfg(not(thrum_flat))]
 pub(in crate::game) mod props;
+#[cfg(not(target_arch = "wasm32"))]
+mod rules;
 pub(super) mod scene_state;
 mod sent;
 #[cfg(not(thrum_flat))]
@@ -1006,8 +1008,7 @@ impl Game for LiveHost {
         let wants_pointer = wants_pointer(&game);
         let raw_pointer = game.wants_raw_pointer();
         #[cfg(feature = "dev")]
-        let settings = game
-            .has_settings()
+        let settings = (game.session.world.present().is_some() && game.has_settings())
             .then(|| game.settings_panel_clamping(true).ok())
             .flatten()
             .map(|(panel, _)| panel.controls);
@@ -1143,14 +1144,22 @@ impl TestGame {
         }
     }
 
+    fn display_paused(&self) -> bool {
+        self.session.world.present().map_or_else(
+            || self.published_view().state().paused(),
+            |world| world.authority.state.paused(),
+        )
+    }
+
     fn presentation_paused(&self) -> bool {
+        if self.session.world.present().is_none() {
+            return self.display_paused();
+        }
         #[cfg(feature = "dev")]
         if self.carry_waits() || self.is_stopped() {
             return true;
         }
-        self.frozen_trace()
-            || self.watched_to_the_end()
-            || self.session.world.authority.state.paused()
+        self.frozen_trace() || self.watched_to_the_end() || self.display_paused()
     }
 
     /// Whether the clock stands still. A recording holds the ticks that were committed in a pause
@@ -1167,7 +1176,7 @@ impl TestGame {
 fn sync_clock_pause(clock: &mut TickClock, paused: bool, now: Duration) -> Result<(), FrameError> {
     if paused {
         clock.pause();
-    } else if clock.state() != ClockState::Active {
+    } else if clock.state() == ClockState::Paused && clock.queued_ticks() == 0 {
         clock
             .resume(now)
             .map_err(|error| FrameError::World(error.to_string()))?;
@@ -1200,6 +1209,8 @@ fn clock_of(game: &TestGame) -> Result<TickClock, GameError> {
 }
 
 pub(super) struct World {
+    #[cfg(not(target_arch = "wasm32"))]
+    pace: rules::Pace,
     #[cfg(thrum_ui)]
     interface: Option<SceneState<interface::Display>>,
     #[cfg(all(thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
@@ -1490,6 +1501,39 @@ impl World {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn can_lend(game: &TestGame) -> bool {
+    #[cfg(feature = "dev")]
+    if game.session.dev_link.is_some() {
+        return false;
+    }
+    matches!(game.session.mode, crate::game::SessionMode::Solo)
+        && game.session.record.playback.is_none()
+        && game.session.world.runtime.has_current_publication()
+}
+
+/// An outstanding tick has consumed no time credit. The display is free
+/// to sample the preceding pair until the world returns with its receipt.
+#[cfg(not(target_arch = "wasm32"))]
+fn waiting_for_rules(
+    game: &TestGame,
+    clock: &TickClock,
+    completed_ticks: u32,
+    tick_cpu: Duration,
+) -> WorldAdvance {
+    WorldAdvance {
+        tick: game.published_view().tick(),
+        overload: None,
+        completed_ticks,
+        queued_ticks: clock.queued_ticks(),
+        projected_changes: 0,
+        projection_lost_ticks: 0,
+        skipped_publications: 0,
+        recovered_publication: false,
+        tick_cpu,
+    }
+}
+
 impl FrameWorld for World {
     fn presentation_activity(&self) -> Option<thrum_render::runtime::PresentationActivity> {
         if self.held || self.overload.is_some() {
@@ -1504,7 +1548,7 @@ impl FrameWorld for World {
             return None;
         }
         let game = self.game.borrow_mut();
-        if !game.presentation_paused() {
+        if game.session.world.present().is_none() || !game.presentation_paused() {
             return None;
         }
         #[cfg(feature = "dev")]
@@ -1529,6 +1573,14 @@ impl FrameWorld for World {
 
     fn source(&self) -> SourceTick {
         let game = self.game.borrow_mut();
+        if game.session.world.present().is_none() {
+            let page = game.published_view();
+            return SourceTick {
+                epoch: page.page().id().epoch.0,
+                timeline: page.page().timeline(),
+                tick: page.tick(),
+            };
+        }
         SourceTick {
             epoch: game.session.world.runtime.epoch().0,
             timeline: game.session.world.runtime.timeline(),
@@ -1541,12 +1593,19 @@ impl FrameWorld for World {
             .borrow_mut()
             .session
             .world
-            .runtime
-            .has_current_publication()
+            .present()
+            .is_none_or(|world| world.runtime.has_current_publication())
     }
 
     fn is_threaded(&self) -> bool {
-        false
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            matches!(self.pace, rules::Pace::Threaded(_))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
     }
 
     #[expect(
@@ -1562,6 +1621,38 @@ impl FrameWorld for World {
         let mut running = self.game.borrow_mut();
         let game: &mut TestGame = &mut running;
         game.presentation.viewers[0].observed = now;
+        #[cfg(not(target_arch = "wasm32"))]
+        let arrived = if self.pace.busy() {
+            let returned = self
+                .pace
+                .worker()
+                .expect("active trip")
+                .poll(game)
+                .map_err(|why| FrameError::World(why.to_string()))?;
+            let Some(elapsed) = returned else {
+                return Ok(waiting_for_rules(game, &self.clock, 0, Duration::ZERO));
+            };
+            // Only a completed trip can spend the reserved tick.
+            let report = self
+                .clock
+                .advance(now, 1, || Ok::<_, ()>(()))
+                .map_err(|why| FrameError::World(why.to_string()))?;
+            if report.state == ClockState::Overloaded {
+                self.overload.get_or_insert(report.refused_on_overload);
+            }
+            sync_clock_pause(
+                &mut self.clock,
+                self.host_paused || game.clock_stands(),
+                now,
+            )?;
+            Some(elapsed)
+        } else {
+            None
+        };
+        #[cfg(target_arch = "wasm32")]
+        let prior_work = Duration::ZERO;
+        #[cfg(not(target_arch = "wasm32"))]
+        let prior_work = arrived.unwrap_or_default();
         let was_paused = game.presentation_paused();
         #[cfg(feature = "dev")]
         self.late_begins(game, now);
@@ -1897,16 +1988,57 @@ impl FrameWorld for World {
                 now,
             )?;
         } else if !paused && !game.session.record.replay_finished {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(worker) = self.pace.worker()
+                && can_lend(game)
+            {
+                let report = self
+                    .clock
+                    .advance(now, 0, || Ok::<_, ()>(()))
+                    .map_err(|why| FrameError::World(why.to_string()))?;
+                if report.state == ClockState::Overloaded {
+                    self.overload.get_or_insert(report.refused_on_overload);
+                }
+                if report.queued > 0 && self.overload.is_none() {
+                    worker
+                        .send(game)
+                        .map_err(|why| FrameError::World(why.to_string()))?;
+                    if worker.busy() {
+                        return Ok(waiting_for_rules(
+                            game,
+                            &self.clock,
+                            u32::from(arrived.is_some()),
+                            arrived.unwrap_or_default(),
+                        ));
+                    }
+                    // If the worker was closed, send completed inline.
+                    self.clock
+                        .advance(now, 1, || Ok::<_, ()>(()))
+                        .map_err(|why| FrameError::World(why.to_string()))?;
+                    self.pace = rules::Pace::Inline;
+                    completed += 1;
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            let before = Instant::now();
             let report = self
                 .clock
                 .advance(now, u32::MAX, || step(game))
                 .map_err(|error| FrameError::World(error.to_string()))?;
             faults::go_on(game, report.step_error.map_or(Ok(()), Err))?;
-            completed = report.completed;
+            #[cfg(not(target_arch = "wasm32"))]
+            if can_lend(game) {
+                self.pace.observe(before.elapsed(), report.completed);
+            }
+            completed += report.completed;
             queued = report.queued;
             if report.state == ClockState::Overloaded {
                 self.overload.get_or_insert(report.refused_on_overload);
             }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            completed += u32::from(arrived.is_some());
         }
         if let Some(entry) = &mut self.scene_entry {
             entry.publish(game);
@@ -1929,19 +2061,22 @@ impl FrameWorld for World {
             projection_lost_ticks: 0,
             skipped_publications: 0,
             recovered_publication,
-            tick_cpu: started.elapsed(),
+            tick_cpu: started.elapsed() + prior_work,
         })
     }
 
     fn publication(&mut self) -> Result<WorldPublication<Self::Page>, FrameError> {
-        let page = self
-            .game
-            .borrow_mut()
-            .session
-            .world
-            .runtime
-            .latest()
-            .ok_or(FrameError::InvalidState("SDK world has no publication"))?;
+        let page = {
+            let game = self.game.borrow_mut();
+            if let Some(world) = game.session.world.present() {
+                world
+                    .runtime
+                    .latest()
+                    .ok_or(FrameError::InvalidState("SDK world has no publication"))?
+            } else {
+                Arc::clone(&game.presentation.published.current.page)
+            }
+        };
         #[cfg(feature = "dev")]
         if let Some(frames) = &self.dev_frames {
             frames
@@ -1997,10 +2132,10 @@ impl InlineWorld for World {
         self.host_paused = false;
         self.overload = None;
         let game = self.game.borrow_mut();
-        let paused =
-            game.session.record.playback.is_none() && game.session.world.authority.state.paused();
+        let paused = game.session.record.playback.is_none() && game.display_paused();
         drop(game);
-        if !self.held && !paused {
+        // The outstanding trip will discharge its credit before resuming.
+        if !self.held && !paused && self.clock.queued_ticks() == 0 {
             self.clock.resume(now).map_err(rejected)?;
         }
         Ok(())
@@ -2008,6 +2143,10 @@ impl InlineWorld for World {
 }
 
 pub(super) struct Source {
+    /// Every pending promise owns the cell it started with. Replacing it
+    /// also retires a late answer from an older request or a closed game.
+    #[cfg(all(thrum_ui, feature = "multiplayer", target_arch = "wasm32"))]
+    clipboard_reply: RefCell<std::rc::Rc<Cell<Option<bool>>>>,
     game: SceneState<RunningGame>,
     #[cfg(not(thrum_flat))]
     solids: Option<Solid<solids::Solids>>,

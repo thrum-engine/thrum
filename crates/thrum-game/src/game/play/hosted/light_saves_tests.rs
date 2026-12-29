@@ -64,3 +64,10 @@ fn a_refused_candidate_keeps_the_session_recording_and_pixels_then_retries_on_me
 -> metal::Outcome {
     metal::rejected_assembly()
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_rules_trip_leaves_the_previous_page_live_until_a_whole_tick_arrives_on_metal() -> metal::Outcome
+{
+    metal::working()
+}

@@ -259,26 +259,17 @@ impl TestGame {
     }
 
     pub(super) fn sync_touch_bindings(&mut self) {
-        let scene = self.session.world.authority.state.stage.scene;
+        let scene = self.published_view().state().stage.scene;
         self.presentation.viewers[0].sync_touch_bindings(
             &self.definition.frames[scene],
-            self.session
-                .world
-                .authority
-                .state
-                .players
-                .input
-                .touch_bindings(),
+            self.definition.program.input.touch_bindings(),
         );
     }
 
     #[cfg(thrum_ui)]
     pub(super) fn has_touch_bindings(&self) -> bool {
-        self.session
-            .world
-            .authority
-            .state
-            .players
+        self.definition
+            .program
             .input
             .touch_bindings()
             .any(|(_, list)| !list.is_empty())
@@ -308,19 +299,13 @@ impl TestGame {
     }
 
     pub(super) fn wants_pointer(&self) -> bool {
-        let scene = self.session.world.authority.state.stage.scene;
+        let scene = self.published_view().state().stage.scene;
         if self.presentation.viewers[0].interface.borrow().modal() {
             return false;
         }
         self.presentation.viewers[0].wants_capture(
             &self.definition.frames[scene],
-            self.session
-                .world
-                .authority
-                .state
-                .players
-                .input
-                .capture_bindings(),
+            self.definition.program.input.capture_bindings(),
         )
     }
 
@@ -397,7 +382,7 @@ impl TestGame {
     #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn picture_dt(&mut self, display: f32, viewport: [f32; 2]) -> f32 {
         let held = self.presentation.viewers[0].tool_hold.is_some()
-            && self.session.world.authority.state.paused();
+            && self.published_view().state().paused();
         let Some(link) = &mut self.session.dev_link else {
             return display;
         };
@@ -612,6 +597,13 @@ impl TestGame {
     /// reconnect, or a hold ended by a scene change, is made good.
     fn ask_hold(&mut self, viewer: usize, wish: bool, changed: bool) -> bool {
         const HOLD_ASK_TICKS: u64 = 20;
+        // A trip has already been recorded with its pause requests. Keep
+        // the latest submitted wish for comparison with the returned world.
+        #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
+        if self.session.world.present().is_none() {
+            self.presentation.viewers[viewer].submission.pending_hold = Some(wish);
+            return false;
+        }
         let Some(player) = (if viewer == 0 {
             self.hold_player()
         } else {
@@ -884,6 +876,48 @@ impl TestGame {
         self.draw_sample_with(dt, sample_alpha, viewport, |_| {})
     }
 
+    // Resolve session-dependent inputs once. While the rules are away the
+    // display can submit more pictures, each based on the same endpoint.
+    #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
+    pub(super) fn prepare_lent_display(&mut self) {
+        self.prepare_picture_input(0.0);
+        self.seal_picture();
+        #[cfg(not(thrum_flat))]
+        {
+            self.presentation.seat_viewers(&self.definition);
+            for viewer in 0..self.presentation.viewers.len() {
+                self.project_looks(viewer);
+            }
+        }
+    }
+
+    #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
+    pub(super) fn settle_lent_display(&mut self) -> Result {
+        if self.presentation.lent_picture {
+            self.presentation.lent_picture = false;
+            for viewer in 0..self.presentation.viewers.len() {
+                if let Some(wish) = self.presentation.viewers[viewer]
+                    .submission
+                    .pending_hold
+                    .take()
+                {
+                    self.ask_hold(viewer, wish, false);
+                }
+            }
+            self.gather_submissions();
+            self.session.inputs.settings.append(
+                self.presentation.viewers[0]
+                    .submission
+                    .asked_options
+                    .get_mut(),
+            );
+            self.keep_what_was_asked()?;
+            self.grant_seat_wishes();
+            self.ask_for_pause();
+        }
+        Ok(())
+    }
+
     /// The seat list must be final before the host lends cooked rigs,
     /// including the first frame a new player can see.
     pub(super) fn draw_sample_with(
@@ -901,6 +935,13 @@ impl TestGame {
         });
         #[cfg(feature = "dev")]
         let _listens = self.listen_to_picture();
+        #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
+        if self.session.world.present().is_none() {
+            self.presentation.lent_picture = true;
+            let alpha = self.draw_viewers(dt, sample_alpha, viewport, lend)?;
+            self.move_camera_on(dt);
+            return Ok(alpha);
+        }
         let queues = self.queues_before_frame();
         self.prepare_picture_input(dt);
         self.seal_picture();
@@ -938,8 +979,7 @@ impl super::FrameDriver<'_> {
         if !look.is_read(input) {
             return None;
         }
-        let sampled = self
-            .presentation
+        let sampled = self.presentation.viewers[self.viewer]
             .turns
             .iter()
             .find(|t| t.map == look.map && t.field == look.field);

@@ -35,6 +35,8 @@ pub use column_world::{
 };
 pub use driven_world::{DrivenAdvance, DrivenWorld, DrivenWorldError, WorldDriver};
 pub use frame_threads::before_frame_work;
+#[cfg(not(target_arch = "wasm32"))]
+pub use frame_threads::starting as starting_frame_work;
 pub use history::{HistoryError, HistoryGame, RuntimeHistory};
 pub use input::{ControlBinding, InputFrame, InputFrameError};
 pub use publication::{PublicationChanges, PublicationIndex, PublicationPage, PublishedColumn};

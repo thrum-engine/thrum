@@ -1298,6 +1298,9 @@ functions!((A a 0), (A a 0, B b 1), (A a 0, B b 1, C c 2),
 /// Requests accumulated in callback order for one viewer before session admission.
 #[derive(Default)]
 pub(crate) struct FrameSubmission {
+    /// Last submitted modal state during an admitted native rules tick.
+    #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
+    pub(crate) pending_hold: Option<bool>,
     #[cfg(feature = "multiplayer")]
     pub(crate) lobby: crate::game::multiplayer::screen::SessionRequests,
     pub(crate) requested_pause: std::cell::Cell<Option<bool>>,
@@ -1432,6 +1435,10 @@ pub(crate) struct FrameActivity {
 
 #[derive(Default)]
 pub(crate) struct ViewerScreen {
+    /// Input projected for this seat at the last tick boundary, still
+    /// available while an exclusive rules trip owns the action maps.
+    #[cfg(not(thrum_flat))]
+    pub(crate) turns: Vec<input::ViewTurn>,
     pub(crate) activity: FrameActivity,
     pub(crate) rectangle: ViewRect,
     pub(crate) shown_scene: Option<u64>,

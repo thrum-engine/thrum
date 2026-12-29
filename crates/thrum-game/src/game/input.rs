@@ -1,7 +1,7 @@
 use crate::{
     Action, Actions, Aim, Angle, Axis, Button, Heading, Num, Player, Players, Pull, Stick,
     TestGame, Vec2,
-    frame::aim::LiveLook,
+    frame::{aim::LiveLook, input as frame_input},
     input::frame::{Maps, OfferedFrame},
     player::{Roster, SEAT_COUNT},
     vec2,
@@ -52,11 +52,7 @@ impl Sampler {
     }
 
     /// Sample one player's devices.
-    pub(super) fn poll_devices(
-        &mut self,
-        player: Player,
-        input: &crate::frame::input::ScreenInput,
-    ) {
+    pub(super) fn poll_devices(&mut self, player: Player, input: &frame_input::ScreenInput) {
         self.maps.poll_devices(player, input, &self.controls);
     }
 
@@ -75,7 +71,7 @@ impl Sampler {
         &mut self,
         player: Player,
         action: &crate::dev::SeatAction,
-        sampled: Option<&crate::frame::input::ScreenInput>,
+        sampled: Option<&frame_input::ScreenInput>,
     ) -> crate::Result {
         self.maps
             .dev_control(player, action, &action.edit, sampled)
@@ -100,7 +96,7 @@ impl Sampler {
     pub(super) fn neutralize_dev_control(
         &mut self,
         hold: &crate::dev::LinkedAction,
-        sampled: Option<&crate::frame::input::ScreenInput>,
+        sampled: Option<&frame_input::ScreenInput>,
     ) -> crate::Result {
         self.maps
             .dev_control(
@@ -246,7 +242,7 @@ impl TestGame {
 
     #[cfg(not(thrum_flat))]
     pub(super) fn project_looks(&mut self, viewer: usize) {
-        let mut turns = std::mem::take(&mut self.presentation.turns);
+        let mut turns = std::mem::take(&mut self.presentation.viewers[viewer].turns);
         turns.clear();
         #[cfg(feature = "multiplayer")]
         let player = self.my_player().ok();
@@ -273,7 +269,7 @@ impl TestGame {
                     let linked = None;
                     let chosen = linked.or(steered);
                     if chosen.is_some() || current.is_some() {
-                        turns.push(ViewTurn {
+                        turns.push(frame_input::ViewTurn {
                             map: map.name,
                             field: field.name,
                             chosen,
@@ -284,17 +280,8 @@ impl TestGame {
                 }
             }
         }
-        self.presentation.turns = turns;
+        self.presentation.viewers[viewer].turns = turns;
     }
-}
-
-#[cfg(not(thrum_flat))]
-pub(super) struct ViewTurn {
-    pub(super) map: &'static str,
-    pub(super) field: &'static str,
-    pub(super) chosen: Option<Aim>,
-    pub(super) current: Option<Aim>,
-    pub(super) replay: bool,
 }
 
 impl TestGame {

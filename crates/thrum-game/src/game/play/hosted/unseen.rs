@@ -50,6 +50,8 @@ impl LiveHost {
             .transpose()?
             .map(SceneState::new);
         let world = World {
+            #[cfg(not(target_arch = "wasm32"))]
+            pace: super::rules::Pace::Inline,
             #[cfg(thrum_ui)]
             interface,
             #[cfg(thrum_ui)]

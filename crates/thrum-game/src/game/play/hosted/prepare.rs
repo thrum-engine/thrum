@@ -149,7 +149,16 @@ impl LiveHost {
         #[cfg(thrum_ui)] interface: Option<SceneState<interface::Display>>,
     ) -> Result<World, GameError> {
         let clock = clock_of(&game.borrow_mut())?;
+        #[cfg(target_os = "macos")]
+        let interactive =
+            !self.offscreen && self.proof_input.is_none() && self.window_witness.is_none();
+        #[cfg(all(thrum_ui, target_os = "macos"))]
+        let interactive = interactive && self.interface_script.is_none();
+        #[cfg(target_os = "ios")]
+        let interactive = true;
         Ok(World {
+            #[cfg(not(target_arch = "wasm32"))]
+            pace: super::rules::Pace::live(interactive),
             #[cfg(thrum_ui)]
             interface,
             #[cfg(all(thrum_ui, target_os = "macos"))]
@@ -296,6 +305,8 @@ impl LiveHost {
         #[cfg(thrum_flat)]
         let assets = AssetReader::exported(assets, cooked, &mut scene)?;
         let source = Source {
+            #[cfg(all(thrum_ui, feature = "multiplayer", target_arch = "wasm32"))]
+            clipboard_reply: RefCell::default(),
             game,
             #[cfg(not(thrum_flat))]
             solids,

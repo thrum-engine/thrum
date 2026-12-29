@@ -34,6 +34,7 @@ const DEFAULT_HISTORY: NonZeroUsize = NonZeroUsize::new(512).expect("positive hi
 mod admission;
 mod assets;
 mod host;
+mod seat;
 mod session;
 #[cfg(test)]
 mod session_tests;
@@ -877,27 +878,6 @@ struct WorldRun {
     history_ticks: NonZeroUsize,
 }
 
-/// A run has one home. A native rules trip moves its box to the worker,
-/// leaving the presentation free to read only published facts.
-struct WorldSeat(Option<Box<WorldRun>>);
-
-impl std::ops::Deref for WorldSeat {
-    type Target = WorldRun;
-    fn deref(&self) -> &WorldRun {
-        self.0
-            .as_deref()
-            .expect("join the rules trip before querying live state")
-    }
-}
-
-impl std::ops::DerefMut for WorldSeat {
-    fn deref_mut(&mut self) -> &mut WorldRun {
-        self.0
-            .as_deref_mut()
-            .expect("join the rules trip before mutating live state")
-    }
-}
-
 /// Immutable facts shared by a test and a bot. No edit, history or advance capability.
 struct Queries<'a> {
     state: &'a AuthorityState,
@@ -1037,7 +1017,7 @@ struct RunSession {
     match_network: dev::MatchNetworkState,
     #[cfg(feature = "dev")]
     dev_key: Option<crate::Key>,
-    world: WorldSeat,
+    world: seat::WorldSeat<WorldRun>,
     record: RecordingState,
     saves: SaveCoordinator,
 }
@@ -1212,11 +1192,11 @@ struct FrameDriver<'a> {
 
 /// The sights, sounds and feedback of one display. A redraw cannot advance the world.
 struct Presentation {
+    #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
+    lent_picture: bool,
     /// Screen selected by the renderer while sampling one display.
     #[cfg(thrum_play)]
     eye_index: usize,
-    #[cfg(not(thrum_flat))]
-    turns: Vec<input::ViewTurn>,
     published: PublishedPair,
     saves: save::SaveView,
     /// What a person or an agent set of the scenes' sky, camera and look.

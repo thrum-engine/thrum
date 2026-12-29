@@ -898,20 +898,9 @@ impl super::hosted::PadRoute for WebPad {
     }
 }
 
-#[cfg(all(thrum_ui, feature = "multiplayer"))]
-thread_local! {
-    static COPIED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
-}
-
-/// Whether the last copy reached the browser's clipboard, once it has finished.
-#[cfg(all(thrum_ui, feature = "multiplayer"))]
-pub(super) fn take_copy_result() -> Option<bool> {
-    COPIED.with(std::cell::Cell::take)
-}
-
 /// Write text to the browser's clipboard through `navigator.clipboard.writeText`.
 #[cfg(all(thrum_ui, feature = "multiplayer"))]
-pub(super) fn copy_text(text: &str) {
+pub(super) fn copy_text(text: &str, result: Rc<std::cell::Cell<Option<bool>>>) {
     use wasm_bindgen::JsCast as _;
     let write = || -> Option<js_sys::Promise> {
         let window = web_sys::window()?;
@@ -931,12 +920,12 @@ pub(super) fn copy_text(text: &str) {
             .ok()
     };
     let Some(promise) = write() else {
-        COPIED.with(|copied| copied.set(Some(false)));
+        result.set(Some(false));
         return;
     };
     wasm_bindgen_futures::spawn_local(async move {
         let written = wasm_bindgen_futures::JsFuture::from(promise).await.is_ok();
-        COPIED.with(|copied| copied.set(Some(written)));
+        result.set(Some(written));
     });
 }
 

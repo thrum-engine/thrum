@@ -566,3 +566,89 @@ pub(super) fn rejected_assembly() -> Outcome {
     assert!(apart(&unchanged, &new_picture) > 0.1);
     Ok(())
 }
+
+/// Keep a real tick on the rules lane while two later pictures finish on
+/// Metal. The primary and every secondary must keep reading the old page.
+pub(super) fn working() -> Outcome {
+    use super::super::rules::{Pace, RulesWorker};
+    use std::sync::{Arc, Mutex, mpsc};
+    use thrum_app::InlineWorld;
+    use thrum_render::runtime::FrameWorld;
+
+    #[derive(Resource)]
+    struct Count(u32);
+
+    let opened = device()?;
+    let (begin, begun) = mpsc::channel();
+    let (go, gate) = mpsc::channel();
+    let gate = Arc::new(Mutex::new(gate));
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&observed);
+    let game = Game::new("In flight")
+        .resource(Count(0))
+        .scene(move |scene: &mut Scene| {
+            scene.camera(Camera2d::fit(16.0, 9.0));
+            let begin = begin.clone();
+            let gate = Arc::clone(&gate);
+            scene.rules(move |mut count: ResMut<'_, Count>| {
+                count.0 += 1;
+                if count.0 == 1 {
+                    begin
+                        .send(std::thread::current().name().map(str::to_owned))
+                        .expect("host awaits this tick");
+                    // Dropping the host after any failed assertion releases the sender.
+                    let _ = gate
+                        .lock()
+                        .expect("test gate")
+                        .recv_timeout(Duration::from_secs(30));
+                }
+            });
+            let record = Arc::clone(&record);
+            scene.each_frame(move |count: Res<'_, Count>| {
+                record.lock().expect("tick samples").push(count.0);
+            });
+        });
+    let mut off = Offscreen::new(
+        LiveHost::new(game.test()?, Assets::default(), None)?.offscreen(),
+        &opened.device,
+        &opened.capabilities,
+        &opened.queue,
+        EXTENT,
+    )?;
+    off.host_mut().world_mut().pace = Pace::Threaded(Box::new(RulesWorker::open()?));
+    for millis in [0, 17] {
+        off.wait_for_slot()?;
+        assert!(off.step_at(Duration::from_millis(millis))?.submitted);
+    }
+    assert_eq!(
+        begun.recv_timeout(Duration::from_secs(10))?.as_deref(),
+        Some("thrum-rules")
+    );
+    for millis in [18, 19] {
+        off.wait_for_slot()?;
+        assert!(off.step_at(Duration::from_millis(millis))?.submitted);
+        assert_eq!(off.host().world().source().tick, 0);
+    }
+    assert_eq!(*observed.lock().expect("tick samples"), [0; 4]);
+    off.host_mut().world_mut().pause()?;
+    off.host_mut()
+        .world_mut()
+        .resume(Duration::from_millis(20))?;
+    go.send(())?;
+    for _ in 0..100 {
+        off.wait_for_slot()?;
+        off.step_at(Duration::from_millis(20))?;
+        if off.host().world().source().tick == 1 {
+            break;
+        }
+    }
+    assert_eq!(off.host().world().source().tick, 1);
+    let pictures = observed.lock().expect("tick samples");
+    assert_eq!(pictures.last(), Some(&1));
+    assert!(
+        pictures[..pictures.len() - 1]
+            .iter()
+            .all(|count| *count == 0)
+    );
+    Ok(())
+}
