@@ -173,7 +173,7 @@ fn prove_surface_stops(worker: bool) {
     host.set_game_quality_knob(&refresh, 1)
         .expect("requested sparse profile");
     let submit =
-        |host: &mut thrum_render::runtime::FrameHost<v1_game::GameWorld, v1_game::GameScene>,
+        |host: &mut thrum_render::runtime::RenderWorld<v1_game::GameWorld, v1_game::GameScene>,
          frame,
          view: &wgpu::TextureView,
          extent| {

@@ -1,6 +1,6 @@
 //! Which thing drew a pixel, asked of a running host.
 
-use super::{FrameHost, FrameTarget, FrameWorld, PreparedRenderer, SceneSource};
+use super::{FrameTarget, FrameWorld, PreparedRenderer, RenderWorld, SceneSource};
 use crate::{
     contribution::FeatureEntry,
     error::RenderError,
@@ -26,24 +26,24 @@ pub(super) struct Desk {
     idle: u32,
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Ask what draws a pixel of the next picture. A later question replaces one that no picture
     /// has answered yet.
     pub fn ask_pick(&mut self, ask: PickAsk) {
-        self.pick.asked = Some(ask);
+        self.active.pick.asked = Some(ask);
     }
 
     /// The answer to the last question, once it is back from the GPU.
     pub fn take_pick(&mut self) -> Option<Result<Picked, RenderError>> {
         self.land_pick();
-        self.pick.landed.take()
+        self.active.pick.landed.take()
     }
 
     /// The box in pixels that a thing fills on the last picture of its size, if it was drawn.
     #[must_use]
     pub fn thing_box(&self, thing: &Thing, extent: [u32; 2]) -> Option<[f32; 4]> {
         if let Thing::Interface(row) = thing {
-            let interface = self.interface.as_ref()?;
+            let interface = self.active.interface.as_ref()?;
             let [across, down] = interface.drawn_extent()?;
             let scale = [
                 extent[0] as f32 / across.max(1) as f32,
@@ -52,7 +52,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             let found = interface.row_box(*row)?;
             return Some(std::array::from_fn(|side| found[side] * scale[side % 2]));
         }
-        match (&self.prepared, &self.slots.first()?.target) {
+        match (&self.prepared, &self.active.slots.first()?.target) {
             (PreparedRenderer::ThreeD(scene), _) => {
                 scene.thing_box(self.contribution.as_deref(), thing, extent)
             }
@@ -65,13 +65,18 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
 
     /// Give a finished pick to whoever asked.
     pub(super) fn land_pick(&mut self) {
-        let Some(taken) = &mut self.pick.flying else {
+        let Some(taken) = &mut self.active.pick.flying else {
             return;
         };
         let Some(bytes) = taken.landing.take() else {
             return;
         };
-        let taken = self.pick.flying.take().expect("a pick is on its way");
+        let taken = self
+            .active
+            .pick
+            .flying
+            .take()
+            .expect("a pick is on its way");
         let answer = bytes
             .map_err(|()| RenderError::Readback)
             .map(|bytes| taken.answer(&bytes))
@@ -81,7 +86,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 picked
             });
         if let Some(answer) = self.source.picked(taken.ask.id, answer) {
-            self.pick.landed = Some(answer);
+            self.active.pick.landed = Some(answer);
         }
     }
 
@@ -101,26 +106,30 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     /// Record a pick over the frame that was just submitted, when somebody asked for one.
     pub(super) fn record_pick(&mut self, slot: usize, source: SourceTick, submission: u64) {
         self.land_pick();
-        if self.pick.flying.is_some() {
+        if self.active.pick.flying.is_some() {
             return;
         }
-        let Some(ask) = self.source.pick_asked().or_else(|| self.pick.asked.take()) else {
-            self.pick.idle = self.pick.idle.saturating_add(1);
-            if self.pick.idle > KEEP {
-                self.pick.scratch = Vec::new();
+        let Some(ask) = self
+            .source
+            .pick_asked()
+            .or_else(|| self.active.pick.asked.take())
+        else {
+            self.active.pick.idle = self.active.pick.idle.saturating_add(1);
+            if self.active.pick.idle > KEEP {
+                self.active.pick.scratch = Vec::new();
             }
             return;
         };
-        self.pick.idle = 0;
-        if self.pick.generation != self.generation {
-            self.pick.generation = self.generation;
-            self.pick.scratch = Vec::new();
+        self.active.pick.idle = 0;
+        if self.active.pick.generation != self.generation {
+            self.active.pick.generation = self.generation;
+            self.active.pick.scratch = Vec::new();
         }
         match self.record_ask(slot, ask, source, submission) {
-            Ok(taken) => self.pick.flying = Some(Box::new(taken)),
+            Ok(taken) => self.active.pick.flying = Some(Box::new(taken)),
             Err(error) => {
                 if let Some(answer) = self.source.picked(ask.id, Err(error)) {
-                    self.pick.landed = Some(answer);
+                    self.active.pick.landed = Some(answer);
                 }
             }
         }
@@ -133,7 +142,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         source: SourceTick,
         submission: u64,
     ) -> Result<Taken, RenderError> {
-        let target = &self.slots[slot].target;
+        let target = &self.active.slots[slot].target;
         let extent = match target {
             FrameTarget::TwoD(target) => target.extent,
             FrameTarget::ThreeD(target) => {
@@ -152,9 +161,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("pick"),
             });
-        let mut probes = Probes::new(&self.device, &mut encoder, &mut self.pick.scratch);
+        let mut probes = Probes::new(&self.device, &mut encoder, &mut self.active.pick.scratch);
         let mut cut = false;
-        if let Some(interface) = &self.interface
+        if let Some(interface) = &self.active.interface
             && let Some(over) = interface.drawn_extent()
         {
             // The interface is painted at the size of the display, which may not be the scene's.
@@ -205,7 +214,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         if marked.is_empty() {
             return;
         }
-        let extent = match &self.slots[slot].target {
+        let extent = match &self.active.slots[slot].target {
             FrameTarget::TwoD(target) => target.extent,
             FrameTarget::ThreeD(target) => {
                 let texture = target.output_view().texture();
@@ -214,14 +223,16 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         };
         let boxes = marked
             .iter()
-            .map(|thing| match (&self.prepared, &self.slots[slot].target) {
-                (PreparedRenderer::TwoD(scene), FrameTarget::TwoD(target))
-                    if !matches!(thing, Thing::Interface(_)) =>
-                {
-                    scene.thing_box(target, thing)
-                }
-                _ => self.thing_box(thing, extent),
-            })
+            .map(
+                |thing| match (&self.prepared, &self.active.slots[slot].target) {
+                    (PreparedRenderer::TwoD(scene), FrameTarget::TwoD(target))
+                        if !matches!(thing, Thing::Interface(_)) =>
+                    {
+                        scene.thing_box(target, thing)
+                    }
+                    _ => self.thing_box(thing, extent),
+                },
+            )
             .collect();
         self.source.mark_boxes(extent, boxes);
     }

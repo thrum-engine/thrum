@@ -5,13 +5,13 @@ use std::sync::Mutex;
 use thrum_asset_gpu::{
     AwaitDrawnError, CookedStats, Drawn, await_content, cooked_failure_baseline, cooked_progress,
 };
-use thrum_render::runtime::{FrameHost, FrameWorld, SceneSource};
+use thrum_render::runtime::{FrameWorld, RenderWorld, SceneSource};
 use thrum_test_support::progress::Pending;
 
 /// Retire each endpoint submission before probing the wanted generation again.
 /// A just-replaced device must draw once before its cooked stats can be trusted.
 pub(crate) fn await_cooked_endpoint<W: FrameWorld, V: SceneSource<W::Page>>(
-    host: &mut FrameHost<W, V>,
+    host: &mut RenderWorld<W, V>,
     stats: &Mutex<CookedStats>,
     generation: u64,
     refresh_device: bool,

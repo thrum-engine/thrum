@@ -13,7 +13,7 @@ use thrum_render::{
     },
     present::SurfaceProfile,
     runtime::{
-        AdvancedFrame, FrameConfig, FrameError, FrameHost, FrameSample, FrameWorld, SceneSource,
+        AdvancedFrame, FrameConfig, FrameError, FrameSample, FrameWorld, RenderWorld, SceneSource,
         SurfaceOutput,
     },
     synthetic::RenderScale,
@@ -161,7 +161,7 @@ impl Stage {
     /// A frame that was skipped, refused, faulted, or came back without its GPU time.
     pub fn draw<W: FrameWorld, V: SceneSource<W::Page>>(
         &self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         now: Duration,
     ) -> Result<Drawn, StageError> {
         let report = host
@@ -328,7 +328,7 @@ pub fn mid_tick(tick: u64) -> Duration {
 /// # Errors
 /// A clock or simulation fault.
 pub fn run_ticks<W: FrameWorld, V: SceneSource<W::Page>>(
-    host: &mut FrameHost<W, V>,
+    host: &mut RenderWorld<W, V>,
     ticks: std::ops::RangeInclusive<u64>,
 ) -> Result<(), FrameError> {
     for tick in ticks {

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 #[cfg(target_os = "macos")]
-use thrum_render::runtime::{FrameConfig, FrameHost, FrameSample, FrameWorld, SceneSource};
+use thrum_render::runtime::{FrameConfig, FrameSample, FrameWorld, RenderWorld, SceneSource};
 #[cfg(all(target_os = "macos", feature = "proving"))]
 use thrum_render::{
     contribution::{
@@ -80,7 +80,7 @@ impl FeatureEntry for EffectClock {
 }
 
 #[cfg(target_os = "macos")]
-fn complete<W: FrameWorld, V: SceneSource<W::Page>>(host: &mut FrameHost<W, V>) -> FrameSample {
+fn complete<W: FrameWorld, V: SceneSource<W::Page>>(host: &mut RenderWorld<W, V>) -> FrameSample {
     let submitted = host.last_submitted_clock().expect("submitted effect clock");
     let sample = thrum_test_support::progress::Pending::new(
         "submitted effect frame",

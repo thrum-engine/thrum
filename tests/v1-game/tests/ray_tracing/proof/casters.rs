@@ -9,7 +9,7 @@ use thrum_render::{
     abi::InstanceRecord,
     contribution::ShadowBounds,
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameError, FrameHost as EngineHost, FrameWorld, SceneFrame, SceneSource},
+    runtime::{FrameError, FrameWorld, RenderWorld as EngineHost, SceneFrame, SceneSource},
     synthetic::{
         FrameLighting, SyntheticLight, SyntheticMeshChoice, SyntheticMeshes, SyntheticScene,
         SyntheticView,

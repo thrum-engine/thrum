@@ -8,7 +8,7 @@ use std::{
 
 use thrum_app::GameError;
 use thrum_core::sim::PublicationPage;
-use thrum_render::runtime::{FrameHost, SceneSource, SpriteSceneRequests};
+use thrum_render::runtime::{RenderWorld, SceneSource, SpriteSceneRequests};
 
 #[cfg(thrum_ui)]
 use super::interface;
@@ -234,7 +234,7 @@ impl Hosted {
             last_particles: std::rc::Rc::clone(&self.last_particles),
         };
         let flat = |world, source, scene| {
-            FrameHost::new_2d_preparing(
+            RenderWorld::new_2d_preparing(
                 gpu.capabilities,
                 gpu.queue,
                 picture::config(&gpu),

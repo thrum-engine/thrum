@@ -10,7 +10,7 @@ use std::{sync::Arc, time::Duration};
 use thrum_app::{Edits, Game, GameError, Gpu, Prepared};
 use thrum_controls::Controls;
 use thrum_core::sim::PublicationPage;
-use thrum_render::runtime::{FrameConfig, FrameHost, FrameWorld, SpriteSceneRequests};
+use thrum_render::runtime::{FrameConfig, FrameWorld, RenderWorld, SpriteSceneRequests};
 
 pub use scene::{Arm, CrowdScene};
 pub use world::CrowdWorld;
@@ -25,7 +25,7 @@ pub async fn prepare_crowd<W: FrameWorld<Page = Arc<PublicationPage>>>(
     count: u32,
     close: bool,
     band: f64,
-) -> Result<FrameHost<W, CrowdScene>, GameError> {
+) -> Result<RenderWorld<W, CrowdScene>, GameError> {
     prepare_crowd_scene(gpu, world, CrowdScene::new(close), count, band, None).await
 }
 
@@ -40,7 +40,7 @@ pub async fn prepare_crowd_scene<W, S>(
     count: u32,
     band: f64,
     contribution: Option<Box<dyn thrum_render::contribution::FeatureEntry>>,
-) -> Result<FrameHost<W, S>, GameError>
+) -> Result<RenderWorld<W, S>, GameError>
 where
     W: FrameWorld<Page = Arc<PublicationPage>>,
     S: thrum_render::runtime::SceneSource<W::Page>,
@@ -62,7 +62,7 @@ async fn prepare_configured<W, S>(
     source: S,
     sprites: thrum_render::sprite::SpriteScene,
     contribution: Option<Box<dyn thrum_render::contribution::FeatureEntry>>,
-) -> Result<FrameHost<W, S>, GameError>
+) -> Result<RenderWorld<W, S>, GameError>
 where
     W: FrameWorld<Page = Arc<PublicationPage>>,
     S: thrum_render::runtime::SceneSource<W::Page>,
@@ -71,7 +71,7 @@ where
         render_extent: gpu.surface.extent,
         surface: Some(gpu.surface),
     };
-    let mut host = FrameHost::new_2d_preparing(
+    let mut host = RenderWorld::new_2d_preparing(
         gpu.capabilities,
         gpu.queue,
         config,
@@ -239,11 +239,11 @@ impl Game for CrowdView {
         NoEdits
     }
 
-    fn apply(_: &mut FrameHost<CrowdWorld, CrowdScene>, _: NoEdits) -> Result<(), GameError> {
+    fn apply(_: &mut RenderWorld<CrowdWorld, CrowdScene>, _: NoEdits) -> Result<(), GameError> {
         Ok(())
     }
 
-    fn readback(_: &FrameHost<CrowdWorld, CrowdScene>) {}
+    fn readback(_: &RenderWorld<CrowdWorld, CrowdScene>) {}
 
     fn observe(&mut self, (): ()) {}
 }

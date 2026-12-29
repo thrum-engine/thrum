@@ -352,7 +352,7 @@ pub(super) fn start<G: MobileGame>(
 impl<R> FrameObservation<R> {
     fn native_witness<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &thrum_render::runtime::FrameHost<W, V>,
+        host: &thrum_render::runtime::RenderWorld<W, V>,
     ) {
         if let Some(native) = host.native_witness_report() {
             let _ = write!(

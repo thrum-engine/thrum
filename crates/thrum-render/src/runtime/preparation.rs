@@ -163,7 +163,7 @@ impl From<Option<&SurfacePresenter>> for Destination {
     }
 }
 
-impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::FrameHost<W, V> {
+impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W, V> {
     /// What this host's pictures are shown on.
     pub(super) fn destination(&self) -> Destination {
         self.presenter.as_ref().into()
@@ -600,13 +600,13 @@ pub(super) enum ScenePublication {
     Candidate(SceneTransition),
 }
 
-impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::FrameHost<W, V> {
+impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W, V> {
     /// Install a validated replacement. Returns whether its contribution was already prepared.
     pub(super) fn install_scene_publication(&mut self, publication: ScenePublication) -> bool {
         match publication {
             ScenePublication::Legacy(scene, view) => {
                 self.install_prepared_for_display(scene.prepared);
-                self.slots = scene.slots;
+                self.active.slots = scene.slots;
                 if let Some(view) = view {
                     self.scene.view = view;
                 }
@@ -634,7 +634,7 @@ pub(super) struct TransitionInputs<'a> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::FrameHost<W, V> {
+impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W, V> {
     pub(super) fn stage_attached_3d_transition(
         &mut self,
         selection: RayStructureSelection,
@@ -669,7 +669,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::FrameHost<W, V
         let committed = staged.commit(
             ScenePublicationTarget {
                 prepared: &mut self.prepared,
-                slots: &mut self.slots,
+                slots: &mut self.active.slots,
                 view: &mut self.scene.view,
                 contribution,
             },
@@ -1090,7 +1090,7 @@ impl TargetPreparation {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::FrameHost<W, V> {
+impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W, V> {
     pub(super) fn attach_ray_admitted_contribution(
         &mut self,
         mut contribution: Box<dyn FeatureEntry>,
@@ -1112,7 +1112,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::FrameHost<W, V
         mut contribution: Option<&mut dyn FeatureEntry>,
     ) -> Result<(), FrameError> {
         let capabilities = self.prepared.capabilities().clone();
-        let extent = self.render_extent;
+        let extent = self.active.render_extent;
         let frame = self.replacement_frame(extent, self.visual_lighting)?;
         let queue = self.queue.clone();
         let presenter = self.presenter.take();

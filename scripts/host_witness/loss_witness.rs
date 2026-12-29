@@ -1,6 +1,6 @@
 //! Scratch-only diagnostic for the real Mac app and its surface owner.
 
-use super::{FrameError, FrameHost, FrameWorld, Instant, PlatformGpu, SceneSource};
+use super::{FrameError, RenderWorld, FrameWorld, Instant, PlatformGpu, SceneSource};
 use std::{path::PathBuf, time::Duration};
 
 pub(super) struct Witness {
@@ -32,7 +32,7 @@ impl Witness {
 
     pub(super) fn before_frame<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         generation: u64,
     ) -> Result<(), FrameError> {
         let Some(output) = &self.output else { return Ok(()); };

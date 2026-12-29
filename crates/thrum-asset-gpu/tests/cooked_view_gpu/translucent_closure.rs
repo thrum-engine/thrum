@@ -18,7 +18,7 @@ use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
 use thrum_render::{
     capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticScene, SyntheticView},
 };
 use thrum_test_support::{Opened, Scratch, target::SIZE, wait};
@@ -99,7 +99,7 @@ fn render_card(
     let mut scene = SyntheticScene::grid(1).expect("scene");
     scene.view = view;
     scene.instances[0].deactivate();
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         caps,
         queue,
         FrameConfig {

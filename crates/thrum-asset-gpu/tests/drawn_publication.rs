@@ -19,7 +19,7 @@ use thrum_asset_gpu::{
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
 use thrum_render::{
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameHost},
+    runtime::{FrameConfig, RenderWorld},
     synthetic::{SyntheticScene, SyntheticView},
 };
 use thrum_test_support::{Opened, Restriction, Scratch, target, wait};
@@ -47,7 +47,7 @@ fn open(test: &str) -> Option<Opened> {
 fn host(
     device: &Opened,
     source: impl Into<CookedSource>,
-) -> (FrameHost<World, Source>, Arc<Mutex<CookedStats>>) {
+) -> (RenderWorld<World, Source>, Arc<Mutex<CookedStats>>) {
     let mut config = CookedConfig::new(
         source,
         vec![MeshPlacement::new("meshes/rock", "textures/white").on_ground()],
@@ -59,7 +59,7 @@ fn host(
 pub(super) fn configured_host(
     device: &Opened,
     cooked: CookedConfig,
-) -> (FrameHost<World, Source>, Arc<Mutex<CookedStats>>) {
+) -> (RenderWorld<World, Source>, Arc<Mutex<CookedStats>>) {
     let extent = [target::SIZE; 2];
     let view = SyntheticView::perspective(
         [0.4, 1.7, 5.0],
@@ -81,7 +81,7 @@ pub(super) fn configured_host(
             extent,
         }),
     };
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &device.capabilities,
         &device.queue,
         config,

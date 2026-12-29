@@ -252,6 +252,7 @@ thrum-render	runtime::tests::device::surface_fault::surface_encode_faults_reach_
 thrum-render	runtime::tests::device::timing_demand_switches_with_both_slots_in_flight_and_survives_replacement	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::timing_replay_across_slots_and_after_a_refusal_never_publishes	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::view_history::a_skipped_camera_cut_resets_only_the_first_submitted_view_in_its_epoch	feature:thrum-render:creation-counters, workspace
+thrum-render	runtime::tests::device::view_history::a_view_resuming_after_a_gap_rejects_history_until_the_next_submission	workspace
 thrum-render	runtime::tests::device::view_history::m2_forced_submission_refusal_resets_without_publishing_the_candidate	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::view_history::m2_history_commits_in_submission_order_with_two_in_flight_and_cancelled_acquisition	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::view_history::m2_temporal_passes_preserve_named_timing_layout	feature:thrum-render:creation-counters, workspace

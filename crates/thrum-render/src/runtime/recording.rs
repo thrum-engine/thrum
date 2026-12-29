@@ -1,8 +1,8 @@
 //! Reserve and record one scene candidate before drawable acquisition.
 
 use super::{
-    Clock, CommandRecording, FrameError, FrameHost, FrameTarget, FrameWorld, Instant,
-    PreparedRenderer, PreparedSample, RecordedScene, RenderError, SceneSource, command_recording,
+    Clock, CommandRecording, FrameError, FrameTarget, FrameWorld, Instant, PreparedRenderer,
+    PreparedSample, RecordedScene, RenderError, RenderWorld, SceneSource, command_recording,
     submitted_capture,
 };
 use crate::synthetic::PreparedSynthetic;
@@ -11,7 +11,7 @@ use crate::synthetic::PreparedSynthetic;
 /// thrown away before it is submitted, and is then recorded anew. Every other encoder's work is done once.
 pub const PICTURE_ENCODERS: [&str; 2] = ["picture", "tick submission"];
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub(super) fn encode_scene_only(
         &mut self,
         slot_index: usize,
@@ -29,7 +29,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some(PICTURE_ENCODERS[0]),
             });
-        let slot = &mut self.slots[slot_index];
+        let slot = &mut self.active.slots[slot_index];
         let native = slot
             .target
             .three_d()
@@ -74,7 +74,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                     contribution,
                     native.as_ref(),
                     &mut segments,
-                    self.interface.as_deref(),
+                    self.active.interface.as_deref(),
                 ),
             (PreparedRenderer::TwoD(scene), FrameTarget::TwoD(target)) => scene.record(
                 &mut encoder,
@@ -92,7 +92,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                     display_phase: prepared.sample.display_phase,
                     capture: false,
                 },
-                self.interface.as_deref(),
+                self.active.interface.as_deref(),
             ),
             _ => Err(RenderError::StaleTarget),
         };

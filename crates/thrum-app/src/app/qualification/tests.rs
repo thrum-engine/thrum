@@ -38,7 +38,7 @@ impl SceneSource<SourceTick> for NativeScene {
 
 // Construct the same active writer/tap state as THRUM_MAC_QUALIFY + TAP=on,
 // without mutating process-global environment in a parallel test harness.
-fn observer(host: &mut FrameHost<StillWorld, NativeScene>) -> Observer {
+fn observer(host: &mut RenderWorld<StillWorld, NativeScene>) -> Observer {
     host.enable_submitted_capture_with_limits(1, CaptureLimits::default())
         .unwrap();
     Observer {
@@ -113,7 +113,7 @@ fn output(device: &wgpu::Device, surface: SurfaceProfile) -> wgpu::TextureView {
 
 async fn recover_observer(
     original_gpu: &thrum_test_support::Gpu,
-    host: &mut FrameHost<StillWorld, NativeScene>,
+    host: &mut RenderWorld<StillWorld, NativeScene>,
     observer: &mut Observer,
     surface: SurfaceProfile,
 ) {
@@ -215,7 +215,7 @@ fn metal_observer_preserves_and_discovers_native_loss_in_platform_reply() {
         for case in ["poll-first", "tap-first", "rejection"] {
             let mut scene = SyntheticScene::grid(1).unwrap();
             scene.view = scene.view.with_native_witness(NativeWitness::Metal);
-            let mut host = FrameHost::new(
+            let mut host = RenderWorld::new(
                 &capabilities,
                 &queue,
                 FrameConfig {

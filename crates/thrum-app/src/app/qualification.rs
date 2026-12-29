@@ -18,7 +18,7 @@ use std::{
 };
 use thrum_controls::{Controls, Value, macos::MacPanel};
 use thrum_render::runtime::{
-    AdvancedFrame, CaptureLimits, FrameError, FrameExtent, FrameHost, FrameSample, FrameWorld,
+    AdvancedFrame, CaptureLimits, FrameError, FrameExtent, FrameSample, FrameWorld, RenderWorld,
     SceneSource, SubmittedImage,
 };
 use thrum_render::synthetic::CaptureSource;
@@ -122,7 +122,7 @@ impl WindowExtentCapture {
 
 impl ExtentCapture {
     pub(super) fn start<W: FrameWorld, V: SceneSource<W::Page>>(
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         capture: WindowExtentCapture,
     ) -> Result<Self, String> {
         let fixed_clock = if capture.scripted {
@@ -196,7 +196,7 @@ impl ExtentCapture {
 
     pub(super) fn collect<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         recipe: &str,
         adapter: &str,
         wake: &winit::event_loop::EventLoopProxy<super::UserEvent>,
@@ -514,7 +514,7 @@ pub(super) struct Observer {
 }
 impl Observer {
     pub(super) fn start<W: FrameWorld, V: SceneSource<W::Page>>(
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         origin: Instant,
         extent: [u32; 2],
         transition: Option<&WindowTransitionProof>,
@@ -641,7 +641,7 @@ impl Observer {
     }
     pub(super) fn frame<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &FrameHost<W, V>,
+        host: &RenderWorld<W, V>,
         sequence: u64,
         surface_generation: u64,
         presented: bool,
@@ -672,7 +672,7 @@ impl Observer {
     }
     pub(super) fn replace<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
     ) -> Result<(), FrameError> {
         if self.writer.is_none() {
             return Ok(());
@@ -684,7 +684,7 @@ impl Observer {
     /// A published device abandons old tap mailboxes without polling the old queue.
     pub(super) fn replace_device<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
     ) -> Result<(), FrameError> {
         if self.writer.is_none() {
             return Ok(());
@@ -695,7 +695,7 @@ impl Observer {
     }
     fn retire_tap<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &FrameHost<W, V>,
+        host: &RenderWorld<W, V>,
     ) -> Result<(), FrameError> {
         let (pending, leases) = host
             .submitted_capture_usage()
@@ -711,7 +711,7 @@ impl Observer {
     }
     fn restart_tap<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
     ) -> Result<(), FrameError> {
         host.disable_submitted_capture();
         self.session += 1;
@@ -729,7 +729,7 @@ impl Observer {
     }
     pub(super) fn collect<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
     ) -> Result<(), FrameError> {
         if self.replacement_pending {
             return Ok(());
@@ -814,7 +814,7 @@ impl Observer {
     }
     pub(super) fn finish<G: Game>(
         &mut self,
-        host: &mut FrameHost<G::World, G::Scene>,
+        host: &mut RenderWorld<G::World, G::Scene>,
     ) -> Result<(), String> {
         let expected = if self.cue.is_some() {
             self.frames.iter().filter(|row| row.5 && row.6).count()

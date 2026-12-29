@@ -1,7 +1,7 @@
 //! Exclusive tokens for late drawable acquisition and cancellation.
 
 use super::{
-    DriveReport, FrameError, FrameHost, FrameWorld, Instant, RecordedScene, SceneSource,
+    DriveReport, FrameError, FrameWorld, Instant, RecordedScene, RenderWorld, SceneSource,
     SurfaceOutput,
 };
 use std::time::Duration;
@@ -9,7 +9,7 @@ use std::time::Duration;
 /// One admitted simulation callback awaiting optional presentation. Consuming
 /// it once keeps a delayed surface acquisition tied to the exact world step.
 pub struct AdvancedFrame<'a, W: FrameWorld, V: SceneSource<W::Page>> {
-    pub(super) host: Option<&'a mut FrameHost<W, V>>,
+    pub(super) host: Option<&'a mut RenderWorld<W, V>>,
     pub(super) report: Option<DriveReport>,
     pub(super) tick_cpu: Duration,
     pub(super) wall_start: Instant,
@@ -202,7 +202,7 @@ pub struct EncodedFrame<'a, W: FrameWorld, V: SceneSource<W::Page>> {
 }
 
 struct ReadyFrame<'a, W: FrameWorld, V: SceneSource<W::Page>> {
-    host: &'a mut FrameHost<W, V>,
+    host: &'a mut RenderWorld<W, V>,
     recorded: RecordedScene,
 }
 
@@ -254,7 +254,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> EncodedFrame<'_, W, V> {
         #[cfg(feature = "creation-counters")]
         {
             let ready = self.ready.as_mut()?;
-            let target = ready.host.slots[ready.recorded.slot_index]
+            let target = ready.host.active.slots[ready.recorded.slot_index]
                 .target
                 .three_d()?;
             let buffers = ready.host.prepared.three_d()?.main_draw_witness(target);
@@ -281,7 +281,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> EncodedFrame<'_, W, V> {
     #[doc(hidden)]
     pub fn reconstruction_motion_witness(&self) -> Option<&wgpu::Texture> {
         let ready = self.ready.as_ref()?;
-        let target = ready.host.slots[ready.recorded.slot_index]
+        let target = ready.host.active.slots[ready.recorded.slot_index]
             .target
             .three_d()?;
         let motion = target.reconstruction_motion();
@@ -308,11 +308,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> EncodedFrame<'_, W, V> {
         let ready = self.ready.as_ref()?;
         let host = &ready.host;
         let presenter = host.presenter.as_ref()?;
-        let binding = host.slots[ready.recorded.slot_index]
+        let binding = host.active.slots[ready.recorded.slot_index]
             .presentation
             .as_ref()?;
         let (source, viewport) = presenter.source_viewport(binding);
-        if let super::FrameTarget::TwoD(target) = &host.slots[ready.recorded.slot_index].target {
+        if let super::FrameTarget::TwoD(target) =
+            &host.active.slots[ready.recorded.slot_index].target
+        {
             let (target_textures, target_bytes) = target.allocation();
             return Some(super::FrameExtent {
                 attachments: [[0; 2], target.extent, [0; 2], target.extent],
@@ -330,7 +332,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> EncodedFrame<'_, W, V> {
                 history: None,
             });
         }
-        let target = &host.slots[ready.recorded.slot_index].target;
+        let target = &host.active.slots[ready.recorded.slot_index].target;
         let (target_textures, target_bytes) = target.texture_allocation();
         Some(super::FrameExtent {
             target_textures,
@@ -424,7 +426,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> EncodedFrame<'_, W, V> {
         Ok(self.report)
     }
 
-    fn discard_recording(&mut self, healthy: bool) -> Option<&mut FrameHost<W, V>> {
+    fn discard_recording(&mut self, healthy: bool) -> Option<&mut RenderWorld<W, V>> {
         let ReadyFrame { host, recorded } = self.ready.take()?;
         drop(recorded.encoder);
         drop(recorded.segments);
@@ -439,8 +441,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> EncodedFrame<'_, W, V> {
         {
             tap.abandon(index);
         }
-        let discarded =
-            host.slots[recorded.slot_index].discard_timing(host.generation, &mut host.timing_stats);
+        let discarded = host.active.slots[recorded.slot_index]
+            .discard_timing(host.generation, &mut host.timing_stats);
         debug_assert!(discarded.is_ok(), "unsubmitted scene timing state changed");
         host.dropped_views = host.dropped_views.saturating_add(1);
         if host.presenter.is_some() {

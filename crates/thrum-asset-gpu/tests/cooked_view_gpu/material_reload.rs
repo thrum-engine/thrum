@@ -12,14 +12,14 @@ use thrum_asset_gpu::{
 };
 use thrum_render::{
     capabilities::DeviceContext,
-    runtime::{FrameConfig, FrameHost},
+    runtime::{FrameConfig, RenderWorld},
     synthetic::SyntheticScene,
 };
 use thrum_test_support::{Opened, Profile, Restriction, target::SIZE, wait};
 
 use super::support::{Source, World, camera};
 
-type Host = FrameHost<World, Source>;
+type Host = RenderWorld<World, Source>;
 
 const LIMIT: Duration = Duration::from_secs(8);
 // Keep the fixture's daylight below clipping so the rock's materials differ in the SDR readback.
@@ -89,7 +89,7 @@ impl Fixture {
         let mut scene = SyntheticScene::grid(1).expect("scene");
         scene.view = view;
         scene.instances[0].deactivate();
-        let host = pollster::block_on(FrameHost::new(
+        let host = pollster::block_on(RenderWorld::new(
             caps,
             queue,
             FrameConfig {

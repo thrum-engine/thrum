@@ -5,7 +5,7 @@ use std::time::Duration;
 use thrum_render::{
     capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{
         DisplayOverlay, FrameLighting, Reconstruction, SyntheticLight, SyntheticScene,
         SyntheticView,
@@ -90,8 +90,8 @@ pub(super) async fn host(
     queue: &wgpu::Queue,
     temporal: bool,
     reconstruction: bool,
-) -> Result<FrameHost<World, Scene>, String> {
-    FrameHost::new(
+) -> Result<RenderWorld<World, Scene>, String> {
+    RenderWorld::new(
         caps,
         queue,
         FrameConfig {
@@ -469,7 +469,7 @@ async fn shared_copy(caps: &DeviceContext, queue: &wgpu::Queue) -> Result<String
 }
 
 async fn replacement(
-    host: &mut FrameHost<World, Scene>,
+    host: &mut RenderWorld<World, Scene>,
     old: &wgpu::Device,
     instance: &wgpu::Instance,
     caps: &DeviceContext,

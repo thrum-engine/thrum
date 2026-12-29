@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use thrum_render::runtime::{FrameHost, FrameWorld, SceneSource};
+use thrum_render::runtime::{FrameWorld, RenderWorld, SceneSource};
 
 use crate::{GameError, Gpu, InlineWorld, WorldLink};
 
@@ -71,7 +71,7 @@ pub struct MobilePrepared<G: MobileGame> {
 }
 
 /// Frame runtime prepared by a mobile game.
-pub type MobileHost<G> = FrameHost<<G as MobileGame>::World, <G as MobileGame>::Scene>;
+pub type MobileHost<G> = RenderWorld<<G as MobileGame>::World, <G as MobileGame>::Scene>;
 
 /// Game code called by the shared iOS shell. UIKit and drawable ownership stay in the shell.
 pub trait MobileGame: Sized + Send + 'static {

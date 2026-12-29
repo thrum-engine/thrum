@@ -1,6 +1,6 @@
 //! Send the running window to a tick that was played already. The world is found again in a game of
 //! its own, and goes into the window between two pictures, as an edited one does.
-use super::{FrameHost, Source, TestGame, World, content};
+use super::{RenderWorld, Source, TestGame, World, content};
 use serde_json::Value;
 
 fn prepare(source: &Source, tick: u64) -> crate::Result<(TestGame, Value)> {
@@ -23,7 +23,7 @@ fn prepare(source: &Source, tick: u64) -> crate::Result<(TestGame, Value)> {
     Ok((game, stands))
 }
 
-pub(super) fn apply(host: &mut FrameHost<World, Source>) {
+pub(super) fn apply(host: &mut RenderWorld<World, Source>) {
     let asked = host
         .source()
         .game

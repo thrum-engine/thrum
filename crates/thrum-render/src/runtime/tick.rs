@@ -1,6 +1,6 @@
 //! View-independent tick submission on the frame host's queue.
 
-use super::{FrameError, FrameHost, FrameWorld, IN_FLIGHT, SceneSource, SlotState};
+use super::{FrameError, FrameWorld, IN_FLIGHT, RenderWorld, SceneSource, SlotState};
 use crate::timing::{GpuTimings, TimingCategory};
 use std::sync::{
     Arc,
@@ -41,7 +41,7 @@ impl TickStage {
     }
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Install the shell's submission permission. It survives device replacement.
     pub fn set_tick_submission_permission(
         &mut self,
@@ -112,7 +112,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let contribution = self.contribution.as_deref_mut().expect("tick contribution");
         let mut recording = Some((
             contribution,
-            timing_slot.map(|index| &mut self.slots[index].timing.queries),
+            timing_slot.map(|index| &mut self.active.slots[index].timing.queries),
         ));
         let mut submitted = false;
         let mut error = None;
@@ -167,7 +167,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
 
     pub(super) fn discard_tick_timing_without_view(&mut self) {
         if let Some(index) = self.ticks.timing_slot.take()
-            && let Some(slot) = self.slots.get_mut(index)
+            && let Some(slot) = self.active.slots.get_mut(index)
             && matches!(slot.state, SlotState::Free)
         {
             let _ = slot.timing.queries.discard_unsubmitted(self.generation);

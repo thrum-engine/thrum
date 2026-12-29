@@ -1,5 +1,5 @@
 use super::super::{
-    DriveReport, FrameError, FrameHost, FrameWorld, RenderReply, SceneSource, SurfaceOutput,
+    DriveReport, FrameError, FrameWorld, RenderReply, RenderWorld, SceneSource, SurfaceOutput,
     SurfaceProfile, SurfaceStatus, TargetLeadStatus, WindowTarget, WindowView, admit_window_view,
     drain_frame_reports, new_reply,
 };
@@ -167,7 +167,7 @@ impl FeatureEntry for TickQuery {
 }
 
 const STEP: Duration = Duration::from_millis(20);
-type Host = FrameHost<TickWorld, TestView>;
+type Host = RenderWorld<TickWorld, TestView>;
 
 struct Window {
     host: Host,
@@ -325,7 +325,7 @@ fn numbered_window_admission_processes_requests_with_real_held_metal_reports() {
     scene.sun_shadows = false;
     scene.view = scene.view.with_reconstruction(true);
     let extent = [target::SIZE; 2];
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &opened.capabilities,
         &opened.queue,
         FrameConfig {

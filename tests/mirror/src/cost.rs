@@ -14,7 +14,7 @@ use thrum_app::{
 };
 use thrum_render::{
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameHost, FrameSample, FrameWorld, SceneSource, SurfaceOutput},
+    runtime::{FrameConfig, FrameSample, FrameWorld, RenderWorld, SceneSource, SurfaceOutput},
     synthetic::OUTPUT_FORMAT,
 };
 
@@ -88,7 +88,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     )?;
     drop(host);
     let (scene, source) = fixture::scene(FIELD, EXTENT);
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &caps,
         &queue,
         FrameConfig {
@@ -111,7 +111,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn frame<W: FrameWorld, S: SceneSource<W::Page>>(
-    host: &mut FrameHost<W, S>,
+    host: &mut RenderWorld<W, S>,
     device: &wgpu::Device,
     output: &SurfaceOutput<'_>,
     start: &Instant,
@@ -139,7 +139,7 @@ fn frame<W: FrameWorld, S: SceneSource<W::Page>>(
 
 fn measure<W: FrameWorld, S: SceneSource<W::Page>>(
     name: &str,
-    host: &mut FrameHost<W, S>,
+    host: &mut RenderWorld<W, S>,
     device: &wgpu::Device,
     output: &SurfaceOutput<'_>,
     requests: &AtomicU32,

@@ -20,7 +20,7 @@ use thrum_render::{
     capabilities::DeviceContext,
     contribution::{SecondaryViewRequest, ViewAir, ViewClipPlane},
     present::SurfaceProfile,
-    runtime::{CaptureLimits, FrameConfig, FrameHost, FrameSample, SurfaceOutput},
+    runtime::{CaptureLimits, FrameConfig, FrameSample, RenderWorld, SurfaceOutput},
     synthetic::{CaptureSource, OUTPUT_FORMAT},
 };
 #[cfg(target_os = "macos")]
@@ -29,7 +29,7 @@ use witness::{Observation, PoolWitness, VIEWPORT_REPORT_BYTES, read_viewport};
 #[cfg(target_os = "macos")]
 const EXTENT: [u32; 2] = [384, 256];
 #[cfg(target_os = "macos")]
-type Host = FrameHost<StillWorld, fixture::Source>;
+type Host = RenderWorld<StillWorld, fixture::Source>;
 
 #[derive(Clone, Copy)]
 #[cfg(target_os = "macos")]
@@ -292,7 +292,7 @@ fn quality_controls_change_only_the_reflection_on_both_recipes() {
         let mask = pool_pixels(projection);
         let eye = scene.view.camera_position();
         let camera = submitted_camera(projection, eye);
-        let mut host = pollster::block_on(FrameHost::new(
+        let mut host = pollster::block_on(RenderWorld::new(
             &caps,
             &queue,
             FrameConfig {

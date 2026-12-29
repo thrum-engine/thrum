@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::support::{sprite_fixture as fixture, sprite_graph_snapshot};
 use thrum_render::{
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameHost},
+    runtime::{FrameConfig, RenderWorld},
     synthetic::{CullMode, DisplayOverlay, Reconstruction, TwinReason},
 };
 use thrum_test_support::record::GraphRecord;
@@ -36,7 +36,7 @@ pub(crate) fn record(gpu: &thrum_test_support::Gpu) -> GraphRecord {
                 device.get_internal_counters().hal.buffers.read()
             };
             let before = live_buffers();
-            let host = pollster::block_on(FrameHost::new(
+            let host = pollster::block_on(RenderWorld::new(
                 &caps,
                 &queue,
                 FrameConfig {

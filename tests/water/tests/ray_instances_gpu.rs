@@ -15,7 +15,7 @@ fn craft_and_floats_appear_and_move_in_ray_structure_without_water_surface() {
         capabilities::{HardwareRequest, RayStructureSelection},
         contribution::FeatureTable,
         present::SurfaceProfile,
-        runtime::{FrameConfig, FrameHost, SurfaceOutput},
+        runtime::{FrameConfig, RenderWorld, SurfaceOutput},
         synthetic::{DisplayOverlay, OUTPUT_FORMAT, SyntheticScene},
     };
     use thrum_test_support::{Profile, Restriction, wait};
@@ -61,7 +61,7 @@ fn craft_and_floats_appear_and_move_in_ray_structure_without_water_surface() {
         extent,
         format: OUTPUT_FORMAT,
     };
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &caps,
         &queue,
         FrameConfig {
@@ -252,7 +252,7 @@ fn craft_and_floats_appear_and_move_in_ray_structure_without_water_surface() {
         [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]
     };
 
-    let trace_rays = |host: &FrameHost<StillWorld, Fixed>,
+    let trace_rays = |host: &RenderWorld<StillWorld, Fixed>,
                       rays: &[([f32; 4], [f32; 4])]|
      -> Vec<(u32, u32, f32)> {
         let mut flat = Vec::with_capacity(rays.len() * 8);
@@ -308,7 +308,7 @@ fn craft_and_floats_appear_and_move_in_ray_structure_without_water_surface() {
             .collect()
     };
 
-    let submit_frame = |host: &mut FrameHost<StillWorld, Fixed>| {
+    let submit_frame = |host: &mut RenderWorld<StillWorld, Fixed>| {
         assert!(
             host.drive(Duration::from_millis(17), Some(&output))
                 .expect("drive traced view")

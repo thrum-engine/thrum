@@ -13,7 +13,7 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
-        FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource, SpriteSceneRequests,
+        FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource, SpriteSceneRequests,
         SubmittedImage, SurfaceOutput,
     },
     sprite::{
@@ -129,7 +129,7 @@ pub(super) fn open(recipe: &str) -> thrum_test_support::Opened {
 }
 
 pub(super) struct Rig {
-    pub(super) host: FrameHost<World, Scene>,
+    pub(super) host: RenderWorld<World, Scene>,
     pub(super) lease: ProductLease,
     pub(super) scale: FontScale,
     pub(super) stats: Arc<Mutex<CookedStats>>,
@@ -150,7 +150,7 @@ impl Rig {
         let mut sprites = SpriteScene::new(solid(), 32);
         sprites.add_indexed_sheet("pixel").expect("world glyphs");
         sprites.set_sheet_source(assets.lease());
-        let mut host = pollster::block_on(FrameHost::new_2d(
+        let mut host = pollster::block_on(RenderWorld::new_2d(
             &gpu.capabilities,
             &gpu.queue,
             FrameConfig {

@@ -1,6 +1,6 @@
 //! A one-shot observer of the T2 submitted-output tap.
 use thrum_render::{
-    runtime::{CaptureLimits, FrameError, FrameHost, FrameWorld, SceneSource, SubmittedImage},
+    runtime::{CaptureLimits, FrameError, FrameWorld, RenderWorld, SceneSource, SubmittedImage},
     synthetic::CaptureSource,
 };
 
@@ -15,7 +15,7 @@ pub(crate) struct NextPicture {
 impl NextPicture {
     pub(crate) fn arm<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         request: Option<u64>,
     ) -> Option<Reply> {
         let id = request?;
@@ -42,7 +42,7 @@ impl NextPicture {
 
     pub(crate) fn collect<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
     ) -> Option<Reply> {
         let id = self.active?;
         let image = match host.try_submitted_image() {

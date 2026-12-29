@@ -13,7 +13,7 @@ use thrum_cook::{CookConfig, Cooker, Durability, Quality};
 use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{
-        FrameError, FrameHost, SceneFrame, SceneSource, SpriteSceneRequests, SubmittedImage,
+        FrameError, RenderWorld, SceneFrame, SceneSource, SpriteSceneRequests, SubmittedImage,
     },
     sprite::{
         SpriteFrame, SpritePicture, SpriteRow, SpriteScene, SpriteSheetPage,
@@ -325,7 +325,7 @@ fn assert_mark(
 }
 
 fn submit(
-    host: &mut FrameHost<fixture::World, Scene>,
+    host: &mut RenderWorld<fixture::World, Scene>,
     device: &wgpu::Device,
     tick: u64,
 ) -> SubmittedImage {
@@ -394,7 +394,7 @@ fn check_publication(exported: bool) {
             tint: [0.0, 0.0, 1.0, 1.0],
             ..frame_row(solid, PLACE, 0.0, [4.0; 2])
         };
-        let mut host = pollster::block_on(FrameHost::new_2d(
+        let mut host = pollster::block_on(RenderWorld::new_2d(
             &capabilities,
             &queue,
             fixture::scene_config(EXTENT),
@@ -464,7 +464,7 @@ fn check_publication(exported: bool) {
 
 #[expect(clippy::print_stdout, reason = "report the submitted proof by recipe")]
 fn check_alpha_order_capacity(
-    host: &mut FrameHost<fixture::World, Scene>,
+    host: &mut RenderWorld<fixture::World, Scene>,
     device: &wgpu::Device,
     recipe: &str,
     frame_row: &impl Fn(u32, [f64; 2], f32, [f32; 2]) -> SpriteRow,

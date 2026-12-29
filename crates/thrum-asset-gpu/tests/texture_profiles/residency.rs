@@ -28,7 +28,7 @@ use thrum_render::{
     abi::{InstanceRecord, MaterialRecord},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{
         FrameLighting, PhotometricEnvironment, SyntheticMeshChoice, SyntheticScene, SyntheticView,
     },
@@ -326,7 +326,7 @@ fn config(store: &Path, opened: &thrum_test_support::Opened) -> CookedConfig {
 }
 
 struct Running {
-    host: FrameHost<World, Camera>,
+    host: RenderWorld<World, Camera>,
     camera: Camera,
     stats: Arc<Mutex<CookedStats>>,
     lease: ProductLease,
@@ -346,7 +346,7 @@ fn host(opened: &thrum_test_support::Opened, mut cooked: CookedConfig) -> Runnin
     }];
     scene.meshes = Some(rows.selection(vec![SyntheticMeshChoice::Mesh(0)]));
     cooked.rows = Some(rows);
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &opened.capabilities,
         &opened.queue,
         FrameConfig {

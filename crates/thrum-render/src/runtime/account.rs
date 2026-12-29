@@ -4,8 +4,8 @@
 #[cfg(feature = "creation-counters")]
 use super::CreationReport;
 use super::{
-    CullMode, CullingReason, CullingSelection, FrameError, FrameHost, FrameTarget, FrameWorld,
-    OffscreenTarget, PreparedRenderer, PreparedSynthetic, RenderError, SceneSource,
+    CullMode, CullingReason, CullingSelection, FrameError, FrameTarget, FrameWorld,
+    OffscreenTarget, PreparedRenderer, PreparedSynthetic, RenderError, RenderWorld, SceneSource,
 };
 use crate::{
     atmosphere::ViewVolumeStorage,
@@ -17,7 +17,7 @@ use crate::{
     look::ResolvedLook,
 };
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// The camera culling mode the prepared renderer runs; it survives
     /// surface resize and device replacement.
     pub fn camera_culling(&self) -> CullMode {
@@ -133,7 +133,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     /// Bytes of Sun visibility history shared by this host's active frame slots.
     #[must_use]
     pub fn sun_penumbra_history_bytes(&self) -> u64 {
-        self.slots
+        self.active
+            .slots
             .first()
             .and_then(|slot| slot.target.three_d())
             .map_or(0, OffscreenTarget::sun_penumbra_history_bytes)
@@ -170,6 +171,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     #[must_use]
     pub fn storage_report(&self) -> String {
         let slots = self
+            .active
             .slots
             .iter()
             .enumerate()
@@ -190,7 +192,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             return Vec::new();
         };
         let mut targets = crate::memory::MemoryTally::default();
-        for slot in &self.slots {
+        for slot in &self.active.slots {
             if let Some(target) = slot.target.three_d() {
                 target.tally(&mut targets);
             }
@@ -252,12 +254,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     /// # Errors
     /// Refuses a stale target during a scene transition.
     pub fn scene_graph_variant(&self, capture: bool) -> Result<CompiledGraph, FrameError> {
-        if let FrameTarget::TwoD(target) = &self.slots[0].target {
+        if let FrameTarget::TwoD(target) = &self.active.slots[0].target {
             return Ok(target
                 .inspection_plan(capture, self.sprite_sdr_capture_enabled())
                 .clone());
         }
         if let Some(graph) = self
+            .active
             .slots
             .iter()
             .find_map(|slot| self.prepared.graph(&slot.target, capture).ok())
@@ -271,7 +274,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         if self.last_submission().is_none() {
             return self
                 .prepared
-                .inspect_owned_graph(&self.slots[0].target, capture)
+                .inspect_owned_graph(&self.active.slots[0].target, capture)
                 .map_err(|error| FrameError::gpu("graph inspection", error));
         }
         Err(FrameError::gpu(
@@ -302,7 +305,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     }
 
     fn latest_submitted_target(&self) -> Option<&OffscreenTarget> {
-        self.slots
+        self.active
+            .slots
             .iter()
             .filter_map(|slot| {
                 let sample = slot.active_sample().or_else(|| slot.deferred_sample())?;

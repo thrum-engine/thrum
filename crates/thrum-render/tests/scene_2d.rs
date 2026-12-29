@@ -9,7 +9,7 @@ use thrum_render::{
         EffectGraph, EffectPass, FeatureEntry, QualityError, QualityKnob, SceneDrawStage,
         SceneSurface, SpriteContributionSurface,
     },
-    runtime::{FrameError, FrameHost, SceneKind, SpriteSceneRequests, SurfaceOutput},
+    runtime::{FrameError, RenderWorld, SceneKind, SpriteSceneRequests, SurfaceOutput},
     sprite::{SpriteRect, SpriteRow, SpriteScene},
     synthetic::{CaptureSource, CullMode, Reconstruction},
 };
@@ -61,7 +61,7 @@ fn generation_prepares_only_the_sprite_and_output_resources() {
         let (policy, scene) = inputs();
         settle_uploads(&device, &queue);
         let before = allocations(&device);
-        let mut host = pollster::block_on(FrameHost::new_2d(
+        let mut host = pollster::block_on(RenderWorld::new_2d(
             &caps,
             &queue,
             fixture::scene_config(EXTENT),
@@ -177,7 +177,7 @@ fn generation_prepares_only_the_sprite_and_output_resources() {
         let mut policy = fixture::Scene::new(vec![], 1);
         policy.view = scene.view;
         policy.lighting = Some(light);
-        let mut control = pollster::block_on(FrameHost::new(
+        let mut control = pollster::block_on(RenderWorld::new(
             &caps3,
             &queue3,
             control_config,
@@ -372,7 +372,7 @@ fn rejects_each_3d_request_without_changing_the_sprite_scene() {
             },
         ),
     ] {
-        let result = pollster::block_on(FrameHost::new_2d(
+        let result = pollster::block_on(RenderWorld::new_2d(
             &caps,
             &queue,
             fixture::scene_config(EXTENT),

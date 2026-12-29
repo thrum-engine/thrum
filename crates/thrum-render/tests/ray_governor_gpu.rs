@@ -17,7 +17,7 @@ fn ray_effects_step_by_governor_tier_without_allocating() {
         capabilities::{AmbientOcclusionMethod, AmbientOcclusionRequest},
         governor::{ChangeReason, DisplayRecord, ThermalState},
         present::SurfaceProfile,
-        runtime::{CreationPhase, FrameConfig, FrameHost, FrameSample, SurfaceOutput},
+        runtime::{CreationPhase, FrameConfig, RenderWorld, FrameSample, SurfaceOutput},
         synthetic::{FrameLighting, SunShadowMethod, SyntheticLight, SyntheticScene},
     };
 
@@ -40,7 +40,7 @@ fn ray_effects_step_by_governor_tier_without_allocating() {
         format: wgpu::TextureFormat::Rgba8Unorm,
         extent,
     };
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &caps,
         &queue,
         FrameConfig {
@@ -60,7 +60,7 @@ fn ray_effects_step_by_governor_tier_without_allocating() {
     .expect("prepared ray scene");
     host.finish_preparation();
 
-    let knob_map = |host: &FrameHost<World, Source>| -> BTreeMap<String, u32> {
+    let knob_map = |host: &RenderWorld<World, Source>| -> BTreeMap<String, u32> {
         host.quality_knobs()
             .into_iter()
             .map(|knob| (knob.name, knob.value))
@@ -118,7 +118,7 @@ fn ray_effects_step_by_governor_tier_without_allocating() {
     );
 
     let mut now = Duration::ZERO;
-    let mut submit = |host: &mut FrameHost<World, Source>, step: Duration| -> FrameSample {
+    let mut submit = |host: &mut RenderWorld<World, Source>, step: Duration| -> FrameSample {
         now += step;
         let report = host
             .drive(now, Some(&output))
@@ -143,7 +143,7 @@ fn ray_effects_step_by_governor_tier_without_allocating() {
         ]
     };
 
-    let assert_tier_knobs = |host: &FrameHost<World, Source>,
+    let assert_tier_knobs = |host: &RenderWorld<World, Source>,
                              sample: &FrameSample,
                              tier: u8,
                              ao_extent: u32,
@@ -391,7 +391,7 @@ fn ray_effects_step_by_governor_tier_without_allocating() {
     scene.sun_penumbra = false;
     scene.lamp_shadows = false;
     scene.ambient_occlusion = AmbientOcclusionRequest::Off;
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &caps,
         &queue,
         FrameConfig {

@@ -11,7 +11,7 @@ use thrum_render::{
     capabilities::{DeviceProfile, DeviceRecipe, DeviceRestriction, OpenedDevice},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
 };
 use wasm_bindgen::prelude::*;
@@ -158,7 +158,7 @@ pub async fn qualify_texture_profiles(
     let mut scene = SyntheticScene::grid(1).map_err(error)?;
     scene.view = view;
     scene.instances[0].deactivate();
-    let mut host = FrameHost::new(
+    let mut host = RenderWorld::new(
         &capabilities,
         &queue,
         FrameConfig {

@@ -444,6 +444,7 @@ fn submit(
     assert_eq!(frame.viewport, [0, 11, 64, 42]);
     assert!(encoded.submit(Some(surface)).unwrap().surface_presented);
     let segment = host
+        .active
         .slots
         .iter()
         .find_map(|slot| match &slot.state {
@@ -558,7 +559,7 @@ fn native_provider_crop_changes_inside_one_generation_and_owns_timing() {
             ));
             assert_eq!(crate::synthetic::target_allocation::starts(), allocations);
             assert_eq!(
-                host.slots[0].target.capture_source(),
+                host.active.slots[0].target.capture_source(),
                 CaptureSource::SceneLinear
             );
             host.enable_submitted_capture_from(

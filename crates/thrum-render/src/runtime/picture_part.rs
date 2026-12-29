@@ -1,6 +1,6 @@
 //! The parts of a 3D picture that a tool can ask about one at a time.
 
-use super::{FrameHost, FrameWorld, SceneSource};
+use super::{FrameWorld, RenderWorld, SceneSource};
 use crate::capabilities::{AmbientOcclusionRequest, GlobalIlluminationRequest, ReflectionsRequest};
 
 /// A part of a 3D picture that can be left out of a running scene.
@@ -45,7 +45,7 @@ impl PicturePart {
     }
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Whether the running scene draws `part`, or why it does not.
     ///
     /// # Errors

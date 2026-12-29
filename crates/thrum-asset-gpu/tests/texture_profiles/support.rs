@@ -27,7 +27,7 @@ use thrum_render::{
     abi::{InstanceRecord, MaterialRecord},
     capabilities::{DeviceProfile, DeviceRecipe, DeviceRestriction},
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameHost},
+    runtime::{FrameConfig, RenderWorld},
     synthetic::{SyntheticMeshChoice, SyntheticScene, SyntheticView},
 };
 use thrum_test_support::{Gpu, Opened, Scratch, target, wait};
@@ -41,7 +41,7 @@ pub(super) const LEAF: &str = "textures/leaf";
 pub(super) const UPLOAD_BUDGET: u64 = 16 * 1024;
 pub(super) const LIMIT: Duration = Duration::from_secs(10);
 
-pub(super) type Host = FrameHost<World, Source>;
+pub(super) type Host = RenderWorld<World, Source>;
 
 /// One cook of every reader's products in all three profiles.
 pub(super) struct Fixture {
@@ -290,7 +290,7 @@ pub(super) fn host(opened: &Opened, mut cooked: CookedConfig, rows: Option<Cooke
     } else {
         scene.instances[0].deactivate();
     }
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &opened.capabilities,
         &opened.queue,
         FrameConfig {

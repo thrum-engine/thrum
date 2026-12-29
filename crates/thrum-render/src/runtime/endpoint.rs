@@ -1,11 +1,11 @@
 //! Detached capture of one committed scene endpoint.
 
 use super::{
-    CreationPhase, ExtractReport, FrameError, FrameHost, FrameWorld, OffscreenTarget, SceneKind,
+    CreationPhase, ExtractReport, FrameError, FrameWorld, OffscreenTarget, RenderWorld, SceneKind,
     SceneSource, publication_source,
 };
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub(super) fn record_endpoint(
         &mut self,
         readback: bool,
@@ -67,7 +67,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let frame_scene = self.source.frame(
             self.world.source(),
             capture_alpha,
-            self.render_extent,
+            self.active.render_extent,
             self.visual_lighting(),
         )?;
         let lighting = frame_scene.lighting;
@@ -123,8 +123,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let mut target = OffscreenTarget::new(
             &self.device,
             &self.prepared,
-            self.render_extent[0],
-            self.render_extent[1],
+            self.active.render_extent[0],
+            self.active.render_extent[1],
         )
         .map_err(|error| FrameError::gpu("capture target", error))?;
         if let Err(error) = self.prepared.update_frame(
@@ -148,7 +148,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 display_phase: 1.0,
                 capture: true,
             });
-        self.update_interface(Some(self.render_extent), None)?;
+        self.update_interface(Some(self.active.render_extent), None)?;
         self.prepared.hold_probes(cut);
         // A capture shows the scene as it is now, whichever frames came before it. What it draws is
         // never committed, so the next recording draws every map whole too. It has to: the
@@ -168,7 +168,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 self.contribution.as_deref_mut(),
                 None,
                 &mut Vec::new(),
-                self.interface.as_deref(),
+                self.active.interface.as_deref(),
             )
             .map_err(|error| FrameError::gpu("capture render/readback", error))?;
         let submitted = self.queue.submit([encoder.finish()]);

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 mod failure;
 
-use thrum_render::runtime::{FrameConfig, FrameHost};
+use thrum_render::runtime::{FrameConfig, RenderWorld};
 use thrum_render::{capabilities::DeviceContext, synthetic::CullMode};
 use thrum_test_support::progress::Pending;
 use v1_game::{GameContent, GameScene, GameSetup, GameWorld};
@@ -166,7 +166,7 @@ fn drawn(mode: CullMode, tick: u64, full: bool) -> bool {
     (tick..=tick + history).any(|compared| sampled(compared, full))
 }
 
-fn capture(host: &mut FrameHost<GameWorld, GameScene>, tick: u64) -> Vec<u8> {
+fn capture(host: &mut RenderWorld<GameWorld, GameScene>, tick: u64) -> Vec<u8> {
     let mode = host.camera_culling();
     let wait = Pending::new("field capture", format_args!("tick {tick}, {mode:?}"));
     let mut capture = host.begin_capture().expect("submit field capture");
@@ -218,7 +218,7 @@ fn fly_span(test: &str, field_meshes: bool, with_occlusion: bool, span: &Span) {
 }
 
 /// Step a host's world to `tick`, by its own fixed-step update, with no view.
-fn step_unseen(host: &mut FrameHost<GameWorld, GameScene>, tick: u64) {
+fn step_unseen(host: &mut RenderWorld<GameWorld, GameScene>, tick: u64) {
     let now = Duration::from_nanos(tick * TICK_NS + 1);
     let report = host
         .advance_without_rendering(now)
@@ -238,7 +238,7 @@ async fn field(
     capabilities: &DeviceContext,
     camera_culling: CullMode,
     field_meshes: bool,
-) -> FrameHost<GameWorld, GameScene> {
+) -> RenderWorld<GameWorld, GameScene> {
     GameSetup {
         sprite_scale: None,
         sprite_rows: None,
@@ -314,7 +314,7 @@ fn fly_inner(
             assert_eq!(
                 hosts
                     .last()
-                    .map(FrameHost::<GameWorld, GameScene>::camera_culling),
+                    .map(RenderWorld::<GameWorld, GameScene>::camera_culling),
                 Some(camera_culling)
             );
         }

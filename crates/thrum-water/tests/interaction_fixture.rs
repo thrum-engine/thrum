@@ -16,7 +16,7 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
-        FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource, SurfaceOutput,
+        FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource, SurfaceOutput,
     },
     synthetic::{FrameLighting, OUTPUT_FORMAT, SyntheticScene, SyntheticView},
 };
@@ -216,7 +216,7 @@ pub(super) struct Fixture {
     gpu: thrum_test_support::Gpu,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    host: FrameHost<Clock, Source>,
+    host: RenderWorld<Clock, Source>,
     target: wgpu::TextureView,
     tap: WitnessTap,
     foam: Option<foam::Tap>,
@@ -324,7 +324,7 @@ impl Fixture {
             AtmosphereFrame::new([0.3, 0.93, 0.2], 100_000.0, [1.0; 3], 55.0, 1)
                 .expect("test daylight"),
         );
-        let mut host = pollster::block_on(FrameHost::new(
+        let mut host = pollster::block_on(RenderWorld::new(
             &caps,
             &queue,
             FrameConfig {

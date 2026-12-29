@@ -22,7 +22,7 @@ use thrum_asset_gpu::{
 use thrum_controls::Controls;
 use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
 };
 use wasm_bindgen::prelude::*;
@@ -241,7 +241,7 @@ impl Game for ChoiceGame {
         let mut scene = SyntheticScene::grid(1).map_err(|e| rejected(&e))?;
         scene.view = view;
         scene.instances[0].deactivate();
-        let mut host = FrameHost::new(
+        let mut host = RenderWorld::new(
             gpu.capabilities,
             gpu.queue,
             FrameConfig {
@@ -283,11 +283,11 @@ impl Game for ChoiceGame {
         NoEdits
     }
 
-    fn apply(_: &mut FrameHost<StillWorld, Overhead>, _: NoEdits) -> Result<(), GameError> {
+    fn apply(_: &mut RenderWorld<StillWorld, Overhead>, _: NoEdits) -> Result<(), GameError> {
         Ok(())
     }
 
-    fn readback(_: &FrameHost<StillWorld, Overhead>) {}
+    fn readback(_: &RenderWorld<StillWorld, Overhead>) {}
 
     fn observe(&mut self, (): ()) {}
 }

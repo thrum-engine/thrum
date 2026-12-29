@@ -20,7 +20,7 @@ use thrum_render::{
 };
 use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
+    runtime::{FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource},
     sprite::{
         SpriteAppearanceChange, SpriteFrame, SpriteLight, SpritePicture, SpritePose, SpriteRow,
         SpriteSink, SpriteView,
@@ -480,7 +480,7 @@ impl Hosted {
     pub(super) async fn prepare_ios(
         &mut self,
         gpu: Gpu<'_>,
-    ) -> Result<FrameHost<World, Source>, GameError> {
+    ) -> Result<RenderWorld<World, Source>, GameError> {
         Ok(Box::pin(self.prepare_scene(gpu, |source| source))
             .await?
             .host)
@@ -908,7 +908,7 @@ impl Game for Hosted {
             .map(serde_json::Value::to_string)
     }
 
-    fn apply(host: &mut FrameHost<World, Source>, edits: ScreenEdits) -> Result<(), GameError> {
+    fn apply(host: &mut RenderWorld<World, Source>, edits: ScreenEdits) -> Result<(), GameError> {
         #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
         {
             let notes = host.source().late_arrives();
@@ -953,7 +953,7 @@ impl Game for Hosted {
         Ok(())
     }
 
-    fn readback(host: &FrameHost<World, Source>) -> Readback {
+    fn readback(host: &RenderWorld<World, Source>) -> Readback {
         let latest = host.last_submission();
         let source = host.source();
         let reload_generation = source.reload_generation;

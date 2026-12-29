@@ -8,7 +8,7 @@ use thrum_render::runtime::{FrameConfig, FrameSample, SurfaceOutput};
 use thrum_render::{capabilities::DeviceContext, present::SurfaceProfile};
 use v1_game::{GameHost, GameScene, GameSetup, GameWorld};
 
-type Host = thrum_render::runtime::FrameHost<GameWorld, GameScene>;
+type Host = thrum_render::runtime::RenderWorld<GameWorld, GameScene>;
 
 fn await_sample(host: &mut Host, tick: u64) -> FrameSample {
     Pending::new("host fixture frame retirement", format_args!("tick {tick}"))

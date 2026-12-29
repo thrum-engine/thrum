@@ -7,7 +7,7 @@ use thrum_render::{
     atmosphere::{AtmosphereFrame, SunOpticalDepth},
     capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticScene, SyntheticView},
 };
 
@@ -109,7 +109,7 @@ pub(crate) async fn prepare_view(
     source_tick: u64,
     view: &SyntheticView,
     view_volume: bool,
-) -> FrameHost<World, Source> {
+) -> RenderWorld<World, Source> {
     prepare_view_with_overlay(
         caps,
         queue,
@@ -132,7 +132,7 @@ pub(crate) async fn prepare_view_with_overlay(
     source_tick: u64,
     view: &SyntheticView,
     (view_volume, overlay): (bool, bool),
-) -> FrameHost<World, Source> {
+) -> RenderWorld<World, Source> {
     let depth =
         ground.map(|ground| SunOpticalDepth::gpu_target([ground; 2], 1).expect("ground target"));
     prepare_scene(
@@ -160,7 +160,7 @@ pub(crate) async fn prepare_scene(
     source_tick: u64,
     view: &SyntheticView,
     (view_volume, overlay, medium): (bool, bool, bool),
-) -> FrameHost<World, Source> {
+) -> RenderWorld<World, Source> {
     let mut scene = SyntheticScene::grid(1).expect("fixture scene");
     scene.view = *view;
     scene.sky_overlay = overlay;
@@ -179,7 +179,7 @@ pub(crate) async fn prepare_scene(
         FrameLighting::Diagnostic(thrum_render::synthetic::SyntheticLight::default())
     };
     let source = Source::with_light(view, light);
-    Box::pin(FrameHost::new(
+    Box::pin(RenderWorld::new(
         caps,
         queue,
         config,

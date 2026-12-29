@@ -16,7 +16,7 @@ fn ray_quality_knobs_declare_and_respect_invalidation_without_allocating() {
         capabilities::{AmbientOcclusionMethod, AmbientOcclusionRequest},
         contribution::QualityInvalidation,
         present::SurfaceProfile,
-        runtime::{CreationPhase, FrameConfig, FrameHost, SurfaceOutput},
+        runtime::{CreationPhase, FrameConfig, RenderWorld, SurfaceOutput},
         synthetic::{FrameLighting, SunShadowMethod, SyntheticLight, SyntheticScene},
     };
 
@@ -38,7 +38,7 @@ fn ray_quality_knobs_declare_and_respect_invalidation_without_allocating() {
         format: wgpu::TextureFormat::Rgba8Unorm,
         extent,
     };
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &caps,
         &queue,
         FrameConfig {
@@ -58,7 +58,7 @@ fn ray_quality_knobs_declare_and_respect_invalidation_without_allocating() {
     .expect("prepared ray scene");
     host.finish_preparation();
 
-    // A caller that knows nothing of ray tracing lists every knob through FrameHost.
+    // A caller that knows nothing of ray tracing lists every knob through RenderWorld.
     let listed = host.quality_knobs();
     let by_name: BTreeMap<_, _> = listed
         .iter()
@@ -142,7 +142,7 @@ fn ray_quality_knobs_declare_and_respect_invalidation_without_allocating() {
     };
     let mut frame = 0u64;
     // `settle` waits for the GPU and polls; without it the frame stays in flight.
-    let mut submit = |host: &mut FrameHost<World, Source>, settle: bool| {
+    let mut submit = |host: &mut RenderWorld<World, Source>, settle: bool| {
         frame += 1;
         let report = host
             .drive(Duration::from_millis(frame * 17), Some(&output))

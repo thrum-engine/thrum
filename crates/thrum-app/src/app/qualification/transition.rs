@@ -568,7 +568,7 @@ impl TransitionProof {
         reply: &RenderReply<R>,
         request: ExtentRequest,
         display: thrum_render::governor::DisplayRecord,
-        host: &mut thrum_render::runtime::FrameHost<W, V>,
+        host: &mut thrum_render::runtime::RenderWorld<W, V>,
     ) -> io::Result<()> {
         if let Some(error) = self.configure_error.take() {
             return Err(error);

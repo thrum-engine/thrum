@@ -9,7 +9,7 @@ use thrum_render::{
         SceneSurface, SecondaryView, SecondaryViewRequest, SecondaryViewSlot, ViewAir,
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameError, FrameHost as EngineHost, SceneFrame, SceneSource},
+    runtime::{FrameError, RenderWorld as EngineHost, SceneFrame, SceneSource},
     synthetic::{
         FrameLighting, SunShadowMethod, SyntheticLight, SyntheticPointLight, SyntheticScene,
         SyntheticView,

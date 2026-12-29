@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use thrum_render::runtime::{FrameHost, SurfaceOutput};
+use thrum_render::runtime::{RenderWorld, SurfaceOutput};
 use thrum_sea_model::{Cascade, Forcing, LongWaves, Spectrum};
 use thrum_water::{
     Profile, Water,
@@ -459,7 +459,7 @@ fn check_flooded_waves(
 }
 
 fn check_delay(
-    host: &mut FrameHost<Clock, Source>,
+    host: &mut RenderWorld<Clock, Source>,
     device: &wgpu::Device,
     surface: &SurfaceOutput<'_>,
     mailbox: &thrum_water::query::QueryMailbox,

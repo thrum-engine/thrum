@@ -17,7 +17,7 @@ use super::completion::{pop_report_before_pending, retain_sample};
 use super::{COMPLETED_REPORTS, FrameSample, IN_FLIGHT};
 use std::{collections::VecDeque, time::Duration};
 
-use super::{FrameConfig, FrameHost, FrameWorld, SceneFrame, SceneSource};
+use super::{FrameConfig, FrameWorld, RenderWorld, SceneFrame, SceneSource};
 use crate::{
     capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
@@ -268,7 +268,7 @@ fn lagging_or_replayed_publication_is_shed_before_camera_scene_mutation_or_submi
             publication: published,
         };
         let scene = SyntheticScene::grid(1).expect("one diagnostic row");
-        let mut host = FrameHost::new(
+        let mut host = RenderWorld::new(
             &capabilities,
             &queue,
             FrameConfig {
@@ -353,14 +353,14 @@ async fn prepared_host(
     crate::test_device::Opened {
         gpu, device, queue, ..
     }: crate::test_device::Opened,
-) -> FrameHost<StaticWorld, StaticScene> {
+) -> RenderWorld<StaticWorld, StaticScene> {
     let capabilities = DeviceContext::capture(&gpu.adapter, &device, 7);
     let source = SourceTick {
         epoch: 2,
         tick: 0,
         timeline: 1,
     };
-    Box::pin(FrameHost::new(
+    Box::pin(RenderWorld::new(
         &capabilities,
         &queue,
         FrameConfig::offscreen([640, 360]),
@@ -376,7 +376,7 @@ async fn prepared_host(
     .expect("prepared engine host")
 }
 
-fn progress(host: &FrameHost<StaticWorld, StaticScene>) -> super::DriveReport {
+fn progress(host: &RenderWorld<StaticWorld, StaticScene>) -> super::DriveReport {
     super::DriveReport {
         tick: host.world.source().tick,
         overload: None,
@@ -482,7 +482,7 @@ fn invalid_lighting_retains_upload_work_after_cpu_scene_mutation() {
             prepared.sample.uploaded_rows, 1,
             "an already updated CPU scene must still repair the GPU delta"
         );
-        assert!(host.history_reset_pending.resets_history());
+        assert!(host.active.history_reset_pending.resets_history());
     });
 }
 
@@ -515,6 +515,6 @@ fn changing_mapping_at_a_fixed_world_source_reextracts_and_uploads_the_new_rows(
         assert_eq!(prepared.sample.tick, 0);
         assert_eq!(prepared.sample.uploaded_rows, 1);
         assert_ne!(host.scene.instances[0].current, before);
-        assert!(host.history_reset_pending.resets_history());
+        assert!(host.active.history_reset_pending.resets_history());
     });
 }

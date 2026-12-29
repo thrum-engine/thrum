@@ -8,7 +8,7 @@
 //! Whatever hosts a scene uses a look at four points: it opens the device with
 //! [`Look::hardware_requests`], fills the scene with [`Look::request`], and each frame passes the
 //! view through [`Look::dress`] and the atmosphere through [`Look::light`].
-//! [`FrameHost::resolved_look`](crate::runtime::FrameHost::resolved_look) then says what each
+//! [`RenderWorld::resolved_look`](crate::runtime::RenderWorld::resolved_look) then says what each
 //! request became on the device.
 //!
 //! ```

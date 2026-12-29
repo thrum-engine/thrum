@@ -1,6 +1,8 @@
 //! Authority keeps its clock and input while a lost GPU remains untouched.
 
-use super::{FrameConfig, FrameHost, FrameWorld, SourceTick, StaticScene, SyntheticScene, device};
+use super::{
+    FrameConfig, FrameWorld, RenderWorld, SourceTick, StaticScene, SyntheticScene, device,
+};
 use crate::{
     present::SurfaceProfile,
     runtime::{FrameError, SurfaceOutput},
@@ -144,9 +146,9 @@ impl FrameWorld for World {
     }
 }
 
-async fn host(test_gpu: &thrum_test_support::Gpu, cap: u32) -> FrameHost<World, StaticScene> {
+async fn host(test_gpu: &thrum_test_support::Gpu, cap: u32) -> RenderWorld<World, StaticScene> {
     let (capabilities, queue) = device::gpu(test_gpu, 7).await;
-    FrameHost::new(
+    RenderWorld::new(
         &capabilities,
         &queue,
         FrameConfig {
@@ -213,13 +215,14 @@ fn destroyed_device_with_pending_work_does_not_block_authority_or_touch_presenta
         assert!(submitted.submitted && submitted.surface_presented);
         assert_eq!(host.pending_frames(), 1);
         let states: Vec<_> = host
+            .active
             .slots
             .iter()
             .map(|s| std::mem::discriminant(&s.state))
             .collect();
         let history = (
-            host.last_view_source,
-            host.history_reset_pending.resets_history(),
+            host.active.last_view_source,
+            host.active.history_reset_pending.resets_history(),
             host.upload_reset_pending,
         );
         let before = (
@@ -258,7 +261,8 @@ fn destroyed_device_with_pending_work_does_not_block_authority_or_touch_presenta
             "lost packet is neither polled nor retired"
         );
         assert_eq!(
-            host.slots
+            host.active
+                .slots
                 .iter()
                 .map(|s| std::mem::discriminant(&s.state))
                 .collect::<Vec<_>>(),
@@ -266,8 +270,8 @@ fn destroyed_device_with_pending_work_does_not_block_authority_or_touch_presenta
         );
         assert_eq!(
             (
-                host.last_view_source,
-                host.history_reset_pending.resets_history(),
+                host.active.last_view_source,
+                host.active.history_reset_pending.resets_history(),
                 host.upload_reset_pending
             ),
             history

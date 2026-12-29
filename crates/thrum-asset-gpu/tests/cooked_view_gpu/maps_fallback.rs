@@ -17,7 +17,7 @@ use thrum_render::{
         FeatureTable, SceneSurface,
     },
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameError, FrameHost, SurfaceOutput},
+    runtime::{FrameConfig, FrameError, RenderWorld, SurfaceOutput},
     synthetic::{LampShadowMethod, ShadowSelection, SunShadowMethod, SyntheticScene},
 };
 use thrum_test_support::{Profile, Restriction, wait};
@@ -141,7 +141,7 @@ impl FeatureEntry for PipelineFault {
             SunShadowMethod::Maps
         };
         scene.lamp_shadows = requested;
-        let mut host = pollster::block_on(FrameHost::new(
+        let mut host = pollster::block_on(RenderWorld::new(
             &caps,
             &queue,
             FrameConfig {

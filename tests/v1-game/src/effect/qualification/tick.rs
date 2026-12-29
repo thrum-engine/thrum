@@ -1,7 +1,7 @@
 //! Exact browser witness for the diagnostic's independent tick submission.
 
 use super::{
-    DeviceContext, DiagnosticEffect, FrameConfig, FrameHost, Scene, SourceTick, SurfaceProfile,
+    DeviceContext, DiagnosticEffect, FrameConfig, RenderWorld, Scene, SourceTick, SurfaceProfile,
     SyntheticScene, World, advance, error, replacement_device,
 };
 use crate::effect::tick::{Answer, Mailbox, Post};
@@ -15,7 +15,7 @@ use std::{
 use thrum_core::sim::{WorldAdvance, WorldPublication};
 use thrum_render::runtime::{FrameError, FrameWorld};
 
-type Host = FrameHost<ScriptWorld, Scene>;
+type Host = RenderWorld<ScriptWorld, Scene>;
 
 struct ScriptWorld {
     endpoint: World,
@@ -92,7 +92,7 @@ pub(crate) async fn run(
 ) -> Result<String, String> {
     let (effect, _) = DiagnosticEffect::new();
     let mailbox = Arc::clone(&effect.queries);
-    let mut host = FrameHost::new(
+    let mut host = RenderWorld::new(
         caps,
         queue,
         FrameConfig {

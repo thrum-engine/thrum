@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use thrum_app::{GameError, device_picture};
 use thrum_render::{
     look::Look,
-    runtime::{FrameError, FrameHost},
+    runtime::{FrameError, RenderWorld},
     solid::Solid,
 };
 
@@ -22,7 +22,7 @@ use crate::TestGame;
     clippy::print_stderr,
     reason = "report live code reload diagnostics and setting clamps to the tool output"
 )]
-pub(super) fn apply_pending(host: &mut FrameHost<World, Source>) -> Result<(), GameError> {
+pub(super) fn apply_pending(host: &mut RenderWorld<World, Source>) -> Result<(), GameError> {
     let pending = {
         let mut game = host.source().game.borrow_mut();
         game.session
@@ -104,7 +104,7 @@ pub(super) fn apply_pending(host: &mut FrameHost<World, Source>) -> Result<(), G
 }
 
 pub(super) fn install_program(
-    host: &mut FrameHost<World, Source>,
+    host: &mut RenderWorld<World, Source>,
     new_test_game: TestGame,
     new_assets: Assets,
     kept_world: bool,
@@ -270,7 +270,10 @@ pub(super) fn install_program(
 }
 
 /// Let a window's picture give way as the new look says, when the last one said otherwise.
-fn govern_again(host: &mut FrameHost<World, Source>, last: Option<Look>) -> Result<(), GameError> {
+fn govern_again(
+    host: &mut RenderWorld<World, Source>,
+    last: Option<Look>,
+) -> Result<(), GameError> {
     let Some((look, reconstruction)) = host.source().solids.as_ref().map(|now| now.look()) else {
         return Ok(());
     };

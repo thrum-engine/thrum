@@ -6,7 +6,7 @@ use thrum_app::GameError;
 use thrum_render::{
     contribution::{FeatureEntry, FeaturePlace, FeatureTable},
     extract::SourceTick,
-    runtime::{FrameError, FrameHost, FrameWorld, SceneSource},
+    runtime::{FrameError, FrameWorld, RenderWorld, SceneSource},
     synthetic::SyntheticScene,
 };
 
@@ -36,7 +36,7 @@ pub(super) struct Made {
 /// what `Draw3d` drew, which hangs before all of them, the falling rain, and over the whole picture what
 /// the tools show.
 pub(super) fn attach<W: FrameWorld, V: SceneSource<W::Page>>(
-    host: &mut FrameHost<W, V>,
+    host: &mut RenderWorld<W, V>,
     made: Made,
     parts: Option<Parts>,
     late: [Option<Box<dyn FeatureEntry>>; 3],

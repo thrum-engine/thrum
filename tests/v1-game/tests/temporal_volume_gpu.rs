@@ -9,11 +9,11 @@ use thrum_cook::{CookConfig, Cooker, Durability, Quality};
 use thrum_render::capabilities::DeviceContext;
 use thrum_render::present::SurfaceProfile;
 use thrum_render::runtime::SubmittedImage;
-use thrum_render::runtime::{FrameConfig, FrameHost, SurfaceOutput};
+use thrum_render::runtime::{FrameConfig, RenderWorld, SurfaceOutput};
 use thrum_render::synthetic::{CaptureSource, DisplayOverlay};
 use v1_game::{GameHost, GameScene, GameSetup, GameWorld, SceneCamera};
 
-type Host = FrameHost<GameWorld, GameScene>;
+type Host = RenderWorld<GameWorld, GameScene>;
 
 fn submitted(
     host: &mut Host,

@@ -32,8 +32,14 @@ fn disabled_capture_frame_hook_allocates_nothing_and_has_no_readback_graph_pass(
     assert_eq!(allocations.count, 0);
     pollster::block_on(async {
         let (host, _) = Box::pin(host_and_output(&test_gpu, wgpu::TextureFormat::Rgba8Unorm)).await;
-        let off = host.prepared.graph(&host.slots[0].target, false).unwrap();
-        let on = host.prepared.graph(&host.slots[0].target, true).unwrap();
+        let off = host
+            .prepared
+            .graph(&host.active.slots[0].target, false)
+            .unwrap();
+        let on = host
+            .prepared
+            .graph(&host.active.slots[0].target, true)
+            .unwrap();
         assert!(
             !off.pass_bindings()
                 .any(|(_, pass)| pass.kind == Some(crate::graph::PassKind::Copy))
@@ -49,7 +55,7 @@ fn disabled_capture_frame_hook_allocates_nothing_and_has_no_readback_graph_pass(
 async fn host_and_output(
     test_gpu: &thrum_test_support::Gpu,
     format: wgpu::TextureFormat,
-) -> (FrameHost<StaticWorld, StaticScene>, wgpu::Texture) {
+) -> (RenderWorld<StaticWorld, StaticScene>, wgpu::Texture) {
     let (capabilities, queue) = device::gpu(test_gpu, 7).await;
     let extent = [65, 37];
     let source = SourceTick {
@@ -57,7 +63,7 @@ async fn host_and_output(
         tick: 0,
         timeline: 1,
     };
-    let host = FrameHost::new(
+    let host = RenderWorld::new(
         &capabilities,
         &queue,
         FrameConfig {
@@ -79,14 +85,14 @@ async fn host_and_output(
 }
 
 fn output_texture(
-    host: &FrameHost<StaticWorld, StaticScene>,
+    host: &RenderWorld<StaticWorld, StaticScene>,
     format: wgpu::TextureFormat,
 ) -> wgpu::Texture {
-    output_at_extent(host, format, host.render_extent)
+    output_at_extent(host, format, host.active.render_extent)
 }
 
 fn output_at_extent(
-    host: &FrameHost<StaticWorld, StaticScene>,
+    host: &RenderWorld<StaticWorld, StaticScene>,
     format: wgpu::TextureFormat,
     [width, height]: [u32; 2],
 ) -> wgpu::Texture {
@@ -106,7 +112,7 @@ fn output_at_extent(
     })
 }
 
-fn submit(host: &mut FrameHost<StaticWorld, StaticScene>, output: &wgpu::Texture) -> FrameSample {
+fn submit(host: &mut RenderWorld<StaticWorld, StaticScene>, output: &wgpu::Texture) -> FrameSample {
     let view = output.create_view(&wgpu::TextureViewDescriptor::default());
     let report = host
         .drive(
@@ -137,7 +143,7 @@ fn submit(host: &mut FrameHost<StaticWorld, StaticScene>, output: &wgpu::Texture
     completed.expect("ordinary submitted frame completed")
 }
 
-fn image(host: &mut FrameHost<StaticWorld, StaticScene>) -> super::super::SubmittedImage {
+fn image(host: &mut RenderWorld<StaticWorld, StaticScene>) -> super::super::SubmittedImage {
     thrum_test_support::wait::until("submitted image", Duration::from_secs(5), || {
         if let Some(image) = host.try_submitted_image().unwrap() {
             return Some(image);
@@ -276,7 +282,7 @@ fn default_tap_follows_promotion_and_drains_old_pixels_in_submission_order() {
             }
             let first = submit(&mut host, &sdr_output);
             let extent = host
-                .extent_prepare_inputs_for_format(host.render_extent, float_format)
+                .extent_prepare_inputs_for_format(host.active.render_extent, float_format)
                 .unwrap()
                 .build(&std::sync::atomic::AtomicBool::new(false))
                 .unwrap()
@@ -326,7 +332,7 @@ fn surface_resize_admits_only_the_configured_drawable_in_sdr_and_edr() {
             for readback in [false, true] {
                 let graph = host
                     .prepared
-                    .graph(&host.slots[0].target, readback)
+                    .graph(&host.active.slots[0].target, readback)
                     .unwrap();
                 assert_eq!(
                     graph
@@ -335,7 +341,7 @@ fn surface_resize_admits_only_the_configured_drawable_in_sdr_and_edr() {
                     readback || format != wgpu::TextureFormat::Rgba16Float,
                 );
             }
-            let original = host.render_extent;
+            let original = host.active.render_extent;
             let resized = [103, 43];
             let new = output_at_extent(&host, format, resized);
             host.set_timing_requested(true);
@@ -415,7 +421,7 @@ fn capture_matches_resized_drawable_in_edr_and_scene_grid_in_sdr() {
         ] {
             for capture_before_resize in [false, true] {
                 let (mut host, original) = Box::pin(host_and_output(&test_gpu, format)).await;
-                let render_extent = host.render_extent;
+                let render_extent = host.active.render_extent;
                 let drawable_extent = [103, 43];
                 let output = output_at_extent(&host, format, drawable_extent);
                 let earlier = capture_before_resize.then(|| {
@@ -496,7 +502,7 @@ fn promotion_preserves_session_limits_until_writer_releases_its_image() {
             let float = wgpu::TextureFormat::Rgba16Float;
             let edr = output_texture(&host, float);
             let candidate = host
-                .extent_prepare_inputs_for_format(host.render_extent, float)
+                .extent_prepare_inputs_for_format(host.active.render_extent, float)
                 .unwrap()
                 .build(&std::sync::atomic::AtomicBool::new(false))
                 .unwrap()
@@ -534,7 +540,7 @@ fn promotion_preserves_session_limits_until_writer_releases_its_image() {
 }
 
 #[cfg(feature = "creation-counters")]
-fn capture_timing_creations(host: &FrameHost<StaticWorld, StaticScene>) -> (u64, i64, i64) {
+fn capture_timing_creations(host: &RenderWorld<StaticWorld, StaticScene>) -> (u64, i64, i64) {
     let report = host.creation_report();
     let pipelines = report
         .pipelines
@@ -654,7 +660,10 @@ fn submitted_tap_matches_the_actual_odd_width_surface_and_preserves_history() {
             assert_eq!(image.sample.submission_order, 0);
             assert_eq!(image.sample.tick, 0);
             assert!(image.sample.surface_presented);
-            assert_eq!(image.history_epoch, host.submitted_view_history_epoch);
+            assert_eq!(
+                image.history_epoch,
+                host.active.submitted_view_history_epoch
+            );
             // Independently copy the exact output consumed by the presenter; no
             // second scene render or endpoint capture participates in comparison.
             let mut expected = thrum_test_support::readback::texture(
@@ -673,11 +682,11 @@ fn submitted_tap_matches_the_actual_odd_width_surface_and_preserves_history() {
                 image.rgba, expected,
                 "tap must match the final present texture byte for byte"
             );
-            let epoch = host.submitted_view_history_epoch;
+            let epoch = host.active.submitted_view_history_epoch;
             host.recycle_submitted_image(image);
             host.disable_submitted_capture();
             submit(&mut host, &output);
-            assert_eq!(host.submitted_view_history_epoch, epoch);
+            assert_eq!(host.active.submitted_view_history_epoch, epoch);
             assert!(host.submitted_capture.is_none());
             assert_eq!(host.submitted_capture_omissions(), 0);
         });
@@ -790,7 +799,7 @@ fn pending_capture_device_loss_is_rejected_without_polling_the_lost_queue() {
 
             // A later extent publication must also leave the old session invalidated.
             let extent = host
-                .extent_prepare_inputs(host.render_extent)
+                .extent_prepare_inputs(host.active.render_extent)
                 .unwrap()
                 .build(&std::sync::atomic::AtomicBool::new(false))
                 .unwrap()
@@ -1011,7 +1020,7 @@ fn edr_graph_retains_the_sdr_encode_only_for_an_sdr_readback() {
     pollster::block_on(async {
         let (mut host, output) =
             Box::pin(host_and_output(&test_gpu, wgpu::TextureFormat::Rgba16Float)).await;
-        let check_graph = |host: &FrameHost<StaticWorld, StaticScene>, readback, tone| {
+        let check_graph = |host: &RenderWorld<StaticWorld, StaticScene>, readback, tone| {
             let graph = host.scene_graph_variant(readback).unwrap();
             assert_eq!(
                 graph
@@ -1071,7 +1080,10 @@ fn linear_capture_allowance_is_validated_before_target_replacement() {
             ))
         ));
         assert_eq!(crate::synthetic::target_allocation::starts(), allocations);
-        assert_eq!(host.slots[0].target.capture_source(), CaptureSource::Sdr);
+        assert_eq!(
+            host.active.slots[0].target.capture_source(),
+            CaptureSource::Sdr
+        );
         assert!(host.submitted_capture.is_none());
         host.enable_submitted_capture_with_limits(2, limits)
             .unwrap();

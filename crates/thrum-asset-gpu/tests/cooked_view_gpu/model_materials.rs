@@ -19,7 +19,7 @@ use thrum_render::{
     contribution::{SecondaryViewRequest, ViewAir},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     pick::Thing,
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{
         FrameLighting, PhotometricEnvironment, SyntheticPointLight, SyntheticScene, SyntheticView,
     },
@@ -199,7 +199,7 @@ fn cook(scratch: &Scratch) -> std::path::PathBuf {
 }
 
 pub(super) struct Models {
-    host: FrameHost<World, Lit>,
+    host: RenderWorld<World, Lit>,
     shot: Arc<Mutex<Shot>>,
     pub(super) stats: Arc<Mutex<thrum_asset_gpu::CookedStats>>,
 }
@@ -250,7 +250,7 @@ impl Models {
         scene.instances[0].deactivate();
         scene.lamp_shadows = lamp.is_some();
         scene.local_lights.extend(lamp);
-        let mut host = pollster::block_on(FrameHost::new(
+        let mut host = pollster::block_on(RenderWorld::new(
             caps,
             queue,
             FrameConfig {

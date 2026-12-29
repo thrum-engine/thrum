@@ -190,7 +190,7 @@ impl CountedFrame<'_> {
 
 impl PreparedSynthetic {
     /// Record, submit and map one frame with its culling counts, in the order
-    /// `FrameHost` uses: arm the count copy, encode the scene (closing the
+    /// `RenderWorld` uses: arm the count copy, encode the scene (closing the
     /// timestamp batch when `timings` is given), submit, then map with this
     /// prepared scene's mode and active prefix. Call after `update_frame`
     /// and commit the view afterwards, as for `encode`.

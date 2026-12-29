@@ -722,7 +722,7 @@ pub(crate) fn compute(
     })
 }
 
-/// Count a frame that a host is about to record. [`FrameHost`](crate::frame::FrameHost) does.
+/// Count a frame that a host is about to record. [`RenderWorld`](crate::frame::RenderWorld) does.
 pub fn recording() {
     next_frame();
     if INSTALLED.load(Ordering::Acquire) {
@@ -750,7 +750,7 @@ fn find_finished() {
 }
 
 /// Between two frames, install what a reload prepared. True when the picture's shaders changed.
-/// [`FrameHost`](crate::frame::FrameHost) does.
+/// [`RenderWorld`](crate::frame::RenderWorld) does.
 pub fn install() -> bool {
     if !WAITING.swap(false, Ordering::AcqRel) {
         return false;

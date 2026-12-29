@@ -12,7 +12,7 @@ use thrum_render::{
     contribution::FeatureQuality as _,
     extract::{ExtractReport, RenderExtractor, RenderRow, SourceTick},
     pick::{PickAsk, PickedThing, Thing},
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticScene, SyntheticView},
 };
 
@@ -64,7 +64,7 @@ impl SceneSource<SourceTick> for Camera {
 
 struct Stage {
     device: wgpu::Device,
-    host: FrameHost<Ticking, Camera>,
+    host: RenderWorld<Ticking, Camera>,
     camera: Arc<Mutex<(SyntheticView, Post)>>,
     feed: WoodFeed,
 }
@@ -163,7 +163,7 @@ impl Stage {
             ..MaterialRecord::default()
         };
         let camera = Arc::new(Mutex::new((scene.view, None)));
-        let mut host = pollster::block_on(FrameHost::new(
+        let mut host = pollster::block_on(RenderWorld::new(
             &opened.capabilities,
             &opened.queue,
             FrameConfig {

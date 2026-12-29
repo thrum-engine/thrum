@@ -14,7 +14,7 @@ use crate::{
     pass_key::PassKey,
     present::SurfaceProfile,
     runtime::{
-        CaptureLimits, FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource, SurfaceOutput,
+        CaptureLimits, FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource, SurfaceOutput,
     },
     synthetic::{CaptureSource, FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
     timing::PassExecution,
@@ -369,7 +369,7 @@ impl SceneSource<SourceTick> for SunScene {
     }
 }
 
-type Host = FrameHost<StaticWorld, SunScene>;
+type Host = RenderWorld<StaticWorld, SunScene>;
 
 async fn host(gpu: &crate::test_device::Opened) -> Host {
     host_with_lighting(
@@ -404,7 +404,7 @@ async fn host_with_lighting(
         tick: 0,
     };
     let policy = SunScene(scene.view, lighting);
-    let mut host = FrameHost::new(
+    let mut host = RenderWorld::new(
         &gpu.capabilities,
         &gpu.queue,
         FrameConfig {

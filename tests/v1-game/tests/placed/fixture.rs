@@ -5,11 +5,11 @@ use thrum_cloud_model::{
     Directed, Parameters, PlacedLibrary, PlacedSlab, Shape, ShapeSource, State,
 };
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, encode_volume};
-use thrum_render::runtime::{FrameConfig, FrameHost, SurfaceOutput};
+use thrum_render::runtime::{FrameConfig, RenderWorld, SurfaceOutput};
 use thrum_test_support::{Opened, Scratch, progress::Pending};
 use v1_game::{CloudSelection, GameHost, GameScene, GameSetup, GameWorld, PlacedSky};
 
-pub(super) type Host = FrameHost<GameWorld, GameScene>;
+pub(super) type Host = RenderWorld<GameWorld, GameScene>;
 pub(super) const EXTENT: [u32; 2] = [96, 64];
 pub(super) const TEXEL: f64 = 80.0;
 const CENTRES: [[f64; 2]; 2] = [[20.0, -1_100.0], [0.0, -1_980.0]];

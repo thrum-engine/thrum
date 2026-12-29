@@ -1,8 +1,8 @@
 //! Sprite-specific preparation on the common frame executor.
 
 use super::{
-    DriveReport, FrameError, FrameHost, FrameSample, FrameTarget, FrameWorld, Instant,
-    PreparedRenderer, PreparedSample, SceneSource, SubmitFrame, SurfacePresenter, duration_ns_u32,
+    DriveReport, FrameError, FrameSample, FrameTarget, FrameWorld, Instant, PreparedRenderer,
+    PreparedSample, RenderWorld, SceneSource, SubmitFrame, SurfacePresenter, duration_ns_u32,
     preparation,
 };
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
 };
 use std::{sync::Arc, time::Duration};
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Replace the prepared 2D sprite scene and optional interface on the existing device and
     /// surface between two frames, keeping the device, queue and presenter intact.
     ///
@@ -38,7 +38,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             &capabilities,
             &self.queue,
             sprites,
-            self.render_extent,
+            self.active.render_extent,
             self.presenter.as_ref().map(SurfacePresenter::profile),
             prepared_interface
                 .as_deref()
@@ -46,13 +46,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         )
         .await?;
         preparation::bind_presenter(&gpu.prepared, &mut gpu.slots, self.presenter.as_ref())?;
-        self.retired_slots
-            .extend(std::mem::replace(&mut self.slots, gpu.slots));
+        self.active
+            .retired_slots
+            .extend(std::mem::replace(&mut self.active.slots, gpu.slots));
         self.prepared = gpu.prepared;
-        self.interface = prepared_interface;
-        self.last_view_source = None;
+        self.active.interface = prepared_interface;
+        self.active.last_view_source = None;
         self.extractor.invalidate_history();
-        self.history_reset_pending = super::ViewDiscontinuity::CameraCut;
+        self.active.history_reset_pending = super::ViewDiscontinuity::CameraCut;
         self.upload_reset_pending = true;
         self.visual_owner = Arc::new(());
         Ok(())
@@ -101,9 +102,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let slots = preparation::prepare_capture_slots(
             &self.prepared,
             &self.queue,
-            self.render_extent,
+            self.active.render_extent,
             self.destination(),
-            self.slots[0].target.capture_source(),
+            self.active.slots[0].target.capture_source(),
         )
         .and_then(|mut slots| {
             preparation::bind_presenter(&self.prepared, &mut slots, self.presenter.as_ref())?;
@@ -111,7 +112,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         });
         match slots {
             Ok(slots) => {
-                self.slots = slots;
+                self.active.slots = slots;
                 self.visual_owner = Arc::new(());
                 Ok(())
             }
@@ -144,7 +145,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let PreparedRenderer::TwoD(prepared) = &mut self.prepared else {
             unreachable!()
         };
-        let FrameTarget::TwoD(target) = &mut self.slots[slot_index].target else {
+        let FrameTarget::TwoD(target) = &mut self.active.slots[slot_index].target else {
             unreachable!()
         };
         let sprites =
@@ -175,7 +176,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 platform_target: self.platform_target,
                 lead_status: self.lead_status,
                 submission_order: 0,
-                render_extent: self.render_extent,
+                render_extent: self.active.render_extent,
                 output: self.frame_output(),
                 governor: None,
                 history_identity: [0; 2],
@@ -239,9 +240,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             self.source.extract_sprites(sink, &snapshot.page);
         });
         drop(snapshot);
-        let mut target =
-            SpriteTarget::prepare(prepared, self.render_extent, CaptureSource::Sdr, None)
-                .map_err(|error| FrameError::gpu("capture sprite target", error))?;
+        let mut target = SpriteTarget::prepare(
+            prepared,
+            self.active.render_extent,
+            CaptureSource::Sdr,
+            None,
+        )
+        .map_err(|error| FrameError::gpu("capture sprite target", error))?;
         let frame = self.source.sprite_picture(source, 1.0, target.extent)?;
         let upload = prepared
             .upload(&self.queue, &mut target, frame, 1.0, false)
@@ -250,7 +255,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             .dropped_capture_rows
             .saturating_add(u64::from(upload.dropped));
         // The interface belongs to this sampled picture, not the preceding picture.
-        self.update_interface(Some(self.render_extent), None)?;
+        self.update_interface(Some(self.active.render_extent), None)?;
         let PreparedRenderer::TwoD(prepared) = &self.prepared else {
             unreachable!()
         };
@@ -276,7 +281,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 self.contribution.as_deref_mut(),
                 None,
                 time,
-                self.interface.as_deref(),
+                self.active.interface.as_deref(),
             )
             .map_err(|error| FrameError::gpu("capture sprite encode", error))?;
         let submitted = self.queue.submit([encoder.finish()]);

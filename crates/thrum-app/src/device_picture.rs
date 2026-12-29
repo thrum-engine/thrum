@@ -8,7 +8,7 @@ use thrum_render::{
     error::RenderError,
     governor::{DisplayRecord, ThermalState},
     look::{Look, Sampling},
-    runtime::{FrameHost, FrameWorld, SceneSource},
+    runtime::{FrameWorld, RenderWorld, SceneSource},
     synthetic::{Reconstruction, SyntheticView},
 };
 
@@ -31,7 +31,7 @@ pub const FAR_M: f32 = 30_000.0;
 pub fn govern<W: FrameWorld, V: SceneSource<W::Page>>(
     look: &Look,
     reconstruction: Reconstruction,
-    host: &mut FrameHost<W, V>,
+    host: &mut RenderWorld<W, V>,
 ) -> Result<(), GameError> {
     let display = DisplayRecord {
         interval: Duration::from_secs_f64(1.0 / 60.0),

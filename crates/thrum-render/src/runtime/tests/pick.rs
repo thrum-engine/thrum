@@ -45,12 +45,12 @@ impl FrameWorld for Ticking {
     }
 }
 
-fn draw(host: &mut FrameHost<Ticking, StaticScene>) {
+fn draw(host: &mut RenderWorld<Ticking, StaticScene>) {
     let report = host.drive(Duration::ZERO, None).expect("a picture");
     assert!(report.submitted);
 }
 
-fn ask(host: &mut FrameHost<Ticking, StaticScene>, pixel: [u32; 2]) -> Picked {
+fn ask(host: &mut RenderWorld<Ticking, StaticScene>, pixel: [u32; 2]) -> Picked {
     host.ask_pick(PickAsk {
         id: 4,
         pixel,
@@ -98,7 +98,7 @@ fn a_pixel_names_the_row_that_drew_it_and_an_unasked_picture_makes_nothing() {
             render_extent: [160, 90],
         };
         let scene = SyntheticScene::grid(1).expect("one row");
-        let mut host = FrameHost::new(
+        let mut host = RenderWorld::new(
             &capabilities,
             &queue,
             config,
@@ -116,7 +116,7 @@ fn a_pixel_names_the_row_that_drew_it_and_an_unasked_picture_makes_nothing() {
                 .expect("the picture's end");
         }
         assert!(
-            host.pick.flying.is_none() && host.pick.scratch.is_empty(),
+            host.active.pick.flying.is_none() && host.active.pick.scratch.is_empty(),
             "nobody asked"
         );
         let middle = ask(&mut host, [80, 45]);

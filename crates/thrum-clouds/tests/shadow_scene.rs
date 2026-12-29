@@ -4,7 +4,7 @@ use std::time::Duration;
 use thrum_clouds::{Shade, WeatherInput};
 use thrum_render::{
     capabilities::DeviceContext,
-    runtime::{FrameConfig, FrameHost},
+    runtime::{FrameConfig, RenderWorld},
 };
 
 pub(super) async fn prepare(
@@ -13,7 +13,7 @@ pub(super) async fn prepare(
     ground: u32,
     config: FrameConfig,
     view_volume: bool,
-) -> FrameHost<World, Source> {
+) -> RenderWorld<World, Source> {
     let view = thrum_render::synthetic::SyntheticView::perspective(
         [0.0, 40.0, 0.0],
         [0.0, 100.0, -300.0],
@@ -44,7 +44,7 @@ pub(super) async fn host(
     shade: Shade,
     ground: u32,
     view_volume: bool,
-) -> FrameHost<World, Source> {
+) -> RenderWorld<World, Source> {
     let format = wgpu::TextureFormat::Bgra8Unorm;
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("shadow capability presentation"),

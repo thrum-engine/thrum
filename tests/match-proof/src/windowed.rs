@@ -18,7 +18,7 @@ use thrum_core::{
     sim::{DrivenAdvance, DrivenWorld, PublicationPage, SnapshotId, WorldDriver, WorldPublication},
 };
 use thrum_network::session::{Client, ClientState, Playout, Settings, World};
-use thrum_render::runtime::FrameHost;
+use thrum_render::runtime::RenderWorld;
 use thrum_transport::{Profile, Ticket};
 
 use crate::world::{CrowdWorld, NoActions};
@@ -26,7 +26,7 @@ use crate::world::{CrowdWorld, NoActions};
 const CAP: NonZeroU32 = NonZeroU32::new(8).expect("catch-up cap");
 const BODIES: u32 = 2_000;
 
-type Host = FrameHost<DrivenWorld<Driver>, CrowdScene>;
+type Host = RenderWorld<DrivenWorld<Driver>, CrowdScene>;
 
 struct WindowMatch {
     controls: Controls,

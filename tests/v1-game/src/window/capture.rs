@@ -2412,7 +2412,7 @@ pub(super) fn prepare_route(
 }
 
 fn apply_ray_tier<W, V>(
-    host: &mut thrum_render::runtime::FrameHost<W, V>,
+    host: &mut thrum_render::runtime::RenderWorld<W, V>,
     tier: usize,
 ) -> Result<(), String>
 where

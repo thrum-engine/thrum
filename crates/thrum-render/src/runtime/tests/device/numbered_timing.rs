@@ -8,7 +8,7 @@ use crate::{
     frame::TargetLeadStatus,
     governor::{DisplayRecord, ThermalState, TimingSource},
     runtime::{
-        AdvancedFrame, FrameConfig, FrameError, FrameHost, FrameSample, NumberedFrameAdmission,
+        AdvancedFrame, FrameConfig, FrameError, FrameSample, NumberedFrameAdmission, RenderWorld,
         SceneFrame, SceneSource, SurfaceOutput,
     },
     synthetic::{FrameLighting, Reconstruction, SyntheticScene},
@@ -53,7 +53,7 @@ impl SceneSource<SourceTick> for NumberedScene {
 }
 
 #[cfg(target_os = "macos")]
-type Host = FrameHost<StaticWorld, NumberedScene>;
+type Host = RenderWorld<StaticWorld, NumberedScene>;
 
 #[cfg(target_os = "macos")]
 async fn governed(caps: &DeviceContext, queue: &wgpu::Queue, metalfx: bool) -> Host {
@@ -179,7 +179,7 @@ fn submit(host: &mut Host, request: u64, view: &wgpu::TextureView, extent: [u32;
 
 #[cfg(target_os = "macos")]
 fn hold_deferred(host: &mut Host, slot: usize) -> timing_test::HeldMapping {
-    let deferred = host.slots[slot].deferred_timing.as_mut().unwrap();
+    let deferred = host.active.slots[slot].deferred_timing.as_mut().unwrap();
     timing_test::hold_mapping(&mut deferred.batch.queries)
 }
 
@@ -238,7 +238,7 @@ thrum_test_support::macos_gpu_test! {
             let extent = [target::SIZE; 2];
             let drawable = target::new(&host.device, target::Depth::Without);
             let view = &drawable.colour.view;
-            let target = host.slots[0].target.output_view().clone();
+            let target = host.active.slots[0].target.output_view().clone();
             assert_eq!(submit(&mut host, 1, view, extent), 0);
             assert_eq!(submit(&mut host, 2, view, extent), 1);
             capacity(&host, 2, 2, false);
@@ -250,7 +250,7 @@ thrum_test_support::macos_gpu_test! {
             assert_eq!(native.completed, 2);
             assert!(native.twin.is_none());
             assert!(matches!(
-                host.slots[0]
+                host.active.slots[0]
                     .deferred_sample()
                     .unwrap()
                     .native_segment
@@ -263,7 +263,7 @@ thrum_test_support::macos_gpu_test! {
             capacity(&host, 2, 0, true);
             wait_queue(&host);
             assert!(timing_test::mapping_ready(
-                &host.slots[1]
+                &host.active.slots[1]
                     .deferred_timing
                     .as_ref()
                     .unwrap()
@@ -279,9 +279,9 @@ thrum_test_support::macos_gpu_test! {
             assert!(host.last_governor_order().is_none());
 
             assert_eq!(submit(&mut host, 3, view, extent), 2);
-            assert_eq!(host.slots[0].target.output_view(), &target);
+            assert_eq!(host.active.slots[0].target.output_view(), &target);
             assert_eq!(host.frame_slot_observations()[0].unwrap().submission, 2);
-            assert_eq!(host.slots[0].deferred_sample().unwrap().submission_order, 0);
+            assert_eq!(host.active.slots[0].deferred_sample().unwrap().submission_order, 0);
             capacity(&host, 3, 1, true);
             let now = Duration::from_millis(4);
             host.governor_display_tick(now, 4);
@@ -297,7 +297,7 @@ thrum_test_support::macos_gpu_test! {
             assert_eq!(host.last_submission(), Some(2));
 
             resolve_completed_renders(&mut host);
-            let third = timing_test::hold_mapping(&mut host.slots[0].timing.queries);
+            let third = timing_test::hold_mapping(&mut host.active.slots[0].timing.queries);
             wait_queue(&host);
             third.deliver(false);
             capacity(&host, 3, 0, true);
@@ -363,7 +363,7 @@ thrum_test_support::macos_gpu_test! {
 
             assert_eq!(submit(&mut host, 3, view, extent), 2);
             resolve_completed_renders(&mut host);
-            let third = timing_test::hold_mapping(&mut host.slots[0].timing.queries);
+            let third = timing_test::hold_mapping(&mut host.active.slots[0].timing.queries);
             wait_queue(&host);
             first.deliver(true);
             report(&mut host, 0, generation, true);
@@ -378,7 +378,7 @@ thrum_test_support::macos_gpu_test! {
             capacity(&host, 2, 0, true);
 
             assert_eq!(submit(&mut host, 5, view, extent), 4);
-            assert_eq!(host.slots[0].deferred_sample().unwrap().submission_order, 2);
+            assert_eq!(host.active.slots[0].deferred_sample().unwrap().submission_order, 2);
             let now = Duration::from_millis(6);
             host.governor_display_tick(now, 6);
             let rejected = host.advance(now).unwrap();
@@ -424,13 +424,13 @@ thrum_test_support::macos_gpu_test! {
             let extent = [target::SIZE; 2];
             let drawable = target::new(&host.device, target::Depth::Without);
             let view = &drawable.colour.view;
-            assert!(!host.slots[0].timing.queries.is_enabled());
+            assert!(!host.active.slots[0].timing.queries.is_enabled());
             assert_eq!(submit(&mut host, 1, view, extent), 0);
             assert_eq!(submit(&mut host, 2, view, extent), 1);
             wait_queue(&host);
 
             // Hold the host's observation of submission 0, not its GPU work.
-            let oldest = Arc::clone(&host.slots[0].render_done);
+            let oldest = Arc::clone(&host.active.slots[0].render_done);
             assert!(oldest.swap(false, Ordering::AcqRel));
             assert!(host.poll_completed().unwrap().is_none());
             capacity(&host, 2, 1, true);
@@ -476,14 +476,14 @@ thrum_test_support::macos_gpu_test! {
             let drawable = target::new(&host.device, target::Depth::Without);
             let view = &drawable.colour.view;
             let resized_view = resized_drawable(&host.device, new_extent);
-            let old_target = host.slots[0].target.output_view().clone();
+            let old_target = host.active.slots[0].target.output_view().clone();
             assert_eq!(submit(&mut host, 1, view, old_extent), 0);
             resolve_completed_renders(&mut host);
             let retired = hold_deferred(&mut host, 0);
             assert_eq!(submit(&mut host, 2, view, old_extent), 1);
             assert!(host.publish_extent(replacement));
-            assert_ne!(host.slots[0].target.output_view(), &old_target);
-            assert_eq!(host.retired_slots.len(), 2);
+            assert_ne!(host.active.slots[0].target.output_view(), &old_target);
+            assert_eq!(host.active.retired_slots.len(), 2);
             capacity(&host, 2, 1, true);
             assert_eq!(submit(&mut host, 3, &resized_view, new_extent), 2);
             capacity(&host, 3, 2, false);
@@ -502,7 +502,7 @@ thrum_test_support::macos_gpu_test! {
                 None,
                 "old marks are excluded from the successor window"
             );
-            assert!(host.retired_slots.is_empty());
+            assert!(host.active.retired_slots.is_empty());
             assert!(host.take_completed().is_none());
             assert_eq!(host.dropped_reports(), 0);
 
@@ -548,7 +548,7 @@ async fn replace_device_with_reports_pending(
     assert_eq!(host.timing_stats().published, before_loss.published);
     assert!(host.last_submitted_clock().is_none());
     assert!(host.take_completed().is_none());
-    assert!(host.history_reset_pending.resets_history());
+    assert!(host.active.history_reset_pending.resets_history());
 
     let drawable = target::new(&host.device, target::Depth::Without);
     let view = &drawable.colour.view;

@@ -1,7 +1,7 @@
 //! The dev link queues source only. Validate and promote at the host's next
 //! frame boundary, including the browser's asynchronous error-scope result.
 
-use super::{FrameHost, Source, World, shades::Files};
+use super::{RenderWorld, Source, World, shades::Files};
 use std::collections::BTreeMap;
 use std::task::Poll;
 use thrum_render::{
@@ -49,7 +49,7 @@ impl Update {
     }
 }
 
-pub(super) fn apply(host: &mut FrameHost<World, Source>) {
+pub(super) fn apply(host: &mut RenderWorld<World, Source>) {
     let capabilities = host.device_capabilities().clone();
     let source = host.continuous_source_mut();
     let mut candidate = if let Some(active) = source.assets.pending_shader.take() {

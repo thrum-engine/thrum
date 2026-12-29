@@ -214,7 +214,7 @@ impl SyntheticView {
     }
 
     /// Select a labelled stateful copy/select diagnostic before preparation.
-    /// Requires the FrameHost coordinator; ordinary scene baselines leave it off.
+    /// Requires the RenderWorld coordinator; ordinary scene baselines leave it off.
     #[must_use]
     pub fn with_native_witness(mut self, selection: super::NativeWitness) -> Self {
         self.native_witness = selection;

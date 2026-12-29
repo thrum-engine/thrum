@@ -24,7 +24,7 @@ use thrum_asset_gpu::{
 use thrum_render::{
     capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticScene, SyntheticView},
 };
 
@@ -85,7 +85,7 @@ impl Pose {
 
 /// One way of drawing the scene: its host, and what a pose moves.
 struct Arm {
-    host: FrameHost<World, Lit>,
+    host: RenderWorld<World, Lit>,
     look: Look,
     culling: FoliageCulling,
     wind: FoliageWind,
@@ -107,7 +107,7 @@ impl Arm {
         scene.view = view;
         scene.sun_shadows = true;
         scene.instances[0].deactivate();
-        let host = pollster::block_on(FrameHost::new(
+        let host = pollster::block_on(RenderWorld::new(
             caps,
             queue,
             FrameConfig {

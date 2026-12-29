@@ -335,7 +335,7 @@ impl GameSetup {
 
 /// Prepared V1 game held by the engine's frame host, whose world clock and frame executor belong
 /// to the engine.
-pub(crate) type Runtime = runtime::FrameHost<GameWorld, GameScene>;
+pub(crate) type Runtime = runtime::RenderWorld<GameWorld, GameScene>;
 
 impl GameSetup {
     /// Prepare the selected content on the engine's frame host, from the platform's capability

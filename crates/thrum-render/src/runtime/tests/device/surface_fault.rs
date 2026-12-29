@@ -13,7 +13,7 @@ async fn sprite_host(capabilities: &DeviceContext, queue: &wgpu::Queue) -> Host 
         tick: 0,
         timeline: 3,
     };
-    FrameHost::new_2d(
+    RenderWorld::new_2d(
         capabilities,
         queue,
         FrameConfig {
@@ -88,7 +88,7 @@ fn surface_encode_faults_reach_both_routes_and_completed_samples() {
                             SurfacePresenter::prepare(&capabilities, profile.extent, profile)
                                 .await
                                 .unwrap();
-                        let binding = match &host.slots[0].target {
+                        let binding = match &host.active.slots[0].target {
                             FrameTarget::TwoD(target) => old_presenter.bind_output(
                                 device,
                                 capabilities.generation(),
@@ -98,7 +98,7 @@ fn surface_encode_faults_reach_both_routes_and_completed_samples() {
                                 old_presenter.bind_target(device, target)
                             }
                         };
-                        host.slots[0].presentation = Some(binding.expect("retired binding"));
+                        host.active.slots[0].presentation = Some(binding.expect("retired binding"));
                         profile.extent
                     }
                     SurfaceFault::ExtentMismatch => [profile.extent[0] / 2, profile.extent[1]],
@@ -113,7 +113,7 @@ fn surface_encode_faults_reach_both_routes_and_completed_samples() {
                             GpuTimings::new(&capabilities, &queue, u32::try_from(passes).unwrap())
                                 .unwrap();
                         assert!(queries.is_enabled(), "Metal timestamp queries required");
-                        host.slots[0].timing.queries = queries;
+                        host.active.slots[0].timing.queries = queries;
                         profile.extent
                     }
                     _ => unreachable!(),

@@ -6,14 +6,14 @@ use thrum_asset_gpu::rows::CookedRows;
 use thrum_cook::{CookConfig, Cooker, Durability, Quality};
 use thrum_render::{
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameHost},
+    runtime::{FrameConfig, RenderWorld},
 };
 use thrum_test_support::{Opened, Scratch};
 use v1_game::{GameHost, GameScene, GameSetup, GameWorld};
 
 pub(crate) const EXTENT: [u32; 2] = [288, 162];
 
-pub(crate) type Host = FrameHost<GameWorld, GameScene>;
+pub(crate) type Host = RenderWorld<GameWorld, GameScene>;
 
 pub(crate) fn open(label: &str) -> Option<Opened> {
     thrum_test_support::open(

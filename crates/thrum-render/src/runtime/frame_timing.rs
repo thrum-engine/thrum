@@ -2,8 +2,8 @@
 
 use super::completion::{pop_report_before_pending, retain_sample};
 use super::{
-    AdmissionEvent, FrameHost, FrameSample, FrameSlot, FrameTarget, FrameTimingBatch, FrameWorld,
-    IN_FLIGHT, PreparedRenderer, SceneSource, SlotState,
+    AdmissionEvent, FrameSample, FrameSlot, FrameTarget, FrameTimingBatch, FrameWorld, IN_FLIGHT,
+    PreparedRenderer, RenderWorld, SceneSource, SlotState,
 };
 use std::sync::Arc;
 
@@ -47,7 +47,7 @@ use crate::{
     timing::{FrameCounters, TimingError, TimingFrame, TimingRecords, TimingRefusal, TimingStats},
 };
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Select bounded report admission for the governed Mac 3D numbered window.
     /// Select before submitting frames. Returns false without a governed presenter
     /// or if old submissions are pending. The selection survives replacement.
@@ -61,7 +61,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         }
         // Even successive extent switches can retain at most one slot per pending
         // report. Prepare room now rather than grow the list on a busy switch.
-        self.retired_slots.reserve(NUMBERED_REPORT_LIMIT);
+        self.active.retired_slots.reserve(NUMBERED_REPORT_LIMIT);
         self.numbered_frame_timing = true;
         true
     }
@@ -75,7 +75,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         submission: u64,
     ) -> Option<crate::timing::held_mapping::HeldMapping> {
         (self.numbered_frame_timing).then_some(())?;
-        self.slots.iter_mut().find_map(|slot| {
+        self.active.slots.iter_mut().find_map(|slot| {
             let deferred = slot.deferred_timing.as_mut()?;
             (deferred.sample.as_ref()?.submission_order == submission)
                 .then(|| crate::timing::held_mapping::hold_mapping(&mut deferred.batch.queries))
@@ -93,7 +93,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     fn numbered_admission(&self) -> NumberedFrameAdmission {
         let mut pending_reports = 0;
         let mut rendering = 0;
-        for slot in self.slots.iter().chain(&self.retired_slots) {
+        for slot in self.active.slots.iter().chain(&self.active.retired_slots) {
             pending_reports += slot.samples().count();
             rendering += usize::from(matches!(slot.state, SlotState::Rendering(_)));
         }
@@ -111,6 +111,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             return None;
         }
         let mut free = self
+            .active
             .slots
             .iter()
             .enumerate()
@@ -129,9 +130,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     /// slots can still own an earlier submission whose report is unavailable.
     pub fn take_completed(&mut self) -> Option<FrameSample> {
         let oldest_pending = self
+            .active
             .slots
             .iter()
-            .chain(&self.retired_slots)
+            .chain(&self.active.retired_slots)
             .flat_map(FrameSlot::samples)
             .map(|sample| sample.submission_order)
             .min();
@@ -164,9 +166,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     pub fn timing_stats(&self) -> TimingStats {
         let mut stats = self.timing_stats;
         stats.pending = self
+            .active
             .slots
             .iter()
-            .chain(&self.retired_slots)
+            .chain(&self.active.retired_slots)
             .flat_map(FrameSlot::pending_timing_batches)
             .count();
         stats
@@ -174,9 +177,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
 
     pub(super) fn retire_device_timings(&mut self) {
         for _ in self
+            .active
             .slots
             .iter()
-            .chain(&self.retired_slots)
+            .chain(&self.active.retired_slots)
             .flat_map(FrameSlot::pending_timing_batches)
         {
             self.timing_stats.refuse(TimingRefusal::RetiredDevice);
@@ -188,9 +192,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let mut oldest_pending: Option<u64> = None;
         let mut pending_capacity = 0;
         for (frame, batch) in self
+            .active
             .slots
             .iter()
-            .chain(&self.retired_slots)
+            .chain(&self.active.retired_slots)
             .flat_map(FrameSlot::pending_timing_batches)
         {
             pending_capacity += batch.queries.capacity() as usize;
@@ -208,14 +213,15 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         // can differ. Validate the earlier batch first so that if a pair
         // appears twice, it is the later submission that refuses it.
         let numbered = self.numbered_frame_timing;
-        let current = self.slots.len();
+        let current = self.active.slots.len();
         if self.admission.report_collection_held {
             return;
         }
         while let Some((_, deferred, (index, slot))) = self
+            .active
             .slots
             .iter_mut()
-            .chain(&mut self.retired_slots)
+            .chain(&mut self.active.retired_slots)
             .enumerate()
             .filter_map(|(index, slot)| {
                 let (order, deferred) = slot.oldest_report(numbered)?;
@@ -699,7 +705,7 @@ pub struct FrameSlotPoll {
 }
 
 #[cfg(target_os = "macos")]
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Enable bounded, opt-in host slot diagnostics for the active device.
     pub fn observe_slot_polls(&mut self) {
         self.slot_polls = Some(Vec::with_capacity(8));
@@ -709,7 +715,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     #[must_use]
     pub fn frame_slot_observations(&self) -> [Option<FrameSlotObservation>; IN_FLIGHT] {
         std::array::from_fn(|index| {
-            let slot = self.slots.get(index)?;
+            let slot = self.active.slots.get(index)?;
             let sample = slot.active_sample()?;
             Some(FrameSlotObservation {
                 submission: sample.submission_order,

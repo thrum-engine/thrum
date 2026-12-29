@@ -22,7 +22,7 @@ use thrum_render::{
     contribution::{
         ContributionFrame, ContributionPasses, FeatureEntry, FeatureTable, SceneSurface,
     },
-    runtime::{FrameConfig, FrameError, FrameHost, SurfaceOutput},
+    runtime::{FrameConfig, FrameError, RenderWorld, SurfaceOutput},
     synthetic::SyntheticView,
     synthetic::{FrameLighting, SyntheticScene},
 };
@@ -138,7 +138,7 @@ pub(crate) fn render(
     state: &State,
     elevation: f32,
 ) -> (
-    FrameHost<World, Source>,
+    RenderWorld<World, Source>,
     GroundProducts,
     EnvironmentProducts,
 ) {
@@ -152,7 +152,7 @@ pub(crate) fn render_from_height(
     elevation: f32,
     eye_y: f32,
 ) -> (
-    FrameHost<World, Source>,
+    RenderWorld<World, Source>,
     GroundProducts,
     EnvironmentProducts,
 ) {
@@ -172,7 +172,7 @@ pub(crate) fn render_ground(
     eye_y: f32,
     depth_writer: Option<Box<dyn FeatureEntry>>,
 ) -> (
-    FrameHost<World, Source>,
+    RenderWorld<World, Source>,
     thrum_clouds::WeatherInput,
     EnvironmentProducts,
 ) {
@@ -198,7 +198,7 @@ pub(crate) fn render_layer(
     kind: Type,
     depth_writer: Option<Box<dyn FeatureEntry>>,
 ) -> (
-    FrameHost<World, Source>,
+    RenderWorld<World, Source>,
     thrum_clouds::WeatherInput,
     EnvironmentProducts,
 ) {
@@ -385,7 +385,7 @@ async fn prepare_ground(
     sun: [f32; 3],
     contribution: Box<dyn FeatureEntry>,
     sun_provider: SunOpticalDepth,
-) -> FrameHost<World, Source> {
+) -> RenderWorld<World, Source> {
     let mut scene = SyntheticScene::grid(1).expect("fixture scene");
     scene.view = *view;
     scene.sun_optical_depth = Some(sun_provider);
@@ -393,7 +393,7 @@ async fn prepare_ground(
         .expect("physical light")
         .with_view_volume_medium(1);
     let extent = [32, 16];
-    let mut host = Box::pin(FrameHost::new_preparing(
+    let mut host = Box::pin(RenderWorld::new_preparing(
         caps,
         queue,
         FrameConfig {

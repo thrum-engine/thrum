@@ -7,7 +7,7 @@ use thrum_asset_gpu::{
     CookedAssets, CookedConfig, CookedStats, Drawn, MeshPlacement, await_drawn, rows::CookedRows,
 };
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
-use thrum_render::runtime::{FrameConfig, FrameHost, PreparedVisual, VisualPrepareInputs};
+use thrum_render::runtime::{FrameConfig, PreparedVisual, RenderWorld, VisualPrepareInputs};
 use thrum_render::synthetic::mesh_rows::{MeshRowError, MeshRowGeometry};
 use thrum_render::synthetic::{FrameLighting, PhotometricEnvironment};
 use thrum_render::{capabilities::DeviceContext, synthetic::CullMode};
@@ -19,7 +19,7 @@ const EXTENT: [u32; 2] = [320, 180];
 /// each test in a process of its own, where nothing else takes this lock.
 static CASES: Mutex<()> = Mutex::new(());
 type Stats = Arc<Mutex<CookedStats>>;
-type Host = FrameHost<GameWorld, GameScene>;
+type Host = RenderWorld<GameWorld, GameScene>;
 
 struct Scratch(std::path::PathBuf);
 impl Scratch {

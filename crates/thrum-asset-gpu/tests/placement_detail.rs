@@ -15,7 +15,7 @@ use thrum_asset_gpu::{
     PlacementProducts, RemoteFeed, await_drawn,
 };
 use thrum_cook::{Cas, CookConfig, Cooker, Durability, Quality, demo};
-use thrum_render::runtime::FrameHost;
+use thrum_render::runtime::RenderWorld;
 use thrum_test_support::{Opened, Restriction, Scratch, wait};
 
 const BASE: &str = "textures/base";
@@ -301,7 +301,7 @@ fn apple_and_portable_share_one_detail_image_and_absence_costs_no_detail_upload(
 }
 
 fn refused(
-    host: &mut FrameHost<World, Source>,
+    host: &mut RenderWorld<World, Source>,
     stats: &Mutex<CookedStats>,
     head: Head,
     reason: &str,
@@ -320,7 +320,7 @@ fn refused(
 }
 
 fn discard_then_submit(
-    host: &mut FrameHost<World, Source>,
+    host: &mut RenderWorld<World, Source>,
     stats: &Mutex<CookedStats>,
     old: (Head, PlacementProducts, u64),
     new: (Head, PlacementProducts, u64),

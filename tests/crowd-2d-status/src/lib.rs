@@ -9,7 +9,7 @@ use thrum_controls::Controls;
 use thrum_core::sim::PublicationPage;
 use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameError, RenderWorld, SceneFrame, SceneSource},
     sprite::{SpriteFrame, SpriteSink},
     synthetic::FrameLighting,
 };
@@ -87,7 +87,7 @@ impl StatusScene {
 }
 
 /// Frame host used by all three platforms.
-pub type Host = FrameHost<CrowdWorld, StatusScene>;
+pub type Host = RenderWorld<CrowdWorld, StatusScene>;
 
 /// Prepare the same 2D scene on a shell's selected device.
 ///

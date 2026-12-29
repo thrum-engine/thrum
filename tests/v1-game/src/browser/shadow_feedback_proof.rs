@@ -16,7 +16,7 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     governor::{DisplayRecord, ThermalState},
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{
         CullMode, FrameLighting, SyntheticLight, SyntheticMeshChoice, SyntheticMeshes,
         SyntheticScene, SyntheticView,
@@ -447,7 +447,7 @@ struct Run {
 
 /// Run one host through `cases`, `frames` callbacks each, then drain.
 async fn run_cases(
-    host: &mut FrameHost<StillWorld, ProofSource>,
+    host: &mut RenderWorld<StillWorld, ProofSource>,
     device: &wgpu::Device,
     understory: &Cell<Cards>,
     cases: &[&str],
@@ -461,7 +461,7 @@ async fn run_cases(
     // Samples are attributed to the case of their submission, not their arrival.
     let mut case_of = std::collections::BTreeMap::<u64, String>::new();
     let mut origin = None;
-    let collect = |host: &mut FrameHost<StillWorld, ProofSource>,
+    let collect = |host: &mut RenderWorld<StillWorld, ProofSource>,
                    case_of: &std::collections::BTreeMap<u64, String>,
                    run: &mut Run|
      -> Result<(), JsValue> {
@@ -514,8 +514,8 @@ async fn proof_host(
     queue: &wgpu::Queue,
     (sun_shadows, culled): (bool, bool),
     understory: Rc<Cell<Cards>>,
-) -> Result<FrameHost<StillWorld, ProofSource>, JsValue> {
-    let mut host = FrameHost::new(
+) -> Result<RenderWorld<StillWorld, ProofSource>, JsValue> {
+    let mut host = RenderWorld::new(
         capabilities,
         queue,
         FrameConfig {
@@ -546,7 +546,7 @@ async fn proof_host(
     Ok(host)
 }
 
-fn host_json(host: &mut FrameHost<StillWorld, ProofSource>, governed: bool, run: &Run) -> Value {
+fn host_json(host: &mut RenderWorld<StillWorld, ProofSource>, governed: bool, run: &Run) -> Value {
     let (events, dropped) = host.take_admission_trace().unwrap_or_default();
     json!({
         "governed": governed,

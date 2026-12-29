@@ -11,14 +11,14 @@ use thrum_asset_gpu::{CookedAssets, CookedDrawPath, CookedStats, draw_probe::Sha
 #[cfg(target_os = "macos")]
 use thrum_render::{
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameHost, FrameSample, SubmittedImage, SurfaceOutput},
+    runtime::{FrameConfig, FrameSample, RenderWorld, SubmittedImage, SurfaceOutput},
     synthetic::CaptureSource,
 };
 #[cfg(target_os = "macos")]
 use v1_game::{CameraRoute, GameHost, GameScene, GameWorld};
 
 #[cfg(target_os = "macos")]
-type Host = FrameHost<GameWorld, GameScene>;
+type Host = RenderWorld<GameWorld, GameScene>;
 
 #[cfg(target_os = "macos")]
 use super::support::{Gpu, read_buffer};

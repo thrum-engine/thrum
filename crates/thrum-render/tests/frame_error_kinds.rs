@@ -7,7 +7,7 @@ use thrum_render::{
     capabilities::DeviceContext,
     error::RenderError,
     extract::SourceTick,
-    runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneSource, SurfaceOutput},
+    runtime::{FrameConfig, FrameError, FrameWorld, RenderWorld, SceneSource, SurfaceOutput},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene},
 };
 
@@ -91,7 +91,7 @@ fn usage_world_and_gpu_faults_have_distinct_kinds() {
         render_extent: extent,
         surface: None,
     };
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &capabilities,
         &queue,
         config,
@@ -142,7 +142,7 @@ fn usage_world_and_gpu_faults_have_distinct_kinds() {
         },
     );
     let capabilities = DeviceContext::capture(&gpu.adapter, &restricted, 1);
-    let preparation = pollster::block_on(FrameHost::new(
+    let preparation = pollster::block_on(RenderWorld::new(
         &capabilities,
         &queue,
         config,

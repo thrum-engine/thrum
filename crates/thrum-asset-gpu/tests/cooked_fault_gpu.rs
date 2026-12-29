@@ -10,11 +10,11 @@ use thrum_asset_gpu::{
     MeshPlacement, STAGING_CHUNKS, await_drawn,
 };
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
-use thrum_render::runtime::{FrameConfig, FrameHost};
+use thrum_render::runtime::{FrameConfig, RenderWorld};
 use thrum_render::synthetic::{SyntheticScene, SyntheticView};
 use thrum_test_support::Scratch;
 
-type Host = FrameHost<World, Source>;
+type Host = RenderWorld<World, Source>;
 
 fn drive(
     host: &mut Host,
@@ -117,7 +117,7 @@ fn staging_fill_failure_frees_slot_retains_set_and_next_publication_recovers() {
         let mut scene = SyntheticScene::grid(1).expect("scene");
         scene.view = view;
         scene.instances[0].deactivate();
-        let mut host = FrameHost::new(
+        let mut host = RenderWorld::new(
             &capabilities,
             &queue,
             FrameConfig::offscreen([64; 2]),

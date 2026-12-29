@@ -10,7 +10,7 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
-        CaptureLimits, FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource,
+        CaptureLimits, FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource,
         SurfaceOutput,
     },
     synthetic::{
@@ -159,7 +159,7 @@ pub(super) fn film(
         view: &texture,
         extent,
     };
-    let mut host = pollster::block_on(Box::pin(FrameHost::new(
+    let mut host = pollster::block_on(Box::pin(RenderWorld::new(
         caps,
         queue,
         FrameConfig {
@@ -486,7 +486,7 @@ pub(super) fn a_made_up_picture_lies_between_two_that_are_drawn() {
         view: scene.view,
         held: None,
     };
-    let mut host = pollster::block_on(Box::pin(FrameHost::new(
+    let mut host = pollster::block_on(Box::pin(RenderWorld::new(
         &caps,
         &opened.queue,
         FrameConfig {
@@ -546,7 +546,7 @@ pub(super) fn a_made_up_picture_lies_between_two_that_are_drawn() {
         }
         last = Some(drawn);
     }
-    let held = |host: &FrameHost<_, _>| {
+    let held = |host: &RenderWorld<_, _>| {
         let accounts = host.memory();
         let mut parts = accounts.iter().flat_map(|account| &account.parts);
         parts.any(|(part, _)| part == "made-up pictures")

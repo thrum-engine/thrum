@@ -445,14 +445,14 @@ fn resources(runtime: &Offscreen<CrowdView>, device: &wgpu::Device) -> serde_jso
 /// the build counts them (`creation-counters`).
 #[cfg(not(feature = "creation-counters"))]
 fn creations(
-    _: &thrum_render::runtime::FrameHost<crowd_2d_view::CrowdWorld, crowd_2d_view::CrowdScene>,
+    _: &thrum_render::runtime::RenderWorld<crowd_2d_view::CrowdWorld, crowd_2d_view::CrowdScene>,
 ) -> serde_json::Value {
     serde_json::Value::Null
 }
 
 #[cfg(feature = "creation-counters")]
 fn creations(
-    host: &thrum_render::runtime::FrameHost<crowd_2d_view::CrowdWorld, crowd_2d_view::CrowdScene>,
+    host: &thrum_render::runtime::RenderWorld<crowd_2d_view::CrowdWorld, crowd_2d_view::CrowdScene>,
 ) -> serde_json::Value {
     use thrum_render::runtime::CreationPhase;
     let report = host.creation_report();

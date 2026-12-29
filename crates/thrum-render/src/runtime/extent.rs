@@ -1,7 +1,7 @@
 //! Coherent target-ring and surface transitions on the render owner.
 
 use super::{
-    FrameError, FrameHost, FrameOutput, FrameWorld, SceneSource, creation::CreationPhase,
+    FrameError, FrameOutput, FrameWorld, RenderWorld, SceneSource, creation::CreationPhase,
     preparation,
 };
 use crate::present::SurfacePresenter;
@@ -160,7 +160,7 @@ pub struct FrameExtent {
     pub revision: u64,
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Resolved output policy for the installed generation.
     #[must_use]
     pub fn frame_output(&self) -> FrameOutput {
@@ -168,7 +168,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             FrameOutput::native(
                 self.presenter
                     .as_ref()
-                    .map_or(self.render_extent, SurfacePresenter::extent),
+                    .map_or(self.active.render_extent, SurfacePresenter::extent),
             )
         })
     }
@@ -290,7 +290,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             source: if self.scene_kind() == super::SceneKind::TwoD {
                 self.sprite_capture_source_for_format(format)
             } else {
-                self.slots[0].target.capture_source()
+                self.active.slots[0].target.capture_source()
             },
             capture: self
                 .submitted_capture
@@ -330,14 +330,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         &mut self,
         mut candidate: PreparedExtent,
     ) -> bool {
-        if candidate.extent != self.render_extent || !self.admits_extent(&candidate) {
+        if candidate.extent != self.active.render_extent || !self.admits_extent(&candidate) {
             return false;
         }
         if let Some(prepared) = self.prepared.three_d() {
             let inputs = prepared.target_inputs();
             for slot in &mut candidate.slots {
                 slot.target
-                    .share_view_history(&inputs, &self.slots[0].target);
+                    .share_view_history(&inputs, &self.active.slots[0].target);
             }
         }
         self.take_extent(candidate, false)
@@ -348,8 +348,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         if !self.admits_extent(&candidate) {
             return false;
         }
-        let previous = std::mem::replace(&mut self.slots, candidate.slots);
-        self.retired_slots
+        let previous = std::mem::replace(&mut self.active.slots, candidate.slots);
+        self.active
+            .retired_slots
             .extend(previous.into_iter().filter(FrameSlot::is_pending));
         self.presenter = Some(candidate.presenter);
         self.surface_output_policy = candidate.output;
@@ -367,7 +368,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             self.prepared.set_effect_graph(graph);
         }
         self.switch_capture_extent(candidate.capture);
-        self.render_extent = candidate.extent;
+        self.active.render_extent = candidate.extent;
         self.presenter_generation += 1;
         self.visual_owner = Arc::new(());
         if reset_history {
@@ -403,7 +404,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             .presenter
             .as_ref()
             .ok_or(FrameError::InvalidState("host has no surface presenter"))?;
-        if extent == self.render_extent && extent == presenter.extent() {
+        if extent == self.active.render_extent && extent == presenter.extent() {
             return Ok(true);
         }
         if self.pending_frames() != 0 {
@@ -437,7 +438,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 return Ok(false);
             }
             self.presenter = Some(presenter);
-            self.render_extent = extent;
+            self.active.render_extent = extent;
             self.surface_output_policy = None;
             self.resize_drawable_capture();
             self.presenter_generation += 1;
@@ -485,9 +486,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         if !current() {
             return Ok(false);
         }
-        self.slots = slots;
+        self.active.slots = slots;
         self.presenter = Some(presenter);
-        self.render_extent = extent;
+        self.active.render_extent = extent;
         self.surface_output_policy = None;
         self.resize_drawable_capture();
         if let Some(view) = view {

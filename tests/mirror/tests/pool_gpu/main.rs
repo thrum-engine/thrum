@@ -54,7 +54,7 @@ mod draw {
         extract::{ExtractReport, RenderExtractor, SourceTick},
         present::SurfaceProfile,
         runtime::{
-            CaptureLimits, FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource,
+            CaptureLimits, FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource,
             SurfaceOutput,
         },
         synthetic::{CaptureSource, FrameLighting, OUTPUT_FORMAT, SyntheticScene, SyntheticView},
@@ -129,7 +129,7 @@ mod draw {
         scene.instances[0].deactivate();
         scene.sun_shadows = false;
         let mut host = Box::new(
-            Box::pin(FrameHost::new(
+            Box::pin(RenderWorld::new(
                 caps,
                 queue,
                 FrameConfig {

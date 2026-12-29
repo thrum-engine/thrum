@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 use thrum_asset_gpu::CookedStats;
-use thrum_render::runtime::{FrameConfig, FrameHost, FrameSample, SurfaceOutput};
+use thrum_render::runtime::{FrameConfig, FrameSample, RenderWorld, SurfaceOutput};
 use thrum_render::{
     capabilities::{DeviceRecipe, OpenedDevice},
     present::SurfaceProfile,
@@ -15,7 +15,7 @@ use thrum_render::{
 };
 use v1_game::{CameraRoute, GameHost, GameScene, GameWorld, RouteOverlay, SceneCamera};
 
-type Host = FrameHost<GameWorld, GameScene>;
+type Host = RenderWorld<GameWorld, GameScene>;
 type Residency = Arc<Mutex<CookedStats>>;
 
 fn complete(host: &mut Host, tick: u64) -> FrameSample {

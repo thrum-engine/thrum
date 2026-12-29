@@ -215,7 +215,7 @@ fn a_contribution_that_declares_nothing_adds_nothing_to_day_night_and_capture_gr
     use crate::support::{sprite_fixture as fixture, sprite_graph_snapshot};
     use thrum_render::{
         contribution::FeatureTable,
-        runtime::{CaptureLimits, FrameConfig, FrameHost},
+        runtime::{CaptureLimits, FrameConfig, RenderWorld},
         synthetic::{CaptureSource, CullMode, DisplayOverlay, Reconstruction},
     };
     use thrum_test_support::record::describe;
@@ -234,7 +234,7 @@ fn a_contribution_that_declares_nothing_adds_nothing_to_day_night_and_capture_gr
         let mut source = fixture::Scene::new(Vec::new(), 1);
         source.view = scene.view;
         source.lighting = Some(lighting);
-        let mut host = pollster::block_on(FrameHost::new(
+        let mut host = pollster::block_on(RenderWorld::new(
             &caps,
             &queue,
             FrameConfig {

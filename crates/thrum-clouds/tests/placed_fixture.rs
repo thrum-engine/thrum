@@ -12,7 +12,7 @@ use thrum_clouds::{
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, encode_volume};
 use thrum_render::{
     contribution::FeatureTable,
-    runtime::{FrameConfig, FrameHost, SurfaceOutput},
+    runtime::{FrameConfig, RenderWorld, SurfaceOutput},
 };
 use thrum_test_support::{Opened, Scratch};
 
@@ -179,7 +179,7 @@ impl Fixture {
         resident: bool,
         sun: [f32; 3],
     ) -> (
-        FrameHost<scene_fixture::World, scene_fixture::Source>,
+        RenderWorld<scene_fixture::World, scene_fixture::Source>,
         WeatherInput,
     ) {
         self.submit_at(gpu, range, sky, resident, sun, 0.0).await
@@ -194,7 +194,7 @@ impl Fixture {
         sun: [f32; 3],
         z: f32,
     ) -> (
-        FrameHost<scene_fixture::World, scene_fixture::Source>,
+        RenderWorld<scene_fixture::World, scene_fixture::Source>,
         WeatherInput,
     ) {
         let format = wgpu::TextureFormat::Bgra8Unorm;
@@ -349,7 +349,7 @@ pub(super) fn output(gpu: &Opened) -> wgpu::TextureView {
 
 pub(super) fn frame(
     gpu: &Opened,
-    host: &mut FrameHost<scene_fixture::World, scene_fixture::Source>,
+    host: &mut RenderWorld<scene_fixture::World, scene_fixture::Source>,
     output: &wgpu::TextureView,
     now: Duration,
 ) {

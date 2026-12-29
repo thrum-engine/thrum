@@ -1,13 +1,13 @@
 //! Record the identities and costs of the frame samples produced by the shared view.
 
 use serde_json::{Value, json};
-use thrum_render::runtime::{FrameError, FrameHost, FrameSample};
+use thrum_render::runtime::{FrameError, FrameSample, RenderWorld};
 
 use crate::{CrowdScene, CrowdWorld};
 
 /// Report the immutable publication currently extracted into sprite rows.
 #[must_use]
-pub fn publication(host: &FrameHost<CrowdWorld, CrowdScene>, digest: bool) -> Value {
+pub fn publication(host: &RenderWorld<CrowdWorld, CrowdScene>, digest: bool) -> Value {
     let row = host.source().extraction();
     json!({
         "tick": row.tick, "live": row.live, "mapped": row.mapped,
@@ -45,7 +45,7 @@ pub fn sample(frame: &FrameSample) -> Value {
 ///
 /// # Errors
 /// Returns a failure to inspect the current graph.
-pub fn passes(host: &FrameHost<CrowdWorld, CrowdScene>) -> Result<Vec<String>, FrameError> {
+pub fn passes(host: &RenderWorld<CrowdWorld, CrowdScene>) -> Result<Vec<String>, FrameError> {
     Ok(host
         .scene_graph()?
         .pass_names()

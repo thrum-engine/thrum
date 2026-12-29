@@ -116,7 +116,7 @@ use std::path::PathBuf;
 #[cfg(any(test, target_os = "macos", target_arch = "wasm32"))]
 use thrum_render::{
     capabilities::DeviceContext,
-    runtime::{FrameConfig, FrameHost},
+    runtime::{FrameConfig, RenderWorld},
 };
 
 /// Environment variable naming a PNG file: [`run`] renders one frame there without a window.
@@ -1130,7 +1130,7 @@ impl SkyGame {
     #[cfg(any(test, target_os = "macos"))]
     fn drain_completed(
         &self,
-        host: &mut FrameHost<StillWorld, SkyScene>,
+        host: &mut RenderWorld<StillWorld, SkyScene>,
     ) -> Result<(), FrameError> {
         while let Some(sample) = host.poll_completed()? {
             self.ambient_observer.completed(&sample);
@@ -2035,7 +2035,7 @@ impl SkyGame {
         capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         config: FrameConfig,
-    ) -> Result<FrameHost<StillWorld, SkyScene>, GameError> {
+    ) -> Result<RenderWorld<StillWorld, SkyScene>, GameError> {
         drop(self.update());
         self.sky.check().map_err(GameError::InvalidScene)?;
         let render_control = self.render_control_update.take().and_then(|mut update| {
@@ -2065,7 +2065,7 @@ impl SkyGame {
         scene.wetness.clone_from(&self.wetness);
         scene.sun_path = self.sun_path;
         let reconstruction = look.sampling.reconstruction(capabilities);
-        let mut host = FrameHost::new(
+        let mut host = RenderWorld::new(
             capabilities,
             queue,
             config,
@@ -2234,7 +2234,10 @@ impl Game for SkyGame {
         )
     }
 
-    fn apply(host: &mut FrameHost<StillWorld, SkyScene>, edits: SkyEdits) -> Result<(), GameError> {
+    fn apply(
+        host: &mut RenderWorld<StillWorld, SkyScene>,
+        edits: SkyEdits,
+    ) -> Result<(), GameError> {
         if let Some(sky) = edits.0
             && host.source().sky != sky
         {
@@ -2262,7 +2265,7 @@ impl Game for SkyGame {
         Ok(())
     }
 
-    fn readback(_host: &FrameHost<StillWorld, SkyScene>) {}
+    fn readback(_host: &RenderWorld<StillWorld, SkyScene>) {}
 
     fn observe(&mut self, (): ()) {}
 }

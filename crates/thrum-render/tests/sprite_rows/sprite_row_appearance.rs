@@ -4,7 +4,7 @@ use std::{cell::RefCell, time::Duration};
 use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{
-        FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource, SpriteSceneRequests,
+        FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource, SpriteSceneRequests,
         SubmittedImage,
     },
     sprite::{
@@ -23,7 +23,7 @@ const FLASHED_CYAN: [u8; 4] = [188, 188, 188, 255];
 const FLASHED_BLUE: [u8; 4] = [188, 0, 188, 255];
 const A: u128 = 10;
 
-type Host = FrameHost<fixture::World, Scene>;
+type Host = RenderWorld<fixture::World, Scene>;
 type Sample = (SourceTick, f32, [u32; 2]);
 
 struct Scene {
@@ -223,7 +223,7 @@ pub(crate) fn check() {
             flash_from_alpha: false,
             samples: RefCell::default(),
         };
-        let mut host = pollster::block_on(FrameHost::new_2d(
+        let mut host = pollster::block_on(RenderWorld::new_2d(
             &capabilities,
             &queue,
             fixture::scene_config(EXTENT),

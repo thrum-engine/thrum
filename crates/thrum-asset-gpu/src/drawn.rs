@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use thrum_render::runtime::{FrameError, FrameHost, FrameWorld, SceneSource, SurfaceOutput};
+use thrum_render::runtime::{FrameError, FrameWorld, RenderWorld, SceneSource, SurfaceOutput};
 
 use crate::CookedStats;
 
@@ -142,13 +142,13 @@ pub fn await_content(
     }
 }
 
-/// Draw the host's committed endpoint once with [`FrameHost::render_once`] and
+/// Draw the host's committed endpoint once with [`RenderWorld::render_once`] and
 /// wait for the device to finish it, reading nothing back: a frame boundary at
 /// which contributions record staged uploads.
 /// # Errors
 /// Returns a frame or device fault.
 pub fn draw_endpoint<W: FrameWorld, V: SceneSource<W::Page>>(
-    host: &mut FrameHost<W, V>,
+    host: &mut RenderWorld<W, V>,
 ) -> Result<(), AwaitDrawnError> {
     let submitted = host.render_once().map_err(AwaitDrawnError::Frame)?;
     host.device_capabilities()
@@ -199,7 +199,7 @@ pub fn cooked_failure_baseline(stats: &Mutex<CookedStats>) -> Result<Option<u64>
 /// # Errors
 /// Returns the first loader failure, the deadline, or a frame or device fault.
 pub fn await_drawn<W: FrameWorld, V: SceneSource<W::Page>>(
-    host: &mut FrameHost<W, V>,
+    host: &mut RenderWorld<W, V>,
     stats: &Mutex<CookedStats>,
     wanted: Drawn,
 ) -> Result<u64, AwaitDrawnError> {
@@ -216,7 +216,7 @@ pub fn await_drawn<W: FrameWorld, V: SceneSource<W::Page>>(
 /// # Errors
 /// Returns the first loader failure, the deadline, or a frame or device fault.
 pub fn await_drawn_on_surface<W: FrameWorld, V: SceneSource<W::Page>>(
-    host: &mut FrameHost<W, V>,
+    host: &mut RenderWorld<W, V>,
     stats: &Mutex<CookedStats>,
     wanted: Drawn,
     surface: &SurfaceOutput<'_>,
@@ -233,7 +233,7 @@ pub fn await_drawn_on_surface<W: FrameWorld, V: SceneSource<W::Page>>(
 /// # Errors
 /// Returns a frame or device fault.
 pub fn draw_surface_endpoint<W: FrameWorld, V: SceneSource<W::Page>>(
-    host: &mut FrameHost<W, V>,
+    host: &mut RenderWorld<W, V>,
     surface: &SurfaceOutput<'_>,
 ) -> Result<(), AwaitDrawnError> {
     let device = host.device_capabilities().site().clone();

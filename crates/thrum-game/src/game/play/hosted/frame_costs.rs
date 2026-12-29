@@ -9,13 +9,13 @@ use std::collections::VecDeque;
 
 use thrum_asset_gpu::ProductLease;
 use thrum_render::{
-    runtime::{FrameHost, FrameSample},
+    runtime::{FrameSample, RenderWorld},
     sprite::SpriteSheetSource,
 };
 
 use crate::dev::costs::{self, Bound, Call, Scene, Sheet};
 
-type Host = FrameHost<super::World, super::Source>;
+type Host = RenderWorld<super::World, super::Source>;
 
 /// Completed samples kept while the recorder waits for their submissions.
 const SAMPLES: usize = 16;

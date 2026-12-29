@@ -28,7 +28,7 @@ fn submit_ring(host: &mut Host) -> Vec<u64> {
         .expect("no optional view");
     let mut orders = Vec::new();
     for slot in 0..IN_FLIGHT {
-        assert!(matches!(host.slots[slot].state, SlotState::Free));
+        assert!(matches!(host.active.slots[slot].state, SlotState::Free));
         orders.push(host.next_submission_order);
         let frame = host.extract_serial(Duration::ZERO, 0, 0).expect("extract");
         host.submit_extracted(
@@ -46,7 +46,7 @@ fn submit_ring(host: &mut Host) -> Vec<u64> {
 /// Replace a slot's completion flag with one only the test sets.
 fn gate(host: &mut Host, slot: usize) -> Arc<AtomicBool> {
     let gate = Arc::new(AtomicBool::new(false));
-    host.slots[slot].render_done = Arc::clone(&gate);
+    host.active.slots[slot].render_done = Arc::clone(&gate);
     gate
 }
 

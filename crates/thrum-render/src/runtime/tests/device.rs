@@ -103,7 +103,7 @@ impl SceneSource<SourceTick> for Policy {
     }
 }
 
-type Host = FrameHost<StaticWorld, Policy>;
+type Host = RenderWorld<StaticWorld, Policy>;
 
 mod numbered_timing;
 
@@ -125,7 +125,8 @@ fn timing_demand_switches_with_both_slots_in_flight_and_survives_replacement() {
             assert!(sample.timing_requested && sample.gpu_pass_ns.is_some());
         }
         assert!(
-            host.slots
+            host.active
+                .slots
                 .iter()
                 .all(|slot| matches!(slot.state, super::super::SlotState::Free))
         );
@@ -166,7 +167,7 @@ fn timing_replay_across_slots_and_after_a_refusal_never_publishes() {
     use crate::{runtime::SlotState, timing::TimingRefusal};
 
     fn complete_mapping(host: &mut Host, index: usize, pair: impl Fn(usize) -> [u64; 2]) {
-        let slot = &mut host.slots[index];
+        let slot = &mut host.active.slots[index];
         let state = std::mem::replace(&mut slot.state, SlotState::Free);
         let SlotState::Rendering(sample) = state else {
             panic!("the frame must have submitted");
@@ -313,7 +314,7 @@ async fn culled_host(
     }
     scene.sun_shadows = sun_shadows;
     scene.camera_culling = camera_culling;
-    FrameHost::new(
+    RenderWorld::new(
         capabilities,
         queue,
         FrameConfig {
@@ -373,7 +374,7 @@ fn a_missing_surface_binding_has_one_drop_and_one_scene_commit_on_both_routes() 
         };
         for late in [false, true] {
             let mut host = host(&capabilities, &queue, Policy::default()).await;
-            host.slots[0].presentation = None;
+            host.active.slots[0].presentation = None;
             let report = if late {
                 host.advance(Duration::ZERO)
                     .expect("admit")
@@ -392,7 +393,7 @@ fn a_missing_surface_binding_has_one_drop_and_one_scene_commit_on_both_routes() 
                 report.surface_fault,
                 Some(crate::runtime::SurfaceFault::MissingBinding)
             );
-            assert_eq!(host.last_view_source, Some(host.world.source()));
+            assert_eq!(host.active.last_view_source, Some(host.world.source()));
             assert_eq!(host.pending_frames(), 1);
         }
     });
@@ -436,7 +437,7 @@ fn lost_encoded_frame_abandons_staging_without_a_queue_submit() {
         assert!(healthy.skip().dropped_view);
         assert_eq!(attempts(), initial + 1, "healthy discard flushes staging");
 
-        let last_view = host.last_view_source;
+        let last_view = host.active.last_view_source;
         host.world.authority.tick = 1;
         host.world.publication.tick = 1;
         let before = host.world.source();
@@ -457,9 +458,9 @@ fn lost_encoded_frame_abandons_staging_without_a_queue_submit() {
         assert_eq!(attempts(), initial + 1, "no flush on the destroyed queue");
         assert_eq!(host.world.source(), before);
         assert_eq!(host.pending_frames(), 0);
-        assert_eq!(host.last_view_source, last_view);
+        assert_eq!(host.active.last_view_source, last_view);
         assert!(host.scene.view.history_reset());
-        assert_eq!(host.submitted_view_history_epoch, 0);
+        assert_eq!(host.active.submitted_view_history_epoch, 0);
         assert_eq!(host.dropped_views(), 2);
         assert_eq!(host.dropped_surface(), 2);
     });
@@ -660,7 +661,7 @@ mod metal {
     #[test]
     fn metal_frustum_timestamps_drain_populated_then_empty_prefixes() {
         // Without Sun shadows: this one-cube fixture's shadow passes return invalid
-        // Metal stamps in FrameHost for Direct as well (pre-existing, reported to root).
+        // Metal stamps in RenderWorld for Direct as well (pre-existing, reported to root).
         pollster::block_on(async {
             let Some(test_gpu) = thrum_test_support::gpu(
                 "metal_frustum_timestamps_drain_populated_then_empty_prefixes",
@@ -777,7 +778,8 @@ mod metal {
 
     /// Each slot's prepass instance count, read after its frame completed.
     fn prepass_counts(host: &Host) -> Vec<u32> {
-        host.slots
+        host.active
+            .slots
             .iter()
             .map(|slot| {
                 let args = crate::synthetic::camera_culling::tests::prepass_args(&slot.target)
@@ -995,7 +997,7 @@ mod metal {
                 culled_host(&first, &queue, Policy::default(), CullMode::Frustum, false).await;
             // A mapping callback that never arrives leaves frames retiring
             // without counts, and copies nothing into the busy buffer.
-            for slot in &mut host.slots {
+            for slot in &mut host.active.slots {
                 slot.target.stall_culling_stats(true);
             }
             for _ in 0..2 {
@@ -1007,7 +1009,7 @@ mod metal {
                     );
                 }
             }
-            for slot in &mut host.slots {
+            for slot in &mut host.active.slots {
                 slot.target.stall_culling_stats(false);
             }
             pending_slots(&mut host);
@@ -1096,7 +1098,7 @@ mod metal {
                 super::super::super::Instant::now(),
             )
             .expect("frame A");
-            let real = host.slots[0]
+            let real = host.active.slots[0]
                 .target
                 .defer_culling_mapping()
                 .expect("Frustum counts");
@@ -1139,7 +1141,7 @@ mod metal {
                 super::super::super::Instant::now(),
             )
             .expect("frame B");
-            host.slots[0].target.reveal_culling_mapping(&real);
+            host.active.slots[0].target.reveal_culling_mapping(&real);
             let b = thrum_test_support::wait::until("frame B", Duration::from_secs(10), || {
                 host.poll_completed().expect("poll B")
             });
@@ -1272,6 +1274,7 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
         let competing = host.device_prepare_inputs().expect("competing inputs");
         pending_slots(&mut host);
         let old_done = host
+            .active
             .slots
             .iter()
             .map(|slot| Arc::clone(&slot.render_done))
@@ -1327,9 +1330,9 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
         assert_eq!(host.dropped_reports, dropped + IN_FLIGHT as u64);
         assert_eq!(host.pending_frames(), 0);
         assert!(host.completed.is_empty());
-        assert!(host.history_reset_pending.resets_history() && host.upload_reset_pending);
+        assert!(host.active.history_reset_pending.resets_history() && host.upload_reset_pending);
         assert!(host.extractor.frame().source().is_none());
-        assert!(host.last_view_source.is_none());
+        assert!(host.active.last_view_source.is_none());
         assert!(host.visual_lighting.is_none());
         assert!(
             !host.source.last_override.get(),
@@ -1342,14 +1345,14 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
         );
         let current = host
             .source
-            .frame(world, 1.0, host.render_extent, None)
+            .frame(world, 1.0, host.active.render_extent, None)
             .expect("current policy")
             .view;
         assert_eq!(
             host.scene.view.pack_view(&current, 0.125),
             current.pack_view(&current, 0.125)
         );
-        for (old, new) in old_done.iter().zip(&host.slots) {
+        for (old, new) in old_done.iter().zip(&host.active.slots) {
             assert!(!Arc::ptr_eq(old, &new.render_done));
             old.store(true, Ordering::Release); // Delivery to an old callback mailbox.
             assert!(!new.render_done.load(Ordering::Acquire));
@@ -1371,7 +1374,7 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
         let scene = host.scene.clone();
         let lighting = host
             .source
-            .frame(world, 1.0, host.render_extent, None)
+            .frame(world, 1.0, host.active.render_extent, None)
             .expect("current lighting")
             .lighting;
         let actual = packed_pixels(
@@ -1410,7 +1413,7 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
             .expect("current source");
         assert_eq!(sample.sample.tick, world.tick);
         assert!(
-            host.history_reset_pending.resets_history(),
+            host.active.history_reset_pending.resets_history(),
             "preparation/capture does not commit submitted history"
         );
         let image = host.capture_pixels().expect("actual replacement rendering");
@@ -1546,7 +1549,7 @@ fn gpu_device_replacement_refuses_wrong_host_mode_and_failed_setup_without_losin
 }
 
 fn finish_capture<W: FrameWorld, V: SceneSource<W::Page>>(
-    host: &mut FrameHost<W, V>,
+    host: &mut RenderWorld<W, V>,
     pending: &mut crate::runtime::PendingCapture,
 ) -> Vec<u8> {
     // Room for a thousand 10 ms polls.

@@ -20,7 +20,7 @@ use thrum_render::{
     capabilities::{DeviceRecipe, OpenedDevice},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{
-        FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource,
+        FrameConfig, FrameError, RenderWorld, FrameWorld, SceneFrame, SceneSource,
         SpriteSceneRequests,
     },
     sprite::{
@@ -423,7 +423,7 @@ impl App for DirectApp {
         background.layer = i32::MIN;
         background.scale = [24.0, 18.0];
         background.tint = [0.035, 0.055, 0.1, 1.0];
-        let mut host = FrameHost::new_2d_preparing(
+        let mut host = RenderWorld::new_2d_preparing(
             gpu.capabilities,
             gpu.queue,
             FrameConfig {
@@ -454,10 +454,10 @@ impl App for DirectApp {
     fn replay(&self) -> NoEdits {
         NoEdits
     }
-    fn apply(_: &mut FrameHost<DirectWorld, DirectScene>, _: NoEdits) -> Result<(), GameError> {
+    fn apply(_: &mut RenderWorld<DirectWorld, DirectScene>, _: NoEdits) -> Result<(), GameError> {
         Ok(())
     }
-    fn readback(_: &FrameHost<DirectWorld, DirectScene>) {}
+    fn readback(_: &RenderWorld<DirectWorld, DirectScene>) {}
     fn observe(&mut self, (): ()) {}
 }
 

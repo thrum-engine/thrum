@@ -16,7 +16,7 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource, SurfaceOutput},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource, SurfaceOutput},
     synthetic::{
         FrameLighting, OUTPUT_FORMAT, PhotometricEnvironment, SyntheticPointLight, SyntheticScene,
         SyntheticView,
@@ -357,7 +357,7 @@ impl Fixture<'_> {
                 .collect()
         };
         let mut host = Box::new(
-            Box::pin(FrameHost::new(
+            Box::pin(RenderWorld::new(
                 self.caps,
                 self.queue,
                 FrameConfig {

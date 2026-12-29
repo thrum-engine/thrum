@@ -56,7 +56,7 @@ fn sized(index: u32, half: [f32; 3]) -> InstanceRecord {
     instance
 }
 
-fn picture(host: &mut FrameHost<StaticWorld, Shade>, output: &wgpu::Texture) -> SubmittedImage {
+fn picture(host: &mut RenderWorld<StaticWorld, Shade>, output: &wgpu::Texture) -> SubmittedImage {
     host.enable_depth_capture(1).unwrap();
     let view = output.create_view(&wgpu::TextureViewDescriptor::default());
     let surface = SurfaceOutput {
@@ -101,7 +101,7 @@ fn a_shadowed_pixel_is_lit_with_the_shadow_left_out_and_dark_again_after() {
         scene.instances = vec![sized(0, [20.0, 0.5, 20.0]), sized(1, [0.5; 3])];
         scene.sun_shadows = true;
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let mut host = Box::pin(FrameHost::new(
+        let mut host = Box::pin(RenderWorld::new(
             &capabilities,
             &queue,
             FrameConfig {

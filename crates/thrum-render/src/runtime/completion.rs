@@ -2,11 +2,11 @@
 //! their optional reports move to report storage or publish in submission order.
 
 use super::{
-    COMPLETED_REPORTS, FrameError, FrameHost, FrameSample, FrameSlot, FrameWorld, Ordering,
+    COMPLETED_REPORTS, FrameError, FrameSample, FrameSlot, FrameWorld, Ordering, RenderWorld,
     SceneSource, SlotState, VecDeque, admission_trace,
 };
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub(super) fn poll_gpu(&mut self) -> Result<(), FrameError> {
         #[cfg(target_os = "macos")]
         let before = self.slot_poll_start();
@@ -29,17 +29,19 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             || release
             || (self.governor.is_some() && self.governor_display_tick.is_none());
         let mut ready_refusal = false;
-        let current = self.slots.len();
+        let current = self.active.slots.len();
         let mut outstanding = self
+            .active
             .slots
             .iter()
-            .chain(&self.retired_slots)
+            .chain(&self.active.retired_slots)
             .map(FrameSlot::stored_reports)
             .sum::<usize>();
         for (index, slot) in self
+            .active
             .slots
             .iter_mut()
-            .chain(&mut self.retired_slots)
+            .chain(&mut self.active.retired_slots)
             .enumerate()
         {
             let state = std::mem::replace(&mut slot.state, SlotState::Free);
@@ -156,7 +158,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         }
         #[cfg(target_os = "macos")]
         self.record_slot_poll(before);
-        self.retired_slots.retain(FrameSlot::is_pending);
+        self.active.retired_slots.retain(FrameSlot::is_pending);
         self.sync_sprite_capture_stage();
         Ok(())
     }

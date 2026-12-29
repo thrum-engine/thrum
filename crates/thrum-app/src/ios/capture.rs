@@ -13,7 +13,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use thrum_render::runtime::{CaptureLimits, FrameHost, FrameWorld, SceneSource};
+use thrum_render::runtime::{CaptureLimits, FrameWorld, RenderWorld, SceneSource};
 
 const MAX_IMAGES: usize = 1024;
 const MAX_CALLBACKS: usize = 4096;
@@ -117,7 +117,7 @@ pub(super) const STILL: u64 = 5;
 impl Recorder {
     pub(super) fn failed<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         signals: &Signals,
         error: &str,
     ) {
@@ -131,7 +131,7 @@ impl Recorder {
 
     pub(super) fn before<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         signals: &Signals,
         lease: &Lease,
         request: &FrameRequest,
@@ -227,11 +227,11 @@ impl Recorder {
 
     pub(super) fn after<W: FrameWorld, V: SceneSource<W::Page>, R>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         reply: &FrameReply<R>,
         lease: &Lease,
         signals: &Signals,
-        still_bounds: impl FnOnce(&mut FrameHost<W, V>) -> Option<Value>,
+        still_bounds: impl FnOnce(&mut RenderWorld<W, V>) -> Option<Value>,
     ) -> Result<(), String> {
         let Some(s) = &mut self.active else {
             return Ok(());
@@ -309,7 +309,7 @@ impl Recorder {
 
     pub(super) fn cancel<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         signals: &Signals,
         reason: &str,
     ) -> Result<(), String> {
@@ -317,7 +317,7 @@ impl Recorder {
     }
     fn finish<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         signals: &Signals,
         reason: Option<String>,
     ) -> Result<(), String> {

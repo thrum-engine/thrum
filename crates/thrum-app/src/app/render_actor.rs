@@ -21,7 +21,7 @@ use thrum_render::{
     present::SurfaceProfile,
     runtime::{
         AdvancedFrame, DriveReport, EncodedFrame, ExtentRequest, ExtentTransition, FrameError,
-        FrameHost, FrameSample, FrameWorld, NumberedFrameAdmission, SceneKind, SceneSource,
+        FrameSample, FrameWorld, NumberedFrameAdmission, RenderWorld, SceneKind, SceneSource,
         SurfaceLease, SurfaceOutput, SurfaceSwitchOutcome,
     },
 };
@@ -68,7 +68,7 @@ pub(super) struct FrameCounters {
     pub(super) inline_overloads: (u64, u64),
 }
 impl FrameCounters {
-    pub(super) fn read<W: FrameWorld, V: SceneSource<W::Page>>(host: &FrameHost<W, V>) -> Self {
+    pub(super) fn read<W: FrameWorld, V: SceneSource<W::Page>>(host: &RenderWorld<W, V>) -> Self {
         Self {
             skipped_views: host.dropped_views(),
             expired_views: host.dropped_stale_views(),
@@ -186,7 +186,7 @@ fn new_reply<R>(
 pub(super) fn collect_observer<R, W: FrameWorld, V: SceneSource<W::Page>>(
     reply: &mut RenderReply<R>,
     watch: &DeviceWatch,
-    host: &mut FrameHost<W, V>,
+    host: &mut RenderWorld<W, V>,
     observer: Option<&mut super::qualification::Observer>,
 ) {
     // A native completion can report loss independently of the wgpu callback.
@@ -216,7 +216,7 @@ impl ExtentPolicy {
 }
 
 struct Actor<G: Game> {
-    host: FrameHost<G::World, G::Scene>,
+    host: RenderWorld<G::World, G::Scene>,
     inline_lifecycle: InlineLifecycle,
     gpu: PlatformGpu,
     recipe: WindowDevice,
@@ -246,7 +246,7 @@ pub(super) type RenderWorker<G> =
 )]
 pub(super) fn start<G: Game<World: Send, Scene: Send> + 'static>(
     config: &Config,
-    mut host: FrameHost<G::World, G::Scene>,
+    mut host: RenderWorld<G::World, G::Scene>,
     gpu: PlatformGpu,
     recipe: WindowDevice,
     surface_generation: Arc<AtomicU64>,
@@ -261,12 +261,12 @@ pub(super) fn start<G: Game<World: Send, Scene: Send> + 'static>(
     refresh_account: Arc<Mutex<Account>>,
 ) -> Result<RenderWorker<G>, String> {
     const {
-        assert!(FrameHost::<G::World, G::Scene>::MAX_IN_FLIGHT == SAMPLE_SLOTS);
+        assert!(RenderWorld::<G::World, G::Scene>::MAX_IN_FLIGHT == SAMPLE_SLOTS);
     }
     let signal = wake.clone();
     host.bind_surface_output(current_extent)
         .map_err(|error| error.to_string())?;
-    // FrameHost rejects this selection for ungoverned or non-presenting hosts.
+    // RenderWorld rejects this selection for ungoverned or non-presenting hosts.
     if host.scene_kind() == SceneKind::ThreeD {
         host.enable_numbered_frame_timing();
     }
@@ -1337,20 +1337,20 @@ trait SlotWaitHost {
     fn poll_completed(&mut self) -> Result<Option<FrameSample>, FrameError>;
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> SlotWaitHost for FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> SlotWaitHost for RenderWorld<W, V> {
     fn ask_tick_stage(&mut self) -> Result<(), FrameError> {
-        FrameHost::ask_tick_stage(self)
+        RenderWorld::ask_tick_stage(self)
     }
 
     fn has_free_slot(&self) -> bool {
         self.numbered_frame_admission().map_or_else(
-            || FrameHost::has_free_slot(self),
+            || RenderWorld::has_free_slot(self),
             |capacity| capacity.render_slot_available,
         )
     }
 
     fn poll_completed(&mut self) -> Result<Option<FrameSample>, FrameError> {
-        FrameHost::poll_completed(self)
+        RenderWorld::poll_completed(self)
     }
 }
 
@@ -1438,7 +1438,7 @@ enum WindowView<'a, W: FrameWorld, V: SceneSource<W::Page>> {
 // The ready window reaches the drawable only with the exclusive encode token.
 // All refusal replies still service the world and any tick work it posts.
 fn admit_window_view<'a, W: FrameWorld, V: SceneSource<W::Page>, R>(
-    host: &'a mut FrameHost<W, V>,
+    host: &'a mut RenderWorld<W, V>,
     reply: &mut RenderReply<R>,
     target: WindowTarget,
     observation: Duration,

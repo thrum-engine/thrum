@@ -18,7 +18,7 @@ use thrum_render::{
     capabilities::{DeviceContext, DeviceProfile, DeviceRecipe, DeviceRestriction, OpenedDevice},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
 };
 #[cfg(all(feature = "proving", target_arch = "wasm32"))]
@@ -97,7 +97,7 @@ pub(super) fn error(e: impl std::fmt::Debug) -> String {
 }
 
 pub(super) async fn submitted_colour<W: FrameWorld, V: SceneSource<W::Page>>(
-    host: &mut FrameHost<W, V>,
+    host: &mut RenderWorld<W, V>,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     progress: &wgpu::Texture,
@@ -376,7 +376,7 @@ async fn reset_kinds(
 }
 
 async fn replace_device(
-    host: &mut FrameHost<World, Scene>,
+    host: &mut RenderWorld<World, Scene>,
     instance: &wgpu::Instance,
     device: &wgpu::Device,
     generation: u64,
@@ -471,7 +471,7 @@ pub async fn run(
         timeline: 3,
         tick: 10,
     };
-    let mut host = FrameHost::new(
+    let mut host = RenderWorld::new(
         caps,
         queue,
         FrameConfig {

@@ -8,7 +8,7 @@ use std::{
 use thrum_render::runtime::{FrameConfig, FrameSample};
 use v1_game::{CloudSelection, GameHost, GameScene, GameSetup, GameWorld};
 
-type Host = thrum_render::runtime::FrameHost<GameWorld, GameScene>;
+type Host = thrum_render::runtime::RenderWorld<GameWorld, GameScene>;
 
 fn complete(host: &mut Host, device: &wgpu::Device) -> FrameSample {
     let deadline = Instant::now() + Duration::from_secs(60);

@@ -19,7 +19,7 @@ use thrum_render::{
         DeviceContext, HardwareFeature, HardwareLaunchError, HardwareRequest, OpenedDevice,
     },
     present::SurfaceProfile,
-    runtime::{CaptureLimits, FrameConfig, FrameHost, SurfaceOutput},
+    runtime::{CaptureLimits, FrameConfig, RenderWorld, SurfaceOutput},
     synthetic::OUTPUT_FORMAT,
 };
 
@@ -159,7 +159,7 @@ pub(super) fn settled_frames(frames: u32) -> String {
 
 /// The host of a sky scene drawn without a window.
 #[cfg(target_os = "macos")]
-pub(super) type Host = FrameHost<StillWorld, SkyScene>;
+pub(super) type Host = RenderWorld<StillWorld, SkyScene>;
 
 /// Draws a scene for one picture: exact committed endpoints, or ordinary frames on a held clock
 /// that advance the scene's temporal history as the window's frames do.

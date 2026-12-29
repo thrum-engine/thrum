@@ -19,7 +19,7 @@ mod metal {
         error::FrameGpuError,
         governor::{DisplayRecord, ThermalState},
         present::SurfaceProfile,
-        runtime::{FrameConfig, FrameError, FrameHost, FrameSample, SurfaceOutput},
+        runtime::{FrameConfig, FrameError, FrameSample, RenderWorld, SurfaceOutput},
         synthetic::{FrameLighting, RayBuildProbe, SyntheticLight, SyntheticScene},
         timing::{
             TimestampQueryRequestStage, TimingError, create_timestamp_query_set,
@@ -63,7 +63,7 @@ mod metal {
             instances: vec![([0.0; 3], 0)],
             lights: Vec::new(),
         };
-        pollster::block_on(Box::pin(FrameHost::new(
+        pollster::block_on(Box::pin(RenderWorld::new(
             caps,
             queue,
             FrameConfig {

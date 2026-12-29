@@ -130,7 +130,7 @@ fn the_grazing_view_hides_slots_and_replays_its_visible_set() {
     });
 }
 
-/// A capture as `FrameHost::begin_capture` records one: a fresh target, the
+/// A capture as `RenderWorld::begin_capture` records one: a fresh target, the
 /// current endpoint from another camera, submitted and never committed.
 fn capture(
     device: &wgpu::Device,

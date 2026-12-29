@@ -7,7 +7,7 @@ use thrum_render::{
     capabilities::{DeviceRecipe, HardwareRequest, OpenedDevice},
     live_shaders,
     present::SurfaceProfile,
-    runtime::{FrameError, FrameHost, FrameWorld, SceneSource},
+    runtime::{FrameError, FrameWorld, RenderWorld, SceneSource},
 };
 
 use crate::{
@@ -77,7 +77,7 @@ pub(crate) fn reload(name: &str) -> String {
 /// # Errors
 /// The device could not be opened, or the scene not prepared on it. The host keeps the old one.
 pub(crate) fn remake<W: FrameWorld, V: SceneSource<W::Page>>(
-    host: &mut FrameHost<W, V>,
+    host: &mut RenderWorld<W, V>,
     hardware: &[HardwareRequest],
     surface: Option<SurfaceProfile>,
 ) -> Result<Option<OpenedDevice>, FrameError> {

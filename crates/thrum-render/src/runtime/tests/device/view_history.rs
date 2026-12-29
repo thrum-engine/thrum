@@ -65,12 +65,12 @@ fn a_skipped_camera_cut_resets_only_the_first_submitted_view_in_its_epoch() {
         assert!(abandoned.can_acquire_surface());
         drop(abandoned);
         assert!(host.scene.view.history_reset());
-        assert_eq!(host.submitted_view_history_epoch, 0);
+        assert_eq!(host.active.submitted_view_history_epoch, 0);
 
         let pixels = host.capture_pixels().expect("post-cut capture");
         assert_eq!(pixels.len(), 64 * 64 * 4);
         assert!(host.scene.view.history_reset());
-        assert_eq!(host.submitted_view_history_epoch, 0);
+        assert_eq!(host.active.submitted_view_history_epoch, 0);
 
         for reset in [true, false] {
             assert!(
@@ -83,7 +83,7 @@ fn a_skipped_camera_cut_resets_only_the_first_submitted_view_in_its_epoch() {
                     .submitted
             );
             assert_eq!(host.scene.view.history_reset(), reset);
-            assert_eq!(host.submitted_view_history_epoch, 1);
+            assert_eq!(host.active.submitted_view_history_epoch, 1);
             retire_scene(&mut host);
         }
     });
@@ -182,7 +182,7 @@ fn m2_history_commits_in_submission_order_with_two_in_flight_and_cancelled_acqui
             .encode_scene()
             .unwrap()
             .cancel_background();
-        assert!(host.history_reset_pending.resets_history());
+        assert!(host.active.history_reset_pending.resets_history());
         let resumed = host
             .advance(Duration::ZERO)
             .unwrap()
@@ -231,7 +231,7 @@ fn m2_forced_submission_refusal_resets_without_publishing_the_candidate() {
         });
         assert!(result.is_err());
         assert_eq!(host.prepared.history_identity(), prior);
-        assert!(host.history_reset_pending.resets_history());
+        assert!(host.active.history_reset_pending.resets_history());
         assert_eq!(host.pending_frames(), 0);
         let next = host
             .advance(Duration::ZERO)
@@ -271,7 +271,7 @@ fn m2_temporal_passes_preserve_named_timing_layout() {
         host.device
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
-        let slot = &mut host.slots[0];
+        let slot = &mut host.active.slots[0];
         let passes = slot
             .timing
             .queries
@@ -311,4 +311,52 @@ fn drain_history_frames(host: &mut Host, count: usize) {
         },
     );
     assert_eq!(host.pending_frames(), 0);
+}
+
+#[test]
+fn a_view_resuming_after_a_gap_rejects_history_until_the_next_submission() {
+    pollster::block_on(async {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Some(test_gpu) = thrum_test_support::gpu_on(
+            "a_view_resuming_after_a_gap_rejects_history_until_the_next_submission",
+            &instance,
+        ) else {
+            return;
+        };
+        let (capabilities, queue) = gpu(&test_gpu, 7).await;
+        let mut host = host(&capabilities, &queue, Policy::default()).await;
+        assert_eq!(host.render_view().last_submitted_frame_id(), None);
+        host.advance(Duration::ZERO)
+            .unwrap()
+            .encode_scene()
+            .unwrap()
+            .submit(None)
+            .unwrap();
+        retire_scene(&mut host);
+        assert_eq!(host.render_view().last_submitted_frame_id(), Some(0));
+        assert!(!host.render_view().history_reset(1));
+        // Two presentation frames where this camera was outside the frustum.
+        host.next_submission_order = 3;
+        let abandoned = host
+            .advance(Duration::ZERO)
+            .unwrap()
+            .encode_scene()
+            .unwrap();
+        drop(abandoned);
+        assert!(host.scene.view.history_reset());
+        assert_eq!(host.render_view().last_submitted_frame_id(), Some(0));
+        for reset in [true, false] {
+            host.advance(Duration::ZERO)
+                .unwrap()
+                .encode_scene()
+                .unwrap()
+                .submit(None)
+                .unwrap();
+            assert_eq!(host.scene.view.history_reset(), reset);
+            retire_scene(&mut host);
+        }
+        assert_eq!(host.render_view().last_submitted_frame_id(), Some(4));
+        host.active.temporal = crate::runtime::TemporalMode::ThrottledSupersampled;
+        assert!(host.render_view().history_reset(5));
+    });
 }

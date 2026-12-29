@@ -16,7 +16,7 @@ fn shadow_pipelines_are_closed_when_each_generation_is_ready() {
     use thrum_render::{
         atmosphere::AtmosphereFrame,
         present::SurfaceProfile,
-        runtime::{CreationPhase, FrameConfig, FrameHost, SurfaceOutput},
+        runtime::{CreationPhase, FrameConfig, RenderWorld, SurfaceOutput},
         synthetic::{FrameLighting, SunShadowMethod, SyntheticPointLight},
     };
 
@@ -54,7 +54,7 @@ fn shadow_pipelines_are_closed_when_each_generation_is_ready() {
         instances: vec![([0.0, -0.1, 0.0], 0)],
         lights: scene.local_lights.clone(),
     };
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &first_caps,
         &queue,
         FrameConfig {

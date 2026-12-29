@@ -1226,7 +1226,7 @@ struct PreparedCooked {
 }
 
 /// Cooked products drawn in the scene. Attach with
-/// `FrameHost::set_scene_contribution(Box::new(assets))`.
+/// `RenderWorld::set_scene_contribution(Box::new(assets))`.
 pub struct CookedAssets {
     lease: ProductLease,
     #[cfg(feature = "draw-probe")]

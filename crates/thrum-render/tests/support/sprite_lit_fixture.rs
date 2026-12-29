@@ -6,7 +6,7 @@
 use super::sprite_fixture as fixture;
 use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource, SpriteSceneRequests},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource, SpriteSceneRequests},
     sprite::{
         EmbeddedSheet, SpriteFrame, SpriteLight, SpriteLighting, SpritePicture,
         SpritePictureLighting, SpriteRect, SpriteRow, SpriteScene, SpriteSink,
@@ -27,7 +27,7 @@ pub(crate) const RED_FRAME: u32 = 2;
 pub(crate) const BLUE_FRAME: u32 = 3;
 pub(crate) const WHITE_FRAME: u32 = 4;
 
-pub(crate) type LitHost = FrameHost<fixture::World, Lit>;
+pub(crate) type LitHost = RenderWorld<fixture::World, Lit>;
 
 /// Texel `i` of the 16 by 16 card. Each channel takes every code once.
 pub(crate) fn card_texel(i: u32) -> [u8; 3] {
@@ -229,7 +229,7 @@ pub(crate) fn host_at(
     format: wgpu::TextureFormat,
 ) -> LitHost {
     watch_device(caps.site());
-    pollster::block_on(FrameHost::new_2d(
+    pollster::block_on(RenderWorld::new_2d(
         caps,
         queue,
         FrameConfig {

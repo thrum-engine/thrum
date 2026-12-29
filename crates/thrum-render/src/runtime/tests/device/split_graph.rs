@@ -13,11 +13,11 @@ fn metal_both_recipes_prepare_one_graph_and_reuse_scene_textures_on_surface_resi
         for recipe in ["portable", "apple-tile"] {
             let selected = capabilities.clone().with_recipe_override(recipe).unwrap();
             let mut host = host(&selected, &queue, Policy::default()).await;
-            let output_view = host.slots[0].target.output_view().clone();
-            let before = host.slots[0].target.texture_allocation();
+            let output_view = host.active.slots[0].target.output_view().clone();
+            let before = host.active.slots[0].target.texture_allocation();
             for extent in [[64, 64], [97, 51]] {
                 host.resize_surface(extent).unwrap();
-                let target = &host.slots[0].target;
+                let target = &host.active.slots[0].target;
                 for capture in [false, true] {
                     let plan = host.prepared.graph(target, capture).unwrap();
                     let boundary = plan.pre_acquire_passes.expect("late acquisition partition");

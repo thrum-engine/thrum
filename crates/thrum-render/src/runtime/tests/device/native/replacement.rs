@@ -110,7 +110,7 @@ fn metal_native_detached_extent_preparation_admission_and_overlap() {
             },
         )
         .await;
-        let old = Arc::downgrade(host.slots[0].target.native.as_ref().unwrap());
+        let old = Arc::downgrade(host.active.slots[0].target.native.as_ref().unwrap());
         let old_bytes = host.native_witness_report().unwrap().resident_bytes;
         let lighting = FrameLighting::Diagnostic(SyntheticLight::default());
         assert!(
@@ -119,7 +119,7 @@ fn metal_native_detached_extent_preparation_admission_and_overlap() {
                 .await
                 .is_err()
         );
-        assert_eq!(host.render_extent, [64, 64]);
+        assert_eq!(host.active.render_extent, [64, 64]);
         assert!(old.upgrade().is_some());
         let inputs = host.visual_prepare_inputs();
         let worker = std::thread::spawn(move || {
@@ -152,7 +152,7 @@ fn metal_native_detached_extent_preparation_admission_and_overlap() {
         assert!(host.publish_visual(&mut candidate).unwrap());
         assert!(old.upgrade().is_none(), "retire only after completion");
         assert!(host.publish_visual(&mut sibling).is_err());
-        assert_eq!(host.render_extent, [96, 48]);
+        assert_eq!(host.active.render_extent, [96, 48]);
         assert_eq!(host.native_witness_report().unwrap().submitted, 0);
         let view = output(capabilities.device(), [96, 48]);
         host.advance(Duration::ZERO)
@@ -210,7 +210,7 @@ fn metal_native_timing_is_completion_gated_and_submission_identified() {
                     extent: [64, 64],
                 }))
                 .unwrap();
-            let SlotState::Rendering(sample) = &host.slots[0].state else {
+            let SlotState::Rendering(sample) = &host.active.slots[0].state else {
                 panic!("rendering slot")
             };
             let segment = sample.native_segment.clone().unwrap();

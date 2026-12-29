@@ -19,7 +19,7 @@ use v1_game::{GameHost, GameScene, GameSetup, GameWorld, InterfaceText};
 const EXTENT: [u32; 2] = [704, 280];
 
 struct Rig {
-    runtime: thrum_render::runtime::FrameHost<GameWorld, GameScene>,
+    runtime: thrum_render::runtime::RenderWorld<GameWorld, GameScene>,
     clock: Duration,
     drawable: wgpu::TextureView,
 }

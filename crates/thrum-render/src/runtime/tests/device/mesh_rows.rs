@@ -45,7 +45,7 @@ async fn row_host(
         tick: 0,
         timeline: 3,
     };
-    let host = FrameHost::new(
+    let host = RenderWorld::new(
         caps,
         queue,
         FrameConfig {
@@ -175,7 +175,7 @@ async fn live_host(
     queue: &wgpu::Queue,
     meshes: Vec<SyntheticMesh>,
     source: LiveSource,
-) -> (FrameHost<StaticWorld, LiveSource>, MeshRows) {
+) -> (RenderWorld<StaticWorld, LiveSource>, MeshRows) {
     let spare = 3 - meshes.len();
     let updates = MeshRows::new(meshes)
         .with_spare_meshes(spare)
@@ -191,7 +191,7 @@ async fn live_host(
         tick: 0,
         timeline: 3,
     };
-    let host = FrameHost::new(
+    let host = RenderWorld::new(
         caps,
         queue,
         FrameConfig::offscreen([64, 64]),

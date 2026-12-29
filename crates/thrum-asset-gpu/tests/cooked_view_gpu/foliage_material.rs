@@ -32,7 +32,7 @@ use thrum_render::{
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
-    runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticScene, SyntheticView},
 };
 use thrum_test_support::{Scratch, wait};
@@ -738,7 +738,7 @@ struct ArmFrames {
 }
 
 fn promote_and_wait(
-    host: &mut FrameHost<TickingWorld, DynamicSource>,
+    host: &mut RenderWorld<TickingWorld, DynamicSource>,
     material: &MaterialReload,
     serial: u64,
 ) {
@@ -864,7 +864,7 @@ fn run_still_arms(
     let shared_view = Arc::new(Mutex::new(main_view));
     let shared_mirror = Arc::new(Mutex::new(still_mirror(mirror_eye, target, 0.0)));
     let shared_light = Arc::new(Mutex::new(light_oblique()));
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         caps,
         queue,
         FrameConfig {
@@ -896,7 +896,7 @@ fn run_still_arms(
         await_drawn(&mut host, stats, Drawn::Any).expect("resident card");
     }
 
-    let sample = |host: &mut FrameHost<TickingWorld, DynamicSource>, stand: Stand, arm: usize| {
+    let sample = |host: &mut RenderWorld<TickingWorld, DynamicSource>, stand: Stand, arm: usize| {
         let x = quad_x(stand, arm);
         *shared_light.lock().expect("light") = match stand {
             Stand::Dark | Stand::Height => light_oblique(),
@@ -1059,7 +1059,9 @@ fn check_still_agreement(
 
 /// Submit one presented frame and return its reconstruction motion input, or `None` while the
 /// host has no frame slot free.
-fn submit_motion_frame(host: &mut FrameHost<TickingWorld, DynamicSource>) -> Option<wgpu::Texture> {
+fn submit_motion_frame(
+    host: &mut RenderWorld<TickingWorld, DynamicSource>,
+) -> Option<wgpu::Texture> {
     let advanced = host.advance(Duration::from_secs(3)).expect("advance");
     if !advanced.can_acquire_serial() {
         return None;
@@ -1077,7 +1079,7 @@ fn submit_motion_frame(host: &mut FrameHost<TickingWorld, DynamicSource>) -> Opt
 }
 
 fn motion_pixels(
-    host: &mut FrameHost<TickingWorld, DynamicSource>,
+    host: &mut RenderWorld<TickingWorld, DynamicSource>,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
 ) -> Vec<[f32; 2]> {
@@ -1128,7 +1130,7 @@ fn invalid(motion: &[[f32; 2]]) -> usize {
 /// Promote the tint hook and return the motion input of the frame that promoted it. Only that
 /// frame is read back; the frames before it only keep submitting while the hook compiles.
 fn promoting_frame(
-    host: &mut FrameHost<TickingWorld, DynamicSource>,
+    host: &mut RenderWorld<TickingWorld, DynamicSource>,
     reload: &MaterialReload,
 ) -> wgpu::Texture {
     let serial = reload.request(hook("wp12/tint.wgsl", TINT_HOOK));
@@ -1218,7 +1220,7 @@ pub(super) fn a_hooked_windy_cutout_keeps_its_holes_and_restarts_motion(
 
     let clock = Arc::new(Clock::default());
     clock.set(1);
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         caps,
         queue,
         FrameConfig {

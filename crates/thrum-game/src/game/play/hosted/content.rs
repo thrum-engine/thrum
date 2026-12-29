@@ -1,7 +1,7 @@
 //! Apply data-only edits at a frame boundary. Preparing a fresh game reruns
 //! every typed content validator. It uses the running module's registrations,
 //! compiled Rust and cooked assets, then installs the same handoff.
-use super::{FrameHost, RunningGame, Source, TestGame, World};
+use super::{RenderWorld, RunningGame, Source, TestGame, World};
 use crate::game::reload::{ReloadHandoff, ReloadOutcome};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -156,7 +156,7 @@ fn prepare(source: &Source) -> crate::Result<(TestGame, ReloadOutcome)> {
     Ok((game, outcome))
 }
 
-pub(super) fn apply(host: &mut FrameHost<World, Source>) {
+pub(super) fn apply(host: &mut RenderWorld<World, Source>) {
     let id = host
         .source()
         .game
@@ -185,7 +185,7 @@ pub(super) fn apply(host: &mut FrameHost<World, Source>) {
 /// Install a validated world with unchanged prepared sprite and UI resources.
 /// Cut extraction history even if the image has the same tick and stable IDs.
 pub(super) fn install(
-    host: &mut FrameHost<World, Source>,
+    host: &mut RenderWorld<World, Source>,
     next: TestGame,
     assets: Option<crate::game::assets::Assets>,
 ) {

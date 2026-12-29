@@ -1,6 +1,6 @@
 //! Post-display paint preparation and per-frame sampling on the render owner.
 
-use super::{CreationPhase, FrameError, FrameHost, FrameTarget, FrameWorld, SceneSource};
+use super::{CreationPhase, FrameError, FrameTarget, FrameWorld, RenderWorld, SceneSource};
 use crate::{capabilities::DeviceContext, present::SurfacePresenter};
 
 pub(super) async fn prepare_interface(
@@ -22,10 +22,11 @@ pub(super) async fn prepare_interface(
         .map_err(|error| FrameError::gpu("interface preparation", error))
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn interface_inputs(&self) -> Option<crate::sprite::interface::SpriteInputs> {
-        self.interface
+        self.active
+            .interface
             .as_deref()
             .map(crate::sprite::interface::PreparedInterface::inputs)
     }
@@ -35,7 +36,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         sdr_extent: Option<[u32; 2]>,
         float_extent: Option<[u32; 2]>,
     ) -> Result<Option<crate::sprite::InterfaceFrameStats>, FrameError> {
-        let Some(interface) = self.interface.as_mut() else {
+        let Some(interface) = self.active.interface.as_mut() else {
             return Ok(None);
         };
         let extent = float_extent
@@ -59,7 +60,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         &mut self,
         slot_index: usize,
     ) -> Result<Option<crate::sprite::InterfaceFrameStats>, FrameError> {
-        if self.interface.is_none() {
+        if self.active.interface.is_none() {
             return Ok(None);
         }
         let float_extent = self
@@ -72,7 +73,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 .submitted_capture
                 .as_ref()
                 .is_some_and(|tap| tap.source == crate::synthetic::CaptureSource::Sdr);
-        let sdr_extent = sdr.then(|| match &self.slots[slot_index].target {
+        let sdr_extent = sdr.then(|| match &self.active.slots[slot_index].target {
             FrameTarget::TwoD(target) => target.extent,
             FrameTarget::ThreeD(target) => {
                 let texture = target.output_view().texture();

@@ -1,6 +1,6 @@
 //! What a submitted frame cost, in the shape `thrum mcp`'s `frame_costs` answers with.
 //!
-//! The SDK's games and the engine's own scenes both draw through a [`FrameHost`], so both fill in the
+//! The SDK's games and the engine's own scenes both draw through a [`RenderWorld`], so both fill in the
 //! report here: [`declared`] and [`scene`] when the frame is submitted, [`completed`] when its
 //! sample arrives. [`thrum_link::costs`] keeps them together and writes the report.
 
@@ -10,7 +10,7 @@ use thrum_link::costs::{
 use thrum_render::{
     capabilities::SunShadowMethod,
     look::Look,
-    runtime::{FrameHost, FrameSample, FrameWorld, PicturePart, SceneSource},
+    runtime::{FrameSample, FrameWorld, PicturePart, RenderWorld, SceneSource},
     synthetic::{CullMode, CullingReason},
     timing::PassExecution,
 };
@@ -23,7 +23,7 @@ const RESOLVE: &str = "timestamp query resolve/readback";
 /// The graph's declared passes with their timing categories, as a pictured frame runs it.
 #[must_use]
 pub fn declared<W: FrameWorld, V: SceneSource<W::Page>>(
-    host: &FrameHost<W, V>,
+    host: &RenderWorld<W, V>,
 ) -> Vec<(String, String)> {
     host.scene_graph_variant(true).map_or_else(
         |_| Vec::new(),
@@ -38,7 +38,10 @@ pub fn declared<W: FrameWorld, V: SceneSource<W::Page>>(
 
 /// What the running 3D scene chose and holds. `look` is what it asked for.
 #[must_use]
-pub fn scene<W: FrameWorld, V: SceneSource<W::Page>>(host: &FrameHost<W, V>, look: &Look) -> Scene {
+pub fn scene<W: FrameWorld, V: SceneSource<W::Page>>(
+    host: &RenderWorld<W, V>,
+    look: &Look,
+) -> Scene {
     Scene {
         choices: choices(host, look),
         memory: host
@@ -57,7 +60,7 @@ pub fn scene<W: FrameWorld, V: SceneSource<W::Page>>(host: &FrameHost<W, V>, loo
 /// What the running 3D scene chose for each part of its picture, and why it is not what `look` asked for.
 #[must_use]
 pub fn choices<W: FrameWorld, V: SceneSource<W::Page>>(
-    host: &FrameHost<W, V>,
+    host: &RenderWorld<W, V>,
     look: &Look,
 ) -> Vec<Choice> {
     let mut choices = vec![culling(host), sun_shadows(host)];
@@ -75,7 +78,7 @@ pub fn choices<W: FrameWorld, V: SceneSource<W::Page>>(
     choices
 }
 
-fn culling<W: FrameWorld, V: SceneSource<W::Page>>(host: &FrameHost<W, V>) -> Choice {
+fn culling<W: FrameWorld, V: SceneSource<W::Page>>(host: &RenderWorld<W, V>) -> Choice {
     let selection = host.culling_selection();
     let words = |mode| match mode {
         CullMode::Direct => "off: every instance is drawn",
@@ -98,7 +101,7 @@ fn culling<W: FrameWorld, V: SceneSource<W::Page>>(host: &FrameHost<W, V>) -> Ch
     }
 }
 
-fn sun_shadows<W: FrameWorld, V: SceneSource<W::Page>>(host: &FrameHost<W, V>) -> Choice {
+fn sun_shadows<W: FrameWorld, V: SceneSource<W::Page>>(host: &RenderWorld<W, V>) -> Choice {
     let selection = host.shadow_selection();
     let words = |method| match method {
         SunShadowMethod::Maps => "shadow maps",

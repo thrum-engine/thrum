@@ -22,7 +22,7 @@ use thrum_render::{
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
-    runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource},
     synthetic::{
         FrameLighting, SyntheticLight, SyntheticPointLight, SyntheticScene, SyntheticView,
     },
@@ -272,7 +272,7 @@ impl SceneSource<SourceTick> for Source {
         lights.copy_from_slice(&self.lights);
     }
 }
-pub(crate) type Host = FrameHost<World, Source>;
+pub(crate) type Host = RenderWorld<World, Source>;
 
 pub(crate) fn selected_capabilities(capabilities: &DeviceContext) -> DeviceContext {
     let recipe = std::env::var("THRUM_VIEW_RECIPE").unwrap_or_else(|_| "portable".into());
@@ -479,7 +479,7 @@ pub(crate) async fn host_with_config_exact(
             })
             .collect(),
     };
-    Box::pin(FrameHost::new(
+    Box::pin(RenderWorld::new(
         capabilities,
         queue,
         config,

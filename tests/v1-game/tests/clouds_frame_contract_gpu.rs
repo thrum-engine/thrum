@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use thrum_render::runtime::FrameConfig;
 use v1_game::{CloudSelection, GameHost, GameScene, GameSetup, GameWorld};
 
-type Host = thrum_render::runtime::FrameHost<GameWorld, GameScene>;
+type Host = thrum_render::runtime::RenderWorld<GameWorld, GameScene>;
 
 type Pixel = [f32; 4];
 const EXTENT: [u32; 2] = [320, 180];

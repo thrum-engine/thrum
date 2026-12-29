@@ -7,7 +7,7 @@ use std::{io::Write as _, sync::mpsc, time::Duration};
 use thrum_test_support::progress::Pending;
 
 use thrum_render::present::SurfaceProfile;
-use thrum_render::runtime::{FrameHost, SurfaceOutput};
+use thrum_render::runtime::{RenderWorld, SurfaceOutput};
 use v1_game::GameSetup;
 
 const SIZE: u32 = 640;
@@ -169,8 +169,8 @@ async fn render_surface(
     )
     .pair(
         &mut host,
-        FrameHost::poll_completed,
-        FrameHost::try_submitted_image,
+        RenderWorld::poll_completed,
+        RenderWorld::try_submitted_image,
     )
     .expect("one submitted surface and source capture");
     assert!(completed.surface_presented);

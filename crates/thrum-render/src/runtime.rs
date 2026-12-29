@@ -113,7 +113,7 @@ use crate::graph::IN_FLIGHT;
 const COMPLETED_REPORTS: usize = 2 * IN_FLIGHT;
 
 /// A submitted capture of one committed endpoint, owned by the caller until
-/// [`FrameHost::try_finish_capture`] returns its pixels. It retains its own
+/// [`RenderWorld::try_finish_capture`] returns its pixels. It retains its own
 /// readback and belongs to the recording host's device generation.
 #[must_use = "a pending capture is read with try_finish_capture"]
 pub struct PendingCapture {
@@ -269,7 +269,7 @@ pub trait SceneSource<P> {
     }
 
     /// An answer to [`Self::pick_asked`], or why there is none. One that is not the source's own
-    /// is given back, for [`FrameHost::take_pick`].
+    /// is given back, for [`RenderWorld::take_pick`].
     fn picked(
         &mut self,
         _id: u64,
@@ -748,7 +748,7 @@ pub struct DriveReport {
     /// An acquired platform surface received this frame in the same submission.
     pub surface_presented: bool,
     /// That surface shows what lay between the last picture and this one, which waits for
-    /// [`show_drawn`](FrameHost::show_drawn).
+    /// [`show_drawn`](RenderWorld::show_drawn).
     pub made_up: bool,
     /// Surface encode refusal for this drive, if any.
     pub surface_fault: Option<SurfaceFault>,
@@ -854,12 +854,73 @@ struct RecordedScene {
     surface_wait: Duration,
 }
 
+/// Reconstruction policy selected by a camera. Sparse cameras supersample each update
+/// independently. A continuous camera can use its submitted temporal history.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TemporalMode {
+    /// Accumulate consecutive submissions, cutting history at a gap.
+    EveryFrame,
+    /// Reconstruct the current picture without accumulating between updates.
+    ThrottledSupersampled,
+}
+
+/// Camera-local controls, interface, pick readbacks and the in-flight target ring. The scene
+/// and its world tick remain with the shared renderer when the active camera changes.
+pub struct RenderView {
+    id: crate::history::RenderViewId,
+    temporal: TemporalMode,
+    last_submitted_frame_id: Option<u64>,
+    history_reset_pending: ViewDiscontinuity,
+    submitted_view_history_epoch: u64,
+    last_view_source: Option<SourceTick>,
+    render_extent: [u32; 2],
+    render_scale: crate::synthetic::RenderScale,
+    interface: Option<Box<crate::sprite::interface::PreparedInterface>>,
+    slots: Vec<FrameSlot>,
+    retired_slots: Vec<FrameSlot>,
+    pick: pick::Desk,
+}
+
+impl RenderView {
+    /// Camera identity within this world.
+    #[must_use]
+    pub const fn id(&self) -> crate::history::RenderViewId {
+        self.id
+    }
+
+    /// The physical pixel extent of one pane.
+    #[must_use]
+    pub const fn extent(&self) -> [u32; 2] {
+        self.render_extent
+    }
+
+    /// Last frame actually submitted for this camera. Preparing or abandoning a frame does not count.
+    #[must_use]
+    pub const fn last_submitted_frame_id(&self) -> Option<u64> {
+        self.last_submitted_frame_id
+    }
+
+    /// Would sampling a previous picture use a stale or unrelated frame?
+    #[must_use]
+    pub fn history_reset(&self, frame_id: u64) -> bool {
+        self.temporal == TemporalMode::ThrottledSupersampled
+            || self
+                .last_submitted_frame_id
+                .is_none_or(|last| last.wrapping_add(1) != frame_id)
+    }
+}
+
+// Source compatibility for the separately versioned showcase game.
+#[doc(hidden)]
+pub use RenderWorld as FrameHost;
+
 /// One fixed-clock simulation and prepared GPU scene. The device and queue
 /// belong to the caller's executor; this host creates no independent GPU owner.
 /// The prepared target ring bounds in-flight work and defers GPU timing readback.
 /// A platform adapter may also supply an acquired surface view for the
 /// prepared presentation pass; the host never owns the surface lifecycle.
-pub struct FrameHost<W: FrameWorld, V: SceneSource<W::Page>> {
+pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
+    active: RenderView,
     device: wgpu::Device,
     queue: wgpu::Queue,
     /// Stable across visual changes. Backend device IDs can repeat across instances.
@@ -875,17 +936,15 @@ pub struct FrameHost<W: FrameWorld, V: SceneSource<W::Page>> {
     display_headroom: f32,
     generation: u64,
     source: V,
-    history_reset_pending: ViewDiscontinuity,
-    submitted_view_history_epoch: u64,
+
     upload_reset_pending: bool,
     world: W,
     extractor: RenderExtractor,
-    last_view_source: Option<SourceTick>,
+
     scene: SyntheticScene,
     last_extracted: ExtractReport,
     last_scene_apply: SceneApplyReport,
-    render_extent: [u32; 2],
-    render_scale: crate::synthetic::RenderScale,
+
     governor: Option<governor::GovernorHost>,
     governor_display_tick: Option<governor::DisplayTick>,
     numbered_frame_timing: bool,
@@ -894,12 +953,11 @@ pub struct FrameHost<W: FrameWorld, V: SceneSource<W::Page>> {
     governor_missed_ticks: u64,
     changed_slots: Vec<u32>,
     prepared: PreparedRenderer,
-    interface: Option<Box<crate::sprite::interface::PreparedInterface>>,
+
     presenter: Option<SurfacePresenter>,
     making_up: between::MakingUp,
     surface_output_policy: Option<FrameOutput>,
-    slots: Vec<FrameSlot>,
-    retired_slots: Vec<FrameSlot>,
+
     #[cfg(target_os = "macos")]
     slot_polls: Option<Vec<FrameSlotPoll>>,
     completed: VecDeque<FrameSample>,
@@ -929,7 +987,7 @@ pub struct FrameHost<W: FrameWorld, V: SceneSource<W::Page>> {
     #[cfg(not(target_arch = "wasm32"))]
     left_out: Option<leave_out::LeftOut>,
     creations: creation::Ledger,
-    pick: pick::Desk,
+
     initial_preparation: InitialPreparation,
     #[cfg(feature = "creation-counters")]
     retired_creations: Option<CreationReport>,
@@ -941,7 +999,13 @@ enum InitialPreparation {
     Ready,
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
+    /// The camera whose target ring receives the next picture.
+    #[must_use]
+    pub const fn render_view(&self) -> &RenderView {
+        &self.active
+    }
+
     /// Read the preparation observer or install one for subsequent mesh builds.
     /// Install before attaching a contribution whose builds should be observed.
     #[cfg(all(feature = "creation-counters", target_os = "macos"))]
@@ -1020,7 +1084,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         &mut self,
         mut contribution: Box<dyn FeatureEntry>,
     ) -> Result<(), FrameError> {
-        if self.slots.iter().any(FrameSlot::is_pending) {
+        if self.active.slots.iter().any(FrameSlot::is_pending) {
             return Err(FrameError::InvalidState(
                 "attach a scene contribution with no frames in flight",
             ));
@@ -1058,7 +1122,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             contribution.as_mut(),
             &self.queue,
             &self.scene,
-            self.render_extent,
+            self.active.render_extent,
             self.presenter.as_ref(),
             true,
         );
@@ -1080,7 +1144,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             }
         }
         if let Some(slots) = slots {
-            self.slots = slots;
+            self.active.slots = slots;
             self.visual_owner = Arc::new(());
             self.reset_replacement_history();
         }
@@ -1119,13 +1183,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             contribution.as_mut(),
             &self.queue,
             &self.scene,
-            self.render_extent,
+            self.active.render_extent,
             self.presenter.as_ref(),
             false,
         );
         match result {
             Ok(Some(slots)) => {
-                self.slots = slots;
+                self.active.slots = slots;
                 self.visual_owner = Arc::new(());
                 self.reset_replacement_history();
                 self.contribution = Some(contribution);
@@ -1213,7 +1277,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 "reduced render scale requires TAAU",
             ));
         }
-        self.render_scale = scale;
+        self.active.render_scale = scale;
         Ok(())
     }
 
@@ -1253,7 +1317,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             scene.clear_world_history();
         }
         self.extractor.invalidate_history();
-        self.last_view_source = None;
+        self.active.last_view_source = None;
         self.request_history_reset(true);
         &mut self.source
     }
@@ -1266,12 +1330,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     }
     /// Reset correspondence on the next successful scene submission.
     pub fn invalidate_history(&mut self) {
-        self.history_reset_pending = ViewDiscontinuity::CameraCut;
+        self.active.history_reset_pending = ViewDiscontinuity::CameraCut;
     }
 
     fn request_history_reset(&mut self, reset: bool) {
         if reset {
-            self.history_reset_pending = self
+            self.active.history_reset_pending = self
+                .active
                 .history_reset_pending
                 .max(ViewDiscontinuity::HistoryReset);
         }
@@ -1586,6 +1651,20 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         interface: Option<Box<crate::sprite::interface::PreparedInterface>>,
     ) -> Self {
         Self {
+            active: RenderView {
+                id: crate::history::RenderViewId::PRIMARY,
+                temporal: TemporalMode::EveryFrame,
+                last_submitted_frame_id: None,
+                history_reset_pending: ViewDiscontinuity::None,
+                submitted_view_history_epoch: 0,
+                last_view_source: Some(initial_source),
+                render_extent,
+                render_scale: crate::synthetic::RenderScale::Native,
+                interface,
+                slots: gpu.slots,
+                retired_slots: Vec::with_capacity(IN_FLIGHT),
+                pick: pick::Desk::default(),
+            },
             device: wgpu::Device::clone(capabilities.device()),
             queue: queue.clone(),
             capture_owner: Arc::new(()),
@@ -1600,17 +1679,15 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             display_headroom: 1.0,
             generation: capabilities.generation(),
             source,
-            history_reset_pending: ViewDiscontinuity::None,
-            submitted_view_history_epoch: 0,
+
             upload_reset_pending: false,
             world,
             extractor,
-            last_view_source: Some(initial_source),
+
             scene,
             last_extracted: initial_extracted,
             last_scene_apply: initial_scene_apply,
-            render_extent,
-            render_scale: crate::synthetic::RenderScale::Native,
+
             governor: None,
             governor_display_tick: None,
             numbered_frame_timing: false,
@@ -1619,12 +1696,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             governor_missed_ticks: 0,
             changed_slots,
             prepared: gpu.prepared,
-            interface,
+
             presenter,
             making_up: between::MakingUp::default(),
             surface_output_policy: None,
-            slots: gpu.slots,
-            retired_slots: Vec::with_capacity(IN_FLIGHT),
+
             #[cfg(target_os = "macos")]
             slot_polls: None,
             completed: VecDeque::with_capacity(COMPLETED_REPORTS),
@@ -1653,7 +1729,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             #[cfg(not(target_arch = "wasm32"))]
             left_out: None,
             creations: capabilities.site().ledger(),
-            pick: pick::Desk::default(),
+
             initial_preparation: InitialPreparation::Pending,
             #[cfg(feature = "creation-counters")]
             retired_creations: None,
@@ -1706,7 +1782,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 .map_or_else(crate::contribution::EffectGraph::default, |scene| {
                     scene.effect_graph().clone()
                 }),
-            render_extent: self.render_extent,
+            render_extent: self.active.render_extent,
             owner: Arc::clone(&self.visual_owner),
             creations: self.creations.detach(),
             kind: self.scene_kind(),
@@ -1727,7 +1803,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     /// without waiting for another simulation update or extraction.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn has_current_scene_for_display(&self) -> bool {
-        self.last_view_source == Some(self.world.source()) && self.admissible_slot().is_some()
+        self.active.last_view_source == Some(self.world.source())
+            && self.admissible_slot().is_some()
     }
 
     /// Select a fully prepared cooked view at a GPU-safe extraction barrier.
@@ -1762,7 +1839,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let extent = candidate
             .extent
             .as_ref()
-            .map_or(self.render_extent, |(extent, _)| *extent);
+            .map_or(self.active.render_extent, |(extent, _)| *extent);
         let frame = self.replacement_frame(extent, Some(candidate.lighting))?;
         let publication = if preparation::is_candidate_transition(selection) {
             let detached = candidate.scene.take().ok_or(FrameError::InvalidState(
@@ -1808,7 +1885,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         self.visual_lighting = Some(candidate.lighting);
         self.visual_revision = candidate.revision;
         if let Some((extent, presenter)) = candidate.extent.take() {
-            self.render_extent = extent;
+            self.active.render_extent = extent;
             if self
                 .surface_output_policy
                 .is_some_and(|output| output.output_extent != presenter.extent())
@@ -1889,7 +1966,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     fn reset_replacement_history(&mut self) {
         self.request_history_reset(true);
         self.upload_reset_pending = true;
-        self.last_view_source = None;
+        self.active.last_view_source = None;
         self.extractor.invalidate_history();
     }
 
@@ -1919,7 +1996,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 PresentError::Extent => FrameError::InvalidState("invalid surface extent"),
                 error => FrameError::gpu("surface resize", error),
             })?;
-        preparation::bind_presenter(&self.prepared, &mut self.slots, self.presenter.as_ref())?;
+        preparation::bind_presenter(
+            &self.prepared,
+            &mut self.active.slots,
+            self.presenter.as_ref(),
+        )?;
         self.resize_drawable_capture();
         self.surface_output_policy = None;
         self.presenter_generation += 1;
@@ -1942,16 +2023,18 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
 
     /// Number of submitted render packets awaiting GPU completion or readback.
     pub fn pending_frames(&self) -> usize {
-        self.slots
+        self.active
+            .slots
             .iter()
-            .chain(&self.retired_slots)
+            .chain(&self.active.retired_slots)
             .flat_map(FrameSlot::samples)
             .count()
     }
 
     /// Whether a frame slot was free at the last poll, so the next encode can take one.
     pub fn has_free_slot(&self) -> bool {
-        self.slots
+        self.active
+            .slots
             .iter()
             .any(|slot| matches!(slot.state, SlotState::Free))
     }
@@ -2135,8 +2218,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let snapshot = self.world.publication()?;
         let source = publication_source(&snapshot);
         let extractor = &mut self.extractor;
-        let reused_source =
-            extractor.frame().source() == Some(source) && self.last_view_source == Some(source);
+        let reused_source = extractor.frame().source() == Some(source)
+            && self.active.last_view_source == Some(source);
         let mut extract_cpu = None;
         let extracted = if let PreparedRenderer::TwoD(prepared) = &mut self.prepared {
             extract_cpu = Some(prepared.extract(source, |sink| {
@@ -2207,7 +2290,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let frame_scene = self.source.frame(
             frame.source,
             frame.presentation_alpha,
-            self.render_extent,
+            self.active.render_extent,
             self.visual_lighting(),
         )?;
         self.source.sample_local_lights(
@@ -2246,7 +2329,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             .three_d()
             .is_some_and(PreparedSynthetic::supports_render_scale)
         {
-            self.render_scale
+            self.active.render_scale
         } else {
             crate::synthetic::RenderScale::Native
         };
@@ -2270,7 +2353,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let view_update_start = Instant::now();
         if let Err(error) = self.prepared.update_frame(
             &self.queue,
-            &mut self.slots[slot_index].target,
+            &mut self.active.slots[slot_index].target,
             &self.scene,
             lighting,
             frame.presentation_alpha,
@@ -2320,7 +2403,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                     .prepared
                     .three_d()
                     .and_then(PreparedSynthetic::pending_jitter_phase),
-                render_extent: scale.extent(self.render_extent),
+                render_extent: scale.extent(self.active.render_extent),
                 output: self.frame_output(),
                 governor: self.governor_frame(),
                 completed_ticks: frame.completed_ticks,
@@ -2392,15 +2475,19 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     }
 
     fn view_with_history_reset(&self, view: &SyntheticView) -> SyntheticView {
-        let discontinuity = if view.history_epoch() == self.submitted_view_history_epoch {
-            view.discontinuity().max(self.history_reset_pending)
+        let discontinuity = if self.active.history_reset(self.next_submission_order)
+            && self.active.last_submitted_frame_id.is_some()
+        {
+            ViewDiscontinuity::CameraCut
+        } else if view.history_epoch() == self.active.submitted_view_history_epoch {
+            view.discontinuity().max(self.active.history_reset_pending)
         } else {
             ViewDiscontinuity::CameraCut
         };
         view.with_discontinuity(discontinuity).with_output_extent(
             self.presenter
                 .as_ref()
-                .map_or(self.render_extent, SurfacePresenter::extent),
+                .map_or(self.active.render_extent, SurfacePresenter::extent),
         )
     }
 
@@ -2446,7 +2533,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     fn retry_upload(&mut self) {
         self.upload_reset_pending = true;
         self.request_history_reset(true);
-        self.last_view_source = None;
+        self.active.last_view_source = None;
     }
 
     fn submit_segments(
@@ -2521,7 +2608,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let output_clock = Clock::start(observed);
         let admission = self.check_native_completion().and_then(|()| admit());
         let makes_up = self.making_up.on && self.is_edr();
-        let slot = &mut self.slots[slot_index];
+        let slot = &mut self.active.slots[slot_index];
         if let Err(error) = admission {
             drop(encoder);
             if let Some(index) = capture_slot
@@ -2547,7 +2634,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let canvas = self.making_up.by.as_ref().map(between::Between::canvas);
         let (surface_presented, surface_error) = presentation::encode_surface_pass(
             &self.prepared,
-            self.interface.as_deref().filter(|_| canvas.is_none()),
+            self.active
+                .interface
+                .as_deref()
+                .filter(|_| canvas.is_none()),
             self.presenter.as_ref(),
             slot,
             canvas.as_ref().or(surface),
@@ -2572,12 +2662,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 (&mut encoder, &mut segments),
                 (target.drawn_from(view), view_history_epoch),
                 surface,
-                self.interface.as_deref(),
+                self.active.interface.as_deref(),
             );
         }
         let (direct_commands, prepared_draws) = command_recording::take_draw_counts();
         if let Some(stats) = &mut sample.interface
-            && let Some(stage) = &self.interface
+            && let Some(stage) = &self.active.interface
         {
             stats.encode_cpu = stage.encode_cpu();
         }
@@ -2658,7 +2748,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             .as_mut()
             .map(|trace| trace.callback_stamp(self.generation, self.next_submission_order));
         let finished = self.governor_finished();
-        let slot = &mut self.slots[slot_index];
+        let slot = &mut self.active.slots[slot_index];
         slot.render_done.store(false, Ordering::Release);
         Self::submit_segments(
             &self.queue,
@@ -2682,7 +2772,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         }
         self.record_pick(slot_index, source, sample.submission_order);
         self.follow_marks(slot_index);
-        let slot = &mut self.slots[slot_index];
+        let slot = &mut self.active.slots[slot_index];
         if let Some(contribution) = self.contribution.as_mut() {
             contribution.submitted(true);
         }
@@ -2766,20 +2856,26 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         report.submitted = true;
         report.surface_presented = surface_presented;
         report.wall = wall_start.elapsed();
-        self.commit_submitted_view(source, view_history_epoch);
+        self.commit_submitted_view(source, view_history_epoch, submission);
         surface_encode_outcome(report, surface_error)
     }
 
-    fn commit_submitted_view(&mut self, source: SourceTick, view_history_epoch: u64) {
+    fn commit_submitted_view(
+        &mut self,
+        source: SourceTick,
+        view_history_epoch: u64,
+        frame_id: u64,
+    ) {
+        self.active.last_submitted_frame_id = Some(frame_id);
         if let PreparedRenderer::ThreeD(scene) = &mut self.prepared {
             scene.commit_frame();
         }
         if let Some(governor) = &mut self.governor {
             governor.submitted();
         }
-        self.history_reset_pending = ViewDiscontinuity::None;
-        self.submitted_view_history_epoch = view_history_epoch;
-        self.last_view_source = Some(source);
+        self.active.history_reset_pending = ViewDiscontinuity::None;
+        self.active.submitted_view_history_epoch = view_history_epoch;
+        self.active.last_view_source = Some(source);
     }
 
     /// Render and read back the current committed scene once for visual evidence.
@@ -2820,7 +2916,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             owner: Arc::clone(&self.capture_owner),
             generation: self.generation,
             tick: self.world.source().tick,
-            extent: self.render_extent,
+            extent: self.active.render_extent,
         })
     }
 

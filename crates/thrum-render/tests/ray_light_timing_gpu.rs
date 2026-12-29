@@ -12,7 +12,7 @@ fn frames_that_fill_the_light_and_frames_that_do_not_are_both_timed() {
         atmosphere::AtmosphereFrame,
         capabilities::GlobalIlluminationRequest,
         present::SurfaceProfile,
-        runtime::{FrameConfig, FrameHost, SurfaceOutput},
+        runtime::{FrameConfig, RenderWorld, SurfaceOutput},
         synthetic::{FrameLighting, SyntheticPointLight, SyntheticScene, SyntheticView},
     };
 
@@ -45,7 +45,7 @@ fn frames_that_fill_the_light_and_frames_that_do_not_are_both_timed() {
         let lighting = FrameLighting::Atmosphere(sun.expect("a day"));
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let view = support::drawable(&device, format, extent);
-        let mut host = pollster::block_on(FrameHost::new(
+        let mut host = pollster::block_on(RenderWorld::new(
             &caps,
             &queue,
             FrameConfig {

@@ -241,7 +241,7 @@ async fn assert_native_recording_refused(test_gpu: &thrum_test_support::Gpu) {
     )
     .await;
     let binding0 = Arc::clone(
-        host0.slots[0]
+        host0.active.slots[0]
             .target
             .three_d()
             .unwrap()
@@ -295,7 +295,7 @@ async fn assert_native_recording_refused(test_gpu: &thrum_test_support::Gpu) {
     )
     .await;
     let binding1 = Arc::clone(
-        host1.slots[0]
+        host1.active.slots[0]
             .target
             .three_d()
             .unwrap()
@@ -379,7 +379,7 @@ async fn assert_native_recording_refused(test_gpu: &thrum_test_support::Gpu) {
     )
     .await;
     let binding2 = Arc::clone(
-        host2.slots[0]
+        host2.active.slots[0]
             .target
             .three_d()
             .unwrap()
@@ -578,7 +578,7 @@ fn metal_native_generation_resources_survive_until_completion_delivery() {
             .prepare(&second, &queue2, Some(surface()))
             .await
             .unwrap();
-        let weak = Arc::downgrade(host.slots[0].target.native.as_ref().unwrap());
+        let weak = Arc::downgrade(host.active.slots[0].target.native.as_ref().unwrap());
         let old_device = host.device.clone();
         let view = output(first.device(), [64, 64]);
         host.advance(Duration::ZERO)
@@ -647,7 +647,7 @@ fn metal_native_two_slots_select_submitted_history_before_completion() {
                 },
             )
             .await;
-            let held = host.slots[0]
+            let held = host.active.slots[0]
                 .target
                 .three_d()
                 .unwrap()

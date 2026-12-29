@@ -8,11 +8,11 @@ use thrum_cook::{CookConfig, CookReport, Cooker, Durability, Quality, demo};
 use thrum_render::capabilities::{
     DeviceContext, DeviceRecipe, DeviceRestriction, FIRST_DEVICE_GENERATION, OpenedDevice,
 };
-use thrum_render::runtime::{FrameConfig, FrameHost};
+use thrum_render::runtime::{FrameConfig, RenderWorld};
 use thrum_test_support::{Gpu, Scratch};
 use v1_game::{GameScene, GameSetup, GameWorld};
 
-pub(crate) type Host = FrameHost<GameWorld, GameScene>;
+pub(crate) type Host = RenderWorld<GameWorld, GameScene>;
 
 /// The demo sources: a 128-cell terrain grid, a 512-texel checker and a cloud volume.
 #[derive(Clone, Copy, Debug)]

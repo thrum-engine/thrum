@@ -21,7 +21,7 @@ use thrum_render::{
     frame::TargetLeadStatus,
     present::SurfaceProfile,
     runtime::{
-        FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource, SpriteSceneRequests,
+        FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource, SpriteSceneRequests,
         SurfaceOutput,
     },
     sprite::{EmbeddedSheet, SpriteFrame, SpriteRect, SpriteScene, SpriteView},
@@ -208,7 +208,7 @@ fn frame_host_samples_the_driver_at_each_display_target() {
             view_formats: &[],
         });
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut host = FrameHost::new_2d(
+        let mut host = RenderWorld::new_2d(
             &capabilities,
             &queue,
             FrameConfig {

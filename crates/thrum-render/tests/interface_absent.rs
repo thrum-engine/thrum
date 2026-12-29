@@ -19,7 +19,7 @@ fn presented_metalfx_and_its_twin_match_their_record() {
 use crate::support::sprite_fixture as fixture;
 use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameError, FrameHost, SceneFrame, SceneSource, SpriteSceneRequests},
+    runtime::{FrameError, RenderWorld, SceneFrame, SceneSource, SpriteSceneRequests},
     sprite::{InterfaceConfig, NamedSheet, SpriteFrame, SpriteRect, SpriteScene},
     synthetic::FrameLighting,
 };
@@ -75,7 +75,7 @@ fn the_2d_graphs_match_their_record_and_only_the_control_allocates_interface_obj
                 glyphs: false,
             },
         );
-        let host = pollster::block_on(FrameHost::new_2d(
+        let host = pollster::block_on(RenderWorld::new_2d(
             &caps,
             &queue,
             fixture::scene_config([16, 12]),

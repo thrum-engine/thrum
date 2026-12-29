@@ -11,7 +11,7 @@ fn effects_prepared_in_place_leave_a_scene_its_rays_and_bounced_light() {
         capabilities::{GlobalIlluminationMethod, GlobalIlluminationRequest, HardwareRequest},
         contribution::FeatureEntry,
         present::SurfaceProfile,
-        runtime::{FrameConfig, FrameHost, SurfaceOutput},
+        runtime::{FrameConfig, RenderWorld, SurfaceOutput},
         synthetic::{FrameLighting, OUTPUT_FORMAT, SyntheticScene, SyntheticView},
     };
     use thrum_test_support::{Profile, Restriction, wait};
@@ -63,7 +63,7 @@ fn effects_prepared_in_place_leave_a_scene_its_rays_and_bounced_light() {
         scene.view = view;
         scene.global_illumination = GlobalIlluminationRequest::Probes { reach: 1.0 };
         scene.lamp_shadows = true;
-        let mut host = pollster::block_on(FrameHost::new(
+        let mut host = pollster::block_on(RenderWorld::new(
             &caps,
             &queue,
             FrameConfig {

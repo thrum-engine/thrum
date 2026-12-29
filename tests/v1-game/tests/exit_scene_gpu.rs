@@ -18,7 +18,7 @@ use thrum_render::{
 use thrum_test_support::{Profile as TestProfile, Restriction, gpu};
 use v1_game::{GameContent, GameHost, GameScene, GameSetup, GameWorld, MeshRowSource};
 
-type Host = thrum_render::runtime::FrameHost<GameWorld, GameScene>;
+type Host = thrum_render::runtime::RenderWorld<GameWorld, GameScene>;
 
 use crate::support;
 

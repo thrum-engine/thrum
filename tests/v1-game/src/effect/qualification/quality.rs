@@ -1,8 +1,8 @@
 //! Governor-facing controls and executor timing outcomes, independent of the state oracle.
-use super::{Duration, EffectHandle, FrameHost, Scene, World, error, fields};
+use super::{Duration, EffectHandle, RenderWorld, Scene, World, error, fields};
 
 pub(super) async fn run(
-    host: &mut FrameHost<World, Scene>,
+    host: &mut RenderWorld<World, Scene>,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     handle: &EffectHandle,

@@ -26,9 +26,9 @@ fn game_receives_portable_keys_frame_edits_and_offscreen_readback() {
         offscreen::{Offscreen, OffscreenError},
         sky::{Camera, Controls, Look, SkyEdits, SkyGame, SkyScene, StillWorld},
     };
-    use thrum_render::{capabilities::DeviceProfile, runtime::FrameHost};
+    use thrum_render::{capabilities::DeviceProfile, runtime::RenderWorld};
 
-    type Host = FrameHost<StillWorld, SkyScene>;
+    type Host = RenderWorld<StillWorld, SkyScene>;
 
     #[derive(Clone, Default)]
     struct ProbeEdits {

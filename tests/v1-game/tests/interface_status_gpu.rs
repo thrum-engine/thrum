@@ -8,7 +8,7 @@ use std::{sync::Arc, time::Duration};
 
 use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource, SpriteSceneRequests},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource, SpriteSceneRequests},
     sprite::{EmbeddedSheet, SpriteFrame, SpriteRect, SpriteScene, SpriteView},
     synthetic::FrameLighting,
 };
@@ -194,7 +194,7 @@ fn snapped_paint_matches_nine_slice_fill_image_and_bar_at_each_scale() {
         },
         background: [background],
     };
-    let mut host = pollster::block_on(FrameHost::new_2d(
+    let mut host = pollster::block_on(RenderWorld::new_2d(
         &gpu.capabilities,
         &gpu.queue,
         FrameConfig {

@@ -12,7 +12,7 @@ use thrum_render::{
 };
 use v1_game::{GameHost, GameScene, GameWorld};
 
-type Host = thrum_render::runtime::FrameHost<GameWorld, GameScene>;
+type Host = thrum_render::runtime::RenderWorld<GameWorld, GameScene>;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     pollster::block_on(run())

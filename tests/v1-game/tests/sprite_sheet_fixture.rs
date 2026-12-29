@@ -16,7 +16,7 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
-        FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource,
+        FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource,
         SpriteSceneRequests, SubmittedImage, SurfaceOutput,
     },
     sprite::{
@@ -64,7 +64,7 @@ pub(super) fn open(test: &str) -> Option<TestDevice> {
 
 pub(super) struct Rig {
     pub(super) opened: Opened,
-    pub(super) host: FrameHost<World, Scene>,
+    pub(super) host: RenderWorld<World, Scene>,
     pub(super) cooker: Cooker,
     pub(super) folder: PathBuf,
     pub(super) lease: ProductLease,
@@ -141,7 +141,7 @@ impl Rig {
         let handles = ["a", "b"].map(|name| actors.frame(name));
         let slot = actors.slot();
         assert_ne!(handles[0], handles[1]);
-        let mut host = pollster::block_on(FrameHost::new_2d(
+        let mut host = pollster::block_on(RenderWorld::new_2d(
             &opened.capabilities,
             &opened.queue,
             FrameConfig {
@@ -279,7 +279,7 @@ impl Rig {
 // A fixture submits one frame before calling this. Neither arriving result can
 // stand in for the other, and no new frame can be submitted while this owns the host.
 pub(super) fn submitted<W: FrameWorld, S: SceneSource<W::Page>>(
-    host: &mut FrameHost<W, S>,
+    host: &mut RenderWorld<W, S>,
     operation: &'static str,
     tick: u64,
 ) -> SubmittedImage {
@@ -287,8 +287,8 @@ pub(super) fn submitted<W: FrameWorld, S: SceneSource<W::Page>>(
         thrum_test_support::progress::Pending::new(operation, format_args!("tick {tick}"))
             .pair(
                 host,
-                FrameHost::poll_completed,
-                FrameHost::try_submitted_image,
+                RenderWorld::poll_completed,
+                RenderWorld::try_submitted_image,
             )
             .expect("retire and capture original submission");
     assert_eq!(sample.submission_order, image.sample.submission_order);

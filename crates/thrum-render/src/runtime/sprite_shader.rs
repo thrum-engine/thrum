@@ -1,11 +1,11 @@
 //! Synchronous frame-boundary publication of an asynchronously validated sprite pipeline.
 use super::{
-    FrameError, FrameHost, FrameWorld, PreparedRenderer, SceneSource, creation::CreationPhase,
+    FrameError, FrameWorld, PreparedRenderer, RenderWorld, SceneSource, creation::CreationPhase,
 };
 use crate::sprite::SpriteShaderUpdate;
 use std::task::Poll;
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Poll one optional 2D hook replacement between frames. Returns false
     /// while validation is pending. Keep the update and poll on the next
     /// frame. Submitted commands retain their pipeline and bind groups.

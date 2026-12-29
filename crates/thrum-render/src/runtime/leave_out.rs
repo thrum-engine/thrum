@@ -1,6 +1,6 @@
 //! Leave one part of the picture out, so that a tool can see what it adds.
 
-use super::{FrameError, FrameHost, FrameWorld, PicturePart, SceneSource, SyntheticScene};
+use super::{FrameError, FrameWorld, PicturePart, RenderWorld, SceneSource, SyntheticScene};
 use crate::capabilities::{AmbientOcclusionRequest, GlobalIlluminationRequest, ReflectionsRequest};
 
 /// What a scene asked for before a part was left out.
@@ -60,7 +60,7 @@ impl LeftOut {
     }
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Draw the scene without `part` from the next frame, or whole again with `None`. The world,
     /// its clock, the camera and the scene's content stay. The scene is prepared again, as its look
     /// would ask for it, so its frame histories start over, a contribution's among them, and a

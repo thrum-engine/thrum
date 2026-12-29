@@ -1,6 +1,6 @@
 //! Mac drawable and configuration receipts for the forced display arms.
 use std::{fs::File, io::Write as _};
-use thrum_render::runtime::{DriveReport, FrameHost, FrameWorld, SceneSource};
+use thrum_render::runtime::{DriveReport, FrameWorld, RenderWorld, SceneSource};
 
 pub(in crate::app) struct DisplayProof {
     log: File,
@@ -13,7 +13,7 @@ pub(in crate::app) struct DisplayProof {
 
 impl DisplayProof {
     pub(in crate::app) fn start<W: FrameWorld, V: SceneSource<W::Page>>(
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         options: Option<&super::WindowDisplayOptions>,
     ) -> Result<Option<Self>, String> {
         let Some((options, path)) =
@@ -39,7 +39,7 @@ impl DisplayProof {
 
     pub(in crate::app) fn frame<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         tick: u64,
         frame: &DriveReport,
         config: &wgpu::SurfaceConfiguration,
@@ -56,7 +56,7 @@ impl DisplayProof {
 
     fn collect<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
     ) -> Result<(), String> {
         while self.tap
             && let Some(image) = host.try_submitted_image()?
@@ -93,7 +93,7 @@ impl DisplayProof {
 
     pub(in crate::app) fn finish<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
     ) -> Result<(), String> {
         if self.tap {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -125,7 +125,7 @@ impl DisplayProof {
     #[cfg(feature = "creation-counters")]
     fn write_creation_receipt<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &FrameHost<W, V>,
+        host: &RenderWorld<W, V>,
     ) -> Result<(), String> {
         let report = host.creation_report();
         let pipelines: u64 = report

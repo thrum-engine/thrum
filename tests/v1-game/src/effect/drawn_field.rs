@@ -13,7 +13,7 @@ use thrum_render::{
     extract::SourceTick,
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
     present::SurfaceProfile,
-    runtime::{CaptureLimits, FrameConfig, FrameError, FrameHost},
+    runtime::{CaptureLimits, FrameConfig, FrameError, RenderWorld},
     synthetic::{CaptureSource, SyntheticScene},
 };
 
@@ -266,7 +266,7 @@ async fn two_frames(
 ) -> Result<String, String> {
     let effect = DrawnField::default();
     let witness = Arc::clone(&effect.witness);
-    let mut host = FrameHost::new(
+    let mut host = RenderWorld::new(
         capabilities,
         queue,
         FrameConfig {

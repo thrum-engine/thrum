@@ -23,7 +23,7 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
-        CaptureLimits, FrameConfig, FrameError, FrameHost, FrameSample, FrameWorld, SceneFrame,
+        CaptureLimits, FrameConfig, FrameError, FrameSample, FrameWorld, RenderWorld, SceneFrame,
         SceneSource, SurfaceOutput,
     },
     synthetic::{
@@ -417,7 +417,7 @@ impl Gpu {
         } else {
             LIGHT
         };
-        let mut host = pollster::block_on(FrameHost::new(
+        let mut host = pollster::block_on(RenderWorld::new(
             &self.capabilities,
             &self.queue,
             FrameConfig {
@@ -583,7 +583,7 @@ impl FeatureEntry for SelectionView {
 
 pub(super) struct Scene<'a> {
     gpu: &'a Gpu,
-    pub(super) host: FrameHost<World, Source>,
+    pub(super) host: RenderWorld<World, Source>,
     pub(super) stats: Arc<Mutex<CookedStats>>,
     pub(super) reload: MaterialReload,
     pub(super) view: Arc<Mutex<SyntheticView>>,
@@ -714,8 +714,8 @@ impl Scene<'_> {
         let (sample, image) = pending
             .pair(
                 &mut self.host,
-                FrameHost::poll_completed,
-                FrameHost::try_submitted_image,
+                RenderWorld::poll_completed,
+                RenderWorld::try_submitted_image,
             )
             .expect("retire and capture proof frame");
         assert_eq!(sample.submission_order, submitted.submission_order);

@@ -32,7 +32,7 @@ fn frame_row_cooked_pivot_turn_mirror_alpha() {
 }
 
 use thrum_render::{
-    runtime::{FrameHost, SpriteSceneRequests},
+    runtime::{RenderWorld, SpriteSceneRequests},
     sprite::{NamedSheet, SpriteRect, SpriteRow, SpriteScene},
     synthetic::CaptureSource,
 };
@@ -375,7 +375,7 @@ fn one_recorded_draw_binds_eight_sheets_and_writes_only_changed_world_rows() {
     let mut ninth = config.sheets[0].clone();
     ninth.name = "excess embers".into();
     config.sheets.push(ninth);
-    let result = pollster::block_on(FrameHost::new_2d(
+    let result = pollster::block_on(RenderWorld::new_2d(
         &caps,
         &queue,
         fixture::scene_config(EXTENT),

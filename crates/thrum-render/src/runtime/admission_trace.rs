@@ -1,11 +1,11 @@
 //! Opt-in, bounded trace of frame-slot admission and optional report storage.
 //!
 //! Off by default: the host then pays one branch per poll and submission.
-//! Times are host-clock offsets from [`FrameHost::trace_admission`]. A queue
+//! Times are host-clock offsets from [`RenderWorld::trace_admission`]. A queue
 //! callback time includes the platform's callback scheduling, so it is never
 //! a GPU duration; GPU execution comes only from resolved timestamp queries.
 
-use super::{FrameHost, FrameSlot, FrameWorld, IN_FLIGHT, Instant, SceneSource, SlotState};
+use super::{FrameSlot, FrameWorld, IN_FLIGHT, Instant, RenderWorld, SceneSource, SlotState};
 use crate::timing::TimingRefusal;
 use std::{
     sync::{
@@ -322,7 +322,7 @@ impl FrameSlot {
     }
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Start a bounded admission trace of `capacity` events, replacing any
     /// earlier one, or stop tracing with zero.
     pub fn trace_admission(&mut self, capacity: usize) {
@@ -381,7 +381,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     #[must_use]
     pub fn slot_views(&self) -> [SlotView; IN_FLIGHT] {
         std::array::from_fn(|index| {
-            self.slots.get(index).map_or(
+            self.active.slots.get(index).map_or(
                 SlotView {
                     phase: SlotPhase::Free,
                     submission: None,

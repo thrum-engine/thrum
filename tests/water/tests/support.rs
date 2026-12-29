@@ -20,11 +20,11 @@ use thrum_render::{
     capabilities::DeviceContext,
     extract::SourceTick,
     present::SurfaceProfile,
-    runtime::{FrameHost, FrameSample, FrameWorld, SurfaceOutput},
+    runtime::{FrameSample, FrameWorld, RenderWorld, SurfaceOutput},
     synthetic::OUTPUT_FORMAT,
 };
 
-pub(crate) type Host = FrameHost<StillWorld, SkyScene>;
+pub(crate) type Host = RenderWorld<StillWorld, SkyScene>;
 
 /// The engine's content deadline, `thrum_asset_gpu::DRAWN_DEADLINE`, which `water-scene` does not
 /// depend on: tests give the cooked island the time captures and proofs give content.

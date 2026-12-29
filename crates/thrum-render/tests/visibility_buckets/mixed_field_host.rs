@@ -13,7 +13,7 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
-        FrameConfig, FrameError, FrameHost, FrameSample, FrameWorld, SceneFrame, SceneSource,
+        FrameConfig, FrameError, FrameSample, FrameWorld, RenderWorld, SceneFrame, SceneSource,
         SurfaceOutput,
     },
     synthetic::{
@@ -161,7 +161,7 @@ impl SceneSource<Page> for FieldSource {
         Ok(SceneFrame { view, lighting })
     }
 }
-type Host = FrameHost<World, FieldSource>;
+type Host = RenderWorld<World, FieldSource>;
 const RENDER: [u32; 2] = [320, 180];
 const RESIZED: [u32; 2] = [481, 271];
 fn profile(extent: [u32; 2]) -> SurfaceProfile {
@@ -229,7 +229,7 @@ async fn host(gpu: &Gpu, mode: CullMode, surface: [u32; 2], tick: u64) -> Host {
     scene.meshes = Some(meshes);
     scene.sun_shadows = true;
     scene.camera_culling = mode;
-    FrameHost::new(
+    RenderWorld::new(
         &gpu.caps,
         &gpu.queue,
         FrameConfig {

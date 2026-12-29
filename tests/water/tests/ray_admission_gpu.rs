@@ -20,7 +20,7 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
         },
         extract::SourceTick,
         present::SurfaceProfile,
-        runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SurfaceOutput},
+        runtime::{FrameConfig, FrameError, RenderWorld, FrameWorld, SurfaceOutput},
         synthetic::{OUTPUT_FORMAT, SyntheticScene},
     };
     use thrum_test_support::{Profile, Restriction, wait};
@@ -223,7 +223,7 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
             extent,
             format: OUTPUT_FORMAT,
         };
-        pollster::block_on(FrameHost::new(
+        pollster::block_on(RenderWorld::new(
             caps,
             queue,
             FrameConfig {
@@ -238,7 +238,7 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
         .expect("water ray host")
     };
 
-    let drive_frame = |host: &mut FrameHost<StillWorld, Fixed>,
+    let drive_frame = |host: &mut RenderWorld<StillWorld, Fixed>,
                        device: &wgpu::Device,
                        extent: [u32; 2]| {
         let (_tex, view) = make_output(device, extent);
@@ -257,7 +257,7 @@ fn water_scene_admits_ray_structure_fallback_resize_and_device_replacement() {
         })
     };
 
-    let submit_capture = |host: &mut FrameHost<StillWorld, Fixed>,
+    let submit_capture = |host: &mut RenderWorld<StillWorld, Fixed>,
                           device: &wgpu::Device,
                           extent: [u32; 2]| {
         let (_tex, view) = make_output(device, extent);

@@ -8,7 +8,7 @@ use thrum_asset_gpu::{
     ProductLease, STAGING_CHUNKS, await_drawn,
 };
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
-use thrum_render::runtime::{FrameConfig, FrameHost, SurfaceOutput};
+use thrum_render::runtime::{FrameConfig, RenderWorld, SurfaceOutput};
 use thrum_render::{capabilities::DeviceContext, contribution::FeatureTable};
 use thrum_test_support::Scratch;
 use v1_game::{
@@ -16,7 +16,7 @@ use v1_game::{
     lent::{LentDiagnostic, LentWitness},
 };
 
-type Host = FrameHost<GameWorld, GameScene>;
+type Host = RenderWorld<GameWorld, GameScene>;
 
 /// Under `cargo test` every case of this file shares one process, and a dozen game hosts at once
 /// exhaust the device, so the cases this file splits by format take turns here. `./dev check`

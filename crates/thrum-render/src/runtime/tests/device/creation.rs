@@ -767,7 +767,7 @@ fn chart_cadence_gpu_host_tiers_reuse_the_atmosphere_resources() {
         let mut scene = crate::synthetic::SyntheticScene::grid(1).unwrap();
         scene.view = scene.view.with_reconstruction(true);
         scene.sun_shadows = false;
-        let mut host = crate::runtime::FrameHost::new(
+        let mut host = crate::runtime::RenderWorld::new(
             &caps,
             &queue,
             crate::runtime::FrameConfig {

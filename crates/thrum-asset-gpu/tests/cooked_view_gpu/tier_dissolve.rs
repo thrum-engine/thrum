@@ -27,7 +27,7 @@ use thrum_render::{
     contribution::{SecondaryViewRequest, ViewAir, material_hook_point},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticScene, SyntheticView},
 };
 
@@ -675,7 +675,7 @@ impl SceneSource<SourceTick> for Moving {
 
 /// Encode and submit one frame, and read its reconstruction motion input.
 fn motion_frame(
-    host: &mut FrameHost<World, Moving>,
+    host: &mut RenderWorld<World, Moving>,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
 ) -> Vec<[f32; 2]> {
@@ -753,7 +753,7 @@ fn terminal_motion(caps: &DeviceContext, device: &wgpu::Device, queue: &wgpu::Qu
     scene.view = view_at(1.6);
     scene.sun_shadows = true;
     scene.instances[0].deactivate();
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         caps,
         queue,
         FrameConfig {

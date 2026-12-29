@@ -1,6 +1,6 @@
 //! Feed the clock-free quality policy from the frame owner's lifecycle.
 
-use super::{FrameError, FrameHost, FrameSample, FrameWorld, SceneSource};
+use super::{FrameError, FrameSample, FrameWorld, RenderWorld, SceneSource};
 use crate::{
     contribution::QualityKnob,
     governor::{
@@ -151,7 +151,7 @@ pub(super) struct DisplayTick {
     mark: Option<SampleMark>,
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Re-prepare the attached scene contribution in place, along the path a visual
     /// republication takes, for a change of what it declares, such as a quality preset.
     /// Reconstruction history is reset. A contribution without one is left as it is.
@@ -205,7 +205,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     #[cfg(not(thrum_flat))]
     fn prepare_receiver(&self) -> Result<PendingReceiver, FrameError> {
         let lighting = self
-            .replacement_frame(self.render_extent, self.visual_lighting)?
+            .replacement_frame(self.active.render_extent, self.visual_lighting)?
             .lighting;
         let previous = self.prepared.three_d().expect("3D receiver");
         let capabilities = previous.capabilities().clone();
@@ -409,7 +409,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             return false;
         }
         self.governor = Some(GovernorHost {
-            policy: Governor::new(self.render_scale, display).with_order(order, &self.offered()),
+            policy: Governor::new(self.active.render_scale, display)
+                .with_order(order, &self.offered()),
             display,
             preparing: false,
             frame_transition: (self.generation, self.presenter_generation),
@@ -614,7 +615,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         if let Some(tick) = &mut self.governor_display_tick {
             tick.mark = Some(governor.policy.mark());
         }
-        self.render_scale = state.scale;
+        self.active.render_scale = state.scale;
         if governor.policy.mark().held() || !(governor.knobs.apply_tier || changed) {
             return Ok(());
         }

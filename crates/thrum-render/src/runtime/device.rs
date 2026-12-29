@@ -1,7 +1,7 @@
 //! Detached GPU-only reconstruction on a platform-selected replacement device.
 
 use super::{
-    FrameError, FrameHost, FrameWorld, SceneSource,
+    FrameError, FrameWorld, RenderWorld, SceneSource,
     creation::{CreationPhase, Ledger},
     preparation::{self, PreparedRenderer, PreparedScene, prepare_scene, prepare_sprites},
     prepare_interface,
@@ -220,7 +220,7 @@ async fn prepare_presenter(
     }
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Snapshot retained scene/cooked selection for detached GPU reconstruction.
     /// This copies the finite CPU scene once per explicit recovery attempt.
     /// # Errors
@@ -232,7 +232,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 let frame = self.source.scene_view(
                     self.world.source(),
                     self.presentation_alpha(),
-                    self.render_extent,
+                    self.active.render_extent,
                     self.visual_lighting,
                 )?;
                 let mut scene = self.scene.clone();
@@ -251,8 +251,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             base_generation: self.generation,
             owner: Arc::clone(&self.visual_owner),
             scene,
-            interface: self.interface.as_deref().map(PreparedInterface::config),
-            render_extent: self.render_extent,
+            interface: self
+                .active
+                .interface
+                .as_deref()
+                .map(PreparedInterface::config),
+            render_extent: self.active.render_extent,
             row_publication: self
                 .prepared
                 .three_d()
@@ -371,11 +375,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         crate::live_shaders::retire(&self.device);
         self.device = wgpu::Device::clone(candidate.capabilities.device());
         self.queue = candidate.queue.clone();
-        self.interface = candidate.interface.take();
+        self.active.interface = candidate.interface.take();
         self.generation = candidate.capabilities.generation();
         self.submitted_clock = None;
         self.native_failed_generation = None;
-        self.render_extent = candidate.render_extent;
+        self.active.render_extent = candidate.render_extent;
         if let (preparation::ScenePublication::Legacy(scene, _), PreparedRenderer::TwoD(current)) =
             (&mut publication, &mut self.prepared)
             && let PreparedRenderer::TwoD(next) = &mut scene.prepared
@@ -383,7 +387,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             next.inherit_world(current);
         }
         let contribution_prepared = self.install_scene_publication(publication);
-        self.retired_slots.clear();
+        self.active.retired_slots.clear();
         self.invalidate_submitted_capture();
         self.presenter = candidate.presenter.take();
         self.surface_output_policy = None;

@@ -20,7 +20,7 @@ use thrum_render::{
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
-    runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource},
     synthetic::{
         FrameLighting, PhotometricEnvironment, SyntheticPointLight, SyntheticScene, SyntheticView,
     },
@@ -228,7 +228,7 @@ impl Fixture<'_> {
             ..SyntheticPointLight::DARK
         });
         let light = Arc::new(Mutex::new(light));
-        let host = pollster::block_on(FrameHost::new(
+        let host = pollster::block_on(RenderWorld::new(
             self.caps,
             self.queue,
             FrameConfig {
@@ -283,7 +283,7 @@ impl SceneSource<SourceTick> for Relit {
 /// A host that observes one scene after another; see [`Fixture::stage`].
 pub(super) struct Stage<'a> {
     fixture: &'a Fixture<'a>,
-    host: FrameHost<World, Relit>,
+    host: RenderWorld<World, Relit>,
     side: u32,
     light: Arc<Mutex<FrameLighting>>,
 }

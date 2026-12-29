@@ -1,8 +1,8 @@
 mod field;
 
 use super::super::{
-    DriveReport, FrameConfig, FrameError, FrameHost, FrameSample, FrameWorld, IN_FLIGHT, SlotState,
-    SurfaceOutput,
+    DriveReport, FrameConfig, FrameError, FrameSample, FrameWorld, IN_FLIGHT, RenderWorld,
+    SlotState, SurfaceOutput,
     tests::{StaticScene, StaticWorld, sample},
 };
 use super::TickSubmissionPermission;
@@ -139,7 +139,7 @@ impl FrameWorld for World {
     }
 }
 
-type Host = FrameHost<World, StaticScene>;
+type Host = RenderWorld<World, StaticScene>;
 
 struct Fixture {
     host: Host,
@@ -179,7 +179,7 @@ impl Fixture {
         let mut scene = SyntheticScene::grid(1).expect("one-cell scene");
         scene.sun_shadows = false;
         scene.view = scene.view.with_reconstruction(reconstruction);
-        let mut host = FrameHost::new(
+        let mut host = RenderWorld::new(
             &capabilities,
             &queue,
             FrameConfig {
@@ -276,7 +276,7 @@ impl Fixture {
     }
 
     fn hold_view_slots(&mut self) {
-        for slot in &mut self.host.slots {
+        for slot in &mut self.host.active.slots {
             assert!(matches!(slot.state, SlotState::Free));
             // Model completed slots withheld from the host by their owner.
             slot.render_done = Arc::new(AtomicBool::new(false));
@@ -285,7 +285,7 @@ impl Fixture {
     }
 
     fn release_view_slots(&mut self) {
-        for slot in &mut self.host.slots {
+        for slot in &mut self.host.active.slots {
             slot.state = SlotState::Free;
         }
     }
@@ -551,6 +551,7 @@ fn tick_stage_lifecycle_permission_capture_without_rendering_and_timing() {
         assert_eq!(f.host.timing_stats().gathered, gathered);
         assert!(
             f.host
+                .active
                 .slots
                 .iter()
                 .all(|slot| slot.timing.queries.pending_frame().is_none())

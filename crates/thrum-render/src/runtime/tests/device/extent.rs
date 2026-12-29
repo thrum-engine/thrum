@@ -49,7 +49,7 @@ fn verify(host: &mut Host, extent: [u32; 2]) {
     encoded.submit(None).expect("submit");
     assert!(host.scene.view.history_reset());
     retire(host);
-    assert!(!host.history_reset_pending.resets_history());
+    assert!(!host.active.history_reset_pending.resets_history());
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn portable_launch_graph_survives_endpoint_warmup_and_retired_first_target() {
             startup_graph.pass_names().collect::<Vec<_>>(),
         );
         assert!(host.scene_graph_variant(true).is_ok());
-        let [width, height] = host.render_extent;
+        let [width, height] = host.active.render_extent;
         let pixels = host.capture_pixels().expect("validated endpoint readback");
         assert_eq!(pixels.len(), (width * height * 4) as usize);
         let encoded = host
@@ -186,12 +186,12 @@ fn coupled_extent_changes_real_targets_projection_and_history_atomically() {
             .expect("old-grid visual");
         for extent in [[48, 96], [96, 48], [48, 96]] {
             assert!(host.resize_scene_surface(extent).expect("coupled resize"));
-            assert!(host.history_reset_pending.resets_history());
-            let target = host.slots[0].target.output_view().clone();
+            assert!(host.active.history_reset_pending.resets_history());
+            let target = host.active.slots[0].target.output_view().clone();
             let revision = host.presenter_generation;
             assert!(host.resize_scene_surface(extent).expect("same extent"));
             assert_eq!(
-                host.slots[0].target.output_view(),
+                host.active.slots[0].target.output_view(),
                 &target,
                 "same grid reuses resources"
             );
@@ -205,7 +205,7 @@ fn coupled_extent_changes_real_targets_projection_and_history_atomically() {
             host.publish_visual(&mut stale_visual).is_err(),
             "old-size candidates cannot publish"
         );
-        let target = host.slots[0].target.output_view().clone();
+        let target = host.active.slots[0].target.output_view().clone();
         assert!(!host.resize_scene_surface([0, 96]).expect("zero defers"));
         assert!(host.resize_scene_surface([u32::MAX, 96]).is_err());
         assert!(
@@ -213,9 +213,9 @@ fn coupled_extent_changes_real_targets_projection_and_history_atomically() {
                 .resize_scene_surface_if([96, 48], || false)
                 .expect("stale preparation")
         );
-        assert_eq!(host.render_extent, [48, 96]);
+        assert_eq!(host.active.render_extent, [48, 96]);
         assert_eq!(host.presenter.as_ref().unwrap().extent(), [48, 96]);
-        assert_eq!(host.slots[0].target.output_view(), &target);
+        assert_eq!(host.active.slots[0].target.output_view(), &target);
         assert!(
             host.advance(Duration::ZERO)
                 .expect("pending advance")
@@ -227,7 +227,7 @@ fn coupled_extent_changes_real_targets_projection_and_history_atomically() {
         );
         assert!(host.pending_frames() > 0);
         assert!(!host.resize_scene_surface([96, 48]).expect("busy defers"));
-        assert_eq!(host.slots[0].target.output_view(), &target);
+        assert_eq!(host.active.slots[0].target.output_view(), &target);
         retire(&mut host);
         assert!(
             host.resize_scene_surface([96, 48])
@@ -236,13 +236,16 @@ fn coupled_extent_changes_real_targets_projection_and_history_atomically() {
         verify(&mut host, [96, 48]);
         host.resize_surface([48, 96])
             .expect("fixed-render surface-only caller");
-        assert_eq!(host.render_extent, [96, 48]);
-        assert_eq!(host.slots[0].target.attachment_extents(), [[96, 48]; 4]);
+        assert_eq!(host.active.render_extent, [96, 48]);
+        assert_eq!(
+            host.active.slots[0].target.attachment_extents(),
+            [[96, 48]; 4]
+        );
         assert_eq!(
             host.presenter
                 .as_ref()
                 .unwrap()
-                .source_viewport(host.slots[0].presentation.as_ref().unwrap()),
+                .source_viewport(host.active.slots[0].presentation.as_ref().unwrap()),
             ([96, 48], [0, 36, 48, 24])
         );
     });
@@ -276,8 +279,8 @@ fn detached_device_refits_scene_and_presenter_and_refreshes_current_camera() {
             .resize_scene_surface([96, 48])
             .expect("same candidate grid");
         host.publish_device(&mut candidate).expect("publication");
-        assert_eq!(host.render_extent, [96, 48]);
-        assert!(host.history_reset_pending.resets_history());
+        assert_eq!(host.active.render_extent, [96, 48]);
+        assert!(host.active.history_reset_pending.resets_history());
         verify(&mut host, [96, 48]);
         assert!(host.publish_device(&mut candidate).is_err());
         assert!(candidate.resize_scene_surface([48, 96]).is_err());

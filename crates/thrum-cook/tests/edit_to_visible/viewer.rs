@@ -11,7 +11,7 @@ use thrum_core::{
 use thrum_render::{
     capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
 };
 
@@ -163,7 +163,7 @@ impl SceneSource<SourceTick> for Scene {
 }
 
 pub(crate) struct Viewer {
-    host: FrameHost<World, Scene>,
+    host: RenderWorld<World, Scene>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     stats: Arc<Mutex<CookedStats>>,
@@ -185,7 +185,7 @@ impl Viewer {
         // stays outside the view; the visible geometry belongs to CookedAssets.
         scene.instances[0].current[3] = [1000.0, 1000.0, 1000.0, 1.0];
         scene.instances[0].previous = scene.instances[0].current;
-        let mut host = pollster::block_on(FrameHost::new(
+        let mut host = pollster::block_on(RenderWorld::new(
             &capabilities,
             &queue,
             FrameConfig {

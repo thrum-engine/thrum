@@ -1,15 +1,16 @@
 //! Coordinator admission and reporting for the optional native provider.
-use super::{FrameError, FrameHost, FrameSlot, FrameWorld, SceneSource};
+use super::{FrameError, FrameSlot, FrameWorld, RenderWorld, SceneSource};
 use crate::{
     apple_tile::{NativeFrame, NativeOutcome, NativeProviderReport},
     synthetic::NativeWitnessReport,
 };
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Outcomes of the optional native provider on this view.
     #[must_use]
     pub fn native_provider_report(&self) -> Option<NativeProviderReport> {
-        self.slots
+        self.active
+            .slots
             .first()
             .and_then(|slot| slot.target.three_d()?.native.as_ref())
             .map(|binding| binding.report())
@@ -20,14 +21,22 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     #[cfg(all(target_os = "macos", feature = "creation-counters"))]
     #[must_use]
     pub fn metalfx_last_encoded_reset(&self) -> Option<bool> {
-        let binding = self.slots.first()?.target.three_d()?.native.as_ref()?;
+        let binding = self
+            .active
+            .slots
+            .first()?
+            .target
+            .three_d()?
+            .native
+            .as_ref()?;
         crate::apple_tile::metalfx::last_encoded_reset(binding)
     }
 
     /// Outcomes of the optional labelled native copy/select diagnostic.
     #[must_use]
     pub fn native_witness_report(&self) -> Option<NativeWitnessReport> {
-        self.slots
+        self.active
+            .slots
             .first()
             .and_then(|slot| slot.target.three_d()?.native_witness_report())
     }
@@ -40,7 +49,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             return false;
         }
         let mut rejected = false;
-        for slot in &self.slots {
+        for slot in &self.active.slots {
             if let Some(binding) = slot
                 .target
                 .three_d()
@@ -60,6 +69,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     /// Ordinary rendering has no native binding and is unaffected.
     pub fn inject_native_completion_error(&self) {
         if let Some(binding) = self
+            .active
             .slots
             .first()
             .and_then(|slot| slot.target.three_d()?.native.as_ref())
@@ -87,7 +97,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         {
             tap.abandon(index);
         }
-        self.slots[slot_index]
+        self.active.slots[slot_index]
             .discard_timing(self.generation, &mut self.timing_stats)
             .map_err(|error| FrameError::gpu("native presentation discard", error))?;
         self.flush_staged_uploads()
@@ -96,9 +106,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
     pub(super) fn check_native_completion(&mut self) -> Result<(), FrameError> {
         if self.native_failed_generation.is_none() {
             self.native_failed_generation = self
+                .active
                 .slots
                 .iter()
-                .chain(&self.retired_slots)
+                .chain(&self.active.retired_slots)
                 .flat_map(FrameSlot::samples)
                 .find_map(|sample| {
                     sample.native_segment.as_ref().and_then(|segment| {

@@ -19,7 +19,7 @@ use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
 use thrum_render::{
     capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticScene, SyntheticView},
     wetness::WetnessProvider,
 };
@@ -126,7 +126,7 @@ fn look_at(index: usize) -> SyntheticView {
 /// One resident scene whose rocks stand side by side, each looked at from the same relative eye.
 /// Every rock draws through the one cooked mesh pipeline, so one host shows them all.
 struct Rocks {
-    host: FrameHost<World, Lit>,
+    host: RenderWorld<World, Lit>,
     look: Look,
     material: MaterialReload,
 }
@@ -149,7 +149,7 @@ impl Rocks {
                 WetnessProvider::new(WET, 1, vec![[1.0, 0.0, 0.0, 0.0]], Vec::new()).expect("wet"),
             );
         }
-        let mut host = pollster::block_on(FrameHost::new(
+        let mut host = pollster::block_on(RenderWorld::new(
             caps,
             queue,
             FrameConfig {

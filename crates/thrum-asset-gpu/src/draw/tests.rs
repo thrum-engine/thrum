@@ -9,7 +9,7 @@ use thrum_render::{
     atmosphere::{AtmosphereFrame, SunOpticalDepth},
     capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticScene, SyntheticView},
 };
 
@@ -123,7 +123,7 @@ fn draw(caps: &DeviceContext, queue: &wgpu::Queue, volume: Option<&str>, cloud: 
         )
         .expect("Sun optical depth"),
     );
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         caps,
         queue,
         FrameConfig {

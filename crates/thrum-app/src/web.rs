@@ -1,6 +1,6 @@
 //! Browser shell shared by Thrum games (wasm32 only).
 //!
-//! [`WebShell`] owns a game's prepared [`FrameHost`] together with the WebGPU canvas surface,
+//! [`WebShell`] owns a game's prepared [`RenderWorld`] together with the WebGPU canvas surface,
 //! its device, the device-loss signal and detached device replacement. [`create_page`] exposes the
 //! ordinary game through an engine-owned wasm interface. The shared page driver forwards animation,
 //! input and visibility events. Explicit capture drivers can supply timestamps directly. A game keeps its report text, controls and authored scene, reading typed
@@ -20,7 +20,7 @@ use thrum_render::{
     governor::{DisplayRecord, Limit, ThermalState},
     present::SurfaceProfile,
     runtime::{
-        CallbackOutcome, FrameError, FrameHost, FrameSample, PendingCapture, SceneSource,
+        CallbackOutcome, FrameError, FrameSample, PendingCapture, RenderWorld, SceneSource,
         SurfaceOutput,
     },
 };
@@ -231,7 +231,7 @@ pub struct WebShell<W: InlineWorld, V: SceneSource<W::Page>> {
     device: wgpu::Device,
     graphics: DeviceWatch,
     queue: wgpu::Queue,
-    host: FrameHost<W, V>,
+    host: RenderWorld<W, V>,
     clock: PageClock,
     callbacks: u64,
     presented: u64,
@@ -638,7 +638,7 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
     fn frame_with_edits(
         &mut self,
         timestamp_ms: f64,
-        apply: impl FnOnce(&mut FrameHost<W, V>, bool) -> Result<(), WebHostError>,
+        apply: impl FnOnce(&mut RenderWorld<W, V>, bool) -> Result<(), WebHostError>,
     ) -> Result<(), WebHostError> {
         let page_time = || Some(web_sys::window()?.performance()?.now());
         let began = page_time();
@@ -1083,7 +1083,7 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
     }
 
     /// The game's runtime, for reads.
-    pub fn host(&self) -> &FrameHost<W, V> {
+    pub fn host(&self) -> &RenderWorld<W, V> {
         &self.host
     }
 
@@ -1138,7 +1138,7 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
     }
 
     /// Edit a continuous presentation parameter while retaining correspondence.
-    /// See [`FrameHost::continuous_source_mut`]; cuts still use [`Self::source_mut`].
+    /// See [`RenderWorld::continuous_source_mut`]; cuts still use [`Self::source_mut`].
     pub fn continuous_source_mut(&mut self) -> &mut V {
         self.host.continuous_source_mut()
     }

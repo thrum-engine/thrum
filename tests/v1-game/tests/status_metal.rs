@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use thrum_render::runtime::{FrameHost, FrameWorld, SceneSource, SubmittedImage, SurfaceOutput};
+use thrum_render::runtime::{FrameWorld, RenderWorld, SceneSource, SubmittedImage, SurfaceOutput};
 use thrum_test_support::{Opened, Profile, Restriction, progress::Pending};
 use thrum_ui::PaintStamp;
 
@@ -42,7 +42,7 @@ pub(crate) fn drawable(gpu: &Opened, [width, height]: [u32; 2]) -> wgpu::Texture
 }
 
 pub(crate) fn submit<W: FrameWorld, V: SceneSource<W::Page>>(
-    host: &mut FrameHost<W, V>,
+    host: &mut RenderWorld<W, V>,
     drawable: &wgpu::TextureView,
     extent: [u32; 2],
     clock: Duration,
@@ -67,8 +67,8 @@ pub(crate) fn submit<W: FrameWorld, V: SceneSource<W::Page>>(
         ));
         pending.pair_within(
             host,
-            FrameHost::poll_completed,
-            FrameHost::try_submitted_image,
+            RenderWorld::poll_completed,
+            RenderWorld::try_submitted_image,
         )
     } else {
         Pending::new(
@@ -80,8 +80,8 @@ pub(crate) fn submit<W: FrameWorld, V: SceneSource<W::Page>>(
         )
         .pair(
             host,
-            FrameHost::poll_completed,
-            FrameHost::try_submitted_image,
+            RenderWorld::poll_completed,
+            RenderWorld::try_submitted_image,
         )
     }
     .expect("completed status display");

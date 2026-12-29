@@ -30,7 +30,7 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
-        CaptureLimits, FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource,
+        CaptureLimits, FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource,
         SurfaceOutput,
     },
     synthetic::{
@@ -277,7 +277,7 @@ fn drawable(device: &wgpu::Device) -> wgpu::TextureView {
 }
 
 struct Fixture {
-    host: FrameHost<World, Camera>,
+    host: RenderWorld<World, Camera>,
     stats: Stats,
     rows: CookedRows,
     secondary: SecondaryColour,
@@ -344,7 +344,7 @@ impl Fixture {
             SyntheticMeshChoice::Mesh(1),
         ]));
         scene.camera_culling = CullMode::Frustum;
-        let mut host = FrameHost::new(
+        let mut host = RenderWorld::new(
             caps,
             queue,
             FrameConfig {
@@ -387,7 +387,7 @@ impl Fixture {
         }
     }
 
-    fn tap(host: &mut FrameHost<World, Camera>, generation: u64) {
+    fn tap(host: &mut RenderWorld<World, Camera>, generation: u64) {
         host.enable_submitted_capture_from(
             generation,
             CaptureLimits::default(),

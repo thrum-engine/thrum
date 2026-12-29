@@ -30,7 +30,7 @@ fn radiance_at_a_hit_matches_scene_geometry_lighting_motion_edits_and_mask() {
         graph::{AccessKind, ResourceDescriptor, ResourceScope},
         present::SurfaceProfile,
         runtime::{
-            FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource, SurfaceOutput,
+            FrameConfig, FrameError, RenderWorld, FrameWorld, SceneFrame, SceneSource, SurfaceOutput,
         },
         synthetic::{
             FrameLighting, PictureRows, SyntheticMesh, SyntheticMeshChoice, SyntheticMeshes, SyntheticScene,
@@ -773,7 +773,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             .expect("cloud optical depth"),
     );
 
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &caps,
         &queue,
         FrameConfig {
@@ -804,7 +804,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     assert!(host.hit_radiance_selection().enabled);
 
     let mut frame_ms = 0u64;
-    let mut trace = |host: &mut FrameHost<SteppingWorld, Live>,
+    let mut trace = |host: &mut RenderWorld<SteppingWorld, Live>,
                      rays: &[ProbeRay]|
      -> Vec<ProbeAnswer> {
             let mut padded = vec![
@@ -1040,7 +1040,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         .unwrap(),
         lighting: FrameLighting::Atmosphere(atmo_up),
     };
-    let mut host_cloud = pollster::block_on(FrameHost::new(
+    let mut host_cloud = pollster::block_on(RenderWorld::new(
         &caps,
         &queue,
         FrameConfig {

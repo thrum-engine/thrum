@@ -10,7 +10,7 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     governor::{DisplayRecord, ThermalState},
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
 };
 use wasm_bindgen::prelude::*;
@@ -119,7 +119,7 @@ pub async fn run_shadow_timing_probe(
     let populated = start == "populated";
     let scene = probe_scene(populated)?;
     let view = scene.view;
-    let mut host = FrameHost::new(
+    let mut host = RenderWorld::new(
         &capabilities,
         &queue,
         FrameConfig {

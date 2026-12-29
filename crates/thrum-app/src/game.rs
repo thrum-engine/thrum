@@ -13,7 +13,7 @@ use thrum_core::sim::{WorldLaneFault, WorldLifecycle, WorldLifecycleReply};
 use thrum_render::{
     capabilities::DeviceContext,
     present::SurfaceProfile,
-    runtime::{FrameError, FrameHost, FrameWorld, SceneSource},
+    runtime::{FrameError, FrameWorld, RenderWorld, SceneSource},
 };
 
 /// Explicit diagnostic fault injected into the Mac window's device open path.
@@ -78,14 +78,14 @@ pub struct Gpu<'a> {
 /// A game's prepared frame runtime, handed to the render owner thread.
 pub struct Prepared<W: FrameWorld, V: SceneSource<W::Page>> {
     /// The runtime host; the world can run inline or on a resident lane.
-    pub host: FrameHost<W, V>,
+    pub host: RenderWorld<W, V>,
     /// Monotonic origin if the world already has a clock. The adapter supplies time for an inline world.
     pub origin: Option<Instant>,
 }
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> Prepared<W, V> {
     /// A runtime with an inline world, whose time is supplied by its adapter.
-    pub fn inline(host: FrameHost<W, V>) -> Self {
+    pub fn inline(host: RenderWorld<W, V>) -> Self {
         Self { host, origin: None }
     }
 }
@@ -378,11 +378,11 @@ pub trait Game {
     /// # Errors
     /// A refused edit, which ends the run.
     fn apply(
-        host: &mut FrameHost<Self::World, Self::Scene>,
+        host: &mut RenderWorld<Self::World, Self::Scene>,
         edits: Self::Edits,
     ) -> Result<(), GameError>;
     /// Read back a value on the render owner thread after each job.
-    fn readback(host: &FrameHost<Self::World, Self::Scene>) -> Self::Readback;
+    fn readback(host: &RenderWorld<Self::World, Self::Scene>) -> Self::Readback;
     /// Observe a readback on the main thread. Replies to frames requested before the latest
     /// edits are not observed, so they cannot revert those edits.
     fn observe(&mut self, readback: Self::Readback);
@@ -444,7 +444,7 @@ pub trait Game {
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 pub(crate) fn apply_frame_edits<G: Game>(
     game: &mut G,
-    host: &mut FrameHost<G::World, G::Scene>,
+    host: &mut RenderWorld<G::World, G::Scene>,
     replay: bool,
 ) -> Result<(), GameError> {
     let replay = replay.then(|| game.replay());

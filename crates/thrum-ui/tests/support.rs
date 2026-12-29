@@ -11,7 +11,7 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
-        CaptureLimits, FrameConfig, FrameError, FrameHost, FrameSample, FrameWorld, SceneFrame,
+        CaptureLimits, FrameConfig, FrameError, FrameSample, FrameWorld, RenderWorld, SceneFrame,
         SceneSource, SpriteSceneRequests, SubmittedImage, SurfaceOutput,
     },
     sprite::{EmbeddedSheet, NamedSheet, SpriteFrame, SpriteRect, SpriteScene, SpriteView},
@@ -202,7 +202,7 @@ pub(crate) fn paint(extent: [u32; 2], scale: u8) -> PaintList {
     list.finish()
 }
 
-pub(crate) type Host = FrameHost<World, Scene>;
+pub(crate) type Host = RenderWorld<World, Scene>;
 
 pub(crate) fn host(
     caps: &DeviceContext,
@@ -225,7 +225,7 @@ pub(crate) fn host(
     let mut row = SpriteRow::new(0, [0.0, 0.0]);
     row.tint = [background, background, background, 1.0];
     row.scale = [128.0; 2];
-    pollster::block_on(FrameHost::new_2d(
+    pollster::block_on(RenderWorld::new_2d(
         caps,
         queue,
         FrameConfig {

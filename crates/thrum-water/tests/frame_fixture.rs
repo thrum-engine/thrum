@@ -8,7 +8,7 @@ use thrum_render::{
     capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, OUTPUT_FORMAT, SyntheticScene, SyntheticView},
 };
 
@@ -132,7 +132,7 @@ pub(crate) fn query_host(
     caps: &DeviceContext,
     clock: Clock,
     extent: [u32; 2],
-) -> (FrameHost<Clock, Source>, wgpu::TextureView) {
+) -> (RenderWorld<Clock, Source>, wgpu::TextureView) {
     let target = device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some("query scene output"),
@@ -163,7 +163,7 @@ pub(crate) fn query_host(
     let lighting = FrameLighting::Atmosphere(
         AtmosphereFrame::new([0.3, 0.93, 0.2], 100_000.0, [1.0; 3], 55.0, 1).expect("noon"),
     );
-    let host = pollster::block_on(FrameHost::new(
+    let host = pollster::block_on(RenderWorld::new(
         caps,
         queue,
         FrameConfig {

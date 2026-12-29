@@ -24,7 +24,7 @@ use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
 use thrum_render::{
     capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticScene, SyntheticView},
 };
 use thrum_test_support::Scratch;
@@ -249,7 +249,7 @@ fn render(
             scene.view = view(poses[0]);
             scene.sun_shadows = false;
             scene.instances[0].deactivate();
-            let mut host = pollster::block_on(FrameHost::new(
+            let mut host = pollster::block_on(RenderWorld::new(
                 caps,
                 queue,
                 FrameConfig {

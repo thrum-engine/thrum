@@ -14,7 +14,7 @@ use thrum_render::{
     capabilities::DeviceContext,
     present::SurfaceProfile,
     runtime::{
-        CaptureLimits, DriveReport, FrameError, FrameHost, FrameSample, SubmittedImage,
+        CaptureLimits, DriveReport, FrameError, FrameSample, RenderWorld, SubmittedImage,
         SurfaceOutput,
     },
     synthetic::{CaptureSource, OUTPUT_FORMAT},
@@ -126,7 +126,7 @@ impl Error for OffscreenError {
 pub struct Offscreen<G: Game> {
     device: thrum_render::runtime::PipelineDevice,
     game: G,
-    host: FrameHost<G::World, G::Scene>,
+    host: RenderWorld<G::World, G::Scene>,
     output: wgpu::Texture,
     view: wgpu::TextureView,
     extent: [u32; 2],
@@ -617,12 +617,12 @@ impl<G: Game> Offscreen<G> {
     }
 
     /// The prepared game's frame host, for the game's own operations on it.
-    pub fn host(&self) -> &FrameHost<G::World, G::Scene> {
+    pub fn host(&self) -> &RenderWorld<G::World, G::Scene> {
         &self.host
     }
 
     /// The prepared game's frame host, for the game's own operations on it.
-    pub fn host_mut(&mut self) -> &mut FrameHost<G::World, G::Scene> {
+    pub fn host_mut(&mut self) -> &mut RenderWorld<G::World, G::Scene> {
         &mut self.host
     }
 
@@ -667,12 +667,12 @@ impl<G: Game> Offscreen<G> {
     /// # Errors
     /// Returns a GPU completion failure, or a frame that never finishes.
     pub fn wait_for_slot(&mut self) -> Result<Vec<FrameSample>, OffscreenError> {
-        self.retire(FrameHost::has_free_slot)
+        self.retire(RenderWorld::has_free_slot)
     }
 
     fn retire(
         &mut self,
-        enough: impl Fn(&FrameHost<G::World, G::Scene>) -> bool,
+        enough: impl Fn(&RenderWorld<G::World, G::Scene>) -> bool,
     ) -> Result<Vec<FrameSample>, OffscreenError> {
         let mut samples = Vec::new();
         let started = Instant::now();

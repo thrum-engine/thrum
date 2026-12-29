@@ -11,7 +11,7 @@ use thrum_render::{
     atmosphere::AtmosphereFrame,
     capabilities::DeviceContext,
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameHost, SurfaceOutput},
+    runtime::{FrameConfig, RenderWorld, SurfaceOutput},
     synthetic::{
         FrameLighting, OUTPUT_FORMAT, SyntheticMesh, SyntheticMeshChoice, SyntheticMeshes,
         SyntheticScene, SyntheticVertex, SyntheticView,
@@ -161,7 +161,7 @@ fn submitted_depth_waterline_matches_the_cpu_wave_at_display_time() {
         slots: vec![SyntheticMeshChoice::Mesh(0)],
         updates: None,
     }));
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &caps,
         &queue,
         FrameConfig {
@@ -179,7 +179,7 @@ fn submitted_depth_waterline_matches_the_cpu_wave_at_display_time() {
         view: &target,
         extent: EXTENT,
     };
-    let submit = |host: &mut FrameHost<Clock, Source>, time| {
+    let submit = |host: &mut RenderWorld<Clock, Source>, time| {
         host.set_timing_requested(true);
         assert!(
             host.drive(Duration::from_secs_f64(time), Some(&surface_output))

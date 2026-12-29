@@ -24,7 +24,7 @@ fn hit_radiance_selection_fallback_and_device_replacement() {
             FeatureTable, SceneSurface,
         },
         present::SurfaceProfile,
-        runtime::{FrameConfig, FrameHost, SurfaceOutput},
+        runtime::{FrameConfig, RenderWorld, SurfaceOutput},
         synthetic::{FrameLighting, SunShadowMethod, SyntheticScene},
     };
 
@@ -150,7 +150,7 @@ fn hit_radiance_selection_fallback_and_device_replacement() {
     let make_host = |caps: &thrum_render::capabilities::DeviceContext,
                      queue: &wgpu::Queue| {
         let scene = SyntheticScene::grid(1).expect("grid");
-        pollster::block_on(FrameHost::new(
+        pollster::block_on(RenderWorld::new(
             caps,
             queue,
             FrameConfig {
@@ -172,7 +172,7 @@ fn hit_radiance_selection_fallback_and_device_replacement() {
 
     let draw_bytes = |device: &wgpu::Device,
                       queue: &wgpu::Queue,
-                      host: &mut FrameHost<World, Source>,
+                      host: &mut RenderWorld<World, Source>,
                       ms: u64|
      -> (Vec<u8>, Option<thrum_render::runtime::FrameSample>) {
         let tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -374,7 +374,7 @@ fn hit_radiance_selection_fallback_and_device_replacement() {
     diag_scene.view = diag_scene
         .view
         .with_display_overlay(thrum_render::synthetic::DisplayOverlay::TracedReflection);
-    let mut diag_host = pollster::block_on(FrameHost::new(
+    let mut diag_host = pollster::block_on(RenderWorld::new(
         &ray_caps,
         &ray_queue,
         FrameConfig {

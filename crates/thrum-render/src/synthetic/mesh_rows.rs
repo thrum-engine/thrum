@@ -57,7 +57,7 @@ pub struct MeshRowGeometry {
 impl MeshRowGeometry {
     /// Apply the arena's admission and pack one row on the caller's thread.
     /// `max_binding` is the most bytes one of the mesh's two arrays may take on
-    /// the device: [`FrameHost::mesh_row_binding_limit`](crate::runtime::FrameHost::mesh_row_binding_limit).
+    /// the device: [`RenderWorld::mesh_row_binding_limit`](crate::runtime::RenderWorld::mesh_row_binding_limit).
     /// # Errors
     /// Returns a named admission error without changing any row.
     pub fn new(mesh: SyntheticMesh, max_binding: u64) -> Result<Self, MeshRowError> {
@@ -317,7 +317,7 @@ impl MeshRows {
     /// until then its rows draw nothing. Nothing is prepared again and no
     /// history is lost. [`Self::mesh_status`] says when it has arrived. The
     /// example's `1 << 20` stands for the device's own limit, which
-    /// [`FrameHost::mesh_row_binding_limit`](crate::runtime::FrameHost::mesh_row_binding_limit)
+    /// [`RenderWorld::mesh_row_binding_limit`](crate::runtime::RenderWorld::mesh_row_binding_limit)
     /// gives.
     ///
     /// ```

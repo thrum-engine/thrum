@@ -19,7 +19,7 @@ use thrum_render::capabilities::{DeviceRecipe, DeviceRestriction, OpenedDevice};
 use thrum_render::runtime::FrameConfig;
 use v1_game::{GameHost, GameScene, GameSetup, GameWorld};
 
-type Host = thrum_render::runtime::FrameHost<GameWorld, GameScene>;
+type Host = thrum_render::runtime::RenderWorld<GameWorld, GameScene>;
 
 const BUDGET: u64 = 8 << 20;
 

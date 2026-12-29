@@ -14,7 +14,7 @@ use thrum_render::{
     capabilities::{DeviceProfile, DeviceRecipe, OpenedDevice},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView},
 };
 use wasm_bindgen::prelude::*;
@@ -223,7 +223,7 @@ fn observe(
     })
 }
 
-type Host = FrameHost<StillWorld, Overhead>;
+type Host = RenderWorld<StillWorld, Overhead>;
 
 /// Render until `device` has drawn `head` and submitted `settle` further frames.
 async fn draw(
@@ -297,7 +297,7 @@ pub async fn qualify_draw_residency(
     let mut scene = SyntheticScene::grid(1).map_err(error)?;
     scene.view = view;
     scene.instances[0].deactivate();
-    let mut host = FrameHost::new(
+    let mut host = RenderWorld::new(
         &first.capabilities,
         &first.queue,
         FrameConfig {

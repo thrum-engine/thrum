@@ -10,7 +10,7 @@ use std::{cell::RefCell, f32::consts::FRAC_PI_2, time::Duration};
 use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{
-        FrameError, FrameHost, SceneFrame, SceneSource, SpriteSceneRequests, SubmittedImage,
+        FrameError, RenderWorld, SceneFrame, SceneSource, SpriteSceneRequests, SubmittedImage,
     },
     sprite::{
         NamedSheet, SpriteAppearanceChange, SpriteFrame, SpritePicture, SpritePose, SpriteRect,
@@ -27,7 +27,7 @@ const NEIGHBOUR_FRAME: u32 = 2;
 const SOLID: u32 = 3;
 const ID: u128 = 40;
 
-type Host = FrameHost<fixture::World, Scene>;
+type Host = RenderWorld<fixture::World, Scene>;
 
 struct Scene {
     /// Base row, its published previous pose, and whether it may take picture transforms.
@@ -283,7 +283,7 @@ pub(crate) fn check() {
             changes: Vec::new(),
             extractions: RefCell::default(),
         };
-        let mut host = pollster::block_on(FrameHost::new_2d(
+        let mut host = pollster::block_on(RenderWorld::new_2d(
             &capabilities,
             &queue,
             fixture::scene_config(EXTENT),

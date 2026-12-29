@@ -11,7 +11,7 @@ use thrum_render::{
 };
 use v1_game::{GameContent, GameHost as _, GameScene, GameWorld};
 
-type FrameHost = thrum_render::runtime::FrameHost<GameWorld, GameScene>;
+type RenderWorld = thrum_render::runtime::RenderWorld<GameWorld, GameScene>;
 
 const EXTENT: [u32; 2] = [1920, 1080];
 const STOPS: [&str; 6] = [
@@ -23,7 +23,11 @@ const STOPS: [&str; 6] = [
     "night-upslope",
 ];
 
-fn frame(host: &mut FrameHost, device: &wgpu::Device, surface: &SurfaceOutput<'_>) -> FrameSample {
+fn frame(
+    host: &mut RenderWorld,
+    device: &wgpu::Device,
+    surface: &SurfaceOutput<'_>,
+) -> FrameSample {
     host.drive(Duration::ZERO, Some(surface)).expect("draw");
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
@@ -120,7 +124,7 @@ async fn run() {
     .expect("sweep header");
     let presets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("params");
     let mut heaviest = None;
-    let apply = |host: &mut FrameHost, stop: &str| {
+    let apply = |host: &mut RenderWorld, stop: &str| {
         let data =
             std::fs::read(presets.join(format!("showcase-{stop}.params.json"))).expect("stop");
         let mut controls = v1_game::controls::GameControls::new().expect("controls");

@@ -16,7 +16,7 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
-        CaptureLimits, FrameConfig, FrameError, FrameHost, FrameSample, SceneFrame, SceneSource,
+        CaptureLimits, FrameConfig, FrameError, FrameSample, RenderWorld, SceneFrame, SceneSource,
         SurfaceOutput,
     },
     synthetic::{CaptureSource, FrameLighting, OUTPUT_FORMAT, SyntheticScene, SyntheticView},
@@ -100,7 +100,7 @@ impl Panel {
 pub(crate) struct Rig {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    pub(crate) host: FrameHost<StillWorld, Fixed>,
+    pub(crate) host: RenderWorld<StillWorld, Fixed>,
     pub(crate) witness: Option<wgpu::Texture>,
     output: wgpu::TextureView,
     submitted: u32,
@@ -195,7 +195,7 @@ impl Rig {
                 .map(|p| (p.centre.map(f64::from), u32::from(p.radiant)))
                 .collect(),
         };
-        let host = pollster::block_on(FrameHost::new(
+        let host = pollster::block_on(RenderWorld::new(
             &caps,
             &queue,
             FrameConfig {

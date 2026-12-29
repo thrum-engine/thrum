@@ -17,7 +17,7 @@ use thrum_render::{
     capabilities::{DeviceContext, GlobalIlluminationRequest, HardwareRequest, RayProvider},
     contribution::{FeatureTable, SecondaryViewRequest, ViewAir, ViewClipPlane},
     extract::{ExtractReport, RenderExtractor, RenderRow, SourceTick},
-    runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, PhotometricEnvironment, SyntheticScene, SyntheticView},
 };
 
@@ -112,7 +112,7 @@ impl SceneSource<SourceTick> for Camera {
 }
 
 pub(crate) struct Stage {
-    host: FrameHost<Still, Camera>,
+    host: RenderWorld<Still, Camera>,
     camera: Held,
     pub(crate) feed: Feed,
     extent: [u32; 2],
@@ -210,7 +210,7 @@ impl Stage {
             render_extent: extent,
             surface: None,
         };
-        let mut host = pollster::block_on(FrameHost::new(
+        let mut host = pollster::block_on(RenderWorld::new(
             capabilities,
             queue,
             config,

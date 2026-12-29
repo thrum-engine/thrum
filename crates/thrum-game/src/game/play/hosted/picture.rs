@@ -26,7 +26,7 @@ use super::{outdoors, solids::Solids};
 #[cfg(not(thrum_flat))]
 use crate::frame::draw3d::UsesDraw3d;
 #[cfg(not(thrum_flat))]
-use thrum_render::runtime::{FrameHost, SceneFrame, SceneSource};
+use thrum_render::runtime::{RenderWorld, SceneFrame, SceneSource};
 
 pub(super) const fn config(gpu: &Gpu<'_>) -> FrameConfig {
     FrameConfig {
@@ -59,7 +59,7 @@ pub(super) async fn prepare3d<V: SceneSource<Arc<PublicationPage>>>(
     mut source: Source,
     governed: bool,
     map_source: impl FnOnce(Source) -> V,
-) -> Result<(FrameHost<World, V>, Option<outdoors::Parts>), GameError> {
+) -> Result<(RenderWorld<World, V>, Option<outdoors::Parts>), GameError> {
     let solids = source.solids()?;
     let (look, reconstruction) = solids.look();
     let limit = solids.limit();
@@ -70,7 +70,7 @@ pub(super) async fn prepare3d<V: SceneSource<Arc<PublicationPage>>>(
     source.assets.shades.prepare(&mut scene);
     let (outdoors, parts) = outdoors::prepare(&source.game.borrow_mut(), &mut scene)?;
     source.outdoors = Some(outdoors);
-    let mut host = FrameHost::new_preparing(
+    let mut host = RenderWorld::new_preparing(
         gpu.capabilities,
         gpu.queue,
         config(&gpu),
@@ -141,7 +141,7 @@ fn rate(governed: Option<Governed>, screen_hertz: u32) -> serde_json::Value {
 
 /// Tell an agent's `status` what a picture gave up to hold the display's rate, when that changes.
 #[cfg(feature = "dev")]
-fn report_rate(host: &FrameHost<World, Source>, solids: &Solids) {
+fn report_rate(host: &RenderWorld<World, Source>, solids: &Solids) {
     let interval = host.governor_interval();
     #[expect(
         clippy::cast_possible_truncation,
@@ -168,7 +168,7 @@ fn report_rate(host: &FrameHost<World, Source>, solids: &Solids) {
 
 /// Tell an agent's `status` what each part of the look became, when that changes.
 #[cfg(feature = "dev")]
-pub(super) fn report_look(host: &FrameHost<World, Source>) {
+pub(super) fn report_look(host: &RenderWorld<World, Source>) {
     let source = host.source();
     let Some(solids) = &source.solids else {
         return;

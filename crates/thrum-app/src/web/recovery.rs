@@ -15,7 +15,7 @@ use thrum_render::{
         configure_surface, sdr_surface_config,
     },
     present::SurfaceProfile,
-    runtime::{DevicePrepareInputs, FrameHost, FrameWorld, PreparedDevice, SceneSource},
+    runtime::{DevicePrepareInputs, FrameWorld, PreparedDevice, RenderWorld, SceneSource},
 };
 
 #[wasm_bindgen]
@@ -130,7 +130,7 @@ impl Replacement {
         &mut self,
         surface: &wgpu::Surface<'static>,
         canvas: &HtmlCanvasElement,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         extent: [u32; 2],
     ) -> Result<Option<bool>, String> {
         if self.gpu.fault.is_lost() {
@@ -255,7 +255,7 @@ impl Recovery {
 
     pub(super) fn request<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
-        host: &FrameHost<W, V>,
+        host: &RenderWorld<W, V>,
         extent: [u32; 2],
     ) -> Result<(), WebHostError> {
         if self.is_pending() {
@@ -289,7 +289,7 @@ impl Recovery {
     pub(super) fn poll<W: FrameWorld, V: SceneSource<W::Page>>(
         &mut self,
         canvas: &HtmlCanvasElement,
-        host: &mut FrameHost<W, V>,
+        host: &mut RenderWorld<W, V>,
         extent: [u32; 2],
     ) -> Option<(GraphicsDevice, bool)> {
         let result = self.pending.as_ref()?.borrow_mut().take()?;

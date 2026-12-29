@@ -3,7 +3,7 @@
 //! With these on, a picture is drawn beside the drawable. MetalFX makes up what lay between it and the one
 //! before, and that is shown first. The drawn one follows a refresh later, so whatever a player does is seen
 //! that much later too. The interface is laid over both and never made up.
-use super::{FrameError, FrameHost, FrameWorld, SceneSource, SurfaceOutput};
+use super::{FrameError, FrameWorld, RenderWorld, SceneSource, SurfaceOutput};
 
 #[cfg(target_os = "macos")]
 pub(super) use native::Between;
@@ -70,7 +70,7 @@ pub(super) struct MakingUp {
     pub(super) by: Option<Between>,
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Whether this chip can make up a picture between two of this scene's.
     #[cfg_attr(
         not(target_os = "macos"),
@@ -111,7 +111,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            if between.show_drawn(&mut encoder, surface, self.interface.as_deref()) {
+            if between.show_drawn(&mut encoder, surface, self.active.interface.as_deref()) {
                 self.queue.submit([encoder.finish()]);
                 return Ok(());
             }

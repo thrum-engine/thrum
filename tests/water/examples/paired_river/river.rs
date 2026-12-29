@@ -11,7 +11,7 @@ use thrum_bench::paired::{
     exchange::{Prepare, Prepared, Program, serve},
 };
 use thrum_render::{
-    runtime::{FrameHost, FrameWorld as _, SceneSource as _},
+    runtime::{FrameWorld as _, RenderWorld, SceneSource as _},
     synthetic::OUTPUT_FORMAT,
 };
 use thrum_test_support::paired::{
@@ -27,7 +27,7 @@ const FRAME_TIME: Duration = Duration::from_nanos(16_666_667);
 struct Walk {
     stage: Stage,
     game: SkyGame,
-    host: FrameHost<StillWorld, SkyScene>,
+    host: RenderWorld<StillWorld, SkyScene>,
     sun_hour: Option<f32>,
 }
 

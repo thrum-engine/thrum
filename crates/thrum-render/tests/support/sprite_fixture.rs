@@ -10,7 +10,7 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
     runtime::{
-        CaptureLimits, FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource,
+        CaptureLimits, FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource,
         SpriteSceneRequests, SubmittedImage, SurfaceOutput,
     },
     sprite::{
@@ -23,7 +23,7 @@ use thrum_render::{
 pub(crate) const RECIPES: [&str; 2] = ["portable", "apple-tile"];
 pub(crate) const FLOAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
-pub(crate) type Host = FrameHost<World, Scene>;
+pub(crate) type Host = RenderWorld<World, Scene>;
 
 /// The Metal test device at generation 1 with `recipe` selected.
 /// None means the gate reported a skip.
@@ -251,7 +251,7 @@ pub(crate) fn host_for_format(
 ) -> Host {
     let mut host_config = scene_config(extent);
     host_config.surface = Some(SurfaceProfile { extent, format });
-    pollster::block_on(FrameHost::new_2d(
+    pollster::block_on(RenderWorld::new_2d(
         caps,
         queue,
         host_config,
@@ -300,7 +300,7 @@ pub(crate) fn drawable_for_format(
 }
 
 pub(crate) fn capture<V: SceneSource<SourceTick>>(
-    host: &mut FrameHost<World, V>,
+    host: &mut RenderWorld<World, V>,
     device: &wgpu::Device,
     extent: [u32; 2],
     source: CaptureSource,
@@ -324,7 +324,7 @@ pub(crate) fn capture<V: SceneSource<SourceTick>>(
 }
 
 pub(crate) fn submit<V: SceneSource<SourceTick>>(
-    host: &mut FrameHost<World, V>,
+    host: &mut RenderWorld<World, V>,
     output: &wgpu::TextureView,
     extent: [u32; 2],
 ) {
@@ -349,7 +349,7 @@ pub(crate) fn submit<V: SceneSource<SourceTick>>(
 }
 
 pub(crate) fn submitted<V: SceneSource<SourceTick>>(
-    host: &mut FrameHost<World, V>,
+    host: &mut RenderWorld<World, V>,
     extent: [u32; 2],
     source: CaptureSource,
 ) -> SubmittedImage {
@@ -367,7 +367,7 @@ pub(crate) fn submitted<V: SceneSource<SourceTick>>(
 }
 
 pub(crate) fn drain<V: SceneSource<SourceTick>>(
-    host: &mut FrameHost<World, V>,
+    host: &mut RenderWorld<World, V>,
 ) -> Vec<thrum_render::runtime::FrameSample> {
     let mut samples = Vec::new();
     thrum_test_support::wait::until("frame retirement", Duration::from_secs(10), || {

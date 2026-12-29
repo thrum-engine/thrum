@@ -9,12 +9,14 @@ use thrum_cook::{CookConfig, Cooker, Durability, Quality};
 use thrum_render::{
     capabilities::DeviceContext,
     present::SurfaceProfile,
-    runtime::{CaptureLimits, FrameConfig, FrameHost, FrameSample, SubmittedImage, SurfaceOutput},
+    runtime::{
+        CaptureLimits, FrameConfig, FrameSample, RenderWorld, SubmittedImage, SurfaceOutput,
+    },
     synthetic::{CullMode, Reconstruction, RenderScale},
 };
 use v1_game::{GameHost, GameScene, GameSetup, GameWorld};
 
-pub(crate) type Host = FrameHost<GameWorld, GameScene>;
+pub(crate) type Host = RenderWorld<GameWorld, GameScene>;
 
 pub(crate) fn cook(root: &Path) -> PathBuf {
     let store = root.join("store");

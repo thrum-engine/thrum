@@ -249,7 +249,7 @@ fn run(shapes_modes: &[bool], light_modes: &[(bool, bool)]) {
 #[cfg(target_os = "macos")]
 fn check_held_overlay(
     gpu: &thrum_test_support::Opened,
-    host: &mut thrum_render::runtime::FrameHost<scene_fixture::World, scene_fixture::Source>,
+    host: &mut thrum_render::runtime::RenderWorld<scene_fixture::World, scene_fixture::Source>,
     output: &wgpu::TextureView,
     extent: [u32; 2],
     now: std::time::Duration,
@@ -257,7 +257,7 @@ fn check_held_overlay(
     use std::time::Duration;
     use thrum_render::runtime::SurfaceOutput;
 
-    let sample = |host: &mut thrum_render::runtime::FrameHost<_, _>, elapsed| {
+    let sample = |host: &mut thrum_render::runtime::RenderWorld<_, _>, elapsed| {
         let report = host
             .drive(
                 elapsed,

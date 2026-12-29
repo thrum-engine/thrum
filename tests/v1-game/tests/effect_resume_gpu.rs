@@ -9,7 +9,7 @@ use std::{
 #[cfg(target_os = "macos")]
 use thrum_core::sim::{WorldLifecycle, WorldLifecycleReply};
 #[cfg(target_os = "macos")]
-use thrum_render::runtime::{FrameConfig, FrameHost, FrameSample, FrameWorld, SurfaceOutput};
+use thrum_render::runtime::{FrameConfig, FrameSample, FrameWorld, RenderWorld, SurfaceOutput};
 #[cfg(target_os = "macos")]
 use v1_game::{
     GameHost, GameScene, GameSetup, GameWorld, WorldControls,
@@ -17,7 +17,7 @@ use v1_game::{
 };
 
 #[cfg(target_os = "macos")]
-type Game = FrameHost<GameWorld, GameScene>;
+type Game = RenderWorld<GameWorld, GameScene>;
 #[cfg(target_os = "macos")]
 const WAIT_LIMIT: Duration = Duration::from_secs(2);
 

@@ -12,13 +12,13 @@ use thrum_asset_gpu::{CookedStats, Drawn, await_drawn_on_surface};
 use thrum_render::{
     capabilities::DeviceContext,
     contribution::FeatureEntry,
-    runtime::{FrameConfig, FrameHost, SurfaceOutput},
+    runtime::{FrameConfig, RenderWorld, SurfaceOutput},
 };
 
 use crate::{CameraRoute, GameHost as _, GameScene, GameWorld};
 
 /// The proving ground's host.
-pub type Host = FrameHost<GameWorld, GameScene>;
+pub type Host = RenderWorld<GameWorld, GameScene>;
 
 const TICKS_PER_SECOND: f64 = 60.0;
 /// The forest walk's Sun, as `scripts/prove_vegetation_walk.py` sets it.

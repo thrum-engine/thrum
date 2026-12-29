@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use thrum_asset::{AssetStore, Profile};
 use thrum_asset_gpu::{CookedAssets, CookedConfig, CookedStats, MeshPlacement, rows::CookedRows};
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
-use thrum_render::runtime::{FrameConfig, FrameHost};
+use thrum_render::runtime::{FrameConfig, RenderWorld};
 use thrum_render::{
     capabilities::{DeviceContext, HardwareRequest},
     synthetic::{CullMode, DisplayOverlay, RayBuildProbe, RayStructureInstance},
@@ -22,7 +22,7 @@ use v1_game::{GameHost, GameScene, GameSetup, GameWorld};
 
 use crate::support::cooked_endpoint::await_cooked_endpoint;
 
-type Host = FrameHost<GameWorld, GameScene>;
+type Host = RenderWorld<GameWorld, GameScene>;
 
 mod casters;
 mod contribution_shadows;
@@ -232,7 +232,7 @@ fn frame_config() -> FrameConfig {
 }
 
 /// Submit one frame of the committed endpoint without a readback and wait for it.
-pub(super) fn render_frame<W, V>(host: &mut FrameHost<W, V>)
+pub(super) fn render_frame<W, V>(host: &mut RenderWorld<W, V>)
 where
     W: thrum_render::runtime::FrameWorld,
     V: thrum_render::runtime::SceneSource<W::Page>,
@@ -252,7 +252,10 @@ where
 }
 
 /// Read a committed endpoint using the original submission's readback token.
-pub(super) fn capture_endpoint<W, V>(game: &mut FrameHost<W, V>, operation: &'static str) -> Vec<u8>
+pub(super) fn capture_endpoint<W, V>(
+    game: &mut RenderWorld<W, V>,
+    operation: &'static str,
+) -> Vec<u8>
 where
     W: thrum_render::runtime::FrameWorld,
     V: thrum_render::runtime::SceneSource<W::Page>,
@@ -273,7 +276,7 @@ where
 /// Draw until `generation` is drawn, then read that frame back. One frame comes first: a
 /// published device reaches the contribution only in a frame, so the drawn generation read
 /// before it may belong to the old device.
-pub(super) fn settle<W, V>(game: &mut FrameHost<W, V>, stats: &Stats, generation: u64) -> Vec<u8>
+pub(super) fn settle<W, V>(game: &mut RenderWorld<W, V>, stats: &Stats, generation: u64) -> Vec<u8>
 where
     W: thrum_render::runtime::FrameWorld,
     V: thrum_render::runtime::SceneSource<W::Page>,

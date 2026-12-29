@@ -1,7 +1,7 @@
 //! Optional bounded readback of ordinary submitted frames.
 
 use super::Instant;
-use super::{FrameError, FrameHost, FrameSample, FrameWorld, SceneSource};
+use super::{FrameError, FrameSample, FrameWorld, RenderWorld, SceneSource};
 use crate::extract::SourceTick;
 use crate::present::SurfacePresenter;
 use crate::synthetic::{CaptureSource, DepthPlane, PixelReadback, readback::CopyTiming};
@@ -44,7 +44,7 @@ pub struct SubmittedImage {
     /// submitted serial lo/hi and display selectors.
     pub exposure_gpu_words: Option<[u32; 8]>,
     /// The nearest opaque surface of every scene pixel, from the same submission, when the session
-    /// asked for it with [`FrameHost::enable_depth_capture`].
+    /// asked for it with [`RenderWorld::enable_depth_capture`].
     pub depth: Option<DepthPlane>,
     /// Capture session selected by the caller.
     pub session: u64,
@@ -486,7 +486,7 @@ pub(super) fn capture_extent(
     target.capture_extent()
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Enable a three-slot submitted-image tap that follows the output mode.
     /// This never renders or submits.
     /// The caller must drain images into its own bounded writer or mark them
@@ -543,7 +543,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             ..CaptureLimits::default()
         };
         self.enable_submitted_capture_at(session, limits, Some(CaptureSource::SceneLinear), true)?;
-        if !self.slots[0].target.copies_depth() {
+        if !self.active.slots[0].target.copies_depth() {
             self.disable_submitted_capture();
             return Err(FrameError::InvalidState(
                 "this device cannot copy the scene's depth",
@@ -581,10 +581,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             && matches!(self.prepared, super::PreparedRenderer::TwoD(_));
         let replacement = if sprite_sdr
             || source == CaptureSource::Edr
-            || (self.slots[0].target.capture_source() == source
-                && (!depth || self.slots[0].target.copies_depth()))
+            || (self.active.slots[0].target.capture_source() == source
+                && (!depth || self.active.slots[0].target.copies_depth()))
         {
-            let extent = capture_extent(source, &self.slots[0].target, self.presenter.as_ref());
+            let extent = capture_extent(
+                source,
+                &self.active.slots[0].target,
+                self.presenter.as_ref(),
+            );
             validate_capture_budget(extent, source, limits)?;
             None
         } else {
@@ -596,7 +600,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             let mut slots = super::preparation::TargetPreparation::new(&self.prepared)
                 .with_depth_copy(depth)
                 .shown_on(self.destination())
-                .prepare_slots(&self.queue, self.render_extent, source, None, Some(limits))?;
+                .prepare_slots(
+                    &self.queue,
+                    self.active.render_extent,
+                    source,
+                    None,
+                    Some(limits),
+                )?;
             super::preparation::bind_presenter(
                 &self.prepared,
                 &mut slots,
@@ -606,12 +616,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
                 let inputs = prepared.target_inputs();
                 for slot in &mut slots {
                     slot.target
-                        .share_view_history(&inputs, &self.slots[0].target);
+                        .share_view_history(&inputs, &self.active.slots[0].target);
                 }
             }
             Some(slots)
         };
-        let target = &replacement.as_ref().unwrap_or(&self.slots)[0].target;
+        let target = &replacement.as_ref().unwrap_or(&self.active.slots)[0].target;
         let extent = capture_extent(source, target, self.presenter.as_ref());
         let mut tap = Tap::empty(spec, source, limits, self.generation, extent);
         tap.spare_timers = CopyTiming::prepare(
@@ -632,7 +642,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
             &self.device,
         );
         if let Some(slots) = replacement {
-            self.slots = slots;
+            self.active.slots = slots;
             self.presenter_generation += 1;
         }
         self.submitted_capture = Some(tap);
@@ -665,7 +675,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         };
         if tap.generation != self.generation
             || tap.extent
-                != capture_extent(tap.source, &self.slots[0].target, self.presenter.as_ref())
+                != capture_extent(
+                    tap.source,
+                    &self.active.slots[0].target,
+                    self.presenter.as_ref(),
+                )
         {
             return Err(FrameError::InvalidState("retired capture generation"));
         }
@@ -715,7 +729,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         // The 2D scene grid follows the canvas. Its SDR and scene-linear taps
         // change extent with the scene even when the drawable is also SDR.
         let replacement = self.submitted_capture.as_ref().and_then(|tap| {
-            let extent = capture_extent(tap.source, &self.slots[0].target, self.presenter.as_ref());
+            let extent = capture_extent(
+                tap.source,
+                &self.active.slots[0].target,
+                self.presenter.as_ref(),
+            );
             ((tap.source == CaptureSource::Edr
                 || matches!(self.prepared, super::PreparedRenderer::TwoD(_)))
                 && tap.generation == self.generation
@@ -752,7 +770,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let enabled = self.sprite_sdr_capture_enabled();
         // Keep an in-flight slot's graph and image until its frame and timing
         // retire. Free slots reflect the tap state before their next recording.
-        for slot in &mut self.slots {
+        for slot in &mut self.active.slots {
             if !slot.is_pending()
                 && let super::FrameTarget::TwoD(target) = &mut slot.target
             {
@@ -769,7 +787,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         let Some(tap) = self.submitted_capture.as_mut() else {
             return;
         };
-        let extent = capture_extent(tap.source, &self.slots[0].target, self.presenter.as_ref());
+        let extent = capture_extent(
+            tap.source,
+            &self.active.slots[0].target,
+            self.presenter.as_ref(),
+        );
         let mut available = tap.limits;
         self.retired_capture.retain_mut(|retired| {
             retired.trim_retired(&mut tap.spare_timers);
@@ -789,7 +811,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> FrameHost<W, V> {
         {
             return;
         }
-        let target = &self.slots[0].target;
+        let target = &self.active.slots[0].target;
         if tap.source != CaptureSource::Edr && target.capture_source() != tap.source {
             return;
         }

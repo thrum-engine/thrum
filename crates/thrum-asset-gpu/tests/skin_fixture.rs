@@ -13,7 +13,7 @@ use thrum_asset_gpu::{
 use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
 use thrum_render::{
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameHost},
+    runtime::{FrameConfig, RenderWorld},
     synthetic::{SyntheticScene, SyntheticView},
 };
 use thrum_test_support::{Opened, Restriction, Scratch};
@@ -21,7 +21,7 @@ use thrum_test_support::{Opened, Restriction, Scratch};
 use super::static_scene::{Source, World};
 
 pub(super) const EXTENT: [u32; 2] = [96; 2];
-pub(super) type Host = FrameHost<World, Source>;
+pub(super) type Host = RenderWorld<World, Source>;
 pub(super) type Driver = Arc<Mutex<AnimationSample>>;
 
 pub(super) fn open(test: &str) -> Option<Opened> {
@@ -173,7 +173,7 @@ fn host_with_mesh_and_skinning(
         render_extent: EXTENT,
         surface: Some(surface),
     };
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &device.capabilities,
         &device.queue,
         config,

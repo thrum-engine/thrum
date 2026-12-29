@@ -112,7 +112,7 @@ impl OffscreenTarget {
                 }
             }
         }
-        lines.push(format!("unique textures/nominal bytes={:?} fallback-only bytes=0; retained generations accounted by FrameHost", self.texture_allocation()));
+        lines.push(format!("unique textures/nominal bytes={:?} fallback-only bytes=0; retained generations accounted by RenderWorld", self.texture_allocation()));
         lines.join("\n")
     }
 }

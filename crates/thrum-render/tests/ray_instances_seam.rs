@@ -201,7 +201,7 @@ mod metal {
             let mut scene = SyntheticScene::grid(1).expect("scene");
             scene.ray_structure = true;
             let view = scene.view;
-            let mut host = thrum_render::runtime::FrameHost::new(
+            let mut host = thrum_render::runtime::RenderWorld::new(
                 &caps,
                 &queue,
                 thrum_render::runtime::FrameConfig {
@@ -275,7 +275,7 @@ mod metal {
         )
         .expect("camera")
         .with_display_overlay(DisplayOverlay::TracedGeometry);
-        let mut host = pollster::block_on(thrum_render::runtime::FrameHost::new(
+        let mut host = pollster::block_on(thrum_render::runtime::RenderWorld::new(
             &caps,
             &queue,
             thrum_render::runtime::FrameConfig {
@@ -362,7 +362,7 @@ mod metal {
         let mut scene = SyntheticScene::grid(1).expect("scene");
         scene.ray_structure = true;
         let lighting = FrameLighting::Diagnostic(SyntheticLight::default());
-        let mut host = pollster::block_on(thrum_render::runtime::FrameHost::new(
+        let mut host = pollster::block_on(thrum_render::runtime::RenderWorld::new(
             &caps,
             &queue,
             thrum_render::runtime::FrameConfig {

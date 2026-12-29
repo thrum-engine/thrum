@@ -9,7 +9,7 @@ use thrum_asset_gpu::{
 };
 use thrum_render::{
     capabilities::DeviceContext,
-    runtime::{FrameConfig, FrameHost},
+    runtime::{FrameConfig, RenderWorld},
     synthetic::{SyntheticScene, SyntheticView},
 };
 
@@ -18,7 +18,7 @@ fn host(
     queue: &wgpu::Queue,
     store: &Path,
 ) -> (
-    FrameHost<World, Source>,
+    RenderWorld<World, Source>,
     std::sync::Arc<std::sync::Mutex<thrum_asset_gpu::CookedStats>>,
 ) {
     let view = SyntheticView::perspective(
@@ -33,7 +33,7 @@ fn host(
     .expect("camera");
     let mut scene = SyntheticScene::grid(1).expect("scene");
     scene.view = view;
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         caps,
         queue,
         FrameConfig {

@@ -9,7 +9,7 @@ use thrum_render::{
     },
     extract::{ExtractReport, RenderExtractor, SourceTick},
     present::SurfaceProfile,
-    runtime::{FrameConfig, FrameError, FrameHost, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{
         CullMode, FrameLighting, SyntheticLight, SyntheticMesh, SyntheticMeshChoice,
         SyntheticMeshes, SyntheticScene, SyntheticVertex, SyntheticView,
@@ -440,7 +440,7 @@ async fn read_cascade_summary(
 }
 
 async fn submit_host_frame(
-    host: &mut FrameHost<StillWorld, ProbeSource>,
+    host: &mut RenderWorld<StillWorld, ProbeSource>,
     device: &wgpu::Device,
 ) -> Result<String, JsValue> {
     let mut last_reason = String::new();
@@ -465,7 +465,7 @@ async fn submit_host_frame(
 }
 
 async fn submit_on_target(
-    host: &mut FrameHost<StillWorld, ProbeSource>,
+    host: &mut RenderWorld<StillWorld, ProbeSource>,
     device: &wgpu::Device,
     expected_id: Option<&str>,
 ) -> Result<String, JsValue> {
@@ -504,7 +504,7 @@ pub async fn run_sun_shadow_probe() -> Result<String, JsValue> {
     // 1. Populated -> Removed -> Restored on the exact same target.
     let initial = probe_scene(true, CullMode::Direct, false)?;
     let view = initial.view;
-    let mut host = FrameHost::new(
+    let mut host = RenderWorld::new(
         &caps,
         &queue,
         probe_config(),
@@ -550,7 +550,7 @@ pub async fn run_sun_shadow_probe() -> Result<String, JsValue> {
 
     // 2. Concurrent populated contribution with empty synthetic direct draw.
     let empty_scene = probe_scene(false, CullMode::Direct, false)?;
-    let mut contrib_host = FrameHost::new(
+    let mut contrib_host = RenderWorld::new(
         &caps,
         &queue,
         probe_config(),
@@ -578,7 +578,7 @@ pub async fn run_sun_shadow_probe() -> Result<String, JsValue> {
 
     // 3. GPU-culled (Frustum) populated caster compared against Direct.
     let direct_scene = probe_scene(true, CullMode::Direct, true)?;
-    let mut direct_host = FrameHost::new(
+    let mut direct_host = RenderWorld::new(
         &caps,
         &queue,
         probe_config(),
@@ -611,7 +611,7 @@ pub async fn run_sun_shadow_probe() -> Result<String, JsValue> {
     .await?;
 
     let culled_scene = probe_scene(true, CullMode::Frustum, true)?;
-    let mut culled_host = FrameHost::new(
+    let mut culled_host = RenderWorld::new(
         &caps,
         &queue,
         probe_config(),

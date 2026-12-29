@@ -314,7 +314,7 @@ fn ambient_keeps_the_existing_forward_contributor_targets() {
     use ray_support::support as metal;
     use thrum_render::{
         contribution::{ContributionCandidate, ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface},
-        runtime::{FrameConfig, FrameError, FrameHost},
+        runtime::{FrameConfig, FrameError, RenderWorld},
         synthetic::{FrameLighting, SyntheticLight, SyntheticScene},
     };
 
@@ -427,7 +427,7 @@ fn ambient_keeps_the_existing_forward_contributor_targets() {
     let (device, queue, caps) = metal::device(&gpu, "ray-query", 1);
     let mut scene = SyntheticScene::grid(1).expect("grid");
     scene.ambient_occlusion = AmbientOcclusionRequest::Radius { metres: 0.7, preferred: AmbientOcclusionMethod::Traced };
-    let mut host = pollster::block_on(FrameHost::new(
+    let mut host = pollster::block_on(RenderWorld::new(
         &caps, &queue, FrameConfig { render_extent: [64, 64], surface: None },
         support::World, support::Source {
             instances: vec![([0.0, 0.0, 0.5], 0)],

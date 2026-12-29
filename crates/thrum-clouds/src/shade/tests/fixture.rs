@@ -9,7 +9,7 @@ use thrum_render::{
     atmosphere::{AtmosphereFrame, SunOpticalDepth},
     capabilities::DeviceContext,
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    runtime::{FrameConfig, FrameError, FrameHost, FrameWorld, SceneFrame, SceneSource},
+    runtime::{FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource},
     synthetic::{FrameLighting, SyntheticScene, SyntheticView},
 };
 
@@ -154,7 +154,7 @@ pub(super) async fn run_frames(
             AtmosphereFrame::new(sun, 100_000.0, [1.0; 3], camera[1], 1).expect("physical light"),
         ),
     };
-    let mut host = Box::pin(FrameHost::new(
+    let mut host = Box::pin(RenderWorld::new(
         caps,
         queue,
         FrameConfig {

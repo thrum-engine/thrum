@@ -8,12 +8,12 @@ use thrum_render::{
     synthetic::RenderScale,
 };
 
-type FrameHost = Runtime;
+type RenderWorld = Runtime;
 
 const EXTENT: [u32; 2] = [640, 360];
 
 fn submitted(
-    host: &mut FrameHost,
+    host: &mut RenderWorld,
     device: &wgpu::Device,
     surface: &SurfaceOutput<'_>,
 ) -> (Vec<u8>, FrameSample, [u32; 8]) {
@@ -162,7 +162,7 @@ fn linear_cycle(
     sum.fill([0.0; 3]);
 }
 
-fn select_checkpoint(host: &mut FrameHost, preset: &serde_json::Value) {
+fn select_checkpoint(host: &mut RenderWorld, preset: &serde_json::Value) {
     host.set_time_of_day(
         serde_json::from_value::<f32>(preset["sky.solar_time"].clone()).unwrap() / 24.0,
     )
@@ -188,7 +188,7 @@ async fn host(
     mode: &str,
     preset: &serde_json::Value,
 ) -> (
-    FrameHost,
+    RenderWorld,
     std::sync::Arc<std::sync::Mutex<thrum_asset_gpu::CookedStats>>,
 ) {
     let mut setup = crate::selected_setup().unwrap();
