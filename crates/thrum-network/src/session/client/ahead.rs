@@ -341,14 +341,14 @@ impl<W: World, Codec: ActionWire<W::Action>, P: PredictedController<W>> Client<W
         self.state = ClientState::Playing;
         let head = self.ahead.follow(display_at.max(now), stepped, settings);
         while self.world().tick() < head {
-            if !self.guess() {
+            if !self.guess(settings.digest_interval) {
                 break;
             }
         }
     }
 
     /// Step once on this player's input and on what the others were last known to do.
-    fn guess(&mut self) -> bool {
+    fn guess(&mut self, interval: u16) -> bool {
         let tick = self.world().tick() + 1;
         let mut frames = self.ahead.spare.pop().unwrap_or_else(|| {
             Box::new(std::array::from_fn(|slot| {
@@ -372,7 +372,8 @@ impl<W: World, Codec: ActionWire<W::Action>, P: PredictedController<W>> Client<W
             frames[self.slot].actions.clone_from(&own.actions);
         }
         // A rule that refuses a guess has done nothing. The next set may give it something it can step.
-        let stepped = self.replica.world.guess(&frames).is_ok();
+        let due = tick.is_multiple_of(u64::from(interval));
+        let stepped = self.replica.world.guess_with_digest(&frames, due).is_ok();
         if stepped {
             self.ahead.guesses.push_back(frames);
         } else {
@@ -398,7 +399,8 @@ impl<W: World, Codec: ActionWire<W::Action>> Replica<W, Codec> {
     /// Whether the set for this tick says what it was guessed from and asks for nothing more.
     fn guessed_right(&self, guess: &[InputFrame<W::Action>; SLOTS], tick: u64, own: usize) -> bool {
         self.set(tick).is_some_and(|set| {
-            set.digest.is_none()
+            set.digest
+                .is_none_or(|expected| self.world.guessed_digest(tick) == Some(expected))
                 && set.events == crate::session::RosterEvents::default()
                 && (0..SLOTS).all(|slot| same(&guess[slot], &set.frames[slot], slot == own))
         })

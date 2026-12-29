@@ -215,7 +215,7 @@ fn wait(tick: Tick, players: Players<'_>, mut waited: ResMut<'_, PerPlayer<Patie
     }
 }
 
-/// Only a tick with progress in it that is not yet saved is stepped again after it was guessed right.
+/// Every correct prediction stays committed, including one that changes a profile.
 #[test]
 fn a_right_guess_is_kept_in_a_game_that_saves_progress() -> Result {
     let mut table = TestMatch::new(|| {
@@ -241,9 +241,40 @@ fn a_right_guess_is_kept_in_a_game_that_saves_progress() -> Result {
             .retaken()
     };
     let before = retaken(&mut table);
-    table.step_for(seconds(4))?;
+    let mut speculative = 0;
+    for _ in 0..240 {
+        table.pulse()?;
+        let confirmed = table.peers[peer.0].replica.stepped();
+        let guest = table.peer(peer);
+        if guest.committed_tick() > confirmed {
+            assert_eq!(guest.session.unconfirmed.last_confirmed(), Some(confirmed));
+            let player = guest.my_player()?;
+            let at = guest.session.world.state_at(confirmed).unwrap();
+            let value = at
+                .resources
+                .get::<PerPlayer<Patience>>()
+                .unwrap()
+                .get(player)
+                .unwrap()
+                .0;
+            let Loaded::Ready(Patience(saved)) = guest.slot::<Patience>(WAITED) else {
+                panic!("this machine has not saved its own");
+            };
+            assert_eq!(saved, value);
+            if guest.profile::<Patience>(player)?.0 > saved {
+                speculative += 1;
+            }
+        }
+    }
+    assert!(
+        speculative > 0,
+        "exercise progress that is still speculative"
+    );
     let times = retaken(&mut table) - before;
-    assert!((4..=24).contains(&times), "{times} times in 240 ticks");
+    assert_eq!(
+        times, 0,
+        "a confirmed profile should never rewind a right guess"
+    );
     let player = table.peer(peer).my_player()?;
     let confirmed = table.host().profile::<Patience>(player)?.0;
     let Loaded::Ready(Patience(saved)) = table.peer(peer).slot::<Patience>(WAITED) else {

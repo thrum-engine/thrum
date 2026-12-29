@@ -409,7 +409,15 @@ impl World for MatchWorld {
     }
 
     fn guess(&mut self, frames: &[InputFrame<Sample>; SLOTS]) -> Result {
-        self.timed(|world| world.guess_once(frames))
+        self.guess_with_digest(frames, false)
+    }
+
+    fn guess_with_digest(&mut self, frames: &[InputFrame<Sample>; SLOTS], due: bool) -> Result {
+        self.timed(|world| world.guess_once(frames, due))
+    }
+
+    fn guessed_digest(&self, tick: u64) -> Option<u64> {
+        self.game.session.unconfirmed.digest(tick)
     }
 
     fn take_back(&mut self, ticks: u64) -> Result {
@@ -473,8 +481,8 @@ impl MatchWorld {
                 }
         );
         self.game.commit_session_input(frames, events, windowed)?;
-        let saves = std::mem::take(&mut self.game.session.world.candidate.save_requests);
         if self.is_authority() {
+            let saves = std::mem::take(&mut self.game.session.world.candidate.save_requests);
             self.game.save_committed_requests(saves);
         }
         self.confirm_owned_saves();
@@ -535,6 +543,7 @@ impl MatchWorld {
         adjust(&mut game.session.saves.storage, &mut state);
         game.session.world.authority.bound = game.definition.program.bind(&runtime);
         game.session.world.authority.state = state;
+        game.session.unconfirmed.clear();
         game.session.inbox.clear();
         game.session.world.authority.inputs = TickInputs::default();
         game.session.world.candidate = Candidate {

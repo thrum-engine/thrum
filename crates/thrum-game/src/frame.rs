@@ -1419,22 +1419,6 @@ impl ScreenState {
         (self.since_tick / tick.dt().float()).clamp(0.0, 1.0)
     }
 
-    /// The world as the host of a match last confirmed it, on a screen that shows it further on.
-    #[cfg_attr(
-        not(feature = "multiplayer"),
-        expect(clippy::unused_self, reason = "only a match is confirmed")
-    )]
-    pub(crate) fn confirmed_state<'a, R>(
-        &self,
-        history: &'a thrum_core::sim::RuntimeHistory<State, R>,
-    ) -> Option<&'a State> {
-        #[cfg(feature = "multiplayer")]
-        let guessed = self.prediction.whole.guessed();
-        #[cfg(not(feature = "multiplayer"))]
-        let guessed = 0;
-        (guessed != 0).then(|| history.state_behind(guessed))?
-    }
-
     /// How many seconds the world went on from the last picture to this one, which is none while it
     /// stands still, or `None` when what the last one showed does not lead up to this.
     pub(crate) fn world_went(&mut self, frame: Frame, timeline: u64) -> Option<f32> {

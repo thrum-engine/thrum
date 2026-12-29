@@ -588,15 +588,6 @@ impl Storage {
         (self.again.contains(&index) || !known).then_some(value)
     }
 
-    /// Whether this world of a match has progress of a guest's own that is not in its slot yet.
-    #[cfg(feature = "multiplayer")]
-    pub(super) fn has_new_progress(&mut self, state: &State, local: Option<Player>) -> bool {
-        self.poll();
-        !matches!(self.backend, Backend::Replay)
-            && (0..self.persisted.len())
-                .any(|index| self.unsaved(index, state, false, local).is_some())
-    }
-
     /// Whether playing this game writes what somebody keeps.
     #[cfg(feature = "dev")]
     pub(super) fn writes_slots(&self) -> bool {
@@ -1554,5 +1545,19 @@ impl TestGame {
     /// ```
     pub fn save_status(&self, slot: Slot) -> SaveStatus {
         self.session.saves.storage.status(slot)
+    }
+}
+
+#[cfg(feature = "multiplayer")]
+impl super::SaveCoordinator {
+    pub(super) fn confirm_guest_profiles(
+        &mut self,
+        confirmed: &State,
+        tick: u64,
+        oldest: u64,
+        local: Option<Player>,
+    ) {
+        self.storage
+            .confirmed_match(confirmed, tick, oldest, false, local);
     }
 }

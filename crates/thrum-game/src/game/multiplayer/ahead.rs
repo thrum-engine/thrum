@@ -17,7 +17,7 @@ use crate::{
     frame::events::{moment_of, moments, reached},
     input::frame::session::{Sample, admitted},
     player::{AdmittedInput, TickInputs},
-    runtime::{EventBuffers, Transition},
+    runtime::Transition,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -115,17 +115,10 @@ impl Cost {
     }
 }
 
-/// What came of a guess, held until the match bears it out.
-pub(super) struct Guess {
-    events: EventBuffers,
-    digest: Option<u64>,
-}
-
 /// What a guest needs to play ahead besides its world.
 #[derive(Default)]
 pub(super) struct Guesses {
     pub(super) cost: Cost,
-    held: VecDeque<Guess>,
     /// The first control line that only the whole world can answer, and what in it asks for that.
     pub(super) waits: Option<(&'static str, String)>,
     /// The choice that a maker was last told of.
@@ -208,7 +201,13 @@ impl MatchWorld {
                 > super::prediction_ticks(rate) + 1
     }
 
-    pub(super) fn guess_once(&mut self, frames: &[InputFrame<Sample>; SLOTS]) -> Result {
+    pub(super) fn guess_once(&mut self, frames: &[InputFrame<Sample>; SLOTS], due: bool) -> Result {
+        if self.game.session.unconfirmed.full() {
+            return Err(Error::invalid(
+                "guess",
+                "the next tick waits for a host confirmation",
+            ));
+        }
         if !self.game.presentation.screen.prediction.whole.on() {
             let screen = &mut self.game.presentation.screen;
             let rate = self.game.definition.program.rate();
@@ -226,7 +225,6 @@ impl MatchWorld {
         };
         self.game.guess(&input)?;
         let game = &mut self.game;
-        game.presentation.screen.prediction.whole.guesses();
         game.session
             .world
             .candidate
@@ -234,10 +232,12 @@ impl MatchWorld {
             .discard_prefix::<crate::CharacterSpawned>(
                 game.session.world.candidate.carried_arrivals,
             );
-        self.guesses.held.push_back(Guess {
-            events: std::mem::take(&mut game.session.world.candidate.events),
-            digest: self.guesses.endpoints.as_ref().map(|_| game.digest()),
-        });
+        let digest = (due || self.guesses.endpoints.is_some()).then(|| game.digest());
+        game.session.unconfirmed.remember(
+            game.session.world.runtime.endpoint(),
+            digest,
+            std::mem::take(&mut game.session.world.candidate.events),
+        );
         Ok(())
     }
 
@@ -245,13 +245,13 @@ impl MatchWorld {
         let started = Instant::now();
         let ticks = usize::try_from(ticks).expect("a bounded number of guesses");
         self.game.take_back(ticks)?;
-        self.guesses.held.clear();
+        self.game.session.unconfirmed.clear();
         self.guesses.cost.went_back(started.elapsed());
         Ok(())
     }
 
-    /// Count the oldest guess as the match's own tick. Not when something waits to read the world as it stood then:
-    /// progress that is to be saved, a recording, or a tool that is told of every tick.
+    /// Confirm only the oldest prediction. The save belongs to the retained
+    /// endpoint, even if the screen and authority are several ticks ahead.
     pub(super) fn keep_guess(&mut self, tick: u64) -> bool {
         #[cfg(feature = "dev")]
         self.game.__dev_pump();
@@ -262,34 +262,25 @@ impl MatchWorld {
             return false;
         }
         let game = &mut self.game;
-        let behind = game
-            .presentation
-            .screen
-            .prediction
-            .whole
-            .guessed()
-            .saturating_sub(1);
-        let progress = game
-            .session
-            .world
-            .history
-            .state_behind(behind)
-            .is_none_or(|state| {
-                game.session
-                    .saves
-                    .storage
-                    .has_new_progress(state, self.local_stay)
-            });
-        if progress || game.session.record.recording.is_some() {
+        if game.session.record.recording.is_some() {
             return false;
         }
-        let Some(Guess { mut events, digest }) = self.guesses.held.pop_front() else {
+        let Some(state) = game.session.world.state_at(tick) else {
             return false;
         };
+        let Some((mut events, digest)) = game.session.unconfirmed.confirm(tick) else {
+            return false;
+        };
+        game.session.saves.confirm_guest_profiles(
+            state,
+            tick,
+            game.session.world.history.oldest_tick(),
+            self.local_stay,
+        );
+        game.report_notices();
         if let Some(digest) = digest {
             self.guesses.retain(tick, digest);
         }
-        self.game.presentation.screen.prediction.whole.keeps();
         self.game.settle_told(tick);
         self.game
             .presentation

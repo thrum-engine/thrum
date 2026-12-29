@@ -60,3 +60,63 @@ pub(super) struct EventCounterTap {
     counts: HashMap<TypeId, u64>,
     reads_inbox: bool,
 }
+
+/// Speculation carries evidence of what was emitted. It has no facility
+/// for storing a checkpoint or running its lazy capture.
+#[cfg(feature = "multiplayer")]
+struct Guess<E> {
+    endpoint: thrum_core::sim::RuntimeEndpoint,
+    digest: Option<u64>,
+    emissions: E,
+}
+
+#[cfg(feature = "multiplayer")]
+#[derive(Default)]
+pub(super) struct UnconfirmedGuessRing<E>(std::collections::VecDeque<Guess<E>>);
+
+#[cfg(feature = "multiplayer")]
+impl<E> UnconfirmedGuessRing<E> {
+    /// The first guess follows the last confirmation on the same branch.
+    pub(super) fn last_confirmed(&self) -> Option<u64> {
+        self.0.front()?.endpoint.tick().checked_sub(1)
+    }
+
+    pub(super) fn full(&self) -> bool {
+        self.0.len() >= 64
+    }
+
+    pub(super) fn remember(
+        &mut self,
+        endpoint: thrum_core::sim::RuntimeEndpoint,
+        digest: Option<u64>,
+        emissions: E,
+    ) {
+        assert!(!self.full());
+        debug_assert!(
+            self.0
+                .back()
+                .is_none_or(|last| last.endpoint.tick().checked_add(1) == Some(endpoint.tick()))
+        );
+        self.0.push_back(Guess {
+            endpoint,
+            digest,
+            emissions,
+        });
+    }
+
+    pub(super) fn digest(&self, tick: u64) -> Option<u64> {
+        self.0
+            .front()
+            .filter(|first| first.endpoint.tick() == tick)?
+            .digest
+    }
+
+    pub(super) fn confirm(&mut self, tick: u64) -> Option<(E, Option<u64>)> {
+        let guess = self.0.pop_front_if(|first| first.endpoint.tick() == tick)?;
+        Some((guess.emissions, guess.digest))
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
+    }
+}

@@ -20,6 +20,8 @@ struct Lanes {
     at: [i64; SLOTS],
     past: Vec<[i64; SLOTS]>,
     cost: Option<f64>,
+    digest_mask: Option<u64>,
+    rewinds: u64,
 }
 
 impl Lanes {
@@ -29,6 +31,8 @@ impl Lanes {
             at: [0; SLOTS],
             past: Vec::new(),
             cost,
+            digest_mask: None,
+            rewinds: 0,
         }
     }
 }
@@ -59,6 +63,7 @@ impl World for Lanes {
     }
 
     fn take_back(&mut self, ticks: u64) -> Result<(), ()> {
+        self.rewinds += ticks;
         for _ in 0..ticks {
             self.at = self.past.pop().ok_or(())?;
             self.tick -= 1;
@@ -68,6 +73,19 @@ impl World for Lanes {
 
     fn keep(&mut self, _: u64) -> bool {
         true
+    }
+
+    fn guessed_digest(&self, tick: u64) -> Option<u64> {
+        let mask = self.digest_mask?;
+        let mut sample = Self::new(None);
+        let behind = usize::try_from(self.tick.checked_sub(tick)?).ok()?;
+        sample.tick = tick;
+        sample.at = if behind == 0 {
+            self.at
+        } else {
+            *self.past.get(self.past.len().checked_sub(behind)?)?
+        };
+        Some(sample.digest() ^ mask)
     }
 
     fn digest(&self) -> u64 {
@@ -310,4 +328,27 @@ fn sixteen_players_who_all_steer_fit_the_datagrams_of_a_rough_line() {
         }
         table.agree();
     }
+}
+
+#[test]
+fn only_the_matching_digest_at_the_confirmed_tick_can_skip_verification_by_replay() {
+    let line = Conditioner {
+        delay_ms: 50,
+        ..Conditioner::default()
+    };
+    let mut table = Table::new(1, line, Some(10.0));
+    for mask in [None, Some(0), Some(1), Some(0)] {
+        let guest = &mut table.guests[0];
+        guest.world_mut().digest_mask = mask;
+        let before = guest.world().rewinds;
+        table.run(2_000_000, |_, _| 0.0);
+        let guest = &table.guests[0];
+        assert!(guest.played_ahead().is_some_and(|ahead| ahead.world));
+        assert_eq!(
+            guest.world().rewinds == before,
+            mask == Some(0),
+            "digest mask {mask:?}"
+        );
+    }
+    table.agree();
 }

@@ -71,6 +71,14 @@ pub struct RuntimeEndpoint {
     timeline: u64,
 }
 
+impl RuntimeEndpoint {
+    /// Tick of this committed revision. Equality still checks the runtime
+    /// and branch, including changes made between two ticks.
+    pub const fn tick(self) -> u64 {
+        self.tick
+    }
+}
+
 impl RuntimeUndo {
     /// Committed tick reversed by this record.
     pub fn tick(&self) -> u64 {

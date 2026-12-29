@@ -121,8 +121,6 @@ pub(crate) struct Whole {
     farthest: u64,
     /// The times the world went back, each of which began another branch of its pages.
     retaken: u64,
-    /// The ticks the world stands past the match's last word.
-    guessed: usize,
     before: Option<Before>,
     jumped: BTreeSet<Entity>,
     eased: BTreeMap<Entity, Eased>,
@@ -157,20 +155,6 @@ impl Whole {
             births: std::mem::take(&mut self.births),
             ..Self::default()
         };
-    }
-
-    pub(crate) const fn guessed(&self) -> usize {
-        self.guessed
-    }
-
-    /// One guess more.
-    pub(crate) fn guesses(&mut self) {
-        self.guessed += 1;
-    }
-
-    /// The oldest guess is the match's own word.
-    pub(crate) fn keeps(&mut self) {
-        self.guessed -= 1;
     }
 
     pub(crate) fn sample(&mut self, alpha: f32) {
@@ -208,7 +192,6 @@ impl Whole {
         steps: u64,
     ) {
         self.retaken += steps;
-        self.guessed = 0;
         // Two ways that part are at most twice as far from each other as the fastest thing goes on one.
         #[expect(clippy::cast_precision_loss, reason = "a bounded number of guesses")]
         let ticks = (tick - after) as f32;

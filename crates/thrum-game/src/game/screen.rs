@@ -781,10 +781,14 @@ impl TestGame {
         };
         let world_is_theirs = self.changes_the_world();
         let world = self.session.world.runtime.read();
+        #[cfg(feature = "multiplayer")]
         let confirmed = self
-            .presentation
-            .screen
-            .confirmed_state(&self.session.world.history);
+            .session
+            .unconfirmed
+            .last_confirmed()
+            .and_then(|tick| self.session.world.state_at(tick));
+        #[cfg(not(feature = "multiplayer"))]
+        let confirmed = None;
         let screen = &mut self.presentation.screen;
         #[cfg(feature = "multiplayer")]
         screen.prediction.draw(dt);

@@ -1057,6 +1057,8 @@ impl Game {
         let program = Arc::clone(&authority.program);
         let mut game = TestGame {
             session: RunSession {
+                #[cfg(feature = "multiplayer")]
+                unconfirmed: session::UnconfirmedGuessRing::default(),
                 mode,
                 inbox,
                 restart_warning: if installed_image {
@@ -1747,6 +1749,8 @@ struct SaveCoordinator {
 
 /// Owns admission, rewind, persistence and the mode in which a world advances.
 struct RunSession {
+    #[cfg(feature = "multiplayer")]
+    unconfirmed: session::UnconfirmedGuessRing<EventBuffers>,
     mode: SessionMode,
     inbox: EventBuffers,
     restart_warning: Option<String>,
@@ -2832,6 +2836,14 @@ impl TestGame {
 }
 
 impl WorldRun {
+    /// A guest may already be showing a later tick. Read the confirmed
+    /// resources directly, without restoring, sampling or running a rule.
+    #[cfg(feature = "multiplayer")]
+    fn state_at(&self, tick: u64) -> Option<&State> {
+        let behind = self.history.latest_tick().checked_sub(tick)?;
+        self.history.state_behind(usize::try_from(behind).ok()?)
+    }
+
     /// All runs, including predictions, commit through the same history.
     /// A failed attempt can recycle scratch but cannot displace the future.
     fn advance(&mut self, input: AdmittedInput<'_>, publish: bool) -> Result<u64> {

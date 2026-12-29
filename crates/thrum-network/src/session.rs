@@ -317,6 +317,23 @@ pub trait World {
     fn guess(&mut self, frames: &[InputFrame<Self::Action>; SLOTS]) -> Result<(), Self::Error> {
         self.step(frames, RosterEvents::default())
     }
+    /// Predict one input, retaining its digest when the protocol will
+    /// check it. Worlds without a digest cache still verify by replay.
+    ///
+    /// # Errors
+    /// The world refused the candidate without committing it.
+    fn guess_with_digest(
+        &mut self,
+        frames: &[InputFrame<Self::Action>; SLOTS],
+        _due: bool,
+    ) -> Result<(), Self::Error> {
+        self.guess(frames)
+    }
+    /// The digest at the oldest unconfirmed endpoint, if it was sampled.
+    /// A missing or mismatched digest always takes the normal verification path.
+    fn guessed_digest(&self, _tick: u64) -> Option<u64> {
+        None
+    }
     /// Whether a player who goes on as they were does this again at every tick: the state of a hand, and not
     /// something done once. A frame that repeats the last such action must step the world as one with no action does.
     fn goes_on(_action: &Self::Action) -> bool {
