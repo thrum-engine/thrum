@@ -16,7 +16,7 @@ use thrum_render::{
 
 fn owner(game: PublishedView<'_>, mut entity: Entity) -> usize {
     let players = crate::Players(&game.state().players.roster);
-    let count = game.presentation.screen_count(game.definition);
+    let count = game.presentation.count_for(game.definition);
     loop {
         if let Some(seat) = game.viewers()[..count].iter().position(|viewer| {
             viewer.player.and_then(|player| players.character(player)) == Some(entity)
@@ -39,7 +39,7 @@ fn mount(
 ) -> Result<Monitor, FrameError> {
     let seat = owner(game, entity);
     let screen = &game.viewers()[seat];
-    let standing = screen.standing(game.state(), &game.presentation.published.slots);
+    let standing = screen.standing(game.state(), game.presentation.published().slots());
     let looks = screen.looks.borrow();
     let at = standing
         .dressed(alpha, &looks)
@@ -92,7 +92,7 @@ fn find_screens(
     views: &mut Monitors,
 ) {
     let state = game.state();
-    let count = game.presentation.screen_count(game.definition);
+    let count = game.presentation.count_for(game.definition);
     let level = solids.retained.borrow();
     for (seat, screen) in game.viewers()[..count].iter().enumerate() {
         let view = screen
@@ -116,7 +116,7 @@ fn find_screens(
         let eye = Eye { view, aspect };
         let looks = screen.looks.borrow();
         let showing = screen
-            .standing(state, &game.presentation.published.slots)
+            .standing(state, game.presentation.published().slots())
             .dressed(alpha, &looks);
         game.page()
             .visit2::<Stored<Model>, Stored<Transform3d>>(|handle, id, model, _| {

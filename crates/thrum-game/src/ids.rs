@@ -5,10 +5,13 @@
 #[doc(hidden)]
 pub type FieldValue = serde_json::Value;
 
+pub(crate) mod location;
 pub(crate) mod model;
 pub(crate) mod prefab;
 #[cfg(not(thrum_flat))]
 pub(crate) mod scenery;
+#[cfg(feature = "dev")]
+pub(crate) mod tuning;
 
 const SCHEMA_SEED: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
 

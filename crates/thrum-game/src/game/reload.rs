@@ -337,8 +337,8 @@ pub(crate) struct ReloadImage {
     pub(super) input: Option<crate::input::frame::carry::Part>,
     /// The lines that made what is in the image, which the world itself does not hold.
     #[cfg(feature = "dev")]
-    #[serde(default, skip_serializing_if = "crate::made::Carried::is_empty")]
-    pub(crate) made: crate::made::Carried,
+    #[serde(default, skip_serializing_if = "crate::run::makers::Carried::is_empty")]
+    pub(crate) made: crate::run::makers::Carried,
     pub(crate) bytes: Vec<u8>,
 }
 
@@ -368,8 +368,8 @@ pub(crate) struct ReloadHandoff {
     held: Vec<super::dev::holds::Held>,
     /// What was set by hand of how the scenes are seen.
     #[cfg(feature = "dev")]
-    #[serde(default, skip_serializing_if = "super::dev::tuned::Tuned::is_empty")]
-    tuned: super::dev::tuned::Tuned,
+    #[serde(default, skip_serializing_if = "crate::ids::tuning::Tuned::is_empty")]
+    tuned: crate::ids::tuning::Tuned,
     /// The save slots that hold something from after this tick, which the game went back to.
     #[cfg(feature = "dev")]
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -398,7 +398,7 @@ impl ReloadHandoff {
             #[cfg(feature = "dev")]
             held: Vec::new(),
             #[cfg(feature = "dev")]
-            tuned: super::dev::tuned::Tuned::NONE,
+            tuned: crate::ids::tuning::Tuned::NONE,
             #[cfg(feature = "dev")]
             saved_later: BTreeSet::new(),
             seconds,
@@ -426,7 +426,7 @@ impl ReloadHandoff {
             weather: None,
             made: Vec::new(),
             held: Vec::new(),
-            tuned: super::dev::tuned::Tuned::NONE,
+            tuned: crate::ids::tuning::Tuned::NONE,
             #[cfg(feature = "dev")]
             saved_later: BTreeSet::new(),
             seconds: 0.0,
@@ -582,10 +582,10 @@ impl TestGame {
             #[cfg(feature = "dev")]
             held: self.held_by_the_tool(),
             #[cfg(feature = "dev")]
-            tuned: self.presentation.tuned.clone(),
+            tuned: self.presentation.tuned().clone(),
             #[cfg(feature = "dev")]
             saved_later: self.session.saves.storage.saved_later(),
-            seconds: self.presentation.viewers[0].seconds_f64,
+            seconds: self.presentation.primary().seconds_f64,
         })
     }
 
@@ -769,7 +769,7 @@ impl TestGame {
                 let lives = |entity: crate::Entity| {
                     self.session.world.runtime.handle(entity.stable()).is_some()
                 };
-                crate::made::Carried::of(&self.session.world.authority.state, makers, lives)
+                crate::run::makers::Carried::of(&self.session.world.authority.state, makers, lives)
             },
             bytes,
         })
@@ -932,7 +932,7 @@ impl Game {
             .expect("reload entry records outcome");
         #[cfg(feature = "dev")]
         {
-            game.presentation.tuned = tuned;
+            *game.presentation.tuned_mut() = tuned;
         }
         if outcome.kept_world {
             #[cfg(not(thrum_flat))]
@@ -942,7 +942,7 @@ impl Game {
                 .derived
                 .navigation
                 .take_over(ground);
-            game.presentation.viewers[0].set_clock(seconds);
+            game.presentation.primary_mut().set_clock(seconds);
             #[cfg(feature = "dev")]
             {
                 game.session.held_before = held;

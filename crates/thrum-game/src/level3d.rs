@@ -14,7 +14,7 @@ use crate::{
     Collider3d, Data, Error, Layer, Layers, LevelPiece, Light3d, Mark, Model, Move3d, Num, Result,
     SolidLayer, Swept3d, Transform3d, Vec3,
     data::DataWriter,
-    made::Made,
+    ids::location::Made,
     rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly},
     runtime::Requests,
     solid_layer::Feel,

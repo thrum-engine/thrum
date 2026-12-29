@@ -174,7 +174,7 @@ impl super::TestGame {
     pub(in crate::game) fn play_on(&mut self) -> Result {
         self.session.record.audience = Audience::Maker;
         self.session.record.replay_finished = false;
-        self.presentation.viewers[0].tool_hold = None;
+        self.presentation.primary_mut().tool_hold = None;
         if self.session.world.authority.state.paused() {
             self.unpause();
         }

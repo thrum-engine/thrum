@@ -13,7 +13,7 @@ use super::{
     model::Solid,
     standing::Stood,
 };
-use crate::{Angle, Entity, Model, Num, Transform3d, data::Stored, made::Made};
+use crate::{Angle, Entity, Model, Num, Transform3d, data::Stored, ids::location::Made};
 
 /// The size of a light on an entity that shows no model, in metres.
 const BARE_BULB: f32 = 0.1;

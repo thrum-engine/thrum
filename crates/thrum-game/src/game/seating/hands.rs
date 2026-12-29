@@ -18,7 +18,8 @@ pub(in crate::game) type Work<'w> = &'w mut dyn FnMut(&mut TestGame, PadIntent, 
 /// Work an interface that nobody has laid out.
 pub(in crate::game) fn bare(game: &mut TestGame, intent: PadIntent, down: bool) {
     if down {
-        game.presentation.viewers[0]
+        game.presentation
+            .primary_mut()
             .interface
             .get_mut()
             .key(intent.key());
@@ -41,12 +42,12 @@ impl TestGame {
     /// Whether more than one person may play at this machine now.
     #[cfg(feature = "dev")]
     pub(in crate::game) fn seats_several(&self) -> bool {
-        self.presentation.viewers[0].seats.seating.most() > 1 && !self.in_a_match()
+        self.presentation.primary().seats.seating.most() > 1 && !self.in_a_match()
     }
 
     /// The player whose window this is, while the machine is in no match.
     pub(in crate::game) fn first_here(&self) -> Player {
-        self.presentation.viewers[0].seats.seating.people()[0].player
+        self.presentation.primary().seats.seating.people()[0].player
     }
 
     fn room(&self) -> Room {
@@ -56,8 +57,8 @@ impl TestGame {
             alone,
             menus: !self.definition.views[self.session.world.authority.state.stage.scene].players,
             seat: !alone && seat(),
-            own: self.presentation.viewers[0].seats.own.get(),
-            modal: self.presentation.viewers[0].interface.borrow().modal(),
+            own: self.presentation.primary().seats.own.get(),
+            modal: self.presentation.primary().interface.borrow().modal(),
         }
     }
 
@@ -74,7 +75,7 @@ impl TestGame {
 
     /// A person in the world whom nobody here plays, as after a rewind to before they went home.
     fn nobodys(&self, roster: &Roster) -> Option<Player> {
-        let people = self.presentation.viewers[0].seats.seating.people();
+        let people = self.presentation.primary().seats.seating.people();
         roster
             .iter()
             .filter(|one| one.status != PlayerStatus::Bot)
@@ -85,7 +86,7 @@ impl TestGame {
     /// Give one more person somebody to play, with this pad or the right half of the keyboard:
     /// whoever stands in the world with nobody to play them, or else somebody new.
     fn sit_down(&mut self, pad: PadId) {
-        if self.in_a_match() || !self.presentation.viewers[0].seats.seating.could_seat(pad) {
+        if self.in_a_match() || !self.presentation.primary().seats.seating.could_seat(pad) {
             return;
         }
         let mut roster = self.input_roster();
@@ -99,32 +100,37 @@ impl TestGame {
             self.session.inputs.roster.push(join);
             roster.enter(seat, false)
         };
-        let input = self.presentation.viewers[0].input.for_a_friend();
-        self.presentation.viewers[0]
+        let input = self.presentation.primary().input.for_a_friend();
+        self.presentation
+            .primary_mut()
             .input
             .friends
             .push(Friend { player, input });
-        self.presentation.viewers[0].seats.seating.seat(player, pad);
+        self.presentation
+            .primary_mut()
+            .seats
+            .seating
+            .seat(player, pad);
     }
 
     /// Take somebody's devices back. The window passes to the next when it was theirs.
     fn stand_up(&mut self, player: Player) -> bool {
-        let Some(place) = self.presentation.viewers[0].seats.seating.leave(player) else {
+        let Some(place) = self.presentation.primary_mut().seats.seating.leave(player) else {
             return false;
         };
         if let Some(friend) = place.checked_sub(1) {
-            self.presentation.viewers[0].input.friends.remove(friend);
+            self.presentation.primary_mut().input.friends.remove(friend);
         } else {
-            let next = self.presentation.viewers[0].input.pass_on();
+            let next = self.presentation.primary_mut().input.pass_on();
             self.presentation.pass_window(next);
-            self.presentation.viewers[0].player = Some(next);
+            self.presentation.primary_mut().player = Some(next);
         }
         true
     }
 
     /// Do what this picture's frame functions asked of the seats.
     pub(in crate::game) fn grant_seat_wishes(&mut self) {
-        for wish in std::mem::take(self.presentation.viewers[0].seats.wishes.get_mut()) {
+        for wish in std::mem::take(self.presentation.primary_mut().seats.wishes.get_mut()) {
             match wish {
                 Wish::Join(pad) => self.sit_down(pad),
                 Wish::Leave(player) => {
@@ -140,15 +146,15 @@ impl TestGame {
     /// can change. Whoever is the last here stays, and plays somebody who is in the world.
     pub(in crate::game) fn settle_seats(&mut self) {
         if self.in_a_match() {
-            if !self.presentation.viewers[0].input.friends.is_empty() {
-                self.presentation.viewers[0].input.friends.clear();
-                let seating = &mut self.presentation.viewers[0].seats.seating;
+            if !self.presentation.primary().input.friends.is_empty() {
+                self.presentation.primary_mut().input.friends.clear();
+                let seating = &mut self.presentation.primary_mut().seats.seating;
                 seating.only_the_first(Player::FIRST);
             }
             return;
         }
         let roster = self.input_roster();
-        let people = self.presentation.viewers[0].seats.seating.people();
+        let people = self.presentation.primary().seats.seating.people();
         let gone: SmallVec<[_; PLACES]> = people
             .iter()
             .map(|one| one.player)
@@ -158,11 +164,12 @@ impl TestGame {
             if !self.stand_up(player)
                 && let Some(player) = self.nobodys(&roster)
             {
-                self.presentation.viewers[0]
+                self.presentation
+                    .primary_mut()
                     .seats
                     .seating
                     .first_plays(player);
-                self.presentation.viewers[0].player = Some(player);
+                self.presentation.primary_mut().player = Some(player);
             }
         }
     }
@@ -175,21 +182,28 @@ impl TestGame {
     ) -> Tolds {
         self.settle_seats();
         let room = self.room();
-        let tolds = self.presentation.viewers[0].seats.seating.read(pads, room);
+        let tolds = self
+            .presentation
+            .primary_mut()
+            .seats
+            .seating
+            .read(pads, room);
         for told in &tolds {
             if let Told::Join(pad) = told {
                 self.sit_down(*pad);
             }
         }
-        for place in 0..self.presentation.viewers[0].seats.seating.people().len() {
-            for reading in self.presentation.viewers[0]
+        for place in 0..self.presentation.primary().seats.seating.people().len() {
+            for reading in self
+                .presentation
+                .primary_mut()
                 .seats
                 .seating
                 .readings(place, room)
             {
                 self.observe_pad(place, reading);
-                for (intent, down) in self.presentation.viewers[0].input.at(place).pad(reading) {
-                    if place != 0 && place < self.presentation.viewers.len() {
+                for (intent, down) in self.presentation.primary_mut().input.at(place).pad(reading) {
+                    if place != 0 && place < self.presentation.viewers().len() {
                         if down {
                             self.menu_key(place, intent.key());
                         }
@@ -209,9 +223,9 @@ impl TestGame {
     ))]
     pub(in crate::game) fn take_rumbles(&mut self) -> Vec<(PadId, RumblePulse)> {
         let mut sent = Vec::new();
-        for place in 0..self.presentation.viewers[0].seats.seating.people().len() {
-            let pulses = take_rumble(&self.presentation.viewers[0].input.at(place).remap);
-            if let Some(pad) = self.presentation.viewers[0].seats.seating.pad_of(place) {
+        for place in 0..self.presentation.primary().seats.seating.people().len() {
+            let pulses = take_rumble(&self.presentation.primary_mut().input.at(place).remap);
+            if let Some(pad) = self.presentation.primary().seats.seating.pad_of(place) {
                 sent.extend(pulses.into_iter().map(|pulse| (pad, pulse)));
             }
         }
@@ -221,8 +235,8 @@ impl TestGame {
     /// Say whose the events are that a recording kept, which come as somebody's own.
     #[cfg(all(feature = "dev", thrum_ui))]
     pub(in crate::game) fn replay_hands_of(&mut self, place: usize) {
-        while self.presentation.viewers[0].input.friends.len() < place {
-            let seat = self.presentation.viewers[0].input.friends.len() + 1;
+        while self.presentation.primary().input.friends.len() < place {
+            let seat = self.presentation.primary().input.friends.len() + 1;
             let occupant = self
                 .session
                 .world
@@ -232,29 +246,33 @@ impl TestGame {
                 .roster
                 .occupant(seat.min(PLACES - 1));
             let player = occupant.map_or(Player::FIRST, |occupant| occupant.player);
-            let input = self.presentation.viewers[0].input.for_a_friend();
-            self.presentation.viewers[0]
+            let input = self.presentation.primary().input.for_a_friend();
+            self.presentation
+                .primary_mut()
                 .input
                 .friends
                 .push(Friend { player, input });
         }
-        self.presentation.viewers[0].seats.replayed = Some(place);
+        self.presentation.primary_mut().seats.replayed = Some(place);
     }
 
     /// Give a key or a mouse button to whoever has it. The answer is their place and whether it went
     /// down, or nothing when the key did something at the seats and is not to do anything else.
     pub(in crate::game) fn hand_key(&mut self, key: Key, pressed: bool) -> Option<(usize, bool)> {
-        if let Some(place) = self.presentation.viewers[0].seats.replayed {
+        if let Some(place) = self.presentation.primary().seats.replayed {
             return Some((
                 place,
-                self.presentation.viewers[0]
+                self.presentation
+                    .primary_mut()
                     .input
                     .at(place)
                     .key(key, pressed),
             ));
         }
         let room = self.room();
-        let (to, told) = self.presentation.viewers[0]
+        let (to, told) = self
+            .presentation
+            .primary_mut()
             .seats
             .seating
             .key(key, pressed, room);
@@ -267,7 +285,8 @@ impl TestGame {
             KeyTo::Spent => None,
             KeyTo::Person(place) => Some((
                 place,
-                self.presentation.viewers[0]
+                self.presentation
+                    .primary_mut()
                     .input
                     .at(place)
                     .key(key, pressed),
@@ -286,11 +305,11 @@ impl TestGame {
         if self.in_a_match() || from.in_a_match() {
             return;
         }
-        let friends = std::mem::take(&mut from.presentation.viewers[0].input.friends);
-        self.presentation.viewers[0].input.friends = friends
+        let friends = std::mem::take(&mut from.presentation.primary_mut().input.friends);
+        self.presentation.primary_mut().input.friends = friends
             .into_iter()
             .map(|friend| {
-                let mut input = self.presentation.viewers[0].input.for_a_friend();
+                let mut input = self.presentation.primary().input.for_a_friend();
                 input.carry_looks(&friend.input);
                 Friend {
                     player: friend.player,
@@ -298,11 +317,12 @@ impl TestGame {
                 }
             })
             .collect();
-        self.presentation.viewers[0].player = from.presentation.viewers[0].player;
-        self.presentation.viewers[0]
+        self.presentation.primary_mut().player = from.presentation.primary().player;
+        self.presentation
+            .primary_mut()
             .seats
             .seating
-            .carry_on(&from.presentation.viewers[0].seats.seating);
+            .carry_on(&from.presentation.primary().seats.seating);
         self.settle_seats();
     }
 
@@ -329,7 +349,7 @@ impl TestGame {
         work: Work<'_>,
     ) -> Tolds {
         self.pretend_pad(id, reading);
-        let mut pads = self.presentation.viewers[0].seats.seating.plugged_in();
+        let mut pads = self.presentation.primary().seats.seating.plugged_in();
         match pads.iter_mut().find(|(known, _)| *known == id) {
             Some((_, known)) => *known = reading,
             None => pads.push((id, reading)),
@@ -473,10 +493,10 @@ impl TestPad<'_> {
     /// fn felt(game: &mut thrum::TestGame, pad: PadId) -> bool { !game.pad(pad).rumbles().is_empty() }
     /// ```
     pub fn rumbles(&mut self) -> Vec<RumblePulse> {
-        let seating = &self.game.presentation.viewers[0].seats.seating;
+        let seating = &self.game.presentation.primary().seats.seating;
         let holder = (0..seating.people().len()).find(|&one| seating.pad_of(one) == Some(self.id));
         holder.map_or_else(Vec::new, |place| {
-            take_rumble(&self.game.presentation.viewers[0].input.at(place).remap)
+            take_rumble(&self.game.presentation.primary_mut().input.at(place).remap)
         })
     }
 }

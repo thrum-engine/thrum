@@ -6,12 +6,12 @@
 
 use std::any::TypeId;
 
-use serde::{Deserialize, Serialize};
+use crate::ids::tuning::{Tuned, Turned};
 use serde_json::{Value, json};
 
 use super::TestGame;
 use crate::{
-    Camera3d, Error, Look, Result, Sky, dev::SceneValue, frame::ViewerScreen, made::Made,
+    Camera3d, Error, Look, Result, Sky, dev::SceneValue, frame::ViewerScreen, ids::location::Made,
     runtime::collect_entities, scene::Program, settings::Panel,
 };
 
@@ -135,28 +135,7 @@ const DIALS: [Dial; 11] = [
     },
 ];
 
-/// What was set by hand in the scenes of this game, which the next build of it takes over.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(in crate::game) struct Tuned(Vec<Turned>);
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Turned {
-    /// By its name, since the next build may have another scene before it.
-    scene: String,
-    key: String,
-    value: f32,
-    /// What the scene itself has there, where that is known. It may lie outside what a slider usually
-    /// needs, and the way back to it stays open.
-    own: Option<f32>,
-}
-
 impl Tuned {
-    pub(in crate::game) const NONE: Self = Self(Vec::new());
-
-    pub(in crate::game) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     /// Give a scene that has just started what was set in it by hand.
     pub(in crate::game) fn again(
         &mut self,
@@ -166,31 +145,22 @@ impl Tuned {
         look: &mut Look,
     ) {
         let scene = program.scene_label(scene);
-        for turned in &mut self.0 {
-            if let Some(dial) = DIALS.iter().find(|dial| dial.key() == turned.key)
-                && (turned.scene == scene || matches!(dial.of, Of::Exposure))
+        self.for_each(|adjusted, key, value, own| {
+            if let Some(dial) = DIALS.iter().find(|dial| dial.key() == key)
+                && (adjusted == scene || matches!(dial.of, Of::Exposure))
             {
                 // The scene has just said its sky and camera. The look is the game's, and stays turned.
                 if !matches!(dial.of, Of::Exposure) {
-                    turned.own = dial.read(screen, look);
+                    *own = dial.read(screen, look);
                 }
-                dial.turn(screen, look, turned.value);
+                dial.turn(screen, look, value);
             }
-        }
+        });
     }
 
     fn of(&self, dial: &Dial, scene: &str) -> Option<&Turned> {
-        let key = dial.key();
-        let mut held = self.0.iter();
-        held.find(|turned| turned.key == key && turned.scene == scene)
+        self.at(scene, &dial.key())
     }
-}
-
-/// The lines that say how a scene is seen.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Lines {
-    pub(crate) sky: Made,
-    pub(crate) camera: Made,
 }
 
 impl Dial {
@@ -250,12 +220,12 @@ impl TestGame {
         let mut panel = Panel::default();
         let mut names = Vec::new();
         for dial in &DIALS {
-            let Some(value) = dial.read(&self.presentation.viewers[0], &self.presentation.look)
+            let Some(value) = dial.read(self.presentation.primary(), &self.presentation.look())
             else {
                 continue;
             };
-            let turned = self.presentation.tuned.of(dial, self.dev_scene_name());
-            let [low, high] = dial.reach(turned.map_or(Some(value), |turned| turned.own));
+            let turned = self.presentation.tuned().of(dial, self.dev_scene_name());
+            let [low, high] = dial.reach(turned.map_or(Some(value), Turned::own));
             // A frame function may have set it further still.
             let range = low.min(value)..=high.max(value);
             panel.slider(&dial.key(), dial.label, range, value, dial.step, dial.unit)?;
@@ -304,7 +274,7 @@ impl TestGame {
             self.is_3d()
                 && (!runs
                     || dial
-                        .read(&self.presentation.viewers[0], &self.presentation.look)
+                        .read(self.presentation.primary(), &self.presentation.look())
                         .is_some())
         };
         let dial = dial.filter(has);
@@ -315,29 +285,19 @@ impl TestGame {
         if !value.is_finite() {
             return Err(Error::invalid(key, "expected a number"));
         }
-        let own = match self.presentation.tuned.of(dial, &scene) {
-            Some(turned) => turned.own,
-            None if runs => dial.read(&self.presentation.viewers[0], &self.presentation.look),
+        let own = match self.presentation.tuned().of(dial, &scene) {
+            Some(turned) => turned.own(),
+            None if runs => dial.read(self.presentation.primary(), &self.presentation.look()),
             None => None,
         };
         let [low, high] = dial.reach(own);
         let value = value.clamp(low, high);
-        let held = &mut self.presentation.tuned.0;
-        held.retain(|turned| turned.key != key || turned.scene != scene);
-        if hold {
-            held.push(Turned {
-                scene,
-                key: key.clone(),
-                value,
-                own,
-            });
-        }
+        self.presentation
+            .tuned_mut()
+            .set(scene, &key, hold.then_some(value), own);
         if runs || matches!(dial.of, Of::Exposure) {
-            dial.turn(
-                &mut self.presentation.viewers[0],
-                &mut self.presentation.look,
-                value,
-            );
+            self.presentation
+                .tune_primary(|screen, look| dial.turn(screen, look, value));
         }
         Ok(json!({"key": key, "value": value}))
     }

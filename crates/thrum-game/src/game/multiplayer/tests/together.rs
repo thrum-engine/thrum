@@ -168,7 +168,9 @@ impl Table {
     }
 
     fn leaves(game: &mut RunningGame) {
-        *game.presentation.viewers[0]
+        *game
+            .presentation
+            .primary_mut()
             .submission
             .lobby
             .intent
@@ -383,7 +385,9 @@ fn an_old_refused_guest_cannot_replace_the_new_lookup_status() {
     let full = table.join();
     assert!(table.told(full).contains("full"));
     let _pending = pending_lookup(&mut table.guests[full]);
-    *table.guests[full].presentation.viewers[0]
+    *table.guests[full]
+        .presentation
+        .primary_mut()
         .submission
         .lobby
         .intent

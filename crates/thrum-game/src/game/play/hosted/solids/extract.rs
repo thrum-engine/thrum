@@ -35,7 +35,7 @@ impl Solids {
         retained
             .level
             .shelf()
-            .follow(&game.presentation.viewers[0].notes);
+            .follow(&game.presentation.primary().notes);
         retained.level.shelf().begin(state.stage.scene_entry);
         let relaid = retained.level.follow(
             &state.environment.level3d,
@@ -71,7 +71,7 @@ impl Solids {
             && !new_tree
             && !relaid
             && retained.lands.is_none()
-            && game.presentation.viewers[0].pending_pose_cuts.is_empty()
+            && game.presentation.primary().pending_pose_cuts.is_empty()
             && state.hierarchy.cuts.identities().is_empty();
         drop(held);
 
@@ -79,7 +79,7 @@ impl Solids {
             solids: self,
             game,
             standing,
-            jumped: &game.presentation.viewers[0].pending_pose_cuts,
+            jumped: &game.presentation.primary().pending_pose_cuts,
             new_tick: previous != Some(source),
         };
         let report = into.extract_adaptive(

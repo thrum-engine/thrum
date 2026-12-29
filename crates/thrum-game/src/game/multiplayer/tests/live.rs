@@ -147,7 +147,7 @@ mod reconnecting {
 
         table.host.stop();
         table.pulses(60);
-        let screen = &table.guest.session().world().game.presentation.viewers[0];
+        let screen = &table.guest.session().world().game.presentation.primary();
         assert!(screen.submission.outbox_closed);
         assert!(screen.submission.outbox.borrow().is_empty());
         let game = &mut table.guest.session_mut().world_mut().game;
@@ -155,7 +155,8 @@ mod reconnecting {
         assert!(game.screen().has_text("The host ended the match."));
         assert!(game.screen().has_text("Command closed"));
         assert!(
-            game.presentation.viewers[0]
+            game.presentation
+                .primary()
                 .submission
                 .outbox
                 .borrow()
@@ -264,7 +265,9 @@ mod reconnecting {
         let mut game = RunningGame::Guest(Box::new(guest));
         let earned = kept(&game).1;
         assert!(earned > 5, "{earned}");
-        *game.presentation.viewers[0]
+        *game
+            .presentation
+            .primary_mut()
             .submission
             .lobby
             .intent
@@ -339,7 +342,9 @@ mod hosting {
             .test()
             .unwrap();
         let mut game = RunningGame::Solo(Box::new(game));
-        *game.presentation.viewers[0]
+        *game
+            .presentation
+            .primary_mut()
             .submission
             .lobby
             .intent
@@ -365,7 +370,9 @@ mod hosting {
             let mut game = game.test().unwrap();
             game.step().unwrap();
             let mut game = RunningGame::Solo(Box::new(game));
-            *game.presentation.viewers[0]
+            *game
+                .presentation
+                .primary_mut()
                 .submission
                 .lobby
                 .intent
@@ -378,7 +385,9 @@ mod hosting {
             assert!(game.is_match());
             let earned = game.saved::<Records>().unwrap().0;
             assert!(earned > 5, "{earned}");
-            *game.presentation.viewers[0]
+            *game
+                .presentation
+                .primary_mut()
                 .submission
                 .lobby
                 .intent

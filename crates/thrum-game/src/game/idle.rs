@@ -368,7 +368,7 @@ impl TestGame {
             return lines;
         };
         let endpoint = (page.id(), page.timeline());
-        let seen = self.presentation.idle.seen;
+        let seen = self.session.idle.seen;
         if seen == Some(endpoint) {
             return lines;
         }
@@ -380,7 +380,7 @@ impl TestGame {
             &self.definition.views,
             self.session.hosted,
         );
-        let idle = &mut self.presentation.idle;
+        let idle = &mut self.session.idle;
         // A program built without `play`, such as a match's own host, has no picture to miss.
         #[cfg(not(thrum_flat))]
         if cfg!(thrum_play) && !(watch.deep && watch.aimed) {
@@ -428,7 +428,7 @@ impl TestGame {
                 .filter_map(|&slot| page.handle(slot))
                 .any(|handle| watch.fallen(handle, ground, now, idle, &mut lines));
         }
-        self.presentation.idle.seen = Some(endpoint);
+        self.session.idle.seen = Some(endpoint);
         lines
     }
 
@@ -446,7 +446,7 @@ impl TestGame {
             if self.session.hosted {
                 crate::notice::say(&line);
             }
-            self.presentation.viewers[0].diagnostics.push(line);
+            self.presentation.primary_mut().diagnostics.push(line);
         }
     }
 
@@ -462,9 +462,10 @@ impl TestGame {
             self.session.hosted,
         );
         let world = self.session.world.runtime.read();
-        let looks = self.presentation.viewers[0].looks.borrow();
-        let speaker = self.presentation.viewers[0].speaker.borrow();
-        let idle = &mut self.presentation.idle;
+        let screen = self.presentation.primary();
+        let idle = &mut self.session.idle;
+        let looks = screen.looks.borrow();
+        let speaker = screen.speaker.borrow();
         let mut tell = |what: &'static str,
                         kind: &str,
                         entity: Entity,
@@ -526,14 +527,16 @@ impl TestGame {
             let frames = self.definition.frames.iter().flatten();
             frames.flat_map(|frame| &frame.needs)
         };
-        for &(map, name) in &self.presentation.viewers[0].interface.borrow().prompted {
+        let screen = self.presentation.primary();
+        let idle = &mut self.session.idle;
+        for &(map, name) in &screen.interface.borrow().prompted {
             let read = program
                 .input
                 .read_by_rules()
                 .any(|known| known.kind() == map)
                 || frames().any(|need| need.id == map && matches!(need.kind, NeedKind::Actions(_)));
             if !read {
-                lines.extend(self.presentation.idle.once(name, scene, || {
+                lines.extend(idle.once(name, scene, || {
                     let name = short(name);
                     format!(
                         "{name}: a screen shows the player a key of this action map, and no rule or frame function reads the map, so the key does nothing. Read it with Inputs<{name}> in a rule or MyInput<{name}> in a frame function."
@@ -541,13 +544,13 @@ impl TestGame {
                 }));
             }
         }
-        let Some(context) = self.presentation.viewers[0].value::<InputContext>() else {
+        let Some(context) = self.presentation.primary().value::<InputContext>() else {
             return lines;
         };
-        if self.presentation.idle.context == Some(context) {
+        if self.session.idle.context == Some(context) {
             return lines;
         }
-        self.presentation.idle.context = Some(context);
+        self.session.idle.context = Some(context);
         let rules = program
             .input
             .read_by_rules()
@@ -561,7 +564,7 @@ impl TestGame {
             .iter()
             .find(|known| crate::scene::check::unread::near(context, **known));
         if let Some(meant) = meant.filter(|_| !known.contains(&context)) {
-            lines.extend(self.presentation.idle.once(context.0, scene, || {
+            lines.extend(self.session.idle.once(context.0, scene, || {
                 format!(
                     "InputContext: a screen entered {:?}, and no action map works in it. {:?} is nearly the same name.",
                     context.0, meant.0
@@ -576,14 +579,11 @@ impl TestGame {
         let mut lines = Vec::new();
         let scene = self.session.world.authority.state.stage.scene;
         let program = &self.definition.program;
-        for command in self.presentation.viewers[0]
-            .submission
-            .outbox
-            .borrow()
-            .iter()
-        {
+        let screen = self.presentation.primary();
+        let idle = &mut self.session.idle;
+        for command in screen.submission.outbox.borrow().iter() {
             if !program.reads_command(scene, command.kind()) {
-                lines.extend(self.presentation.idle.once(command.name(), scene, || {
+                lines.extend(idle.once(command.name(), scene, || {
                     let name = short(command.name());
                     format!(
                         "{name}: a screen sent this command, and no rule of {} reads it. Read it in a rule with Commands<{name}>.",

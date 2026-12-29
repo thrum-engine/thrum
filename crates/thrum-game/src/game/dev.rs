@@ -162,7 +162,8 @@ impl TestGame {
         let Some(link) = &mut self.session.dev_link else {
             return false;
         };
-        self.presentation.viewers[0]
+        self.presentation
+            .primary_mut()
             .left_out
             .get_or_insert_default();
         for Envelope { id, request } in link.receive() {
@@ -171,7 +172,7 @@ impl TestGame {
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             {
-                self.presentation.viewers[0].activity.redraw = true;
+                self.presentation.primary_mut().activity.redraw = true;
             }
             if let Request::Picture {
                 step,
@@ -233,7 +234,7 @@ impl TestGame {
         link.flush();
         if link.closed() {
             let link = self.session.dev_link.take().expect("attached tool");
-            self.presentation.viewers[0].tool_hold = None;
+            self.presentation.primary_mut().tool_hold = None;
             self.hold_carried(false);
             for hold in link.actions {
                 if hold.epoch.is_some()
@@ -595,8 +596,8 @@ impl TestGame {
             }
             return Ok(());
         };
-        let first = self.presentation.viewers[0].seats.seating.people()[0].player;
-        let screen = &self.presentation.viewers[0].input;
+        let first = self.presentation.primary().seats.seating.people()[0].player;
+        let screen = &self.presentation.primary().input;
         let roster = &self.session.world.authority.state.players.roster;
         link.actions.retain_mut(|hold| {
             if roster.get(hold.player).is_none() {
@@ -779,7 +780,7 @@ impl TestGame {
             .iter()
             .filter(|hold| {
                 hold.player == player
-                    && (hold.eligible(&self.presentation.viewers[0].input)
+                    && (hold.eligible(&self.presentation.primary().input)
                         || hold.action.edit.holds_still())
             })
             .find(|hold| hold.action.map == map && hold.action.field == field)
@@ -793,7 +794,7 @@ impl TestGame {
     pub(super) fn count_dev_action_tick(&mut self) {
         if let Some(link) = &mut self.session.dev_link {
             for action in &mut link.actions {
-                if action.eligible(&self.presentation.viewers[0].input)
+                if action.eligible(&self.presentation.primary().input)
                     && let Some(left) = &mut action.action.ticks
                 {
                     *left = left.saturating_sub(1);
@@ -1214,9 +1215,9 @@ impl TestGame {
             .inputs
             .pause
             .retain(|request| request.ask != crate::runtime::PauseAsk::Switch(false));
-        if self.presentation.viewers[0].tool_hold.is_none() {
+        if self.presentation.primary().tool_hold.is_none() {
             let switch = self.session.world.authority.state.pause.as_ref();
-            self.presentation.viewers[0].tool_hold =
+            self.presentation.primary_mut().tool_hold =
                 Some(switch.is_some_and(|pause| pause.by.is_some()));
         }
         self.keep_tool_hold()
@@ -1242,7 +1243,7 @@ impl TestGame {
             return Ok(());
         }
         // A game that paused itself under the tool's hold stays as a player would find it.
-        if self.presentation.viewers[0].tool_hold.take() != Some(true)
+        if self.presentation.primary_mut().tool_hold.take() != Some(true)
             && self.session.world.authority.state.paused()
         {
             self.unpause();
@@ -1303,7 +1304,7 @@ impl TestGame {
 
     /// Whether sound is playing, what is, and every play that was not heard with its reason.
     fn sound_status(&self) -> Value {
-        let mut speaker = self.presentation.viewers[0].speaker.borrow_mut();
+        let mut speaker = self.presentation.primary().speaker.borrow_mut();
         speaker.settle();
         let music = speaker.music().track;
         let unheard: Vec<_> = speaker
@@ -1413,11 +1414,11 @@ impl TestGame {
             .as_ref()
             .and_then(|link| link.look.as_ref())
         {
-            let looks = self.presentation.viewers[0].looks.borrow();
+            let looks = self.presentation.primary().looks.borrow();
             let lamps = &looks.lamps;
             status["look"] = json!({
                 "parts": parts,
-                "lamps": {"shown": lamps.lit, "left_out": lamps.dropped, "most": self.presentation.look.lamps},
+                "lamps": {"shown": lamps.lit, "left_out": lamps.dropped, "most": self.presentation.look().lamps},
                 "rate": self.session.dev_link.as_ref().and_then(|link| link.rate.as_ref()),
             });
         }
@@ -1791,7 +1792,7 @@ impl TestGame {
                 "too many events before the next sample",
             ));
         }
-        let epoch = self.presentation.viewers[0].input.binding_epoch(context);
+        let epoch = self.presentation.primary().input.binding_epoch(context);
         pending.push(LinkedAction {
             action,
             player,

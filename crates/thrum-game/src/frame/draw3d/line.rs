@@ -3,7 +3,7 @@ use std::{cell::RefCell, panic::Location};
 
 use glam::Vec3 as Point;
 
-use crate::{Color, Seconds, Spot3d, frame::sight::Sight, made::Made};
+use crate::{Color, Seconds, Spot3d, frame::sight::Sight, ids::location::Made};
 
 use super::{Caller, Draw3d, Drawings, Lasting, Looks, Settling, drawings, finite, length};
 

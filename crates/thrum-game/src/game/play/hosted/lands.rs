@@ -66,7 +66,7 @@ impl Lands {
                 cooked: Cooked::new(cooked),
                 trodden: Trodden::default(),
                 clear_of: None,
-                grass_percent: grass_percent_for(game.presentation.look.weather),
+                grass_percent: grass_percent_for(game.presentation.look().weather),
             };
             lands.follow(&game.state().environment.level3d);
             lands
@@ -83,7 +83,7 @@ impl Lands {
         };
         let mut lands = last.clone();
         lands.executor = thrum_core::sim::Executor::for_world(setup.crew);
-        lands.grass_percent = grass_percent_for(game.presentation.look.weather);
+        lands.grass_percent = grass_percent_for(game.presentation.look().weather);
         lands.follow(&game.state().environment.level3d);
         Some(lands)
     }

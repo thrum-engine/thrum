@@ -280,7 +280,8 @@ fn the_last_tick_of_a_scene_is_told_once_by_that_scene() -> Result {
             assert_eq!(game.screen().sounds().len(), 1, "{alphas:?}");
             // Where the game goes is no longer the old scene's to say.
             assert!(
-                game.presentation.viewers[0]
+                game.presentation
+                    .primary_mut()
                     .submission
                     .requested_scene
                     .get_mut()
@@ -322,7 +323,7 @@ fn four_screens_read_the_same_press_and_landing_once_each() -> Result {
     for slot in 1..4 {
         let mut screen = crate::frame::ViewerScreen::default();
         screen.viewer = slot;
-        game.presentation.viewers.push(screen);
+        game.presentation.add_viewer(screen);
     }
     game.press(Forge::DROP);
     for _ in 0..3 {
@@ -444,7 +445,7 @@ fn detached_readers_do_not_pin_the_recycled_resource_slots() -> Result {
     let mut held = Vec::new();
     for _ in 0..24 {
         game.step()?;
-        let current = &game.presentation.published.current;
+        let current = game.presentation.published().current();
         let copy = current.detach_owned();
         assert!(!std::ptr::eq(
             current.context.resource::<Hue>().unwrap(),
@@ -482,7 +483,7 @@ fn the_match_callback_belongs_to_the_primary_view_only() -> Result {
     game.screen().picture(true)?;
     let mut screen = crate::frame::ViewerScreen::default();
     screen.viewer = 1;
-    game.presentation.viewers.push(screen);
+    game.presentation.add_viewer(screen);
     let mut driver = game.driver();
     driver.viewer = 1;
     driver.render(0.0, Some(1.0), None, false)?;
@@ -509,7 +510,7 @@ fn the_screen_can_render_both_ends_after_the_entire_session_is_dropped() -> Resu
         hosted: false,
     };
     for alpha in [0.0, 0.5, 1.0] {
-        driver.render(1.0 / 240.0, Some(alpha), Some([860.0, 640.0]), true)?;
+        driver.draw_all(1.0 / 240.0, Some(alpha), Some([860.0, 640.0]), true)?;
     }
     let frames = log.lock().unwrap();
     assert_eq!(frames.len(), 3);

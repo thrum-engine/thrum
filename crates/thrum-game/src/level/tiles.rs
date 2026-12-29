@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, fmt, sync::Arc};
 use crate::{
     Data, Error, Num, Prefab, Result, SolidLayer, Spawn, Vec2,
     data::{DataReader, DataWriter, InvalidData, schema_id},
-    made::Made,
+    ids::location::Made,
     rule::{
         Invocation, ReadFunction, RuleNames, RuleOrigin,
         params::{Param, ParameterList, ReadContext, ReadOnly},

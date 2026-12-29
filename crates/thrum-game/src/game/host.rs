@@ -3,14 +3,14 @@
 
 #[cfg(not(thrum_flat))]
 use super::Art;
-#[cfg(feature = "dev")]
+#[cfg(all(feature = "dev", feature = "multiplayer"))]
 use super::dev;
 #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
 use super::dev_string;
 use super::{
     Description, Game, GameDefinition, Launch, Presentation, RecordingState, RulesModule,
-    RunSession, SaveCoordinator, SessionMode, TestGame, WorldRun, assets, crew, idle, input,
-    recording, reload, restart, save, screen, seating,
+    RunSession, SaveCoordinator, SessionMode, TestGame, WorldRun, assets, crew, input, recording,
+    reload, restart, save, screen, seating,
 };
 #[cfg(feature = "multiplayer")]
 use super::{Multiplayer, multiplayer, session};
@@ -840,6 +840,7 @@ impl GameDefinition {
         ));
         let mut game = TestGame {
             session: RunSession {
+                idle: super::idle::Idle::default(),
                 #[cfg(feature = "multiplayer")]
                 connection: multiplayer::screen::MatchConnection::default(),
                 outputs,
@@ -921,33 +922,20 @@ impl GameDefinition {
                 },
             },
             definition: Arc::clone(self),
-            presentation: Presentation {
-                #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
-                lent_picture: false,
-                #[cfg(thrum_play)]
-                eye_index: 0,
+            presentation: Presentation::new(
                 published,
-                saves: save::SaveView::default(),
-                #[cfg(feature = "dev")]
-                tuned: dev::tuned::Tuned::default(),
-                #[cfg(feature = "sound")]
-                listening: false,
-                look: self.look,
-                effects: Arc::clone(&self.effects),
-                idle: idle::Idle::default(),
-                test_picture_discarded: false,
-                frames_events: events,
-                viewers: vec![ViewerScreen::default()],
-                local_settings: self.local_settings.clone(),
-                #[cfg(feature = "multiplayer")]
-                passed: None,
-            },
+                events,
+                self.look,
+                Arc::clone(&self.effects),
+                self.local_settings.clone(),
+            ),
         };
         #[cfg(not(thrum_flat))]
-        game.presentation.viewers[0]
+        game.presentation
+            .primary_mut()
             .figures
             .know(&self.assets, &self.art);
-        game.presentation.viewers[0].seats.seating = seating::Seating::new(self.players);
+        game.presentation.primary_mut().seats.seating = seating::Seating::new(self.players);
         #[cfg(feature = "multiplayer")]
         {
             game.session.connection.enabled = game.definition.multiplayer.is_some();
@@ -960,9 +948,7 @@ impl GameDefinition {
                 .map(|(line, identity)| (line, multiplayer::service::rule_set_hex(identity)));
         }
         if installed_image {
-            for setting in &game.presentation.local_settings {
-                setting.install(&mut game.presentation.viewers[0]);
-            }
+            game.presentation.install_local_settings();
             if matches!(entry, restart::Entry::Reload(_)) {
                 let clamps = game.clamp_settings_after_reload()?;
                 if let Some(outcome) = &mut game.session.reload_outcome {

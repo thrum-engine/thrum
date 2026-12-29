@@ -27,7 +27,7 @@ use super::{
     EventCursor, FrameArgument, FrameContext,
     look::{Color, IdentityHasher, Looks, Shown},
 };
-use crate::{Angle, Entity, Num, Seconds, Vec2, data::Stored, made::Made};
+use crate::{Angle, Entity, Num, Seconds, Vec2, data::Stored, ids::location::Made};
 
 /// The most lights one picture may hold unless the scene's [`Lighting2d::lights`] says otherwise.
 const DEFAULT_LIGHTS: u32 = 256;

@@ -187,8 +187,8 @@ fn view_cameras_are_opt_in_published_components() -> crate::Result {
     let old = Game::new("Ordinary").scene(room).test()?;
     assert!(
         !old.presentation
-            .published
-            .slots
+            .published()
+            .slots()
             .page()
             .bind::<Stored<View3d>>()
             .is_selected()
@@ -199,7 +199,7 @@ fn view_cameras_are_opt_in_published_components() -> crate::Result {
         .mirrored();
     let entity = game.spawn((Transform3d::ORIGIN, view))?;
     game.step()?;
-    let slots = &game.presentation.published.slots;
+    let slots = game.presentation.published().slots();
     let handle = slots.handle(entity.stable()).unwrap();
     assert_eq!(
         slots

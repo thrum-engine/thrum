@@ -178,7 +178,7 @@ pub(super) fn launch(game: Game) -> Result {
                 game.test().map_err(js)?
             };
             if is_touch_viewport(&window) {
-                game.presentation.viewers[0].input.show_touch();
+                game.presentation.primary_mut().input.show_touch();
             }
             #[cfg(feature = "multiplayer")]
             if !live {
@@ -330,7 +330,7 @@ fn join_tools(
                 .state
                 .holds_pause(crate::Player::FIRST)
         {
-            game.presentation.viewers[0].tool_hold = Some(false);
+            game.presentation.primary_mut().tool_hold = Some(false);
         }
         if !brought {
             game.pause();
@@ -938,7 +938,9 @@ fn open_invite(window: &web_sys::Window, game: &mut crate::TestGame) {
         && let Ok(fragment) = window.location().hash()
         && super::super::multiplayer::service::code_in(&fragment).is_some()
     {
-        *game.presentation.viewers[0]
+        *game
+            .presentation
+            .primary_mut()
             .submission
             .lobby
             .dropped_ticket

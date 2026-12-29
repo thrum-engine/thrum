@@ -30,7 +30,7 @@ impl TestGame {
             .read()
             .and_then(|bytes| bytes.as_deref().map(Remap::decode).transpose());
         match held {
-            Ok(Some(remap)) => *self.presentation.viewers[0].input.remap.get_mut() = remap,
+            Ok(Some(remap)) => *self.presentation.primary_mut().input.remap.get_mut() = remap,
             Ok(None) => {}
             Err(error) => {
                 let kept = file.keep_aside();
@@ -51,8 +51,8 @@ impl TestGame {
         any(target_os = "macos", target_arch = "wasm32")
     ))]
     pub(super) fn carry_choices(&mut self, from: &mut Self) {
-        self.presentation.viewers[0].input.remap =
-            std::mem::take(&mut from.presentation.viewers[0].input.remap);
+        self.presentation.primary_mut().input.remap =
+            std::mem::take(&mut from.presentation.primary_mut().input.remap);
         self.session.bindings_store = std::mem::take(&mut from.session.bindings_store);
         if let Err(error) = self.carry_settings(from) {
             self.session
@@ -65,7 +65,7 @@ impl TestGame {
 
     /// Write the bindings when a frame function changed them.
     pub(super) fn persist_bindings(&mut self) {
-        let input = &mut self.presentation.viewers[0].input;
+        let input = &mut self.presentation.primary_mut().input;
         let remap = input.remap.get_mut();
         if std::mem::take(&mut remap.changed) {
             self.session.bindings_store.write(remap.encode());

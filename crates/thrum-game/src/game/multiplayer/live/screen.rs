@@ -9,7 +9,9 @@ use crate::{
 
 impl RunningGame {
     pub(super) fn apply_screen_request(&mut self, now: u64) -> Result {
-        let intent = self.presentation.viewers[0]
+        let intent = self
+            .presentation
+            .primary_mut()
             .submission
             .lobby
             .intent
@@ -93,7 +95,7 @@ impl RunningGame {
             .map(|(status, body)| (*status, body.as_slice()))
             .map_err(|failure| *failure);
         let Some(found) = self.service_answered(&courier.asking, reply) else {
-            self.presentation.viewers[0].submission.outbox_closed = true;
+            self.presentation.primary_mut().submission.outbox_closed = true;
             return Ok(());
         };
         let (invite, hosted, last_ask) = (
@@ -151,7 +153,7 @@ impl RunningGame {
 
     /// Leave the solo game running, with its lobby saying why there is no match.
     fn close_session(&mut self, reason: closing::CloseReason) {
-        self.presentation.viewers[0].submission.outbox_closed = true;
+        self.presentation.primary_mut().submission.outbox_closed = true;
         self.session.connection.close(reason);
     }
 
@@ -196,13 +198,15 @@ impl RunningGame {
         game.session.connection.last_ticket = None;
         game.session.connection.invite = None;
         game.session.connection.hosted = false;
-        *game.presentation.viewers[0]
+        *game
+            .presentation
+            .primary_mut()
             .submission
             .lobby
             .ticket_copy
             .get_mut() = None;
         game.session.connection.ticket_copy_result = None;
-        game.presentation.viewers[0].submission.outbox_closed = false;
+        game.presentation.primary_mut().submission.outbox_closed = false;
         *self = Self::Solo(game);
         Ok(())
     }

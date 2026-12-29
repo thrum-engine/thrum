@@ -152,7 +152,7 @@ impl TestGame {
     /// Sample the devices of everybody who plays at this machine, which is in no match.
     pub(super) fn poll_devices(&mut self) {
         let first = self.first_here();
-        let input = &self.presentation.viewers[0].input;
+        let input = &self.presentation.primary().input;
         if input.speaks() {
             self.session.sampler.poll_devices(first, input);
         }
@@ -212,8 +212,8 @@ impl TestGame {
         #[cfg(feature = "multiplayer")]
         let player = self.my_player().ok();
         #[cfg(not(feature = "multiplayer"))]
-        let player = Some(self.presentation.viewers[0].player.unwrap_or(Player::FIRST));
-        let on_device = || look.on_device(&self.presentation.viewers[0].input);
+        let player = Some(self.presentation.primary().player.unwrap_or(Player::FIRST));
+        let on_device = || look.on_device(&self.presentation.primary().input);
         let Some(player) = player else {
             return on_device();
         };
@@ -224,7 +224,7 @@ impl TestGame {
         linked
             .or_else(|| self.session.sampler.steered(player, look))
             .or_else(|| {
-                (!self.presentation.viewers[0].input.speaks() || self.is_playing_back())
+                (!self.presentation.primary().input.speaks() || self.is_playing_back())
                     .then(|| {
                         self.session
                             .world
@@ -242,16 +242,16 @@ impl TestGame {
 
     #[cfg(not(thrum_flat))]
     pub(super) fn project_looks(&mut self, viewer: usize) {
-        let mut turns = std::mem::take(&mut self.presentation.viewers[viewer].turns);
+        let mut turns = std::mem::take(&mut self.presentation.viewers_mut()[viewer].turns);
         turns.clear();
         #[cfg(feature = "multiplayer")]
         let player = self.my_player().ok();
         #[cfg(not(feature = "multiplayer"))]
-        let player = Some(self.presentation.viewers[0].player.unwrap_or(Player::FIRST));
+        let player = Some(self.presentation.primary().player.unwrap_or(Player::FIRST));
         let player = if viewer == 0 {
             player
         } else {
-            self.presentation.viewers[viewer].player
+            self.presentation.viewers()[viewer].player
         };
         if let Some(player) = player {
             let maps = &self.session.world.authority.state.players.input;
@@ -280,7 +280,7 @@ impl TestGame {
                 }
             }
         }
-        self.presentation.viewers[viewer].turns = turns;
+        self.presentation.viewers_mut()[viewer].turns = turns;
     }
 }
 

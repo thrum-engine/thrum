@@ -126,8 +126,8 @@ impl Retained {
                         })
                         .filter_map(|entity| {
                             game.presentation
-                                .published
-                                .slots
+                                .published()
+                                .slots()
                                 .handle(entity.stable())
                                 .map(|handle| handle.slot)
                         }),
@@ -140,8 +140,11 @@ impl Retained {
                             self.tree.parent(entity) != state.hierarchy.tree.parent(entity)
                         })
                         .filter_map(|entity| {
-                            let handle =
-                                game.presentation.published.slots.handle(entity.stable())?;
+                            let handle = game
+                                .presentation
+                                .published()
+                                .slots()
+                                .handle(entity.stable())?;
                             Some(handle.slot)
                         }),
                 );
@@ -152,8 +155,8 @@ impl Retained {
                     .chain(state.hierarchy.cuts.identities())
                     .filter_map(|entity| {
                         game.presentation
-                            .published
-                            .slots
+                            .published()
+                            .slots()
                             .handle(entity.stable())
                             .map(|handle| handle.slot)
                     }),
@@ -211,8 +214,8 @@ impl Retained {
         let slot = |entity: Entity| {
             Some(
                 game.presentation
-                    .published
-                    .slots
+                    .published()
+                    .slots()
                     .handle(entity.stable())?
                     .slot,
             )
@@ -395,7 +398,11 @@ impl Retained {
                     .copied()
                     .chain(placed)
                     .filter_map(|entity| {
-                        let handle = game.presentation.published.slots.handle(entity.stable())?;
+                        let handle = game
+                            .presentation
+                            .published()
+                            .slots()
+                            .handle(entity.stable())?;
                         self.sprites
                             .get(handle.slot as usize)
                             .copied()
@@ -489,7 +496,11 @@ impl Parts {
                 let depth = part.depth + 1;
                 return Some(Part { depth, ..part });
             }
-            let handle = game.presentation.published.slots.handle(entity.stable())?;
+            let handle = game
+                .presentation
+                .published()
+                .slots()
+                .handle(entity.stable())?;
             let sprite = page.component::<Stored<Sprite>>(handle);
             let drawn = sprite.is_some_and(|sprite| sprite.0.layer == layer)
                 || layer == SHAPES && page.component::<Stored<Shape2d>>(handle).is_some();

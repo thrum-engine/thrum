@@ -105,22 +105,30 @@ impl TestGame {
         let limit = self.rewindable()?;
         if self.session.record.recording.is_none()
             || !self.session.pending_commands.is_empty()
-            || !self.presentation.viewers[0]
+            || !self
+                .presentation
+                .primary_mut()
                 .submission
                 .outbox
                 .get_mut()
                 .is_empty()
-            || !self.presentation.viewers[0]
+            || !self
+                .presentation
+                .primary_mut()
                 .submission
                 .replies
                 .get_mut()
                 .is_empty()
-            || self.presentation.viewers[0]
+            || self
+                .presentation
+                .primary()
                 .submission
                 .requested_pause
                 .get()
                 .is_some()
-            || self.presentation.viewers[0]
+            || self
+                .presentation
+                .primary_mut()
                 .submission
                 .requested_scene
                 .get_mut()
@@ -144,7 +152,7 @@ impl TestGame {
         if !self.publish_screen_page() {
             return Err(Error::invalid("mark", "a previous picture is still in use"));
         }
-        let picture = self.presentation.published.current.detach_owned();
+        let picture = self.presentation.published().current().detach_owned();
         self.start_bodies();
         let bodies = self.copy_bodies();
         let live = self
@@ -158,8 +166,8 @@ impl TestGame {
             tick,
             digest,
             observations: live.history.observations,
-            tool_hold: self.presentation.viewers[0].tool_hold,
-            seconds: self.presentation.viewers[0].seconds_f64,
+            tool_hold: self.presentation.primary().tool_hold,
+            seconds: self.presentation.primary().seconds_f64,
             // These observations belong to the approach. The next commit
             // will take them, so retain the bounded pending prefix only.
             pending: self.session.record.screen_events.clone(),
@@ -202,8 +210,8 @@ impl TestGame {
             .filter(|&ticks| ticks <= limit)
             .ok_or_else(|| Error::invalid("rewind", "the mark is outside the rewind window"))?;
         self.rewind(span)?;
-        self.presentation.viewers[0].tool_hold = tool_hold;
-        self.presentation.viewers[0].set_clock(seconds);
+        self.presentation.primary_mut().tool_hold = tool_hold;
+        self.presentation.primary_mut().set_clock(seconds);
         let mark = self
             .session
             .record
@@ -222,17 +230,20 @@ impl TestGame {
             link.actions.clear();
             link.pending_actions.clear();
         }
-        self.presentation.viewers[0]
+        self.presentation
+            .primary_mut()
             .submission
             .outbox
             .get_mut()
             .clear();
-        self.presentation.viewers[0]
+        self.presentation
+            .primary_mut()
             .submission
             .replies
             .get_mut()
             .clear();
-        self.presentation.viewers[0]
+        self.presentation
+            .primary()
             .submission
             .requested_pause
             .set(None);
@@ -616,17 +627,19 @@ mod retention {
         live.pause();
         live.step()?;
         assert!(live.dev_rewind(None).is_err());
-        live.presentation.viewers[0]
+        live.presentation
+            .primary()
             .submission
             .requested_pause
             .set(Some(false));
         assert!(live.dev_mark().is_err());
-        live.presentation.viewers[0]
+        live.presentation
+            .primary()
             .submission
             .requested_pause
             .set(None);
         live.observe_input(|| crate::game::observation::ScreenEvent::Hover([1., 2.]));
-        live.presentation.viewers[0].set_clock(4.5);
+        live.presentation.primary_mut().set_clock(4.5);
         let mark = live.dev_mark()?;
         let before = live.digest();
         live.session
@@ -638,7 +651,7 @@ mod retention {
             .observations = super::history::MOST_OBSERVATIONS;
         live.step_ticks(3)?;
         let after = live.digest();
-        live.presentation.viewers[0].set_clock(4.75);
+        live.presentation.primary_mut().set_clock(4.75);
         live.observe_input(|| crate::game::observation::ScreenEvent::Hover([3., 4.]));
         assert!(live.dev_rewind(Some("another mark")).is_err());
         assert_eq!(live.digest(), after);
@@ -651,9 +664,9 @@ mod retention {
         );
         assert_eq!(live.digest(), before);
         // What moves by the screen's clock is where it was, and a save leaves it there.
-        assert_eq!(live.presentation.viewers[0].seconds_f64, 4.5);
+        assert_eq!(live.presentation.primary().seconds_f64, 4.5);
         let (next, _) = game().start_for_reload(live.take_reload_handoff()?)?;
-        assert_eq!(next.presentation.viewers[0].seconds_f64, 4.5);
+        assert_eq!(next.presentation.primary().seconds_f64, 4.5);
         assert!(live.recording_fragment(2, 0, None).is_err());
         live.step_ticks(3)?;
         assert_eq!(live.digest(), after);

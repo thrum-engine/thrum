@@ -10,7 +10,7 @@ use std::{
 use thrum_core::StableId;
 
 #[cfg(feature = "dev")]
-use crate::made::Made;
+use crate::ids::location::Made;
 use crate::{Data, physics::Change as BodyChange, save::kept::component};
 
 /// The handle for one spawned entity.
@@ -1138,7 +1138,7 @@ pub(crate) struct EditPool {
     pub(crate) components: Vec<Box<dyn QueuedComponent>>,
     prefab_buffers: Option<PrefabBuffers>,
     #[cfg(feature = "dev")]
-    pub(crate) makers: crate::made::Makers,
+    pub(crate) makers: crate::run::makers::Makers,
 }
 
 /// Consequences of structural and direct edits in one ordered rule.

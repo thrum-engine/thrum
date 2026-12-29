@@ -35,7 +35,7 @@ pub(super) fn prepare(
     }
     let refuse = |error: thrum_clouds::Error| FrameError::Scene(error.to_string());
     let shade = OpenSky::default()
-        .shade_with_detail(game.presentation.look.weather.tier())
+        .shade_with_detail(game.presentation.look().weather.tier())
         .map_err(refuse)?;
     scene.sky_overlay = true;
     scene.sun_optical_depth = Some(shade.provider().map_err(FrameError::Render)?);

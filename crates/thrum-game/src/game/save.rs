@@ -1270,8 +1270,8 @@ impl TestGame {
     pub(super) fn prepare_save_picture(&mut self) {
         self.session.saves.storage.poll();
         self.report_notices();
-        self.presentation.saves.slots = Arc::clone(&self.session.saves.storage.slots);
-        self.presentation.saves.allowed.clear();
+        self.presentation.saves_mut().slots = Arc::clone(&self.session.saves.storage.slots);
+        self.presentation.saves_mut().allowed.clear();
         if self.session.saves.storage.is_replay() {
             return;
         }
@@ -1284,7 +1284,7 @@ impl TestGame {
                 .clone()
                 .is_none_or(|f| self.invoke_save(f).unwrap_or(false))
             {
-                self.presentation.saves.allowed.push(kind);
+                self.presentation.saves_mut().allowed.push(kind);
             }
         }
     }
@@ -1294,7 +1294,7 @@ impl TestGame {
     pub(super) fn report_notices(&mut self) {
         #[cfg(feature = "multiplayer")]
         let serves = matches!(
-            self.presentation.viewers[0].submission.match_saves.role,
+            self.presentation.primary().submission.match_saves.role,
             crate::save::params::ScreenSaveRole::WindowlessMatch
         );
         #[cfg(not(feature = "multiplayer"))]
@@ -1303,7 +1303,7 @@ impl TestGame {
             if self.session.hosted || serves || cfg!(not(thrum_play)) {
                 crate::notice::say(&notice);
             }
-            self.presentation.viewers[0].diagnostics.push(notice);
+            self.presentation.primary_mut().diagnostics.push(notice);
         }
     }
 
@@ -1537,7 +1537,9 @@ impl TestGame {
         use crate::input::frame::session::Sample;
 
         self.retire_requests(&self.input_roster());
-        if let Some(intent) = self.presentation.viewers[0]
+        if let Some(intent) = self
+            .presentation
+            .primary_mut()
             .submission
             .requested_scene
             .get_mut()
@@ -1548,7 +1550,9 @@ impl TestGame {
         let budget = (thrum_transport::DATAGRAM_LIMIT - 96)
             .saturating_sub(actions.iter().map(Sample::wire_bytes).sum::<usize>());
         let Some(restore) = self.session.saves.restore.as_mut() else {
-            if let Some(intent) = self.presentation.viewers[0]
+            if let Some(intent) = self
+                .presentation
+                .primary_mut()
                 .submission
                 .requested_scene
                 .get_mut()
@@ -1563,7 +1567,8 @@ impl TestGame {
                     && action.wire_bytes() <= budget
                 {
                     actions.push(action);
-                    self.presentation.viewers[0]
+                    self.presentation
+                        .primary_mut()
                         .submission
                         .requested_scene
                         .get_mut()
@@ -1678,7 +1683,9 @@ impl TestGame {
 
     pub(super) fn admit_save_input(&mut self) {
         self.session.inputs.scene = None;
-        if let Some(intent) = self.presentation.viewers[0]
+        if let Some(intent) = self
+            .presentation
+            .primary_mut()
             .submission
             .requested_scene
             .get_mut()

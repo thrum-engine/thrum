@@ -241,8 +241,8 @@ fn mark(marks: &Marks, game: crate::game::PublishedView<'_>, solids: &Solids) {
     let marked = looks.marked.iter().filter_map(|(entity, marked)| {
         let slot = game
             .presentation
-            .published
-            .slots
+            .published()
+            .slots()
             .handle(entity.stable())?
             .slot;
         let mark = Mark {

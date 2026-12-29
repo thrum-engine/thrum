@@ -188,7 +188,7 @@ impl Display {
         {
             #[expect(clippy::cast_possible_truncation, reason = "a share fits f32")]
             let share = ((at[0] - x) / wide.max(1.0)).clamp(0.0, 1.0) as f32;
-            let interface = game.presentation.viewers[0].interface.get_mut();
+            let interface = game.presentation.primary_mut().interface.get_mut();
             // A finger that moves on before the next picture only says where it is now.
             interface
                 .edits
@@ -305,7 +305,9 @@ impl Display {
                 position,
                 intent: Some(intent),
             } => {
-                if game.presentation.viewers[0]
+                if game
+                    .presentation
+                    .primary()
                     .interface
                     .borrow()
                     .waits_for_binding()
@@ -324,7 +326,9 @@ impl Display {
                 };
                 if steps != 0
                     && let Some(id) = self.focused()
-                    && game.presentation.viewers[0]
+                    && game
+                        .presentation
+                        .primary_mut()
                         .interface
                         .get_mut()
                         .step(id, steps)
@@ -342,7 +346,8 @@ impl Display {
             Event::Repeat(contact) => match self.reaching.stepping {
                 Some((held, steps)) if held == contact => {
                     if let Some(id) = self.focused() {
-                        game.presentation.viewers[0]
+                        game.presentation
+                            .primary_mut()
                             .interface
                             .get_mut()
                             .step(id, steps);
@@ -475,7 +480,9 @@ pub(super) fn answer(event: &Event<UiKey>, game: &mut TestGame) -> bool {
         } => mouse_key(usize::from(*button)),
         _ => return false,
     };
-    if !game.presentation.viewers[0]
+    if !game
+        .presentation
+        .primary()
         .interface
         .borrow()
         .waits_for_mouse()
@@ -488,7 +495,7 @@ pub(super) fn answer(event: &Event<UiKey>, game: &mut TestGame) -> bool {
     // The menu is all that hears it. So it is let go at once, and holds nothing in the play
     // that goes on.
     for down in [true, false] {
-        game.presentation.viewers[0].input.key(key, down);
+        game.presentation.primary_mut().input.key(key, down);
     }
     true
 }
@@ -498,7 +505,10 @@ impl super::super::World {
     /// Whether a turn of the wheel with the pointer here is the game's: over a list, or anywhere while
     /// a menu is open or the game reads the wheel. Otherwise it scrolls the page that the game stands in.
     pub(in crate::game::play) fn takes_wheel(&self, at: [f64; 2]) -> bool {
-        self.game.borrow_mut().presentation.viewers[0]
+        self.game
+            .borrow_mut()
+            .presentation
+            .primary()
             .input
             .takes_wheel()
             || self.interface_takes(at)
@@ -506,7 +516,10 @@ impl super::super::World {
 
     /// As [`Self::takes_wheel`], for a pinch on a trackpad, which otherwise makes that page larger.
     pub(in crate::game::play) fn takes_pinch(&self, at: [f64; 2]) -> bool {
-        self.game.borrow_mut().presentation.viewers[0]
+        self.game
+            .borrow_mut()
+            .presentation
+            .primary()
             .input
             .takes_pinch()
             || self.interface_takes(at)
@@ -521,7 +534,7 @@ impl super::super::World {
 }
 
 fn enabled(id: u64, game: &TestGame) -> bool {
-    let interface = game.presentation.viewers[0].interface.borrow();
+    let interface = game.presentation.primary().interface.borrow();
     let mut controls = interface.controls();
     controls.any(|control| control.id == id && control.enabled)
 }

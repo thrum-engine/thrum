@@ -18,7 +18,7 @@ use smallvec::SmallVec;
 use crate::{
     Entity, Layer,
     fault::{self, Kind},
-    made,
+    ids::location,
     sketch::{Form, Place},
 };
 
@@ -37,7 +37,7 @@ pub(crate) struct From {
 impl From {
     /// The game's own line, or nothing for what the engine did by itself.
     pub(crate) fn line(self) -> Option<String> {
-        let own = made::is_the_games(self.place.file());
+        let own = location::is_the_games(self.place.file());
         own.then(|| format!("{}:{}", self.place.file(), self.place.line()))
     }
 }

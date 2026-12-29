@@ -13,14 +13,15 @@ use crate::{
 impl Presentation {
     /// Finish the outgoing picture before changing the screen's one identity table.
     pub(super) fn finish_scene(&mut self, definition: &GameDefinition, hosted: bool) {
-        let Some(events) = &self.frames_events else {
+        let (inputs, screens) = self.frame_inputs();
+        let Some(events) = inputs.events() else {
             return;
         };
-        let published = &self.published.current;
+        let published = inputs.published().current();
         let page = &published.page;
         let state = &published.context;
         let mut sounded = false;
-        for screen in &mut self.viewers {
+        for screen in screens {
             if screen.shown_scene != Some(state.stage.scene_entry) {
                 continue;
             }
@@ -43,7 +44,7 @@ impl Presentation {
             if waiting.is_empty() {
                 continue;
             }
-            let index = &self.published.slots;
+            let index = inputs.published().slots();
             let rate = definition.program.rate();
             let tick = state.shown_tick(tick, rate);
             let alpha = state.way_through(1.0);
@@ -58,12 +59,12 @@ impl Presentation {
                 page,
                 alpha,
                 saves: (
-                    &self.saves,
+                    inputs.saves(),
                     &definition.program.content,
                     &definition.program.prefabs,
                 ),
                 offered: Offered {
-                    local: &self.local_settings,
+                    local: inputs.local_settings(),
                     shared: &definition.shared_settings,
                     world_is_theirs: false,
                 },

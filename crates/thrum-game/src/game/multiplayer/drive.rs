@@ -15,7 +15,10 @@ pub(super) fn stage(host: &mut Host<MatchWorld, Wire>, tick: u64) -> Result {
     world.game.__dev_pump();
     let mut sample = local_controls(world, Some(0));
     let reserve_scene = usize::from(
-        world.game.presentation.viewers[0]
+        world
+            .game
+            .presentation
+            .primary_mut()
             .submission
             .requested_scene
             .get_mut()
@@ -54,7 +57,8 @@ pub(super) fn advance_replica(
     }
     if ordered.is_empty() && replica.world().game.my_player().is_ok() {
         let game = &mut replica.world_mut().game;
-        game.presentation.viewers[0]
+        game.presentation
+            .primary_mut()
             .submission
             .requested_scene
             .get_mut()
@@ -162,9 +166,17 @@ pub(super) fn advance_replica(
         }
         Err(reason) => session.close(reason),
     }
-    world.game.presentation.viewers[0].submission.outbox_closed = closed;
+    world
+        .game
+        .presentation
+        .primary_mut()
+        .submission
+        .outbox_closed = closed;
     if closed {
-        world.game.presentation.viewers[0]
+        world
+            .game
+            .presentation
+            .primary_mut()
             .submission
             .outbox
             .get_mut()
@@ -177,7 +189,7 @@ pub(super) fn advance_replica(
         && !view.current.failed
     {
         view.current.emissions.display(
-            &mut world.game.presentation.viewers[0].predicted_events,
+            &mut world.game.presentation.primary_mut().predicted_events,
             world.game.session.world.runtime.tick(),
         );
     }
@@ -185,14 +197,22 @@ pub(super) fn advance_replica(
         world.show_ahead(position);
     } else {
         world.stop_playing_ahead();
-        world.game.presentation.viewers[0].predicted_events.reach(
-            view.as_ref()
-                .filter(|view| !view.current.failed)
-                .map_or(u64::MAX, |view| {
-                    crate::frame::events::reached(view.tick, 1.0 - view.interpolation)
-                }),
-        );
-        world.game.presentation.viewers[0]
+        world
+            .game
+            .presentation
+            .primary_mut()
+            .predicted_events
+            .reach(
+                view.as_ref()
+                    .filter(|view| !view.current.failed)
+                    .map_or(u64::MAX, |view| {
+                        crate::frame::events::reached(view.tick, 1.0 - view.interpolation)
+                    }),
+            );
+        world
+            .game
+            .presentation
+            .primary_mut()
             .prediction
             .update(view.as_ref(), corrected);
     }
@@ -200,7 +220,7 @@ pub(super) fn advance_replica(
         world.game.session.sampler.finish();
     }
     let player = world.bind_local(slot.filter(|_| seated));
-    world.game.presentation.viewers[0].player = player;
+    world.game.presentation.primary_mut().player = player;
     world.game.session.match_screen = Some(
         slot.filter(|_| player.is_some())
             .map_or(MatchScreen::Loading, MatchScreen::Seated),
@@ -259,7 +279,7 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
         }
     }
     if orders.len() < max_orders {
-        let replies = game.presentation.viewers[0].submission.replies.get_mut();
+        let replies = game.presentation.primary_mut().submission.replies.get_mut();
         if !replies.is_empty() {
             let reply = replies.remove(0);
             if let Some(card) = game.session.world.authority.state.offers.reply_card(&reply) {
@@ -271,7 +291,8 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
         let tested = (!game.session.pending_commands.is_empty())
             .then(|| game.session.pending_commands.remove(0));
         let screen = if orders.len() + usize::from(tested.is_some()) < max_orders {
-            game.presentation.viewers[0]
+            game.presentation
+                .primary_mut()
                 .submission
                 .outbox
                 .get_mut()
@@ -300,15 +321,15 @@ fn local_controls(world: &mut MatchWorld, seat: Option<usize>) -> Controls<Sampl
     };
     #[cfg(feature = "dev")]
     drop(game.sample_dev_actions(false));
-    if game.presentation.viewers[0].input.speaks()
+    if game.presentation.primary().input.speaks()
         && let Ok(player) = game.my_player()
     {
         if !game.session.world.authority.state.paused() {
             game.session
                 .sampler
-                .poll_devices(player, &game.presentation.viewers[0].input);
+                .poll_devices(player, &game.presentation.primary().input);
         }
-        game.presentation.viewers[0].input.finish_tick();
+        game.presentation.primary_mut().input.finish_tick();
     }
     #[cfg(feature = "dev")]
     game.count_dev_action_tick();

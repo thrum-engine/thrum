@@ -76,7 +76,8 @@ fn game(frame: Frame) -> Game {
 }
 
 fn pressed(game: &crate::TestGame) -> [u32; 3] {
-    game.presentation.viewers[0]
+    game.presentation
+        .primary()
         .value::<Pressed>()
         .expect("a count")
         .0
@@ -85,7 +86,7 @@ fn pressed(game: &crate::TestGame) -> [u32; 3] {
 impl Shown {
     /// The name of what has the focus, which the game and what is drawn agree about.
     fn on(&self) -> Option<String> {
-        let interface = self.game.presentation.viewers[0].interface.borrow();
+        let interface = self.game.presentation.primary().interface.borrow();
         assert_eq!(interface.focus, self.display.focused(), "one focus");
         let mut controls = interface.controls();
         controls
@@ -200,7 +201,9 @@ fn a_displaced_button_has_the_same_focus_in_a_window_and_a_test_of_that_width() 
         alone.screen().window(discarded, 720.0);
         alone.screen().picture(false).unwrap();
         assert_eq!(
-            alone.presentation.viewers[0]
+            alone
+                .presentation
+                .primary()
                 .interface
                 .borrow()
                 .submitted_viewport,

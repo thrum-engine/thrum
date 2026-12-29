@@ -95,7 +95,7 @@ pub(super) fn prepare(
         let mut shown = lakes.shown.lock().unwrap_or_else(PoisonError::into_inner);
         let weather = water_weather(game);
         let water = shown
-            .pour(land, weather, game.presentation.look.water)
+            .pour(land, weather, game.presentation.look().water)
             .map_err(FrameError::Scene)?;
         shown.heights(level).map_err(FrameError::Scene)?;
         scene.sun_path = water.sun_path_provider().or(scene.sun_path);
@@ -169,7 +169,7 @@ impl Lakes {
             return;
         };
         let water: Option<Box<dyn FeatureEntry>> =
-            match shown.pour(land, weather, game.presentation.look.water) {
+            match shown.pour(land, weather, game.presentation.look().water) {
                 Ok(water) => {
                     if let Err(why) = shown.heights(level) {
                         shown.notice = Some(why);

@@ -159,7 +159,8 @@ fn crowded() -> Result<TestMatch> {
 fn dust_on(table: &mut TestMatch, peer: Peer) -> Vec<(Player, Vec2, bool)> {
     let game = table.peer(peer);
     game.screen().picture(true).unwrap();
-    game.presentation.viewers[0]
+    game.presentation
+        .primary()
         .setting_clone()
         .unwrap_or_default()
 }

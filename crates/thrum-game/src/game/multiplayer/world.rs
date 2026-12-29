@@ -151,7 +151,10 @@ impl MatchWorld {
                 progress: "Contacting the host",
             },
         };
-        world.game.presentation.viewers[0]
+        world
+            .game
+            .presentation
+            .primary_mut()
             .submission
             .match_saves
             .role = role.screen_saves();
@@ -161,7 +164,7 @@ impl MatchWorld {
         }
         if world.controller_rules.is_some() {
             world.game.session.world.candidate.control_emissions = Some(Vec::new());
-            world.game.presentation.viewers[0].predicted_events.early = true;
+            world.game.presentation.primary_mut().predicted_events.early = true;
         }
         #[cfg(feature = "dev")]
         {
@@ -251,7 +254,7 @@ impl MatchWorld {
             self.local_stay = player;
             self.profile_send = None;
             // A world played ahead has things in it that may not come to be. Its next confirmed tick is soon.
-            if !self.game.presentation.viewers[0].prediction.whole.on() {
+            if !self.game.presentation.primary().prediction.whole.on() {
                 self.confirm_owned_saves();
             }
         }
@@ -276,49 +279,57 @@ impl MatchWorld {
 
 impl TestGame {
     fn reset_match_screen(&mut self, baseline_tick: u64) {
-        if let Some(events) = &mut self.presentation.frames_events {
+        if let Some(events) = self.presentation.events_mut() {
             *events = crate::frame::events::EventRing::default();
             let baseline = events.counts_through(None);
             for callback in self.definition.frames.iter().flatten() {
                 callback.rewind(
-                    &mut self.presentation.viewers[0],
+                    self.presentation.primary_mut(),
                     baseline_tick,
                     &baseline,
                     true,
                 );
             }
         }
-        self.presentation.viewers[0].shown_scene = None;
+        self.presentation.primary_mut().shown_scene = None;
         self.session.input_scene = None;
         self.session.inputs = TickInputs::default();
         self.session.saves.restore = None;
         self.session.pending_commands.clear();
-        self.presentation.viewers[0]
+        self.presentation
+            .primary_mut()
             .submission
             .outbox
             .get_mut()
             .clear();
-        self.presentation.viewers[0]
+        self.presentation
+            .primary_mut()
             .submission
             .replies
             .get_mut()
             .clear();
-        self.presentation.viewers[0]
+        self.presentation
+            .primary()
             .submission
             .requested_pause
             .take();
         // A hold asked for and lost with the inputs is asked for again at once.
-        self.presentation.viewers[0].interface.get_mut().asked_hold = None;
-        self.presentation.viewers[0]
+        self.presentation
+            .primary_mut()
+            .interface
+            .get_mut()
+            .asked_hold = None;
+        self.presentation
+            .primary_mut()
             .submission
             .requested_scene
             .get_mut()
             .take();
-        self.presentation.viewers[0].last_page = None;
-        self.presentation.viewers[0].reset_pose_cuts();
-        self.presentation.viewers[0].prediction = super::prediction::Presentation::default();
-        self.presentation.viewers[0].predicted_events.reset();
-        self.presentation.passed = None;
+        self.presentation.primary_mut().last_page = None;
+        self.presentation.primary_mut().reset_pose_cuts();
+        self.presentation.primary_mut().prediction = super::prediction::Presentation::default();
+        self.presentation.primary_mut().predicted_events.reset();
+        self.presentation.remember_places(None);
         self.session
             .sampler
             .resume(&self.session.world.authority.state.players.input);

@@ -9,7 +9,7 @@
 
 use std::cell::RefCell;
 
-use crate::{Color, Rect, Seconds, Shape2d, Vec2, made::Made, vec2};
+use crate::{Color, Rect, Seconds, Shape2d, Vec2, ids::location::Made, vec2};
 
 use super::look::{Draw2d, Looks, opacity};
 

@@ -223,7 +223,7 @@ mod tests {
             hosted.draw_sample(1.0 / 120.0, Some(1.0), Some([160.0, 90.0]))?;
         }
         assert!(hosted.session.world.present().is_none());
-        let shown = |game: &TestGame| game.presentation.viewers[0].input.pad.turned[2];
+        let shown = |game: &TestGame| game.presentation.primary().input.pad.turned[2];
         assert!(shown(&direct) > 0.0);
         assert_eq!(
             shown(&hosted).to_bits(),
@@ -231,6 +231,77 @@ mod tests {
             "a rules trip must not stop a held stick, hosted = {}, direct = {}",
             shown(&hosted),
             shown(&direct)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_secondary_pause_reaches_the_same_device_after_a_rules_trip() -> Result {
+        use crate::{Key, LocalPlayers, Me, Pad, Pause, Player, Split, Transform2d};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let asking = Arc::new(AtomicBool::new(false));
+        let template = || {
+            let switch = Arc::clone(&asking);
+            Game::new("Relay")
+                .local_players(LocalPlayers::up_to(2))
+                .scene(move |scene: &mut Scene| {
+                    scene.players().spawn(|| (Transform2d::at(0, 0),));
+                    scene.split(Split::per_player());
+                    let switch = Arc::clone(&switch);
+                    scene.each_frame(move |me: Me, pause: Pause<'_>| {
+                        if me.player() != Player::FIRST && switch.load(Ordering::Relaxed) {
+                            pause.on();
+                        }
+                    });
+                })
+                .test()
+        };
+        let mut direct = template()?;
+        let mut hosted = template()?;
+        let picture =
+            |game: &mut TestGame| game.draw_sample(1.0 / 120.0, Some(1.0), Some([160.0, 90.0]));
+        for game in [&mut direct, &mut hosted] {
+            for down in [true, false] {
+                game.screen().key(Key::D, down);
+                game.step()?;
+                game.screen().advance(crate::seconds(0.016))?;
+            }
+            let pad = game.plug_in_pad();
+            for button in [Pad::START, Pad::SOUTH] {
+                game.pad(pad).press(button);
+                game.step()?;
+                game.screen().advance(crate::seconds(0.016))?;
+            }
+            game.step()?;
+            picture(game)?;
+            assert_eq!(game.presentation.viewers().len(), 2);
+        }
+        let mut rules = RulesWorker::open().unwrap();
+        asking.store(true, Ordering::Relaxed);
+        direct.step()?;
+        rules.send(&mut hosted)?;
+        picture(&mut direct)?;
+        picture(&mut hosted)?;
+        let start = Instant::now();
+        while rules.poll(&mut hosted)?.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::yield_now();
+        }
+        let playing = |game: &TestGame| {
+            game.presentation.primary().input.friends[0]
+                .input
+                .accepts_play_presses()
+        };
+        assert_eq!(direct.session.inputs.pause.len(), 1);
+        assert_eq!(hosted.session.inputs.pause.len(), 1);
+        assert!(!playing(&direct));
+        assert_eq!(
+            playing(&hosted),
+            playing(&direct),
+            "the pausing player's next press belongs to the menu"
         );
         Ok(())
     }

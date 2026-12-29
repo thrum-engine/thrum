@@ -83,7 +83,7 @@ impl TestGame {
             .saves
             .storage
             .go_over(&next.session.world.authority.state, tick);
-        next.presentation.viewers[0].tool_hold = tool_hold;
+        next.presentation.primary_mut().tool_hold = tool_hold;
         Ok(next.where_it_stands())
     }
 

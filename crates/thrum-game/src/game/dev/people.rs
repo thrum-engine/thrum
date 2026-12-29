@@ -35,7 +35,7 @@ impl TestGame {
         all.truncate(MOST);
         let figures = all.into_iter().map(|who| {
             let mut row = json!({"entity": format!("{:032x}", who.0), "name": name(who)});
-            match self.presentation.viewers[0].figures.look(who) {
+            match self.presentation.primary().figures.look(who) {
                 Some(look) => row["picture"] = picture(&look),
                 None => row["picture"] = Value::Null,
             }
@@ -43,7 +43,9 @@ impl TestGame {
         });
         let mut reply = json!({"tick": self.committed_tick(), "figures": figures.collect::<Vec<_>>(), "of": of});
         if worst > 0 {
-            let steps = self.presentation.viewers[0]
+            let steps = self
+                .presentation
+                .primary()
                 .figures
                 .worst(one, worst.min(MOST));
             let steps = steps.into_iter().map(|step| {

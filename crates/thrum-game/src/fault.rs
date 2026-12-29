@@ -8,7 +8,7 @@
 
 use std::{any::Any, fmt};
 
-use crate::{Error, error::Diagnostic, made::Made};
+use crate::{Error, error::Diagnostic, ids::location::Made};
 #[cfg(feature = "dev")]
 pub(crate) use dev::{Hand, hand, here, lend, missing, refused};
 

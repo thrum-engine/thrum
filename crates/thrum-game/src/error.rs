@@ -1,4 +1,4 @@
-use crate::{made::Made, names::as_reached};
+use crate::{ids::location::Made, names::as_reached};
 use std::{borrow::Cow, fmt};
 
 /// The reason a game description, rule or test operation was refused.

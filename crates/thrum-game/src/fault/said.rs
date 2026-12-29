@@ -28,7 +28,7 @@ use thrum_link::said::Quiet;
 use thrum_link::said::Said;
 
 use super::dev;
-use crate::{Entity, made};
+use crate::{Entity, ids::location};
 
 /// How many times one place is heard in one call of a rule. The rest are counted.
 const MOST: u32 = 24;
@@ -106,7 +106,7 @@ pub fn said(of: Option<Entity>, text: fmt::Arguments<'_>) {
             return;
         }
     }
-    let line = made::is_the_games(place.file()).then(|| place.to_string());
+    let line = location::is_the_games(place.file()).then(|| place.to_string());
     hear(&ear, || Said {
         at: line,
         tick: at.map(|at| at.tick),

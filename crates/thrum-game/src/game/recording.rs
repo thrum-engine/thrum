@@ -851,7 +851,7 @@ impl TestGame {
     /// fn buy(game: &mut thrum::TestGame) { let _ = game.send(Buy(12)); }
     /// ```
     pub fn send(&mut self, command: impl Command) -> Delivery {
-        if self.presentation.viewers[0].submission.outbox_closed
+        if self.presentation.primary().submission.outbox_closed
             || self.session.pending_commands.len() == COMMAND_LIMIT
         {
             return Delivery::Closed;
@@ -905,7 +905,7 @@ impl TestGame {
             restart: None,
             moved: Some(self.moved_settings()?),
             initial_digest: digest,
-            tool_hold: self.presentation.viewers[0].tool_hold,
+            tool_hold: self.presentation.primary().tool_hold,
             ticks: Vec::new(),
             pending: None,
             cut_off: false,
@@ -944,7 +944,7 @@ impl TestGame {
             restart: None,
             moved: Some(self.moved_settings()?),
             initial_digest: digest,
-            tool_hold: self.presentation.viewers[0].tool_hold,
+            tool_hold: self.presentation.primary().tool_hold,
             ticks: Vec::new(),
             pending: None,
             cut_off: false,
@@ -1074,7 +1074,7 @@ impl TestGame {
             tick: self.session.world.runtime.tick(),
             digest: digest.unwrap_or_else(|| self.digest()),
             input,
-            tool_hold: self.presentation.viewers[0].tool_hold,
+            tool_hold: self.presentation.primary().tool_hold,
         };
         #[cfg(any(
             all(thrum_play, target_os = "macos"),
@@ -1134,7 +1134,7 @@ impl Game {
             game.replay_commit()?;
         }
         // The tool that held the clock is gone, and the switch is the game's again.
-        game.presentation.viewers[0].tool_hold = None;
+        game.presentation.primary_mut().tool_hold = None;
         Ok(game)
     }
 
@@ -1145,7 +1145,7 @@ impl Game {
         let last = run.ticks.last().map_or(first, |entry| entry.tick);
         let part = run.image.as_ref().and_then(|image| image.input.clone());
         let mut game = self.recording_root(run.start, run.image, compare, run.initial_digest)?;
-        game.presentation.viewers[0].tool_hold = run.tool_hold;
+        game.presentation.primary_mut().tool_hold = run.tool_hold;
         if run.sent.is_some() {
             game.session.record.audience = Audience::Receiver;
         }
@@ -1291,7 +1291,7 @@ impl TestGame {
         }
         let input = entry.input.decode(self)?;
         self.step_admitted(&input)?;
-        self.presentation.viewers[0].tool_hold = entry.tool_hold;
+        self.presentation.primary_mut().tool_hold = entry.tool_hold;
         verify(self, compare, entry.tick, entry.digest)
     }
 

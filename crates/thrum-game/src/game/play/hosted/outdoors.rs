@@ -190,7 +190,7 @@ fn show_rain(
         weather: game.state().weather(),
         has_land: game.state().environment.level3d.land().is_some(),
         air,
-        detail: game.presentation.look.weather,
+        detail: game.presentation.look().weather,
         lights: &looks.lamps.lights,
     };
     rains.over(input, view)

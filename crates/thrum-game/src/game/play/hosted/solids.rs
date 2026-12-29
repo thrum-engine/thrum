@@ -446,7 +446,7 @@ impl Solids {
         let pictures = Shown::new(cooked.clone(), assets.map(CookedAssets::lease));
         let reconstruction = game
             .presentation
-            .look
+            .look()
             .drawn()
             .sampling
             .reconstruction(device);
@@ -467,7 +467,7 @@ impl Solids {
         let retained = self.retained.borrow();
         let reconstruction = game
             .presentation
-            .look
+            .look()
             .drawn()
             .sampling
             .reconstruction(device);
@@ -541,7 +541,7 @@ impl Solids {
     #[cfg(all(feature = "dev", target_os = "macos"))]
     pub(super) fn draws(&self, game: crate::game::PublishedView<'_>) -> bool {
         // The exposure is read for each picture.
-        self.asked.exposure(0.0) == game.presentation.look.exposure(0.0)
+        self.asked.exposure(0.0) == game.presentation.look().exposure(0.0)
             && self.lens.is_some() == glass(game).is_some()
             && self.clouds_below.draws(game.definition.art.bank.is_some())
     }
@@ -619,13 +619,13 @@ impl Solids {
             capacity,
             override_base,
             has_monitors: Self::needs_cameras(game.page()),
-            asked: game.presentation.look,
+            asked: game.presentation.look(),
             drawn_lamps: if game.definition.art.drawn.is_some() {
                 crate::frame::draw3d::MOST_LIGHTS
             } else {
                 0
             },
-            look: game.presentation.look.drawn(),
+            look: game.presentation.look().drawn(),
             lens: glass(game),
             reconstruction,
             weather: game.definition.weather,
@@ -836,7 +836,12 @@ impl Solids {
         }
         let looks = game.presentation.eye().looks.borrow();
         for (entity, dressing) in looks.models.iter() {
-            let Some(handle) = game.presentation.published.slots.handle(entity.stable()) else {
+            let Some(handle) = game
+                .presentation
+                .published()
+                .slots()
+                .handle(entity.stable())
+            else {
                 continue;
             };
             let Some(own) = retained.materials.get(handle.slot as usize).copied() else {
@@ -853,7 +858,12 @@ impl Solids {
             let Some(entity) = look.entity else {
                 continue;
             };
-            let Some(handle) = game.presentation.published.slots.handle(entity.stable()) else {
+            let Some(handle) = game
+                .presentation
+                .published()
+                .slots()
+                .handle(entity.stable())
+            else {
                 continue;
             };
             let Some(own) = retained.materials.get(handle.slot as usize).copied() else {
@@ -966,7 +976,12 @@ impl Solids {
             place(rows, entity);
         }
         for entity in &looks.lamps.carried {
-            if let Some(handle) = game.presentation.published.slots.handle(entity.stable()) {
+            if let Some(handle) = game
+                .presentation
+                .published()
+                .slots()
+                .handle(entity.stable())
+            {
                 self.rows_of(handle.slot)
                     .for_each(|part| rows.of_carrier(part));
             }
@@ -1069,7 +1084,7 @@ impl Solids {
         });
         #[cfg(not(feature = "weather"))]
         let shade = 0.0;
-        let exposure = game.presentation.look.exposure + brighter + lens.stops() - shade;
+        let exposure = game.presentation.look().exposure + brighter + lens.stops() - shade;
         let mut seen = device_picture::meter_daylight(&seen, exposure, DARKEST_EV)?
             .with_lens(lens.picture(view.bend, game.presentation.eye().seconds_f64))?;
         if lens.exposure_zones {
@@ -1924,7 +1939,7 @@ mod tests {
             surface: std::f32::consts::PI * 0.04,
             carried: None,
             glow: true,
-            made: crate::made::Made::default(),
+            made: crate::ids::location::Made::default(),
         };
         let round = lamp(&bulb);
         assert!((round.candela[0] - 63.66).abs() < 0.1, "{round:?}");

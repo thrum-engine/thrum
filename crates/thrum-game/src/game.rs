@@ -9,10 +9,7 @@ use thrum_core::sim::{CrewPolicy, GameRuntime, RuntimeHistory};
 use crate::{
     Component, Data, Entities, Entity, Error, Event, Filter, PhaseType, ResMut, Resource, Result,
     Scene, SceneType, Seconds, Spawn,
-    frame::{
-        FrameTable, ViewerScreen,
-        events::{EventRing, Keep},
-    },
+    frame::{FrameTable, events::Keep},
     names::type_name,
     player::{AdmittedInput, FIRST_SEATS, Roster, RosterChange, SEAT_COUNT, TickInputs},
     prefab::{Authored, Fields},
@@ -102,7 +99,7 @@ pub(crate) mod reload;
 #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
 pub use play::{__dev_deliver_game, __dev_run_mac_host};
 mod observation;
-mod presentation;
+use crate::presentation::{Presentation, PublishedPair};
 pub(crate) mod restart;
 #[cfg(test)]
 mod rope_tests;
@@ -197,7 +194,7 @@ struct Description {
     /// How a 3D game says its scenes are drawn, if it does.
     look: Option<crate::Look>,
     #[cfg(feature = "dev")]
-    look_made: crate::made::Made,
+    look_made: crate::ids::location::Made,
     theme: crate::Theme,
     /// How many may play at one machine, if the game says.
     local_players: Option<LocalPlayers>,
@@ -438,7 +435,7 @@ impl Game {
             capacity: Self::DEFAULT_MAX_ENTITIES,
             look: None,
             #[cfg(feature = "dev")]
-            look_made: crate::made::Made::default(),
+            look_made: crate::ids::location::Made::default(),
             theme: crate::Theme::new(),
             local_players: None,
             rate: 60,
@@ -720,7 +717,7 @@ macro_rules! settings {
                 self.$description.look = Some(look);
                 #[cfg(feature = "dev")]
                 {
-                    self.$description.look_made = crate::made::Made::here();
+                    self.$description.look_made = crate::ids::location::Made::here();
                 }
                 self
             }
@@ -1020,6 +1017,8 @@ struct RunSession {
     world: seat::WorldSeat<WorldRun>,
     record: RecordingState,
     saves: SaveCoordinator,
+    /// Suppress repeated diagnostics about the running world.
+    idle: idle::Idle,
 }
 
 /// Validated declarations and stateless callbacks shared by runs of one installed game.
@@ -1055,7 +1054,7 @@ struct GameDefinition {
     name: String,
     /// The line that names the game's look.
     #[cfg(feature = "dev")]
-    look_made: crate::made::Made,
+    look_made: crate::ids::location::Made,
     rules_digest: Option<&'static str>,
     /// Entry points for this build, including the files a listener can load.
     #[cfg(any(
@@ -1084,40 +1083,6 @@ struct GameDefinition {
     lobby_selector: Option<multiplayer::lobby::SetupSelector>,
 }
 
-/// Two live endpoints and one reverse identity index for every local viewer.
-struct PublishedPair {
-    current: crate::runtime::PublishedWorld,
-    previous: Option<crate::runtime::PublishedWorld>,
-    slots: thrum_core::sim::PublicationIndex,
-}
-
-impl Presentation {
-    fn accept_publication(&mut self, world: crate::runtime::PublishedWorld) {
-        for viewer in &mut self.viewers {
-            viewer.new_endpoint();
-        }
-        self.published.accept(world);
-    }
-}
-
-impl PublishedPair {
-    fn new(world: crate::runtime::PublishedWorld) -> Self {
-        Self {
-            slots: thrum_core::sim::PublicationIndex::new(Arc::clone(&world.page)),
-            previous: None,
-            current: world,
-        }
-    }
-    fn accept(&mut self, world: crate::runtime::PublishedWorld) {
-        self.slots.advance(Arc::clone(&world.page));
-        if Arc::ptr_eq(&self.current.page, &world.page) {
-            self.current = world;
-        } else {
-            self.previous = Some(std::mem::replace(&mut self.current, world));
-        }
-    }
-}
-
 /// What an extractor may see. The index, page, hierarchy, resources and
 /// animation clock all belong to one publication, even while the world runs.
 #[derive(Clone, Copy)]
@@ -1128,7 +1093,7 @@ struct PublishedView<'a> {
 
 impl<'a> PublishedView<'a> {
     fn state(self) -> &'a crate::runtime::PublishedContext {
-        &self.presentation.published.current.context
+        &self.presentation.published().current().context
     }
 }
 
@@ -1176,7 +1141,7 @@ impl TestGame {
 ))]
 impl<'a> PublishedView<'a> {
     fn page(self) -> &'a thrum_core::sim::PublicationPage {
-        self.presentation.published.slots.page()
+        self.presentation.published().slots().page()
     }
 
     fn tick(self) -> u64 {
@@ -1187,8 +1152,8 @@ impl<'a> PublishedView<'a> {
     }
 
     #[cfg(not(thrum_flat))]
-    fn viewers(self) -> &'a [ViewerScreen] {
-        &self.presentation.viewers
+    fn viewers(self) -> &'a [crate::frame::ViewerScreen] {
+        self.presentation.viewers()
     }
 }
 
@@ -1199,35 +1164,6 @@ struct FrameDriver<'a> {
     definition: &'a GameDefinition,
     presentation: &'a mut Presentation,
     hosted: bool,
-}
-
-/// The sights, sounds and feedback of one display. A redraw cannot advance the world.
-struct Presentation {
-    #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
-    lent_picture: bool,
-    /// Screen selected by the renderer while sampling one display.
-    #[cfg(thrum_play)]
-    eye_index: usize,
-    published: PublishedPair,
-    saves: save::SaveView,
-    /// What a person or an agent set of the scenes' sky, camera and look.
-    #[cfg(feature = "dev")]
-    tuned: dev::tuned::Tuned,
-    /// A picture follows each tick, so that its sounds are heard.
-    #[cfg(feature = "sound")]
-    listening: bool,
-    /// How a 3D game's pictures are drawn. A 2D game's are not.
-    look: crate::Look,
-    effects: Arc<std::collections::BTreeMap<u128, thrum_schema::effect::EffectSpec>>,
-    /// What the maker was told that nothing shows.
-    idle: idle::Idle,
-    test_picture_discarded: bool,
-    frames_events: Option<EventRing>,
-    viewers: Vec<ViewerScreen>,
-    local_settings: Vec<crate::settings::Local>,
-    /// Where everything stood a tick before the one a world played ahead is on its way back to.
-    #[cfg(feature = "multiplayer")]
-    passed: Option<multiplayer::ahead::Places>,
 }
 
 #[doc = harness_example!("The headless game harness, stepped by a test without a window.", "let _: &mut thrum::TestGame = &mut game;", "game.step().unwrap();")]
@@ -1242,21 +1178,7 @@ impl TestGame {
         &mut self,
         effects: std::collections::BTreeMap<u128, thrum_schema::effect::EffectSpec>,
     ) {
-        if effects.is_empty() {
-            return;
-        }
-        self.presentation.effects = Arc::new(effects);
-        let particles_setting =
-            crate::settings::Local::of::<crate::frame::particle::Particles>(For::Player);
-        if !self
-            .presentation
-            .local_settings
-            .iter()
-            .any(|local| local.kind == particles_setting.kind)
-        {
-            self.presentation.local_settings.push(particles_setting);
-            particles_setting.install(&mut self.presentation.viewers[0]);
-        }
+        self.presentation.install_effects(effects);
     }
 
     /// Read the fixed collision and marks of the committed scene.
@@ -1587,7 +1509,7 @@ impl TestGame {
     // sample the screen, read the local save slot, or re-admit commands.
     fn step_admitted(&mut self, input: &TickInputs) -> Result {
         #[cfg(feature = "multiplayer")]
-        let publish = !self.presentation.viewers[0].prediction.whole.on();
+        let publish = !self.presentation.primary().prediction.whole.on();
         #[cfg(not(feature = "multiplayer"))]
         let publish = true;
         #[cfg(feature = "multiplayer")]
@@ -1616,7 +1538,7 @@ impl TestGame {
     fn collect_step_events(&mut self, committed: &mut CommittedTickRecord) {
         self.record_offer_notices();
         #[cfg(feature = "multiplayer")]
-        let ahead = self.presentation.viewers[0].prediction.whole.on();
+        let ahead = self.presentation.primary().prediction.whole.on();
         #[cfg(not(feature = "multiplayer"))]
         let ahead = false;
         if ahead {
@@ -1657,17 +1579,17 @@ impl TestGame {
     }
 
     fn collect_frame_events(&mut self, sent: &CommittedTickRecord) {
-        let Some(events) = &mut self.presentation.frames_events else {
+        let Some((events, screens)) = self.presentation.record_events() else {
             return;
         };
         let tick = sent.endpoint.tick();
         if sent.entering {
             #[cfg(feature = "multiplayer")]
-            self.presentation.viewers[0].predicted_events.reset();
+            screens[0].predicted_events.reset();
             let before = events.counts_through(tick.checked_sub(1));
             for callback in &self.definition.frames[self.session.world.authority.state.stage.scene]
             {
-                for screen in &mut self.presentation.viewers {
+                for screen in screens.iter_mut() {
                     callback.enter_scene(screen, tick, &before);
                 }
             }
@@ -1676,7 +1598,7 @@ impl TestGame {
         let capacity = self.definition.program.rate() as usize;
         #[cfg(feature = "multiplayer")]
         if let Some(ranges) = &sent.control_emissions {
-            let ahead = &self.presentation.viewers[0].predicted_events;
+            let ahead = &screens[0].predicted_events;
             let news =
                 |kind, index| index >= skip(kind) && ahead.is_news(tick, ranges, kind, index);
             events.push(
@@ -1687,7 +1609,7 @@ impl TestGame {
                 &sent.departed,
                 Keep::News(&news),
             );
-            let screen = &mut self.presentation.viewers[0].predicted_events;
+            let screen = &mut screens[0].predicted_events;
             screen.confirm(tick);
             if screen.early {
                 screen.certain(&sent.fresh_emissions, skip);
@@ -1777,7 +1699,7 @@ impl TestGame {
         self.session.pending_commands.clear();
         self.session.inputs = TickInputs::default();
         self.session.record.screen_events.clear();
-        let screen = &mut self.presentation.viewers[0];
+        let screen = self.presentation.primary_mut();
         screen.submission.outbox.get_mut().clear();
         screen.submission.replies.get_mut().clear();
         screen.submission.asked_options.get_mut().clear();
@@ -1787,26 +1709,29 @@ impl TestGame {
             .storage
             .rewind(&self.session.world.authority.state, tick)?;
         self.session.saves.restore = None;
-        self.presentation.viewers[0].reset_pose_cuts();
-        self.presentation.viewers[0]
+        self.presentation.primary_mut().reset_pose_cuts();
+        self.presentation
+            .primary_mut()
             .speaker
             .get_mut()
             .drop_travelling();
-        self.presentation.viewers[0].drop_kicks();
+        self.presentation.primary_mut().drop_kicks();
         self.publish_screen_page();
         self.record_pose_cuts();
         self.session.inbox.clear();
-        if let Some(events) = &mut self.presentation.frames_events {
+        if let Some(events) = self.presentation.events_mut() {
             let tick = self.session.world.runtime.tick();
             let lost_counts = events.truncate(tick);
             let restored = events.counts_through(Some(tick));
             for callback in self.definition.frames.iter().flatten() {
-                for screen in &mut self.presentation.viewers {
+                for screen in self.presentation.viewers_mut() {
                     callback.rewind(screen, tick, &restored, lost_counts);
                 }
             }
         }
-        *self.presentation.viewers[0]
+        *self
+            .presentation
+            .primary_mut()
             .submission
             .requested_scene
             .get_mut() = None;
@@ -2183,11 +2108,14 @@ impl TestGame {
             self.session.world.candidate.transition,
             Some(Transition::Scene(..))
         ) {
-            *self.presentation.viewers[0]
+            *self
+                .presentation
+                .primary_mut()
                 .submission
                 .requested_scene
                 .get_mut() = None;
-            self.presentation.viewers[0]
+            self.presentation
+                .primary()
                 .submission
                 .requested_pause
                 .set(None);
@@ -2332,19 +2260,3 @@ impl WorldRun {
 
 #[cfg(test)]
 mod tests;
-
-impl Presentation {
-    fn accept_pose_cuts(&mut self, cuts: &[Entity]) {
-        if cuts.is_empty() {
-            return;
-        }
-        for screen in &mut self.viewers {
-            let pending = &mut screen.pending_pose_cuts;
-            // If no picture runs for a long time, retired entities must not
-            // accumulate in the screen's pending set.
-            pending.retain(|entity| self.published.slots.handle(entity.stable()).is_some());
-            // Some commits deliberately carry no page. Cuts from them must still reach a later picture.
-            pending.extend(cuts.iter().copied());
-        }
-    }
-}

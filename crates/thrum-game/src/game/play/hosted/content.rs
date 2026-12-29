@@ -24,7 +24,7 @@ pub(super) fn ready(
 ) -> crate::Result<()> {
     assets.verify(game)?;
     // First, so that the recording that begins here knows of it.
-    game.presentation.viewers[0].tool_hold = prior.presentation.viewers[0].tool_hold;
+    game.presentation.primary_mut().tool_hold = prior.presentation.primary().tool_hold;
     game.retain_inputs()?;
     // A structural fallback starts a new scene. Preserve the agent's pause
     // using the same recorded pause commit as an initial MCP start.
@@ -60,8 +60,8 @@ fn keep_sound(
     let deep = next.is_3d();
     #[cfg(not(target_arch = "wasm32"))]
     let rains = next.definition.weather;
-    let speaker = next.presentation.viewers[0].speaker.get_mut();
-    speaker.carry_on(current.presentation.viewers[0].speaker.get_mut());
+    let speaker = next.presentation.primary_mut().speaker.get_mut();
+    speaker.carry_on(current.presentation.primary_mut().speaker.get_mut());
     #[cfg(not(target_arch = "wasm32"))]
     if speaker.output.is_none() {
         crate::sound::output::attach(
@@ -115,24 +115,25 @@ pub(super) fn handoff(
     // It still knows what it holds.
     next.session.held_before.clear();
     // The maker's hand is still on what it tuned.
-    next.presentation.tuned = std::mem::take(&mut current.presentation.tuned);
+    *next.presentation.tuned_mut() = std::mem::take(current.presentation.tuned_mut());
     // What it draws next owes nothing to the last game's pictures.
     #[cfg(target_os = "macos")]
     if let Some(link) = &mut next.session.dev_link {
         link.unseen_ticks = crate::game::screen::MOST_UNSEEN;
     }
-    next.presentation.viewers[0].tool_hold = current.presentation.viewers[0].tool_hold;
-    next.presentation.viewers[0].view3d_cuts += current.presentation.viewers[0].view3d_cuts;
+    next.presentation.primary_mut().tool_hold = current.presentation.primary().tool_hold;
+    next.presentation.primary_mut().view3d_cuts += current.presentation.primary().view3d_cuts;
     // A world that begins again looks where its scene says, if it says so.
-    if next.committed_tick() != 0 || !next.presentation.viewers[0].input.aimed {
-        next.presentation.viewers[0]
+    if next.committed_tick() != 0 || !next.presentation.primary().input.aimed {
+        next.presentation
+            .primary_mut()
             .input
-            .carry_looks(&current.presentation.viewers[0].input);
+            .carry_looks(&current.presentation.primary().input);
     }
     next.carry_seats(current);
-    next.presentation.viewers[0].input.touch.visible |=
-        current.presentation.viewers[0].input.touch.visible;
-    next.presentation.viewers[0].input.device = current.presentation.viewers[0].input.device;
+    next.presentation.primary_mut().input.touch.visible |=
+        current.presentation.primary().input.touch.visible;
+    next.presentation.primary_mut().input.device = current.presentation.primary().input.device;
     next.session
         .saves
         .storage

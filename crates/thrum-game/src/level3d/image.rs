@@ -158,7 +158,7 @@ impl Recipe {
                 return Err(StateDecodeError::Invalid);
             }
             last = id.0;
-            let made = crate::made::Made::default();
+            let made = crate::ids::location::Made::default();
             let mut kind = value(&mut input)?;
             let mut from = None;
             if kind == FROM_FILE {
@@ -408,7 +408,7 @@ mod tests {
                 .map(|(id, solid)| Piece {
                     id: LevelPiece(id),
                     solid,
-                    made: crate::made::Made::default(),
+                    made: crate::ids::location::Made::default(),
                     feel: Feel {
                         friction: Num::from(id.min(1)) / 2,
                         bounce: Num::ZERO,
@@ -512,7 +512,7 @@ mod tests {
                 .map(|(solid, id)| Piece {
                     id: LevelPiece(id),
                     solid,
-                    made: crate::made::Made::default(),
+                    made: crate::ids::location::Made::default(),
                     feel: Feel::default(),
                     from: (id > 1).then_some(FromFile {
                         object: id,
@@ -541,7 +541,7 @@ mod tests {
             let level = Recipe {
                 next: 1,
                 pieces: vec![Piece {
-                    made: crate::made::Made::default(),
+                    made: crate::ids::location::Made::default(),
                     id: LevelPiece(1),
                     solid: Solid::Water(Water::river([(Num::ZERO, Num::ZERO), (far, far)])),
                     feel: Feel::default(),
@@ -584,7 +584,7 @@ mod tests {
             pieces: vec![Piece {
                 id: LevelPiece(1),
                 solid: Solid::Terrain(hill, Layer::new("rock")),
-                made: crate::made::Made::default(),
+                made: crate::ids::location::Made::default(),
                 feel: Feel::default(),
                 from: None,
             }],

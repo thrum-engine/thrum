@@ -7,7 +7,7 @@ use std::{
     panic::Location,
 };
 
-use crate::{Color, EffectAsset, Vec2, data::schema_id, made::Made};
+use crate::{Color, EffectAsset, Vec2, data::schema_id, ids::location::Made};
 
 use super::look::{Looks, opacity};
 

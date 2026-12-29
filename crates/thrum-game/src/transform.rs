@@ -1028,3 +1028,10 @@ pub(crate) fn preserve<T: Transform>(
         ))
     }
 }
+
+/// The two pose lists retained across a prediction correction, in entity order.
+#[cfg(feature = "multiplayer")]
+pub(crate) type Places = (
+    Vec<(crate::Entity, Transform2d)>,
+    Vec<(crate::Entity, Transform3d)>,
+);

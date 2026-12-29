@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::VecDeque, panic::Location};
 
 use glam::{Quat, Vec3 as Point};
 
-use crate::{Entity, Seconds, Spot3d, SpriteAsset, made::Made};
+use crate::{Entity, Seconds, Spot3d, SpriteAsset, ids::location::Made};
 
 use super::{
     Caller, Draw3d, Drawings, Frame3d, Lasting, Looks, Settling, drawings, finite, length, unit,

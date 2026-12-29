@@ -8,7 +8,7 @@ use std::{
 use crate::{
     Data, Entity, Num, Seconds, Vec2,
     data::{DataReader, DataWriter, InvalidData, schema_id},
-    made::Made,
+    ids::location::Made,
 };
 
 use super::{EventCursor, FrameArgument, FrameContext};

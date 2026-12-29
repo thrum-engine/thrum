@@ -1409,13 +1409,6 @@ impl Candidate {
         self.derived.level3d_cache.discard_before(oldest);
     }
 
-    /// Say what made the things of a world that was read from an image.
-    #[cfg(feature = "dev")]
-    pub(crate) fn give_makers(&self, state: &mut AuthorityState, made: &crate::made::Carried) {
-        let mut pool = self.edit_pool.lock().expect("structural edit pool");
-        made.give(state, &mut pool.makers);
-    }
-
     /// What is made from here on is this rule's work, for one player if the rule runs once for each.
     #[cfg_attr(
         not(feature = "multiplayer"),

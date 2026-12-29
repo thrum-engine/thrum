@@ -64,7 +64,8 @@ fn a_departed_sender_cannot_block_a_live_sender() -> Result {
     let mut game = arena().test()?;
     let here = game.join()?;
     game.step()?;
-    game.presentation.viewers[0]
+    game.presentation
+        .primary_mut()
         .submission
         .outbox
         .get_mut()
@@ -73,7 +74,8 @@ fn a_departed_sender_cannot_block_a_live_sender() -> Result {
     game.step()?;
     assert_eq!(game.resource::<Score>()?.0, 3);
     assert!(
-        game.presentation.viewers[0]
+        game.presentation
+            .primary_mut()
             .submission
             .outbox
             .get_mut()
@@ -86,7 +88,8 @@ fn a_departed_sender_cannot_block_a_live_sender() -> Result {
 fn rewind_disposes_of_uncommitted_requests() -> Result {
     let mut game = arena().test()?;
     game.step_ticks(2)?;
-    game.presentation.viewers[0]
+    game.presentation
+        .primary_mut()
         .submission
         .outbox
         .get_mut()
@@ -95,7 +98,8 @@ fn rewind_disposes_of_uncommitted_requests() -> Result {
     game.rewind(1)?;
     assert!(game.session.inputs.settings.is_empty());
     assert!(
-        game.presentation.viewers[0]
+        game.presentation
+            .primary_mut()
             .submission
             .outbox
             .get_mut()
@@ -396,7 +400,7 @@ fn a_failed_frame_cannot_spend_or_replace_successful_requests() -> Result {
             .test_setup()
             .with_save(Slot::AUTO, Score(2))
             .start()?;
-        game.presentation.viewers[0].left_out = continued.then(Vec::new);
+        game.presentation.primary_mut().left_out = continued.then(Vec::new);
         let frame = game.draw_sample(0.01, Some(1.0), None);
         assert_eq!(frame.is_ok(), continued, "{frame:?}");
         assert_eq!(game.slot::<Score>(Slot::AUTO), Loaded::Ready(Score(2)));
@@ -408,7 +412,8 @@ fn a_failed_frame_cannot_spend_or_replace_successful_requests() -> Result {
             );
         } else {
             assert_eq!(
-                game.presentation.viewers[0]
+                game.presentation
+                    .primary_mut()
                     .submission
                     .save_requests
                     .get_mut()
@@ -416,14 +421,11 @@ fn a_failed_frame_cannot_spend_or_replace_successful_requests() -> Result {
                 1
             );
             assert_eq!(
-                game.presentation.viewers[0]
-                    .submission
-                    .requested_pause
-                    .get(),
+                game.presentation.primary().submission.requested_pause.get(),
                 Some(false)
             );
         }
-        let screen = &mut game.presentation.viewers[0];
+        let screen = game.presentation.primary_mut();
         assert_eq!(screen.submission.outbox.get_mut().len(), 1);
         assert!(screen.submission.requested_scene.get_mut().is_none());
     }

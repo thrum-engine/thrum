@@ -15,7 +15,7 @@ use crate::{
     Vec2,
     content::Catalog,
     data::DataWriter,
-    made::Made,
+    ids::location::Made,
     rule::{
         looked::Looked,
         params::{Context, Param, ParameterList, ReadContext, ReadOnly},

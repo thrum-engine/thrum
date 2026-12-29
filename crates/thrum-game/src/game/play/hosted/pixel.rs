@@ -35,7 +35,7 @@ impl AskedPixel {
         now: Duration,
     ) -> Result<(), OffscreenError> {
         let Self { game, ask } = self;
-        let settle = settle_frames(&game.borrow_mut().presentation.look.drawn());
+        let settle = settle_frames(&game.borrow_mut().presentation.look().drawn());
         let mut heard = Instant::now();
         let mut told = |part: &str| {
             if heard.elapsed() > WORD {

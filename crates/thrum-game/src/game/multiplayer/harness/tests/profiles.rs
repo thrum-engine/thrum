@@ -232,7 +232,10 @@ fn a_right_guess_is_kept_in_a_game_that_saves_progress() -> Result {
     let peer = table.join(Link::delayed(seconds(0.05)))?;
     table.step_for(seconds(2))?;
     let retaken = |table: &mut TestMatch| {
-        table.peer(peer).presentation.viewers[0]
+        table
+            .peer(peer)
+            .presentation
+            .primary()
             .prediction
             .whole
             .retaken()

@@ -35,7 +35,7 @@ fn picture(game: &mut TestGame, dt: f32, alpha: f32) -> Result<View> {
     game.publish_screen_page();
     game.draw_sample(dt, Some(alpha), Some([320.0, 180.0]))?;
     game.submit_screen_interface();
-    Ok(game.presentation.viewers[0].view3d.expect("a view"))
+    Ok(game.presentation.primary().view3d.expect("a view"))
 }
 
 /// Two pictures in each tick, as a display of 120 Hz shows them. Returns the last.

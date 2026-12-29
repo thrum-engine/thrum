@@ -76,12 +76,12 @@ impl World {
         game.session.world.authority.track_hitches();
         let program = &game.definition.program;
         let late = &mut link.late;
-        late.follow(&game.presentation.viewers[0].notes);
+        late.follow(&game.presentation.primary().notes);
         game.session
             .world
             .candidate
             .notes
-            .clone_from(&game.presentation.viewers[0].notes);
+            .clone_from(&game.presentation.primary().notes);
         if let Some(frames) = &self.dev_frames {
             let mut done = frames.done.lock().expect("done pictures");
             for (submission, stages) in done.stages.drain(..) {
@@ -123,7 +123,7 @@ impl Source {
         if let Some(late) = late(&mut game) {
             late.arrive();
         }
-        game.presentation.viewers[0].notes.clone()
+        game.presentation.primary().notes.clone()
     }
 
     pub(super) fn late_drew(&self, start: Instant) {

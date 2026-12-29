@@ -17,7 +17,7 @@ use crate::{
     Transform3d, Vec3,
     data::{DataWriter, schema_id},
     frame::model::Name,
-    made::Made,
+    ids::location::Made,
     prefab::{self, FieldTweak, Prepared},
     scenery,
     transform::Rot3,

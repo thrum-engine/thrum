@@ -19,8 +19,9 @@ impl Source {
             game.observe_layout(layout);
         }
         let (viewport_pts, insets_pts) = interface.touch_metrics(extent);
-        if game.presentation.eye_index == 0 {
-            game.presentation.viewers[0]
+        if game.presentation.eye_index() == 0 {
+            game.presentation
+                .primary_mut()
                 .input
                 .touch
                 .set_viewport(viewport_pts, insets_pts);

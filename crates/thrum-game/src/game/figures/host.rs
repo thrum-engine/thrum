@@ -1661,7 +1661,7 @@ impl crate::game::FrameDriver<'_> {
         sockets: &[(Handle, Entity, Socket)],
         fallen: &[(Entity, Fell)],
     ) {
-        let figures = &mut self.presentation.viewers[self.viewer].figures;
+        let figures = &mut self.presentation.viewers_mut()[self.viewer].figures;
         if figures.host.is_none() {
             if found.is_empty() {
                 return;
@@ -1684,7 +1684,7 @@ impl crate::game::FrameDriver<'_> {
             seconds,
             rate,
         });
-        self.presentation.viewers[self.viewer].figures.host = Some(host);
+        self.presentation.viewers_mut()[self.viewer].figures.host = Some(host);
     }
 
     /// What the figures hold at the tick just committed.
@@ -1693,12 +1693,12 @@ impl crate::game::FrameDriver<'_> {
         found: &[(Handle, Entity, Figure)],
         sockets: &[(Handle, Entity, Socket)],
     ) -> Holding {
-        let picture = &self.presentation.published;
+        let picture = self.presentation.published();
         if sockets.is_empty() {
             return Holding::default();
         }
-        let page = self.presentation.viewers[self.viewer]
-            .standing(&picture.current.context, &picture.slots);
+        let page = self.presentation.viewers()[self.viewer]
+            .standing(&picture.current().context, picture.slots());
         let walks = |entity: Entity| {
             let known = found.binary_search_by_key(&entity, |found| found.1);
             known.is_ok()
@@ -1715,26 +1715,30 @@ impl crate::game::FrameDriver<'_> {
         viewport: Option<[f32; 2]>,
     ) {
         // A world that was handed over whole, as a match hands one, has had no tick here yet.
-        if self.presentation.viewers[self.viewer].figures.sampled != Some(page.id().tick) {
+        if self.presentation.viewers()[self.viewer].figures.sampled != Some(page.id().tick) {
             self.sample_figures();
         }
-        let Some(mut host) = self.presentation.viewers[self.viewer].figures.host.take() else {
+        let Some(mut host) = self.presentation.viewers_mut()[self.viewer]
+            .figures
+            .host
+            .take()
+        else {
             return;
         };
         // The renderer lends its gaits from its second picture on. Until then, and in a test, they
         // come from the store.
         #[cfg(not(target_arch = "wasm32"))]
         host.read_gaits(
-            &self.presentation.viewers[self.viewer].figures.models,
+            &self.presentation.viewers()[self.viewer].figures.models,
             !self.hosted,
         );
         let mut turning = std::mem::take(
-            &mut self.presentation.viewers[self.viewer]
+            &mut self.presentation.viewers_mut()[self.viewer]
                 .looks
                 .get_mut()
                 .turning,
         );
-        let seen = self.presentation.viewers[self.viewer]
+        let seen = self.presentation.viewers()[self.viewer]
             .view3d
             .zip(viewport.map(|[_, height]| height));
         let picture = Picture {
@@ -1743,16 +1747,16 @@ impl crate::game::FrameDriver<'_> {
             seen,
         };
         host.advance(picture, &mut turning);
-        self.presentation.viewers[self.viewer]
+        self.presentation.viewers_mut()[self.viewer]
             .looks
             .get_mut()
             .turning = turning;
         let looks: std::cell::Ref<'_, Looks> =
-            self.presentation.viewers[self.viewer].looks.borrow();
+            self.presentation.viewers()[self.viewer].looks.borrow();
         host.pose(self.placed().showing(alpha, Some(&looks)));
         drop(looks);
-        host.export(self.presentation.viewers[self.viewer].looks.get_mut());
-        self.presentation.viewers[self.viewer].figures.host = Some(host);
+        host.export(self.presentation.viewers_mut()[self.viewer].looks.get_mut());
+        self.presentation.viewers_mut()[self.viewer].figures.host = Some(host);
     }
 }
 

@@ -275,7 +275,9 @@ pub(super) fn write(event: Event<KeyCode>, game: &mut TestGame) -> Option<Event<
             ..
         } => {
             let key = super::super::key(code);
-            if !game.presentation.viewers[0]
+            if !game
+                .presentation
+                .primary_mut()
                 .interface
                 .get_mut()
                 .writes_with(key)
@@ -288,7 +290,9 @@ pub(super) fn write(event: Event<KeyCode>, game: &mut TestGame) -> Option<Event<
         }
         Event::Repeat(Contact::Key(code)) => {
             let key = super::super::key(code);
-            if !game.presentation.viewers[0]
+            if !game
+                .presentation
+                .primary_mut()
                 .interface
                 .get_mut()
                 .writes_with(key)
@@ -307,7 +311,9 @@ fn for_the_line(code: KeyCode, game: &mut TestGame) -> bool {
         KeyCode::Home => typed(START.encode_utf8(&mut [0; 4]), game),
         KeyCode::End => typed(END.encode_utf8(&mut [0; 4]), game),
         KeyCode::Escape
-            if game.presentation.viewers[0]
+            if game
+                .presentation
+                .primary_mut()
                 .interface
                 .get_mut()
                 .close_letters()
@@ -322,11 +328,16 @@ fn for_the_line(code: KeyCode, game: &mut TestGame) -> bool {
 
 /// Letters for the field the player writes in. Nobody else has them. False if there is no field.
 pub(super) fn typed(text: &str, game: &mut TestGame) -> bool {
-    let taken = game.presentation.viewers[0].interface.get_mut().typed(text);
+    let taken = game
+        .presentation
+        .primary_mut()
+        .interface
+        .get_mut()
+        .typed(text);
     if taken {
         // A phone's keyboard is still the finger's.
-        if game.presentation.viewers[0].input.device == crate::Device::Pad {
-            game.presentation.viewers[0].input.device = crate::Device::Keys;
+        if game.presentation.primary().input.device == crate::Device::Pad {
+            game.presentation.primary_mut().input.device = crate::Device::Keys;
         }
         game.observe_input(|| Raw::Typed(text.to_owned()));
     }
@@ -338,7 +349,7 @@ fn asked(ask: Ask, game: &mut TestGame) {
     let (Ask::Press(id) | Ask::Focus(id) | Ask::Step(id, _) | Ask::Write(id, ..) | Ask::Enter(id)) =
         ask;
     let label = {
-        let interface = game.presentation.viewers[0].interface.borrow();
+        let interface = game.presentation.primary().interface.borrow();
         let mut controls = interface.controls();
         let Some(control) = controls.find(|control| control.id == id && control.enabled) else {
             return;
@@ -354,7 +365,11 @@ fn asked(ask: Ask, game: &mut TestGame) {
     if let Some(raw) = raw {
         game.observe_input(|| raw);
     }
-    game.presentation.viewers[0].interface.get_mut().asked(ask);
+    game.presentation
+        .primary_mut()
+        .interface
+        .get_mut()
+        .asked(ask);
 }
 
 fn add(part: &mut SpokenPart, words: &str) {

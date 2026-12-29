@@ -180,7 +180,7 @@ impl Shown {
 }
 
 fn words(game: &TestGame) -> Vec<String> {
-    let interface = game.presentation.viewers[0].interface.borrow();
+    let interface = game.presentation.primary().interface.borrow();
     let elements = interface.submitted.iter().flat_map(|group| &group.elements);
     let text = |element: &Element| match element {
         Element::Text(words, ..) => Some(words.text.clone()),

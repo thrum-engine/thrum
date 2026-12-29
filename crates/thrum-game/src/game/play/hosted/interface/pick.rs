@@ -3,7 +3,7 @@
 use super::{Display, Identity};
 use crate::{
     frame::ui::{Element, Group, Kind, Rank},
-    made::Made,
+    ids::location::Made,
 };
 
 /// One thing of the interface, as the game's code knows it.

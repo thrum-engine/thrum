@@ -4,7 +4,7 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use crate::{__derive::ScreenActions, Action, Button, Result, made::Made};
+use crate::{__derive::ScreenActions, Action, Button, Result, ids::location::Made};
 
 use super::{
     EventCursor, FrameArgument, FrameContext,

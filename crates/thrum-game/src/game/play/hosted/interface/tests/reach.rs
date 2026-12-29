@@ -83,7 +83,7 @@ impl Shown {
         self.display.hold_on(self.now, &mut self.game);
         self.game.draw(seconds).expect("a picture");
         self.game.submit_screen_picture();
-        let mut interface = self.game.presentation.viewers[0].interface.borrow_mut();
+        let mut interface = self.game.presentation.primary().interface.borrow_mut();
         self.display
             .paint(self.extent, &interface.submitted, None, |_| {});
         self.display.submitted(&mut interface, self.now);
@@ -175,7 +175,10 @@ fn a_pad_alone_goes_down_a_long_menu_and_back_with_its_line_in_sight() {
         assert!(shown.scrolled() > 0.0, "{extent:?}");
         shown.pad(PadIntent::Activate);
         assert_eq!(
-            shown.game.presentation.viewers[0]
+            shown
+                .game
+                .presentation
+                .primary()
                 .value::<Held>()
                 .and_then(|held| held.pressed),
             Some(13),
@@ -264,11 +267,14 @@ fn a_finger_slides_across_and_scrolls_up_and_down() {
     assert_eq!(shown.level(1), "0%");
     // What the game shows for a finger, it shows after one that only touched a menu.
     assert_eq!(
-        shown.game.presentation.viewers[0].input.device,
+        shown.game.presentation.primary().input.device,
         Device::Touch
     );
     assert!(
-        shown.game.presentation.viewers[0]
+        shown
+            .game
+            .presentation
+            .primary()
             .value::<Held>()
             .and_then(|held| held.pressed)
             .is_none()
@@ -370,7 +376,7 @@ impl Shown {
 
     pub(super) fn middle(&self, label: &str) -> [f64; 2] {
         let id = {
-            let interface = self.game.presentation.viewers[0].interface.borrow();
+            let interface = self.game.presentation.primary().interface.borrow();
             let mut controls = interface.controls();
             controls
                 .find(|control| control.label == label)

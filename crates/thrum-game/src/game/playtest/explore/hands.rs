@@ -106,11 +106,13 @@ impl TestGame {
                 }
             }
             Shown::Point(share) => {
-                let window = self.presentation.viewers[0]
+                let window = self
+                    .presentation
+                    .primary()
                     .test_window
                     .unwrap_or([1280.0, 720.0]);
                 let at = [share[0] * window[0], share[1] * window[1]];
-                self.presentation.viewers[0].input.pointer(at, 0.0);
+                self.presentation.primary_mut().input.pointer(at, 0.0);
                 self.screen_key(crate::Key::MouseLeft, true);
                 self.draw(0.0)?;
                 self.submit_screen_interface();
@@ -126,7 +128,7 @@ impl TestGame {
     pub(super) fn offered_labels(&mut self) -> Result<Vec<String>> {
         self.draw(0.0)?;
         self.submit_screen_interface();
-        let interface = self.presentation.viewers[0].interface.get_mut();
+        let interface = self.presentation.primary_mut().interface.get_mut();
         let labels = interface.controls().filter(|control| control.enabled);
         Ok(labels.map(|control| control.label.clone()).collect())
     }

@@ -29,7 +29,7 @@ impl TestGame {
     /// does not inherit replies, scene changes or part of someone else's save.
     pub(super) fn retire_requests(&mut self, roster: &Roster) {
         let retired = |player| roster.get(player).is_none();
-        let pending = &mut self.presentation.viewers[0].submission;
+        let pending = &mut self.presentation.primary_mut().submission;
         pending
             .replies
             .get_mut()
@@ -69,7 +69,7 @@ impl TestGame {
         self.retire_requests(&roster);
         *self.session.inputs.frames = self.session.sampler.frames(&roster);
         let screen_command = Self::ready_command(
-            self.presentation.viewers[0].submission.outbox.get_mut(),
+            self.presentation.primary_mut().submission.outbox.get_mut(),
             &roster,
             &self.session.inputs,
         );
@@ -85,7 +85,7 @@ impl TestGame {
         self.session
             .inputs
             .replies
-            .clone_from(self.presentation.viewers[0].submission.replies.get_mut());
+            .clone_from(self.presentation.primary_mut().submission.replies.get_mut());
         #[cfg(feature = "multiplayer")]
         self.admit_solo_lobby_setup();
         self.admit_save_input();
@@ -157,7 +157,7 @@ impl TestGame {
                 .authority
                 .state
                 .paused_after(&self.session.inputs.pause);
-        let played = self.presentation.viewers[0].input.anybody_played();
+        let played = self.presentation.primary().input.anybody_played();
         let poll = played
             && !self
                 .session
@@ -191,7 +191,9 @@ impl TestGame {
             recorded: recorded_attempt,
             poll,
             screen_command,
-            replies: self.presentation.viewers[0]
+            replies: self
+                .presentation
+                .primary()
                 .submission
                 .replies
                 .borrow()
@@ -272,7 +274,7 @@ impl TestGame {
             #[cfg(thrum_play)]
             if let Some(link) = &mut self.session.dev_link
                 && (link.has_no_display()
-                    || self.presentation.viewers[0].tool_hold.is_some() && tool_stepped)
+                    || self.presentation.primary().tool_hold.is_some() && tool_stepped)
             {
                 link.pending_screen_dt =
                     crate::Num::ratio(1, u64::from(self.definition.program.rate())).float();
@@ -281,13 +283,15 @@ impl TestGame {
         self.session.inputs.commands.clear();
         self.session.pending_commands.clear();
         if screen_command.is_some() {
-            self.presentation.viewers[0]
+            self.presentation
+                .primary_mut()
                 .submission
                 .outbox
                 .get_mut()
                 .pop_front();
         }
-        self.presentation.viewers[0]
+        self.presentation
+            .primary_mut()
             .submission
             .replies
             .get_mut()
@@ -301,7 +305,7 @@ impl TestGame {
         self.settle_seats();
         self.sync_input_state();
         if poll {
-            self.presentation.viewers[0].input.finish_tick();
+            self.presentation.primary_mut().input.finish_tick();
         }
         #[cfg(feature = "dev")]
         {
@@ -312,7 +316,8 @@ impl TestGame {
         if let Some(input) = recorded {
             // A tool goes back to any tick by it, and every ten seconds it holds the whole world.
             let name = || "the recording that only a tool has".into();
-            self.presentation.viewers[0]
+            self.presentation
+                .primary()
                 .notes
                 .clone()
                 .time(Work::Load, name, || {

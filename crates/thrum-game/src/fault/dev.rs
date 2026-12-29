@@ -14,7 +14,7 @@ use std::{
 use thrum_link::pulse;
 
 use super::{At, Kind, words};
-use crate::{Entity, made};
+use crate::{Entity, ids::location};
 
 #[cfg(all(thrum_play, target_arch = "wasm32"))]
 pub(super) mod page;
@@ -120,7 +120,7 @@ impl Panic {
         Self {
             words: words(info.payload()).to_owned(),
             line: info.location().map_or_else(String::new, |place| {
-                if made::is_the_games(place.file()) {
+                if location::is_the_games(place.file()) {
                     place.to_string()
                 } else {
                     format!("in {place}")

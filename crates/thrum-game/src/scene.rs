@@ -118,7 +118,7 @@ pub(crate) struct Definition {
     pub(crate) camera3d: Option<crate::Camera3d>,
     pub(crate) sky: Option<crate::Sky>,
     #[cfg(feature = "dev")]
-    pub(crate) lines: crate::game::dev::tuned::Lines,
+    pub(crate) lines: crate::ids::tuning::Lines,
     pub(crate) ground: Option<crate::Ground>,
     pub(crate) acoustics: Option<crate::Acoustics>,
     /// The lens the scene starts with, and the text the display draws it with.
@@ -182,7 +182,7 @@ impl Definition {
         &mut self,
         level: crate::LevelAsset,
         layer: crate::SolidLayer,
-        made: crate::made::Made,
+        made: crate::ids::location::Made,
     ) -> crate::LevelFile<'_> {
         let plan = crate::level3d::Plan::new(level, layer, made);
         self.files.push(Arc::new(plan));
@@ -612,7 +612,7 @@ impl<S: SceneType> Scene<S> {
     pub fn camera(&mut self, camera: impl Into<SceneCamera>) {
         #[cfg(feature = "dev")]
         {
-            self.definition.lines.camera = crate::made::Made::here();
+            self.definition.lines.camera = crate::ids::location::Made::here();
         }
         match camera.into() {
             SceneCamera::Flat(camera) => self.definition.camera = Some(camera),
@@ -632,7 +632,7 @@ impl<S: SceneType> Scene<S> {
         self.definition.sky = Some(sky);
         #[cfg(feature = "dev")]
         {
-            self.definition.lines.sky = crate::made::Made::here();
+            self.definition.lines.sky = crate::ids::location::Made::here();
         }
     }
 
@@ -651,7 +651,7 @@ impl<S: SceneType> Scene<S> {
     #[cfg_attr(feature = "dev", track_caller)]
     pub fn ground(&mut self, ground: impl Into<crate::Ground>) {
         self.definition.ground = Some(crate::Ground {
-            made: crate::made::Made::here(),
+            made: crate::ids::location::Made::here(),
             ..ground.into()
         });
     }
@@ -881,7 +881,7 @@ impl<S: SceneType> Scene<S> {
         level: crate::LevelAsset,
         layer: impl Into<crate::SolidLayer>,
     ) -> crate::LevelFile<'_> {
-        let made = crate::made::Made::here();
+        let made = crate::ids::location::Made::here();
         self.definition.bring_in(level, layer.into(), made)
     }
 

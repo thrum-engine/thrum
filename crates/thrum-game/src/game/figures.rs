@@ -260,7 +260,8 @@ impl TestGame {
     #[cfg(any(feature = "dev", debug_assertions))]
     pub(super) fn copy_bodies(&self) -> Bodies {
         Bodies(
-            self.presentation.viewers[0]
+            self.presentation
+                .primary()
                 .figures
                 .host
                 .as_ref()
@@ -272,7 +273,7 @@ impl TestGame {
     /// on in the same stride and what it wears in the same folds.
     #[cfg(any(feature = "dev", debug_assertions))]
     pub(super) fn take_bodies(&mut self, bodies: &Bodies) {
-        self.presentation.viewers[0].figures.host = bodies.0.as_ref().map(|host| host.copy());
+        self.presentation.primary_mut().figures.host = bodies.0.as_ref().map(|host| host.copy());
         self.sample_figures();
     }
 
@@ -308,12 +309,12 @@ impl TestGame {
     pub(super) fn sample_figures(&mut self) {
         if self.session.world.runtime.has_current_publication() {
             self.observe_publication();
-        } else if self.presentation.viewers[0].figures.host.is_none() || !self.publish_screen_page()
+        } else if self.presentation.primary().figures.host.is_none() || !self.publish_screen_page()
         {
             return;
         }
         let mut driver = self.driver();
-        for viewer in 0..driver.presentation.viewers.len() {
+        for viewer in 0..driver.presentation.viewers().len() {
             driver.viewer = viewer;
             driver.sample_figures();
         }
@@ -351,8 +352,8 @@ impl super::Authority {
 impl super::FrameDriver<'_> {
     /// Note what every figure did at the tick just committed.
     pub(super) fn sample_figures(&mut self) {
-        self.presentation.viewers[self.viewer].figures.sampled =
-            Some(self.presentation.published.current.page.id().tick);
+        self.presentation.viewers_mut()[self.viewer].figures.sampled =
+            Some(self.presentation.published().current().page.id().tick);
         let mut found = self.all_with::<crate::Figure>();
         found.sort_unstable_by_key(|row| row.1);
         let sockets = if found.is_empty() {
@@ -378,8 +379,8 @@ impl super::FrameDriver<'_> {
 
     fn fallen(&self) -> Vec<(Entity, crate::physics3d::Shown)> {
         self.presentation
-            .published
-            .current
+            .published()
+            .current()
             .context
             .bodies
             .iter()
@@ -398,17 +399,22 @@ impl super::FrameDriver<'_> {
             let Some(model) = self.placed().read::<Model>(*handle) else {
                 continue;
             };
-            faults.extend(self.presentation.viewers[self.viewer].figures.fault(&model));
+            faults.extend(
+                self.presentation.viewers_mut()[self.viewer]
+                    .figures
+                    .fault(&model),
+            );
             let named = figure.does().named();
             if !named.is_empty() {
                 faults.extend(
-                    self.presentation.viewers[self.viewer]
+                    self.presentation.viewers_mut()[self.viewer]
                         .figures
                         .stray(&model, &named),
                 );
             }
         }
-        for body in &self.presentation.published.current.context.bodies {
+        let context = std::sync::Arc::clone(&self.presentation.published().current().context);
+        for body in &context.bodies {
             let entity = Entity(body.stable);
             let handle = body.handle;
             let limbs = Name {
@@ -416,11 +422,15 @@ impl super::FrameDriver<'_> {
                 label: body.label,
             };
             if found.binary_search_by_key(&entity, |row| row.1).is_err() {
-                faults.extend(self.presentation.viewers[self.viewer].figures.nobody(limbs));
+                faults.extend(
+                    self.presentation.viewers_mut()[self.viewer]
+                        .figures
+                        .nobody(limbs),
+                );
             } else if let Some(model) = self.placed().read::<Model>(handle) {
                 let named = [("LIMBS of a Ragdoll", limbs)];
                 faults.extend(
-                    self.presentation.viewers[self.viewer]
+                    self.presentation.viewers_mut()[self.viewer]
                         .figures
                         .stray(&model, &named),
                 );
@@ -433,7 +443,7 @@ impl super::FrameDriver<'_> {
             if let Some(model) = handle.and_then(|handle| standing.read::<Model>(handle)) {
                 let named = [("socket", socket.name)];
                 faults.extend(
-                    self.presentation.viewers[self.viewer]
+                    self.presentation.viewers_mut()[self.viewer]
                         .figures
                         .stray(&model, &named),
                 );
@@ -444,7 +454,7 @@ impl super::FrameDriver<'_> {
             if self.hosted {
                 crate::notice::say(&line);
             }
-            self.presentation.viewers[self.viewer]
+            self.presentation.viewers_mut()[self.viewer]
                 .diagnostics
                 .push(line);
         }
@@ -468,7 +478,9 @@ impl TestScreen<'_> {
     /// }
     /// ```
     pub fn figure(&self, entity: Entity) -> Option<FigureLook> {
-        self.0.presentation.viewers[0]
+        self.0
+            .presentation
+            .primary()
             .figures
             .host
             .as_ref()?
@@ -493,7 +505,9 @@ impl TestScreen<'_> {
     /// }
     /// ```
     pub fn cloth(&mut self, entity: Entity, part: crate::ClothPart) -> Option<ClothLook> {
-        self.0.presentation.viewers[0]
+        self.0
+            .presentation
+            .primary_mut()
             .figures
             .host
             .as_mut()?
@@ -506,8 +520,8 @@ mod registration {
     use crate::{__derive::link_figures, __library_load_scope, Game, Scene, TestGame};
 
     fn shows_figures(game: &mut TestGame) -> bool {
-        game.presentation.viewers[0].figures.ensure_host();
-        game.presentation.viewers[0].figures.host.is_some()
+        game.presentation.primary_mut().figures.ensure_host();
+        game.presentation.primary().figures.host.is_some()
     }
 
     #[test]

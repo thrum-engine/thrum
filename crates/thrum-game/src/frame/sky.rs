@@ -281,7 +281,7 @@ pub struct Ground {
     pub(crate) shape: GroundShape,
     pub(crate) layer: Option<SolidLayer>,
     /// The line that gave it to the scene.
-    pub(crate) made: crate::made::Made,
+    pub(crate) made: crate::ids::location::Made,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -302,7 +302,7 @@ impl Ground {
         Self {
             shape: GroundShape::Flat(Self::plain()),
             layer: None,
-            made: crate::made::Made::default(),
+            made: crate::ids::location::Made::default(),
         }
     }
 
@@ -382,7 +382,7 @@ impl From<Terrain> for Ground {
             #[cfg(not(thrum_flat))]
             shape: GroundShape::Land(land),
             layer: None,
-            made: crate::made::Made::default(),
+            made: crate::ids::location::Made::default(),
         }
     }
 }

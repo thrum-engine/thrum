@@ -189,7 +189,7 @@ impl Source {
         game: crate::game::PublishedView<'_>,
         source: SourceTick,
     ) -> Result<Arc<PublicationPage>, String> {
-        Some(&game.presentation.published.current.page)
+        Some(&game.presentation.published().current().page)
             .filter(|page| super::published_source(page) == source)
             .cloned()
             .ok_or_else(|| "the published pair changed before the frame ran".to_owned())
@@ -210,7 +210,7 @@ impl Source {
         let extent = self.display_window.unwrap_or(extent);
         let mut game = self.game.borrow_mut();
         Self::page(game.published_view(), source)?;
-        let now = game.presentation.viewers[0].observed;
+        let now = game.presentation.primary().observed;
         let dt = now.saturating_sub(self.clock.replace(now)).as_secs_f32();
         let extent = extent.map(|axis| axis as f32);
         #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
@@ -226,7 +226,7 @@ impl Source {
         if game.frozen_trace() {
             // A replay on a page needs the rigs before it can continue.
             #[cfg(not(thrum_flat))]
-            self.lend_gaits(&mut game.presentation.viewers);
+            self.lend_gaits(game.presentation.viewers_mut());
         } else {
             #[cfg(feature = "dev")]
             let dt = game.picture_dt(dt, extent);
@@ -239,7 +239,9 @@ impl Source {
             .map_err(|error| error.to_string())?;
         }
         #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
-        if let Some(ticket) = game.presentation.viewers[0]
+        if let Some(ticket) = game
+            .presentation
+            .primary_mut()
             .submission
             .lobby
             .ticket_copy
@@ -253,7 +255,9 @@ impl Source {
             if let Some(written) = self.clipboard_reply.borrow().take() {
                 game.session.connection.ticket_copy_result = Some(written);
             }
-            if let Some(text) = game.presentation.viewers[0]
+            if let Some(text) = game
+                .presentation
+                .primary_mut()
                 .submission
                 .lobby
                 .ticket_copy

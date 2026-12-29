@@ -23,7 +23,7 @@ use crate::{
         sight::{Shapes, Sight},
         spot::{Spot3d, Spotted},
     },
-    made::Made,
+    ids::location::Made,
 };
 
 /// One live particle of a 3D picture, returned by [`crate::TestScreen::particles3d`].
