@@ -914,7 +914,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             &self.scene,
             self.active.render_extent,
             self.presenter.as_ref(),
-            true,
+            crate::features::surface::Rebuild::Attachment,
         );
         let slots = match slots {
             Ok(slots) => slots,
@@ -954,7 +954,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     /// Rebuild members before accepting their new generation's declarations. Optional
     /// content can refuse reconstruction; the base scene remains usable when detached.
-    fn rebuild_contribution(&mut self) {
+    fn rebuild_contribution(&mut self, rebuild: crate::features::surface::Rebuild) {
         if self.scene_kind() == SceneKind::TwoD {
             if let Some(mut contribution) = self.contribution.take() {
                 match self.attach_sprite_contribution(contribution.as_mut()) {
@@ -976,7 +976,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             &self.scene,
             self.active.render_extent,
             self.presenter.as_ref(),
-            false,
+            rebuild,
         );
         match result {
             Ok(Some(slots)) => {
@@ -1693,7 +1693,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.reset_replacement_history();
         self.visual_owner = Arc::new(());
         if !contribution_prepared {
-            self.rebuild_contribution();
+            self.rebuild_contribution(crate::features::surface::Rebuild::Replacement);
         }
         Ok(true)
     }

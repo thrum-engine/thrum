@@ -200,6 +200,7 @@ thrum-render	atmosphere::tests::orthographic_sky_keeps_a_finite_solar_disk	featu
 thrum-render	atmosphere::tests::portable_lut_graph_renders_live_sun_and_rejects_mode_changes	feature:thrum-render:creation-counters, workspace
 thrum-render	binding::tests::a_device_accepts_a_layout_of_every_portable_kind	feature:thrum-render:creation-counters, workspace
 thrum-render	contribution::list::tests::every_hook_reaches_a_member_behind_the_list	feature:thrum-render:creation-counters, workspace
+thrum-render	contribution::list::tests::new_generation_rebuilds_every_member_even_after_a_post	feature:thrum-render:creation-counters, workspace
 thrum-render	features::metalfx::tests::same_sized_player_views_must_not_share_a_temporal_scaler	workspace
 thrum-render	runtime::tests::changing_mapping_at_a_fixed_world_source_reextracts_and_uploads_the_new_rows	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::a_missing_surface_binding_has_one_drop_and_one_scene_commit_on_both_routes	feature:thrum-render:creation-counters, workspace

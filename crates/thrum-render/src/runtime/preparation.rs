@@ -41,7 +41,7 @@ pub(super) fn rebuild_3d_contribution(
     scene: &SyntheticScene,
     extent: [u32; 2],
     presenter: Option<&SurfacePresenter>,
-    attaching: bool,
+    rebuild: crate::features::surface::Rebuild,
 ) -> Result<Option<Vec<FrameSlot>>, FrameError> {
     use crate::contribution::SecondaryViewError;
 
@@ -66,11 +66,13 @@ pub(super) fn rebuild_3d_contribution(
                 }
                 _ => FrameError::SecondaryView(error),
             })?;
-        let surface = prepared.scene_surface_with_views(
+        let mut surface = prepared.scene_surface_with_views(
             queue,
             contribution.secondary_views_enabled(),
             extent,
         );
+        surface.rebuild = rebuild;
+        let attaching = rebuild == crate::features::surface::Rebuild::Attachment;
         if attaching {
             contribution.rebuild_for_attachment(&surface)?;
         } else {
@@ -1168,7 +1170,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
                 &self.scene,
                 extent,
                 self.presenter.as_ref(),
-                true,
+                crate::features::surface::Rebuild::Attachment,
             );
             match rebuilt {
                 Ok(Some(slots)) => staged.scene.slots = slots,

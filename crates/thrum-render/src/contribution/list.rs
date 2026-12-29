@@ -9,7 +9,8 @@ use super::{
 };
 use crate::contribution::FeatureCameras as _;
 use crate::contribution::FeatureDraw as _;
-use crate::runtime::FrameError;
+use crate::error::frame::FrameError;
+use crate::features::surface::Rebuild;
 
 mod place;
 pub use place::FeaturePlace;
@@ -126,16 +127,16 @@ impl FeatureTable {
     fn rebuild_members(
         &mut self,
         surface: &SceneSurface<'_>,
-        attaching: bool,
+        rebuild: Rebuild,
     ) -> Result<(), FrameError> {
         let identity_supported = self.supports_forward_identity();
         let mut first = 0;
-        let staged = self.staged.take();
+        let staged = self.staged.take().filter(|_| rebuild == Rebuild::InPlace);
         let mut index = 0;
         self.rebuild_entries(|entry| {
             let changed = staged.as_ref().is_none_or(|members| members[index]);
             index += 1;
-            if !changed && !attaching {
+            if !changed {
                 return Ok(());
             }
             let end = first + entry.secondary_view_slots().len();
@@ -153,7 +154,7 @@ impl FeatureTable {
                     .ok_or(FrameError::InvalidState(
                         "secondary view declaration changed during rebuild",
                     ))?;
-            if attaching {
+            if rebuild == Rebuild::Attachment {
                 entry.rebuild_for_attachment(&member)?;
             } else {
                 entry.rebuild(&member)?;
@@ -1217,10 +1218,10 @@ impl FeatureEntry for FeatureTable {
         Ok(())
     }
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
-        self.rebuild_members(surface, false)
+        self.rebuild_members(surface, surface.rebuild)
     }
     fn rebuild_for_attachment(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
-        self.rebuild_members(surface, true)
+        self.rebuild_members(surface, Rebuild::Attachment)
     }
     fn encode_upload(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
         for entry in &mut self.entries {
@@ -1259,7 +1260,7 @@ mod tests {
     //! The list stands in front of its members, so a hook it leaves to the trait's default
     //! never reaches them. A probe behind it sees each of the eight hooks arrive.
     use super::*;
-    use crate::contribution::FeatureEffects as _;
+    use crate::contribution::{FeatureEffects as _, FeatureQuality as _};
     use std::sync::{Arc, Mutex};
 
     type Seen = Arc<Mutex<Vec<&'static str>>>;
@@ -1707,6 +1708,72 @@ mod tests {
             "FeatureTable did not forward `{hook}` to its member"
         );
         result
+    }
+
+    #[test]
+    fn new_generation_rebuilds_every_member_even_after_a_post() {
+        let Some(crate::test_device::Opened { device, queue, .. }) = crate::test_device::open(
+            "new_generation_rebuilds_every_member_even_after_a_post",
+            None,
+            crate::capabilities::DeviceProfile::Portable,
+            &crate::capabilities::DeviceRestriction {
+                features: Some(wgpu::Features::empty()),
+                ..Default::default()
+            },
+        ) else {
+            return;
+        };
+        pollster::block_on(async {
+            let scene = crate::synthetic::SyntheticScene::grid(1).expect("scene");
+            let first = crate::synthetic::PreparedSynthetic::prepare(&device, &queue, 1, &scene)
+                .await
+                .expect("first generation");
+            let second = crate::synthetic::PreparedSynthetic::prepare(&device, &queue, 2, &scene)
+                .await
+                .expect("new generation");
+            let old = first.scene_surface(&queue);
+            let fresh = second.scene_surface(&queue);
+            assert_ne!(old.generation, fresh.generation);
+            let kept = Seen::default();
+            let added = Seen::default();
+            let place = FeaturePlace::default();
+            let mut list = FeatureTable::new(vec![Box::new(Probe(Arc::clone(&kept)))]);
+            list.push_place(place.clone());
+            list.rebuild(&old).expect("before the post");
+            kept.lock().unwrap().clear();
+            place
+                .try_put(Some(Box::new(Probe(Seen::default()))))
+                .expect("first post");
+            list.stage_reprepare(None);
+            let mut refresh = old.clone();
+            refresh.rebuild = Rebuild::InPlace;
+            list.rebuild(&refresh).expect("same surface");
+            assert!(
+                !kept.lock().unwrap().contains(&"rebuild"),
+                "same-view refresh keeps a validated sibling"
+            );
+
+            // The very same generation and layout do not imply permission
+            // to reuse members during an explicit attachment.
+            place
+                .try_put(Some(Box::new(Probe(Seen::default()))))
+                .expect("attachment post");
+            list.stage_reprepare(None);
+            list.rebuild_for_attachment(&refresh).expect("reattach");
+            assert!(kept.lock().unwrap().contains(&"rebuild"));
+            kept.lock().unwrap().clear();
+
+            place
+                .try_put(Some(Box::new(Probe(Arc::clone(&added)))))
+                .expect("additional feature");
+            list.stage_reprepare(None);
+            list.rebuild(&fresh).expect("after the post");
+            assert!(added.lock().unwrap().contains(&"rebuild"));
+            assert!(
+                kept.lock().unwrap().contains(&"rebuild"),
+                "a post cannot carry generation one resources into generation two"
+            );
+        });
     }
 
     #[test]

@@ -7,6 +7,15 @@ use super::{
 };
 use crate::synthetic::HitRadianceProducts;
 
+/// Only the owner of the prepared primary view can request reuse. A post
+/// says which members changed, never which scene their resources belong to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rebuild {
+    Attachment,
+    Replacement,
+    InPlace,
+}
+
 /// Read-only description of a prepared scene's forward pass.
 #[derive(Clone)]
 #[expect(
@@ -14,6 +23,7 @@ use crate::synthetic::HitRadianceProducts;
     reason = "what a prepared scene asks of its contributions, each on its own"
 )]
 pub struct SceneSurface<'a> {
+    pub(crate) rebuild: Rebuild,
     /// Operations selected for the primary view, including its material reader.
     pub shader_config: crate::render_config::SceneShaderConfig,
 

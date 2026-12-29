@@ -448,7 +448,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             self.visual_owner = Arc::new(());
             self.reset_replacement_history();
             if !contribution_prepared {
-                self.rebuild_contribution();
+                self.rebuild_contribution(crate::features::surface::Rebuild::Replacement);
             }
             return Ok(true);
         }
@@ -510,7 +510,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 .as_ref()
                 .is_some_and(|effect| effect.needs_render_capacity(extent))
         {
-            self.rebuild_contribution();
+            self.rebuild_contribution(crate::features::surface::Rebuild::Replacement);
         }
         Ok(true)
     }

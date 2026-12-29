@@ -426,7 +426,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.reset_replacement_history();
         self.visual_owner = Arc::new(());
         if !contribution_prepared {
-            self.rebuild_contribution();
+            self.rebuild_contribution(crate::features::surface::Rebuild::Replacement);
         }
         drop(build);
         creations.ready();

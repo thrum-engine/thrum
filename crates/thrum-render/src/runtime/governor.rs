@@ -2,6 +2,7 @@
 
 use super::{FrameError, FrameSample, FrameWorld, RenderWorld, SceneSource};
 use crate::{
+    features::surface::Rebuild,
     governor::{
         DisplayRecord, FrameCost, GivesWay, Governor, Limit, Order, QualityState, SampleMark,
         TimingSource,
@@ -169,7 +170,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             if let std::task::Poll::Ready(result) = candidate.as_mut().poll(&mut context) {
                 self.pending_receiver = None;
                 self.install_receiver(result?)?;
-                self.restore_contribution()?;
+                self.restore_contribution(Rebuild::Replacement)?;
             }
             return Ok(());
         }
@@ -199,7 +200,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             self.scene.sun_path = provider;
             let candidate = self.prepare_receiver()?;
             #[cfg(not(target_arch = "wasm32"))]
-            self.install_receiver(pollster::block_on(candidate)?)?;
+            {
+                self.install_receiver(pollster::block_on(candidate)?)?;
+                return self.restore_contribution(Rebuild::Replacement);
+            }
             #[cfg(target_arch = "wasm32")]
             {
                 self.pending_receiver = Some(candidate);
@@ -207,7 +211,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 return Ok(());
             }
         }
-        self.restore_contribution()
+        self.restore_contribution(Rebuild::InPlace)
     }
 
     #[cfg(not(thrum_flat))]
@@ -264,9 +268,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         Ok(())
     }
 
-    fn restore_contribution(&mut self) -> Result<(), FrameError> {
+    fn restore_contribution(&mut self, rebuild: Rebuild) -> Result<(), FrameError> {
         self.contribution_error = None;
-        self.rebuild_contribution();
+        self.rebuild_contribution(rebuild);
         self.repreparation = Repreparation::Restoring;
         self.reset_replacement_history();
         if let Some(governor) = &mut self.governor {

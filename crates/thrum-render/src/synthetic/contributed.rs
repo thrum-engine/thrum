@@ -196,6 +196,7 @@ impl PreparedSynthetic {
     /// The forward pass a [`FeatureEntry`] draws into.
     pub(crate) fn scene_surface<'a>(&'a self, queue: &'a wgpu::Queue) -> SceneSurface<'a> {
         SceneSurface {
+            rebuild: crate::features::surface::Rebuild::Replacement,
             render_capacity: None,
             ray_demand: self.mesh_arena.ray_demand(),
             ray_shape_demand: self.mesh_arena.ray_shapes().is_some(),
