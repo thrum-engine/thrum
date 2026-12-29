@@ -307,6 +307,11 @@ pub(crate) struct GraphDepthAttachment<'a> {
 }
 
 impl CompiledPass {
+    /// Resolve the declaration once the pass reaches the timestamp recorder.
+    pub(crate) fn attribution(&self) -> Option<crate::attribution::Participation> {
+        self.key.map(PassKey::attribution)
+    }
+
     /// Open a declared compute pass with the graph's automatic timestamps.
     pub(crate) fn begin_compute<'a>(
         &self,
@@ -324,7 +329,7 @@ impl CompiledPass {
                         generation,
                         &self.name,
                         self.timing,
-                        crate::timing::Attribution::Declared(self.key),
+                        crate::timing::Attribution::Declared(self.attribution()),
                     )
                     .map(|writes| {
                         writes.map(|(query_set, index)| wgpu::ComputePassTimestampWrites {
@@ -464,7 +469,7 @@ impl CompiledPass {
                         &self.name,
                         self.timing,
                         owners.map_or(
-                            crate::timing::Attribution::Declared(self.key),
+                            crate::timing::Attribution::Declared(self.attribution()),
                             crate::timing::Attribution::Recorded,
                         ),
                     )

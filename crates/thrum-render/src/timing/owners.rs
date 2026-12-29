@@ -3,21 +3,16 @@
 //! declaration names no system, or more systems than the bound, carries an unknown participant;
 //! a reader charges its time to no system rather than guessing one from its name or bucket.
 
-pub(crate) use crate::pass_key::attribution::FusedPassRole;
-pub use crate::pass_key::attribution::{
-    INTERFACE_SYSTEM, MAX_PASS_OWNERS, PassOwners, RENDERER_SYSTEM, SKY_SYSTEM, SPRITES_SYSTEM,
-    TimingCategory,
-};
+use crate::attribution::{FusedPassRole, Participation, PassOwners, RENDERER_SYSTEM, SKY_SYSTEM};
+use std::sync::Arc;
 
 /// A pass is charged to its recorded participants when supplied, or to the
-/// participants declared by its key and the prepared scene.
+/// participants declared by its graph declaration and the prepared scene.
 #[derive(Clone, Copy)]
 pub(crate) enum Attribution<'a> {
-    Declared(Option<crate::pass_key::PassKey>),
+    Declared(Option<Participation>),
     Recorded(&'a PassOwners),
 }
-
-use std::sync::Arc;
 
 /// A contributed pass, as the renderer asks its contribution who recorded it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,7 +42,7 @@ pub enum ContributedPass {
 pub(crate) struct ScenePassContext {
     /// Whether the renderer's own synthetic instances or bucket route draw in this scene.
     pub(crate) has_synthetic_geometry: bool,
-    /// Whether the atmosphere draws inline inside `PassKey::Opaque`.
+    /// Whether the atmosphere draws inline inside the primary opaque draw.
     pub(crate) has_inline_sky: bool,
 }
 
@@ -134,33 +129,25 @@ impl ContributionOwners {
     }
 
     /// The owners of a declared pass: its contribution's for a contributed pass, the actual
-    /// participating systems for a fused draw, and `declared` otherwise.
-    pub(crate) fn resolve(
-        &self,
-        key: crate::pass_key::PassKey,
-        declared: &PassOwners,
-        scene: ScenePassContext,
-    ) -> PassOwners {
+    /// participating systems for a fused draw, and the declaration's owners otherwise.
+    pub(crate) fn resolve(&self, key: Participation, scene: ScenePassContext) -> PassOwners {
         if let Some(inner) = self.0.as_deref()
             && let Some(owners) = inner.contributed(key)
         {
             return owners;
         }
-        // The identity continuation records contributed draws alone.
-        let scene = if key == crate::pass_key::PassKey::ForwardIdentity {
-            ScenePassContext::default()
-        } else {
-            scene
-        };
-        if let Some(role) = key.fused_role() {
-            return self.resolve_fused(
+        match key {
+            Participation::OpaqueContribution => {
+                self.resolve_fused(FusedPassRole::Opaque, false, false, true)
+            }
+            Participation::Fused(role) => self.resolve_fused(
                 role,
                 scene.has_synthetic_geometry,
                 scene.has_inline_sky,
                 true,
-            );
+            ),
+            _ => key.declared(),
         }
-        declared.clone()
     }
 
     /// Whether both are the same prepared set, compared without reading the names.
@@ -230,15 +217,15 @@ impl ContributionOwners {
     }
 }
 
-/// The systems of each pass a timing batch reserves, resolved from the pass's key and the scene
-/// being recorded. The compiled graph holds none of this. Each key resolves once for a scene, so
+/// The systems of each pass a timing batch reserves, resolved from the declaration and the scene
+/// being recorded. The compiled graph holds none of this. Each attribution resolves once for a scene, so
 /// a static scene reserves its slots without allocating.
 #[derive(Debug, Default)]
 pub(crate) struct TimedOwners {
     contribution: ContributionOwners,
     scene: ScenePassContext,
-    /// Resolved passes in ascending key order.
-    resolved: Vec<(crate::pass_key::PassKey, PassOwners)>,
+    /// Resolved passes in ascending attribution order.
+    resolved: Vec<(Participation, PassOwners)>,
     unknown: PassOwners,
 }
 
@@ -264,14 +251,14 @@ impl TimedOwners {
     }
 
     /// The systems that record the pass declared with `key`; unknown for a pass without one.
-    pub(crate) fn of(&mut self, key: Option<crate::pass_key::PassKey>) -> &PassOwners {
+    pub(crate) fn of(&mut self, key: Option<Participation>) -> &PassOwners {
         let Some(key) = key else {
             return &self.unknown;
         };
         let index = match self.resolved.binary_search_by_key(&key, |entry| entry.0) {
             Ok(index) => index,
             Err(index) => {
-                let owners = self.contribution.resolve(key, &key.owners(), self.scene);
+                let owners = self.contribution.resolve(key, self.scene);
                 self.resolved.insert(index, (key, owners));
                 index
             }
@@ -282,8 +269,7 @@ impl TimedOwners {
 
 impl ContributionOwnersInner {
     /// The owners of a contributed pass by its key, or `None` for a key the renderer owns.
-    fn contributed(&self, key: crate::pass_key::PassKey) -> Option<PassOwners> {
-        use crate::pass_key::PassKey;
+    fn contributed(&self, key: Participation) -> Option<PassOwners> {
         let indexed = |owners: &[PassOwners], index: u32| {
             usize::try_from(index)
                 .ok()
@@ -292,10 +278,10 @@ impl ContributionOwnersInner {
                 .unwrap_or_default()
         };
         match key {
-            PassKey::ContributionUpload => Some(self.upload.clone().unwrap_or_default()),
-            PassKey::ContributionCompute => Some(self.compute.clone().unwrap_or_default()),
-            PassKey::Effect(index) => Some(indexed(&self.effects, index)),
-            PassKey::AfterOpaque(index) => Some(indexed(&self.after_opaque, index)),
+            Participation::Upload => Some(self.upload.clone().unwrap_or_default()),
+            Participation::Compute => Some(self.compute.clone().unwrap_or_default()),
+            Participation::Effect(index) => Some(indexed(&self.effects, index)),
+            Participation::AfterOpaque(index) => Some(indexed(&self.after_opaque, index)),
             _ => None,
         }
     }

@@ -23,6 +23,7 @@
 
 pub mod abi;
 pub mod atmosphere;
+mod attribution;
 pub mod binding;
 pub mod capabilities;
 pub mod cloud_sea;

@@ -14,13 +14,13 @@ use crate::capabilities::DeviceContext;
 
 pub use crate::error::timing::{TimingError, TimingRefusal};
 mod owners;
-pub(crate) use owners::{
-    Attribution, ContributionOwners, FusedPassRole, ScenePassContext, TimedOwners,
+pub(crate) use crate::attribution::FusedPassRole;
+pub use crate::attribution::{
+    INTERFACE_SYSTEM, MAX_PASS_OWNERS, PassOwners, RENDERER_SYSTEM, SKY_SYSTEM, SPRITES_SYSTEM,
+    TimingCategory,
 };
-pub use owners::{
-    ContributedPass, INTERFACE_SYSTEM, MAX_PASS_OWNERS, PassOwners, RENDERER_SYSTEM, SKY_SYSTEM,
-    SPRITES_SYSTEM, TimingCategory,
-};
+pub use owners::ContributedPass;
+pub(crate) use owners::{Attribution, ContributionOwners, ScenePassContext, TimedOwners};
 mod query_sets;
 pub use query_sets::create_timestamp_query_set;
 #[cfg(all(

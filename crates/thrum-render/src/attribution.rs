@@ -211,7 +211,7 @@ impl PassOwners {
 }
 
 /// Renderer pass whose draws can be shared with inline sky or a scene contribution.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum FusedPassRole {
     /// Main forward opaque pass (synthetic geometry, optional inline sky, opaque contribution).
     Opaque,
@@ -223,4 +223,43 @@ pub(crate) enum FusedPassRole {
     SecondaryOpaque,
     /// Secondary view Sun shadow pass (synthetic casters, secondary-enabled shadow contribution).
     SecondaryShadow,
+}
+
+/// Information a timestamp batch needs to identify the work behind one slot.
+/// Several concrete passes can share the same attribution, for example the
+/// two Sun shadow cascades when they have the same caster set.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) enum Participation {
+    /// A native pass whose owner is known only at recording time.
+    Unassigned,
+    Renderer,
+    Sky,
+    Interface,
+    Sprites,
+    Fused(FusedPassRole),
+    /// The opaque contribution draws without built-in geometry or sky.
+    OpaqueContribution,
+    Upload,
+    Compute,
+    Effect(u32),
+    AfterOpaque(u32),
+}
+
+impl Participation {
+    /// What a declaration can say before the scene supplies its participants.
+    pub(crate) fn declared(self) -> PassOwners {
+        match self {
+            Self::Renderer | Self::Fused(_) | Self::OpaqueContribution => {
+                PassOwners::system(RENDERER_SYSTEM)
+            }
+            Self::Sky => PassOwners::system(SKY_SYSTEM),
+            Self::Sprites => PassOwners::system(SPRITES_SYSTEM),
+            Self::Interface => PassOwners::system(INTERFACE_SYSTEM),
+            Self::Unassigned
+            | Self::Upload
+            | Self::Compute
+            | Self::Effect(_)
+            | Self::AfterOpaque(_) => PassOwners::unknown(),
+        }
+    }
 }

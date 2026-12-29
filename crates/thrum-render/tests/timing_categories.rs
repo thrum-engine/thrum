@@ -218,21 +218,27 @@ fn a_renamed_pass_keeps_its_bucket() {
 
 #[test]
 fn the_timing_module_names_no_pass_and_imports_no_renderer_module() {
-    let source = include_str!("../src/timing.rs");
-    for owner in [
-        "crate::synthetic",
-        "crate::atmosphere",
-        "crate::present",
-        "crate::visibility",
-        "crate::sprite",
-        "crate::pass_key",
+    for (module, source) in [
+        ("timing.rs", include_str!("../src/timing.rs")),
+        ("timing/owners.rs", include_str!("../src/timing/owners.rs")),
     ] {
-        assert!(!source.contains(owner), "timing.rs reaches into {owner}");
-    }
-    for name in ["\"synthetic ", "\"atmosphere ", "\"camera ", "\"V1 surface"] {
-        assert!(
-            !source.contains(name),
-            "timing.rs matches a pass name {name}"
-        );
+        for owner in [
+            "crate::synthetic",
+            "crate::atmosphere",
+            "crate::present",
+            "crate::visibility",
+            "crate::sprite",
+            "crate::pass_key",
+            "pass_key::",
+            "PassKey::",
+        ] {
+            assert!(!source.contains(owner), "{module} reaches into {owner}");
+        }
+        for name in ["\"synthetic ", "\"atmosphere ", "\"camera ", "\"V1 surface"] {
+            assert!(
+                !source.contains(name),
+                "{module} matches a pass name {name}"
+            );
+        }
     }
 }

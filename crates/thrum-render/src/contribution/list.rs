@@ -1385,8 +1385,7 @@ mod tests {
         })?;
         let read = |owners: &ContributionOwners, index| {
             owners.resolve(
-                crate::pass_key::PassKey::Effect(index),
-                &PassOwners::none(),
+                crate::pass_key::PassKey::Effect(index).attribution(),
                 ScenePassContext::default(),
             )
         };

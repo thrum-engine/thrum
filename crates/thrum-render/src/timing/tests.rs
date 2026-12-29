@@ -454,7 +454,7 @@ fn recorded_systems(
             (
                 Arc::clone(&pass.name),
                 pass.timing,
-                timed.of(pass.key).clone(),
+                timed.of(pass.attribution()).clone(),
             )
         })
         .collect()
@@ -789,14 +789,31 @@ fn pass_ownership_leaves_the_compiled_graph_unchanged_and_follows_the_recorded_s
         assert_eq!(format!("{base:?}"), format!("{graph:?}"));
     }
 
-    // One scene resolves each pass once; another scene's owners never outlive it.
+    // The two shadow passes share a resolved owner set. The identity pass
+    // excludes built-in geometry and sky, even when opaque draws both.
+    let near = timed.of(Some(PassKey::ShadowNear.attribution())).clone();
+    assert!(
+        timed
+            .of(Some(PassKey::ShadowFar.attribution()))
+            .same_storage(&near)
+    );
+    assert_eq!(
+        *timed.of(Some(PassKey::ForwardIdentity.attribution())),
+        PassOwners::system("ground")
+    );
+
+    // A view change invalidates resolved owner sets.
     timed.time_scene(&default, scene);
-    let first = timed.of(Some(PassKey::Opaque)).clone();
+    let first = timed.of(Some(PassKey::Opaque.attribution())).clone();
     timed.time_scene(&default, scene);
-    assert!(timed.of(Some(PassKey::Opaque)).same_storage(&first));
+    assert!(
+        timed
+            .of(Some(PassKey::Opaque.attribution()))
+            .same_storage(&first)
+    );
     timed.time_scene(&default, ScenePassContext::default());
     assert_eq!(
-        *timed.of(Some(PassKey::Opaque)),
+        *timed.of(Some(PassKey::Opaque.attribution())),
         PassOwners::system(RENDERER_SYSTEM)
     );
 }
@@ -857,7 +874,7 @@ fn pass_ownership_discarded_batch_retired_device_and_unknown_contributors_cannot
     );
     assert!(
         timed
-            .of(Some(crate::pass_key::PassKey::Opaque))
+            .of(Some(crate::pass_key::PassKey::Opaque.attribution()))
             .has_unknown(),
         "unknown contributor in fused draw marks the pass unknown"
     );
@@ -1096,8 +1113,6 @@ fn pass_ownership_fused_shadow_horizon_ambient_secondary_and_inline_sky_match_ac
     let gp_renderer = PassOwners::of(["ground", "plants", RENDERER_SYSTEM]);
     let gp_renderer_sky = PassOwners::of(["ground", "plants", RENDERER_SYSTEM, SKY_SYSTEM]);
 
-    let default_declared = PassOwners::system(RENDERER_SYSTEM);
-
     // Zero synthetic instances + no inline sky: every fused pass carries ONLY ground + plants.
     for key in [
         PassKey::Opaque,
@@ -1116,7 +1131,7 @@ fn pass_ownership_fused_shadow_horizon_ambient_secondary_and_inline_sky_match_ac
         },
     ] {
         assert_eq!(
-            owners.resolve(key, &default_declared, no_synthetic_no_sky),
+            owners.resolve(key.attribution(), no_synthetic_no_sky),
             gp,
             "{key:?} must carry fused ground + plants without renderer"
         );
@@ -1125,8 +1140,7 @@ fn pass_ownership_fused_shadow_horizon_ambient_secondary_and_inline_sky_match_ac
     // The identity continuation draws the contribution alone, whatever Opaque also draws.
     assert_eq!(
         owners.resolve(
-            PassKey::ForwardIdentity,
-            &default_declared,
+            PassKey::ForwardIdentity.attribution(),
             with_synthetic_and_sky
         ),
         gp
@@ -1134,29 +1148,20 @@ fn pass_ownership_fused_shadow_horizon_ambient_secondary_and_inline_sky_match_ac
 
     // Inline atmosphere sky adds SKY_SYSTEM to Opaque alone, not shadow/ambient/secondary.
     assert_eq!(
-        owners.resolve(PassKey::Opaque, &default_declared, no_synthetic_with_sky),
+        owners.resolve(PassKey::Opaque.attribution(), no_synthetic_with_sky),
         gp_sky
     );
     assert_eq!(
-        owners.resolve(
-            PassKey::ShadowNear,
-            &default_declared,
-            no_synthetic_with_sky
-        ),
+        owners.resolve(PassKey::ShadowNear.attribution(), no_synthetic_with_sky),
+        gp
+    );
+    assert_eq!(
+        owners.resolve(PassKey::HorizonHeights.attribution(), no_synthetic_with_sky),
         gp
     );
     assert_eq!(
         owners.resolve(
-            PassKey::HorizonHeights,
-            &default_declared,
-            no_synthetic_with_sky
-        ),
-        gp
-    );
-    assert_eq!(
-        owners.resolve(
-            PassKey::AmbientReceiver,
-            &default_declared,
+            PassKey::AmbientReceiver.attribution(),
             no_synthetic_with_sky
         ),
         gp
@@ -1164,21 +1169,19 @@ fn pass_ownership_fused_shadow_horizon_ambient_secondary_and_inline_sky_match_ac
 
     // Active synthetic geometry + inline sky includes renderer on all fused passes and sky on Opaque.
     assert_eq!(
-        owners.resolve(PassKey::Opaque, &default_declared, with_synthetic_and_sky),
+        owners.resolve(PassKey::Opaque.attribution(), with_synthetic_and_sky),
         gp_renderer_sky
     );
     assert_eq!(
         owners.resolve(
-            PassKey::HorizonHeights,
-            &default_declared,
+            PassKey::HorizonHeights.attribution(),
             with_synthetic_and_sky
         ),
         gp_renderer
     );
     assert_eq!(
         owners.resolve(
-            PassKey::AmbientReceiver,
-            &default_declared,
+            PassKey::AmbientReceiver.attribution(),
             with_synthetic_and_sky
         ),
         gp_renderer
@@ -1225,22 +1228,16 @@ fn pass_ownership_fused_shadow_horizon_ambient_secondary_and_inline_sky_match_ac
     ] {
         assert!(
             unknown_owners
-                .resolve(key, &default_declared, with_synthetic_and_sky)
+                .resolve(key.attribution(), with_synthetic_and_sky)
                 .has_unknown(),
             "{key:?} with unknown contributor must be marked unknown"
         );
     }
 
-    assert_mixed_scene_contributions(
-        &default_declared,
-        no_synthetic_no_sky,
-        no_synthetic_with_sky,
-        &gp,
-    );
+    assert_mixed_scene_contributions(no_synthetic_no_sky, no_synthetic_with_sky, &gp);
 }
 
 fn assert_mixed_scene_contributions(
-    default_declared: &super::PassOwners,
     no_synthetic_no_sky: super::ScenePassContext,
     no_synthetic_with_sky: super::ScenePassContext,
     gp: &super::PassOwners,
@@ -1286,11 +1283,11 @@ fn assert_mixed_scene_contributions(
     ]);
     let mixed_sec_owners = ContributionOwners::of(&mixed_secondary, &EffectGraph::default());
     assert_eq!(
-        mixed_sec_owners.resolve(PassKey::Opaque, default_declared, no_synthetic_no_sky),
+        mixed_sec_owners.resolve(PassKey::Opaque.attribution(), no_synthetic_no_sky),
         *gp
     );
     assert_eq!(
-        mixed_sec_owners.resolve(PassKey::ShadowNear, default_declared, no_synthetic_no_sky),
+        mixed_sec_owners.resolve(PassKey::ShadowNear.attribution(), no_synthetic_no_sky),
         *gp
     );
     assert_eq!(
@@ -1298,8 +1295,8 @@ fn assert_mixed_scene_contributions(
             PassKey::Secondary {
                 view: 0,
                 stage: SecondaryStage::Opaque,
-            },
-            default_declared,
+            }
+            .attribution(),
             no_synthetic_no_sky
         ),
         PassOwners::system("ground")
@@ -1309,8 +1306,8 @@ fn assert_mixed_scene_contributions(
             PassKey::Secondary {
                 view: 0,
                 stage: SecondaryStage::Sun(0),
-            },
-            default_declared,
+            }
+            .attribution(),
             no_synthetic_no_sky
         ),
         PassOwners::system("ground")
@@ -1328,31 +1325,26 @@ fn assert_mixed_scene_contributions(
     let composite_graph = composite_clean.effect_graph();
     let composite_owners = ContributionOwners::of(&composite_clean, &composite_graph);
     assert_eq!(
-        composite_owners.resolve(PassKey::Opaque, default_declared, no_synthetic_with_sky),
+        composite_owners.resolve(PassKey::Opaque.attribution(), no_synthetic_with_sky),
         PassOwners::of(["ground", SKY_SYSTEM])
     );
     assert_eq!(
-        composite_owners.resolve(PassKey::ShadowNear, default_declared, no_synthetic_with_sky),
+        composite_owners.resolve(PassKey::ShadowNear.attribution(), no_synthetic_with_sky),
+        PassOwners::system("ground")
+    );
+    assert_eq!(
+        composite_owners.resolve(PassKey::HorizonHeights.attribution(), no_synthetic_with_sky),
         PassOwners::system("ground")
     );
     assert_eq!(
         composite_owners.resolve(
-            PassKey::HorizonHeights,
-            default_declared,
+            PassKey::AmbientReceiver.attribution(),
             no_synthetic_with_sky
         ),
         PassOwners::system("ground")
     );
     assert_eq!(
-        composite_owners.resolve(
-            PassKey::AmbientReceiver,
-            default_declared,
-            no_synthetic_with_sky
-        ),
-        PassOwners::system("ground")
-    );
-    assert_eq!(
-        composite_owners.resolve(PassKey::Effect(0), default_declared, no_synthetic_with_sky),
+        composite_owners.resolve(PassKey::Effect(0).attribution(), no_synthetic_with_sky),
         PassOwners::system("water")
     );
 
@@ -1379,7 +1371,7 @@ fn assert_mixed_scene_contributions(
     let empty_list = FeatureTable::default();
     let empty_owners = ContributionOwners::of(&empty_list, &EffectGraph::default());
     assert_eq!(
-        empty_owners.resolve(PassKey::Opaque, default_declared, no_synthetic_with_sky),
+        empty_owners.resolve(PassKey::Opaque.attribution(), no_synthetic_with_sky),
         PassOwners::system(SKY_SYSTEM)
     );
 }

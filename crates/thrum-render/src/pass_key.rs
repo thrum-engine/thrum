@@ -7,15 +7,11 @@
 //! prepared pipeline's identity is unchanged; [`PipelineRole::value`] is the one
 //! place they are written, and a test holds them free of collisions.
 
+use crate::attribution::{FusedPassRole, Participation, TimingCategory};
 use std::borrow::Cow;
 
-pub(crate) mod attribution;
 pub(crate) mod resource;
 pub(crate) mod stages;
-use attribution::{
-    INTERFACE_SYSTEM, PassOwners, RENDERER_SYSTEM, SKY_SYSTEM, SPRITES_SYSTEM, TimingCategory,
-};
-
 /// Device-local prepared pipeline identity. The producer's revision is explicit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct PipelineKey {
@@ -615,43 +611,33 @@ impl PassKey {
         }
     }
 
-    /// The systems whose work this pass records when the renderer declares it. A contributed
-    /// pass's owners come from its contribution, and a fused draw adds its contributors' owners
-    /// to these; see [`crate::timing::ContributionOwners`].
-    pub(crate) fn owners(self) -> PassOwners {
+    /// Describe who records the work before handing it to the timing batch.
+    /// The scene supplies the actual participants for contributed and fused draws.
+    pub(crate) const fn attribution(self) -> Participation {
         match self {
-            Self::Atmosphere(_) | Self::Stars | Self::AirShadow => PassOwners::system(SKY_SYSTEM),
-            Self::SpriteLights | Self::Sprites => PassOwners::system(SPRITES_SYSTEM),
-            Self::Interface => PassOwners::system(INTERFACE_SYSTEM),
-            // Named by their contribution or native provider, which the renderer cannot know.
-            Self::Effect(_)
-            | Self::AfterOpaque(_)
-            | Self::ContributionUpload
-            | Self::ContributionCompute
-            | Self::NativeProviderBefore(_)
-            | Self::NativeProvider(_) => PassOwners::unknown(),
-            _ => PassOwners::system(RENDERER_SYSTEM),
-        }
-    }
-
-    /// Whether a renderer pass can fuse inline sky or contribution draws beside synthetic geometry.
-    pub(crate) const fn fused_role(self) -> Option<attribution::FusedPassRole> {
-        use attribution::FusedPassRole;
-        match self {
-            Self::Opaque | Self::ForwardIdentity => Some(FusedPassRole::Opaque),
+            Self::Atmosphere(_) | Self::Stars | Self::AirShadow => Participation::Sky,
+            Self::SpriteLights | Self::Sprites => Participation::Sprites,
+            Self::Interface => Participation::Interface,
+            Self::Effect(index) => Participation::Effect(index),
+            Self::AfterOpaque(index) => Participation::AfterOpaque(index),
+            Self::ContributionUpload => Participation::Upload,
+            Self::ContributionCompute => Participation::Compute,
+            Self::NativeProviderBefore(_) | Self::NativeProvider(_) => Participation::Unassigned,
+            Self::Opaque => Participation::Fused(FusedPassRole::Opaque),
+            Self::ForwardIdentity => Participation::OpaqueContribution,
             Self::ShadowNear | Self::ShadowFar | Self::SunCascade(_) | Self::HorizonHeights => {
-                Some(FusedPassRole::Shadow)
+                Participation::Fused(FusedPassRole::Shadow)
             }
-            Self::AmbientReceiver => Some(FusedPassRole::AmbientReceiver),
+            Self::AmbientReceiver => Participation::Fused(FusedPassRole::AmbientReceiver),
             Self::Secondary {
                 stage: SecondaryStage::Opaque,
                 ..
-            } => Some(FusedPassRole::SecondaryOpaque),
+            } => Participation::Fused(FusedPassRole::SecondaryOpaque),
             Self::Secondary {
                 stage: SecondaryStage::Sun(_),
                 ..
-            } => Some(FusedPassRole::SecondaryShadow),
-            _ => None,
+            } => Participation::Fused(FusedPassRole::SecondaryShadow),
+            _ => Participation::Renderer,
         }
     }
 
