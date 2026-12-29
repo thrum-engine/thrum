@@ -37,7 +37,7 @@ pub use driven_world::{DrivenAdvance, DrivenWorld, DrivenWorldError, WorldDriver
 pub use frame_threads::before_frame_work;
 pub use history::{HistoryError, HistoryGame, RuntimeHistory};
 pub use input::{ControlBinding, InputFrame, InputFrameError};
-pub use publication::{PublicationChanges, PublicationPage};
+pub use publication::{PublicationChanges, PublicationPage, PublishedColumn};
 pub use runtime::{
     ColumnRead, Crew, CrewPolicy, CrewSide, ExecutionMode, Executor, GameRuntime, LiveSlot,
     PublicationMode, Read2, ReadPermit, RegisteredSystem, RuleBarrier, RuleColumn, RuleRows,

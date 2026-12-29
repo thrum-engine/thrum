@@ -501,7 +501,9 @@ mod sealed {
         fn matches(columns: &Self::Columns<'_>, slot: u32) -> bool;
         /// As [`Data::members`].
         fn members<'a>(columns: &'a Self::Columns<'_>, members: &mut Members<'a>);
-        fn published(_: &super::PublicationPage, _: super::Handle) -> bool {
+        type Published;
+        fn bind_published(page: &super::PublicationPage) -> Self::Published;
+        fn published(_: &Self::Published, _: usize) -> bool {
             true
         }
     }
@@ -518,6 +520,8 @@ macro_rules! visibility_filter {
         impl sealed::Filter for $filter {
             const VISIBILITY: Option<u8> = Some($mask);
             type Columns<'a> = ();
+            type Published = ();
+            fn bind_published(_: &PublicationPage) {}
             fn describe(_: &mut Projection) {}
             fn bind<'a>(_: &'a WorldRead<'_>, _: &'a Bindings) {}
             fn matches((): &(), _: u32) -> bool {
@@ -556,8 +560,13 @@ macro_rules! presence_filter {
             fn members<'a>(column: &'a Self::Columns<'_>, members: &mut Members<'a>) {
                 members.count(column, $expected);
             }
-            fn published(page: &PublicationPage, handle: Handle) -> bool {
-                page.component::<Stored<T>>(handle).is_some() == $expected
+            type Published = RuleColumn<Stored<T>>;
+            fn bind_published(page: &PublicationPage) -> Self::Published {
+                page.projection_column::<Stored<T>>()
+                    .expect("selected filter column")
+            }
+            fn published(column: &Self::Published, physical: usize) -> bool {
+                read_optional(column, physical).is_some() == $expected
             }
         }
     };
@@ -567,6 +576,8 @@ presence_filter!(Without, absent, false);
 
 impl sealed::Filter for () {
     type Columns<'a> = ();
+    type Published = ();
+    fn bind_published(_: &PublicationPage) {}
     fn describe(_: &mut Projection) {}
     fn bind<'a>(_: &'a WorldRead<'_>, _: &'a Bindings) {}
     fn matches((): &(), _: u32) -> bool {
@@ -846,8 +857,8 @@ macro_rules! tuples {
             fn bind_frame(page: &PublicationPage) -> Self::Columns {
                 ($($ty::bind_frame(page),)+)
             }
-            fn sample(picture: &Sampled<'_>, handle: Handle, entity: Entity) -> Option<Self::Owned> {
-                Some(($($ty::sample(picture, handle, entity)?,)+))
+            fn sample(picture: &Sampled<'_>, columns:&Self::Columns,physical:usize,handle: Handle, entity: Entity) -> Option<Self::Owned> {
+                Some(($($ty::sample(picture,&columns.$index,physical, handle, entity)?,)+))
             }
         }
         impl<$($ty: Filter),+> Filter for ($($ty,)+) {}
@@ -868,8 +879,12 @@ macro_rules! tuples {
             fn members<'a>(columns: &'a Self::Columns<'_>, members: &mut Members<'a>) {
                 $($ty::members(&columns.$index, members);)+
             }
-            fn published(page: &PublicationPage, handle: Handle) -> bool {
-                true $(&& $ty::published(page, handle))+
+            type Published=($($ty::Published,)+);
+            fn bind_published(page:&PublicationPage)->Self::Published {
+                ($($ty::bind_published(page),)+)
+            }
+            fn published(columns:&Self::Published, physical:usize)->bool{
+                true $(&& $ty::published(&columns.$index,physical))+
             }
         }
     )+};
@@ -1286,7 +1301,6 @@ impl<T: Component> RuleReadProjection for Option<&T> {}
 
 /// The picture a frame function's query reads.
 struct Sampled<'a> {
-    page: &'a PublicationPage,
     showing: Showing<'a>,
     /// What jumped since the last picture.
     jumped: &'a std::collections::HashSet<Entity>,
@@ -1299,7 +1313,13 @@ struct Sampled<'a> {
 )]
 trait ReadProjection: QueryData {
     fn bind_frame(page: &PublicationPage) -> Self::Columns;
-    fn sample(_: &Sampled<'_>, _: Handle, _: Entity) -> Option<Self::Owned> {
+    fn sample(
+        _: &Sampled<'_>,
+        _: &Self::Columns,
+        _: usize,
+        _: Handle,
+        _: Entity,
+    ) -> Option<Self::Owned> {
         Some(Self::Owned::default())
     }
 }
@@ -1310,8 +1330,14 @@ impl<T: FrameComponent> ReadProjection for &T {
             .expect("selected frame column")
     }
 
-    fn sample(picture: &Sampled<'_>, handle: Handle, _: Entity) -> Option<()> {
-        picture.page.component::<Stored<T>>(handle).map(|_| ())
+    fn sample(
+        _: &Sampled<'_>,
+        column: &Self::Columns,
+        physical: usize,
+        _: Handle,
+        _: Entity,
+    ) -> Option<()> {
+        read_optional(column, physical).map(|_| ())
     }
 }
 impl<T: FrameComponent> ReadProjection for Option<&T> {
@@ -1370,7 +1396,13 @@ macro_rules! screen_pose {
         impl ReadProjection for &$pose {
             fn bind_frame(_: &PublicationPage) {}
 
-            fn sample(picture: &Sampled<'_>, handle: Handle, entity: Entity) -> Option<$pose> {
+            fn sample(
+                picture: &Sampled<'_>,
+                (): &Self::Columns,
+                _: usize,
+                handle: Handle,
+                entity: Entity,
+            ) -> Option<$pose> {
                 let showing = picture.showing;
                 let mut pose = showing.place::<$transform>(handle, entity)?.pose;
                 pose.cut |=
@@ -1393,14 +1425,20 @@ fn frame_columns<D: ReadProjection, F: Filter>(columns: &mut Vec<Column>) {
     columns.extend(projection.absent);
 }
 
-fn frame_rows<D: ReadProjection, F: Filter>(rows: &mut Rows<D::Owned>, context: &FrameContext<'_>) {
+/// Bind each selected column once, before visiting even the first physical row.
+/// The query retains these same projections under the frame's page borrow.
+fn frame_rows<D: ReadProjection, F: Filter>(
+    rows: &mut Rows<D::Owned>,
+    context: &FrameContext<'_>,
+) -> D::Columns {
+    let columns = D::bind_frame(context.page);
+    let filters = F::bind_published(context.page);
     rows.list.clear();
     rows.by_entity.clear();
     let tree = &context.world.tree;
     let visibility = F::VISIBILITY.unwrap_or(1);
     let looks = context.looks.borrow();
     let picture = Sampled {
-        page: context.page,
         showing: context.standing.showing(context.alpha, Some(&looks)),
         jumped: context.pose_cuts,
     };
@@ -1408,8 +1446,8 @@ fn frame_rows<D: ReadProjection, F: Filter>(rows: &mut Rows<D::Owned>, context: 
         let entity = Entity(stable.0);
         let mask = if tree.is_disabled(entity) { 2 } else { 1 };
         if mask & visibility != 0
-            && F::published(context.page, handle)
-            && let Some(data) = D::sample(&picture, handle, entity)
+            && F::published(&filters, physical)
+            && let Some(data) = D::sample(&picture, &columns, physical, handle, entity)
         {
             rows.list.push(Row {
                 entity,
@@ -1425,6 +1463,7 @@ fn frame_rows<D: ReadProjection, F: Filter>(rows: &mut Rows<D::Owned>, context: 
             rows.by_entity.insert(row.entity, index);
         }
     }
+    columns
 }
 
 impl<D, F> FrameArgument for Query<'_, D, F>
@@ -1445,12 +1484,12 @@ where
         context: &'a FrameContext<'_>,
         _: &EventCursor,
     ) -> Result<Self::Item<'a>> {
-        frame_rows::<D, F>(rows, context);
+        let columns = frame_rows::<D::For<'a>, F>(rows, context);
         Ok(Query {
             rows: &mut rows.list,
             child_rows: &rows.by_entity,
             tree: Arc::clone(&context.world.tree),
-            columns: <D::For<'a> as ReadProjection>::bind_frame(context.page),
+            columns,
             executor: Executor::serial(),
             filter: PhantomData,
             characters: context.world.roster.characters().collect(),
@@ -1468,11 +1507,10 @@ where
     D::For<'a>: ReadProjection,
     F: Filter,
 {
-    frame_rows::<D, F>(rows, context);
+    let columns = frame_rows::<D::For<'a>, F>(rows, context);
     if rows.list.len() > 1 || (!optional && rows.list.is_empty()) {
         return Err(not_single::<D, F, _>("", &rows.list));
     }
-    let columns = <D::For<'a> as ReadProjection>::bind_frame(context.page);
     Ok(rows.list.first_mut().map(|row| Single {
         item: <D::For<'a> as sealed::Data>::item(&columns, row.entity, row.physical, &mut row.data),
         filter: PhantomData,

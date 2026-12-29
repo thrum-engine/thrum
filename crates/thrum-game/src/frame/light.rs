@@ -379,14 +379,18 @@ impl<T: crate::Component> LightIndex<T> {
         &self.slots
     }
 
-    pub(super) fn update(&mut self, page: &PublicationPage) {
+    pub(super) fn update<'a>(
+        &mut self,
+        page: &'a PublicationPage,
+    ) -> thrum_core::sim::PublishedColumn<'a, Stored<T>> {
+        let column = page.bind::<Stored<T>>();
         let endpoint = (page.id(), page.timeline());
         if self.endpoint == Some(endpoint) {
-            return;
+            return column;
         }
         let lit = |slot: u32| {
             page.handle(slot)
-                .is_some_and(|handle| page.component::<Stored<T>>(handle).is_some())
+                .is_some_and(|handle| column.current(handle).is_some())
         };
         if self.endpoint.is_some() && page.source_endpoint() == self.endpoint {
             let dirt = page.dirty();
@@ -404,12 +408,13 @@ impl<T: crate::Component> LightIndex<T> {
         } else {
             self.slots.clear();
             page.visit(|handle, _| {
-                if page.component::<Stored<T>>(handle).is_some() {
+                if column.current(handle).is_some() {
                     self.slots.insert(handle.slot);
                 }
             });
         }
         self.endpoint = Some(endpoint);
+        column
     }
 }
 
@@ -433,7 +438,7 @@ impl ScreenLights {
     pub(crate) fn gather(&mut self, scene: &LightScene<'_>, diagnostics: &mut Vec<String>) {
         self.lights.clear();
         self.made.clear();
-        self.index.update(scene.page);
+        let column = self.index.update(scene.page);
         let Some(declared) = scene.declared else {
             self.ambient = None;
             self.dropped = 0;
@@ -456,7 +461,7 @@ impl ScreenLights {
             let Some(entity) = page.stable_id(slot).map(|id| Entity(id.0)) else {
                 continue;
             };
-            let Some(light) = page.component::<Stored<Light2d>>(handle) else {
+            let Some(light) = column.current(handle) else {
                 continue;
             };
             let dressing = self.dressing.get(&entity).copied().unwrap_or_default();

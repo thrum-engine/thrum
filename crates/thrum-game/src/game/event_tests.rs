@@ -344,3 +344,60 @@ fn four_screens_read_the_same_press_and_landing_once_each() -> Result {
     }
     Ok(())
 }
+
+#[test]
+fn frame_columns_resolved_depend_on_the_signature_not_the_population() -> Result {
+    #[derive(Component)]
+    struct Active;
+    #[derive(Component)]
+    struct Aside;
+    #[derive(Component)]
+    struct Extra;
+    type Markers = (With<Active>, Without<Aside>);
+    type Items<'a> = (&'a Hammer, Option<&'a Extra>, &'a Pose2d);
+    fn look(size: u32) -> Result<Option<usize>> {
+        let mut game = Game::new("Published columns")
+            .max_entities(size + 1)
+            .scene(move |scene: &mut Scene| {
+                scene.on_enter(move |mut entities: Entities<'_>| {
+                    for _ in 0..size {
+                        entities.spawn((Hammer, Active, Transform2d::ORIGIN));
+                    }
+                    entities.spawn((Hammer, Active, Aside, Extra, Transform2d::ORIGIN));
+                });
+                scene.each_frame(
+                    move |all: Query<'_, Items<'_>, Markers>,
+                          one: Single<'_, &Hammer, With<Aside>>| {
+                        assert_eq!(all.count(), size);
+                        assert!(all.iter().all(|(_, extra, _)| extra.is_none()));
+                        let Hammer = *one;
+                    },
+                );
+            })
+            .test()?;
+        #[cfg(debug_assertions)]
+        let page = game.session.world.runtime.latest().unwrap();
+        #[cfg(debug_assertions)]
+        let before = page.columns_resolved();
+        game.screen().picture(true)?;
+        #[cfg(debug_assertions)]
+        let resolved = Some(page.columns_resolved() - before);
+        #[cfg(not(debug_assertions))]
+        let resolved = None;
+        Ok(resolved)
+    }
+    let small = look(1)?;
+    let large = look(2048)?;
+    assert_eq!(
+        small, large,
+        "every reader including lights, poses and sound"
+    );
+    if let Some(resolved) = large {
+        println!("columns_resolved {resolved} for both 2 and 2049 entities");
+        assert!(
+            resolved <= 32,
+            "resolved {resolved} columns for a whole picture"
+        );
+    }
+    Ok(())
+}

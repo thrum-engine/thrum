@@ -981,6 +981,8 @@ pub struct PublicationPage {
     patch_source: Option<(SnapshotId, u64)>,
     source_endpoint: Option<(SnapshotId, u64)>,
     parallel_columns: usize,
+    #[cfg(debug_assertions)]
+    columns_resolved: std::sync::atomic::AtomicUsize,
 }
 
 /// Capture inputs are engine-owned dirty unions and final-tick undo data.
@@ -997,6 +999,32 @@ pub(super) struct PublicationCapture<'a> {
     pub(super) final_events: &'a [StructuralChange],
     /// Split the warm row loop across the world's crew.
     pub(super) executor: Executor,
+}
+
+/// A type resolved once for the lifetime of a particular immutable page.
+/// Both components of a temporal pair use the page's own dense row mapping.
+#[derive(Clone, Copy)]
+pub struct PublishedColumn<'a, T> {
+    page: &'a PublicationPage,
+    column: Option<&'a PublicationColumn<T>>,
+}
+
+impl<'a, T: 'static> PublishedColumn<'a, T> {
+    fn row(&self, handle: Handle) -> Option<usize> {
+        (self.page.handle(handle.slot) == Some(handle))
+            .then(|| row_of(self.page.columns.directory.as_ref(), handle.slot as usize))
+    }
+    /// Current value, checking this page's epoch, slot and generation.
+    pub fn current(&self, handle: Handle) -> Option<&'a T> {
+        self.column?.row(self.row(handle)?)
+    }
+    /// Previous value of this same life, if the page has an adjacent pair.
+    pub fn previous(&self, handle: Handle) -> Option<&'a T> {
+        if !self.page.pair_valid(handle.slot) {
+            return None;
+        }
+        self.column?.previous_at(self.row(handle)?)
+    }
 }
 
 impl PublicationPage {
@@ -1044,6 +1072,8 @@ impl PublicationPage {
             patch_source: None,
             source_endpoint: None,
             parallel_columns: 0,
+            #[cfg(debug_assertions)]
+            columns_resolved: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -1096,7 +1126,17 @@ impl PublicationPage {
         })
     }
     fn column<T: 'static>(&self) -> Option<&PublicationColumn<T>> {
+        #[cfg(debug_assertions)]
+        self.columns_resolved
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.columns.column()
+    }
+
+    /// Diagnostic work since this page was captured, across all of its readers.
+    #[cfg(debug_assertions)]
+    pub fn columns_resolved(&self) -> usize {
+        self.columns_resolved
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Bind an inert, typed address for a scoped read-only projection.
@@ -1104,27 +1144,21 @@ impl PublicationPage {
     pub fn projection_column<T: 'static>(&self) -> Option<super::RuleColumn<T>> {
         Some(super::RuleColumn::published(&self.column::<T>()?.current))
     }
+    /// Bind an immutable column for repeated checked reads of a page.
+    /// A component excluded from publication reads as absent for every row.
+    pub fn bind<T: 'static>(&self) -> PublishedColumn<'_, T> {
+        PublishedColumn {
+            page: self,
+            column: self.column(),
+        }
+    }
     /// Component read guarded by this page's epoch and slot generation.
     pub fn component<T: 'static>(&self, handle: Handle) -> Option<&T> {
-        (self.handle(handle.slot) == Some(handle))
-            .then(|| {
-                self.column::<T>()?.row(row_of(
-                    self.columns.directory.as_ref(),
-                    handle.slot as usize,
-                ))
-            })
-            .flatten()
+        self.bind::<T>().current(handle)
     }
     /// Previous component only when the same entity existed in the adjacent tick.
     pub fn previous_component<T: 'static>(&self, handle: Handle) -> Option<&T> {
-        (self.handle(handle.slot) == Some(handle) && self.pair_valid(handle.slot))
-            .then(|| {
-                self.column::<T>()?.previous_at(row_of(
-                    self.columns.directory.as_ref(),
-                    handle.slot as usize,
-                ))
-            })
-            .flatten()
+        self.bind::<T>().previous(handle)
     }
     /// Whether temporal sampling preserves this slot's entity identity.
     pub fn pair_valid(&self, slot: u32) -> bool {
@@ -1299,6 +1333,9 @@ impl PublicationPage {
         self.dirty.clear();
         self.events.clear();
         self.parallel_columns = 0;
+        #[cfg(debug_assertions)]
+        self.columns_resolved
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         if let Some(source) = source {
             for slot in outbound_dirty.structural_slots() {
                 let before = source.handle(slot).map(|handle| {

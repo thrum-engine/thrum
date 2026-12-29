@@ -444,13 +444,13 @@ impl ScreenLights3d {
     fn gather_lamps(&mut self, scene: &LightScene3d<'_>) -> Option<String> {
         self.lights.clear();
         let page = scene.page;
-        self.index.update(page);
+        let column = self.index.update(page);
         for &slot in self.index.slots() {
             let (Some(handle), Some(id)) = (page.handle(slot), page.stable_id(slot)) else {
                 continue;
             };
             let entity = Entity(id.0);
-            let Some(light) = page.component::<Stored<Light3d>>(handle) else {
+            let Some(light) = column.current(handle) else {
                 continue;
             };
             let Some(stood) = (scene.place)(handle, entity) else {

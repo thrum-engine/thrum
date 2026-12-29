@@ -16,7 +16,7 @@ use std::{
 use thrum_core::{
     Handle,
     profile::StateEncode as _,
-    sim::{GameRuntime, PublicationPage},
+    sim::{GameRuntime, PublicationPage, PublishedColumn},
 };
 
 use crate::{
@@ -155,6 +155,7 @@ pub(crate) trait Placed: Transform {
     type Axes: Copy;
 
     fn answers(kept: &Kept) -> &Answers<Self>;
+    fn selected(standing: Standing<'_>) -> Option<PublishedColumn<'_, Stored<Self>>>;
     /// The pose this screen predicts for an entity.
     #[cfg(feature = "multiplayer")]
     fn predicted(
@@ -192,6 +193,8 @@ pub(crate) struct Standing<'a> {
     state: &'a State,
     runtime: &'a GameRuntime<Authority>,
     source: Source<'a>,
+    planar: Option<PublishedColumn<'a, Stored<Transform2d>>>,
+    spatial: Option<PublishedColumn<'a, Stored<Transform3d>>>,
     #[cfg(feature = "multiplayer")]
     prediction: &'a crate::game::multiplayer::prediction::Presentation,
     kept: &'a Kept,
@@ -209,10 +212,16 @@ impl<'a> Standing<'a> {
         prediction: &'a crate::game::multiplayer::prediction::Presentation,
         kept: &'a Kept,
     ) -> Self {
+        let page = match source {
+            Source::Page(page) => Some(page),
+            Source::Committed(_) => None,
+        };
         Self {
             state,
             runtime,
             source,
+            planar: page.map(PublicationPage::bind),
+            spatial: page.map(PublicationPage::bind),
             #[cfg(feature = "multiplayer")]
             prediction,
             kept,
@@ -273,6 +282,14 @@ impl<'a> Standing<'a> {
         }
     }
 
+    fn transform<T: Placed>(self, handle: Handle) -> Option<T> {
+        if let Some(column) = T::selected(self) {
+            column.current(handle).map(|value| value.0)
+        } else {
+            self.read(handle)
+        }
+    }
+
     /// One component of an entity at this tick.
     pub(crate) fn read<C: Component>(self, handle: Handle) -> Option<C> {
         match self.source {
@@ -299,7 +316,7 @@ impl<'a> Standing<'a> {
     /// Where the world has the entity, or `None` when it is gone or has no such transform.
     pub(crate) fn stands<T: Placed>(self, entity: Entity) -> Option<T> {
         let handle = self.handle(entity)?;
-        self.read::<T>(handle)?;
+        self.transform::<T>(handle)?;
         Some(self.ends(handle, entity).now)
     }
 
@@ -342,7 +359,7 @@ impl<'a> Standing<'a> {
 
     /// An entity's own transform now, and where it comes from.
     fn origin<T: Placed>(self, entity: Entity, handle: Option<Handle>) -> (T, Origin<T>) {
-        let read = handle.and_then(|handle| self.read::<T>(handle));
+        let read = handle.and_then(|handle| self.transform::<T>(handle));
         let own = read.unwrap_or(T::ORIGIN);
         let (Source::Page(page), Some(handle)) = (self.source, handle) else {
             return (own, Origin::OnParent(own));
@@ -350,8 +367,8 @@ impl<'a> Standing<'a> {
         if !page.pair_valid(handle.slot) || self.state.cuts.contains(entity) {
             return (own, Origin::OnParent(own));
         }
-        let previous = page
-            .previous_component::<Stored<T>>(handle)
+        let previous = T::selected(self)
+            .and_then(|column| column.previous(handle))
             .map(|previous| previous.0);
         if !self.families
             || self.state.tree_before().parent(entity) == self.state.tree.parent(entity)
@@ -379,8 +396,8 @@ impl<'a> Standing<'a> {
             if self.state.cuts.contains(entity) {
                 return None;
             }
-            let own = page
-                .previous_component::<Stored<T>>(handle)
+            let own = T::selected(self)
+                .and_then(|column| column.previous(handle))
                 .map_or(T::ORIGIN, |own| own.0);
             match parent {
                 None => Some(own),
@@ -401,11 +418,12 @@ impl<'a> Standing<'a> {
 
     /// An entity's own transform one tick ago, on what it was attached to then.
     pub(crate) fn own_before<T: Placed>(self, entity: Entity) -> T {
-        let Source::Page(page) = self.source else {
+        let Source::Page(_) = self.source else {
             return T::ORIGIN;
         };
         let handle = self.runtime.handle(entity.stable());
-        let own = handle.and_then(|handle| page.previous_component::<Stored<T>>(handle));
+        let own =
+            handle.and_then(|handle| T::selected(self).and_then(|column| column.previous(handle)));
         own.map_or(T::ORIGIN, |own| own.0)
     }
 
@@ -581,7 +599,7 @@ impl Showing<'_> {
 
     fn pictured<T: Placed>(self, handle: Handle, entity: Entity) -> Option<Pictured<T>> {
         let standing = self.standing;
-        standing.read::<T>(handle)?;
+        standing.transform::<T>(handle)?;
         if standing.alone(entity) {
             return Some(self.picture(entity, Some(handle), None));
         }
@@ -662,6 +680,9 @@ impl Placed for Transform2d {
     type Pose = Pose2d;
     type Axes = [f32; 2];
 
+    fn selected(standing: Standing<'_>) -> Option<PublishedColumn<'_, Stored<Self>>> {
+        standing.planar
+    }
     fn answers(kept: &Kept) -> &Answers<Self> {
         &kept.two
     }
@@ -772,6 +793,9 @@ impl Placed for Transform3d {
     type Pose = Pose3d;
     type Axes = [f32; 3];
 
+    fn selected(standing: Standing<'_>) -> Option<PublishedColumn<'_, Stored<Self>>> {
+        standing.spatial
+    }
     fn answers(kept: &Kept) -> &Answers<Self> {
         &kept.three
     }
