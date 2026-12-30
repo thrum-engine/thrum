@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use super::closing::CloseReason;
 use thrum_network::session::{ClientState, Controls, Host, PredictionEvent, SessionError};
 
-use super::{MatchScreen, Result, SessionState, world::MatchWorld};
+use super::{Result, SessionState, world::MatchWorld};
 use crate::{
     Error, TestGame,
     input::frame::session::{Sample, Wire, controls},
@@ -236,10 +236,6 @@ pub(super) fn advance_replica(
     }
     let player = world.bind_local(slot.filter(|_| seated));
     world.game.screens.active_mut().primary_mut().player = player;
-    world.game.session.network_mut().match_screen = Some(
-        slot.filter(|_| player.is_some())
-            .map_or(MatchScreen::Loading, MatchScreen::Seated),
-    );
     if let Some(reason) = refusal {
         world.game.lobby_refused(reason);
     }

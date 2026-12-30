@@ -341,7 +341,7 @@ impl TestGame {
             Owner::Local(setting) => {
                 #[cfg(feature = "multiplayer")]
                 if matches!(
-                    self.session.network().match_screen,
+                    self.session.match_screen(),
                     Some(crate::game::multiplayer::MatchScreen::NoWindow)
                 ) {
                     return Err(crate::Error::invalid(
@@ -393,7 +393,7 @@ impl TestGame {
                 }
                 let _ = dev_id;
                 #[cfg(feature = "multiplayer")]
-                if self.session.network().match_screen.is_some() {
+                if self.session.match_screen().is_some() {
                     // This local edit has been checked. The authoritative
                     // group may still change before it crosses the wire.
                     self.session
@@ -413,7 +413,7 @@ impl TestGame {
         #[cfg(not(feature = "multiplayer"))]
         return Ok(());
         #[cfg(feature = "multiplayer")]
-        match self.session.network().match_screen {
+        match self.session.match_screen() {
             None => Ok(()),
             Some(crate::game::multiplayer::MatchScreen::NoWindow) => Err(crate::Error::invalid(
                 key,

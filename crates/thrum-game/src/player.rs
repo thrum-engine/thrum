@@ -17,7 +17,7 @@ use departures::Departures;
 #[derive(Clone, Copy)]
 pub(crate) enum MatchScreen {
     Loading,
-    Seated(usize),
+    Seated(Player),
     NoWindow,
 }
 

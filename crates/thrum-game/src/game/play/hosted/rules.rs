@@ -70,7 +70,9 @@ impl RulesWorker {
         game.prepare_lent_display();
         let admission = game.admit_tick()?;
         let input = self.input.take().expect("one free input per idle worker");
-        let trip = game.session.lend(&self.borrower, input, admission.policy);
+        let trip = game
+            .session
+            .lend(&self.borrower, input, admission.needs_digest());
         match self.lane.try_send(trip) {
             Ok(()) => {
                 self.pending = Some(admission);

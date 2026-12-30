@@ -9,7 +9,6 @@ use thrum_core::noted::Work;
 use {
     crate::TestGame,
     crate::game::{StepReport, recording},
-    crate::runtime::CommitPolicy,
 };
 
 /// Only these requests may leave the screen queues when the tick commits.
@@ -21,7 +20,6 @@ struct ScreenAdmission {
 /// Session-side receipt for a single call to WorldRun::advance. The admission
 /// is durable before dispatch. Screen queues stay here until that result arrives.
 pub(in crate::game) struct Admission {
-    pub(in crate::game) policy: CommitPolicy,
     recorded: Option<recording::Input>,
     poll: bool,
     screen: Option<ScreenAdmission>,
@@ -29,6 +27,12 @@ pub(in crate::game) struct Admission {
     sampled_actions: Option<crate::game::dev::SampledActions>,
     #[cfg(all(feature = "dev", thrum_play))]
     tool_stepped: bool,
+}
+
+impl Admission {
+    pub(in crate::game) const fn needs_digest(&self) -> bool {
+        self.recorded.is_some()
+    }
 }
 
 impl TestGame {
@@ -60,10 +64,7 @@ impl TestGame {
             return;
         }
         #[cfg(feature = "multiplayer")]
-        let serves = matches!(
-            self.screens.active().primary().submission.match_saves.role,
-            crate::save::params::ScreenSaveRole::WindowlessMatch
-        );
+        let serves = !self.session.windowed_host();
         #[cfg(not(feature = "multiplayer"))]
         let serves = false;
         for notice in warnings {
@@ -165,7 +166,7 @@ impl TestGame {
         let admission = self.admit_tick()?;
         #[cfg(feature = "dev")]
         let _listens = self.tools.link().map(|link| link.seen.listen());
-        let stepped = self.session.step(admission.policy);
+        let stepped = self.session.step(admission.needs_digest());
         self.settle_tick(admission, stepped)
     }
 
@@ -238,10 +239,6 @@ impl TestGame {
             self.write_admission(Some(input));
         }
         Ok(Admission {
-            policy: CommitPolicy {
-                checkpoints: true,
-                digest: recording,
-            },
             recorded: recorded_attempt,
             poll,
             screen,
@@ -258,7 +255,6 @@ impl TestGame {
         mut stepped: Result<thrum_core::sim::RuntimeEndpoint>,
     ) -> Result<StepReport> {
         let Admission {
-            policy,
             mut recorded,
             poll,
             screen,
@@ -279,12 +275,12 @@ impl TestGame {
             self.session.saves_mut().cancel();
             self.session.controls_mut().inputs.scene = None;
             self.session.controls_mut().inputs.cancel_restore = true;
-            if policy.digest {
+            if recorded.is_some() {
                 let retry = recording::Input::capture(&self.session.controls().inputs)?;
                 self.write_admission(Some(&retry));
                 recorded = Some(retry);
             }
-            stepped = self.session.step(policy);
+            stepped = self.session.step(recorded.is_some());
         }
         self.session.controls_mut().inputs.cancel_restore = false;
         self.session.controls_mut().inputs.restore = None;

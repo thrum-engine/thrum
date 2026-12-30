@@ -205,6 +205,10 @@ own entry, such as `game::screen`. Descendants inherit that layer. The
 [`MakeModels`](../../../../crates/thrum-game/src/game/adapters.rs). A session cannot. Rust makes this
 `pub(super)` constructor visible to both siblings, so `module-direction` checks who uses it.
 
+When two files implement the same type, also follow calls on `self`. The import graph sees the type
+declaration. A caller in each file can still reach back into the other. If both need the same fact,
+put that query beside its data and give each caller just the value it needs.
+
 When a move creates a cycle, follow the shared operation to its data. The live query and the
 solid inspector both walk committed slots. Their [iterator](../../../../crates/thrum-game/src/game/dev/entities.rs)
 lives with the queries. Neither reader has to call the request dispatcher for it.
@@ -222,16 +226,20 @@ adding a rule. The recording, save backend and future requests stay with the ses
 
 ```rust
 // From crates/thrum-game/src/game/session.rs
-pub(super) fn step(
-    &mut self,
-    policy: crate::runtime::CommitPolicy,
-) -> crate::Result<thrum_core::sim::RuntimeEndpoint> {
+pub(super) fn step(&mut self, digest: bool) -> crate::Result<thrum_core::sim::RuntimeEndpoint> {
+    let policy = self.local_policy(digest);
     let input = crate::run::input::AdmittedInput::check(&self.controls.inputs)?;
     self.world
         .attached_mut()
         .advance(input, self.mode.has_viewer(), policy, &mut self.outputs)
 }
 ```
+
+The caller asks for a digest. The session decides whether the tick may take a checkpoint. To check a new
+way to advance time, have a rule save 40 while a guest already holds 20. Step the guest through
+[`TestMatch::peer`](../../../../crates/thrum-game/src/game/host/matches/tests/saves.rs), rewind and replay.
+The host saves 40. The guest keeps 20. On a [replacement link](../../../../crates/thrum-game/src/game/host/matches/tests/live.rs),
+`my_player()` must wait for the confirmed stay, even if the seat number is unchanged.
 
 For a playtest bot, use [the turn adapter](../../../../crates/thrum-game/src/game/host/playtest/turn.rs). A [BotTurn](../../../../crates/thrum-game/src/game/queries.rs)
 reads the world and supplies controls. A trial that only counts events can run without a viewer. Add an

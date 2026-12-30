@@ -212,7 +212,11 @@ impl WorldRun {
         );
     }
 
-    pub(crate) fn replay_next(&mut self, out: &mut TripOutputs) -> Result<bool> {
+    pub(crate) fn replay_next(
+        &mut self,
+        policy: CommitPolicy,
+        out: &mut TripOutputs,
+    ) -> Result<bool> {
         self.candidate
             .discard_levels_before(self.history.oldest_tick());
         let stepped =
@@ -221,14 +225,7 @@ impl WorldRun {
         self.candidate.end_motion();
         let committed = stepped.map_err(history_error)?;
         if committed {
-            self.emit(
-                true,
-                CommitPolicy {
-                    checkpoints: true,
-                    digest: false,
-                },
-                out,
-            );
+            self.emit(true, policy, out);
         }
         Ok(committed)
     }

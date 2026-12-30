@@ -1,7 +1,5 @@
 //! Compose a launched run with its local screens and optional tooling.
 //! A trial with no viewer owns no presentation or publication leases.
-#[cfg(feature = "multiplayer")]
-use crate::game::session::SessionMode;
 use crate::{
     Component, Data, Entities, Entity, Error, Event, Filter, PhaseType, ResMut, Resource, Result,
     SceneType, Seconds, Spawn,
@@ -18,7 +16,7 @@ use crate::{
     presentation::Presentation,
     rule::{RuleOrigin, RuleShape},
     run::input::{AdmittedInput, TickInputs},
-    runtime::{Authority, CommitPolicy, CommittedTickRecord, Operation, Transition},
+    runtime::{Authority, CommittedTickRecord, Operation, Transition},
 };
 use std::{
     any::Any,
@@ -515,23 +513,11 @@ impl TestGame {
         let publish = !self.screens.active().primary().prediction.whole.on();
         #[cfg(not(feature = "multiplayer"))]
         let publish = true;
-        #[cfg(feature = "multiplayer")]
-        let checkpoints = matches!(self.session.mode(), SessionMode::MatchHost { .. });
-        #[cfg(not(feature = "multiplayer"))]
-        let checkpoints = false;
-        self.session.advance(
-            AdmittedInput::check(input)?,
-            publish,
-            CommitPolicy {
-                checkpoints,
-                digest: false,
-            },
-        )?;
+        self.session
+            .advance_admitted(AdmittedInput::check(input)?, publish)?;
         let mut committed = self.session.outputs().take();
         self.collect_step_events(&mut committed);
-        if checkpoints {
-            self.save_committed_requests(&committed.save_requests);
-        }
+        self.save_committed_requests(&committed.save_requests);
         self.session.outputs().recycle(committed);
         self.sync_input_state();
         Ok(())

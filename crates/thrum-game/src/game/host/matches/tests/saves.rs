@@ -182,6 +182,61 @@ fn a_windowless_host_has_no_solo_seat_but_rules_can_write_its_slot() {
 }
 
 #[test]
+fn the_peer_handle_cannot_grant_a_guests_rule_the_hosts_checkpoint() -> Result {
+    let mut table = TestMatch::new(|| {
+        super::fixture_game(
+            Game::new("One checkpoint owner")
+                .multiplayer(Multiplayer::players(1..=2))
+                .resource(Live(40))
+                .save(capture)
+                .scene(|scene: &mut Scene| scene.rules(capture_rule)),
+        )
+    })?;
+    let peer = table.join(Link::default())?;
+    table.step_for(seconds(0.5))?;
+    assert_eq!(slot(table.host()), 40);
+    let replica = table.peer(peer);
+    let before = replica.save_bytes(SLOT)?;
+    let tick = replica.committed_tick();
+    assert!(before.is_none());
+    replica.step_report()?;
+    let after = replica.save_bytes(SLOT)?;
+    assert_eq!(replica.committed_tick(), tick + 1);
+    assert_eq!(
+        after, before,
+        "a peer handle must not grant checkpoint authority"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_replicas_direct_tick_leaves_its_local_checkpoint_untouched() -> Result {
+    let mut guest = world(
+        20,
+        Role::Replica {
+            windowed_host: true,
+        },
+    );
+    guest.game.set_resource(Live(40))?;
+    let before = guest.tick();
+    guest.game.step_report()?;
+    assert_eq!(guest.tick(), before + 1);
+    assert_eq!(slot(&guest.game), 20, "a replica cannot own the save slot");
+    assert_eq!(
+        guest.game.session.world().candidate().save_requests.len(),
+        1
+    );
+    guest.game.rewind(1)?;
+    assert!(guest.game.replay_next()?);
+    assert_eq!(
+        slot(&guest.game),
+        20,
+        "a retained tick cannot grant checkpoint authority"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_replica_runs_the_saving_rule_without_writing_the_rule_request_to_disk() {
     let mut host = world(10, Role::Listen);
     let mut guest = world(

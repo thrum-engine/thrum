@@ -132,13 +132,57 @@ fn a_completed_headless_play_hands_input_back_to_the_caller() -> Result {
 #[cfg(feature = "multiplayer")]
 #[test]
 fn session_mode_alone_determines_the_tool_endpoint() -> Result {
+    use crate::save::params::ScreenSaveRole;
     let mut game = scoring().test()?;
     game.session.join_match(false);
+    assert!(
+        matches!(
+            game.session.match_screen(),
+            Some(crate::player::MatchScreen::Loading)
+        ),
+        "a joining guest must not appear solo to the screen"
+    );
+    assert!(matches!(
+        game.session.network().connection.state,
+        crate::SessionState::Joining { .. }
+    ));
     let guest = game.dev_status_value();
     assert_eq!(guest["role"], "guest");
     assert_eq!(guest["windowed_host"], false);
     assert_eq!(guest["can_edit_world"], false);
+    assert!(matches!(
+        game.session.screen_save_role(),
+        ScreenSaveRole::WindowlessMatch
+    ));
+    game.session.join_match(true);
+    assert!(matches!(
+        game.session.screen_save_role(),
+        ScreenSaveRole::Guest
+    ));
+    assert!(!game.session.hosts_match());
+    game.session.host_match(false);
+    assert!(matches!(
+        game.session.match_screen(),
+        Some(crate::player::MatchScreen::NoWindow)
+    ));
+    assert!(matches!(
+        game.session.screen_save_role(),
+        ScreenSaveRole::WindowlessMatch
+    ));
+    assert!(game.session.hosts_match());
     game.session.host_match(true);
+    assert!(matches!(
+        game.session.screen_save_role(),
+        ScreenSaveRole::Local
+    ));
+    assert!(matches!(
+        game.session.match_screen(),
+        Some(crate::player::MatchScreen::Seated(player)) if player==crate::Player::FIRST
+    ));
+    assert!(matches!(
+        game.session.network().connection.state,
+        crate::SessionState::Hosting { .. }
+    ));
     let host = game.dev_status_value();
     assert_eq!(host["role"], "host");
     assert_eq!(host["windowed_host"], true);
@@ -147,6 +191,12 @@ fn session_mode_alone_determines_the_tool_endpoint() -> Result {
     {
         assert_eq!(game.session.leave_match(), Vec::<u64>::new());
         assert_eq!(game.dev_status_value()["role"], "solo");
+        assert!(game.session.match_screen().is_none());
+        assert!(matches!(
+            game.session.network().connection.state,
+            crate::SessionState::Alone
+        ));
+        assert!(!game.session.hosts_match());
     }
     Ok(())
 }

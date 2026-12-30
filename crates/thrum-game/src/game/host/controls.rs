@@ -24,7 +24,7 @@ impl TestGame {
     )]
     fn accepts_match_action(&self) -> bool {
         #[cfg(feature = "multiplayer")]
-        if self.session.network().match_screen.is_some() {
+        if self.session.match_screen().is_some() {
             return !self.session.world().state().paused();
         }
         true
@@ -32,7 +32,7 @@ impl TestGame {
 
     fn local_controls(&mut self) -> TestPlayer<'_> {
         #[cfg(feature = "multiplayer")]
-        if self.session.network().match_screen.is_some() {
+        if self.session.match_screen().is_some() {
             return match self.my_player() {
                 Ok(player) => self.player(player),
                 Err(_) => TestPlayer::new(None, Player::FIRST),

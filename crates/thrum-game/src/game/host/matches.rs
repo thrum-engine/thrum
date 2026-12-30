@@ -165,7 +165,7 @@ impl crate::TestGame {
     /// fn mine(game: &thrum::TestGame) -> thrum::Result<thrum::Player> { game.my_player() }
     /// ```
     pub fn my_player(&self) -> Result<crate::Player> {
-        let seat = match self.session.network().match_screen {
+        let player = match self.session.match_screen() {
             None => {
                 return Ok(self
                     .screens
@@ -174,7 +174,7 @@ impl crate::TestGame {
                     .player
                     .unwrap_or(crate::Player::FIRST));
             }
-            Some(MatchScreen::Seated(seat)) => seat,
+            Some(MatchScreen::Seated(player)) => player,
             Some(MatchScreen::NoWindow) => {
                 return Err(Error::invalid(
                     "local player",
@@ -193,7 +193,7 @@ impl crate::TestGame {
             .state()
             .players
             .roster
-            .occupant(seat)
+            .get(player)
             .map(|entry| entry.player)
             .ok_or_else(|| {
                 Error::invalid("local player", "the local seat is not present at this tick")
@@ -219,7 +219,7 @@ impl crate::TestGame {
         all(thrum_play, any(target_arch = "wasm32", target_os = "ios"))
     ))]
     pub(in crate::game) fn match_witness(&self) -> Option<serde_json::Value> {
-        self.session.network().match_screen?;
+        self.session.match_screen()?;
         let players = self.players();
         let roster = players.iter().map(|player| {
             let hero = players.character(player);
@@ -247,9 +247,9 @@ impl crate::TestGame {
         frames: &[thrum_core::sim::InputFrame<crate::input::frame::session::Sample>;
              thrum_network::session::SLOTS],
         events: thrum_network::session::RosterEvents,
-        windowed_host: bool,
     ) -> Result {
         use crate::player::RosterChange;
+        let windowed_host = self.session.windowed_host();
         let mut input = crate::run::input::TickInputs::from_frames(Box::new(
             frames
                 .each_ref()

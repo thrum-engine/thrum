@@ -120,7 +120,7 @@ impl TestGame {
     fn check_can_go(&self) -> Result {
         #[cfg(feature = "multiplayer")]
         if !matches!(self.session.dev_access(), crate::game::dev::Access::Solo)
-            || self.session.network().match_screen.is_some()
+            || self.session.match_screen().is_some()
         {
             let why = "a match runs on every machine in it at once, so it can't go to another tick";
             return Err(Error::invalid("go", why));

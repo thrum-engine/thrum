@@ -362,7 +362,7 @@ fn ask_at_barrier(
     if start {
         frames[0].actions.push(Sample::lobby_start());
     }
-    game.commit_session_input(&frames, events, true)
+    game.commit_session_input(&frames, events)
 }
 
 #[test]

@@ -409,8 +409,8 @@ pub(crate) fn operation_result(error: thrum_core::sim::TickError<Error>) -> Erro
     }
 }
 
-/// Callers choose which durable effects an endpoint may carry. In
-/// particular a guest never takes ownership of a lazy checkpoint.
+/// The session chooses which durable effects an endpoint may carry.
+/// A guest never takes ownership of a lazy checkpoint.
 #[derive(Clone, Copy)]
 pub(crate) struct CommitPolicy {
     pub(crate) checkpoints: bool,

@@ -107,7 +107,7 @@ impl TestGame {
 
     pub(crate) fn take_reload_handoff(&self) -> Result<ReloadHandoff> {
         #[cfg(feature = "multiplayer")]
-        if self.session.network().match_screen.is_some() {
+        if self.session.match_screen().is_some() {
             return Err(Error::refused(
                 "T0312",
                 "code reload",

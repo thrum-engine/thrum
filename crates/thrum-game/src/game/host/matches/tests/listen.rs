@@ -50,7 +50,7 @@ impl World for ListenWorld {
     }
 
     fn step(&mut self, frames: &[InputFrame<Sample>; SLOTS], events: RosterEvents) -> Result {
-        self.0.commit_session_input(frames, events, true)
+        self.0.commit_session_input(frames, events)
     }
 
     fn digest(&self) -> u64 {

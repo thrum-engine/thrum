@@ -35,7 +35,7 @@ impl TestGame {
     )]
     fn in_a_match(&self) -> bool {
         #[cfg(feature = "multiplayer")]
-        return self.session.network().match_screen.is_some();
+        return self.session.match_screen().is_some();
         #[cfg(not(feature = "multiplayer"))]
         false
     }

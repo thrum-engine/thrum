@@ -891,7 +891,7 @@ impl FrameWorld for World {
                 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
                 DeviceEvent::Rewind(ticks) => {
                     #[cfg(feature = "multiplayer")]
-                    if game.session.network().match_screen.is_some() {
+                    if game.session.match_screen().is_some() {
                         continue;
                     }
                     #[cfg(feature = "dev")]

@@ -40,7 +40,7 @@ impl TestGame {
     fn rewindable(&self) -> Result<usize> {
         #[cfg(feature = "multiplayer")]
         if !matches!(self.session.dev_access(), crate::game::dev::Access::Solo)
-            || self.session.network().match_screen.is_some()
+            || self.session.match_screen().is_some()
         {
             return Err(Error::invalid("rewind", "a match cannot rewind"));
         }

@@ -335,6 +335,9 @@ impl TestGame {
 
     /// Write what the tick that was just made saved, unless that tick was made before.
     pub(in crate::game) fn settle_saves(&mut self, requests: &[SaveRequest]) {
+        if !self.session.owns_local_saves() {
+            return;
+        }
         let tick = self.session.world().tick();
         #[cfg(feature = "dev")]
         if self.went_as_it_did() {

@@ -1,5 +1,5 @@
 //! Offer the lobby its current seats and admit the choices it returned.
-use super::{MatchScreen, closing::CloseReason};
+use super::closing::CloseReason;
 use crate::{
     Error, Result, TestGame,
     runtime::{Value, ValueRef},
@@ -38,7 +38,7 @@ impl TestGame {
     /// fn start(game: &mut thrum::TestGame) -> thrum::Result { game.start() }
     /// ```
     pub fn start(&mut self) -> Result {
-        if self.session.network().match_screen.is_some() && self.in_scene::<Lobby>() {
+        if self.session.match_screen().is_some() && self.in_scene::<Lobby>() {
             return self.screen().click("Start");
         }
         Err(Error::invalid(
@@ -69,7 +69,7 @@ impl TestGame {
             .primary()
             .setting_clone::<Panel>()
             .unwrap_or_default();
-        panel.solo_start = if self.session.network().match_screen.is_none() {
+        panel.solo_start = if self.session.match_screen().is_none() {
             self.choose_start(panel.proposed().map_or(&[], std::slice::from_ref))
         } else {
             None
@@ -85,14 +85,13 @@ impl TestGame {
         let control = self.match_control();
         panel.local = self
             .session
-            .network()
-            .match_screen
+            .match_screen()
             .and_then(|_| self.my_player().ok());
         panel.ready = self.resource::<ReadyMarks>().ok();
         let controls = self
             .my_player()
             .is_ok_and(|player| self.controls_lobby(player, &control));
-        panel.allow_edits(controls || self.session.network().match_screen.is_none());
+        panel.allow_edits(controls || self.session.match_screen().is_none());
         let can_start = controls && control.here >= required;
         panel.entry = if !can_start {
             Entry::Unavailable
@@ -188,7 +187,8 @@ impl TestGame {
             .active_mut()
             .primary_mut()
             .set_value(Panel::refused(reason));
-        self.session.network_mut().match_screen = Some(MatchScreen::Loading);
+        self.session.bind_guest(None);
+        self.screens.active_mut().primary_mut().player = None;
         self.session
             .network_mut()
             .connection

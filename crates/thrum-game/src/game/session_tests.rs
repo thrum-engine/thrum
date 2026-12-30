@@ -522,7 +522,7 @@ fn make_one(
 
 #[test]
 fn one_trip_keeps_successes_in_order_and_never_takes_a_guests_checkpoint() -> Result {
-    use crate::{run::input::AdmittedInput, runtime::CommitPolicy};
+    use crate::run::input::AdmittedInput;
     let mut game = Game::new("One trip")
         .max_entities(2)
         .save(|| Score(0))
@@ -531,26 +531,17 @@ fn one_trip_keeps_successes_in_order_and_never_takes_a_guests_checkpoint() -> Re
     let session = &mut game.session;
     let inputs = session.controls().inputs.clone();
     let input = || AdmittedInput::check(&inputs);
-    let policy = CommitPolicy {
-        checkpoints: true,
-        digest: true,
-    };
-    let first = session.advance(input()?, true, policy)?;
-    let next = session.advance(
-        input()?,
-        false,
-        CommitPolicy {
-            checkpoints: false,
-            digest: false,
-        },
-    )?;
+    let first = session.step(true)?;
+    #[cfg(feature = "multiplayer")]
+    session.join_match(true);
+    let next = session.advance_admitted(input()?, false)?;
     assert_eq!(session.world().candidate().save_requests.len(), 1);
     let digest = session
         .world()
         .runtime()
         .world_digest(&session.world().authority().state, |_, _| {})
         .unwrap();
-    assert!(session.advance(input()?, false, policy).is_err());
+    assert!(session.advance_admitted(input()?, false).is_err());
     assert_eq!(session.world().runtime().endpoint(), next);
     assert_eq!(
         session
@@ -950,7 +941,13 @@ fn a_direct_world_edit_keeps_history_in_step_without_a_host_callback() -> Result
     world.rewind(1)?;
     assert_eq!(world.state().resources.get::<Score>().unwrap().0, 41);
     assert!(world.rewind(1).is_err());
-    assert!(world.replay_next(&mut out)?);
+    assert!(world.replay_next(
+        CommitPolicy {
+            checkpoints: false,
+            digest: false
+        },
+        &mut out
+    )?);
     assert_eq!(world.state().resources.get::<Score>().unwrap().0, 42);
     assert_eq!(
         Some(

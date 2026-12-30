@@ -506,7 +506,15 @@ mod reconnecting {
         host.image(&mut image)?;
         let guest = table.guest.session_mut().world_mut();
         guest.relink();
+        assert!(
+            guest.game.my_player().is_err(),
+            "a fresh link must not report the player from the previous stay"
+        );
         guest.restore(host.tick(), &image.into_bytes().unwrap())?;
+        assert!(
+            guest.game.my_player().is_err(),
+            "a baseline alone grants no seat"
+        );
         let next = host.tick() + 1;
         let frames = std::array::from_fn(|seat| {
             let seat = seat as u64;
@@ -524,6 +532,7 @@ mod reconnecting {
         guest.guess_once(&frames, true)?;
         assert_eq!(guest.game.profile::<Own>(player)?.0, confirmed + 1);
         assert_eq!(guest.bind_local(slot), Some(player));
+        assert_eq!(guest.game.my_player()?, player);
         assert_eq!(kept(&guest.game), (0, confirmed));
 
         let mut game = RunningGame::Guest(Box::new(table.guest));

@@ -19,7 +19,7 @@ use crate::{
     input::frame::session::{Sample, admitted},
     run::events::{moment_of, moments, reached},
     run::input::{AdmittedInput, TickInputs},
-    runtime::{CommitPolicy, CommittedTickRecord, Transition},
+    runtime::{CommittedTickRecord, Transition},
     transform::Places,
 };
 
@@ -102,7 +102,7 @@ impl MatchWorld {
         if game.session.record().recording.is_some() {
             return false;
         }
-        let Some((mut events, digest)) = game.session.confirm_guess(tick, self.local_stay) else {
+        let Some((mut events, digest)) = game.session.confirm_guess(tick) else {
             return false;
         };
         game.report_notices();
@@ -189,14 +189,8 @@ impl MatchWorld {
 impl TestGame {
     /// Step a tick that may be taken back.
     fn guess(&mut self, input: &TickInputs, digest: bool) -> Result {
-        self.session.advance(
-            AdmittedInput::check(input)?,
-            false,
-            CommitPolicy {
-                checkpoints: false,
-                digest,
-            },
-        )?;
+        self.session
+            .advance_guess(AdmittedInput::check(input)?, digest)?;
         let mut committed = self.session.outputs().take();
         // Nothing takes back a scene that has begun: its picture, its music, its menus. It waits for the match's word.
         if matches!(

@@ -27,7 +27,27 @@ pub(super) enum SessionMode {
     #[cfg(feature = "multiplayer")]
     MatchGuest {
         windowed_host: bool,
+        stay: GuestStay,
     },
+}
+
+/// A link may recover the same player after a repair. Losing sight of a
+/// player does not entitle us to the next occupant of that seat.
+#[cfg(feature = "multiplayer")]
+pub(super) enum GuestStay {
+    Unbound,
+    Seated(crate::Player),
+    Waiting(crate::Player),
+}
+
+#[cfg(feature = "multiplayer")]
+impl GuestStay {
+    const fn player(&self) -> Option<crate::Player> {
+        match *self {
+            Self::Unbound => None,
+            Self::Seated(player) | Self::Waiting(player) => Some(player),
+        }
+    }
 }
 
 /// Only a fresh recording can replace a failed cursor. A failure may
@@ -178,13 +198,13 @@ pub(super) mod held;
 #[cfg(all(feature = "dev", feature = "multiplayer"))]
 pub(super) mod network;
 #[cfg(feature = "multiplayer")]
-use super::multiplayer::{MatchScreen, connection::MatchConnection};
+use super::multiplayer::{MatchScreen, SessionState, connection::MatchConnection};
 mod controls;
 use super::recording::state::RecordingState;
 use super::save::SaveCoordinator;
 #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
 use crate::run::input::TickInputs;
-use crate::runtime::{EventBuffers, TripOutputs};
+use crate::runtime::{CommitPolicy, EventBuffers, TripOutputs};
 use controls::InputQueue;
 use {
     super::{input, recording, save, seat},
@@ -197,7 +217,7 @@ pub(super) struct Trip {
     borrower: seat::Borrower,
     world: Box<WorldRun>,
     input: Box<TickInputs>,
-    policy: crate::runtime::CommitPolicy,
+    policy: CommitPolicy,
     outputs: TripOutputs,
 }
 
@@ -216,8 +236,9 @@ impl RunSession {
         &mut self,
         borrower: &seat::Borrower,
         mut input: Box<TickInputs>,
-        policy: crate::runtime::CommitPolicy,
+        digest: bool,
     ) -> Trip {
+        let policy = self.local_policy(digest);
         input.as_mut().clone_from(&self.controls.inputs);
         Trip {
             borrower: borrower.clone(),
@@ -295,8 +316,6 @@ pub(super) struct SessionServices {
 #[cfg(feature = "multiplayer")]
 pub(super) struct MatchState {
     #[cfg(feature = "multiplayer")]
-    pub(super) match_screen: Option<MatchScreen>,
-    #[cfg(feature = "multiplayer")]
     pub(super) connection: MatchConnection,
     #[cfg(feature = "multiplayer")]
     pub(super) match_settings: settings::MatchSettings,
@@ -347,8 +366,6 @@ impl RunSession {
             },
             #[cfg(feature = "multiplayer")]
             network: MatchState {
-                #[cfg(feature = "multiplayer")]
-                match_screen: None,
                 #[cfg(feature = "multiplayer")]
                 connection: MatchConnection::default(),
                 #[cfg(feature = "multiplayer")]
@@ -417,21 +434,37 @@ impl RunSession {
             SessionMode::Trial(_) => Access::Solo,
             SessionMode::MatchHost { listen: true } => Access::MatchListenHost,
             SessionMode::MatchHost { listen: false } => Access::MatchHeadlessHost,
-            SessionMode::MatchGuest { windowed_host } => Access::MatchGuest { windowed_host },
+            SessionMode::MatchGuest { windowed_host, .. } => Access::MatchGuest { windowed_host },
         }
     }
 
     #[cfg(feature = "multiplayer")]
     pub(super) fn host_match(&mut self, listen: bool) {
         self.mode = SessionMode::MatchHost { listen };
+        let state = if listen {
+            SessionState::Hosting {
+                ticket: None,
+                invite: None,
+                players: crate::Players(&self.world().state().players.roster).count(),
+            }
+        } else {
+            SessionState::Playing
+        };
+        self.network.connection.connected(state);
     }
+
+    #[cfg(feature = "multiplayer")]
+    pub(super) const fn hosts_match(&self) -> bool {
+        matches!(self.mode, SessionMode::MatchHost { .. })
+    }
+
     /// Local screens follow the match role, including replicas of a server
     /// that has no window. Solo and rehearsals have no remote host.
     #[cfg(feature = "multiplayer")]
     pub(super) const fn windowed_host(&self) -> bool {
         match self.mode {
             SessionMode::MatchHost { listen } => listen,
-            SessionMode::MatchGuest { windowed_host } => windowed_host,
+            SessionMode::MatchGuest { windowed_host, .. } => windowed_host,
             SessionMode::Solo | SessionMode::Replay(_) => true,
             #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
             SessionMode::Trial(_) => true,
@@ -440,13 +473,87 @@ impl RunSession {
 
     #[cfg(feature = "multiplayer")]
     pub(super) fn join_match(&mut self, windowed_host: bool) {
-        self.mode = SessionMode::MatchGuest { windowed_host };
+        self.mode = SessionMode::MatchGuest {
+            windowed_host,
+            stay: GuestStay::Unbound,
+        };
+        self.network.connection.connected(SessionState::Joining {
+            progress: "Contacting the host",
+        });
     }
+
+    /// A frame sees the player bound on this link, never a later occupant of the seat.
+    #[cfg(feature = "multiplayer")]
+    pub(super) const fn match_screen(&self) -> Option<MatchScreen> {
+        match self.mode {
+            SessionMode::MatchHost { listen: true } => {
+                Some(MatchScreen::Seated(crate::Player::FIRST))
+            }
+            SessionMode::MatchHost { listen: false } => Some(MatchScreen::NoWindow),
+            SessionMode::MatchGuest {
+                stay: GuestStay::Seated(player),
+                ..
+            } => Some(MatchScreen::Seated(player)),
+            SessionMode::MatchGuest { .. } => Some(MatchScreen::Loading),
+            SessionMode::Solo | SessionMode::Replay(_) => None,
+            #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+            SessionMode::Trial(_) => None,
+        }
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(super) const fn screen_save_role(&self) -> crate::save::params::ScreenSaveRole {
+        use crate::save::params::ScreenSaveRole;
+        if !self.windowed_host() {
+            ScreenSaveRole::WindowlessMatch
+        } else if matches!(self.mode, SessionMode::MatchGuest { .. }) {
+            ScreenSaveRole::Guest
+        } else {
+            ScreenSaveRole::Local
+        }
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(super) const fn local_stay(&self) -> Option<crate::Player> {
+        match &self.mode {
+            SessionMode::MatchHost { listen: true } => Some(crate::Player::FIRST),
+            SessionMode::MatchGuest { stay, .. } => stay.player(),
+            _ => None,
+        }
+    }
+
+    /// A fresh link starts without a player, even before its first packet.
+    #[cfg(all(feature = "multiplayer", thrum_play))]
+    pub(super) fn relink_guest(&mut self) {
+        let SessionMode::MatchGuest { stay, .. } = &mut self.mode else {
+            unreachable!("only a guest can replace its link");
+        };
+        *stay = GuestStay::Unbound;
+    }
+
+    /// Bind the first confirmed player. Only the same stay can return on this link.
+    #[cfg(feature = "multiplayer")]
+    pub(super) fn bind_guest(&mut self, slot: Option<usize>) -> Option<crate::Player> {
+        let candidate = slot.and_then(|seat| self.confirmed_player(seat));
+        let SessionMode::MatchGuest { stay, .. } = &mut self.mode else {
+            unreachable!("only a guest can accept a seat from a host");
+        };
+        if let Some(held) = stay.player()
+            && candidate != Some(held)
+        {
+            *stay = GuestStay::Waiting(held);
+            return None;
+        }
+        let player = candidate?;
+        *stay = GuestStay::Seated(player);
+        Some(player)
+    }
+
     #[cfg(all(feature = "multiplayer", thrum_play))]
     pub(super) fn leave_match(&mut self) -> Vec<u64> {
         self.world.attached_mut().stop_prediction();
         self.mode = SessionMode::Solo;
-        self.network.match_screen = None;
+        self.network.connection.return_home();
         self.network.abandon_orders()
     }
 
@@ -598,21 +705,65 @@ impl RunSession {
 }
 
 impl RunSession {
-    pub(super) fn advance(
+    /// A peer handle can step its world. Only a host confirmation can
+    /// authorize a guest profile, and never a guest checkpoint.
+    pub(super) const fn owns_local_saves(&self) -> bool {
+        match self.mode {
+            SessionMode::Solo => true,
+            SessionMode::Replay(_) => false,
+            #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+            SessionMode::Trial(_) => true,
+            #[cfg(feature = "multiplayer")]
+            SessionMode::MatchHost { .. } => true,
+            #[cfg(feature = "multiplayer")]
+            SessionMode::MatchGuest { .. } => false,
+        }
+    }
+
+    const fn local_policy(&self, digest: bool) -> CommitPolicy {
+        CommitPolicy {
+            checkpoints: self.owns_local_saves(),
+            digest,
+        }
+    }
+
+    /// A trace, replay or replica receives an input without owning the
+    /// checkpoint. Only a host can admit a checkpoint along this route.
+    pub(super) fn advance_admitted(
         &mut self,
         input: crate::run::input::AdmittedInput<'_>,
         publish: bool,
-        policy: crate::runtime::CommitPolicy,
     ) -> crate::Result<thrum_core::sim::RuntimeEndpoint> {
+        #[cfg(feature = "multiplayer")]
+        let checkpoints = self.hosts_match();
+        #[cfg(not(feature = "multiplayer"))]
+        let checkpoints = false;
+        let policy = CommitPolicy {
+            checkpoints,
+            digest: false,
+        };
         self.world
             .attached_mut()
             .advance(input, publish, policy, &mut self.outputs)
     }
 
-    pub(super) fn step(
+    #[cfg(feature = "multiplayer")]
+    pub(super) fn advance_guess(
         &mut self,
-        policy: crate::runtime::CommitPolicy,
+        input: crate::run::input::AdmittedInput<'_>,
+        digest: bool,
     ) -> crate::Result<thrum_core::sim::RuntimeEndpoint> {
+        let policy = CommitPolicy {
+            checkpoints: false,
+            digest,
+        };
+        self.world
+            .attached_mut()
+            .advance(input, false, policy, &mut self.outputs)
+    }
+
+    pub(super) fn step(&mut self, digest: bool) -> crate::Result<thrum_core::sim::RuntimeEndpoint> {
+        let policy = self.local_policy(digest);
         let input = crate::run::input::AdmittedInput::check(&self.controls.inputs)?;
         self.world
             .attached_mut()
@@ -620,12 +771,16 @@ impl RunSession {
     }
 
     pub(super) fn replay_next(&mut self) -> crate::Result<bool> {
-        self.world.attached_mut().replay_next(&mut self.outputs)
+        let policy = self.local_policy(false);
+        self.world
+            .attached_mut()
+            .replay_next(policy, &mut self.outputs)
     }
+
     pub(super) fn emit_edit(&mut self) {
         self.world.attached_mut().emit(
             false,
-            crate::runtime::CommitPolicy {
+            CommitPolicy {
                 digest: false,
                 checkpoints: false,
             },
@@ -668,11 +823,8 @@ impl RunSession {
     }
 
     #[cfg(feature = "multiplayer")]
-    pub(super) fn confirm_guess(
-        &mut self,
-        tick: u64,
-        local: Option<crate::Player>,
-    ) -> Option<(EventBuffers, Option<u64>)> {
+    pub(super) fn confirm_guess(&mut self, tick: u64) -> Option<(EventBuffers, Option<u64>)> {
+        let local = self.local_stay();
         let world = self.world.attached();
         let state = world.state_at(tick)?;
         let confirmed = self.network.unconfirmed.confirm(tick)?;
@@ -682,7 +834,7 @@ impl RunSession {
     }
 
     #[cfg(feature = "multiplayer")]
-    pub(super) fn confirmed_player(&self, seat: usize) -> Option<crate::Player> {
+    fn confirmed_player(&self, seat: usize) -> Option<crate::Player> {
         let (state, _) = self
             .network
             .unconfirmed
@@ -692,7 +844,9 @@ impl RunSession {
     }
 
     #[cfg(feature = "multiplayer")]
-    pub(super) fn confirm_match_saves(&mut self, host: bool, local: Option<crate::Player>) {
+    pub(super) fn confirm_match_saves(&mut self) {
+        let host = self.hosts_match();
+        let local = self.local_stay();
         let world = self.world.attached();
         if let Some((state, tick)) = self.network.unconfirmed.confirmed_state(world) {
             self.saves

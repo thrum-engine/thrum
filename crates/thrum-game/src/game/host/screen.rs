@@ -535,7 +535,7 @@ impl TestGame {
     )]
     fn hold_player(&self) -> Option<crate::Player> {
         #[cfg(feature = "multiplayer")]
-        if self.session.network().match_screen.is_some() {
+        if self.session.match_screen().is_some() {
             use crate::game::multiplayer::Pausing;
             let player = self.my_player().ok()?;
             let pausing = self
@@ -659,7 +659,7 @@ impl TestGame {
     #[cfg(feature = "multiplayer")]
     fn tell_of_hit_stop(&mut self) {
         let pause = self.session.world().state().pause.as_ref();
-        if self.session.network().match_screen.is_none()
+        if self.session.match_screen().is_none()
             || self.screens.active().primary().prediction.whole.on()
             || !pause.is_some_and(|pause| pause.still > 0 || pause.stood)
             || !self

@@ -197,7 +197,10 @@ impl RunningGame {
     /// of a host that the match has ended, and a host that this player's seat is free.
     fn return_home(&mut self) -> Result {
         let mut game = match std::mem::replace(self, Self::Switching) {
-            Self::Solo(game) => game,
+            Self::Solo(mut game) => {
+                game.session.network_mut().connection.return_home();
+                game
+            }
             #[cfg(target_os = "macos")]
             Self::Listen(listen) => Box::new(restore_home(listen.session.into_world())?),
             Self::Guest(mut guest) => {
@@ -207,7 +210,6 @@ impl RunningGame {
             }
             Self::Switching => unreachable!("match role is being replaced"),
         };
-        game.session.network_mut().connection.return_home();
         *game
             .screens
             .active_mut()

@@ -1,4 +1,3 @@
-use crate::game::session::SessionMode;
 use thrum_core::{
     WorldEpoch,
     profile::StateBytes,
@@ -11,7 +10,6 @@ use crate::{
     Error, TestGame,
     input::frame::session::{HostOrders, Sample, Wire},
     runtime::AuthorityState,
-    save::params::ScreenSaveRole,
 };
 
 pub(super) fn wire_for(game: &TestGame) -> Wire {
@@ -33,7 +31,6 @@ pub(super) struct MatchWorld {
     pub(super) identity: RuleSetIdentity,
     pub(super) limit: usize,
     pub(super) controller_rules: Option<std::sync::Arc<super::prediction::ControllerRules>>,
-    pub(super) local_stay: Option<crate::Player>,
     pub(super) host_orders: HostOrders,
     profile_send: Option<ProfileSend>,
     pub(super) guesses: super::guesses::Guesses,
@@ -52,25 +49,6 @@ pub(super) enum Role {
     Listen,
     Headless,
     Replica { windowed_host: bool },
-}
-
-impl Role {
-    const fn screen_saves(self) -> ScreenSaveRole {
-        match self {
-            Self::Listen => ScreenSaveRole::Local,
-            Self::Replica {
-                windowed_host: true,
-            } => ScreenSaveRole::Guest,
-            Self::Headless
-            | Self::Replica {
-                windowed_host: false,
-            } => ScreenSaveRole::WindowlessMatch,
-        }
-    }
-
-    const fn is_authority(self) -> bool {
-        !matches!(self, Self::Replica { .. })
-    }
 }
 
 impl MatchWorld {
@@ -95,12 +73,13 @@ impl MatchWorld {
         id: [u8; 16],
         now: u64,
     ) -> Result<Host<Self, Wire>> {
-        let &SessionMode::MatchHost { listen } = self.game.session.mode() else {
+        if !self.is_authority() {
             return Err(Error::invalid(
                 "match host",
                 "a replica cannot host a match",
             ));
-        };
+        }
+        let listen = self.game.session.windowed_host();
         let own = self.settings()?;
         let player_limit = self
             .game
@@ -119,9 +98,19 @@ impl MatchWorld {
         wire_for(&self.game)
     }
 
-    pub(super) fn new(game: TestGame, identity: RuleSetIdentity, limit: usize, role: Role) -> Self {
-        let controller_rules = matches!(role, Role::Replica { .. })
-            .then(|| game.definition.program().controller_rules());
+    pub(super) fn new(
+        mut game: TestGame,
+        identity: RuleSetIdentity,
+        limit: usize,
+        role: Role,
+    ) -> Self {
+        match role {
+            Role::Listen => game.session.host_match(true),
+            Role::Headless => game.session.host_match(false),
+            Role::Replica { windowed_host } => game.session.join_match(windowed_host),
+        }
+        let replica = !game.session.hosts_match();
+        let controller_rules = replica.then(|| game.definition.program().controller_rules());
         let waits = controller_rules
             .as_ref()
             .and_then(|rules| rules.waits().cloned());
@@ -133,33 +122,12 @@ impl MatchWorld {
             controller_rules,
             identity,
             limit,
-            local_stay: matches!(role, Role::Listen).then_some(crate::Player::FIRST),
             host_orders: HostOrders::default(),
             profile_send: None,
             guesses: super::guesses::Guesses::default(),
         };
-        match role {
-            Role::Listen => world.game.session.host_match(true),
-            Role::Headless => world.game.session.host_match(false),
-            Role::Replica { windowed_host } => world.game.session.join_match(windowed_host),
-        }
         world.guesses.waits = waits;
-        world.game.session.network_mut().match_screen = Some(match role {
-            Role::Listen => super::MatchScreen::Seated(0),
-            Role::Headless => super::MatchScreen::NoWindow,
-            Role::Replica { .. } => super::MatchScreen::Loading,
-        });
-        world.game.session.network_mut().connection.state = match role {
-            Role::Listen => super::SessionState::Hosting {
-                ticket: None,
-                invite: None,
-                players: world.game.players().count(),
-            },
-            Role::Headless => super::SessionState::Playing,
-            Role::Replica { .. } => super::SessionState::Joining {
-                progress: "Contacting the host",
-            },
-        };
+        let access = world.game.session.screen_save_role();
         world
             .game
             .screens
@@ -167,12 +135,12 @@ impl MatchWorld {
             .primary_mut()
             .submission
             .match_saves
-            .role = role.screen_saves();
+            .role = access;
         world
             .game
             .session
             .world_mut()
-            .track_prediction(!role.is_authority(), world.controller_rules.is_some());
+            .track_prediction(replica, world.controller_rules.is_some());
         if world.controller_rules.is_some() {
             world
                 .game
@@ -232,7 +200,8 @@ impl MatchWorld {
     pub(super) fn relink(&mut self) {
         self.game.discard_link_orders();
         self.game.lobby_asks_again();
-        self.local_stay = None;
+        self.game.session.relink_guest();
+        self.game.screens.active_mut().primary_mut().player = None;
         self.resend_profile();
     }
 
@@ -243,23 +212,21 @@ impl MatchWorld {
     }
 
     pub(super) fn bind_local(&mut self, slot: Option<usize>) -> Option<crate::Player> {
-        let player = slot.and_then(|seat| self.game.session.confirmed_player(seat));
-        if self.local_stay.is_none() && player.is_some() {
-            self.local_stay = player;
+        let unbound = self.game.session.local_stay().is_none();
+        let player = self.game.session.bind_guest(slot);
+        if unbound && player.is_some() {
             self.profile_send = None;
             self.confirm_owned_saves();
         }
-        player.filter(|player| Some(*player) == self.local_stay)
+        player
     }
 
     pub(super) const fn is_authority(&self) -> bool {
-        matches!(self.game.session.mode(), SessionMode::MatchHost { .. })
+        self.game.session.hosts_match()
     }
 
     fn confirm_owned_saves(&mut self) {
-        self.game
-            .session
-            .confirm_match_saves(self.is_authority(), self.local_stay);
+        self.game.session.confirm_match_saves();
         self.game.report_notices();
     }
 }
@@ -394,14 +361,7 @@ impl MatchWorld {
     fn commit(&mut self, frames: &[InputFrame<Sample>; SLOTS], events: RosterEvents) -> Result {
         #[cfg(feature = "dev")]
         self.game.__dev_pump();
-        let windowed = matches!(
-            self.game.session.mode(),
-            SessionMode::MatchHost { listen: true }
-                | SessionMode::MatchGuest {
-                    windowed_host: true
-                }
-        );
-        self.game.commit_session_input(frames, events, windowed)?;
+        self.game.commit_session_input(frames, events)?;
         // A replica's digest is checked by the client after this step.
         if self.is_authority() {
             self.confirm_owned_saves();
