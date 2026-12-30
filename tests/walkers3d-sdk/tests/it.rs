@@ -1,4 +1,4 @@
-//! The start of the retained timelines of the house and the square, stepped with rewinds, and how a
+//! The start of the retained house, manor and square timelines, stepped with rewinds, and how a
 //! few seconds of the square look.
 
 use thrum::prelude::*;
@@ -8,13 +8,13 @@ use walkers3d_sdk::{
 };
 
 /// Run a scene and hold it against what was retained of it: every tick of the house, and the
-/// checkpoints of the square.
+/// checkpoints of the manor and the square.
 fn as_retained(people: u32, ticks: u32) -> Trace {
     let trace = rehearsal::trace(people, ticks, false).expect("a run");
-    let mut held = 0;
+    let mut required = trace.checkpoints.iter();
     for row in include_str!("../retained/walkers.txt").lines() {
         let words: Vec<_> = row.split_whitespace().collect();
-        let ["slice" | "checkpoint", who, tick, digest] = words[..] else {
+        let [kind @ ("slice" | "checkpoint"), who, tick, digest] = words[..] else {
             continue;
         };
         let tick: u32 = tick.parse().expect("a tick");
@@ -23,9 +23,20 @@ fn as_retained(people: u32, ticks: u32) -> Trace {
         }
         let digest = u64::from_str_radix(digest, 16).expect("a retained digest");
         assert_eq!(trace.timeline[tick as usize - 1], digest, "tick {tick}");
-        held += 1;
+        if kind == "checkpoint" {
+            assert_eq!(
+                required.next(),
+                Some(&(tick, digest)),
+                "checkpoint for {people} at tick {tick}"
+            );
+        }
     }
-    assert!(held >= 2, "nothing is retained of it");
+    assert_eq!(
+        trace.checkpoints.last().map(|&(tick, _)| tick),
+        Some(ticks),
+        "the run must reach its final checkpoint"
+    );
+    assert_eq!(required.next(), None, "missing checkpoint for {people}");
     trace
 }
 
@@ -35,6 +46,13 @@ fn the_house_is_visited_as_it_was_retained_whatever_is_rewound() {
     let seen = trace.witnesses;
     assert_eq!((trace.rewinds, seen.in_walls), (2, 0), "{seen:?}");
     assert!(seen.replays > 0 && seen.raised > 0, "{seen:?}");
+}
+
+#[test]
+fn guards_follow_the_retained_patrol_through_door_releases() {
+    let trace = as_retained(rehearsal::GUARDS, 360);
+    assert_eq!(trace.rewinds, 3);
+    assert_eq!(trace.witnesses.replays, 2);
 }
 
 #[test]

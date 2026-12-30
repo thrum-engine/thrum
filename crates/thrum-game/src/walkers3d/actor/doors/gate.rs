@@ -316,10 +316,21 @@ impl Gates {
             }
             // Whoever is nearer already comes no nearer.
             let was = before.dot(faces);
-            let keeps = (girth + CLEAR).min(was.abs());
+            let room = girth + CLEAR;
+            let keeps = room.min(was.abs());
             let side = if was < 0 { -Num::ONE } else { Num::ONE };
             let is = now.dot(faces) * side;
             if is < keeps {
+                // Past either end the capsule faces a point, not the whole
+                // plane. It may pass the corner without entering the sill.
+                let past = aside - gate.way.half;
+                if past > 0
+                    && is >= 0
+                    && gate.ready_to_approach(size)
+                    && is * is + past * past >= room * room
+                {
+                    continue;
+                }
                 at += faces * (side * (keeps - is));
                 stopped = true;
             }
@@ -413,7 +424,7 @@ impl Gates {
                 how,
             });
         };
-        if gate.admits([comer.girth, comer.height]) {
+        if gate.ready_to_approach([comer.girth, comer.height]) {
             hand.at = None;
             if crossed.far < HOLDS {
                 if door.opens() {
@@ -515,6 +526,17 @@ impl Gates {
 }
 
 impl Gate {
+    /// Set off from arm's length at the usual point of the swing or slide.
+    /// The sill still stops a walker until the opening fits. If the leaf
+    /// stops short, use the actual gap to decide whether to approach.
+    fn ready_to_approach(&self, size: [Num; 2]) -> bool {
+        use thrum_nav::TravelState;
+        match self.portal.travel_state {
+            TravelState::Opening | TravelState::Closing => self.door.is_open(),
+            TravelState::Still | TravelState::Blocked => self.admits(size),
+        }
+    }
+
     fn admits(&self, [radius, height]: [Num; 2]) -> bool {
         self.portal.admits(radius.0, height.0)
     }
@@ -577,3 +599,6 @@ fn sorted(numbers: impl Iterator<Item = u16>) -> Barred {
     numbers.dedup();
     numbers
 }
+
+#[cfg(test)]
+mod tests;

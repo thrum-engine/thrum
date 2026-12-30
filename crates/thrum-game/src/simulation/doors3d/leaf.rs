@@ -41,18 +41,27 @@ pub(super) fn step(
     if rows.is_empty() {
         return Ok(());
     }
-    let mut say = |event| used.send(event);
-    prepare(&mut rows, &mut say);
+    prepare(&mut rows);
     let characters: Vec<Entity> = players
         .iter()
         .filter_map(|player| players.character(player))
         .collect();
     let dt = Seconds::lit(1.0) * tick.dt();
     let wall = |at, part: &Collider3d| level.touching(at, part).any();
+    // Give each order its answer in leaf order, even a refusal by a
+    // resting leaf. Movement reports follow all the orders of this tick.
+    let mut movement = smallvec::SmallVec::<[DoorUsed3d; 4]>::new();
     for row in &mut rows {
-        let Some(reach) = row.reach() else { continue };
-        let near = near(&reach, bodies, &family, &characters);
-        row.turn(&near, &wall, dt, &mut say);
+        if let Some(reach) = row.reach() {
+            let near = near(&reach, bodies, &family, &characters);
+            row.turn(&near, &wall, dt, &mut |event| movement.push(event));
+        }
+        if let Some(answer) = row.answer() {
+            used.send(answer);
+        }
+    }
+    for event in movement {
+        used.send(event);
     }
     for (row, (_, door, at, collider)) in rows.into_iter().zip(leaves.iter_mut()) {
         let placed = row.placement();

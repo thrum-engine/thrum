@@ -300,7 +300,7 @@ impl Door3d {
     /// }
     /// ```
     pub const fn open(&mut self, from: Vec3) {
-        self.asked = Some(Asked::Open {
+        self.ask(Asked::Open {
             from,
             by: None,
             burst: false,
@@ -315,7 +315,7 @@ impl Door3d {
     /// }
     /// ```
     pub const fn shut(&mut self) {
-        self.asked = Some(Asked::Shut { by: None });
+        self.ask(Asked::Shut { by: None });
     }
 
     /// Open it away from a place if it is shut, and shut it if it is not: what a hand does.
@@ -337,7 +337,7 @@ impl Door3d {
     /// fn kick(door: &mut Door3d, me: &Transform3d) { door.burst(me.position); }
     /// ```
     pub const fn burst(&mut self, from: Vec3) {
-        self.asked = Some(Asked::Open {
+        self.ask(Asked::Open {
             from,
             by: None,
             burst: true,
@@ -501,9 +501,34 @@ impl Door3d {
         matches!(self.goes, Goes::Swings(_)).then(|| self.way.sill + self.way.along * out)
     }
 
+    /// The leaf has already started its opening or is waiting to start it.
+    /// In either case asking again must not restart the wait.
+    const fn waiting_to_open(&self) -> bool {
+        self.wanted && !matches!(self.waits, Seconds::ZERO)
+    }
+
+    /// Keep a solid obstruction's pending order until it can start. Somebody
+    /// stepping aside has already heard the opening. A second request in
+    /// either case cancels an intervening shut without announcing it twice.
+    const fn ask(&mut self, order: Asked) {
+        if self.waiting_to_open() {
+            let pending = matches!(self.asked, Some(Asked::Open { burst: false, .. }));
+            if matches!(order, Asked::Open { burst: false, .. }) {
+                if !pending {
+                    self.asked = None;
+                }
+                return;
+            }
+            if pending {
+                self.wanted = false;
+            }
+        }
+        self.asked = Some(order);
+    }
+
     /// Have somebody open it, or force it.
     pub(crate) const fn opened_by(&mut self, who: Entity, from: Vec3, burst: bool) {
-        self.asked = Some(Asked::Open {
+        self.ask(Asked::Open {
             from,
             by: Some(who),
             burst,
@@ -511,7 +536,7 @@ impl Door3d {
     }
 
     pub(crate) const fn shut_by(&mut self, who: Entity) {
-        self.asked = Some(Asked::Shut { by: Some(who) });
+        self.ask(Asked::Shut { by: Some(who) });
     }
 
     /// Keep it from shutting by itself, as somebody is about to come through.
@@ -580,7 +605,7 @@ pub enum DoorUse {
     /// fn knocks(used: &DoorUsed3d) -> bool { used.how == DoorUse::Reached }
     /// ```
     Reached,
-    /// It leaves its frame.
+    /// The opening starts. The leaf can wait for somebody to step aside.
     /// ```
     /// use thrum::prelude::*;
     /// fn creaks(used: &DoorUsed3d) -> bool { used.how == DoorUse::Opened }

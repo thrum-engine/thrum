@@ -34,14 +34,16 @@ const FRAME: Num = num(0.05);
 const DEEP: Num = num(0.45);
 
 /// Settle pairs before either half speaks. Both leaves hear the order before either moves.
-pub(crate) fn prepare(rows: &mut [Row], used: &mut impl FnMut(DoorUsed3d)) {
+pub(crate) fn prepare(rows: &mut [Row]) {
     // One that is new, or was moved by a rule, may be the other half of another, and a pair that comes
     // from a save has other entities than it had.
     if rows.iter().any(|row| row.settled || !row.has_twin(rows)) {
         pair(rows);
     }
     for index in 0..rows.len() {
-        hear(rows, index, used);
+        if let Some(answer) = hear(rows, index) {
+            rows[index].answer = Some(answer);
+        }
     }
 }
 
@@ -72,6 +74,39 @@ pub(crate) struct Row {
     /// Whether where it stands shut is new.
     settled: bool,
     yielded: bool,
+    /// The answer to this leaf’s order, before either half reports movement.
+    answer: Option<Answer>,
+}
+
+enum Answer {
+    /// Confirm only after checking what the first part of the swing would touch.
+    Opening {
+        from: Vec3,
+        by: Option<Entity>,
+    },
+    Heard {
+        how: DoorUse,
+        by: Option<Entity>,
+    },
+}
+
+impl Answer {
+    /// Resolve a delayed opening before either leaf hears a new order. The
+    /// earlier request must never issue a fresh command to the other leaf.
+    fn waiting(door: &mut Door3d) -> Option<Self> {
+        if door.waiting_to_open()
+            && door.share == 0
+            && let Some(Asked::Open {
+                from,
+                by,
+                burst: false,
+            }) = door.asked
+        {
+            door.asked = None;
+            return Some(Self::Opening { from, by });
+        }
+        None
+    }
 }
 
 /// Somebody or something near a leaf.
@@ -120,6 +155,7 @@ impl Row {
                 }
             });
         }
+        let answer = Answer::waiting(&mut door);
         let mut row = Self {
             entity,
             door,
@@ -129,6 +165,7 @@ impl Row {
             size,
             settled,
             yielded,
+            answer,
         };
         if settled {
             row.door.posed = row.own(door.share);
@@ -147,6 +184,18 @@ impl Row {
             whole: self.whole,
             middle: way.sill + Vec3::UP * (way.height / 2),
             radius: way.half * 2 + way.height + 1,
+        })
+    }
+
+    pub(crate) fn answer(&self) -> Option<DoorUsed3d> {
+        let Answer::Heard { by, how } = self.answer.as_ref()? else {
+            return None;
+        };
+        Some(DoorUsed3d {
+            door: self.entity,
+            by: *by,
+            place: self.door.place(),
+            how: *how,
         })
     }
 
@@ -281,8 +330,24 @@ impl Row {
                     break;
                 }
             }
-            if before == 0 && self.door.share > 0 && !self.door.burst {
-                self.say(DoorUse::Opened, used);
+            if let Some(Answer::Opening { from, by }) = self.answer
+                && self.door.wanted
+                && !self.door.burst
+            {
+                // A person steps out of the way or the leaf yields after a
+                // moment. Against a solid the order is still waiting to start.
+                if matches!(stopped, Some(What::Thing | What::Loose)) {
+                    self.door.asked = Some(Asked::Open {
+                        from,
+                        by,
+                        burst: false,
+                    });
+                } else {
+                    self.answer = Some(Answer::Heard {
+                        how: DoorUse::Opened,
+                        by,
+                    });
+                }
             }
             self.door.posed = self.own(self.door.share);
             self.place();
@@ -600,7 +665,7 @@ fn pair(rows: &mut [Row]) {
 }
 
 /// Take in what was asked of one leaf since the last step, which its other half is asked as well.
-fn hear(rows: &mut [Row], index: usize, used: &mut impl FnMut(DoorUsed3d)) {
+fn hear(rows: &mut [Row], index: usize) -> Option<Answer> {
     let twin = rows[index].door.twin;
     let twin = twin.and_then(|twin| rows.binary_search_by_key(&twin, |row| row.entity).ok());
     if std::mem::take(&mut rows[index].door.turned)
@@ -608,31 +673,30 @@ fn hear(rows: &mut [Row], index: usize, used: &mut impl FnMut(DoorUsed3d)) {
     {
         rows[twin].door.locked = rows[index].door.locked;
     }
-    let Some(asked) = rows[index].door.asked.take() else {
-        return;
-    };
+    let asked = rows[index].door.asked.take()?;
+    let mut answer = None;
     let was_shut = !rows[index].door.wanted && rows[index].door.share == 0;
-    let place = rows[index].door.place();
-    let entity = rows[index].entity;
-    let mut say = |by, how| {
-        used(DoorUsed3d {
-            door: entity,
-            by,
-            place,
-            how,
-        });
-    };
-    if let Asked::Open { by, burst, .. } = asked {
+    if let Asked::Open { by, burst, from } = asked {
         if rows[index].door.locked && was_shut && !burst {
-            say(by, DoorUse::Locked);
-            return;
+            return Some(Answer::Heard {
+                how: DoorUse::Locked,
+                by,
+            });
         }
         if burst && !rows[index].door.is_open() {
-            say(by, DoorUse::Burst);
+            answer = Some(Answer::Heard {
+                how: DoorUse::Burst,
+                by,
+            });
+        } else if was_shut {
+            answer = Some(Answer::Opening { from, by });
         }
     }
     for index in [Some(index), twin].into_iter().flatten() {
         let door = &mut rows[index].door;
+        if door.waiting_to_open() && matches!(asked, Asked::Open { burst: false, .. }) {
+            continue;
+        }
         door.waits = Seconds::ZERO;
         door.jammed = false;
         door.stood = Seconds::ZERO;
@@ -656,6 +720,7 @@ fn hear(rows: &mut [Row], index: usize, used: &mut impl FnMut(DoorUsed3d)) {
             }
         }
     }
+    answer
 }
 
 #[cfg(test)]

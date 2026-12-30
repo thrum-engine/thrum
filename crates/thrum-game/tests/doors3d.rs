@@ -33,7 +33,7 @@ enum Asks {
 
 /// Everything that was heard at a door.
 #[derive(Resource, Default)]
-struct Heard(List<(DoorUse, Option<Entity>), 32>);
+struct Heard(List<(DoorUse, Option<Entity>), 32>, Option<Entity>);
 
 /// Somebody a player moves, and which way.
 #[derive(Component, Default)]
@@ -90,6 +90,9 @@ fn push(
 fn hear(used: Events<'_, DoorUsed3d>, mut heard: ResMut<'_, Heard>) {
     for used in used.read() {
         heard.0.push((used.how, used.by));
+        if used.how == DoorUse::Opened {
+            heard.1 = Some(used.door);
+        }
     }
 }
 
@@ -261,6 +264,29 @@ fn a_walker_opens_a_door_and_shuts_it_behind_him() -> Result {
     Ok(())
 }
 
+/// The guard starts forward on the first open tick, whether the leaf swings or slides.
+#[test]
+fn a_walker_resumes_on_the_first_open_tick() -> Result {
+    for kind in [Door3d::swings(), Door3d::slides()] {
+        let mut game = started(&wall(&[0.0]));
+        let front = hang(&mut game, 0.0, &kind);
+        let guard = send(&mut game, SOUTH, NORTH, &Walker3d::new());
+        game.step_until(seconds(6), |game| Ok(!door(game, front).is_shut()))?;
+        assert!(!door(&game, front).is_open());
+        game.step_until(seconds(1), |game| {
+            let open = door(game, front).is_open();
+            let expected = if open {
+                Going::Walking
+            } else {
+                Going::AtDoor(front)
+            };
+            assert_eq!(walker(game, guard).going(), expected, "{kind:?}");
+            Ok(open)
+        })?;
+    }
+    Ok(())
+}
+
 /// He tries a locked door once and takes another. When there is none he stands before it, and goes on
 /// when it is unlocked.
 #[test]
@@ -411,6 +437,37 @@ fn a_crate_behind_a_door_keeps_it_shut() -> Result {
     Ok(())
 }
 
+/// A beam above both walkers stops the swing with about 0.47 m of the doorway clear.
+#[test]
+fn a_stalled_leaf_lets_only_the_narrow_walker_through() -> Result {
+    let mut walls = wall(&[0.0]);
+    walls.push((vec3(-0.237, 1.96, -0.719), vec3(0.08, 0.08, 0.08)));
+    let mut game = started(&walls);
+    let front = hang(&mut game, 0.0, &Door3d::swings().one_way());
+    ask(&mut game, front, Asks::Open(SOUTH));
+    game.step_ticks(180)?;
+    let stalled = door(&game, front);
+    assert!(!stalled.is_shut() && !stalled.is_open(), "{stalled:?}");
+    assert_eq!(heard(&game), [DoorUse::Opened, DoorUse::Blocked]);
+
+    let narrow = Collider3d::capsule(0.18, 1.8).standing().on(PEOPLE);
+    let small = game.spawn((
+        Transform3d::from(SOUTH),
+        narrow,
+        Walker3d::new(),
+        Sent(Some(NORTH)),
+    ))?;
+    arrives(&mut game, small, 600);
+    assert!(at(&game, small).z < -3);
+    game.despawn(small)?;
+
+    let wide = send(&mut game, SOUTH, NORTH, &Walker3d::new());
+    game.step_ticks(500)?;
+    assert_eq!(walker(&game, wide).going(), Going::NoWay);
+    assert!(at(&game, wide).z > 0.3);
+    Ok(())
+}
+
 /// Fixed bodies that make a wall let a leaf out of an opening as wide as itself, as level pieces do. What
 /// stands in its way stops it however near the hinge it is.
 #[test]
@@ -462,6 +519,23 @@ fn a_leaf_leaves_a_frame_of_fixed_bodies() -> Result {
 }
 
 /// Two leaves are one door. Others slide and lift, and each goes only where the level lets it.
+#[test]
+fn the_asked_leaf_reports_a_double_door_opening() -> Result {
+    for asked in [0, 1] {
+        let mut game = started(&[]);
+        let pair = [
+            hang(&mut game, 0.0, &Door3d::swings()),
+            hang(&mut game, 0.9, &Door3d::swings().on_the_right()),
+        ];
+        game.step()?;
+        ask(&mut game, pair[asked], Asks::Open(SOUTH));
+        game.step_ticks(60)?;
+        assert_eq!(heard(&game), [DoorUse::Opened]);
+        assert_eq!(game.resource::<Heard>()?.1, Some(pair[asked]));
+    }
+    Ok(())
+}
+
 #[test]
 fn leaves_pair_slide_lift_and_stop_at_walls() -> Result {
     let mut game = started(&[]);
@@ -778,5 +852,115 @@ fn wall_blocked_swing_reports_one_jam_and_stays_shut() -> Result {
         1
     );
     assert!(!events.contains(&DoorUse::Opened));
+    Ok(())
+}
+
+/// The opening starts when the leaf accepts the order, even if somebody must step aside.
+#[test]
+fn a_person_holds_the_first_step_without_a_second_opening() -> Result {
+    let mut game = started(&[]);
+    let front = hang(&mut game, 0.0, &Door3d::swings().one_way());
+    // Outside the shut leaf, but inside the room it gives a person before moving.
+    let person = game.spawn((Transform3d::at(0, 0, -0.34), body()))?;
+    for change_mind in [false, false, true] {
+        if change_mind {
+            ask(&mut game, front, Asks::Shut);
+        }
+        ask(&mut game, front, Asks::Open(SOUTH));
+        game.step()?;
+        assert!(door(&game, front).is_shut());
+        assert_eq!(heard(&game), [DoorUse::Opened]);
+    }
+    game.despawn(person)?;
+    game.step_ticks(60)?;
+    assert!(door(&game, front).is_open());
+    assert_eq!(heard(&game), [DoorUse::Opened]);
+    Ok(())
+}
+
+/// The crate stops both leaves on the first step. Asking the other half must not start another order.
+#[test]
+fn moving_a_crate_releases_the_original_leaf_request_once() -> Result {
+    let mut game = started(&[]);
+    let quick = Door3d::swings().one_way().takes(seconds(0.025));
+    let left = hang(&mut game, 0.0, &quick);
+    let right = hang(&mut game, 0.9, &quick.on_the_right());
+    let solid = Collider3d::cuboid(1.6, 0.8, 0.9).standing().on(GROUND);
+    let obstacle = game.spawn((Transform3d::at(0.45, 0, -0.48), solid))?;
+    ask(&mut game, right, Asks::Open(SOUTH));
+    game.step()?;
+    ask(&mut game, left, Asks::Open(SOUTH));
+    ask(&mut game, right, Asks::Shut);
+    ask(&mut game, right, Asks::Open(SOUTH));
+    game.step_ticks(120)?;
+    assert!(door(&game, left).is_shut() && door(&game, right).is_shut());
+    assert_eq!(heard(&game), [DoorUse::Blocked]);
+
+    game.set(obstacle, Transform3d::at(0.45, 0, -4))?;
+    game.step()?;
+    assert_eq!(heard(&game), [DoorUse::Blocked, DoorUse::Opened]);
+    assert_eq!(game.resource::<Heard>()?.1, Some(right));
+    game.step_ticks(30)?;
+    assert!(door(&game, left).is_open() && door(&game, right).is_open());
+    assert_eq!(heard(&game), [DoorUse::Blocked, DoorUse::Opened]);
+    Ok(())
+}
+
+/// Orders are heard in leaf order before any leaf reports finishing its movement.
+#[test]
+fn the_opening_is_heard_with_the_other_orders_before_a_shut() -> Result {
+    let mut game = started(&[]);
+    let closing = Door3d::slides().opened().takes(seconds(0.01));
+    let first = hang(&mut game, -6.0, &closing);
+    let plain = hang(&mut game, -2.0, &Door3d::swings());
+    let locked = hang(&mut game, 2.0, &Door3d::swings().locked());
+    let forced = hang(&mut game, 6.0, &Door3d::swings());
+    ask(&mut game, forced, Asks::Burst(SOUTH));
+    ask(&mut game, locked, Asks::Open(SOUTH));
+    ask(&mut game, plain, Asks::Open(SOUTH));
+    ask(&mut game, first, Asks::Shut);
+    game.step()?;
+    assert_eq!(
+        heard(&game),
+        [
+            DoorUse::Opened,
+            DoorUse::Locked,
+            DoorUse::Burst,
+            DoorUse::Shut
+        ]
+    );
+    Ok(())
+}
+
+/// Only the right leaf meets the crate. An order to the left leaf can cancel the wait or leave it alone.
+#[test]
+fn a_waiting_leaf_respects_the_next_order_to_its_twin() -> Result {
+    for cancel in [false, true] {
+        let mut game = started(&[]);
+        let quick = Door3d::swings().one_way().takes(seconds(0.025));
+        let left = hang(&mut game, 0.0, &quick);
+        let right = hang(&mut game, 0.9, &quick.on_the_right());
+        let solid = Collider3d::cuboid(0.7, 0.8, 0.9).standing().on(GROUND);
+        let obstacle = game.spawn((Transform3d::at(0.9, 0, -0.48), solid))?;
+        ask(&mut game, right, Asks::Open(SOUTH));
+        game.step()?;
+        assert!(door(&game, left).is_open() && door(&game, right).is_shut());
+
+        let order = if cancel {
+            Asks::Shut
+        } else {
+            Asks::Open(SOUTH)
+        };
+        ask(&mut game, left, order);
+        game.set(obstacle, Transform3d::at(0.9, 0, -4))?;
+        game.step_ticks(30)?;
+        if cancel {
+            assert!(door(&game, left).is_shut() && door(&game, right).is_shut());
+        } else {
+            assert!(door(&game, left).is_open() && door(&game, right).is_open());
+            assert_eq!(heard(&game), [DoorUse::Opened]);
+            assert_eq!(game.resource::<Heard>()?.1, Some(right));
+        }
+    }
     Ok(())
 }
