@@ -14,13 +14,17 @@ use self::{
     wheel::{Ground, Springs, Turning},
 };
 use super::{
-    BodyEntry, BodyStep, LevelInput, Settings, StepError,
-    islands::join,
-    solver::{Motion, Rates},
+    constraint::{Motion, Rates},
+    groups::{Active, join},
+    input::{LevelInput, Settings, StepError},
+    joints::Apart,
+    ranks::Ranks,
 };
 use crate::{
-    Body, BodyKind, Car, CarEntry, CarReading, ContactPartner, Contacts, Turn, Wish,
-    body::BodyShape, joint::TAU,
+    Body, BodyEntry, BodyKind, Car, CarEntry, CarReading, ContactPartner, Contacts, Turn, Wish,
+    body::{BodyShape, Stillness},
+    contacts::Pieces,
+    joint::TAU,
 };
 
 /// How much further than a car's way looks its wheels look for ground, in metres.
@@ -115,17 +119,17 @@ fn driven<'a>(settings: &Settings, body: &'a Body, carried: Carried) -> Driven<'
     }
 }
 
-impl BodyStep {
+impl Cars {
     /// Put the cars in identity order, find their bodies and refuse one that cannot be.
-    pub(super) fn order_cars(&mut self, cars: &[CarEntry]) -> Result<(), StepError> {
-        let links = &mut self.cars.links;
+    pub(super) fn order(&mut self, ranks: &Ranks, cars: &[CarEntry]) -> Result<(), StepError> {
+        let links = &mut self.links;
         links.clear();
         for (index, CarEntry { id, car }) in cars.iter().enumerate() {
             car.check().map_err(|_| StepError::Car(*id))?;
-            let rank = self.ids.binary_search(id).ok();
+            let rank = ranks.ids().binary_search(id).ok();
             links.push(Link {
                 index,
-                rank: rank.filter(|&rank| self.dynamic[rank]),
+                rank: rank.filter(|&rank| ranks.dynamic()[rank]),
             });
         }
         links.sort_unstable_by_key(|link| cars[link.index].id);
@@ -141,7 +145,10 @@ impl BodyStep {
     /// it stands on moves or is gone. A car sleeps in one island with what it stands on. Returns
     /// whether any car is not as the last step left it.
     pub(super) fn wake_cars(
-        &mut self,
+        &self,
+        active: &Active<'_>,
+        pieces: &Pieces,
+        parents: &mut [usize],
         cars: &[CarEntry],
         contacts: &Contacts,
         stirred: &mut Vec<usize>,
@@ -150,19 +157,19 @@ impl BodyStep {
         let mut kept = contacts.cars.iter().peekable();
         let mut gone = |id: StableId, stirred: &mut Vec<usize>| {
             changed = true;
-            if let Ok(rank) = self.ids.binary_search(&id)
-                && self.asleep[rank]
+            if let Ok(rank) = active.ranks.ids().binary_search(&id)
+                && active.asleep[rank]
             {
                 stirred.push(rank);
             }
         };
-        for link in &self.cars.links {
+        for link in &self.links {
             let entry = &cars[link.index];
             while let Some(was) = kept.next_if(|kept| kept.id < entry.id) {
                 gone(was.id, stirred);
             }
             let was = kept.next_if(|kept| kept.id == entry.id);
-            let Some(rank) = link.rank.filter(|&rank| self.asleep[rank]) else {
+            let Some(rank) = link.rank.filter(|&rank| active.asleep[rank]) else {
                 continue;
             };
             if was != Some(entry) {
@@ -170,17 +177,17 @@ impl BodyStep {
             }
             for on in entry.car.wheels.iter().filter_map(|wheel| wheel.on) {
                 let under = match on {
-                    ContactPartner::Body(id) => self.ids.binary_search(&id).ok(),
+                    ContactPartner::Body(id) => active.ranks.ids().binary_search(&id).ok(),
                     ContactPartner::LevelPiece(piece) => {
-                        if !self.surroundings.pieces.has(piece) {
+                        if !pieces.has(piece) {
                             stirred.push(rank);
                         }
                         continue;
                     }
                 };
                 match under {
-                    Some(under) if self.asleep[under] => join(&mut self.parents, rank, under),
-                    Some(under) if self.waves[under] == 0 => {}
+                    Some(under) if active.asleep[under] => join(parents, rank, under),
+                    Some(under) if active.waves[under] == 0 => {}
                     _ => stirred.push(rank),
                 }
             }
@@ -191,35 +198,32 @@ impl BodyStep {
         changed
     }
 
-    /// Whether a car's body moves in this tick.
-    fn is_driven(&self, rank: usize) -> bool {
-        self.waves[rank] != 0
-    }
-
     /// Find the sleeping bodies that the wheels of a moving car are about to stand on.
     pub(super) fn find_run_over(
         &self,
+        active: &Active<'_>,
+        apart: &Apart,
         settings: &Settings,
         bodies: &[BodyEntry],
         cars: &[CarEntry],
         struck: &mut Vec<usize>,
     ) {
-        if !self.asleep.contains(&true) {
+        if !active.asleep.contains(&true) {
             return;
         }
-        for link in &self.cars.links {
-            let Some(rank) = link.rank.filter(|&rank| self.is_driven(rank)) else {
+        for link in &self.links {
+            let Some(rank) = link.rank.filter(|&rank| active.waves[rank] != 0) else {
                 continue;
             };
-            let body = &bodies[self.order[rank]].body;
+            let body = &bodies[active.ranks.order()[rank]].body;
             let (goes, widen) = (body.linear * settings.tick, widened(settings, body));
             for fitted in fit(&cars[link.index].car, body, lowest(body.shape())) {
                 let axes = fitted.axes(body.centre(), &Motion::new(body));
                 let (min, max) = fitted.bounds(&axes, goes, widen);
-                self.index.visit_bounds(min, max, |slot| {
-                    let under = self.placement.slot_ranks[slot as usize];
-                    let sensor = bodies[self.order[under]].body.sensor;
-                    if self.asleep[under] && !sensor && !self.is_apart(rank, under) {
+                active.ranks.index().visit_bounds(min, max, |slot| {
+                    let under = active.ranks.placement().slot_ranks[slot as usize];
+                    let sensor = bodies[active.ranks.order()[under]].body.sensor;
+                    if active.asleep[under] && !sensor && !apart.contains(rank, under) {
                         struck.push(under);
                     }
                 });
@@ -227,23 +231,17 @@ impl BodyStep {
         }
     }
 
-    /// Whether a joint holds two bodies apart from each other's shapes.
-    fn is_apart(&self, a: usize, b: usize) -> bool {
-        let pair = (a.min(b), a.max(b));
-        self.joints.apart.binary_search(&pair).is_ok()
-    }
-
     /// How the bodies that a car stood on move, on the whole.
-    fn carried(&self, bodies: &[BodyEntry], car: &Car) -> Carried {
+    fn carried(ranks: &Ranks, bodies: &[BodyEntry], car: &Car) -> Carried {
         let mut sum = Carried::default();
         let mut down = 0;
         for wheel in car.wheels.iter().filter(|wheel| wheel.on.is_some()) {
             down += 1;
             if let Some(ContactPartner::Body(id)) = wheel.on
-                && let Ok(rank) = self.ids.binary_search(&id)
-                && bodies[self.order[rank]].body.kind() != BodyKind::Static
+                && let Ok(rank) = ranks.ids().binary_search(&id)
+                && bodies[ranks.order()[rank]].body.kind() != BodyKind::Static
             {
-                let body = &bodies[self.order[rank]].body;
+                let body = &bodies[ranks.order()[rank]].body;
                 let arm = wheel.point - body.centre();
                 sum.linear = sum.linear + body.linear + body.angular.cross(arm);
                 sum.angular = sum.angular + body.angular;
@@ -260,34 +258,36 @@ impl BodyStep {
     }
 
     /// Set to work every car whose body moves, and gather what its wheels may stand on.
-    pub(super) fn start_cars(
+    pub(super) fn prepare(
         &mut self,
+        active: &Active<'_>,
+        apart: &Apart,
+        motions: &[Motion],
         settings: &Settings,
         bodies: &[BodyEntry],
         cars: &[CarEntry],
         level: Option<LevelInput<'_>>,
-    ) {
-        let mut work = std::mem::take(&mut self.cars);
-        work.live.clear();
-        work.near.clear();
-        for link in &work.links {
-            let Some(rank) = link.rank.filter(|&rank| self.is_driven(rank)) else {
+    ) -> usize {
+        self.live.clear();
+        self.near.clear();
+        for link in &self.links {
+            let Some(rank) = link.rank.filter(|&rank| active.waves[rank] != 0) else {
                 continue;
             };
             let mut car = cars[link.index].car;
-            let body = &bodies[self.order[rank]].body;
-            let driven = driven(settings, body, self.carried(bodies, &car));
+            let body = &bodies[active.ranks.order()[rank]].body;
+            let driven = driven(settings, body, Self::carried(active.ranks, bodies, &car));
             let (shove, asked) = drive(&mut car, &driven);
             car.wish = Wish::default();
             let widen = widened(settings, body);
-            let near = &mut work.near;
+            let near = &mut self.near;
             let wheels = asked.map(|asked| {
-                let axes = asked.fitted.axes(body.centre(), &self.motions[rank]);
+                let axes = asked.fitted.axes(body.centre(), &motions[rank]);
                 let bounds = asked
                     .fitted
                     .bounds(&axes, body.linear * settings.tick, widen);
                 let first = near.len();
-                self.gather_ground(bodies, rank, level, bounds, near);
+                Self::gather_ground(active.ranks, apart, bodies, rank, level, bounds, near);
                 Turning {
                     rank,
                     centre: body.centre(),
@@ -298,7 +298,7 @@ impl BodyStep {
             for wheel in &mut car.wheels {
                 wheel.load = N::ZERO;
             }
-            work.live.push(Live {
+            self.live.push(Live {
                 index: link.index,
                 rank,
                 car,
@@ -306,13 +306,13 @@ impl BodyStep {
                 wheels,
             });
         }
-        self.stats.cars = work.live.len();
-        self.cars = work;
+        self.live.len()
     }
 
     /// Gather the level and the bodies in a box, but for the car's own body.
     fn gather_ground(
-        &self,
+        ranks: &Ranks,
+        apart: &Apart,
         bodies: &[BodyEntry],
         rank: usize,
         level: Option<LevelInput<'_>>,
@@ -325,7 +325,7 @@ impl BodyStep {
                 let ground = |shape| Ground {
                     shape,
                     on: ContactPartner::LevelPiece(level.piece_id(id.piece)),
-                    rank: self.order.len(),
+                    rank: ranks.order().len(),
                     centre: Vector3::ZERO,
                     slick: slick(level.material(id.piece).friction),
                 };
@@ -344,14 +344,14 @@ impl BodyStep {
                 }
             });
         }
-        self.index.visit_bounds(min, max, |slot| {
+        ranks.index().visit_bounds(min, max, |slot| {
             let slot = slot as usize;
-            let under = self.placement.slot_ranks[slot];
-            let body = &bodies[self.order[under]].body;
-            if under != rank && !body.sensor && !self.is_apart(rank, under) {
+            let under = ranks.placement().slot_ranks[slot];
+            let body = &bodies[ranks.order()[under]].body;
+            if under != rank && !body.sensor && !apart.contains(rank, under) {
                 near.push(Ground {
-                    shape: self.placement.colliders[slot].shape,
-                    on: ContactPartner::Body(self.ids[under]),
+                    shape: ranks.placement().colliders[slot].shape,
+                    on: ContactPartner::Body(ranks.ids()[under]),
                     rank: under,
                     centre: body.centre(),
                     slick: slick(body.friction),
@@ -361,15 +361,14 @@ impl BodyStep {
     }
 
     /// Read what each car did in the tick.
-    pub(super) fn read_cars(&mut self, settings: &Settings) {
-        let mut work = std::mem::take(&mut self.cars);
-        for live in &mut work.live {
+    pub(super) fn read(&mut self, ranks: &Ranks, motions: &[Motion], settings: &Settings) {
+        for live in &mut self.live {
             let car = &mut live.car;
             for wheel in &mut car.wheels {
                 wheel.load = wheel.load / settings.tick;
             }
-            let motion = &self.motions[live.rank];
-            let carried = self.carried_after(car);
+            let motion = &motions[live.rank];
+            let carried = Self::carried_after(ranks, motions, car);
             let own = motion.turn.unrotate(motion.linear - carried);
             let (ahead, right) = (-own.z, own.x);
             let moves = own.length() > N::ONE;
@@ -379,19 +378,18 @@ impl BodyStep {
                 ..read_gear(car, ahead)
             };
         }
-        self.cars = work;
     }
 
     /// How fast what a car stands on goes as the tick ends.
-    fn carried_after(&self, car: &Car) -> Vector3 {
+    fn carried_after(ranks: &Ranks, motions: &[Motion], car: &Car) -> Vector3 {
         let mut sum = Vector3::ZERO;
         let mut down = 0;
         for wheel in &car.wheels {
             down += i32::from(wheel.on.is_some());
             if let Some(ContactPartner::Body(id)) = wheel.on
-                && let Ok(rank) = self.ids.binary_search(&id)
+                && let Ok(rank) = ranks.ids().binary_search(&id)
             {
-                sum = sum + self.motions[rank].linear;
+                sum = sum + motions[rank].linear;
             }
         }
         if down == 0 {
@@ -403,42 +401,52 @@ impl BodyStep {
 
     /// Join the islands of the cars and what they stand on, and keep awake a car on something that
     /// moves by itself, or on its roof and about to be rolled back.
-    pub(super) fn join_driven(&mut self) {
-        for live in &self.cars.live {
+    pub(super) fn join_driven(
+        &self,
+        ranks: &Ranks,
+        waves: &[u8],
+        still: &mut [Option<Stillness>],
+        parents: &mut [usize],
+    ) {
+        for live in &self.live {
             if live.car.is_rolled_back() {
-                self.still[live.rank] = None;
+                still[live.rank] = None;
             }
             for wheel in &live.car.wheels {
                 let Some(ContactPartner::Body(id)) = wheel.on else {
                     continue;
                 };
-                let Ok(under) = self.ids.binary_search(&id) else {
+                let Ok(under) = ranks.ids().binary_search(&id) else {
                     continue;
                 };
-                if self.dynamic[under] {
-                    join(&mut self.parents, live.rank, under);
-                } else if self.waves[under] != 0 {
-                    self.still[live.rank] = None;
+                if ranks.dynamic()[under] {
+                    join(parents, live.rank, under);
+                } else if waves[under] != 0 {
+                    still[live.rank] = None;
                 }
             }
         }
     }
 
     /// Give back the cars as the step leaves them, with a copy of each that sleeps.
-    pub(super) fn commit_cars(&mut self, cars: &mut [CarEntry], contacts: &mut Contacts) {
-        let work = &mut self.cars;
-        for live in &work.live {
+    pub(super) fn commit(
+        &mut self,
+        asleep: &[bool],
+        cars: &mut [CarEntry],
+        contacts: &mut Contacts,
+    ) {
+        for live in &self.live {
             cars[live.index].car = live.car;
         }
-        work.next_kept.clear();
-        for link in &work.links {
+        self.next_kept.clear();
+        for link in &self.links {
             let entry = &mut cars[link.index];
-            if link.rank.is_some_and(|rank| self.asleep[rank]) {
+            if link.rank.is_some_and(|rank| asleep[rank]) {
                 entry.car.wish = Wish::default();
-                work.next_kept.push(*entry);
+                self.next_kept.push(*entry);
             }
         }
-        std::mem::swap(&mut contacts.cars, &mut work.next_kept);
+        std::mem::swap(&mut contacts.cars, &mut self.next_kept);
     }
 }
 

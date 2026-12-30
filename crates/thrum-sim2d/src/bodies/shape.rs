@@ -340,7 +340,7 @@ impl Hull {
     pub(super) fn of(
         shape: &BodyShape,
         centre: Vector,
-        rotation: super::Rotation,
+        rotation: super::math::Rotation,
         origin: Vector,
     ) -> Option<Self> {
         let mut hull = Self {

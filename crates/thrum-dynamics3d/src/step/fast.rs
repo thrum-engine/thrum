@@ -1,25 +1,22 @@
 //! Bodies that cover more ground in a tick than the gap before them.
 //!
-//! A contact is found before its two shapes meet, so that the solver can stop them at the
-//! surface and no wall is too thin. Found from where the tick starts, though, it is a plane
-//! through the nearest corner, and a ball thrown past the corner of a crate would strike a plane
-//! that is not there. So a pair whose gap the tick would close is swept: it gets the contact of
-//! the place where it meets, or none if it passes.
-//!
 //! The sweep knows nothing of a body's spin, which can carry a corner through a thin wall, nor of
 //! the speed that a blow gives it in the middle of the tick. So after the solve the way that each
 //! body really went is looked at again, and one stops where the middle of a part would go through
 //! something. If that something moved, the body is carried along on the side it came from.
 use thrum_core::{profile::Number as N, sim::Crew};
-use thrum_sim3d::{ContactManifold, Shape, SweepGap, Vector3, contact_manifold, ray, sweep};
+use thrum_sim3d::{Shape, Vector3, ray};
 
 use super::{
-    BodyEntry, BodyStep, SLOP, SPECULATIVE, Settings,
+    constraint::{Constraint, Motion},
+    input::{SLOP, SPECULATIVE},
+    joints::Apart,
+    pairs::Pairs,
+    ranks::Ranks,
     seams::Surface,
-    solver::Motion,
     touch::{Given, Search, surfaces_along},
 };
-use crate::{Body, BodyKind};
+use crate::BodyEntry;
 
 /// How far the middle of a part goes in a tick before what stands in its way is looked for, as a
 /// share of the largest ball that the part holds.
@@ -32,108 +29,6 @@ const SUNK: N = N::literal(0.5);
 const TURNS_SLOWLY: N = N::literal(0.25);
 /// Most times the bodies are gone over, since a body that is held can meet another.
 const HOLDS: u32 = 4;
-/// Most of a shape's width that is taken off it to sweep it.
-const SLIM: N = N::literal(0.5);
-
-/// A contact, and how far the first shape moves before the two meet.
-pub(super) struct Meeting {
-    pub(super) manifold: ContactManifold,
-    pub(super) shift: Vector3,
-}
-
-impl Meeting {
-    /// The contact with each gap measured from where the tick starts.
-    pub(super) fn at_start(&self) -> ContactManifold {
-        let mut manifold = self.manifold;
-        let closing = self.shift.dot(manifold.normal);
-        for point in &mut manifold.points[..usize::from(manifold.count)] {
-            point.separation = point.separation + closing;
-        }
-        manifold
-    }
-}
-
-/// How far a body would go this tick and for a time past its end, if it met nothing.
-pub(super) fn travel(body: &Body, settings: &Settings, past: N) -> Vector3 {
-    let mut motion = body.linear;
-    if body.kind() == BodyKind::Dynamic {
-        let (force, _) = body.applied();
-        let push = force * body.inverse_mass() + settings.gravity * body.gravity_scale;
-        motion = motion + push * settings.tick;
-    }
-    motion * (settings.tick + past)
-}
-
-/// The contact between two shapes within `margin` of each other, the first moving by `motion`
-/// this tick as the second sees it. None when they pass each other.
-///
-/// `judge` corrects a found contact for what stands around the second shape, given the first
-/// where the contact was found.
-pub(super) fn meet(
-    first: Shape,
-    second: Shape,
-    margin: N,
-    motion: Vector3,
-    judge: impl Fn(ContactManifold, Shape) -> ContactManifold,
-) -> Option<Meeting> {
-    let find = |first: Shape| {
-        let found = contact_manifold(first, second, margin).ok()?;
-        Some(judge(found, first)).filter(|manifold| !manifold.is_empty())
-    };
-    let manifold = find(first)?;
-    let standing = Meeting {
-        manifold,
-        shift: Vector3::ZERO,
-    };
-    let gap = manifold
-        .points()
-        .iter()
-        .map(|point| point.separation)
-        .fold(margin, N::min);
-    if gap <= SPECULATIVE || motion.dot(manifold.normal) <= gap {
-        return Some(standing);
-    }
-    // A sweep that the world's edge refuses says nothing, so the contact stands.
-    let Ok(swept) = sweep(slim(first), motion, second, SweepGap::Tolerance) else {
-        return Some(standing);
-    };
-    let shift = motion * swept?.fraction;
-    find(first.translated(shift)).map(|manifold| Meeting { manifold, shift })
-}
-
-/// A shape less the gap at which a sweep stops, so that it stops where the whole shape touches
-/// and lets through one that passes by a hair.
-fn slim(shape: Shape) -> Shape {
-    let gap = SweepGap::Tolerance.units();
-    let slimmed = |width: N| width - gap.min(width * SLIM);
-    match shape {
-        Shape::Sphere { center, radius } => Shape::Sphere {
-            center,
-            radius: slimmed(radius),
-        },
-        Shape::Capsule { ends, radius } => Shape::Capsule {
-            ends,
-            radius: slimmed(radius),
-        },
-        Shape::Cuboid { center, half_edges } => Shape::Cuboid {
-            center,
-            half_edges: half_edges.map(|edge| {
-                let width = edge.length();
-                edge * (slimmed(width) / width)
-            }),
-        },
-        Shape::Hull { hull, center, axes } => {
-            let width = shape.inner_radius();
-            Shape::Hull {
-                hull,
-                center,
-                axes: axes.map(|axis| axis * (slimmed(width) / width)),
-            }
-        }
-        Shape::Triangle { .. } => shape,
-    }
-}
-
 /// The middle of a shape and the radius of the largest ball about it that the shape holds.
 fn heart(shape: Shape) -> (Vector3, N) {
     match shape {
@@ -196,33 +91,87 @@ struct Stop {
     parting: N,
 }
 
-impl BodyStep {
-    /// Stop each body where the middle of one of its parts would go through something.
-    pub(super) fn hold_hearts(&mut self, crew: &Crew, given: &Given<'_>) {
-        self.hearts.clear();
-        self.hearts.extend(
-            self.placement
+/// Reusable tests of fast crossings. Each tick refreshes the middle of every part.
+#[derive(Default)]
+pub(super) struct Hearts {
+    /// The middle of each part, by slot, and the radius of the largest ball about it in the part.
+    cores: Vec<(Vector3, N)>,
+    /// Whether each body, by rank, starts the tick deep in something.
+    sunk: Vec<bool>,
+    near: Vec<Surface>,
+}
+
+impl Hearts {
+    pub(super) fn hold(
+        &mut self,
+        crew: &Crew,
+        given: &Given<'_>,
+        ranks: &Ranks,
+        apart: &Apart,
+        pairs: &mut Pairs,
+        motions: &mut [Motion],
+        contacts: &[Constraint],
+    ) {
+        self.cores.clear();
+        self.cores.extend(
+            ranks
+                .placement()
                 .colliders
                 .iter()
                 .map(|part| heart(part.shape)),
         );
-        self.note_sunk();
+        self.note_sunk(ranks, contacts);
+        let mut crossing = Crossings {
+            scratch: self,
+            ranks,
+            pairs,
+            motions,
+        };
+        crossing.hold(crew, given, apart);
+    }
+
+    /// Mark the bodies that start the tick deep in something.
+    fn note_sunk(&mut self, ranks: &Ranks, contacts: &[Constraint]) {
+        self.sunk.clear();
+        self.sunk.resize(ranks.order().len(), false);
+        for contact in contacts {
+            let separations = contact.points().iter().map(|point| point.separation);
+            let depth = -separations.fold(N::ZERO, N::min);
+            if depth <= SLOP {
+                continue;
+            }
+            for rank in [contact.ranks.0, contact.ranks.1] {
+                if rank < ranks.order().len() {
+                    let hearts = &self.cores[ranks.part_range(rank)];
+                    self.sunk[rank] |= hearts.iter().any(|&(_, radius)| depth > radius * SUNK);
+                }
+            }
+        }
+    }
+}
+
+/// Solved motion may be shortened or carried along, but starting geometry stays fixed.
+struct Crossings<'a> {
+    scratch: &'a mut Hearts,
+    ranks: &'a Ranks,
+    pairs: &'a mut Pairs,
+    motions: &'a mut [Motion],
+}
+
+impl Crossings<'_> {
+    /// Stop each body where the middle of one of its parts would go through something.
+    fn hold(&mut self, crew: &Crew, given: &Given<'_>, apart: &Apart) {
         for _ in 0..HOLDS {
             // A body that was carried along in the last pass may have met others.
-            self.find_missed(crew, given.bodies);
-            // What moves for certain comes before what stands, so a body pressed between the two
-            // stays in front of what stands.
-            self.supports.sort_unstable_by_key(|&(part, support)| {
-                let rank = self.placement.slot_ranks[support];
-                let stands = given.bodies[self.order[rank]].body.kind() == BodyKind::Static;
-                (stands, part, support)
-            });
+            self.pairs
+                .find_missed(crew, self.ranks, apart, self.motions, given.bodies);
+            self.pairs.order_supports(self.ranks, given.bodies);
             let mut held = false;
-            for at in 0..self.pairs.len() {
-                held |= self.keep_apart(given.bodies, self.pairs[at]);
+            for at in 0..self.pairs.dynamic().len() {
+                held |= self.keep_apart(given.bodies, self.pairs.dynamic()[at]);
             }
-            for at in 0..self.supports.len() {
-                held |= self.keep_apart(given.bodies, self.supports[at]);
+            for at in 0..self.pairs.supports().len() {
+                held |= self.keep_apart(given.bodies, self.pairs.supports()[at]);
             }
             held |= self.hold_at_level(given);
             if !held {
@@ -231,41 +180,22 @@ impl BodyStep {
         }
     }
 
-    /// Mark the bodies that start the tick deep in something.
-    fn note_sunk(&mut self) {
-        self.sunk.clear();
-        self.sunk.resize(self.order.len(), false);
-        for contact in &self.constraints {
-            let separations = contact.points().iter().map(|point| point.separation);
-            let depth = -separations.fold(N::ZERO, N::min);
-            if depth <= SLOP {
-                continue;
-            }
-            for rank in [contact.ranks.0, contact.ranks.1] {
-                if rank < self.order.len() {
-                    let hearts = &self.hearts[self.part_range(rank)];
-                    self.sunk[rank] |= hearts.iter().any(|&(_, radius)| depth > radius * SUNK);
-                }
-            }
-        }
-    }
-
     /// How far the middle of a part goes before what stands in its way is looked for.
     fn unwatched(&self, slot: usize) -> N {
-        if self.sunk[self.placement.slot_ranks[slot]] {
+        if self.scratch.sunk[self.ranks.placement().slot_ranks[slot]] {
             N::ZERO
         } else {
-            self.hearts[slot].1 * HEART
+            self.scratch.cores[slot].1 * HEART
         }
     }
 
     /// Stop the lighter of two bodies if the middle of a part of either went through a part of
     /// the other. Returns whether it did.
     fn keep_apart(&mut self, bodies: &[BodyEntry], (a, b): (usize, usize)) -> bool {
-        let ranks = [a, b].map(|slot| self.placement.slot_ranks[slot]);
+        let ranks = [a, b].map(|slot| self.ranks.placement().slot_ranks[slot]);
         let unwatched = self.unwatched(a).min(self.unwatched(b));
         // `find_missed` has left in the margins how far each body went.
-        if self.margins[ranks[0]] + self.margins[ranks[1]] <= unwatched {
+        if self.pairs.margins()[ranks[0]] + self.pairs.margins()[ranks[1]] <= unwatched {
             return false;
         }
         let mass = |rank: usize| self.motions[rank].inverse_mass;
@@ -277,7 +207,7 @@ impl BodyStep {
         if mass(light.1) == N::ZERO {
             return false;
         }
-        let shape = |slot: usize| self.placement.colliders[slot].shape;
+        let shape = |slot: usize| self.ranks.placement().colliders[slot].shape;
         let ways = [light, heavy].map(|(_, rank)| self.way(bodies, rank));
         let stop = self
             .crossing(light.0, &ways[0], shape(heavy.0), &ways[1].seen())
@@ -304,13 +234,14 @@ impl BodyStep {
             centre: Vector3::ZERO,
             motion: Motion::FIXED,
         };
-        let (mut near, mut held) = (std::mem::take(&mut self.near), false);
-        for rank in 0..self.order.len() {
-            if !self.motions[rank].is_pushed() || given.bodies[self.order[rank]].body.sensor {
+        let (mut near, mut held) = (std::mem::take(&mut self.scratch.near), false);
+        for rank in 0..self.ranks.order().len() {
+            if !self.motions[rank].is_pushed() || given.bodies[self.ranks.order()[rank]].body.sensor
+            {
                 continue;
             }
-            for slot in self.part_range(rank) {
-                let (middle, radius) = self.hearts[slot];
+            for slot in self.ranks.part_range(rank) {
+                let (middle, radius) = self.scratch.cores[slot];
                 let way = self.way(given.bodies, rank);
                 let path = way.carry(middle) - middle;
                 if path.length() <= self.unwatched(slot) {
@@ -329,19 +260,19 @@ impl BodyStep {
                 for &Surface { shape, .. } in &near {
                     let way = self.way(given.bodies, rank);
                     if let Some(stop) = self.crossing(slot, &way, shape, &still) {
-                        self.stop(rank, self.order.len(), &stop);
+                        self.stop(rank, self.ranks.order().len(), &stop);
                         held = true;
                     }
                 }
             }
         }
-        self.near = near;
+        self.scratch.near = near;
         held
     }
 
     /// Where the middle of a part goes through a shape that goes its own way.
     fn crossing(&self, slot: usize, way: &Way, shape: Shape, other: &Way) -> Option<Stop> {
-        let (middle, radius) = self.hearts[slot];
+        let (middle, radius) = self.scratch.cores[slot];
         let end = way.carry(middle);
         // The way of the middle as the other sees it, which stands where the tick starts.
         let path = other.trace(end) - middle;
@@ -370,7 +301,7 @@ impl BodyStep {
         let push = stop.normal * (stop.parting.min(N::ZERO) / (shares[0] + shares[1]));
         let body = &mut self.motions[light];
         body.moved = body.moved + stop.back;
-        self.margins[light] = self.margins[light] + stop.back.length();
+        self.pairs.lengthen(light, stop.back.length());
         body.linear = body.linear - push * shares[0];
         let other = &mut self.motions[heavy];
         other.linear = other.linear + push * shares[1];
@@ -378,7 +309,7 @@ impl BodyStep {
 
     fn way(&self, bodies: &[BodyEntry], rank: usize) -> Way {
         Way {
-            centre: bodies[self.order[rank]].body.centre(),
+            centre: bodies[self.ranks.order()[rank]].body.centre(),
             motion: self.motions[rank],
         }
     }

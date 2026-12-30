@@ -5,10 +5,10 @@ use super::clip::{
     CandidatePoint, ClipPoly, ClipVertex, MAX_CLIP_VERTS, clip_polygon_against_plane,
     clip_segment_against_plane, reduce_to_four,
 };
+use super::contact::{ContactManifold, ManifoldPoint, pack_feature, single_point_manifold};
 use super::cuboid::LocalBox;
 use super::solid::MAX_SOLID_VERTS;
-use super::{ContactManifold, ManifoldPoint, pack_feature, single_point_manifold};
-use crate::{QueryError, Shape, Vector3, convex::Solid, n, shape::validate_point};
+use crate::{QueryError, Shape, Vector3, domain::validate_point, vector::n};
 
 /// Feature identity of a triangle's or quad's face, as the other routines give it.
 const FACE_FEATURE: u16 = 6;
@@ -76,7 +76,7 @@ pub fn face_contact_manifold(
             face.polygon::<MAX_CLIP_VERTS>(cuboid.face_quad(axis, sign), origin, margin)
         }
         Shape::Hull { .. } => {
-            let solid = Solid::new(shape, origin);
+            let solid = shape.solid(origin);
             let Some((_, nearest, _)) = solid.facing(face.normal) else {
                 return Ok(ContactManifold::default());
             };

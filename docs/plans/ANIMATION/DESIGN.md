@@ -20,7 +20,7 @@ for `thrum-asset-gpu/src/skin/`.
 | `skin/`, `thrum-asset-gpu/src/skin.rs` | Drawing: which animals need a pose, palettes, the far crowd, motion vectors |
 | `tests/clearing` | The scene to look at: gaits, a ground course, activities, a herd, a human, a ragdoll overlay |
 
-**What the world publishes.** `Published` (`animation/lib.rs`) is one entity on one tick: position, heading, look
+**What the world publishes.** `Published` (`animation/motion.rs`) is one entity on one tick: position, heading, look
 target, activity, stance and support. Support is `Ground`, `Air`, or `Held` for a bird on a perch or somebody being
 carried. An activity or stance is a `Label`, the hash of a name.
 

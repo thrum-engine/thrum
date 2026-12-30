@@ -5,8 +5,8 @@ use super::clip::{
     CandidatePoint, ClipPoly, ClipVertex, MAX_CLIP_VERTS, clip_polygon_against_plane,
     closest_segment_segment, reduce_to_four,
 };
-use super::{ContactManifold, ManifoldPoint, pack_feature};
-use crate::{Vector3, hull::box_axes, n};
+use super::contact::{ContactManifold, ManifoldPoint, pack_feature};
+use crate::{Vector3, hull::box_axes, vector::n};
 
 #[derive(Clone, Copy)]
 pub(super) struct LocalBox {

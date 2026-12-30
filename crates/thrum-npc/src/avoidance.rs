@@ -16,7 +16,7 @@ use thrum_sim3d::Vector3;
 use crate::{
     BodyMover, Neighbour, NeighbourPass, NpcError, SteeringOutput,
     edges::{Edge, EdgeKind, EdgeSource},
-    n,
+    math::n,
     plane::P,
 };
 

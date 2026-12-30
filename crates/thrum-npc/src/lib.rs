@@ -11,6 +11,7 @@ mod crowd;
 mod edges;
 mod error;
 mod holds;
+mod math;
 mod mover;
 mod neighbours;
 mod pass_order;
@@ -26,8 +27,8 @@ pub use avoidance::{
 };
 pub use choice::{
     About, Cadence, Candidate, Choice, Commitment, Consideration, Curve, Mind, Names, OptionId,
-    Reason, Scored, Scoring, Shape, ThinkCounter, ThinkView, Wake, Why, compensate, think,
-    think_tiered,
+    Reason, Scored, Scoring, Shape, ThinkCounter, Wake, Why, compensate,
+    pass::{ThinkView, think, think_tiered},
 };
 pub use crowd::{Crowd, EASE, Held, Moved, Obstacle, Share, Stance, Walker};
 pub use edges::{Edge, EdgeKind, EdgeList, EdgeSource, edge_distance};
@@ -62,11 +63,13 @@ pub use routine::{
     think_with_routine_and_holds, think_with_routine_and_memory, think_with_routine_tiered,
     why_and_doing_lines, why_and_doing_with_overlay_lines,
 };
+pub use senses::pass::{
+    CustomSenseTest, NeighbourResolver2d, NeighbourResolver3d, Observer2d, Observer3d, SenseCounts,
+    SensePass, SenseState, SenseTarget2d, SenseTarget3d, SenseWorld2d, SenseWorld3d,
+};
 pub use senses::{
-    CustomSense, CustomSenseTest, HearingEntry, Memory, MemoryConfig, NeighbourResolver2d,
-    NeighbourResolver3d, Noise, Observer2d, Observer3d, Percept, PerceptId, PerceptNote, Proximity,
-    SenseCounts, SenseKind, SensePass, SenseState, SenseTarget2d, SenseTarget3d, SenseWorld2d,
-    SenseWorld3d, Senses, Sight, ToldPercept,
+    CustomSense, HearingEntry, Memory, MemoryConfig, Noise, Percept, PerceptId, PerceptNote,
+    Proximity, SenseKind, Senses, Sight, ToldPercept,
 };
 pub use smart::{
     ClaimEnd, ClaimEnded, ClaimRequests, Entity, Find, Found, MAX_SPOTS, Owner, Pose, Spot,
@@ -82,37 +85,3 @@ pub use tiers::{
     ItineraryWait, KeepAwake, Tier, TierConfig, TierCounts, TierEvent, TierInput, TierPass,
     TierState, TierTick, WakeReason, evaluate_itinerary, step_itinerary_one_tick,
 };
-
-use thrum_core::profile::{Number, StateEncode};
-use thrum_sim3d::Vector3;
-
-fn n(value: i32) -> Number {
-    Number::from_i32(value)
-}
-
-/// Unit vector, or none for the zero vector or one too short to give a direction.
-fn unit(vector: Vector3) -> Option<Vector3> {
-    let scale = vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
-    if scale == Number::ZERO || !scale.is_finite() {
-        return None;
-    }
-    let scaled = vector / scale;
-    Some(scaled / scaled.dot(scaled).sqrt())
-}
-
-/// Scale a vector down to a length, leaving a shorter one as it is.
-fn clamp_length(vector: Vector3, limit: Number) -> Vector3 {
-    let length = vector.length();
-    if length <= limit {
-        return vector;
-    }
-    match unit(vector) {
-        // Shrink by one part in a million so rounding never lands above the limit.
-        Some(direction) => direction * (limit * shrink()),
-        None => Vector3::ZERO,
-    }
-}
-
-fn shrink() -> Number {
-    Number::ONE - Number::ONE / n(1 << 20)
-}

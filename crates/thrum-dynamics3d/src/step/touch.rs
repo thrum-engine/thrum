@@ -5,13 +5,18 @@ use thrum_core::{profile::Number as N, sim::Crew};
 use thrum_sim3d::{ContactManifold, FixedPrimitive, Shape, Vector3};
 
 use super::{
-    BodyEntry, BodyStep, LevelInput, SPECULATIVE, Settings, Share, StepError,
-    fast::{meet, travel},
+    constraint::{Constraint, ContactInput, Motion, Rates},
+    groups::Active,
+    input::SPECULATIVE,
+    input::{LevelInput, Settings, StepError},
+    pairs::{Pairs, Share},
+    ranks::Ranks,
+    report::StepStats,
     seams::{Surface, SurfaceId, settle_on_surface},
-    solver::{Constraint, ContactInput, Rates},
+    sweep::{meet, travel},
 };
 use crate::{
-    Body, BodyKind,
+    Body, BodyEntry, BodyKind,
     contacts::{ContactKey, Contacts},
 };
 
@@ -36,7 +41,7 @@ pub(super) struct Given<'a> {
     pub(super) level: Option<LevelInput<'a>>,
 }
 
-/// Two shapes that touch, `a` before `b`, as [`BodyStep::touch`] needs them.
+/// Two shapes that touch, `a` before `b`, as [`Query::touch`] needs them.
 struct Touch {
     key: ContactKey,
     ranks: (usize, usize),
@@ -49,28 +54,53 @@ struct Touch {
     shifts: (Vector3, Vector3),
 }
 
-impl BodyStep {
+/// Reusable contact work in canonical order, independent of the worker partition.
+#[derive(Default)]
+pub(super) struct Narrow {
+    /// The contacts of every share: the key, the share, and the place in it.
+    found: Vec<(ContactKey, usize, usize)>,
+    constraints: Vec<Constraint>,
+}
+
+impl Narrow {
+    pub(super) fn constraints(&self) -> &[Constraint] {
+        &self.constraints
+    }
+    pub(super) fn constraints_mut(&mut self) -> &mut [Constraint] {
+        &mut self.constraints
+    }
     /// Build this tick's contact constraints in canonical key order, each starting from the
     /// impulses its points kept.
     pub(super) fn find_contacts(
         &mut self,
+        candidates: &mut Pairs,
+        active: &Active<'_>,
+        motions: &[Motion],
+        stats: &mut StepStats,
         crew: &Crew,
         given: &Given<'_>,
         contacts: &Contacts,
     ) -> Result<(), StepError> {
-        let (pairs, bodies) = (self.pairs.len(), self.order.len());
-        let pair_shares = pairs.div_ceil(PAIRS);
+        let (pair_count, bodies) = (candidates.dynamic().len(), active.ranks.order().len());
+        let pair_shares = pair_count.div_ceil(PAIRS);
         let shares = pair_shares + bodies.div_ceil(STANDING);
-        self.share_out(crew, shares, |step, at, share| {
+        let done = candidates.share_out(crew, shares, |pairs, at, share| {
+            let query = Query {
+                ranks: active.ranks,
+                waves: active.waves,
+                pairs,
+                motions,
+            };
+
             if let Some(at) = at.checked_sub(pair_shares) {
                 let ranks = at * STANDING..bodies.min((at + 1) * STANDING);
-                step.touch_surfaces(given, ranks, share);
+                query.touch_surfaces(given, ranks, share);
             } else {
-                let own = at * PAIRS..pairs.min((at + 1) * PAIRS);
-                step.touch_pairs(given, own, share);
+                let own = at * PAIRS..pair_count.min((at + 1) * PAIRS);
+                query.touch_pairs(given, own, share);
             }
         });
-        self.gather_contacts();
+        self.gather_contacts(done, stats);
 
         let count = u32::try_from(self.constraints.len()).expect("constraint count fits u32");
         if count > given.settings.max_contact_pairs {
@@ -84,31 +114,57 @@ impl BodyStep {
     }
 
     /// Put the contacts that each share found in the order of their keys.
-    fn gather_contacts(&mut self) {
+    fn gather_contacts(&mut self, shares: &[Share], stats: &mut StepStats) {
         self.found.clear();
-        for (at, share) in self.shares.iter().enumerate() {
+        for (at, share) in shares.iter().enumerate() {
             let own = share.constraints.iter().enumerate();
             self.found
                 .extend(own.map(|(place, contact)| (contact.key, at, place)));
-            self.stats.pairs += share.tests;
-            self.stats.manifold_tests += share.tests;
+            stats.pairs += share.tests;
+            stats.manifold_tests += share.tests;
         }
         self.found.sort_unstable_by_key(|&(key, ..)| key);
         self.constraints.clear();
         let found = self.found.iter();
         self.constraints
-            .extend(found.map(|&(_, at, place)| self.shares[at].constraints[place]));
+            .extend(found.map(|&(_, at, place)| shares[at].constraints[place]));
     }
 
+    /// Start each contact point from the impulses the same features ended the last tick with.
+    fn carry_impulses(&mut self, contacts: &Contacts) {
+        let mut kept = contacts.entries.iter().peekable();
+        for contact in &mut self.constraints {
+            while kept.next_if(|entry| entry.key < contact.key).is_some() {}
+            let Some(entry) = kept.next_if(|entry| entry.key == contact.key) else {
+                continue;
+            };
+            contact.carry(entry.kept());
+        }
+    }
+}
+
+/// The immutable geometry and motions a worker can observe for one search.
+struct Query<'a> {
+    ranks: &'a Ranks,
+    waves: &'a [u8],
+    pairs: &'a Pairs,
+    motions: &'a [Motion],
+}
+
+impl Query<'_> {
     /// The contacts between two bodies that both give way, for these of the pairs.
     fn touch_pairs(&self, given: &Given<'_>, pairs: Range<usize>, share: &mut Share) {
-        for &(a, b) in &self.pairs[pairs] {
-            let ranks = (self.placement.slot_ranks[a], self.placement.slot_ranks[b]);
-            let shapes = (
-                self.placement.colliders[a].shape,
-                self.placement.colliders[b].shape,
+        for &(a, b) in &self.pairs.dynamic()[pairs] {
+            let ranks = (
+                self.ranks.placement().slot_ranks[a],
+                self.ranks.placement().slot_ranks[b],
             );
-            let margin = SPECULATIVE + self.margins[ranks.0] + self.margins[ranks.1];
+            let shapes = (
+                self.ranks.placement().colliders[a].shape,
+                self.ranks.placement().colliders[b].shape,
+            );
+            let margin =
+                SPECULATIVE + self.pairs.margins()[ranks.0] + self.pairs.margins()[ranks.1];
             share.tests += 1;
             let motion = self.travel(given, ranks.0) - self.travel(given, ranks.1);
             if let Some(meeting) = meet(shapes.0, shapes.1, margin, motion, |found, _| found) {
@@ -132,29 +188,30 @@ impl BodyStep {
     /// join between two of them as if they were one, whichever kinds they are.
     fn touch_surfaces(&self, given: &Given<'_>, ranks: Range<usize>, share: &mut Share) {
         let mut near = std::mem::take(&mut share.near);
-        let first_slot = self.placement.starts[ranks.start];
+        let first_slot = self.ranks.placement().starts[ranks.start];
         let mut next_support = self
-            .supports
+            .pairs
+            .supports()
             .partition_point(|&(slot, _)| slot < first_slot);
         for rank in ranks {
-            let entry = &given.bodies[self.order[rank]];
+            let entry = &given.bodies[self.ranks.order()[rank]];
             if self.waves[rank] == 0 || entry.body.kind() != BodyKind::Dynamic {
                 continue;
             }
-            for slot in self.part_range(rank) {
-                let part = self.placement.colliders[slot].shape;
+            for slot in self.ranks.part_range(rank) {
+                let part = self.ranks.placement().colliders[slot].shape;
                 near.clear();
                 if let Some(level) = given.level.filter(|_| !entry.body.sensor) {
                     let search = Search::of(&entry.body, given.settings, self.travel(given, rank));
                     surfaces_along(&level, part, &search, &mut near);
                 }
-                while let Some(&(part_slot, support)) = self.supports.get(next_support)
+                while let Some(&(part_slot, support)) = self.pairs.supports().get(next_support)
                     && part_slot <= slot
                 {
                     if part_slot == slot {
                         near.push(Surface {
                             id: SurfaceId::Body { slot: support },
-                            shape: self.placement.colliders[support].shape,
+                            shape: self.ranks.placement().colliders[support].shape,
                             piece: 0,
                         });
                     }
@@ -176,14 +233,14 @@ impl BodyStep {
         near: &[Surface],
         share: &mut Share,
     ) {
-        let rank = self.placement.slot_ranks[slot];
+        let rank = self.ranks.placement().slot_ranks[slot];
         let surface = near[at];
         share.tests += 1;
-        let mut margin = SPECULATIVE + self.margins[rank];
+        let mut margin = SPECULATIVE + self.pairs.margins()[rank];
         let mut motion = self.travel(given, rank);
         if let SurfaceId::Body { slot } = surface.id {
-            let support = self.placement.slot_ranks[slot];
-            margin = margin + self.margins[support];
+            let support = self.ranks.placement().slot_ranks[slot];
+            margin = margin + self.pairs.margins()[support];
             motion = motion - self.travel(given, support);
         }
         let Some(meeting) = meet(part, surface.shape, margin, motion, |found, part| {
@@ -194,7 +251,7 @@ impl BodyStep {
         let (manifold, shift) = (meeting.at_start(), meeting.shift);
         let touch = match surface.id {
             SurfaceId::Level { piece, primitive } => {
-                let owner = self.placement.slots[slot];
+                let owner = self.ranks.placement().slots[slot];
                 Touch {
                     key: ContactKey::level_primitive(
                         owner.body_id,
@@ -202,7 +259,7 @@ impl BodyStep {
                         piece,
                         primitive,
                     ),
-                    ranks: (rank, self.order.len()),
+                    ranks: (rank, self.ranks.order().len()),
                     shapes: (part, surface.shape),
                     piece: surface.piece,
                     manifold,
@@ -211,7 +268,7 @@ impl BodyStep {
             }
             SurfaceId::Body { slot: support } if slot < support => Touch {
                 key: self.slot_key(slot, support),
-                ranks: (rank, self.placement.slot_ranks[support]),
+                ranks: (rank, self.ranks.placement().slot_ranks[support]),
                 shapes: (part, surface.shape),
                 piece: 0,
                 manifold,
@@ -219,7 +276,7 @@ impl BodyStep {
             },
             SurfaceId::Body { slot: support } => Touch {
                 key: self.slot_key(support, slot),
-                ranks: (self.placement.slot_ranks[support], rank),
+                ranks: (self.ranks.placement().slot_ranks[support], rank),
                 shapes: (surface.shape, part),
                 piece: 0,
                 manifold: manifold.flipped(),
@@ -236,14 +293,17 @@ impl BodyStep {
             return Vector3::ZERO;
         }
         travel(
-            &given.bodies[self.order[rank]].body,
+            &given.bodies[self.ranks.order()[rank]].body,
             given.settings,
             given.rates.h,
         )
     }
 
     fn slot_key(&self, a: usize, b: usize) -> ContactKey {
-        let (a, b) = (self.placement.slots[a], self.placement.slots[b]);
+        let (a, b) = (
+            self.ranks.placement().slots[a],
+            self.ranks.placement().slots[b],
+        );
         ContactKey::body_part(a.body_id, a.part_id, b.body_id, b.part_id)
     }
 
@@ -253,7 +313,7 @@ impl BodyStep {
         }
         // Centre, fall, friction and bounce of each side. The level is the rank past the last.
         let side = |rank: usize| {
-            let Some(&index) = self.order.get(rank) else {
+            let Some(&index) = self.ranks.order().get(rank) else {
                 let level = given.level.expect("a level contact comes from the level");
                 let made = level.material(touch.piece);
                 return (
@@ -284,19 +344,7 @@ impl BodyStep {
         };
         share
             .constraints
-            .push(Constraint::new(&input, &self.motions, given.rates));
-    }
-
-    /// Start each contact point from the impulses the same features ended the last tick with.
-    fn carry_impulses(&mut self, contacts: &Contacts) {
-        let mut kept = contacts.entries.iter().peekable();
-        for contact in &mut self.constraints {
-            while kept.next_if(|entry| entry.key < contact.key).is_some() {}
-            let Some(entry) = kept.next_if(|entry| entry.key == contact.key) else {
-                continue;
-            };
-            contact.carry(entry.kept());
-        }
+            .push(Constraint::new(&input, self.motions, given.rates));
     }
 }
 

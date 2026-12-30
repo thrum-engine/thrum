@@ -59,7 +59,7 @@ impl P {
             return self;
         }
         self.unit().map_or(Self::ZERO, |direction| {
-            direction * (limit * crate::shrink())
+            direction * (limit * crate::math::shrink())
         })
     }
 }

@@ -1,40 +1,23 @@
 //! Crossing and gate execution inside route-following steps (`GoTo`, `ClaimAndGo`, `Pursue`).
 
-use crate::{BaseMover, Entity, Holds, Memory, SteeringWant, Want};
+use crate::{BaseMover, Holds, Memory, SteeringWant, Want};
+
+use super::context::{
+    ActInput, ActState, EndingContext, LeafTick, about_place, call_ending_fn, effective_carried,
+    effective_held_body, ending_context, resolve_told_target,
+};
+use super::lookup::{resolve_step_at, resolve_step_by_slots, resolve_step_from};
+use super::outbox::{ActOutbox, DefaultCrossingRequest, NoiseRequest, OpenGateRequest};
 
 use super::{
     cursor::{ActiveCrossing, ActiveRoutine, CrossingKind, FrameState, SideStack},
-    exec::{
-        ActInput, ActOutbox, ActState, EndingContext, LeafTick, NoiseRequest, about_place,
-        call_ending_fn, effective_carried, effective_held_body, ending_context, resolve_step_at,
-        resolve_step_by_slots, resolve_step_from, resolve_told_target,
-    },
     side::close_side_if_active,
     types::{
         CustomStepCtx, Ending, FailReason, Repeat, RoutineId, RoutineSet, Step, StepKind,
         StepOutcome, StepView,
     },
-    wants::{NavGate, NavGateId, NavLink, RouteStatus},
+    wants::{NavGate, NavLink, RouteStatus},
 };
-
-/// Request emitted every tick a step is crossing a nav link by the default straight-line crossing.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DefaultCrossingRequest {
-    /// Character crossing the link.
-    pub character: Entity,
-    /// Link with its near and far ends.
-    pub link: NavLink,
-}
-
-/// One-shot request emitted when a character stands at a shut nav gate with no declared gate
-/// routine.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct OpenGateRequest {
-    /// Character asking for the gate to be opened.
-    pub character: Entity,
-    /// Gate to open.
-    pub gate: NavGateId,
-}
 
 /// Result of checking / stepping an active crossing or gate inside a route-following leaf step.
 pub(super) enum CrossingTick {

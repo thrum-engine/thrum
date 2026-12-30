@@ -15,8 +15,13 @@
 use thrum_core::profile::Number as N;
 use thrum_sim3d::Vector3;
 
-use super::{BodyEntry, BodyStep, Settings};
-use crate::{BodyKind, BodyShape, PartShape, Riding};
+use super::{
+    constraint::{Constraint, Motion},
+    groups::Active,
+    input::Settings,
+    joints::Joints,
+};
+use crate::{BodyEntry, BodyKind, BodyShape, PartShape, Riding};
 
 /// The least upright that a surface can be and carry what is on it: 60 degrees from level.
 const FLOOR: N = N::literal(0.5);
@@ -26,7 +31,7 @@ const ROW: usize = 4;
 
 /// The moving floor under a body.
 #[derive(Clone, Copy)]
-pub(super) struct Floor {
+struct Floor {
     /// Its contact, among the tick's constraints.
     contact: usize,
     /// How fast it goes where the body stands, and where the body will be half-way through the tick,
@@ -43,7 +48,7 @@ pub(super) struct Floor {
 
 /// How hard the last tick left a body pressed on the floors under it.
 #[derive(Clone, Copy, Default)]
-pub(super) struct Loads {
+struct Loads {
     moving: N,
     other: N,
 }
@@ -71,31 +76,46 @@ fn brought(floor: Vector3, own: Vector3) -> Vector3 {
     floor * (own.dot(floor) / square).clamp(N::ZERO, N::ONE)
 }
 
-impl BodyStep {
+/// Floor support and pressure by rank, reused between ticks.
+#[derive(Default)]
+pub(super) struct Floors {
+    floors: Vec<Option<Floor>>,
+    loads: Vec<Loads>,
+}
+
+impl Floors {
     /// Find the moving floor under each body, and give a round one what its floor gained.
-    pub(super) fn ride(&mut self, settings: &Settings, bodies: &[BodyEntry]) {
+    pub(super) fn ride(
+        &mut self,
+        active: &Active<'_>,
+        motions: &mut [Motion],
+        constraints: &mut [Constraint],
+        settings: &Settings,
+        bodies: &[BodyEntry],
+    ) {
+        let order = active.ranks.order();
         self.floors.clear();
-        self.floors.resize(self.order.len(), None);
+        self.floors.resize(order.len(), None);
         let fall = settings.gravity.length();
         let moves = |&index: &usize| {
             let body = &bodies[index].body;
             body.kind() == BodyKind::Kinematic && !body.rests()
         };
         let rode = |&index: &usize| bodies[index].body.rides != Vector3::ZERO;
-        if fall <= N::ZERO || !self.order.iter().any(|index| moves(index) || rode(index)) {
+        if fall <= N::ZERO || !order.iter().any(|index| moves(index) || rode(index)) {
             return;
         }
         let up = settings.gravity * (-N::ONE / fall);
-        let mut loads = std::mem::take(&mut self.loads);
+        let loads = &mut self.loads;
         loads.clear();
-        loads.resize(self.order.len(), Loads::default());
-        for (at, contact) in self.constraints.iter().enumerate() {
+        loads.resize(order.len(), Loads::default());
+        for (at, contact) in constraints.iter().enumerate() {
             let (a, b) = contact.ranks();
             for (rank, under, out) in [(a, b, -N::ONE), (b, a, N::ONE)] {
-                let Some(&index) = self.order.get(rank) else {
+                let Some(&index) = order.get(rank) else {
                     continue;
                 };
-                if self.waves[rank] == 0
+                if active.waves[rank] == 0
                     || bodies[index].body.kind() != BodyKind::Dynamic
                     || contact.normal.dot(up) * out < FLOOR
                 {
@@ -103,14 +123,14 @@ impl BodyStep {
                 }
                 let (middle, load) = contact.bears();
                 let load = load.max(N::ZERO);
-                let kind = self.order.get(under).map(|&index| &bodies[index].body);
+                let kind = order.get(under).map(|&index| &bodies[index].body);
                 let Some(deck) = kind.filter(|body| body.kind() == BodyKind::Kinematic) else {
                     loads[rank].other = loads[rank].other.max(load);
                     continue;
                 };
                 if self.floors[rank].is_none() || load > loads[rank].moving {
                     loads[rank].moving = load;
-                    let motion = &self.motions[under];
+                    let motion = &motions[under];
                     let arm = middle - deck.centre();
                     let velocity = motion.point_velocity(arm);
                     let half = settings.tick / N::from_i32(2);
@@ -129,15 +149,15 @@ impl BodyStep {
             let Some(floor) = &mut self.floors[rank] else {
                 continue;
             };
-            let body = &bodies[self.order[rank]].body;
+            let body = &bodies[order[rank]].body;
             if body.riding == Riding::Free || body.is_upright() || !is_round(body.shape()) {
                 continue;
             }
-            let contact = &mut self.constraints[floor.contact];
+            let contact = &mut constraints[floor.contact];
             let normal = contact.normal;
             let along = |v: Vector3| v - normal * v.dot(normal);
             let whole = along(floor.ahead);
-            let motion = &mut self.motions[rank];
+            let motion = &mut motions[rank];
             let mut given = if load.moving <= N::ZERO && body.rides == Vector3::ZERO {
                 brought(whole, motion.linear)
             } else {
@@ -165,18 +185,24 @@ impl BodyStep {
             floor.gave = floor.given;
             floor.takes = true;
         }
-        self.loads = loads;
     }
 
     /// Take out of what each floor gave its body what a wall, another body or a joint held back.
-    pub(super) fn hold_carried(&mut self, bodies: &[BodyEntry]) {
+    pub(super) fn hold_carried(
+        &mut self,
+        order: &[usize],
+        motions: &[Motion],
+        constraints: &[Constraint],
+        joints: &Joints,
+        bodies: &[BodyEntry],
+    ) {
         if self.floors.iter().all(Option::is_none) {
             return;
         }
         for _ in 0..ROW {
             let mut held = false;
-            for at in 0..self.constraints.len() {
-                let contact = &self.constraints[at];
+            for at in 0..constraints.len() {
+                let contact = &constraints[at];
                 let points = contact.points().iter();
                 let push = points.fold(N::ZERO, |sum, point| sum + point.total_impulse);
                 if push <= N::ZERO {
@@ -187,20 +213,18 @@ impl BodyStep {
                 for (rank, by, out) in [(a, b, -push), (b, a, push)] {
                     let floor = self.floors.get(rank).copied().flatten();
                     if floor.is_some_and(|floor| floor.takes && floor.contact != at) {
-                        let goes = self.goes(by, place, bodies);
-                        held |= self.hold(rank, normal * out, goes);
+                        let goes = self.goes(order, motions, by, place, bodies);
+                        held |= self.hold(motions, constraints, rank, normal * out, goes);
                     }
                 }
             }
-            for at in 0..self.joints.count() {
-                let ((a, b), pull) = self.joints.pull(at);
+            for at in 0..joints.count() {
+                let ((a, b), pull) = joints.pull(at);
                 for (rank, by, pull) in [(a, b, -pull), (b, a, pull)] {
-                    let place = self
-                        .order
-                        .get(rank)
-                        .map(|&index| bodies[index].body.centre());
-                    let goes = self.goes(by, place.unwrap_or(Vector3::ZERO), bodies);
-                    held |= self.hold(rank, pull, goes);
+                    let place = order.get(rank).map(|&index| bodies[index].body.centre());
+                    let goes =
+                        self.goes(order, motions, by, place.unwrap_or(Vector3::ZERO), bodies);
+                    held |= self.hold(motions, constraints, rank, pull, goes);
                 }
             }
             if !held {
@@ -210,8 +234,15 @@ impl BodyStep {
     }
 
     /// How fast something goes at a place, or is taken along by the floor under it.
-    fn goes(&self, rank: usize, place: Vector3, bodies: &[BodyEntry]) -> Vector3 {
-        let Some(&index) = self.order.get(rank) else {
+    fn goes(
+        &self,
+        order: &[usize],
+        motions: &[Motion],
+        rank: usize,
+        place: Vector3,
+        bodies: &[BodyEntry],
+    ) -> Vector3 {
+        let Some(&index) = order.get(rank) else {
             return Vector3::ZERO;
         };
         let body = &bodies[index].body;
@@ -220,24 +251,31 @@ impl BodyStep {
                 if floor.takes {
                     floor.given
                 } else {
-                    brought(floor.given, self.motions[rank].linear)
+                    brought(floor.given, motions[rank].linear)
                 }
             });
         }
-        self.motions[rank].point_velocity(place - body.centre())
+        motions[rank].point_velocity(place - body.centre())
     }
 
     /// Hold back a body that something going this fast pushed against the way its floor goes, by no
     /// more than the push. Says whether that took anything from it.
-    fn hold(&mut self, rank: usize, push: Vector3, goes: Vector3) -> bool {
+    fn hold(
+        &mut self,
+        motions: &[Motion],
+        constraints: &[Constraint],
+        rank: usize,
+        push: Vector3,
+        goes: Vector3,
+    ) -> bool {
         let Some(floor) = self.floors.get_mut(rank).and_then(Option::as_mut) else {
             return false;
         };
         if !floor.takes {
             return false;
         }
-        let normal = self.constraints[floor.contact].normal;
-        let along = (push - normal * push.dot(normal)) * self.motions[rank].inverse_mass;
+        let normal = constraints[floor.contact].normal;
+        let along = (push - normal * push.dot(normal)) * motions[rank].inverse_mass;
         let size = along.length();
         if size <= N::ZERO {
             return false;
@@ -254,9 +292,9 @@ impl BodyStep {
 
     /// How fast the floor that a body ends the tick on takes it along, or zero for one that stands
     /// still or for no floor.
-    pub(super) fn rides(&self, rank: usize) -> Vector3 {
+    pub(super) fn rides(&self, constraints: &[Constraint], rank: usize) -> Vector3 {
         let floor = self.floors.get(rank).copied().flatten();
-        let floor = floor.filter(|floor| self.constraints[floor.contact].pushed());
+        let floor = floor.filter(|floor| constraints[floor.contact].pushed());
         floor.map_or(Vector3::ZERO, |floor| floor.given)
     }
 }

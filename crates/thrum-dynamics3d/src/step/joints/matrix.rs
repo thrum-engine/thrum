@@ -14,7 +14,7 @@ use std::{collections::BTreeSet, ops::Range};
 
 use thrum_core::profile::Number as N;
 
-use super::super::solver::{Motion, Row};
+use super::super::constraint::{Motion, Row};
 use super::rows::{Live, Slot};
 
 type Block = [[N; 6]; 6];

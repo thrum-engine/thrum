@@ -1,6 +1,79 @@
 use thrum_core::profile::Number;
 
-use super::{MAX_MOVE_CONTACTS, MAX_MOVE_LEGS, MoveContact, MoveLeg, Vector3};
+use super::settings::Surface;
+use crate::{PrimitiveId, Vector3};
+
+/// Maximum number of returned contacts. Initial contacts take precedence.
+pub const MAX_MOVE_CONTACTS: usize = 16;
+
+/// Maximum number of returned path legs, including a final rest.
+pub const MAX_MOVE_LEGS: usize = 12;
+
+/// Identity of the struck primitive. Fixed primitives precede indexes on ties.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MoveTarget {
+    /// A fixed piece and, for a mesh or heightfield, its triangle.
+    Fixed(PrimitiveId),
+    /// A collider supplied through an index.
+    Indexed {
+        /// Position in the supplied index slice.
+        index: usize,
+        /// Slot within that index.
+        slot: u32,
+    },
+}
+
+/// A surface found along the move or within the skin of its final pose.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoveSurface {
+    /// Identity of the struck primitive.
+    pub target: MoveTarget,
+    /// Surface class.
+    pub class: Surface,
+    /// Outward unit normal.
+    pub normal: Vector3,
+    /// Witness point on the struck shape.
+    pub point: Vector3,
+}
+
+/// A contact on the accepted path.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoveContact {
+    /// Struck surface.
+    pub surface: MoveSurface,
+    /// Initial penetration beyond the contact tolerance, or zero.
+    pub depth: Number,
+    /// Mover position when the contact was taken.
+    pub mover_position: Vector3,
+    /// Share of the tick at that position.
+    pub fraction: Number,
+    /// Motion still available before clipping at this contact.
+    pub motion_left: Vector3,
+}
+
+/// Straight movement over a share of the tick. Only the last leg can be a rest.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MoveLeg {
+    /// Position at the start of the leg.
+    pub start: Vector3,
+    /// Position at the end of the leg.
+    pub end: Vector3,
+    /// Share of the tick at the start.
+    pub start_time: Number,
+    /// Share of the tick at the end.
+    pub end_time: Number,
+}
+
+/// Surfaces within the skin of the final shape, ordered by proximity then identity within each class.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MoveResting {
+    /// Closest walkable surface.
+    pub floor: Option<MoveSurface>,
+    /// Closest wall.
+    pub wall: Option<MoveSurface>,
+    /// Closest ceiling.
+    pub ceiling: Option<MoveSurface>,
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct Path {
@@ -158,7 +231,7 @@ impl Path {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::n;
+    use crate::vector::n;
 
     #[test]
     fn move_path_joins_travel_when_two_times_round_together() {

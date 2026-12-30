@@ -3,15 +3,16 @@ use std::cell::{Cell, RefCell};
 use thrum_core::profile::Number;
 
 use super::{
-    MoveContact, MoveResting, MoveScene, MoveSettings, MoveSurface, MoveTarget, Path, Surface,
-    ride, skin,
+    path::{MoveContact, MoveResting, MoveSurface, MoveTarget, Path},
+    settings::{MoveScene, MoveSettings, Surface, ride, skin},
 };
 use crate::{
-    Shape, SweepGap, SweepHit, Vector3, n,
+    Shape, SweepGap, SweepHit, Vector3,
     pair::{Pair, near_pair, pair},
     query::order,
     sweep::sweep_validated,
     tree::Bounds,
+    vector::n,
 };
 
 pub(super) struct Scene<'a> {
@@ -98,7 +99,7 @@ impl Scene<'_> {
             *around = Around::default();
             let mover = self.shape(position);
             let mut count = 0;
-            self.visit(Bounds::shape(mover).widen(skin()), |target, shape| {
+            self.visit(mover.envelope().widen(skin()), |target, shape| {
                 if let Some(pair) = self.test_near(mover, shape, skin()) {
                     if let Some(kept) = around.found.get_mut(count) {
                         *kept = Some((target, shape, pair));
@@ -146,7 +147,7 @@ impl Scene<'_> {
             center: point,
             radius: Number::ZERO,
         };
-        self.visit(Bounds::shape(witness).widen(near), |_, shape| {
+        self.visit(witness.envelope().widen(near), |_, shape| {
             if self.test_near(witness, shape, near).is_some() {
                 shape
                     .rim_faces(point)
@@ -338,7 +339,7 @@ impl Scene<'_> {
         omit: Option<MoveTarget>,
     ) -> Option<Hit> {
         let mover = self.shape(position);
-        let bounds = Bounds::shape(mover).union(Bounds::shape(mover.translated(motion)));
+        let bounds = mover.envelope().union(mover.translated(motion).envelope());
         let mut first: Option<Hit> = None;
         self.visit(bounds, |target, shape| {
             if Some(target) == omit {
@@ -390,7 +391,7 @@ impl Scene<'_> {
             let end = start + motion;
             let after = self.shape(end);
             let mut clear = before.validate_motion_end(motion).is_ok() && after.validate().is_ok();
-            self.visit(Bounds::shape(after), |_, shape| {
+            self.visit(after.envelope(), |_, shape| {
                 if clear && let Some(after) = self.test_near(after, shape, Number::ZERO) {
                     let before = self.test(before, shape);
                     clear = before.gap == Number::ZERO && after.depth <= before.depth + rounding;
@@ -496,7 +497,7 @@ impl Scene<'_> {
         }
         let rounding = SweepGap::Tolerance.units() / n(1 << 10);
         let mut free = true;
-        let bounds = Bounds::shape(start).union(Bounds::shape(there));
+        let bounds = start.envelope().union(there.envelope());
         self.visit(bounds, |target, shape| {
             if !free {
                 return;

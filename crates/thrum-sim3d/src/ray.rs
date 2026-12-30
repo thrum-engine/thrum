@@ -3,31 +3,19 @@ use thrum_core::profile::Number;
 use crate::{
     QueryError, Shape, SweepGap, Vector3,
     apart::apart,
+    domain::validate_point,
     hull::{Hull, Vertex, box_axes},
-    n,
     pair::pair,
-    predicates::{
-        conditioned, conditioned_parts, cross, cylinder_gap, determinant_sum, dot_sum, squared_gap,
-        squared_gap_with_terms,
-    },
-    shape::validate_point,
+    predicates::{conditioned, conditioned_parts, cross, determinant_sum, dot_sum},
 };
 
 mod capsule;
 mod cuboid;
-
-/// First contact of a ray with a shape.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RayHit {
-    /// Fraction of the supplied motion from zero through one.
-    pub fraction: Number,
-    /// Point on the ray, in world coordinates.
-    pub point: Vector3,
-    /// Unit direction out of the struck shape.
-    pub normal: Vector3,
-    /// Initial depth, or zero for an exterior hit.
-    pub depth: Number,
-}
+pub(super) mod hit;
+mod hull;
+mod sphere;
+use hit::{RayHit, dominant_axis};
+use sphere::{finite_sphere, sphere_overrun};
 
 /// Cast from `start` to `start + motion` against a shape. A forward entry
 /// within the contact tolerance along the ray beyond its end is reported at
@@ -71,7 +59,7 @@ pub(crate) fn ray_validated(start: Vector3, motion: Vector3, shape: Shape) -> Op
 
 fn exact(start: Vector3, motion: Vector3, shape: Shape) -> Option<RayHit> {
     if let Shape::Hull { hull, center, axes } = shape {
-        return crate::convex::ray(start, motion, (hull, center, axes));
+        return hull::cast(start, motion, (hull, center, axes));
     }
     if let Shape::Cuboid { center, half_edges } = shape
         && half_edges
@@ -213,24 +201,6 @@ fn point_hit(
         .map(|fraction| (fraction, -direction))
 }
 
-fn dominant_axis(motion: Vector3) -> Vector3 {
-    let axis = Vector3::AXES
-        .into_iter()
-        .max_by(|a, b| {
-            motion
-                .dot(*a)
-                .abs()
-                .partial_cmp(&motion.dot(*b).abs())
-                .expect("finite motion")
-        })
-        .expect("three axes");
-    if motion.dot(axis) < Number::ZERO {
-        -axis
-    } else {
-        axis
-    }
-}
-
 fn point_travel(
     [head, tail, extent]: [Vector3; 3],
     motion: Vector3,
@@ -317,101 +287,6 @@ fn segment_hit(
     Some((fraction, normal))
 }
 
-fn sphere_overrun(
-    center: Vector3,
-    radius: Number,
-    motion: Vector3,
-    direction: Vector3,
-) -> Option<Vector3> {
-    let tolerance = SweepGap::Tolerance.units();
-    let line = conditioned(motion);
-    let length = line.length();
-    let projected = dot_sum(line, [center]) / length;
-    if projected < Number::ZERO {
-        return None;
-    }
-    // If closest approach is past the allowance, the ray is still
-    // approaching at the cutoff. Expand the squared distance there using
-    // the projection so rounding a unit displacement cannot move the cutoff.
-    if projected > tolerance
-        && squared_gap_with_terms(
-            Vector3::ZERO,
-            center,
-            radius,
-            [tolerance * tolerance, -(tolerance + tolerance) * projected],
-        ) > Number::ZERO
-    {
-        return None;
-    }
-    let chord_squared = -cylinder_gap(center, line, radius);
-    if chord_squared < Number::ZERO {
-        return None;
-    }
-    let half_chord = chord_squared.sqrt() / length;
-    let perpendicular = cross(line, center) / length;
-    (-direction * half_chord + direction.cross(perpendicular)).unit()
-}
-
-fn finite_sphere(
-    center: Vector3,
-    end_center: Vector3,
-    radius: Number,
-    direction: Vector3,
-    length: Number,
-) -> Option<(Number, Vector3)> {
-    // Ahead of the closest approach the endpoint must already be inside the
-    // sphere. Compare in the endpoint's local frame before rounding a time.
-    let toward = dot_sum(conditioned(direction), [end_center]);
-    if toward >= Number::ZERO {
-        let side = squared_gap(Vector3::ZERO, end_center, radius);
-        if side > Number::ZERO {
-            return None;
-        }
-        if side == Number::ZERO {
-            let normal = (-end_center).unit().or_else(|| (-direction).unit())?;
-            return Some((Number::ONE, normal));
-        }
-    }
-    let (time, normal) = sphere(center, radius, direction)?;
-    Some(((time / length).min(Number::ONE), normal))
-}
-
-fn sphere(center: Vector3, radius: Number, motion: Vector3) -> Option<(Number, Vector3)> {
-    let direction = motion.unit()?;
-    let projected = center.dot(direction);
-    // Keep the supplied direction for the parallel test. Rounding it to a
-    // unit vector first can make a ray miss an exactly collinear point.
-    let motion = conditioned(motion);
-    let length = motion.length();
-    let perpendicular = cross(motion, center) / length;
-    let across = perpendicular.length();
-    if projected < Number::ZERO {
-        return None;
-    }
-    // Near tangency a rounded perpendicular length can erase a crossing
-    // or move its entry by much more than the length's own roundoff.
-    let difference = radius - across;
-    let offset = if difference.abs() < radius / n(1024) {
-        let chord_squared = -cylinder_gap(center, motion, radius);
-        if chord_squared < Number::ZERO {
-            return None;
-        }
-        chord_squared.sqrt() / length
-    } else {
-        if difference < Number::ZERO {
-            return None;
-        }
-        (difference * (radius + across)).sqrt()
-    };
-    let time = projected - offset;
-    positive_hit(
-        time,
-        (-direction * offset + direction.cross(perpendicular))
-            .unit()
-            .unwrap_or(-direction),
-    )
-}
-
 fn triangle([a, b, c]: [Vector3; 3], start: Vector3, motion: Vector3) -> Option<(Number, Vector3)> {
     let [first, second] =
         [b, c].map(|corner| conditioned_parts(Vertex::relative(corner, a).parts()));
@@ -455,8 +330,4 @@ fn triangle([a, b, c]: [Vector3; 3], start: Vector3, motion: Vector3) -> Option<
     let [x, y, z] = Vector3::AXES.map(|axis| determinant_sum(first, second, [axis]));
     let normal = Vector3::new(x, y, z).unit()?;
     Some((fraction, if forward { -normal } else { normal }))
-}
-
-fn positive_hit(time: Number, normal: Vector3) -> Option<(Number, Vector3)> {
-    (time >= Number::ZERO).then_some((time, normal))
 }

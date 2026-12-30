@@ -3,13 +3,13 @@ use thrum_core::profile::Number;
 use crate::{
     Shape, SweepGap, Vector3,
     hull::{Hull, Vertex},
-    n,
     predicates::{
         conditioned, conditioned_parts, cross_parts, dot_parts, dot_sum, radial_gap, scale_parts,
     },
+    vector::n,
 };
 
-use super::{finite_sphere, sphere_overrun};
+use super::sphere::{finite_sphere, sphere_overrun};
 
 pub(super) fn cast(
     ends: [Vector3; 2],

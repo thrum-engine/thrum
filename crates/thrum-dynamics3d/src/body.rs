@@ -4,12 +4,22 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
+use thrum_core::StableId;
 use thrum_core::profile::{
     Digest, Number as N, StateDecode, StateDecodeError, StateEncode, StateReader,
 };
 use thrum_sim3d::{CompoundError, CompoundShape, PartShape, PlacedPart, Vector3};
 
 use crate::{Inertia, Turn};
+
+/// One body paired with its stable identity.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BodyEntry {
+    /// Stable identity governing solver order and contact keys.
+    pub id: StableId,
+    /// The body's state.
+    pub body: Body,
+}
 
 /// How a body moves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

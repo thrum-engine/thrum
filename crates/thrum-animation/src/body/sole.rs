@@ -4,9 +4,13 @@
 //! the two points is down, and the foot turns about that point as its clip has it turn, so the
 //! ankle rises over a still ball. It keeps the way it pointed as it landed: what the clip turns it
 //! about the up axis, and what the body turns meanwhile, does not reach it.
-use super::{Body, Decay, GroundHit, Pose, Quat, Shared, Vec3, ground};
-use crate::Locomotion;
-use glam::Mat4;
+use glam::{Mat4, Quat, Vec3};
+
+use crate::{
+    Locomotion, Pose,
+    ground::{self, GroundHit, Shared},
+    inertial::Decay,
+};
 
 /// A point that lands a little over the ground, as a clip's may, comes down over this many seconds,
 /// and over more the higher it is: the seconds for each metre, and the most.
@@ -67,167 +71,167 @@ impl Floor {
     }
 }
 
-impl Body {
-    /// How high `leg`'s joint lands on `floor` in loop `playing`. A clip comes down on one point
-    /// with the other still up, and where only that other has ground under it, it lands on that.
-    pub(super) fn stands(
-        &self,
-        locomotion: &Locomotion,
-        playing: usize,
-        leg: usize,
-        floor: &Floor,
-    ) -> f32 {
-        let up = locomotion.strike(playing, leg);
-        let spare = match floor.bears {
-            [false, true] => up.max(0.0),
-            [true, false] => (-up).max(0.0),
-            _ => 0.0,
-        };
-        self.joint_over(locomotion, leg, floor.hit) - spare * self.scale
-    }
-
-    /// How far along itself `leg`'s foot, about to land with its ankle over `place`, has to move so
-    /// that it neither tips off the edge of a step nor has its toes in one.
-    pub(super) fn shift(
-        &self,
-        locomotion: &Locomotion,
-        leg: usize,
-        (place, turned): (Vec3, Quat),
-        top: f32,
-        ground: &Shared,
-    ) -> Vec3 {
-        let Some(points) = locomotion.sole(leg) else {
-            return Vec3::ZERO;
-        };
-        let [heel, ball] = points.map(|point| place + turned * (point * self.scale));
-        let along = (ball - heel).with_y(0.0);
-        let long = along.length();
-        if long < 1e-3 * self.scale {
-            return Vec3::ZERO;
-        }
-        let along = along / long;
-        // Shares of the way from the heel to the ball.
-        let height = |share: f32| {
-            let at = heel + along * (long * share);
-            ground.probe(at.x, at.z, top).map(|hit| hit.height)
-        };
-        let steep = |from: f32, to: f32, share: f32| {
-            (to - from).abs() > ground::FOOT_TILT_LIMIT.tan() * share * long
-        };
-        let (Some(back), Some(middle), Some(front)) =
-            (height(0.0), height(1.0), height(1.0 + TOES))
-        else {
-            return Vec3::ZERO;
-        };
-        let (mut near, mut far) = if steep(back, middle, 1.0) {
-            ((0.0, back), (1.0, middle))
-        } else if front > middle && steep(middle, front, TOES) {
-            ((1.0, middle), (1.0 + TOES, front))
-        } else {
-            return Vec3::ZERO;
-        };
-        let rises = far.1 > near.1;
-        for _ in 0..4 {
-            let share = f32::midpoint(near.0, far.0);
-            let Some(there) = height(share) else { break };
-            if (there - near.1).abs() < (there - far.1).abs() {
-                near = (share, there);
-            } else {
-                far = (share, there);
-            }
-        }
-        let edge = f32::midpoint(near.0, far.0);
-        let (ahead, behind) = if rises {
-            (edge + PAST - 1.0, 1.0 + TOES + BEFORE - edge)
-        } else {
-            (edge + BEFORE, HANGS - edge)
-        };
-        if ahead <= 0.0 || behind <= 0.0 {
-            return Vec3::ZERO;
-        }
-        let share = if ahead <= behind { ahead } else { -behind };
-        along * (long * share.clamp(-SHIFTS, SHIFTS))
-    }
-
-    /// The ground under the whole of `leg`'s foot whose ankle is over `place` on a body turned by
-    /// `turned`: as high as it is under the ankle, and leant from the heel to the ball. Where one
-    /// of them is a step higher than the other, the foot is level on that one and the other is
-    /// over an edge. A foot that is its joint has the ground under that.
-    pub(super) fn under(
-        &self,
-        locomotion: &Locomotion,
-        leg: usize,
-        (place, turned): (Vec3, Quat),
-        top: f32,
-        ground: &Shared,
-    ) -> Option<Floor> {
-        let probe = |at: Vec3| ground.probe(at.x, at.z, top);
-        let Some(points) = locomotion.sole(leg) else {
-            return probe(place).map(Floor::whole);
-        };
-        let [heel, ball] = points.map(|point| place + turned * (point * self.scale));
-        let along = (ball - heel).with_y(0.0);
-        let long = along.length();
-        if long < 1e-3 * self.scale {
-            return probe(heel).map(Floor::whole);
-        }
-        let step = |hit: GroundHit, bears| Floor {
-            hit: GroundHit {
-                normal: Vec3::Y,
-                ..hit
-            },
-            bears,
-        };
-        let (low, high) = match (probe(heel), probe(ball)) {
-            (Some(heel), Some(ball)) => (heel, ball),
-            (one, other) => {
-                let bears = [one.is_some(), other.is_some()];
-                return one.or(other).map(|hit| step(hit, bears));
-            }
-        };
-        let along = along / long;
-        let slope = (high.height - low.height) / long;
-        if slope.abs() > ground::FOOT_TILT_LIMIT.tan() {
-            return Some(if slope > 0.0 {
-                step(high, [false, true])
-            } else {
-                step(low, [true, false])
-            });
-        }
-        let side = along.cross(Vec3::Y);
-        let across = |hit: GroundHit| hit.normal.dot(side) / hit.normal.y.max(0.2);
-        let across = f32::midpoint(across(low), across(high));
-        Some(Floor::whole(GroundHit {
-            height: low.height + slope * (place - heel).dot(along),
-            normal: (Vec3::Y - along * slope + side * across).normalize(),
-        }))
-    }
+/// Where `leg`'s foot joint stands over the ground `hit`. The committed move stands the
+/// body's origin on the ground, and its clips stand the foot joint `grounds[leg]` above the
+/// floor at the origin, so a planted foot's sole, not its joint, meets the ground. The joint
+/// is that far from its sole along the foot's up, which turns to the ground's limited
+/// normal; the height above the ground under the joint that puts the sole on the ground's
+/// plane is that distance times the cosine between the two over the normal's upright share.
+pub(super) fn joint_over(scale: f32, locomotion: &Locomotion, leg: usize, hit: GroundHit) -> f32 {
+    let normal = hit.normal.normalize_or(Vec3::Y);
+    let up = ground::limited(normal);
+    hit.height + locomotion.grounds()[leg] * scale * normal.dot(up) / normal.y.max(0.2)
 }
 
-impl Body {
-    /// Whether the point of a held foot that is over an edge has swung down and back into the side of
-    /// what the other one stands on, as it does behind a body that goes over the edge at a run.
-    pub(super) fn digs(&self, plant: Option<&Plant>, ankle: (Vec3, Quat), rolled: &Rolled) -> bool {
-        let Some(plant) = plant.filter(|plant| !plant.bears[1 - plant.point]) else {
-            return false;
-        };
-        let at = rolled.points[1 - plant.point] * self.scale;
-        let over = self.clearance(ankle.0 + ankle.1 * at);
-        over.is_some_and(|over| over < -MEETS * self.scale)
-    }
-}
-
-/// The heel and the ball of `leg`'s foot in `pose`, in model space: the ankle twice for a set whose
-/// feet are their joints.
-pub(crate) fn points(locomotion: &Locomotion, leg: usize, pose: &Pose) -> [Vec3; 2] {
-    let foot = locomotion.set().legs()[leg].foot() as usize;
-    let Some(sole) = locomotion.set().soles().get(leg) else {
-        return [pose.model_position(foot); 2];
+/// How high `leg`'s joint lands on `floor` in loop `playing`. A clip comes down on one point
+/// with the other still up, and where only that other has ground under it, it lands on that.
+pub(super) fn stands(
+    scale: f32,
+    locomotion: &Locomotion,
+    playing: usize,
+    leg: usize,
+    floor: &Floor,
+) -> f32 {
+    let up = locomotion.strike(playing, leg);
+    let spare = match floor.bears {
+        [false, true] => up.max(0.0),
+        [true, false] => (-up).max(0.0),
+        _ => 0.0,
     };
-    [
-        pose.model[foot].transform_point3(Vec3::from(sole.heel)),
-        pose.model[sole.toe_joint as usize].transform_point3(Vec3::from(sole.ball)),
-    ]
+    joint_over(scale, locomotion, leg, floor.hit) - spare * scale
+}
+
+/// How far along itself `leg`'s foot, about to land with its ankle over `place`, has to move so
+/// that it neither tips off the edge of a step nor has its toes in one.
+pub(super) fn shift(
+    scale: f32,
+    locomotion: &Locomotion,
+    leg: usize,
+    (place, turned): (Vec3, Quat),
+    top: f32,
+    ground: &Shared,
+) -> Vec3 {
+    let Some(points) = locomotion.sole(leg) else {
+        return Vec3::ZERO;
+    };
+    let [heel, ball] = points.map(|point| place + turned * (point * scale));
+    let along = (ball - heel).with_y(0.0);
+    let long = along.length();
+    if long < 1e-3 * scale {
+        return Vec3::ZERO;
+    }
+    let along = along / long;
+    // Shares of the way from the heel to the ball.
+    let height = |share: f32| {
+        let at = heel + along * (long * share);
+        ground.probe(at.x, at.z, top).map(|hit| hit.height)
+    };
+    let steep = |from: f32, to: f32, share: f32| {
+        (to - from).abs() > ground::FOOT_TILT_LIMIT.tan() * share * long
+    };
+    let (Some(back), Some(middle), Some(front)) = (height(0.0), height(1.0), height(1.0 + TOES))
+    else {
+        return Vec3::ZERO;
+    };
+    let (mut near, mut far) = if steep(back, middle, 1.0) {
+        ((0.0, back), (1.0, middle))
+    } else if front > middle && steep(middle, front, TOES) {
+        ((1.0, middle), (1.0 + TOES, front))
+    } else {
+        return Vec3::ZERO;
+    };
+    let rises = far.1 > near.1;
+    for _ in 0..4 {
+        let share = f32::midpoint(near.0, far.0);
+        let Some(there) = height(share) else { break };
+        if (there - near.1).abs() < (there - far.1).abs() {
+            near = (share, there);
+        } else {
+            far = (share, there);
+        }
+    }
+    let edge = f32::midpoint(near.0, far.0);
+    let (ahead, behind) = if rises {
+        (edge + PAST - 1.0, 1.0 + TOES + BEFORE - edge)
+    } else {
+        (edge + BEFORE, HANGS - edge)
+    };
+    if ahead <= 0.0 || behind <= 0.0 {
+        return Vec3::ZERO;
+    }
+    let share = if ahead <= behind { ahead } else { -behind };
+    along * (long * share.clamp(-SHIFTS, SHIFTS))
+}
+
+/// The ground under the whole of `leg`'s foot whose ankle is over `place` on a body turned by
+/// `turned`: as high as it is under the ankle, and leant from the heel to the ball. Where one
+/// of them is a step higher than the other, the foot is level on that one and the other is
+/// over an edge. A foot that is its joint has the ground under that.
+pub(super) fn under(
+    scale: f32,
+    locomotion: &Locomotion,
+    leg: usize,
+    (place, turned): (Vec3, Quat),
+    top: f32,
+    ground: &Shared,
+) -> Option<Floor> {
+    let probe = |at: Vec3| ground.probe(at.x, at.z, top);
+    let Some(points) = locomotion.sole(leg) else {
+        return probe(place).map(Floor::whole);
+    };
+    let [heel, ball] = points.map(|point| place + turned * (point * scale));
+    let along = (ball - heel).with_y(0.0);
+    let long = along.length();
+    if long < 1e-3 * scale {
+        return probe(heel).map(Floor::whole);
+    }
+    let step = |hit: GroundHit, bears| Floor {
+        hit: GroundHit {
+            normal: Vec3::Y,
+            ..hit
+        },
+        bears,
+    };
+    let (low, high) = match (probe(heel), probe(ball)) {
+        (Some(heel), Some(ball)) => (heel, ball),
+        (one, other) => {
+            let bears = [one.is_some(), other.is_some()];
+            return one.or(other).map(|hit| step(hit, bears));
+        }
+    };
+    let along = along / long;
+    let slope = (high.height - low.height) / long;
+    if slope.abs() > ground::FOOT_TILT_LIMIT.tan() {
+        return Some(if slope > 0.0 {
+            step(high, [false, true])
+        } else {
+            step(low, [true, false])
+        });
+    }
+    let side = along.cross(Vec3::Y);
+    let across = |hit: GroundHit| hit.normal.dot(side) / hit.normal.y.max(0.2);
+    let across = f32::midpoint(across(low), across(high));
+    Some(Floor::whole(GroundHit {
+        height: low.height + slope * (place - heel).dot(along),
+        normal: (Vec3::Y - along * slope + side * across).normalize(),
+    }))
+}
+
+/// Whether the point of a held foot that is over an edge has swung down and back into the side of
+/// what the other one stands on, as it does behind a body that goes over the edge at a run.
+pub(super) fn digs(
+    scale: f32,
+    plant: Option<&Plant>,
+    ankle: (Vec3, Quat),
+    rolled: &Rolled,
+    clearance: impl FnOnce(Vec3) -> Option<f32>,
+) -> bool {
+    let Some(plant) = plant.filter(|plant| !plant.bears[1 - plant.point]) else {
+        return false;
+    };
+    let at = rolled.points[1 - plant.point] * scale;
+    let over = clearance(ankle.0 + ankle.1 * at);
+    over.is_some_and(|over| over < -MEETS * scale)
 }
 
 impl Rolled {
@@ -235,7 +239,7 @@ impl Rolled {
     pub(super) fn of(locomotion: &Locomotion, leg: usize, pose: &Pose, turned: Quat) -> Self {
         let foot = locomotion.set().legs()[leg].foot() as usize;
         let (ankle, shown) = (pose.model_position(foot), pose.model_rotation(foot));
-        let points = points(locomotion, leg, pose);
+        let points = locomotion.sole_points(leg, pose);
         Self {
             turn: turned.inverse() * shown,
             points: points.map(|point| shown.inverse() * (point - ankle)),

@@ -2,7 +2,7 @@
 use thrum_core::{StableId, profile::Number as N};
 use thrum_sim3d::Vector3;
 
-use super::solver::Constraint;
+use super::constraint::Constraint;
 use crate::contacts::{
     ContactEntry, ContactEvent, ContactEventKind, ContactKey, ContactPartner, SensorOverlap,
     event_id,

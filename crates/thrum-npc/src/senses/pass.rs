@@ -14,9 +14,9 @@ use thrum_sim3d::{ColliderIndex, FixedHit, FixedLevel, RayHit, RayMode, Vector3}
 use crate::{
     Cadence, Choice, DormantGrid, Entity, Neighbour, NpcError, Tier, TierConfig, TierCounts,
     TierEvent, TierState, TierTick, WakeReason,
+    math::unit,
     plane::P,
     senses::{Memory, Noise, PerceptNote, SenseKind, Senses},
-    unit,
 };
 
 /// Read-only callback resolving a [`Neighbour`] entry into `(entity, position, layer_mask)` for

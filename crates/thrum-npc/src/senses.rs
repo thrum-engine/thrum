@@ -2,14 +2,9 @@
 //! line-of-sight ray allowance, and per-character percept memory as world state.
 
 mod memory;
-mod pass;
+pub(crate) mod pass;
 
 pub use memory::{Memory, MemoryConfig, Percept, PerceptId, PerceptNote, SenseKind};
-pub use pass::{
-    CustomSenseTest, NeighbourResolver2d, NeighbourResolver3d, Observer2d, Observer3d, SenseCounts,
-    SensePass, SenseState, SenseTarget2d, SenseTarget3d, SenseWorld2d, SenseWorld3d,
-};
-
 use thrum_core::profile::{Number, StateEncode};
 use thrum_sim3d::Vector3;
 

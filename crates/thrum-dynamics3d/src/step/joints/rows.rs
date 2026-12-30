@@ -8,7 +8,7 @@ use std::ops::Range;
 use thrum_core::profile::{Number as N, Vector, direction_turn};
 use thrum_sim3d::Vector3;
 
-use super::super::solver::{Motion, Rates, Row, Soft, tangents};
+use super::super::constraint::{Motion, Rates, Row, Soft, tangents};
 use crate::{
     Body, Turn,
     joint::{Aim, Frame, Joint, JointKind, Pushes, TAU},

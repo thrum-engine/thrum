@@ -4,11 +4,30 @@ use thrum_core::profile::{Number, StateEncode};
 
 use crate::{
     QueryError, Shape, Vector3,
-    shape::validate_affine_coordinate,
+    domain::validate_affine_coordinate,
     tree::{Bounds, Reach, Tree},
 };
 
-use super::{FixedPrimitive, Heightfield, MeshSource, SourceError};
+use super::{Heightfield, MeshSource, SourceError};
+
+/// A primitive of the fixed level as it was placed, given by
+/// [`crate::FixedLevel::visit_primitives`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FixedPrimitive {
+    /// A placed mesh triangle.
+    Triangle([Vector3; 3]),
+    /// One cell of a heightfield, with corners at local (x, z) offsets
+    /// (0, 0), (0, 1), (1, 1) and (1, 0). It is the triangles (00, 01, 11) and
+    /// (00, 11, 10).
+    TerrainCell([Vector3; 4]),
+    /// A solid oriented box.
+    Box {
+        /// Box centre.
+        center: Vector3,
+        /// Half-edge vectors.
+        half_edges: [Vector3; 3],
+    },
+}
 
 /// A mesh placement in profile coordinates. The axes can include scale.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -76,9 +95,10 @@ impl MeshShape {
     #[must_use]
     pub fn new(source: MeshSource) -> Self {
         let bounds_of = |indices: &[u32; 3]| {
-            Bounds::shape(Shape::Triangle {
+            Shape::Triangle {
                 corners: indices.map(|index| source.corners[index as usize]),
-            })
+            }
+            .envelope()
         };
         let mut tree = Tree::default();
         tree.build(source.triangles.iter().map(bounds_of));
@@ -258,11 +278,11 @@ impl PieceBuilder {
             })
             .collect();
         let mut tree = Tree::default();
-        tree.build(triangles.iter().copied().map(Bounds::shape));
+        tree.build(triangles.iter().copied().map(Shape::envelope));
         let bounds = triangles
             .iter()
             .copied()
-            .map(Bounds::shape)
+            .map(Shape::envelope)
             .reduce(Bounds::union)
             .unwrap_or_else(|| unreachable!("validated nonempty mesh"));
         Ok(self.finish(layer, bounds, Geometry::Mesh { triangles, tree }))
@@ -333,7 +353,7 @@ impl PieceBuilder {
         let layer = layer_bit(layer)?;
         let shape = Shape::Cuboid { center, half_edges };
         shape.validate()?;
-        Ok(self.finish(layer, Bounds::shape(shape), Geometry::Box(shape)))
+        Ok(self.finish(layer, shape.envelope(), Geometry::Box(shape)))
     }
 
     fn finish(&mut self, layer: u64, bounds: Bounds, geometry: Geometry) -> Piece {
@@ -380,7 +400,7 @@ impl Piece {
             Geometry::Mesh { triangles, tree } => {
                 tree.visit(query, |id| {
                     let shape = triangles[id];
-                    if Bounds::shape(shape).reaches(query)
+                    if shape.envelope().reaches(query)
                         && let Shape::Triangle { corners } = shape
                     {
                         primitive(Some(id), FixedPrimitive::Triangle(corners));
@@ -397,7 +417,7 @@ impl Piece {
                     .seen_from(placement.origin, *back);
                 mesh.tree.visit_reach(&near, |id| {
                     let corners = mesh.placed(id, *placement);
-                    if Bounds::shape(Shape::Triangle { corners }).reaches(query) {
+                    if (Shape::Triangle { corners }).envelope().reaches(query) {
                         primitive(Some(id), FixedPrimitive::Triangle(corners));
                     }
                 });
@@ -408,7 +428,7 @@ impl Piece {
                 });
             }
             Geometry::Box(shape) => {
-                if Bounds::shape(*shape).reaches(query)
+                if shape.envelope().reaches(query)
                     && let Shape::Cuboid { center, half_edges } = *shape
                 {
                     primitive(None, FixedPrimitive::Box { center, half_edges });

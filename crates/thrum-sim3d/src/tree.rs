@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use thrum_core::profile::Number;
 
-use crate::{Shape, SweepGap, Vector3, convex::Solid, n};
+use crate::{SweepGap, Vector3, vector::n};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Bounds {
@@ -17,36 +17,6 @@ impl Bounds {
         Self {
             min: point,
             max: point,
-        }
-    }
-
-    pub(crate) fn shape(shape: Shape) -> Self {
-        match shape {
-            Shape::Sphere { center, radius } => Self::point(center).widen(radius),
-            Shape::Capsule {
-                ends: [a, b],
-                radius,
-            } => Self::point(a).union(Self::point(b)).widen(radius),
-            Shape::Cuboid { center, half_edges } => {
-                let extent = half_edges
-                    .into_iter()
-                    .map(abs)
-                    .fold(Vector3::ZERO, |a, b| a + b);
-                Self {
-                    min: center - extent,
-                    max: center + extent,
-                }
-            }
-            Shape::Hull { .. } => {
-                let solid = Solid::new(shape, Vector3::ZERO);
-                let corners = solid.corners().iter().map(|&corner| Self::point(corner));
-                corners
-                    .reduce(Self::union)
-                    .unwrap_or(Self::point(Vector3::ZERO))
-            }
-            Shape::Triangle { corners: [a, b, c] } => {
-                Self::point(a).union(Self::point(b)).union(Self::point(c))
-            }
         }
     }
 
@@ -140,7 +110,7 @@ impl Reach {
     /// The same question in a frame whose axes and origin these rows give.
     pub(crate) fn seen_from(self, origin: Vector3, rows: [Vector3; 3]) -> Self {
         let turned = |v: Vector3| Vector3::new(rows[0].dot(v), rows[1].dot(v), rows[2].dot(v));
-        let sizes = rows.map(abs);
+        let sizes = rows.map(Vector3::abs);
         let sized = |v: Vector3| Vector3::new(sizes[0].dot(v), sizes[1].dot(v), sizes[2].dot(v));
         let boxed = |bounds: Bounds| {
             let (middle, half) = (turned(bounds.center() - origin), sized(bounds.half()));
@@ -217,10 +187,6 @@ impl Reach {
 
 fn components(a: Vector3, b: Vector3, f: impl Fn(Number, Number) -> Number) -> Vector3 {
     Vector3::new(f(a.x, b.x), f(a.y, b.y), f(a.z, b.z))
-}
-
-fn abs(v: Vector3) -> Vector3 {
-    Vector3::new(v.x.abs(), v.y.abs(), v.z.abs())
 }
 
 // Bounds and distance/fraction keys are finite by construction. In particular

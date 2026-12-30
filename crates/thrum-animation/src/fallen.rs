@@ -61,7 +61,7 @@ impl Fallen {
         }
         let parents = locomotion.parents();
         let mut stood = Pose::default();
-        crate::sample::sample(locomotion, set.idle().unwrap_or(0), 0.0, &mut stood);
+        locomotion.sample(set.idle().unwrap_or(0), 0.0, &mut stood);
         stood.globals(parents);
         let back: Vec<Mat4> = limbs
             .iter()

@@ -2,7 +2,7 @@ use std::fmt;
 
 use thrum_core::profile::{Number, StateDecode, StateDecodeError, StateReader};
 
-use crate::{QueryError, Vector3, shape::validate_point};
+use crate::{QueryError, Vector3, domain::validate_point};
 
 const VERSION: u32 = 1;
 pub(super) const WORD: usize = size_of::<u32>();

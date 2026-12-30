@@ -2,7 +2,7 @@
 // All components, including the residuals, use the rules profile's Number.
 use thrum_core::profile::{Number, sum_of_products};
 
-use crate::{Vector3, n};
+use crate::{Vector3, vector::n};
 
 mod affine;
 

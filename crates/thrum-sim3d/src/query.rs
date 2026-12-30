@@ -2,7 +2,27 @@ use std::cmp::Ordering;
 
 use thrum_core::profile::Number;
 
-use crate::{Shape, SweepMode, Vector3, n, tree::compare};
+use crate::{Shape, Vector3, tree::compare, vector::n};
+
+/// Which ray hits to return.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RayMode {
+    /// Every hit.
+    All,
+    /// Only the first hit.
+    First,
+}
+
+/// Which sweep hits to return.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SweepMode {
+    /// Every hit.
+    All,
+    /// Only the first hit, including a contact at the start.
+    First,
+    /// All initial contacts and the earliest hit with a positive fraction.
+    FirstAlongPath,
+}
 
 pub(crate) fn center(shape: Shape) -> Vector3 {
     match shape {

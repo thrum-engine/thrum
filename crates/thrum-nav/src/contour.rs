@@ -4,7 +4,7 @@ use thrum_core::profile::Number;
 
 use crate::{
     field::{DX, DZ, Field, NONE},
-    n,
+    geometry::n,
     region::BORDER_REGION,
 };
 

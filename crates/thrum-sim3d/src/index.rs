@@ -4,11 +4,11 @@ use thrum_core::profile::{Number, StateEncode};
 
 use crate::{
     QueryError, RayHit, Shape, SweepGap, SweepHit, Vector3,
+    domain::validate_point,
     pair::near_pair,
     predicates::squared_gap,
-    query::{Hits, center},
+    query::{Hits, RayMode, SweepMode, center},
     ray::{ray_validated, validate_ray},
-    shape::validate_point,
     sweep::{sweep_validated, validate_motions},
     tree::{Bounds, Tree, compare},
 };
@@ -125,26 +125,6 @@ pub struct IndexedHit<T> {
     pub hit: T,
 }
 
-/// Which ray hits to return.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RayMode {
-    /// Every hit.
-    All,
-    /// Only the first hit.
-    First,
-}
-
-/// Which sweep hits to return.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SweepMode {
-    /// Every hit.
-    All,
-    /// Only the first hit, including a contact at the start.
-    First,
-    /// All initial contacts and the earliest hit with a positive fraction.
-    FirstAlongPath,
-}
-
 /// A rebuildable collider index for one layer.
 ///
 /// Successful queries replace the caller's answers and retain their capacity.
@@ -176,7 +156,7 @@ impl ColliderIndex {
         }
 
         self.tree
-            .build(colliders.iter().map(|entry| Bounds::shape(entry.shape)));
+            .build(colliders.iter().map(|entry| entry.shape.envelope()));
         self.colliders.clear();
         self.colliders.extend_from_slice(colliders);
         Ok(())
@@ -195,7 +175,7 @@ impl ColliderIndex {
         shape.validate()?;
         let point = center(shape);
         out.clear();
-        let counts = self.visit(Bounds::shape(shape), omit.as_slice(), |collider| {
+        let counts = self.visit(shape.envelope(), omit.as_slice(), |collider| {
             if near_pair(shape, collider.shape, Number::ZERO).is_some() {
                 out.push(neighbor(collider, point));
             }
@@ -306,7 +286,7 @@ impl ColliderIndex {
     ) -> Result<QueryCounts, QueryError> {
         shape.validate()?;
         validate_motions(shape, motion, None, gap)?;
-        let bounds = Bounds::shape(shape).union(Bounds::shape(shape.translated(motion)));
+        let bounds = shape.envelope().union(shape.translated(motion).envelope());
         let mut hits = Hits::new(out, mode, |entry: IndexedHit<SweepHit>| {
             (entry.hit.fraction, entry.slot)
         });
@@ -339,7 +319,7 @@ impl ColliderIndex {
         mut found: impl FnMut(u32),
     ) -> Result<(), QueryError> {
         shape.validate()?;
-        self.visit(Bounds::shape(shape).widen(gap), &[], |collider| {
+        self.visit(shape.envelope().widen(gap), &[], |collider| {
             if near_pair(shape, collider.shape, gap).is_some() {
                 found(collider.slot);
             }
@@ -380,7 +360,7 @@ impl ColliderIndex {
         let gap = SweepGap::Tolerance;
         shape.validate()?;
         validate_motions(shape, motion, None, gap)?;
-        let bounds = Bounds::shape(shape).union(Bounds::shape(shape.translated(motion)));
+        let bounds = shape.envelope().union(shape.translated(motion).envelope());
         self.visit(bounds, &[], |collider| {
             if let Some(found) = sweep_validated(shape, motion, collider.shape, Vector3::ZERO, gap)
             {
@@ -399,7 +379,7 @@ impl ColliderIndex {
         let query = Bounds { min, max };
         self.tree.visit(query, |position| {
             let collider = self.colliders[position];
-            if Bounds::shape(collider.shape).reaches(query) {
+            if collider.shape.envelope().reaches(query) {
                 visit(collider.slot);
             }
         });
@@ -445,7 +425,7 @@ fn neighbor_order(a: Neighbor, b: Neighbor) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::n;
+    use crate::vector::n;
 
     #[test]
     fn closed_faces_keep_their_input_positions_and_exclude_the_trees_margin() {

@@ -4,8 +4,8 @@ use std::borrow::Cow;
 
 use thrum_core::profile::Number;
 
-use super::{Edge, MAX_HULL_CORNERS, Net};
-use crate::{Shape, Vector3};
+use super::{ConvexHull, Edge, MAX_HULL_CORNERS, Net};
+use crate::Vector3;
 
 /// The core of a shape about an origin: its corners, and how they make faces.
 pub(crate) struct Solid {
@@ -69,49 +69,66 @@ static PLATE: Net = Net {
 };
 
 impl Solid {
-    pub(crate) fn new(shape: Shape, origin: Vector3) -> Self {
+    pub(crate) fn point(point: Vector3) -> Self {
         let mut corners = [Vector3::ZERO; MAX_HULL_CORNERS];
-        let (count, net) = match shape {
-            Shape::Sphere { center, .. } => {
-                corners[0] = center - origin;
-                (1, None)
-            }
-            Shape::Capsule { ends, .. } => {
-                corners[..2].copy_from_slice(&ends.map(|end| end - origin));
-                (2, None)
-            }
-            Shape::Cuboid { center, half_edges } => {
-                let center = center - origin;
-                for (corner, at) in corners[..8].iter_mut().enumerate() {
-                    *at = half_edges
-                        .iter()
-                        .enumerate()
-                        .fold(center, |at, (axis, &edge)| {
-                            if corner >> axis & 1 == 0 {
-                                at - edge
-                            } else {
-                                at + edge
-                            }
-                        });
-                }
-                (8, Some(&CUBE))
-            }
-            Shape::Hull { hull, center, axes } => {
-                let center = center - origin;
-                for (at, &corner) in corners.iter_mut().zip(hull.corners()) {
-                    *at = center + axes[0] * corner.x + axes[1] * corner.y + axes[2] * corner.z;
-                }
-                (hull.corners().len(), Some(&hull.net))
-            }
-            Shape::Triangle { corners: own } => {
-                corners[..3].copy_from_slice(&own.map(|corner| corner - origin));
-                (3, Some(&PLATE))
-            }
-        };
+        corners[0] = point;
         Self {
             corners,
-            count,
-            net,
+            count: 1,
+            net: None,
+        }
+    }
+
+    pub(crate) fn segment(ends: [Vector3; 2]) -> Self {
+        let mut corners = [Vector3::ZERO; MAX_HULL_CORNERS];
+        corners[..2].copy_from_slice(&ends);
+        Self {
+            corners,
+            count: 2,
+            net: None,
+        }
+    }
+
+    pub(crate) fn triangle(points: [Vector3; 3]) -> Self {
+        let mut corners = [Vector3::ZERO; MAX_HULL_CORNERS];
+        corners[..3].copy_from_slice(&points);
+        Self {
+            corners,
+            count: 3,
+            net: Some(&PLATE),
+        }
+    }
+
+    pub(crate) fn cuboid(center: Vector3, half_edges: [Vector3; 3]) -> Self {
+        let mut corners = [Vector3::ZERO; MAX_HULL_CORNERS];
+        for (corner, at) in corners[..8].iter_mut().enumerate() {
+            *at = half_edges
+                .iter()
+                .enumerate()
+                .fold(center, |at, (axis, &edge)| {
+                    if corner >> axis & 1 == 0 {
+                        at - edge
+                    } else {
+                        at + edge
+                    }
+                });
+        }
+        Self {
+            corners,
+            count: 8,
+            net: Some(&CUBE),
+        }
+    }
+
+    pub(crate) fn hull(hull: &'static ConvexHull, center: Vector3, axes: [Vector3; 3]) -> Self {
+        let mut corners = [Vector3::ZERO; MAX_HULL_CORNERS];
+        for (at, &corner) in corners.iter_mut().zip(hull.corners()) {
+            *at = center + axes[0] * corner.x + axes[1] * corner.y + axes[2] * corner.z;
+        }
+        Self {
+            corners,
+            count: hull.corners().len(),
+            net: Some(&hull.net),
         }
     }
 

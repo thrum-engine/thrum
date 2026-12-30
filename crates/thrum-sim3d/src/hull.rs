@@ -1,8 +1,9 @@
 use thrum_core::profile::Number;
 
 use crate::{
-    Shape, Vector3, n,
+    Shape, Vector3,
     predicates::{conditioned, cross, determinant, dot_sum, sum, two_sum},
+    vector::n,
 };
 
 /// Hull coordinates translated into the same local frame.

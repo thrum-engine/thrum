@@ -4,7 +4,10 @@
 use thrum_core::{StableId, profile::Number};
 use thrum_sim3d::Vector3;
 
-use crate::{Ground, NavLevel, NavMesh, NavPath, Next, PolyRef, TileStatus, mesh::corners, n};
+use crate::{
+    Ground, NavLevel, NavMesh, NavPath, Next, PolyRef, TileStatus, geometry::n,
+    mesh::loaded::corners,
+};
 
 /// One polygon of the mesh.
 #[derive(Debug, Clone, PartialEq)]

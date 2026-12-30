@@ -3,6 +3,7 @@
 mod apart;
 mod compound;
 mod convex;
+mod domain;
 mod fixed;
 mod hull;
 mod index;
@@ -22,13 +23,15 @@ pub use compound::{
     PartSlot, PlacedPart, ShapePart, UnitTurn,
 };
 pub use convex::{ConvexHull, HullError, Hulls, MAX_HULL_CORNERS};
+pub use domain::{
+    CONTACT_TOLERANCE_DENOMINATOR, DOMAIN_BOUND, MAX_HALF_GAP_MOTION, QueryError, SweepGap,
+};
 pub use fixed::{
     FixedHit, FixedLevel, FixedNeighbor, FixedPrimitive, HeightTiles, Heightfield, MeshPlacement,
     MeshShape, MeshSource, Piece, PieceBuilder, PrimitiveId, SourceError, TILE_CELLS,
 };
 pub use index::{
-    BoundsIndex, BuildError, Collider, ColliderIndex, IndexedHit, Neighbor, QueryCounts, RayMode,
-    SweepMode,
+    BoundsIndex, BuildError, Collider, ColliderIndex, IndexedHit, Neighbor, QueryCounts,
 };
 pub use manifold::{ContactManifold, ManifoldPoint, contact_manifold, face_contact_manifold};
 pub use movement::{
@@ -37,18 +40,11 @@ pub use movement::{
     Surface, move_shape,
 };
 pub use pair::{Penetration, depth, distance, overlap};
-pub use ray::{RayHit, ray};
-pub use shape::{DOMAIN_BOUND, QueryError, Shape};
-pub use sweep::{
-    CONTACT_TOLERANCE_DENOMINATOR, MAX_HALF_GAP_MOTION, SweepGap, SweepHit, sweep, sweep_two,
-};
+pub use query::{RayMode, SweepMode};
+pub use ray::{hit::RayHit, ray};
+pub use shape::Shape;
+pub use sweep::{SweepHit, sweep, sweep_two};
 pub use vector::Vector3;
-
-use thrum_core::profile::Number;
 
 #[doc(hidden)]
 pub const SIMULATION_BUILD: &str = env!("THRUM_SIMULATION_BUILD");
-
-fn n(value: i32) -> Number {
-    Number::from_i32(value)
-}

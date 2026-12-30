@@ -1,7 +1,6 @@
 //! What a figure does in the air: it leaves the ground, falls and lands by its own clips where its
 //! model has them.
-use super::{Body, Locomotion, Published, Support};
-use crate::{Label, Pose, sample::sample};
+use crate::{Label, Locomotion, Pose, Published, Support};
 
 const JUMP: Label = Label::new("jump");
 const FALL: Label = Label::new("fall");
@@ -54,47 +53,45 @@ impl Flight {
     }
 }
 
-impl Body {
-    /// The phase of the gait `to` whose legs come nearest to loop `from`'s at `phase`, among those
-    /// that have a foot to land on.
-    pub(super) fn nearest(
-        locomotion: &Locomotion,
-        from: usize,
-        phase: f32,
-        to: usize,
-        [old, new]: [&mut Pose; 2],
-    ) -> f32 {
-        let set = locomotion.set();
-        sample(locomotion, from, phase, old);
-        old.globals(locomotion.parents());
-        let lands = |phase: f32| {
-            (0..set.legs().len()).any(|leg| {
-                let contact = set.contact(to, leg);
-                contact.down(phase) || (contact.start - phase).rem_euclid(1.0) < SOON
-            })
-        };
-        let mut best = (f32::INFINITY, 0.0);
-        for step in 0..PHASES {
-            let phase = f32::from(step) / f32::from(PHASES);
-            if !lands(phase) {
-                continue;
-            }
-            sample(locomotion, to, phase, new);
-            new.globals(locomotion.parents());
-            let joints = set
-                .legs()
-                .iter()
-                .flat_map(thrum_asset::animation::Leg::chain);
-            let apart = joints.map(|&joint| {
-                let joint = joint as usize;
-                old.model_position(joint)
-                    .distance(new.model_position(joint))
-            });
-            let apart = apart.sum();
-            if apart < best.0 {
-                best = (apart, phase);
-            }
+/// The phase of the gait `to` whose legs come nearest to loop `from`'s at `phase`, among those
+/// that have a foot to land on.
+pub(super) fn nearest(
+    locomotion: &Locomotion,
+    from: usize,
+    phase: f32,
+    to: usize,
+    [old, new]: [&mut Pose; 2],
+) -> f32 {
+    let set = locomotion.set();
+    locomotion.sample(from, phase, old);
+    old.globals(locomotion.parents());
+    let lands = |phase: f32| {
+        (0..set.legs().len()).any(|leg| {
+            let contact = set.contact(to, leg);
+            contact.down(phase) || (contact.start - phase).rem_euclid(1.0) < SOON
+        })
+    };
+    let mut best = (f32::INFINITY, 0.0);
+    for step in 0..PHASES {
+        let phase = f32::from(step) / f32::from(PHASES);
+        if !lands(phase) {
+            continue;
         }
-        best.1
+        locomotion.sample(to, phase, new);
+        new.globals(locomotion.parents());
+        let joints = set
+            .legs()
+            .iter()
+            .flat_map(thrum_asset::animation::Leg::chain);
+        let apart = joints.map(|&joint| {
+            let joint = joint as usize;
+            old.model_position(joint)
+                .distance(new.model_position(joint))
+        });
+        let apart = apart.sum();
+        if apart < best.0 {
+            best = (apart, phase);
+        }
     }
+    best.1
 }

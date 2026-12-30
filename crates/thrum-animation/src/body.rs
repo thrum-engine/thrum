@@ -3,28 +3,26 @@
 use std::sync::Arc;
 
 mod air;
+mod ease;
 mod settle;
 mod sole;
 mod stride;
 
+use self::ease::{Damped, smooth};
 use glam::{Mat4, Quat, Vec3};
+pub use stride::START_SHARE;
 use thrum_asset::animation::{LoopRole, MAX_FEET};
-
-pub(crate) use sole::points as soles;
 
 use crate::ground::{self, GroundHit, Shared};
 use crate::inertial::{Decay, LONGEST_TRANSITION_SECONDS, TRANSITION_SECONDS, Transition};
 use crate::{
-    Ground, Locomotion, ONCE_END, Pose, Published, Support, leg, look, sample::sample, wrap,
+    Ground, Locomotion, Pose, Published, Support, leg, look, motion::wrap, sample::ONCE_END,
 };
 
 /// Above this share of a gait's band edge, the faster gait takes over; below the same share
 /// under the slower edge, the slower one does. The gap keeps a speed held on an edge from
 /// changing gait back and forth.
 pub const HYSTERESIS: f32 = 0.08;
-/// A standing body starts its slowest gait above this share of that gait's slowest speed, and
-/// stops below half of it.
-pub const START_SHARE: f32 = 0.5;
 /// A standing body turns on the spot above this turn rate, in radians per second, and stops
 /// turning below a third of it.
 pub const TURN_START: f32 = 0.15;
@@ -123,26 +121,6 @@ pub struct PoseReport {
     pub ground_queries: u32,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-struct Damped {
-    value: f32,
-    rate: f32,
-}
-
-impl Damped {
-    /// A critically damped spring's exact step towards `goal` (Holden, "Spring-It-On", 2021).
-    fn step(self, goal: f32, dt: f32, half_life: f32) -> Self {
-        let y = 2.0 * std::f32::consts::LN_2 / half_life;
-        let j0 = self.value - goal;
-        let j1 = self.rate + j0 * y;
-        let e = (-y * dt).exp();
-        Self {
-            value: e * (j0 + j1 * dt) + goal,
-            rate: e * (self.rate - j1 * y * dt),
-        }
-    }
-}
-
 /// A foot easing from where it was held back to its clip.
 #[derive(Clone, Copy, Debug)]
 struct Release {
@@ -239,6 +217,27 @@ struct Foot {
     /// The ground's world height under the foot when it last left it, for a swinging foot's
     /// path from there to where it will land.
     left_ground: Option<f32>,
+}
+
+impl Foot {
+    /// Expire a finished release and report whether the foot is still stepping. A step that
+    /// a quickening body would cut short finishes first, even if the new clip is already down.
+    fn advance_release(&mut self, since: impl Fn(u64) -> f32) -> bool {
+        self.release = self.release.filter(|r| since(r.start) < r.seconds);
+        self.release.is_some_and(|r| r.stepping(since(r.start)))
+            || self
+                .over
+                .is_some_and(|o| o.swing.is_none() && since(o.start) < o.seconds)
+    }
+
+    /// The remaining offset and turn as the foot lands, consuming its release.
+    fn landing_offset(&mut self, since: impl FnOnce(u64) -> f32) -> (Vec3, Quat) {
+        let eased = self.release.take().and_then(|r| {
+            let (offset, left) = r.at(since(r.start))?;
+            Some((offset, Quat::IDENTITY.slerp(r.turn, left)))
+        });
+        eased.unwrap_or_default()
+    }
 }
 
 /// The loop's landing heights, how far a change still carries each foot from its loop's place, the
@@ -364,6 +363,18 @@ struct Snapshot {
     flight: air::Flight,
     feet: [Foot; MAX_FEET],
     fit: Fit,
+}
+
+impl Snapshot {
+    fn contacts(&self) -> settle::Contacts<'_> {
+        settle::Contacts {
+            at: &self.at,
+            playing: self.playing,
+            phase: self.phase,
+            pace: self.pace.value,
+            held: [self.feet[0].held, self.feet[1].held],
+        }
+    }
 }
 
 /// How a pose is turned on top of its clip.
@@ -888,7 +899,7 @@ impl Body {
     #[must_use]
     pub fn over_ground(&self, locomotion: &Locomotion, leg: usize, at: Vec3) -> Option<f32> {
         let hit = self.ground.as_ref()?.probe(at.x, at.z, at.y + self.scale)?;
-        Some(at.y - self.joint_over(locomotion, leg, hit))
+        Some(at.y - sole::joint_over(self.scale, locomotion, leg, hit))
     }
 
     /// How far the world's `at` is over the ground there, or `None` where there is no ground. Under
@@ -923,7 +934,7 @@ impl Body {
     /// whose feet are their joints.
     #[must_use]
     pub fn soles(locomotion: &Locomotion, leg: usize, pose: &Pose) -> [Vec3; 2] {
-        sole::points(locomotion, leg, pose)
+        locomotion.sole_points(leg, pose)
     }
 
     /// Move everything the body remembers by `by`, as something under or around it moved: it
@@ -1117,7 +1128,7 @@ impl Body {
                         // It lands in the stride that its legs are nearest to.
                         None if now.at.support == Support::Air && !set.soles().is_empty() => {
                             let [old, new, ..] = &mut self.scratch;
-                            Self::nearest(locomotion, now.playing, reached, playing, [old, new])
+                            air::nearest(locomotion, now.playing, reached, playing, [old, new])
                         }
                         None => self.offset,
                     }
@@ -1127,7 +1138,8 @@ impl Body {
             };
             let phase = if grounded && (role.goes() || role == LoopRole::Turn) {
                 let settling = self.stop.phase(locomotion, playing);
-                let sets_off = || settle::sets_off(locomotion, &now, playing, step.with_y(0.0));
+                let sets_off =
+                    || settle::sets_off(locomotion, &now.contacts(), playing, step.with_y(0.0));
                 settling.or_else(sets_off).unwrap_or(phase)
             } else {
                 phase
@@ -1143,9 +1155,8 @@ impl Body {
                 let advance = self.advance_of(locomotion, playing, went, longer);
                 let dt = RATE_SHARE * self.dt;
                 let [old, old_before, new, new_before] = &mut self.scratch;
-                sample(locomotion, now.playing, reached, old);
-                sample(
-                    locomotion,
+                locomotion.sample(now.playing, reached, old);
+                locomotion.sample(
                     now.playing,
                     reached - RATE_SHARE * (reached - now.phase),
                     old_before,
@@ -1154,13 +1165,8 @@ impl Body {
                     t.apply(at, old);
                     t.apply(before, old_before);
                 }
-                sample(locomotion, playing, phase, new);
-                sample(
-                    locomotion,
-                    playing,
-                    phase - RATE_SHARE * advance,
-                    new_before,
-                );
+                locomotion.sample(playing, phase, new);
+                locomotion.sample(playing, phase - RATE_SHARE * advance, new_before);
                 // A swinging leg has shed its difference by the time the new gait lands it, so its
                 // foot comes down with its clip instead of being set down from mid-air.
                 let landing = |joint: usize| {
@@ -1292,7 +1298,7 @@ impl Body {
         let mut carried = [Vec3::ZERO; MAX_FEET];
         if at.transition.is_some() {
             let mut clip = std::mem::take(&mut self.scratch[1]);
-            sample(locomotion, at.playing, at.phase, &mut clip);
+            locomotion.sample(at.playing, at.phase, &mut clip);
             clip.globals(locomotion.parents());
             for (i, l) in locomotion.set().legs().iter().enumerate() {
                 let own = clip.model_position(l.foot() as usize);
@@ -1372,7 +1378,17 @@ impl Body {
             } else {
                 &*pose
             };
-            self.stop = self.settle(locomotion, at, raw);
+            let approach = settle::Approach {
+                position: self.current.at.position,
+                playing: self.current.playing,
+                stop: &self.stop,
+                ground: self.ground.as_ref(),
+                base: &self.base,
+                base_rotation: self.base_rotation,
+                scale: self.scale,
+                dt: self.dt,
+            };
+            self.stop = approach.settle(locomotion, &at.contacts(), raw);
         } else {
             self.stop = self.stop.left(self.dt);
         }
@@ -1472,14 +1488,14 @@ impl Body {
     /// The ground under `leg`'s foot whose ankle is at a place on a body that is turned so.
     fn asked(&self, locomotion: &Locomotion, leg: usize, at: (Vec3, Quat)) -> Option<sole::Floor> {
         let ground = self.ground.as_ref()?;
-        self.under(locomotion, leg, at, at.0.y + self.scale, ground)
+        sole::under(self.scale, locomotion, leg, at, at.0.y + self.scale, ground)
     }
 
     /// The ground that `leg`'s foot leaves, under where it was held.
     fn left(&self, locomotion: &Locomotion, leg: usize, held: Vec3) -> Option<f32> {
         let ground = self.ground.as_ref()?;
         let hit = ground.probe(held.x, held.z, held.y + self.scale)?;
-        Some(self.joint_over(locomotion, leg, hit))
+        Some(sole::joint_over(self.scale, locomotion, leg, hit))
     }
 
     /// Whether a foot whose other point is over an edge has the ground under the one that is down:
@@ -1633,7 +1649,7 @@ impl Body {
                         lift,
                     })
                 };
-            let since = |r: &Release| self.ticks_since(r.start, at.tick, 0.0);
+            let since = |start| self.ticks_since(start, at.tick, 0.0);
             if let Some(step) = self.stop.step.filter(|s| s.leg == i) {
                 state.held = None;
                 state.over = None;
@@ -1658,13 +1674,7 @@ impl Body {
                 }
                 continue;
             }
-            state.release = state.release.filter(|r| since(r) < r.seconds);
-            // A step that a quickening body would cut short finishes first: its foot is already over
-            // the place it lands on.
-            let stepping = state.release.is_some_and(|r| r.stepping(since(&r)))
-                || state.over.is_some_and(|o| {
-                    o.swing.is_none() && self.ticks_since(o.start, at.tick, 0.0) < o.seconds
-                });
+            let stepping = state.advance_release(since);
             let down = down && !stepping;
             if down {
                 state.over = None;
@@ -1677,7 +1687,13 @@ impl Body {
                     if self.stop.step.is_none()
                         && (!reaches(hangs, position, clip_position)
                             || aside > reach * ASIDE_SHARE
-                            || self.digs(state.plant.as_ref(), (position, rotation), &rolled[i]))
+                            || sole::digs(
+                                self.scale,
+                                state.plant.as_ref(),
+                                (position, rotation),
+                                &rolled[i],
+                                |at| self.clearance(at),
+                            ))
                     {
                         // Out of reach on the ground, or splayed: step under the leg rather than
                         // slide.
@@ -1709,11 +1725,7 @@ impl Body {
                     // A foot lands on the floor its loop gives it, not where a change's decaying
                     // difference shows it; one still easing out of a release lands that far off.
                     // On the ground it lands on the ground under it, turned to its normal.
-                    let eased = state.release.take().and_then(|r| {
-                        let (offset, left) = r.at(since(&r))?;
-                        Some((offset, Quat::IDENTITY.slerp(r.turn, left)))
-                    });
-                    let (eased, left) = eased.unwrap_or_default();
+                    let (eased, left) = state.landing_offset(since);
                     let straight = eased.with_y(0.0) == Vec3::ZERO;
                     let eased = eased + fit.aims[i].0;
                     let under = if straight {
@@ -1724,7 +1736,7 @@ impl Body {
                     };
                     let (landing, turn) = under.map_or((offset, turn), |under| {
                         (
-                            self.stands(locomotion, at.playing, i, &under) - flat,
+                            sole::stands(self.scale, locomotion, at.playing, i, &under) - flat,
                             ground::tilt(ground::limited(under.hit.normal)),
                         )
                     });
@@ -1981,7 +1993,7 @@ impl Body {
                     normal: plant.normal,
                 };
                 exact[i] = Some(sole::Floor::whole(hit));
-                let goal = self.joint_over(locomotion, i, hit);
+                let goal = sole::joint_over(self.scale, locomotion, i, hit);
                 fit.grounds[i] = settle(fit.grounds[i], goal, ground::GROUND_HALF_LIFE, false);
                 fit.normals[i] = fit.normals[i]
                     .lerp(ground::limited(plant.normal), ease)
@@ -1997,8 +2009,9 @@ impl Body {
                 fit.aims[i] = (lands.shift, 1.0);
             }
             let place = position + ahead_of.unwrap_or(fit.aims[i].0) + aim.0 * f32::from(swings);
-            exact[i] = self.under(locomotion, i, (place, facing), top.y, ground);
-            let stands = |floor: &sole::Floor| self.stands(locomotion, at.playing, i, floor);
+            exact[i] = sole::under(self.scale, locomotion, i, (place, facing), top.y, ground);
+            let stands =
+                |floor: &sole::Floor| sole::stands(self.scale, locomotion, at.playing, i, floor);
             // A drop that no leg reaches down pulls no foot after it.
             let deep = flat - DEEPEST * locomotion.leg_reach() * self.scale;
             let reached = |height: f32| if soled && height < deep { flat } else { height };
@@ -2036,7 +2049,7 @@ impl Body {
                             let place = position + toe + step * ticks;
                             ground
                                 .probe(place.x, place.z, top.y)
-                                .map(|h| self.joint_over(locomotion, i, h))
+                                .map(|h| sole::joint_over(self.scale, locomotion, i, h))
                         })
                         .map_or(under, |h| h.max(under))
                 };
@@ -2068,7 +2081,7 @@ impl Body {
             let most = 0.5 * locomotion.leg_reach() * self.scale;
             under[i] = ground
                 .probe(place.x, place.z, tops[i].y)
-                .map_or(place.y, |h| self.joint_over(locomotion, i, h))
+                .map_or(place.y, |h| sole::joint_over(self.scale, locomotion, i, h))
                 .clamp(place.y - most, place.y + most);
         }
         let (pitch, roll) = ground::plane(stance, &under[..stance.homes.len()], self.scale);
@@ -2188,25 +2201,20 @@ impl Body {
             return Some(known);
         }
         let facing = then.rotation() * self.base_rotation * stride.turn();
-        let shift = self.shift(locomotion, leg, (place, facing), top, ground);
-        let floor = self.under(locomotion, leg, (place + shift, facing), top, ground)?;
+        let shift = sole::shift(self.scale, locomotion, leg, (place, facing), top, ground);
+        let floor = sole::under(
+            self.scale,
+            locomotion,
+            leg,
+            (place + shift, facing),
+            top,
+            ground,
+        )?;
         Some(sole::Landing {
             clip: place,
             shift,
-            height: self.stands(locomotion, at.playing, leg, &floor),
+            height: sole::stands(self.scale, locomotion, at.playing, leg, &floor),
         })
-    }
-
-    /// Where `leg`'s foot joint stands over the ground `hit`. The committed move stands the
-    /// body's origin on the ground, and its clips stand the foot joint `grounds[leg]` above the
-    /// floor at the origin, so a planted foot's sole, not its joint, meets the ground. The joint
-    /// is that far from its sole along the foot's up, which turns to the ground's limited
-    /// normal; the height above the ground under the joint that puts the sole on the ground's
-    /// plane is that distance times the cosine between the two over the normal's upright share.
-    fn joint_over(&self, locomotion: &Locomotion, leg: usize, hit: GroundHit) -> f32 {
-        let normal = hit.normal.normalize_or(Vec3::Y);
-        let up = ground::limited(normal);
-        hit.height + locomotion.grounds()[leg] * self.scale * normal.dot(up) / normal.y.max(0.2)
     }
 
     /// Turn the look chain towards what the body watches at `at`'s tick, or back when it
@@ -2233,7 +2241,7 @@ impl Body {
         turned: Turned,
         pose: &mut Pose,
     ) -> u32 {
-        let evaluated = sample(locomotion, playing, phase, pose);
+        let evaluated = locomotion.sample(playing, phase, pose);
         if let Some(t) = transition {
             t.apply(since, pose);
         }
@@ -2475,7 +2483,7 @@ impl Body {
                         height: 0.0,
                         normal,
                     };
-                    let sole = self.joint_over(locomotion, i, flat);
+                    let sole = sole::joint_over(self.scale, locomotion, i, flat);
                     let under = locomotion.grounds()[i] + offset - sole / self.scale + lifted;
                     let normal = inverse_rotation * normal.normalize_or(Vec3::Y);
                     target
@@ -2507,11 +2515,6 @@ fn turn_about_up(parents: &[Option<usize>], pose: &mut Pose, j: usize, angle: f3
     let above = parents[j].map_or(Quat::IDENTITY, |p| pose.model_rotation(p));
     pose.rotations[j] =
         (above.inverse() * Quat::from_rotation_y(angle) * above * pose.rotations[j]).normalize();
-}
-
-fn smooth(u: f32) -> f32 {
-    let u = u.clamp(0.0, 1.0);
-    u * u * (3.0 - 2.0 * u)
 }
 
 /// A body fed by a source of published ticks, posed at any tick and fraction. It advances one

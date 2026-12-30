@@ -14,7 +14,7 @@ Code paths below are inside `crates/`.
 |---|---|---|
 | The rules profile | `thrum-core/src/profile.rs`, `profile/` | `Number`, `Vector`, turns, state encoding, digests, keyed random draws |
 | The world digest | `thrum-core/src/sim/column_world.rs` | One 64-bit answer for "are these two worlds the same?" |
-| Crowd queries | `thrum-sim2d/src/lib.rs`, `shape.rs`, `sweep.rs` | `CircleIndex` over moving circles, and swept hits |
+| Crowd queries | `thrum-sim2d/src/grid.rs`, `grid/moving.rs`, `shape.rs`, `sweep.rs` | `CircleIndex` over moving circles, and swept hits |
 | Fixed collision | `thrum-sim2d/src/fixed.rs`, `fixed/` | A tree over a level's boxes, segments and tile runs |
 | Rigid bodies | `thrum-sim2d/src/bodies.rs`, `bodies/` | `Body`, `Contacts` and `BodyStep` |
 | The public calls | `thrum-game/src/space/`, `level.rs`, `physics.rs` | `Space2d`, `Level2d`, `Body2d`, `physics::step` |
@@ -169,7 +169,8 @@ character move, which is run ahead alone, pushes, and is never pushed.
 
 ## Numbers that must hold
 
-All are at the top of `thrum-sim2d/src/bodies/solver.rs`, and assume bodies near a unit across.
+These numbers assume bodies near a unit across. In `thrum-sim2d/src/bodies/`, `solver.rs` sets the contact constants,
+`step.rs` sets the sleep thresholds and `state.rs` specifies the default substeps.
 
 - Bodies may overlap by **0.005** units before they are pushed apart, at no more than **3** units a second.
 - A contact opens within **0.02** units. Contacts are springs at 60 Hz, capped at a quarter of the sub-step rate, and

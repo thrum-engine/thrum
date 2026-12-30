@@ -1,38 +1,12 @@
 use thrum_core::profile::Number;
 
 use crate::{
-    QueryError, Shape, Vector3,
+    MAX_HALF_GAP_MOTION, QueryError, Shape, SweepGap, Vector3,
     apart::apart,
-    n,
     pair::{Pair, pair},
     predicates::{squared_gap, two_sum},
+    vector::n,
 };
-
-/// Maximum length of either motion or their difference for a half-gap sweep.
-pub const MAX_HALF_GAP_MOTION: i32 = 4_096;
-
-/// The denominator of the contact tolerance, expressed as its exact reciprocal.
-pub const CONTACT_TOLERANCE_DENOMINATOR: i32 = 64;
-
-/// Gap to stop within in a collision sweep.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SweepGap {
-    /// The contact tolerance.
-    Tolerance,
-    /// Half the contact tolerance, used by the kinematic move.
-    HalfTolerance,
-}
-
-impl SweepGap {
-    /// The requested gap in world units.
-    pub fn units(self) -> Number {
-        let denominator = match self {
-            Self::Tolerance => CONTACT_TOLERANCE_DENOMINATOR,
-            Self::HalfTolerance => CONTACT_TOLERANCE_DENOMINATOR * 2,
-        };
-        Number::ONE / n(denominator)
-    }
-}
 
 /// Where the mover first stands within the requested gap of the struck shape.
 #[derive(Debug, Clone, Copy, PartialEq)]

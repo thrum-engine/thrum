@@ -1,7 +1,13 @@
 //! How a figure's gait is fitted to the way and the speed it goes: longer or shorter steps, and
 //! hips that turn under an upright chest when it goes another way than it faces.
-use super::{Damped, Quat, Vec3, wrap};
-use crate::Locomotion;
+use glam::{Quat, Vec3};
+
+use super::ease::Damped;
+use crate::{Locomotion, motion::wrap};
+
+/// A standing body starts its slowest gait above this share of that gait's slowest speed, and
+/// stops below half of it.
+pub const START_SHARE: f32 = 0.5;
 
 /// The steps of a gait grow and shrink by the square root of how much faster or slower than its own
 /// speed it goes, between these. Its feet take the rest by coming down more or less often.

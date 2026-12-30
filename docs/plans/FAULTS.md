@@ -77,7 +77,7 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 - One body that falls out of the level ends the whole game with T0252 after a minute or so. [The book tells makers to despawn
   it](../../book/bodies.md#when-a-step-is-refused), but a player whose maker forgot loses the game (`physics.rs`). Read.
 - In 2D a pile that sleeps stays on the floor when a rule turns gravity round, while bodies that are awake rise. Nothing wakes
-  it, as the 3D step does (`crates/thrum-sim2d/src/bodies/solver.rs`). Read.
+  it, as the 3D step does (`crates/thrum-sim2d/src/bodies/step.rs`). Read.
 - A 2D crate may catch or hop where two solid rectangles lie side by side, or down a wall of tiles. The 3D step handles such
   joins (`crates/thrum-dynamics3d/src/step/seams.rs`) and the 2D step does not. Read.
 - In 3D the distance from a box or a capsule to a box is wrong for about 1 pair in 10,000 random ones, and a box that is

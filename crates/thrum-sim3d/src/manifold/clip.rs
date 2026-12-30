@@ -1,7 +1,7 @@
 //! Polygon clipping and manifold reduction in the local frame of a contact pair.
 use thrum_core::profile::Number;
 
-use crate::{Vector3, n};
+use crate::{Vector3, vector::n};
 
 /// Maximum vertices produced when clipping a 4-vertex quad against 4 side planes.
 pub(super) const MAX_CLIP_VERTS: usize = 16;

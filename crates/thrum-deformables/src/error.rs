@@ -26,12 +26,12 @@ impl fmt::Display for NetError {
             Self::Points(count) => write!(
                 f,
                 "a net has between 1 and {} points, not {count}",
-                crate::Net::MOST_POINTS
+                crate::limits::MOST_POINTS
             ),
             Self::Limbs(count) => write!(
                 f,
                 "a net keeps out of at most {} limbs, not {count}",
-                crate::Net::MOST_LIMBS
+                crate::limits::MOST_LIMBS
             ),
             Self::UnknownPoint(point) => write!(f, "the net has no point {point}"),
             Self::Room { wanted, given } => write!(

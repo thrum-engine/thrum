@@ -16,7 +16,7 @@ use thrum_core::profile::{
 };
 use thrum_sim3d::Vector3;
 
-use crate::{Entity, Intent, Limits, Mover, SteeringWant, Want, unit};
+use crate::{Entity, Intent, Limits, Mover, SteeringWant, Want, math::unit};
 
 /// How a holder moves a held body while the hold stands.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]

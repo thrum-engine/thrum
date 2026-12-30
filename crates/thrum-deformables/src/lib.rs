@@ -7,7 +7,9 @@
 
 mod cloth;
 mod error;
+mod geometry;
 mod limb;
+mod limits;
 mod net;
 
 pub use cloth::{Cloth, Fabric, Wearer, Went};

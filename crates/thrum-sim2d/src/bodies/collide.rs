@@ -5,9 +5,9 @@
 //! A box, a capsule and a convex polygon are each a hull: points with a rounding radius
 //! (a capsule is two points rounded by its radius). So there are three routines: two
 //! circles, a hull and a circle, and two hulls.
-use super::Body;
 use super::math::{add, dot, half, length, neg, scale, sub, vector};
 use super::shape::{BodyShape, Hull};
+use super::state::Body;
 use thrum_core::profile::{Number as N, Vector};
 
 /// Below this separation two hulls are treated as overlapping and clipped; above it the
@@ -59,14 +59,14 @@ impl Manifold {
 }
 
 fn hull(body: &Body, origin: Vector) -> Option<Hull> {
-    Hull::of(&body.shape, body.position, body.rotation, origin)
+    Hull::of(body.shape_ref(), body.position, body.rotation, origin)
 }
 
 /// The manifold of two bodies, keeping points whose gap is at most `margin`.
 pub(super) fn collide(a: &Body, b: &Body, margin: N) -> Manifold {
     // Work about the first body's centre, so far from the origin nothing is lost.
     let origin = a.position;
-    let manifold = match (a.shape, b.shape) {
+    let manifold = match (a.shape(), b.shape()) {
         (BodyShape::Circle { radius: ra }, BodyShape::Circle { radius: rb }) => {
             circles(Vector::default(), ra, sub(b.position, origin), rb, margin)
         }

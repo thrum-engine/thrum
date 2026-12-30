@@ -7,9 +7,10 @@ use thrum_sim3d::Vector3;
 
 use crate::{
     NavFilter, NavMesh, PolyRef,
-    coarse::Coarse,
-    mesh::{Loaded, corners},
-    n,
+    coarse::search::Coarse,
+    geometry::{closest_on_polygon, closest_on_segment, cross2, flat_distance_squared, n},
+    mesh::loaded::{Loaded, corners},
+    path::{GateCrossing, LinkStep, NavPath, NavPoint, PathOutcome, corridor_tiles},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,82 +19,6 @@ pub(crate) enum SearchMode {
     Long,
     /// The route limit includes the backward traversal.
     Route,
-}
-
-/// A point on the mesh, with the ground it lies on.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct NavPoint {
-    /// The point.
-    pub at: Vector3,
-    /// The polygon it lies on.
-    pub poly: PolyRef,
-    /// That polygon's nav area.
-    pub area: u8,
-    /// That polygon's nav gate, if it is a gate's ground.
-    pub gate: Option<u16>,
-}
-
-/// How a path search ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PathOutcome {
-    /// The path reaches the goal's nearest point.
-    Complete,
-    /// The search reached its work limit, or the goal is beyond the built
-    /// tiles. The path is the best way towards the goal; walk it and ask again.
-    Incomplete,
-    /// A finished search found no way: the goal cannot be reached, or it has
-    /// no nearest point and lies inside the built tiles, off the mesh. The
-    /// path leads to the reachable point nearest the goal.
-    NoWay,
-}
-
-/// A path: the polygons it crosses, the corners a walker turns at, and the
-/// generation of every tile it crosses.
-#[derive(Debug, Clone, PartialEq)]
-pub struct NavPath {
-    /// Polygons from start to end.
-    pub corridor: Vec<PolyRef>,
-    /// Points to walk to in turn, from the start point to the end point.
-    pub corners: Vec<Vector3>,
-    /// How the search ended.
-    pub outcome: PathOutcome,
-    /// Polygons the search took from its open list.
-    pub visited: usize,
-    /// Nodes of the coarse graph a long search settled first, zero for a path
-    /// found without it.
-    pub coarse: usize,
-    /// Each tile crossed, with its generation when the path was found.
-    pub generations: Vec<([i32; 2], u32)>,
-    /// The search's cost to the end of the path: each stretch's length times
-    /// its area's multiplier, plus each shut gate's added cost.
-    pub cost: Number,
-    /// Each nav gate the path enters, in path order.
-    pub crossings: Vec<GateCrossing>,
-    /// Each nav link the path crosses, in path order.
-    pub links: Vec<LinkStep>,
-    /// The filter the path was found under.
-    pub filter: NavFilter,
-}
-
-/// A nav link a path crosses.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LinkStep {
-    /// The link's identity.
-    pub link: u32,
-    /// Its generation when the path was found.
-    pub generation: u32,
-    /// Its kind, the game's number.
-    pub kind: u32,
-    /// Near end, as attached on the mesh.
-    pub near: Vector3,
-    /// Far end, as attached on the mesh.
-    pub far: Vector3,
-    /// The link's cost in path length units.
-    pub cost: Number,
-    /// Index in the path's corners of the far end (`corner - 1` is the near end).
-    pub corner: usize,
-    /// Index in the corridor of the polygon at the far end.
-    pub entry: usize,
 }
 
 /// A usable nav link with at least one end near a queried point.
@@ -109,46 +34,6 @@ pub struct NearLink {
     pub end: Vector3,
     /// Whether it may be taken in both directions.
     pub bidirectional: bool,
-}
-
-/// A nav gate a path enters.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GateCrossing {
-    /// The gate.
-    pub gate: u16,
-    /// Its generation when the path was found.
-    pub generation: u32,
-    /// The gate stop: where the path enters the gate's ground.
-    pub stop: Vector3,
-    /// Index in the path's corners of the first corner after the stop.
-    /// While the gate was shut when the path was found, the stop is a corner
-    /// itself, just before this one.
-    pub corner: usize,
-    /// Whether the stop is one of the path's corners, because the gate was
-    /// shut when the path was found.
-    pub in_corners: bool,
-    /// Index in the corridor of the first polygon of the gate's ground.
-    pub entry: usize,
-}
-
-impl NavPath {
-    /// Whether the path reaches the goal.
-    pub fn is_complete(&self) -> bool {
-        self.outcome == PathOutcome::Complete
-    }
-
-    /// Sum of the walked legs' straight distances plus each nav link's cost.
-    pub fn length(&self) -> Number {
-        let mut sum = Number::ZERO;
-        for (i, pair) in self.corners.windows(2).enumerate() {
-            if let Some(step) = self.links.iter().find(|l| l.corner == i + 1) {
-                sum = sum + step.cost;
-            } else {
-                sum = sum + (pair[1] - pair[0]).length();
-            }
-        }
-        sum
-    }
 }
 
 /// What to walk to next along a held path.
@@ -252,14 +137,6 @@ fn key(total: Number) -> u32 {
     total.max(Number::ZERO).to_bits()
 }
 
-/// One generation key per distinct tile, in save order.
-pub(crate) fn corridor_tiles(corridor: &[PolyRef]) -> Vec<[i32; 2]> {
-    let mut tiles: Vec<_> = corridor.iter().map(|p| p.tile).collect();
-    tiles.sort_unstable();
-    tiles.dedup();
-    tiles
-}
-
 impl NavMesh {
     fn epsilon(&self) -> Number {
         self.grid.cs / n(64)
@@ -297,57 +174,6 @@ impl NavMesh {
             }
             _ => false,
         }
-    }
-
-    /// The closest point on the mesh no further than the nav agent's height
-    /// above or below the position, nor further than that across the ground.
-    pub fn nearest_point(&self, position: Vector3) -> Option<NavPoint> {
-        let reach = self.agent.height;
-        let mut best: Option<(Number, NavPoint)> = None;
-        let [x0, z0] = self.agent.tile_of(position.x - reach, position.z - reach);
-        let [x1, z1] = self.agent.tile_of(position.x + reach, position.z + reach);
-        for z in z0..=z1 {
-            for x in x0..=x1 {
-                let Some(loaded) = self.loaded([x, z]) else {
-                    continue;
-                };
-                for (index, polygon) in loaded.tile.polygons.iter().enumerate() {
-                    let [lo, hi] = loaded.bounds[index];
-                    if position.x < lo.x - reach
-                        || position.x > hi.x + reach
-                        || position.z < lo.z - reach
-                        || position.z > hi.z + reach
-                        || position.y < lo.y - reach
-                        || position.y > hi.y + reach
-                    {
-                        continue;
-                    }
-                    let points: Vec<Vector3> = corners(loaded, polygon).collect();
-                    let at = closest_on_polygon(&points, position);
-                    let (dx, dz) = (at.x - position.x, at.z - position.z);
-                    if (at.y - position.y).abs() > reach || dx * dx + dz * dz > reach * reach {
-                        continue;
-                    }
-                    let offset = at - position;
-                    let distance = offset.dot(offset);
-                    if best.is_none_or(|(d, _)| distance < d) {
-                        best = Some((
-                            distance,
-                            NavPoint {
-                                at,
-                                poly: PolyRef {
-                                    tile: [x, z],
-                                    poly: u16::try_from(index).unwrap_or(u16::MAX),
-                                },
-                                area: polygon.area,
-                                gate: polygon.gate,
-                            },
-                        ));
-                    }
-                }
-            }
-        }
-        best.map(|(_, point)| point)
     }
 
     /// Search from the start's nearest point towards the goal, visiting at
@@ -1371,70 +1197,4 @@ fn crossing_point(a: Vector3, b: Vector3, l: Vector3, r: Vector3) -> Option<Vect
     let slack = n(1) / n(1 << 10);
     let inside = |v: Number| v >= -slack && v <= Number::ONE + slack;
     (inside(t) && inside(u)).then(|| a + (b - a) * t.clamp(Number::ZERO, Number::ONE))
-}
-
-/// Twice the signed area of (a, b, c) on the ground: positive when c lies to
-/// the left of a to b.
-pub(crate) fn cross2(a: Vector3, b: Vector3, c: Vector3) -> Number {
-    (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
-}
-
-pub(crate) fn flat_distance_squared(a: Vector3, b: Vector3) -> Number {
-    let (dx, dz) = (a.x - b.x, a.z - b.z);
-    dx * dx + dz * dz
-}
-
-/// Closest point to `p` on the ground projection of a segment, lifted onto it.
-pub(crate) fn closest_on_segment(a: Vector3, b: Vector3, p: Vector3) -> (Number, Vector3) {
-    let (dx, dz) = (b.x - a.x, b.z - a.z);
-    let length = dx * dx + dz * dz;
-    let t = if length > Number::ZERO {
-        ((p.x - a.x) * dx + (p.z - a.z) * dz) / length
-    } else {
-        Number::ZERO
-    };
-    let t = t.clamp(Number::ZERO, Number::ONE);
-    (t, a + (b - a) * t)
-}
-
-/// Closest point on a convex polygon to `p` across the ground, at the
-/// polygon's height there.
-pub(crate) fn closest_on_polygon(points: &[Vector3], p: Vector3) -> Vector3 {
-    if points.is_empty() {
-        return p;
-    }
-    let count = points.len();
-    let mut positive = true;
-    let mut negative = true;
-    for e in 0..count {
-        let side = cross2(points[e], points[(e + 1) % count], p);
-        positive &= side >= Number::ZERO;
-        negative &= side <= Number::ZERO;
-    }
-    if positive || negative {
-        for i in 1..count - 1 {
-            let (a, b, c) = (points[0], points[i], points[i + 1]);
-            let area = cross2(a, b, c);
-            if area == Number::ZERO {
-                continue;
-            }
-            let u = cross2(b, c, p) / area;
-            let v = cross2(c, a, p) / area;
-            let w = Number::ONE - u - v;
-            let eps = n(-1) / n(1 << 12);
-            if u >= eps && v >= eps && w >= eps {
-                let y = a.y * u + b.y * v + c.y * w;
-                return Vector3::new(p.x, y, p.z);
-            }
-        }
-    }
-    let mut best = (Number::ZERO, points[0]);
-    for e in 0..count {
-        let (_, point) = closest_on_segment(points[e], points[(e + 1) % count], p);
-        let distance = flat_distance_squared(point, p);
-        if e == 0 || distance < best.0 {
-            best = (distance, point);
-        }
-    }
-    best.1
 }

@@ -1,8 +1,17 @@
 //! A two-legged stop: wait for double support, then move one lock at a time.
 //! All probes and decisions happen on the committed tick. A draw interpolates one interval.
-use super::{Body, Damped, Locomotion, Pose, Quat, Snapshot, Support, Vec3, ground, smooth};
-use glam::Mat4;
+use glam::{Mat4, Quat, Vec3};
 use thrum_asset::animation::LoopRole;
+
+use super::{
+    ease::{Damped, smooth},
+    sole,
+    stride::START_SHARE,
+};
+use crate::{
+    Locomotion, Pose, Published, Support,
+    ground::{self, Shared},
+};
 
 /// Let a brief hitch pass without shuffling the feet.
 const DWELL: f32 = 0.1;
@@ -180,12 +189,21 @@ fn swinging(loc: &Locomotion, playing: usize, leg: usize) -> Option<f32> {
     phase
 }
 
+/// The two contacts and loop clock of one published tick.
+pub(super) struct Contacts<'a> {
+    pub(super) at: &'a Published,
+    pub(super) playing: usize,
+    pub(super) phase: f32,
+    pub(super) pace: f32,
+    pub(super) held: [Option<Plant>; 2],
+}
+
 /// Where gait `playing` starts for a figure that stands and takes a `step`: the foot that is up
 /// already swings, or else the hinder one, and the other bears it. At another moment of the gait
 /// both could leave the ground at once, and the figure would leap.
 pub(super) fn sets_off(
     loc: &Locomotion,
-    now: &Snapshot,
+    now: &Contacts<'_>,
     playing: usize,
     step: Vec3,
 ) -> Option<f32> {
@@ -194,7 +212,7 @@ pub(super) fn sets_off(
     if !stood || set.legs().len() != 2 || set.soles().is_empty() {
         return None;
     }
-    let leg = match [now.feet[0].held, now.feet[1].held] {
+    let leg = match now.held {
         [Some((left, _)), Some((right, _))] => usize::from((right - left).dot(step) < 0.0),
         [None, Some(_)] => 0,
         [Some(_), None] => 1,
@@ -224,24 +242,33 @@ fn further(held: [Plant; 2], target: [Plant; 2], pelvis: Vec3, reach: f32) -> Op
     Some(usize::from(right))
 }
 
-impl Body {
+/// Only the preceding motion, support and placement enter a stop.
+pub(super) struct Approach<'a> {
+    pub(super) position: Vec3,
+    pub(super) playing: usize,
+    pub(super) stop: &'a Stop,
+    pub(super) ground: Option<&'a Shared>,
+    pub(super) base: &'a Mat4,
+    pub(super) base_rotation: Quat,
+    pub(super) scale: f32,
+    pub(super) dt: f32,
+}
+
+impl Approach<'_> {
     /// Begin taking the load on the last planted leg during braking, while
     /// the slower gait clock still regards the body as walking.
-    fn braking(&self, loc: &Locomotion, at: &Snapshot) -> f32 {
+    fn braking(&self, loc: &Locomotion, at: &Contacts<'_>) -> f32 {
         let gait = loc.set().loops()[at.playing];
         if !gait.role().goes() {
             return 0.0;
         }
-        let speed = (at.at.position - self.current.at.position)
-            .with_y(0.0)
-            .length()
-            / self.dt;
-        let edge = (gait.band_low * self.scale * super::START_SHARE).max(f32::EPSILON);
-        smooth(1.0 - speed / edge) * smooth(2.0 * (at.pace.value - speed) / edge)
+        let speed = (at.at.position - self.position).with_y(0.0).length() / self.dt;
+        let edge = (gait.band_low * self.scale * START_SHARE).max(f32::EPSILON);
+        smooth(1.0 - speed / edge) * smooth(2.0 * (at.pace - speed) / edge)
     }
 
     /// The clip positions here have no decaying transition, lean, ground fit or IK.
-    pub(super) fn settle(&self, loc: &Locomotion, at: &Snapshot, raw: &Pose) -> Stop {
+    pub(super) fn settle(&self, loc: &Locomotion, at: &Contacts<'_>, raw: &Pose) -> Stop {
         let set = loc.set();
         let standing = matches!(
             set.loops()[at.playing].role(),
@@ -249,14 +276,13 @@ impl Body {
         ) && (0..2).all(|i| set.contact(at.playing, i).down(at.phase));
         let turned = at.at.rotation() * self.base_rotation;
         let surface = |leg, p: Vec3| {
-            let ground = self.ground.as_ref()?;
-            self.under(loc, leg, (p, turned), p.y + self.scale, ground)
-                .map(|floor| {
-                    (
-                        self.joint_over(loc, leg, floor.hit),
-                        ground::tilt(ground::limited(floor.hit.normal)),
-                    )
-                })
+            let ground = self.ground?;
+            sole::under(self.scale, loc, leg, (p, turned), p.y + self.scale, ground).map(|floor| {
+                (
+                    sole::joint_over(self.scale, loc, leg, floor.hit),
+                    ground::tilt(ground::limited(floor.hit.normal)),
+                )
+            })
         };
         let brake = self.braking(loc, at);
         if !standing && (brake == 0.0 || self.stop.active().is_some()) {
@@ -269,7 +295,7 @@ impl Body {
                         surface(step.leg, p).map_or_else(
                             || {
                                 at.at
-                                    .world(self.base)
+                                    .world(*self.base)
                                     .transform_point3(Vec3::Y * loc.grounds()[step.leg])
                                     .y
                             },
@@ -295,7 +321,7 @@ impl Body {
             },
             ..Stop::default()
         };
-        let world = at.at.world(self.base);
+        let world = at.at.world(*self.base);
         let rotation = turned;
         let target = |i: usize| {
             let foot = set.legs()[i].foot() as usize;
@@ -307,14 +333,14 @@ impl Body {
         let reach = loc.leg_reach() * self.scale;
         let [left, right] = [0, 1].map(|i| raw.model_position(set.legs()[i].chain()[0] as usize));
         let pelvis = world.transform_point3((left + right) * 0.5);
-        let held = [at.feet[0].held, at.feet[1].held];
+        let held = at.held;
         let mut supporting = held.iter().position(Option::is_some);
         if let Some(mut step) = self.stop.active() {
             let destination = target(step.leg);
             // A new standing pose can move the landing just before touchdown. Return
             // to the same height on the rising half of the symmetric arc, leaving
             // enough swing to reach the new mark without dragging a sole sideways.
-            if self.current.playing != at.playing
+            if self.playing != at.playing
                 && (destination.0 - step.to.0).with_y(0.0).length() > TOLERANCE * reach
             {
                 step.age = step.age.min(DURATION - step.age);

@@ -9,7 +9,10 @@ use thrum_core::profile::{
 };
 use thrum_sim3d::Vector3;
 
-use crate::{NpcError, clamp_length, n, unit};
+use crate::{
+    NpcError,
+    math::{clamp_length, n, unit},
+};
 
 /// A body's committed place and velocity, as a term reads them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

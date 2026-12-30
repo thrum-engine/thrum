@@ -12,13 +12,10 @@ use thrum_core::profile::{
     Number, StateDecode as _, StateDecodeError, StateEncode as _, StateReader,
 };
 
-use crate::{Vector3, n};
+use crate::{Vector3, vector::n};
 
-mod near;
-mod solid;
-
-pub(crate) use near::{core, pair, ray};
-pub(crate) use solid::{Rim, Solid};
+pub(crate) mod near;
+pub(crate) mod solid;
 
 /// The most corners of a hull.
 pub const MAX_HULL_CORNERS: usize = 32;
@@ -171,7 +168,7 @@ impl ConvexHull {
         }
         if corners
             .iter()
-            .any(|&at| crate::shape::validate_point(at).is_err())
+            .any(|&at| crate::domain::validate_point(at).is_err())
         {
             return Err(HullError::Place);
         }

@@ -1,25 +1,13 @@
 //! Sampling one loop of the set at a cycle phase.
 use glam::{Quat, Vec3};
 
-use thrum_asset::animation::LoopRole;
+use thrum_asset::animation::{LocomotionSet, LoopRole};
 
-use crate::{Locomotion, Pose};
+use crate::Pose;
 
 /// The last phase a clip played once is shown at: just short of one, so a phase that wraps
 /// still names its end.
 pub(crate) const ONCE_END: f32 = 1.0 - 1e-6;
-
-impl Locomotion {
-    /// Count evaluations of loops on this rig from the first observation.
-    /// The count is for whole-rig audits. An actor reports its own work
-    /// directly so two jobs can sample the same rig at once.
-    #[must_use]
-    pub fn loop_poses_evaluated(&self) -> u64 {
-        self.observed
-            .get_or_init(Default::default)
-            .load(std::sync::atomic::Ordering::Relaxed)
-    }
-}
 
 /// Write loop `index` at cycle `phase` into `pose`'s local transforms. Frames are evenly spaced
 /// over the cycle and the last wraps to the first. A clip played once does not wrap: its frames
@@ -30,12 +18,13 @@ impl Locomotion {
     clippy::cast_precision_loss,
     reason = "a phase in [0, 1) scaled by a small frame count"
 )]
-pub(crate) fn sample(locomotion: &Locomotion, index: usize, phase: f32, pose: &mut Pose) -> u32 {
-    if let Some(count) = locomotion.observed.get() {
-        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    }
-    let set = locomotion.set();
-    let joints = locomotion.joint_count();
+pub(crate) fn sample(
+    set: &LocomotionSet,
+    joints: usize,
+    index: usize,
+    phase: f32,
+    pose: &mut Pose,
+) -> u32 {
     pose.resize(joints);
     let frames = set.frames(index);
     let count = frames.len() / joints;

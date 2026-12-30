@@ -141,11 +141,11 @@ that same split, so what is drawn is what is walked on.
 
 | Rule | Value | Where |
 |---|---|---|
-| Every shape and every ray or sweep, end included, stays within ± | 32,768 units | `DOMAIN_BOUND`, `shape.rs` |
-| Contact tolerance T | 1/64 unit | `sweep.rs` |
-| Skin: what counts as resting on something | 1/32 unit | `movement.rs` |
-| Longest motion in one move | 4,096 units | `MAX_MOVE_MOTION` |
-| Contacts and legs a move reports | 16 and 12 | `movement.rs` |
+| Every shape and every ray or sweep, end included, stays within ± | 32,768 units | `DOMAIN_BOUND`, `domain.rs` |
+| Contact tolerance T | 1/64 unit | `domain.rs` |
+| Skin: what counts as resting on something | 1/32 unit | `movement/settings.rs` |
+| Longest motion in one move | 4,096 units | `MAX_MOVE_MOTION`, `movement/settings.rs` |
+| Contacts and legs a move reports | 16 and 12 | `movement/path.rs` |
 | Layers in a level | 64 | `fixed.rs` |
 
 - A bad shape, a motion out of the domain or a slot out of order is a named error before any work. Nothing is clamped.

@@ -3,7 +3,7 @@
 use thrum_core::profile::Number;
 use thrum_sim3d::Vector3;
 
-use crate::{agent::Grid, input::Primitive, n};
+use crate::{agent::Grid, geometry::n, input::Primitive};
 
 type Point = [Number; 3];
 

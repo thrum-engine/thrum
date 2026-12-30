@@ -3,19 +3,20 @@ mod piece;
 mod source;
 
 pub use heightfield::{HeightTiles, Heightfield, TILE_CELLS};
-pub use piece::{MeshPlacement, MeshShape, Piece, PieceBuilder};
+pub use piece::{FixedPrimitive, MeshPlacement, MeshShape, Piece, PieceBuilder};
 pub use source::{MeshSource, SourceError};
 
 use thrum_core::profile::Number;
 
 use crate::{
     DOMAIN_BOUND, QueryCounts, QueryError, RayHit, RayMode, Shape, SweepGap, SweepHit, SweepMode,
-    Vector3, n,
+    Vector3,
     pair::near_pair,
     query::{Hits, center, order},
     ray::{ray_validated, validate_ray},
     sweep::{approach, sweep_validated, validate_motions},
     tree::{Bounds, Reach, Tree, compare},
+    vector::n,
 };
 
 /// Identifies a primitive in one level recipe.
@@ -25,25 +26,6 @@ pub struct PrimitiveId {
     pub piece: usize,
     /// Zero-based source triangle ID, or absent for a solid box.
     pub triangle: Option<usize>,
-}
-
-/// A primitive of the fixed level as it was placed, given by
-/// [`FixedLevel::visit_primitives`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum FixedPrimitive {
-    /// A placed mesh triangle.
-    Triangle([Vector3; 3]),
-    /// One cell of a heightfield, with corners at local (x, z) offsets
-    /// (0, 0), (0, 1), (1, 1) and (1, 0). It is the triangles (00, 01, 11) and
-    /// (00, 11, 10).
-    TerrainCell([Vector3; 4]),
-    /// A solid oriented box.
-    Box {
-        /// Box centre.
-        center: Vector3,
-        /// Half-edge vectors.
-        half_edges: [Vector3; 3],
-    },
 }
 
 /// A primitive overlapping the query shape.
@@ -100,7 +82,7 @@ impl FixedLevel {
         shape.validate()?;
         let point = center(shape);
         out.clear();
-        let counts = self.visit(Bounds::shape(shape), layers, |id, struck| {
+        let counts = self.visit(shape.envelope(), layers, |id, struck| {
             if near_pair(shape, struck, Number::ZERO).is_some() {
                 let offset = center(struck) - point;
                 out.push(FixedNeighbor {
@@ -153,7 +135,7 @@ impl FixedLevel {
     ) -> Result<QueryCounts, QueryError> {
         shape.validate()?;
         validate_motions(shape, motion, None, gap)?;
-        let way = Reach::along(Bounds::shape(shape), motion);
+        let way = Reach::along(shape.envelope(), motion);
         let mut hits = Hits::new(out, mode, |entry: FixedHit<SweepHit>| {
             (entry.hit.fraction, entry.id)
         });
@@ -178,7 +160,7 @@ impl FixedLevel {
         mut found: impl FnMut(PrimitiveId),
     ) -> Result<(), QueryError> {
         shape.validate()?;
-        self.visit(Bounds::shape(shape).widen(gap), layers, |id, struck| {
+        self.visit(shape.envelope().widen(gap), layers, |id, struck| {
             if near_pair(shape, struck, gap).is_some() {
                 found(id);
             }
@@ -216,7 +198,7 @@ impl FixedLevel {
         let gap = SweepGap::Tolerance;
         shape.validate()?;
         validate_motions(shape, motion, None, gap)?;
-        let way = Reach::along(Bounds::shape(shape), motion);
+        let way = Reach::along(shape.envelope(), motion);
         self.visit(way, layers, |id, struck| {
             if let Some(found) = sweep_validated(shape, motion, struck, Vector3::ZERO, gap) {
                 hit(FixedHit { id, hit: found });
@@ -243,7 +225,7 @@ impl FixedLevel {
         let gap = SweepGap::Tolerance;
         shape.validate()?;
         validate_motions(shape, motion, None, gap)?;
-        let way = Reach::along(Bounds::shape(shape), motion);
+        let way = Reach::along(shape.envelope(), motion);
         self.visit(way, layers, |id, struck| {
             if let Some(found) = approach(shape, motion, struck, gap) {
                 hit(FixedHit { id, hit: found });

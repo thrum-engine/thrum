@@ -1,7 +1,7 @@
 use thrum_core::profile::{Digest, Number};
 use thrum_sim3d::{DOMAIN_BOUND, FixedLevel, FixedPrimitive, Vector3};
 
-use crate::{NavAgent, n};
+use crate::{NavAgent, geometry::n};
 
 /// A box that only navigation sees. It removes the ground inside it from the mesh.
 #[derive(Debug, Clone, Copy, PartialEq)]

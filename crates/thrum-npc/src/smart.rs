@@ -9,7 +9,7 @@ use thrum_core::profile::{
 };
 use thrum_sim3d::Vector3;
 
-use crate::{NpcError, unit};
+use crate::{NpcError, math::unit};
 
 /// An entity by its slot, whose ascending order is entity order: the order a query visits.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]

@@ -3,9 +3,10 @@ use std::{fmt, ops::Range, sync::Arc};
 use thrum_core::profile::{Number, StateDecode, StateEncode};
 
 use crate::{
-    QueryError, Shape, Vector3, n,
-    shape::{validate_affine_coordinate, validate_point},
+    QueryError, Shape, Vector3,
+    domain::{validate_affine_coordinate, validate_point},
     tree::Bounds,
+    vector::n,
 };
 
 use super::source::{

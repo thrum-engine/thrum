@@ -5,11 +5,15 @@ use super::clip::{
     CandidatePoint, ClipPoly, ClipVertex, clip_polygon_against_plane, clip_segment_against_plane,
     closest_segment_segment, reduce_to_four,
 };
-use super::{ContactManifold, ManifoldPoint, pack_feature, single_point_manifold};
+use super::contact::{ContactManifold, ManifoldPoint, pack_feature, single_point_manifold};
 use crate::{
     Shape, Vector3,
-    convex::{MAX_HULL_CORNERS, Rim, Solid, core},
-    n,
+    convex::{
+        MAX_HULL_CORNERS,
+        near::core,
+        solid::{Rim, Solid},
+    },
+    vector::n,
 };
 
 /// The most corners when one face of a solid is cut by the sides of another's.
@@ -43,7 +47,7 @@ fn sides<'s>(
 pub(super) fn line_solid(line: Shape, hull: Shape, margin: Number) -> ContactManifold {
     let half = Number::ONE / n(2);
     let origin = origin(line, hull);
-    let (core_of, solid) = (Solid::new(line, origin), Solid::new(hull, origin));
+    let (core_of, solid) = (line.solid(origin), hull.solid(origin));
     let radius = line.radius();
     let (normal, separation, on_hull) = match core(&core_of, &solid) {
         Ok([on_line, on_hull]) => {
@@ -113,7 +117,7 @@ enum By {
 /// Two solids with faces: hulls, boxes and triangles.
 pub(super) fn solid_solid(first: Shape, second: Shape, margin: Number) -> ContactManifold {
     let origin = origin(first, second);
-    let solids = [Solid::new(first, origin), Solid::new(second, origin)];
+    let solids = [first.solid(origin), second.solid(origin)];
     // Out of the face, and how far apart the two are along it.
     let mut best: Option<(Number, Vector3, By)> = None;
     // The ground's own face goes before a face of what stands on it.

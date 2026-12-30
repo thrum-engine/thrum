@@ -3,7 +3,11 @@
 use thrum_core::profile::{Digest, Number, StateEncode as _};
 use thrum_sim3d::Vector3;
 
-use crate::{Length, Limb, Net, Share, limb::Cone, net::add_outer};
+use crate::{
+    Length, Limb, Net, Share,
+    geometry::{add_outer, length, unit},
+    limb::Cone,
+};
 
 const fn number(value: f32) -> Number {
     Number::literal(value)
@@ -100,21 +104,6 @@ pub struct Wearer<'a> {
     pub wind: Vector3,
     /// The height of the floor, if it stands on one.
     pub floor: Option<Number>,
-}
-
-#[inline]
-pub(crate) fn length(of: Vector3) -> Number {
-    of.dot(of).sqrt()
-}
-
-/// `of` with a length of one, or zero.
-pub(crate) fn unit(of: Vector3) -> Vector3 {
-    let long = length(of);
-    if long > number(1e-12) {
-        of / long
-    } else {
-        Vector3::ZERO
-    }
 }
 
 fn turn([sine, cosine]: [Number; 2], of: Vector3) -> Vector3 {

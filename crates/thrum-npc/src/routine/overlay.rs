@@ -5,8 +5,10 @@
 use crate::{Entity, Mind, Scoring, ThinkView, Why, think};
 
 use super::{
+    context::{ActInput, ActState},
     cursor::Overlay,
-    exec::{ActInput, ActOutbox, ActState, act_character},
+    exec::act_character,
+    outbox::ActOutbox,
     record::Doing,
     types::RoutineSet,
     wants::{CharacterWants, OverlayWants},

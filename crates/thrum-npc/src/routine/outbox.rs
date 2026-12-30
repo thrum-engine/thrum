@@ -5,15 +5,42 @@ use thrum_core::profile::Number;
 use thrum_sim3d::Vector3;
 
 use crate::{
-    About, BodyReleased, CarryCommand, ClaimRequests, Entity, HoldRequests, Noise, NpcError,
-    SpotRef, ToldPercept,
+    About, BodyReleased, CarryCommand, ClaimRequests, Entity, ForceDormant, HoldRequests, Noise,
+    NpcError, SpotRef, ToldPercept,
 };
 
 use super::{
-    crossing::{DefaultCrossingRequest, OpenGateRequest},
-    tiered::SleepRequest,
     types::{Ending, RoutineId},
+    wants::{NavGateId, NavLink},
 };
+
+/// Request emitted every tick a step is crossing a nav link by the default straight-line crossing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DefaultCrossingRequest {
+    /// Character crossing the link.
+    pub character: Entity,
+    /// Link with its near and far ends.
+    pub link: NavLink,
+}
+
+/// One-shot request emitted when a character stands at a shut nav gate with no declared gate
+/// routine.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OpenGateRequest {
+    /// Character asking for the gate to be opened.
+    pub character: Entity,
+    /// Gate to open.
+    pub gate: NavGateId,
+}
+
+/// Sleep request emitted by `StepKind::AsleepUntil` so the host marks the character Dormant.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SleepRequest {
+    /// Character requesting dormancy.
+    pub character: Entity,
+    /// Until-tick or until-moment dormant limit.
+    pub until: ForceDormant,
+}
 
 /// Noise request emitted by `StepKind::Noise` during an act pass.
 #[derive(Clone, Copy, Debug, PartialEq)]

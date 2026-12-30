@@ -104,6 +104,14 @@ pub struct NavState {
 }
 
 impl NavState {
+    /// Every incomplete held path may be searched again after a usable tile
+    /// changes (a route at rest).
+    pub(crate) fn usable_tiles_changed(&mut self) {
+        for route in self.routes.values_mut() {
+            route.usable_tiles_changed();
+        }
+    }
+
     /// Every tile the state knows, in grid order.
     pub fn slots(&self) -> impl Iterator<Item = ([i32; 2], TileSlot)> + '_ {
         self.slots.iter().map(|(coord, slot)| (*coord, *slot))

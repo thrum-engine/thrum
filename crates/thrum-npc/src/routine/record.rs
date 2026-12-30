@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use thrum_core::profile::Number;
 
-use crate::{Entity, HostMoverReport, Names, SpotRef, Why, n};
+use crate::{Entity, HostMoverReport, Names, SpotRef, Why, math::n};
 
 use super::{
     types::{Ending, RoutineId},

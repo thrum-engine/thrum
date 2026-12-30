@@ -7,7 +7,7 @@
 
 use thrum_core::profile::Number;
 
-use crate::{Shape, Vector3, hull::closest_on_segment, n};
+use crate::{Shape, Vector3, hull::closest_on_segment, vector::n};
 
 /// Beyond this many metres the margin is too wide for the test to be worth asking.
 const FAR: i32 = 512;

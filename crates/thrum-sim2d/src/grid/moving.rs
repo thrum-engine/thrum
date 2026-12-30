@@ -1,6 +1,7 @@
 //! The circle grid for bodies that stay: a change costs what changed, not the crowd.
 
-use crate::{Circle, CircleIndex, QueryError, Shape, valid_circle};
+use super::CircleIndex;
+use crate::shape::{Circle, QueryError, Shape, valid_circle};
 use thrum_core::profile::Number;
 
 /// Where a slot's circle is kept.

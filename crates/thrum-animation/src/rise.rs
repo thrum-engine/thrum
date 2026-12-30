@@ -349,7 +349,7 @@ fn keyed(locomotion: &Locomotion, back: bool, seconds: f32, pose: &mut Pose) {
     let share = ((seconds - GATHERS) / (SECONDS - GATHERS)).clamp(0.0, 1.0);
     let set = locomotion.set();
     let parents = locomotion.parents();
-    crate::sample::sample(locomotion, set.idle().unwrap_or(0), 0.0, pose);
+    locomotion.sample(set.idle().unwrap_or(0), 0.0, pose);
     pose.globals(parents);
     let Some(hips) = set.limbs().first().map(|limb| limb.joint as usize) else {
         return;

@@ -15,12 +15,30 @@
 use thrum_core::profile::{Number as N, Vector};
 
 use super::math::{add, dot, half, length, scale, sub};
-use super::solver::{BodyStep, Floor};
-use super::{Body, BodyEntry, BodyKind, BodyShape, Settings};
+use super::shape::BodyShape;
+use super::solver::{Constraint, Ranked, Solver};
+use super::state::{Body, BodyKind, Settings};
 
 /// How many times to go over what pushes the bodies of a moving floor, so that a wall holds a whole
 /// row of balls, each by the next.
 const ROW: usize = 4;
+
+/// The moving floor under a body.
+#[derive(Clone, Copy)]
+struct Floor {
+    /// Its contact, among the tick's constraints.
+    contact: usize,
+    /// How fast it goes where the body stands, and where the body will be half-way through the tick,
+    /// so that a body goes round with a platform that turns and not off along the tangent.
+    velocity: Vector,
+    ahead: Vector,
+    /// The part of that which the body has.
+    given: Vector,
+    /// The same before anything held the body back.
+    gave: Vector,
+    /// Whether it takes the body along, and does not leave it to friction alone.
+    takes: bool,
+}
 
 /// How hard the last tick left a body pressed on the floors under it.
 #[derive(Clone, Copy, Default)]
@@ -45,30 +63,41 @@ fn brought(floor: Vector, own: Vector) -> Vector {
     scale(floor, (dot(own, floor) / square).clamp(N::ZERO, N::ONE))
 }
 
-impl BodyStep {
+/// The floor assigned to each body, by rank for this tick.
+#[derive(Default)]
+pub(super) struct Floors {
+    floors: Vec<Option<Floor>>,
+}
+
+impl Floors {
     /// Find the moving floor under each body, and give a round one what its floor gained.
-    pub(super) fn ride(&mut self, settings: &Settings, bodies: &[BodyEntry]) {
+    pub(super) fn ride(&mut self, settings: &Settings, ranked: &Ranked<'_>, solver: &mut Solver) {
+        let Ranked {
+            bodies,
+            order,
+            active,
+        } = *ranked;
+        let (motions, constraints) = solver.before_solve();
         self.floors.clear();
-        self.floors.resize(self.order.len(), None);
+        self.floors.resize(order.len(), None);
         let fall = length(settings.gravity);
         let concerns = |(rank, &index): (usize, &usize)| {
             let body = &bodies[index].body;
-            body.rides != Vector::default()
-                || body.kind() == BodyKind::Kinematic && self.active[rank]
+            body.rides != Vector::default() || body.kind() == BodyKind::Kinematic && active[rank]
         };
-        if fall <= N::ZERO || !self.order.iter().enumerate().any(concerns) {
+        if fall <= N::ZERO || !order.iter().enumerate().any(concerns) {
             return;
         }
         let up = scale(settings.gravity, -N::ONE / fall);
-        let mut loads = vec![Loads::default(); self.order.len()];
-        for (at, contact) in self.constraints.iter().enumerate() {
+        let mut loads = vec![Loads::default(); order.len()];
+        for (at, contact) in constraints.iter().enumerate() {
             for (rank, under, out) in [
                 (contact.a, contact.b, -N::ONE),
                 (contact.b, contact.a, N::ONE),
             ] {
-                let deck = &bodies[self.order[under]].body;
+                let deck = &bodies[order[under]].body;
                 // A surface up to 60 degrees from level carries what is on it.
-                if bodies[self.order[rank]].body.kind() != BodyKind::Dynamic
+                if bodies[order[rank]].body.kind() != BodyKind::Dynamic
                     || dot(contact.normal, up) * out < half()
                 {
                     continue;
@@ -79,7 +108,7 @@ impl BodyStep {
                 } else if self.floors[rank].is_none() || load > loads[rank].moving {
                     loads[rank].moving = load;
                     let at_place = |place| {
-                        if self.active[under] {
+                        if active[under] {
                             deck.velocity_at(place)
                         } else {
                             Vector::default()
@@ -102,15 +131,15 @@ impl BodyStep {
             let Some(floor) = &mut self.floors[rank] else {
                 continue;
             };
-            let body = &bodies[self.order[rank]].body;
+            let body = &bodies[order[rank]].body;
             if body.rolls_free || body.is_upright() || !is_round(body) {
                 continue;
             }
-            let contact = &mut self.constraints[floor.contact];
+            let contact = &mut constraints[floor.contact];
             let normal = contact.normal;
             let along = |v: Vector| sub(v, scale(normal, dot(v, normal)));
             let whole = along(floor.ahead);
-            let motion = &mut self.motions[rank];
+            let motion = &mut motions[rank];
             let mut given = if load.moving <= N::ZERO && body.rides == Vector::default() {
                 brought(whole, motion.linear)
             } else {
@@ -141,14 +170,19 @@ impl BodyStep {
     }
 
     /// Take out of what each floor gave its body what a wall or another body held back.
-    pub(super) fn hold_carried(&mut self, bodies: &[BodyEntry]) {
+    pub(super) fn hold_carried(&mut self, ranked: &Ranked<'_>, solver: &Solver) {
+        let Ranked {
+            bodies,
+            order,
+            active,
+        } = *ranked;
+        let (motions, constraints) = (solver.motions(), solver.constraints());
         if self.floors.iter().all(Option::is_none) {
             return;
         }
         for _ in 0..ROW {
             let mut held = false;
-            for at in 0..self.constraints.len() {
-                let contact = &self.constraints[at];
+            for (at, contact) in constraints.iter().enumerate() {
                 let push = contact.pressed();
                 if push <= N::ZERO {
                     continue;
@@ -158,19 +192,19 @@ impl BodyStep {
                     if self.floors[rank].is_none_or(|floor| !floor.takes || floor.contact == at) {
                         continue;
                     }
-                    let other = &bodies[self.order[by]].body;
+                    let other = &bodies[order[by]].body;
                     let goes = match other.kind() {
                         BodyKind::Dynamic => self.floors[by].map(|floor| {
                             if floor.takes {
                                 floor.given
                             } else {
-                                brought(floor.given, self.motions[by].linear)
+                                brought(floor.given, motions[by].linear)
                             }
                         }),
-                        _ => self.active[by].then(|| other.velocity_at(place)),
+                        _ => active[by].then(|| other.velocity_at(place)),
                     };
-                    let push = scale(normal, out * self.motions[rank].inverse_mass);
-                    held |= self.hold(rank, push, goes.unwrap_or_default());
+                    let push = scale(normal, out * motions[rank].inverse_mass);
+                    held |= self.hold(rank, push, goes.unwrap_or_default(), constraints);
                 }
             }
             if !held {
@@ -181,11 +215,17 @@ impl BodyStep {
 
     /// Hold back a body that something going this fast pushed against the way its floor goes, by no
     /// more than the push. Says whether that took anything from it.
-    fn hold(&mut self, rank: usize, push: Vector, goes: Vector) -> bool {
+    fn hold(
+        &mut self,
+        rank: usize,
+        push: Vector,
+        goes: Vector,
+        constraints: &[Constraint],
+    ) -> bool {
         let Some(floor) = &mut self.floors[rank] else {
             return false;
         };
-        let normal = self.constraints[floor.contact].normal;
+        let normal = constraints[floor.contact].normal;
         let along = sub(push, scale(normal, dot(push, normal)));
         let size = length(along);
         if size <= N::ZERO {
@@ -205,9 +245,9 @@ impl BodyStep {
 
     /// How fast the floor that a body ends the tick on takes it along, or zero for one that stands
     /// still or for no floor.
-    pub(super) fn rides(&self, rank: usize) -> Vector {
+    pub(super) fn rides(&self, rank: usize, constraints: &[Constraint]) -> Vector {
         let floor = self.floors.get(rank).copied().flatten();
-        let floor = floor.filter(|floor| self.constraints[floor.contact].pushed());
+        let floor = floor.filter(|floor| constraints[floor.contact].pushed());
         floor.map_or(Vector::default(), |floor| floor.given)
     }
 }

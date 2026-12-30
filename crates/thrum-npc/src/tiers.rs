@@ -18,7 +18,7 @@ use thrum_core::{
 };
 use thrum_sim3d::Vector3;
 
-use crate::{Cadence, Choice, Entity, NpcError, n};
+use crate::{Cadence, Choice, Entity, NpcError, math::n};
 
 /// Simulation level-of-detail tier, ordered from nearest/fullest to farthest/cheapest.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]

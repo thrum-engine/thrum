@@ -1,6 +1,6 @@
 use thrum_core::profile::Number;
 
-use crate::n;
+use crate::vector::n;
 
 const RADIX_BITS: i32 = 12;
 const RADIX: i32 = 1 << RADIX_BITS;

@@ -5,10 +5,12 @@ use thrum_core::{
     profile::{Number as N, StateEncode},
 };
 
+use super::contacts::Contacts;
 use super::math::{half, length};
-use super::solver::{BodyStep, SPECULATIVE, StepError};
-use super::{BodyEntry, BodyKind, ContactEvent, Contacts, Settings};
-use crate::{Circle, CircleIndex, valid_circle};
+use super::solver::SPECULATIVE;
+use super::state::{BodyEntry, BodyKind, Settings};
+use crate::shape::valid_circle;
+use crate::{Circle, CircleIndex};
 
 /// Static bodies that stay where they are. Their identities are above those of every other body
 /// that is stepped among them.
@@ -37,13 +39,13 @@ impl FixedBodies {
             .map(|(slot, entry)| Circle {
                 slot,
                 centre: entry.body.position,
-                radius: entry.body.shape.bound() + SPECULATIVE * half(),
+                radius: entry.body.shape_ref().bound() + SPECULATIVE * half(),
             })
             .collect();
         let ids: Vec<_> = entries.iter().map(|entry| entry.id).collect();
         let faulty = ids.windows(2).any(|pair| pair[0] == pair[1])
             || entries.iter().zip(&circles).any(|(entry, circle)| {
-                entry.body.kind != BodyKind::Static
+                entry.body.kind() != BodyKind::Static
                     || !entry.body.is_finite()
                     || !valid_circle(circle)
             });
@@ -79,13 +81,18 @@ impl FixedBodies {
 
     /// Add to `bodies` every one that can take part in the step: those a moving body may reach,
     /// those of the pairs kept and those the last step did not have.
-    fn join(&mut self, settings: &Settings, bodies: &mut Vec<BodyEntry>, contacts: &Contacts) {
+    pub(super) fn join(
+        &mut self,
+        settings: &Settings,
+        bodies: &mut Vec<BodyEntry>,
+        contacts: &Contacts,
+    ) {
         /// Looking for a body's neighbours costs what a few fixed bodies cost a step.
         const WORTH: usize = 4;
         const FEW: usize = 32;
         let moving = bodies
             .iter()
-            .filter(|entry| entry.body.kind == BodyKind::Dynamic)
+            .filter(|entry| entry.body.kind() == BodyKind::Dynamic)
             .count();
         if self.faulty
             || self.len() <= FEW
@@ -122,11 +129,11 @@ impl FixedBodies {
         let (_, index) = self.index.as_ref()?;
         for entry in bodies {
             let body = &entry.body;
-            if body.kind != BodyKind::Dynamic {
+            if body.kind() != BodyKind::Dynamic {
                 continue;
             }
             // The solver looks no further than this, and less far for a body that sleeps.
-            let bound = body.shape.bound();
+            let bound = body.shape_ref().bound();
             let travel = (length(body.linear) + body.angular.abs() * bound) * settings.tick;
             index
                 .overlap(
@@ -152,37 +159,5 @@ impl FixedBodies {
             }
         }
         Some(())
-    }
-}
-
-impl BodyStep {
-    /// [`step`](Self::step) among bodies that stay. The result is what it would be with them at
-    /// the end of `bodies`, and `bodies` is left without them unless the step was refused.
-    ///
-    /// # Errors
-    /// As [`step`](Self::step).
-    ///
-    /// # Panics
-    /// As [`step`](Self::step).
-    pub fn step_among(
-        &mut self,
-        settings: &Settings,
-        bodies: &mut Vec<BodyEntry>,
-        fixed: &mut FixedBodies,
-        contacts: &mut Contacts,
-        events: &mut Vec<ContactEvent>,
-    ) -> Result<(), StepError> {
-        let own = bodies.len();
-        fixed.join(settings, bodies, contacts);
-        self.run(settings, bodies, contacts, events)?;
-        bodies.truncate(own);
-        // The step wrote down those that it had.
-        if let Some(supports) = &mut contacts.supports
-            && let Some(first) = fixed.ids().first()
-        {
-            supports.truncate(supports.partition_point(|id| id < first));
-            supports.extend_from_slice(fixed.ids());
-        }
-        Ok(())
     }
 }

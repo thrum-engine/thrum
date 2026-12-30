@@ -79,7 +79,7 @@ pub(crate) fn near_pair(first: Shape, second: Shape, gap: Number) -> Option<Pair
 
 pub(crate) fn pair(first: Shape, second: Shape) -> Pair {
     if matches!(first, Shape::Hull { .. }) || matches!(second, Shape::Hull { .. }) {
-        return crate::convex::pair(first, second);
+        return hull_pair(first, second);
     }
     let origin = first.reference();
     let first_radius = first.radius();
@@ -110,6 +110,38 @@ pub(crate) fn pair(first: Shape, second: Shape) -> Pair {
         normal: witness.delta.unit().unwrap_or(Vector3::AXES[0]),
         origin,
         point_on_hull: witness.point_on_second,
+        intersecting_hulls: false,
+    }
+}
+
+/// What [`crate::pair::pair`] finds, where a hull takes part.
+fn hull_pair(first: Shape, second: Shape) -> Pair {
+    let origin = first.reference();
+    let radius = first.radius() + second.radius();
+    let (a, b) = (first.solid(origin), second.solid(origin));
+    let (normal, depth) = match crate::convex::near::core(&a, &b) {
+        Ok([on_first, on_second]) => {
+            let away = on_first - on_second;
+            let gap = away.length() - radius;
+            return Pair {
+                gap: gap.max(Number::ZERO),
+                depth: (-gap).max(Number::ZERO),
+                normal: away.unit().unwrap_or(Vector3::AXES[1]),
+                origin,
+                point_on_hull: on_second,
+                intersecting_hulls: false,
+            };
+        }
+        Err(overlap) => overlap,
+    };
+    let depth = depth.max(Number::ZERO);
+    let deepest = a.corners()[a.farthest(-normal)];
+    Pair {
+        gap: Number::ZERO,
+        depth: depth + radius,
+        normal,
+        origin,
+        point_on_hull: deepest + normal * depth,
         intersecting_hulls: false,
     }
 }

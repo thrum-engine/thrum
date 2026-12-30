@@ -17,12 +17,13 @@ use self::{
     rows::{ARRIVED, Live, Slot},
 };
 use super::{
-    BodyEntry, BodyStep, Settings, StepError,
-    islands::join,
-    solver::{Constraint, Motion, Rates},
+    constraint::{Constraint, Motion, Rates},
+    groups::{Active, join},
+    input::{Settings, StepError},
+    ranks::Ranks,
     wide::Wide,
 };
-use crate::{BodyKind, Contacts, Joint, JointEntry, JointId, joint::Aim};
+use crate::{BodyEntry, Contacts, Joint, JointEntry, JointId, body::Stillness, joint::Aim};
 
 /// Most times a sub-step is solved again, for more bracing once and then without the motors and
 /// stops that were asked for what they cannot give.
@@ -52,7 +53,7 @@ pub struct JointBreak {
 
 /// What a joint joins in this step.
 #[derive(Clone, Copy)]
-pub(super) struct Link {
+struct Link {
     /// Where the joint is among those that were given.
     index: usize,
     /// Ranks of its bodies, `a` before `b`. The world is past the last.
@@ -74,7 +75,7 @@ pub(super) struct Joints {
     live: Vec<Live>,
     matrix: Matrix,
     /// Bodies whose joints say that they do not meet, by rank, the lesser first.
-    pub(super) apart: Vec<(usize, usize)>,
+    apart: Apart,
     /// Whether each body, by rank, is held by a joint at work. The world is past the last.
     joined: Vec<bool>,
     /// The contacts of those bodies, by their place in the tick's list.
@@ -92,10 +93,17 @@ pub(super) struct Joints {
     still: Vec<Motion>,
     shift: Vec<[N; 6]>,
     next_kept: Vec<JointEntry>,
-    pub(super) breaks: Vec<JointBreak>,
+    breaks: Vec<JointBreak>,
 }
 
 impl Joints {
+    pub(super) fn apart(&self) -> &Apart {
+        &self.apart
+    }
+    pub(super) fn breaks(&self) -> &[JointBreak] {
+        &self.breaks
+    }
+
     fn ready(&mut self, motions: &[Motion], rates: &Rates, first: bool) {
         for (live, joint) in self.live.iter_mut().zip(&self.now) {
             live.ready(joint, motions, rates);
@@ -478,18 +486,32 @@ impl Joints {
     }
 }
 
-impl BodyStep {
+/// In ascending rank order, the pairs whose joints exclude them from collision queries.
+#[derive(Default)]
+pub(super) struct Apart(Vec<(usize, usize)>);
+
+impl Apart {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn contains(&self, a: usize, b: usize) -> bool {
+        self.0.binary_search(&(a.min(b), a.max(b))).is_ok()
+    }
+}
+
+impl Joints {
     /// Put the joints in identity order, find their bodies and refuse one that cannot be.
-    pub(super) fn order_joints(&mut self, joints: &[JointEntry]) -> Result<(), StepError> {
-        let links = &mut self.joints.links;
+    pub(super) fn order(&mut self, ranks: &Ranks, joints: &[JointEntry]) -> Result<(), StepError> {
+        let links = &mut self.links;
         links.clear();
-        self.joints.breaks.clear();
-        self.joints.apart.clear();
-        let world = self.ids.len();
+        self.breaks.clear();
+        self.apart.0.clear();
+        let world = ranks.ids().len();
         for (index, JointEntry { id, joint }) in joints.iter().enumerate() {
             joint.check().map_err(|_| StepError::Joint(*id))?;
-            let a = joint.a.map_or(Ok(world), |a| self.ids.binary_search(&a));
-            let b = self.ids.binary_search(&joint.b);
+            let a = joint.a.map_or(Ok(world), |a| ranks.ids().binary_search(&a));
+            let b = ranks.ids().binary_search(&joint.b);
             let ranks = a.ok().zip(b.ok());
             links.push(Link {
                 index,
@@ -505,13 +527,13 @@ impl BodyStep {
                 return Err(StepError::Joint(first));
             }
         }
-        for link in self.joints.links.iter().filter(|link| link.holds) {
+        for link in self.links.iter().filter(|link| link.holds) {
             let (a, b) = link.ranks;
             if a != world && !joints[link.index].joint.touching {
-                self.joints.apart.push((a.min(b), a.max(b)));
+                self.apart.0.push((a.min(b), a.max(b)));
             }
         }
-        self.joints.apart.sort_unstable();
+        self.apart.0.sort_unstable();
         Ok(())
     }
 
@@ -519,7 +541,9 @@ impl BodyStep {
     /// changed or gone, or what it holds on to moves. Returns whether any joint is not as the last
     /// step left it, so that the step has something to do.
     pub(super) fn wake_joined(
-        &mut self,
+        &self,
+        active: &Active<'_>,
+        parents: &mut [usize],
         joints: &[JointEntry],
         contacts: &Contacts,
         stirred: &mut Vec<usize>,
@@ -528,14 +552,14 @@ impl BodyStep {
         let mut kept = contacts.joints.iter().peekable();
         let gone = |entry: &JointEntry, stirred: &mut Vec<usize>| {
             for id in entry.joint.a.into_iter().chain([entry.joint.b]) {
-                if let Ok(rank) = self.ids.binary_search(&id)
-                    && self.asleep[rank]
+                if let Ok(rank) = active.ranks.ids().binary_search(&id)
+                    && active.asleep[rank]
                 {
                     stirred.push(rank);
                 }
             }
         };
-        for link in &self.joints.links {
+        for link in &self.links {
             let entry = &joints[link.index];
             while let Some(entry) = kept.next_if(|kept| kept.id < entry.id) {
                 gone(entry, stirred);
@@ -554,14 +578,14 @@ impl BodyStep {
                 continue;
             }
             let (a, b) = link.ranks;
-            let asleep = |rank: usize| self.asleep.get(rank) == Some(&true);
-            let moves = |rank: usize| self.waves.get(rank).is_some_and(|&wave| wave != 0);
-            if !as_left && !self.has_work(a) && !self.has_work(b) {
+            let asleep = |rank: usize| active.asleep.get(rank) == Some(&true);
+            let moves = |rank: usize| active.waves.get(rank).is_some_and(|&wave| wave != 0);
+            if !as_left && !active.has_work(a) && !active.has_work(b) {
                 gone(entry, stirred);
                 changed = true;
             }
             match (asleep(a), asleep(b)) {
-                (true, true) => join(&mut self.parents, a, b),
+                (true, true) => join(parents, a, b),
                 (true, false) if moves(b) => stirred.push(a),
                 (false, true) if moves(a) => stirred.push(b),
                 _ => {}
@@ -574,75 +598,68 @@ impl BodyStep {
         changed
     }
 
-    /// Whether a body that can be pushed moves in this tick.
-    fn has_work(&self, rank: usize) -> bool {
-        self.dynamic.get(rank) == Some(&true) && self.waves[rank] != 0
-    }
-
-    /// Keep only the pairs whose bodies no joint holds apart from each other's shapes.
-    pub(super) fn drop_joined(&mut self) {
-        let apart = &self.joints.apart;
-        if apart.is_empty() {
-            return;
-        }
-        let meets = |a: usize, b: usize| apart.binary_search(&(a.min(b), a.max(b))).is_err();
-        let of = &self.placement.slot_ranks;
-        self.pairs.retain(|&(a, b)| meets(of[a], of[b]));
-        self.supports.retain(|&(a, b)| meets(of[a], of[b]));
-        self.sensor_pairs.retain(|&(a, b)| meets(a, b));
-    }
-
     /// Set to work every joint that holds a body that moves.
-    pub(super) fn start_joints(&mut self, bodies: &[BodyEntry], joints: &[JointEntry]) {
-        let mut work = std::mem::take(&mut self.joints);
-        work.at.clear();
-        work.now.clear();
-        work.live.clear();
-        work.joined.clear();
-        work.joined.resize(self.order.len() + 1, false);
-        for (at, link) in work.links.iter().enumerate() {
+    pub(super) fn prepare(
+        &mut self,
+        active: &Active<'_>,
+        motions: &[Motion],
+        bodies: &[BodyEntry],
+        joints: &[JointEntry],
+    ) -> usize {
+        self.at.clear();
+        self.now.clear();
+        self.live.clear();
+        self.joined.clear();
+        self.joined.resize(active.ranks.order().len() + 1, false);
+        for (at, link) in self.links.iter().enumerate() {
             let (a, b) = link.ranks;
-            if !link.holds || !(self.has_work(a) || self.has_work(b)) {
+            if !link.holds || !(active.has_work(a) || active.has_work(b)) {
                 continue;
             }
             let joint = joints[link.index].joint;
-            let body = |rank: usize| self.order.get(rank).map(|&index| &bodies[index].body);
+            let body = |rank: usize| {
+                active
+                    .ranks
+                    .order()
+                    .get(rank)
+                    .map(|&index| &bodies[index].body)
+            };
             let sides = [body(a), body(b)];
-            work.live
-                .push(Live::new(&joint, link.ranks, sides, &self.motions));
-            work.now.push(joint);
-            work.at.push(at);
-            (work.joined[a], work.joined[b]) = (true, true);
+            self.live
+                .push(Live::new(&joint, link.ranks, sides, motions));
+            self.now.push(joint);
+            self.at.push(at);
+            (self.joined[a], self.joined[b]) = (true, true);
         }
-        self.stats.joints = work.live.len();
-        self.joints = work;
+        self.live.len()
     }
 
     /// Read what each joint did, and break those that carried too much or lost a body.
-    pub(super) fn read_joints(
+    pub(super) fn read(
         &mut self,
+        ranks: &Ranks,
+        motions: &[Motion],
         settings: &Settings,
         bodies: &[BodyEntry],
         joints: &[JointEntry],
     ) {
-        let work = &mut self.joints;
-        for ((live, joint), &at) in work.live.iter().zip(&mut work.now).zip(&work.at) {
-            live.read(joint, &self.motions, settings.tick);
+        for ((live, joint), &at) in self.live.iter().zip(&mut self.now).zip(&self.at) {
+            live.read(joint, motions, settings.tick);
             let reading = joint.reading();
             let breaks = |most: Option<N>, carried| most.is_some_and(|most| carried > most);
             if breaks(joint.breaks_at, reading.load)
                 || breaks(joint.breaks_at_torque, reading.torque)
             {
-                let link = work.links[at];
-                let body = &bodies[self.order[link.ranks.1]].body;
-                let motion = &self.motions[link.ranks.1];
+                let link = self.links[at];
+                let body = &bodies[ranks.order()[link.ranks.1]].body;
+                let motion = &motions[link.ranks.1];
                 let turn = if motion.stands {
                     body.turn
                 } else {
                     motion.turn
                 };
                 let arm = turn.rotate(joint.frames[1].at - body.local_centre());
-                work.breaks.push(JointBreak {
+                self.breaks.push(JointBreak {
                     id: joints[link.index].id,
                     point: body.centre() + motion.moved + arm,
                     load: reading.load,
@@ -651,41 +668,39 @@ impl BodyStep {
                 joint.break_apart();
             }
         }
-        for link in work.links.iter().filter(|link| link.lost) {
+        for link in self.links.iter().filter(|link| link.lost) {
             let JointEntry { id, joint } = &joints[link.index];
             let left = [(Some(joint.b), 1), (joint.a, 0)];
             let point = left.into_iter().find_map(|(id, side)| {
-                let rank = self.ids.binary_search(&id?).ok()?;
-                let body = &bodies[self.order[rank]].body;
+                let rank = ranks.ids().binary_search(&id?).ok()?;
+                let body = &bodies[ranks.order()[rank]].body;
                 Some(body.position + body.turn.rotate(joint.frames[side].at))
             });
-            work.breaks.push(JointBreak {
+            self.breaks.push(JointBreak {
                 id: *id,
                 point: point.unwrap_or(Vector3::ZERO),
                 load: N::ZERO,
                 torque: N::ZERO,
             });
         }
-        work.breaks.sort_unstable_by_key(|broke| broke.id);
+        self.breaks.sort_unstable_by_key(|broke| broke.id);
     }
 
     /// Keep awake what a joint still moves, and note how patient each body is to be.
-    pub(super) fn note_unfinished(&mut self) {
-        let work = &mut self.joints;
-        let patience = &mut work.patience;
+    pub(super) fn note_unfinished(&mut self, still: &mut [Option<Stillness>]) {
+        let patience = &mut self.patience;
         patience.clear();
-        if work.live.is_empty() {
+        if self.live.is_empty() {
             return;
         }
-        patience.resize(self.order.len(), N::ONE);
-        let still = &mut self.still;
+        patience.resize(still.len(), N::ONE);
         let mut wake = |rank: usize| {
             if let Some(still) = still.get_mut(rank) {
                 *still = None;
             }
         };
-        for ((live, joint), &at) in work.live.iter().zip(&work.now).zip(&work.at) {
-            let (a, b) = work.links[at].ranks;
+        for ((live, joint), &at) in self.live.iter().zip(&self.now).zip(&self.at) {
+            let (a, b) = self.links[at].ranks;
             let reading = joint.reading();
             let aim = joint.motor.and_then(|motor| motor.aim);
             let asked = match aim {
@@ -724,17 +739,16 @@ impl BodyStep {
 
     /// Join the islands of the bodies that joints hold together, and keep awake what is joined to
     /// a kinematic body that moves.
-    pub(super) fn join_joined(&mut self) {
-        let Self {
-            joints,
-            dynamic,
-            waves,
-            still,
-            parents,
-            ..
-        } = self;
-        for (joint, &at) in joints.now.iter().zip(&joints.at) {
-            let (a, b) = joints.links[at].ranks;
+    pub(super) fn join_joined(
+        &self,
+        ranks: &Ranks,
+        waves: &[u8],
+        still: &mut [Option<Stillness>],
+        parents: &mut [usize],
+    ) {
+        let dynamic = ranks.dynamic();
+        for (joint, &at) in self.now.iter().zip(&self.at) {
+            let (a, b) = self.links[at].ranks;
             if joint.is_broken() || a == dynamic.len() {
                 continue;
             }
@@ -748,32 +762,27 @@ impl BodyStep {
     }
 
     /// Give back the joints as the step leaves them, with a copy of each that rests.
-    pub(super) fn commit_joints(&mut self, joints: &mut [JointEntry], contacts: &mut Contacts) {
-        let mut work = std::mem::take(&mut self.joints);
-        for (joint, &at) in work.now.iter().zip(&work.at) {
-            joints[work.links[at].index].joint = *joint;
+    pub(super) fn commit(
+        &mut self,
+        active: &Active<'_>,
+        joints: &mut [JointEntry],
+        contacts: &mut Contacts,
+    ) {
+        for (joint, &at) in self.now.iter().zip(&self.at) {
+            joints[self.links[at].index].joint = *joint;
         }
-        work.next_kept.clear();
-        for link in &work.links {
+        self.next_kept.clear();
+        for link in &self.links {
             let entry = &mut joints[link.index];
             if link.lost {
                 entry.joint.break_apart();
             }
-            let awake = |rank: usize| self.has_work(rank) && !self.asleep[rank];
+            let awake = |rank: usize| active.has_work(rank) && !active.asleep[rank];
             let rests = !awake(link.ranks.0) && !awake(link.ranks.1);
             if rests && !entry.joint.is_broken() {
-                work.next_kept.push(*entry);
+                self.next_kept.push(*entry);
             }
         }
-        std::mem::swap(&mut contacts.joints, &mut work.next_kept);
-        self.joints = work;
-    }
-
-    /// Note which bodies can be pushed.
-    pub(super) fn note_kinds(&mut self, bodies: &[BodyEntry]) {
-        self.dynamic.clear();
-        let kinds = self.order.iter().map(|&index| bodies[index].body.kind());
-        self.dynamic
-            .extend(kinds.map(|kind| kind == BodyKind::Dynamic));
+        std::mem::swap(&mut contacts.joints, &mut self.next_kept);
     }
 }

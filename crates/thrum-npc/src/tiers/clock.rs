@@ -5,7 +5,7 @@ use thrum_core::profile::{
     Digest, Number, StateDecode, StateDecodeError, StateEncode, StateReader,
 };
 
-use crate::{NpcError, n};
+use crate::{NpcError, math::n};
 
 /// One constant-rate segment of a [`DayClock`].
 #[derive(Clone, Copy, Debug, PartialEq)]

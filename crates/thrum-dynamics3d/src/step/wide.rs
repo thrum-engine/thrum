@@ -14,7 +14,7 @@ use thrum_core::{
 };
 use thrum_sim3d::Vector3;
 
-use super::solver::{Constraint, Motion, PUSH_OUT, Point, Rates, Row, Soft, four as beside};
+use super::constraint::{Constraint, Motion, PUSH_OUT, Point, Rates, Row, Soft, four as beside};
 
 /// Four vectors.
 #[derive(Clone, Copy, Default)]
@@ -540,7 +540,7 @@ impl Batch {
     }
 }
 
-/// Three axes at right angles, the first of them the normal, as [`super::solver::tangents`] gives
+/// Three axes at right angles, the first of them the normal, as [`super::constraint::tangents`] gives
 /// the other two.
 #[inline]
 fn with_tangents(normal: Three) -> [Three; 3] {

@@ -1,6 +1,6 @@
 use thrum_core::profile::{Number as N, Vector};
 
-use crate::{QueryError, valid};
+use crate::shape::{QueryError, valid};
 
 /// Relative contact tolerance for sweeps, scaled by the largest coordinate or size, at least one.
 pub const CONTACT_TOLERANCE: N = N::literal(1.0 / 1_048_576.0);

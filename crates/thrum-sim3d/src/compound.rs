@@ -8,7 +8,7 @@ use thrum_core::{
 };
 
 use crate::{
-    BuildError, Collider, ColliderIndex, ConvexHull, Hulls, QueryError, Shape, Vector3, n,
+    BuildError, Collider, ColliderIndex, ConvexHull, Hulls, QueryError, Shape, Vector3, vector::n,
 };
 
 /// Tolerance on `|norm - 1|` for accepting a unit quaternion in the rules profile.

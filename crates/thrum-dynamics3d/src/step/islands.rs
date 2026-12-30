@@ -6,45 +6,94 @@
 use thrum_core::{profile::Number as N, sim::Crew};
 use thrum_sim3d::{Vector3, contact_manifold};
 
-use super::{BodyEntry, BodyStep, Joined, LevelInput, Pieces, SPECULATIVE, Settings, StepError};
-use crate::{
-    BodyKind, CarEntry,
-    body::Stillness,
-    contacts::{ContactTarget, Contacts},
+use super::{
+    cars::Cars,
+    constraint::{Constraint, Motion},
+    groups::{Active, join, root},
+    input::{Joined, LevelInput, SPECULATIVE, Settings, StepError},
+    joints::{Apart, Joints},
+    pairs::Pairs,
+    ranks::Ranks,
+    report::StepStats,
 };
-
-fn root(parents: &mut [usize], mut rank: usize) -> usize {
-    while parents[rank] != rank {
-        let parent = parents[rank];
-        parents[rank] = parents[parent];
-        rank = parent;
-    }
-    rank
-}
-
-/// Join two islands. The lesser rank is the root, so islands do not depend on the order
-/// of joins.
-pub(super) fn join(parents: &mut [usize], a: usize, b: usize) {
-    let (a, b) = (root(parents, a), root(parents, b));
-    if a != b {
-        parents[a.max(b)] = a.min(b);
-    }
-}
+use crate::{
+    BodyEntry, BodyKind, CarEntry,
+    body::Stillness,
+    contacts::{ContactTarget, Contacts, Pieces, Surroundings},
+};
 
 /// How much faster than the mean a still body's furthest point may move for a moment. It keeps a
 /// push that a rule has just given a still body from being lost to sleep.
 const SLEEP_PEAK: N = N::literal(4.0);
 
-impl BodyStep {
+/// Activity and connectivity for ordered bodies, from the first wake wave through sleep.
+#[derive(Default)]
+pub(super) struct Islands {
+    /// When each body, by rank, began to move this tick: 0 for not at all, 1 from its start,
+    /// 2 once another body struck it.
+    waves: Vec<u8>,
+    /// Whether each body, by rank, sleeps.
+    asleep: Vec<bool>,
+    /// How long each body, by rank, has been still.
+    still: Vec<Option<Stillness>>,
+    /// Island parents, by rank.
+    parents: Vec<usize>,
+    /// Least time still in each island, by root rank.
+    least: Vec<N>,
+    /// Ranks whose islands are to wake.
+    stirred: Vec<usize>,
+    surroundings: Surroundings,
+    /// What each contact kept from the last tick joins, by its place in `Contacts`.
+    ends: Vec<(Option<usize>, Option<End>)>,
+}
+
+impl Islands {
+    pub(super) fn active<'a>(&'a self, ranks: &'a Ranks) -> Active<'a> {
+        Active {
+            ranks,
+            waves: &self.waves,
+            asleep: &self.asleep,
+        }
+    }
+
+    pub(super) fn asleep(&self) -> &[bool] {
+        &self.asleep
+    }
+    pub(super) fn waves(&self) -> &[u8] {
+        &self.waves
+    }
+    pub(super) fn still(&self, rank: usize) -> Option<Stillness> {
+        self.still[rank]
+    }
+    pub(super) fn ends(&self) -> &[(Option<usize>, Option<End>)] {
+        &self.ends
+    }
+
+    /// Record what this step's sleepers rest in.
+    pub(super) fn keep_surroundings(&self, contacts: &mut Contacts) {
+        if !self.asleep.contains(&true) {
+            contacts.surroundings = None;
+        } else if contacts.surroundings.as_ref() != Some(&self.surroundings) {
+            contacts
+                .surroundings
+                .get_or_insert_default()
+                .clone_from(&self.surroundings);
+        }
+    }
+
     fn separate(&mut self) {
         self.parents.clear();
-        self.parents.extend(0..self.order.len());
+        self.parents.extend(0..self.asleep.len());
     }
 
     /// Mark which bodies move this tick, waking each sleeping island that a rule touched or that
     /// rested on something changed or gone. Returns whether the tick has anything to do.
     pub(super) fn wake(
         &mut self,
+        ranked: &Ranks,
+        joints: &Joints,
+        cars: &Cars,
+        stats: &mut StepStats,
         world: &Joined<'_>,
         level: Option<LevelInput<'_>>,
         contacts: &Contacts,
@@ -55,9 +104,9 @@ impl BodyStep {
         self.still.clear();
         let mut stirred = std::mem::take(&mut self.stirred);
         stirred.clear();
-        for (rank, &index) in self.order.iter().enumerate() {
+        for (rank, &index) in ranked.order().iter().enumerate() {
             let body = &bodies[index].body;
-            let undisturbed = self.undisturbed[rank];
+            let undisturbed = ranked.undisturbed()[rank];
             let asleep = body.is_asleep();
             if asleep && !undisturbed {
                 stirred.push(rank);
@@ -67,12 +116,12 @@ impl BodyStep {
             self.still.push(body.stillness());
         }
         if self.asleep.contains(&true) {
-            self.wake_over_changed_ground(level, contacts, &mut stirred);
+            self.wake_over_changed_ground(ranked, level, contacts, &mut stirred);
         }
 
         self.separate();
-        self.find_ends(contacts);
-        let mut parted = self.disturbed > 0;
+        self.find_ends(ranked, contacts);
+        let mut parted = ranked.disturbed() > 0;
         for &(a, b) in &self.ends {
             match (a, b) {
                 (Some(a), Some(End::Body(b))) => {
@@ -95,11 +144,30 @@ impl BodyStep {
             }
         }
         parted |= contacts.sensors.iter().any(|pair| {
-            self.ids.binary_search(&pair.a).is_err() || self.ids.binary_search(&pair.b).is_err()
+            ranked.ids().binary_search(&pair.a).is_err()
+                || ranked.ids().binary_search(&pair.b).is_err()
         });
-        parted |= self.wake_joined(world.joints, contacts, &mut stirred);
-        parted |= self.wake_cars(world.cars, contacts, &mut stirred);
-        self.wake_islands(&stirred, 1);
+        let active = Active {
+            ranks: ranked,
+            waves: &self.waves,
+            asleep: &self.asleep,
+        };
+        parted |= joints.wake_joined(
+            &active,
+            &mut self.parents,
+            world.joints,
+            contacts,
+            &mut stirred,
+        );
+        parted |= cars.wake_cars(
+            &active,
+            &self.surroundings.pieces,
+            &mut self.parents,
+            world.cars,
+            contacts,
+            &mut stirred,
+        );
+        self.wake_islands(&stirred, 1, stats);
         self.stirred = stirred;
         parted || self.waves.iter().any(|&wave| wave != 0)
     }
@@ -142,6 +210,7 @@ impl BodyStep {
     /// unnamed pieces changes any of them may be another, so everything wakes.
     fn wake_over_changed_ground(
         &self,
+        ranked: &Ranks,
         level: Option<LevelInput<'_>>,
         contacts: &Contacts,
         stirred: &mut Vec<usize>,
@@ -158,7 +227,7 @@ impl BodyStep {
                     (Pieces::Named(_), Pieces::Named(_))
                 )
         });
-        let sleepers = (0..self.order.len()).filter(|&rank| self.asleep[rank]);
+        let sleepers = (0..ranked.order().len()).filter(|&rank| self.asleep[rank]);
         let Some(was) = was else {
             stirred.extend(sleepers);
             return;
@@ -172,7 +241,7 @@ impl BodyStep {
         }
         let near = Vector3::new(SPECULATIVE, SPECULATIVE, SPECULATIVE);
         for rank in sleepers {
-            for part in &self.placement.colliders[self.part_range(rank)] {
+            for part in &ranked.placement().colliders[ranked.part_range(rank)] {
                 let (min, max) = part.shape.bounds();
                 level
                     .level
@@ -186,9 +255,9 @@ impl BodyStep {
     }
 
     /// Find what each kept contact joins: its bodies or level piece, if still in the world.
-    fn find_ends(&mut self, contacts: &Contacts) {
+    fn find_ends(&mut self, ranked: &Ranks, contacts: &Contacts) {
         self.ends.clear();
-        let (ids, pieces) = (&self.ids, &self.surroundings.pieces);
+        let (ids, pieces) = (ranked.ids(), &self.surroundings.pieces);
         // The contacts come in the order of their first body, as the bodies do.
         let mut rank = 0;
         self.ends.extend(contacts.entries.iter().map(|entry| {
@@ -207,7 +276,7 @@ impl BodyStep {
     }
 
     /// Wake every sleeping body in the islands of `ranks`, to look for its pairs in `wave`.
-    fn wake_islands(&mut self, ranks: &[usize], wave: u8) {
+    fn wake_islands(&mut self, ranks: &[usize], wave: u8, stats: &mut StepStats) {
         if ranks.is_empty() {
             return;
         }
@@ -217,12 +286,12 @@ impl BodyStep {
             .collect();
         roots.sort_unstable();
         roots.dedup();
-        for rank in 0..self.order.len() {
+        for rank in 0..self.asleep.len() {
             if self.asleep[rank] && roots.binary_search(&root(&mut self.parents, rank)).is_ok() {
                 self.asleep[rank] = false;
                 self.waves[rank] = wave;
                 self.still[rank] = None;
-                self.stats.woke += 1;
+                stats.woke += 1;
             }
         }
     }
@@ -230,6 +299,11 @@ impl BodyStep {
     /// Wake each sleeping island that a moving body reaches this tick, and find its own pairs.
     pub(super) fn wake_struck(
         &mut self,
+        ranked: &Ranks,
+        pairs: &mut Pairs,
+        wheels: &Cars,
+        apart: &Apart,
+        stats: &mut StepStats,
         crew: &Crew,
         settings: &Settings,
         bodies: &[BodyEntry],
@@ -237,16 +311,26 @@ impl BodyStep {
     ) {
         let mut struck = std::mem::take(&mut self.stirred);
         struck.clear();
-        self.find_run_over(settings, bodies, cars, &mut struck);
-        for &(a, b) in self.pairs.iter().chain(&self.supports) {
-            let ranks = [self.placement.slot_ranks[a], self.placement.slot_ranks[b]];
+        wheels.find_run_over(
+            &self.active(ranked),
+            apart,
+            settings,
+            bodies,
+            cars,
+            &mut struck,
+        );
+        for &(a, b) in pairs.dynamic().iter().chain(pairs.supports()) {
+            let ranks = [
+                ranked.placement().slot_ranks[a],
+                ranked.placement().slot_ranks[b],
+            ];
             let Some(sleeper) = ranks.into_iter().find(|&rank| self.asleep[rank]) else {
                 continue;
             };
-            let margin = SPECULATIVE + self.margins[ranks[0]] + self.margins[ranks[1]];
+            let margin = SPECULATIVE + pairs.margins()[ranks[0]] + pairs.margins()[ranks[1]];
             if contact_manifold(
-                self.placement.colliders[a].shape,
-                self.placement.colliders[b].shape,
+                ranked.placement().colliders[a].shape,
+                ranked.placement().colliders[b].shape,
                 margin,
             )
             .is_ok_and(|manifold| !manifold.is_empty())
@@ -255,15 +339,11 @@ impl BodyStep {
             }
         }
         if !struck.is_empty() {
-            self.wake_islands(&struck, 2);
-            self.find_pairs(crew, bodies, 2);
+            self.wake_islands(&struck, 2, stats);
+            pairs.find_pairs(crew, &self.active(ranked), apart, bodies, 2);
         }
         self.stirred = struck;
-        // What was only near a sleeper that stays asleep has nothing to solve.
-        let (slot_ranks, asleep) = (&self.placement.slot_ranks, &self.asleep);
-        let moves = |&(a, b): &(usize, usize)| !asleep[slot_ranks[a]] && !asleep[slot_ranks[b]];
-        self.pairs.retain(moves);
-        self.supports.retain(moves);
+        pairs.keep_awake(ranked, &self.asleep);
     }
 
     /// Count each awake body's time still, and choose the islands whose every body has been
@@ -271,16 +351,26 @@ impl BodyStep {
     ///
     /// What counts is how far a body gets, not its speed at each tick. A box that rocks by a
     /// hair between two points of rough ground would otherwise stay awake for good.
-    pub(super) fn sleep(&mut self, settings: &Settings, bodies: &[BodyEntry]) {
+    pub(super) fn sleep(
+        &mut self,
+        ranked: &Ranks,
+        joints: &mut Joints,
+        cars: &Cars,
+        motions: &[Motion],
+        constraints: &[Constraint],
+        stats: &mut StepStats,
+        settings: &Settings,
+        bodies: &[BodyEntry],
+    ) {
         let delay = settings.sleep_delay.max(settings.tick);
         let near = settings.sleep_speed * delay;
-        self.note_unfinished();
-        for (rank, &index) in self.order.iter().enumerate() {
+        joints.note_unfinished(&mut self.still);
+        for (rank, &index) in ranked.order().iter().enumerate() {
             let body = &bodies[index].body;
             if self.waves[rank] == 0 || body.kind() != BodyKind::Dynamic {
                 continue;
             }
-            let motion = &self.motions[rank];
+            let motion = &motions[rank];
             let reach = body.shape().max_reach_from(body.local_centre());
             let now = Stillness {
                 seconds: N::ZERO,
@@ -288,7 +378,7 @@ impl BodyStep {
                 turn: motion.turn,
             };
             let speed = motion.linear.length() + reach * motion.angular.length();
-            let share = self.joints.patience(rank);
+            let share = joints.patience(rank);
             let still = self.still[rank].filter(|since| {
                 // The distance between two unit turns is half the angle between them.
                 let turned = now.turn.distance(since.turn) * N::from_i32(2);
@@ -301,12 +391,12 @@ impl BodyStep {
             }));
         }
         self.separate();
-        for contact in &self.constraints {
+        for contact in constraints {
             let (a, b) = contact.ranks;
-            if b == self.order.len() {
+            if b == ranked.order().len() {
                 continue;
             }
-            let kind = |rank: usize| bodies[self.order[rank]].body.kind();
+            let kind = |rank: usize| bodies[ranked.order()[rank]].body.kind();
             // A moving kinematic body keeps awake what it touches.
             match (kind(a), kind(b)) {
                 (BodyKind::Dynamic, BodyKind::Dynamic) => join(&mut self.parents, a, b),
@@ -315,26 +405,26 @@ impl BodyStep {
                 _ => {}
             }
         }
-        self.join_joined();
-        self.join_driven();
+        joints.join_joined(ranked, &self.waves, &mut self.still, &mut self.parents);
+        cars.join_driven(ranked, &self.waves, &mut self.still, &mut self.parents);
         let moves = |step: &Self, rank: usize| {
-            step.waves[rank] != 0 && bodies[step.order[rank]].body.kind() == BodyKind::Dynamic
+            step.waves[rank] != 0 && bodies[ranked.order()[rank]].body.kind() == BodyKind::Dynamic
         };
         self.least.clear();
-        self.least.resize(self.order.len(), delay);
-        for rank in 0..self.order.len() {
+        self.least.resize(ranked.order().len(), delay);
+        for rank in 0..ranked.order().len() {
             if moves(self, rank) {
                 let root = root(&mut self.parents, rank);
                 let seconds = self.still[rank].map_or(N::ZERO, |since| since.seconds);
                 self.least[root] = self.least[root].min(seconds);
             }
         }
-        for rank in 0..self.order.len() {
+        for rank in 0..ranked.order().len() {
             if moves(self, rank) {
                 let root = root(&mut self.parents, rank);
                 if self.least[root] >= delay {
                     self.asleep[rank] = true;
-                    self.stats.slept += 1;
+                    stats.slept += 1;
                 }
             }
         }

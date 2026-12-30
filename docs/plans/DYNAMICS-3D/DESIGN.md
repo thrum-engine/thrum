@@ -123,7 +123,7 @@ bodies and level pieces are judged together, because a player sees one floor.
 
 Two equal faces swap the names of their corners from one tick to the next. Matching impulses by corner name alone lost
 them, and a stack never came to rest. A point with no namesake now takes the nearest unclaimed one, within 0.02 m
-(`Constraint::carry`, `step/solver.rs`). A rounded shape's contact is held to its
+(`Constraint::carry`, `step/constraint.rs`). A rounded shape's contact is held to its
 core, not to the skin that turns past, so a rolling ball keeps its speed.
 
 ### Rest is judged by distance
@@ -160,11 +160,11 @@ ground took 1.4 ms a tick, and along their way 0.007 (24 December 2026, a loaded
 of the tick sends elsewhere is stopped after the solve, as below.
 
 Such a contact is a plane through the nearest corner, and a ball thrown past a crate struck a plane that was not there.
-So a pair whose gap the tick would close is swept along both bodies' ways (`step/fast.rs`). It gets the contact of the
+So a pair whose gap the tick would close is swept along both bodies' ways (`step/sweep.rs`). It gets the contact of the
 place where the two meet, or none if they pass.
 
 The sweep knows nothing of spin, nor of a blow that comes in the middle of the tick. So after the solve the step looks
-at the way each body really went. A body that went further than its speed and forces foretold has its pairs looked for
+at the way each body really went (`step/fast.rs`). A body that went further than its speed and forces foretold has its pairs looked for
 again. Then a body whose middle, or the middle of one of its parts, would go through something is put back at the
 surface. Between two bodies the lighter gives way, and against a wall that moved it is carried along in front of the
 wall. So no wall is too thin for a body's middle, though a corner of a fast spinning body can be through one for a
@@ -282,7 +282,7 @@ long makes fast, uneven bodies gain energy.
 - Overlap allowed: **0.005 m**. Contacts open within **0.02 m**. Push-out is at most **3 m/s**. Below **1 m/s** nothing
   bounces. Friction defaults to 0.6.
 - Contact stiffness between two dynamic bodies is **0.18** of the sub-step rate, and twice that against anything that is
-  not pushed, with a damping ratio of 20 (`step/solver.rs`). At a quarter, ten stacked crates sway ever harder. Below a
+  not pushed, with a damping ratio of 20 (`step/constraint.rs`). At a quarter, ten stacked crates sway ever harder. Below a
   sixth, a tall stack leans.
 - Sleep comes after **0.5 s** in which no point got further than **0.025 m**: `sleep_speed`, 0.05 m/s, times
   `sleep_delay`.

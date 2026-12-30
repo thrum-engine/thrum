@@ -5,7 +5,7 @@ use thrum_core::profile::{
 };
 use thrum_sim3d::Vector3;
 
-use crate::{NpcError, unit};
+use crate::{NpcError, math::unit};
 
 use super::clock::{DayClock, num_u64};
 

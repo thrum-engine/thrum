@@ -7,11 +7,10 @@ use thrum_core::profile::Number;
 use thrum_sim3d::Vector3;
 
 use crate::{
-    Lead, NavAgent, NavTile, PolyRef,
+    NavAgent, NavTile, PolyRef,
     agent::Grid,
-    mesh::{Loaded, SideEdge, overlap},
-    n,
-    query::{closest_on_segment, cross2, flat_distance_squared},
+    geometry::{closest_on_segment, cross2, flat_distance_squared, n},
+    mesh::loaded::{Loaded, SideEdge, overlap},
     table::Table,
 };
 
@@ -41,6 +40,15 @@ pub struct Spot {
     pub at: Vector3,
     /// The polygon it lies on.
     pub poly: PolyRef,
+}
+
+/// Where to walk next on the way to a goal.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lead {
+    /// The next corner, or the goal itself.
+    pub corner: Vector3,
+    /// The corner after it, unless `corner` is the goal.
+    pub after: Option<Vector3>,
 }
 
 /// The ground of a circle, from [`Ground::around`].

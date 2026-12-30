@@ -14,6 +14,10 @@ pub struct Vector3 {
 }
 
 impl Vector3 {
+    pub(crate) fn abs(self) -> Self {
+        Self::new(self.x.abs(), self.y.abs(), self.z.abs())
+    }
+
     /// The origin or a zero displacement.
     pub const ZERO: Self = Self::new(Number::ZERO, Number::ZERO, Number::ZERO);
     /// World axes in x, y, z order.
@@ -138,4 +142,8 @@ impl Neg for Vector3 {
     fn neg(self) -> Self {
         Self::ZERO - self
     }
+}
+
+pub(crate) fn n(value: i32) -> Number {
+    Number::from_i32(value)
 }

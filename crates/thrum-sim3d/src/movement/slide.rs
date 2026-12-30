@@ -1,10 +1,11 @@
 use thrum_core::profile::Number;
 
 use super::{
-    MoveContact, MoveSettings, MoveSurface, Path, Surface,
+    path::{MoveContact, MoveSurface, Path},
     scene::{Hit, Scene, inward},
+    settings::{MoveSettings, Surface},
 };
-use crate::{MAX_HALF_GAP_MOTION, SweepGap, Vector3, n};
+use crate::{MAX_HALF_GAP_MOTION, SweepGap, Vector3, vector::n};
 
 /// The most times a move travels and meets something new.
 const ROUNDS: usize = 4;

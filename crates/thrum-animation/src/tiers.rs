@@ -1,5 +1,5 @@
 //! View-local size decisions and reduced-rate sampling in clip time.
-use crate::{ClipPhase, Locomotion, Pose, sample::sample};
+use crate::{ClipPhase, Locomotion, Pose};
 use thrum_asset::animation::LoopRole;
 
 /// The richest request wins across all views.
@@ -129,7 +129,7 @@ impl MidPose {
         }
         for (i, key) in keys.into_iter().enumerate() {
             if self.keys[i] != Some(key) {
-                evaluated += sample(rig, key.clip, key.phase, &mut self.poses[i]);
+                evaluated += rig.sample(key.clip, key.phase, &mut self.poses[i]);
                 self.keys[i] = Some(key);
             }
         }

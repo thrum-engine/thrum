@@ -1,7 +1,7 @@
 use thrum_core::profile::Number;
 use thrum_sim3d::Vector3;
 
-use crate::cloth::length;
+use crate::geometry::length;
 
 /// A part of a body that cloth stays out of: a cone with round ends.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

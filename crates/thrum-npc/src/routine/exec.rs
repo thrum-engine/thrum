@@ -1,144 +1,35 @@
 //! Execution of routines in the act pass, two-phase spot settlement, rule-started routines,
 //! despawn handling, and choice integration.
 
-use thrum_core::profile::Number;
-use thrum_sim3d::Vector3;
-
+use super::claims::{
+    is_spot_tracked_in_active, release_frame_owned_holds, release_pending_hold,
+    release_pending_spot, transfer_spot_with_routines,
+};
+use super::context::{
+    ActInput, ActState, LeafTick, about_place, call_ending_fn, effective_carried,
+    effective_held_body, ending_context, make_view, resolve_told_target,
+};
+use super::crossing::{CrossingTick, close_crossing_if_active, step_crossing_or_gate};
+use super::cursor::{
+    ActiveRoutine, AfterExit, Cursor, ExitState, FrameState, PendingStart, SideStack,
+};
+use super::lookup::{resolve_step, resolve_step_at, resolve_step_by_slots, resolve_step_from};
+use super::outbox::{ActOutbox, NoiseRequest, RoutineEnded};
+use super::record::{ActiveStepRecord, EndedRecord, ExitRecord, RunningRecord};
+use super::side::{close_side_if_active, finish_side_claims, run_side_steps};
+use super::steps::{
+    enclosing_subroutine_depth, run_asleep_until, run_move_or_claim_leaf, run_wait_until_moment,
+};
+use super::types::{
+    CustomStepCtx, Ending, ExitActivity, FailReason, Repeat, RoutineFailure, RoutineId, RoutineSet,
+    StartRefused, Step, StepKind, StepOutcome,
+};
+use super::wants::{ActivityId, CharacterWants, WantSet};
+use crate::math::n;
 use crate::{
     About, BaseMover, Choice, ClaimEnded, DayClock, Entity, HoldRefused, Holds, Memory, Mind,
-    Reason, Scoring, SpotRef, Spots, SteeringWant, ThinkView, ToldPercept, Wake, Want, Why,
-    decide_mover, n, think,
+    Reason, Scoring, SpotRef, Spots, SteeringWant, ThinkView, Wake, Want, Why, decide_mover, think,
 };
-
-pub use super::outbox::{ActOutbox, NoiseRequest, RoutineEnded};
-pub(super) use super::steps::find_claim_target;
-
-use super::{
-    crossing::{CrossingTick, close_crossing_if_active, step_crossing_or_gate},
-    cursor::{ActiveRoutine, AfterExit, Cursor, ExitState, FrameState, PendingStart, SideStack},
-    record::{ActiveStepRecord, Doing, EndedRecord, ExitRecord, RunningRecord},
-    side::{close_side_if_active, finish_side_claims, run_side_steps},
-    steps::{enclosing_subroutine_depth, run_move_or_claim_leaf},
-    tiered::{run_asleep_until, run_wait_until_moment},
-    types::{
-        CustomStepCtx, EndStepCtx, Ending, ExitActivity, FailReason, Repeat, RoutineFailure,
-        RoutineId, RoutineSet, StartRefused, Step, StepKind, StepOutcome, StepView,
-    },
-    wants::{ActivityId, CharacterWants, NavGate, NavLink, RouteStatus, WantSet},
-};
-
-/// Read-only per-character inputs to the act pass.
-pub struct ActInput<'a, Ctx> {
-    /// The character.
-    pub character: Entity,
-    /// Committed position on this tick.
-    pub position: Vector3,
-    /// Current tick.
-    pub tick: u64,
-    /// Tick duration in seconds.
-    pub dt: Number,
-    /// Deterministic seed for keyed random draws.
-    pub seed: u64,
-    /// Route status written by the host's routes pass.
-    pub route_status: RouteStatus,
-    /// Committed smart object spots table.
-    pub spots: &'a Spots,
-    /// Read-only world/fixture context.
-    pub world: &'a Ctx,
-    /// Lookup for any entity's committed position (`None` if despawned).
-    pub entity_place: &'a dyn Fn(Entity) -> Option<Vector3>,
-}
-
-/// Mutable per-character state updated by the act pass.
-pub struct ActState<'a, Char = (), State = (), Val = (), Evt = ()> {
-    /// Routine cursor (world state).
-    pub cursor: &'a mut Cursor<State, Val>,
-    /// Layered wants (world state).
-    pub wants: &'a mut CharacterWants,
-    /// Optional scored choice (world state).
-    pub choice: Option<&'a mut Choice>,
-    /// Character's own component(s) mutable by custom steps and ending functions.
-    pub char_data: &'a mut Char,
-    /// Outbox for claims, releases, step events and routine-ended events.
-    pub outbox: &'a mut ActOutbox<Evt>,
-    /// Optional diagnostic record (not world state).
-    pub doing: Option<&'a mut Doing>,
-    /// Optional committed holds table (carried things and held bodies).
-    pub holds: Option<&'a Holds>,
-    /// Optional character percept memory (world state), used for known targets, telling noises,
-    /// and `StepKind::ForgetTarget`.
-    pub memory: Option<&'a mut Memory>,
-    /// Base mover for this character (engine walk or control function).
-    pub base_mover: BaseMover,
-    /// Optional host day clock for day-clock waits (`WaitUntilMoment`, `AsleepUntil`).
-    pub day_clock: Option<&'a DayClock>,
-}
-
-impl<'a, Char, State, Val, Evt> ActState<'a, Char, State, Val, Evt> {
-    /// Build an [`ActState`] with no choice, no `Doing` record, no `Holds` table, no `Memory`,
-    /// and [`BaseMover::EngineWalk`].
-    pub fn new(
-        cursor: &'a mut Cursor<State, Val>,
-        wants: &'a mut CharacterWants,
-        char_data: &'a mut Char,
-        outbox: &'a mut ActOutbox<Evt>,
-    ) -> Self {
-        Self {
-            cursor,
-            wants,
-            choice: None,
-            char_data,
-            outbox,
-            doing: None,
-            holds: None,
-            memory: None,
-            base_mover: BaseMover::EngineWalk,
-            day_clock: None,
-        }
-    }
-
-    /// Attach the character's scored choice.
-    #[must_use]
-    pub fn with_choice(mut self, choice: &'a mut Choice) -> Self {
-        self.choice = Some(choice);
-        self
-    }
-
-    /// Attach an optional diagnostic `Doing` record.
-    #[must_use]
-    pub fn with_doing(mut self, doing: Option<&'a mut Doing>) -> Self {
-        self.doing = doing;
-        self
-    }
-
-    /// Attach the committed [`Holds`] table for carried things and held bodies.
-    #[must_use]
-    pub fn with_holds(mut self, holds: &'a Holds) -> Self {
-        self.holds = Some(holds);
-        self
-    }
-
-    /// Attach the character's percept [`Memory`].
-    #[must_use]
-    pub fn with_memory(mut self, memory: &'a mut Memory) -> Self {
-        self.memory = Some(memory);
-        self
-    }
-
-    /// Set the character's base mover (engine walk or control function).
-    #[must_use]
-    pub fn with_base_mover(mut self, base_mover: BaseMover) -> Self {
-        self.base_mover = base_mover;
-        self
-    }
-
-    /// Attach the host's [`DayClock`] for day-clock wait steps.
-    #[must_use]
-    pub fn with_day_clock(mut self, day_clock: Option<&'a DayClock>) -> Self {
-        self.day_clock = day_clock;
-        self
-    }
-}
 
 /// Run the think pass for a character that may have a running routine or be held by another
 /// character.
@@ -977,144 +868,6 @@ pub fn finish_character_claim<Ctx, Char, State, Val, Evt>(
 
 // --- Internal execution helpers ---
 
-/// Release or cancel a frame's pending spot claim when the frame aborts before transferring it.
-///
-/// If the claim has not settled yet (`awaiting_claim`), cancel the unsettled request in
-/// `outbox.claims` so `settle_act_pass` does not grant and leak it. Otherwise queue a release.
-pub(super) fn release_pending_spot<State, Evt>(
-    frame: &FrameState<State>,
-    character: Entity,
-    outbox: &mut ActOutbox<Evt>,
-) {
-    if let Some(spot) = frame.pending_spot {
-        if frame.resolved.awaiting_claim {
-            outbox.claims.cancel(character, spot);
-        } else {
-            outbox.releases.push((character, spot));
-        }
-    }
-}
-
-fn release_frame_owned_holds<State, Evt>(
-    frame: &mut FrameState<State>,
-    character: Entity,
-    position: Vector3,
-    outbox: &mut ActOutbox<Evt>,
-) {
-    if let Some(ex) = frame.extra.as_deref_mut() {
-        if let Some(thing) = ex.carried.take() {
-            outbox.hold_releases.push((character, thing, position));
-        }
-        if let Some(body) = ex.held_body.take() {
-            outbox.hold_releases.push((character, body, position));
-        }
-    }
-    frame.prune_extra();
-}
-
-pub(super) fn effective_carried<State, Val>(
-    active: Option<&ActiveRoutine<State, Val>>,
-    holds: Option<&Holds>,
-    character: Entity,
-) -> Option<Entity> {
-    active
-        .and_then(ActiveRoutine::effective_carried)
-        .or_else(|| holds.and_then(|h| h.rule_carried_by(character)))
-}
-
-pub(super) fn effective_held_body<State, Val>(
-    active: Option<&ActiveRoutine<State, Val>>,
-    holds: Option<&Holds>,
-    character: Entity,
-) -> Option<Entity> {
-    active
-        .and_then(ActiveRoutine::effective_held_body)
-        .or_else(|| {
-            holds
-                .and_then(|h| h.rule_held_body_by(character))
-                .map(|e| e.target)
-        })
-}
-
-fn release_pending_hold<State, Evt>(
-    frame: &FrameState<State>,
-    character: Entity,
-    position: Vector3,
-    outbox: &mut ActOutbox<Evt>,
-) {
-    if let Some(ex) = frame.extra.as_deref()
-        && let Some(target) = ex.target_entity
-    {
-        if ex.awaiting_hold {
-            outbox.hold_requests.cancel(character, target);
-        } else {
-            outbox.hold_releases.push((character, target, position));
-        }
-    }
-}
-
-pub(super) fn is_spot_tracked_in_side<State>(side: &SideStack<State>, spot: SpotRef) -> bool {
-    side.frames.iter().any(|f| {
-        f.held_spot == Some(spot)
-            || f.pending_spot == Some(spot)
-            || f.side
-                .as_ref()
-                .is_some_and(|nested| !nested.ended && is_spot_tracked_in_side(nested, spot))
-    })
-}
-
-fn is_spot_tracked_in_active<State, Val>(
-    active: &ActiveRoutine<State, Val>,
-    spot: SpotRef,
-) -> bool {
-    active.held_spot == Some(spot)
-        || active.frames.iter().any(|f| {
-            f.held_spot == Some(spot)
-                || f.pending_spot == Some(spot)
-                || f.side
-                    .as_ref()
-                    .is_some_and(|side| !side.ended && is_spot_tracked_in_side(side, spot))
-        })
-}
-
-pub(super) fn collect_side_tracked_spots<State>(side: &SideStack<State>, out: &mut Vec<SpotRef>) {
-    for frame in &side.frames {
-        if let Some(s) = frame.held_spot {
-            out.push(s);
-        }
-        if let Some(s) = frame.pending_spot {
-            out.push(s);
-        }
-        if let Some(nested) = &frame.side
-            && !nested.ended
-        {
-            collect_side_tracked_spots(nested, out);
-        }
-    }
-}
-
-pub(super) fn collect_active_tracked_spots<State, Val>(
-    active: &ActiveRoutine<State, Val>,
-    out: &mut Vec<SpotRef>,
-) {
-    if let Some(s) = active.held_spot {
-        out.push(s);
-    }
-    for frame in &active.frames {
-        if let Some(s) = frame.held_spot {
-            out.push(s);
-        }
-        if let Some(s) = frame.pending_spot {
-            out.push(s);
-        }
-        if let Some(side) = &frame.side
-            && !side.ended
-        {
-            collect_side_tracked_spots(side, out);
-        }
-    }
-}
-
 fn choice_differs<State, Val>(choice: &Choice, active: &ActiveRoutine<State, Val>) -> bool {
     choice.option.map(RoutineId::Option) != Some(active.routine)
         || !choice.about.same(&active.about)
@@ -1169,139 +922,6 @@ fn begin_routine<State: Default, Val>(
         value,
         frames: vec![FrameState::new(0, tick)],
     });
-}
-
-pub(super) fn about_place<Ctx>(
-    about: About,
-    input: &ActInput<'_, Ctx>,
-    memory: Option<&Memory>,
-) -> Option<Vector3> {
-    match about {
-        About::Nothing => None,
-        About::Entity(e) => (input.entity_place)(e),
-        About::Spot(s) => input.spots.pose(s).map(|(p, _)| p),
-        About::Point { place, .. } => Some(place),
-        About::Percept { id, place } => {
-            Some(memory.and_then(|m| m.by_id(id)).map_or(place, |p| p.place))
-        }
-    }
-}
-
-pub(super) fn resolve_told_target(about: About, memory: Option<&Memory>) -> Option<ToldPercept> {
-    let mem = memory?;
-    match about {
-        About::Percept { id, .. } => mem.by_id(id).map(ToldPercept::from_percept),
-        About::Entity(entity) => mem.of(entity).map(ToldPercept::from_percept),
-        About::Nothing | About::Spot(_) | About::Point { .. } => None,
-    }
-}
-
-pub(super) fn make_view<'a, Ctx, State, Val>(
-    input: &'a ActInput<'a, Ctx>,
-    active: &'a ActiveRoutine<State, Val>,
-    holds: Option<&'a Holds>,
-    memory: Option<&'a Memory>,
-    started_tick: u64,
-) -> StepView<'a, Ctx, Val> {
-    let spot = active.effective_spot();
-    let spot_place = spot.and_then(|s| input.spots.pose(s).map(|(p, _)| p));
-    StepView {
-        character: input.character,
-        tick: input.tick,
-        started_tick,
-        elapsed_ticks: input.tick.saturating_sub(started_tick),
-        dt: input.dt,
-        about: active.about,
-        about_place: about_place(active.about, input, memory),
-        spot,
-        spot_place,
-        carried: effective_carried(Some(active), holds, input.character),
-        held_body: effective_held_body(Some(active), holds, input.character),
-        link: None,
-        gate: None,
-        value: &active.value,
-        world: input.world,
-        seed: input.seed,
-    }
-}
-
-pub(super) fn resolve_step_from<'a, Ctx, Char, State, Val, Evt>(
-    root: &'a Step<Ctx, Char, State, Val, Evt>,
-    frames: &[FrameState<State>],
-) -> &'a Step<Ctx, Char, State, Val, Evt> {
-    let mut step = root;
-    for frame in &frames[1..] {
-        step = match &step.kind {
-            StepKind::SubRoutine { steps, .. } => &steps[usize::from(frame.step_slot)],
-            StepKind::FirstThatCan { alternatives } => &alternatives[usize::from(frame.step_slot)],
-            StepKind::Alongside { main, .. } => main.as_ref(),
-            _ => unreachable!("non-container frame has child"),
-        };
-    }
-    step
-}
-
-fn resolve_step<'a, Ctx, Char, State, Val, Evt>(
-    routines: &'a RoutineSet<Ctx, Char, State, Val, Evt>,
-    routine_id: RoutineId,
-    frames: &[FrameState<State>],
-) -> &'a Step<Ctx, Char, State, Val, Evt> {
-    let routine = routines.get(routine_id).expect("declared routine");
-    let root = &routine.steps[usize::from(frames[0].step_slot)];
-    resolve_step_from(root, frames)
-}
-
-pub(super) fn resolve_step_at<'a, Ctx, Char, State, Val, Evt>(
-    routines: &'a RoutineSet<Ctx, Char, State, Val, Evt>,
-    routine_id: RoutineId,
-    frames: &[FrameState<State>],
-    depth: usize,
-) -> &'a Step<Ctx, Char, State, Val, Evt> {
-    resolve_step(routines, routine_id, &frames[..=depth])
-}
-
-pub(super) fn resolve_step_by_slots<'a, Ctx, Char, State, Val, Evt>(
-    routines: &'a RoutineSet<Ctx, Char, State, Val, Evt>,
-    routine_id: RoutineId,
-    slots: &[u16],
-) -> &'a Step<Ctx, Char, State, Val, Evt> {
-    let routine = routines.get(routine_id).expect("declared routine");
-    let mut step = &routine.steps[usize::from(slots[0])];
-    for &slot in &slots[1..] {
-        step = match &step.kind {
-            StepKind::SubRoutine { steps, .. } => &steps[usize::from(slot)],
-            StepKind::FirstThatCan { alternatives } => &alternatives[usize::from(slot)],
-            StepKind::Alongside { main, .. } => main.as_ref(),
-            _ => unreachable!("non-container frame has child"),
-        };
-    }
-    step
-}
-
-pub(super) fn transfer_spot_with_routines<Ctx, Char, State, Val, Evt>(
-    routines: &RoutineSet<Ctx, Char, State, Val, Evt>,
-    active: &mut ActiveRoutine<State, Val>,
-    character: Entity,
-    spot: SpotRef,
-    outbox: &mut ActOutbox<Evt>,
-) {
-    let len = active.frames.len();
-    for depth in (0..len.saturating_sub(1)).rev() {
-        let step = resolve_step_at(routines, active.routine, &active.frames, depth);
-        if matches!(step.kind, StepKind::SubRoutine { .. }) {
-            if let Some(old) = active.frames[depth].held_spot.replace(spot)
-                && old != spot
-            {
-                outbox.releases.push((character, old));
-            }
-            return;
-        }
-    }
-    if let Some(old) = active.held_spot.replace(spot)
-        && old != spot
-    {
-        outbox.releases.push((character, old));
-    }
 }
 
 fn side_holds_choice<Ctx, Char, State, Val, Evt>(
@@ -1538,11 +1158,6 @@ where
             _ => return true,
         }
     }
-}
-
-pub(super) enum LeafTick {
-    Running,
-    Ended(Ending),
 }
 
 fn run_leaf_step<Ctx, Char, State, Val, Evt>(
@@ -1921,73 +1536,6 @@ fn duration_done(duration: Option<u64>, tick: u64, started_tick: u64) -> LeafTic
     match duration {
         Some(dur) if tick.saturating_sub(started_tick) >= dur => LeafTick::Ended(Ending::Succeeded),
         _ => LeafTick::Running,
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct EndingContext {
-    pub(super) about: About,
-    pub(super) about_pos: Option<Vector3>,
-    pub(super) spot: Option<SpotRef>,
-    pub(super) spot_place: Option<Vector3>,
-    pub(super) carried: Option<Entity>,
-    pub(super) held_body: Option<Entity>,
-    pub(super) link: Option<NavLink>,
-    pub(super) gate: Option<NavGate>,
-}
-
-pub(super) fn ending_context<Ctx, State, Val>(
-    active: &ActiveRoutine<State, Val>,
-    input: &ActInput<'_, Ctx>,
-    holds: Option<&Holds>,
-    memory: Option<&Memory>,
-) -> EndingContext {
-    let spot = active.effective_spot();
-    EndingContext {
-        about: active.about,
-        about_pos: about_place(active.about, input, memory),
-        spot,
-        spot_place: spot.and_then(|s| input.spots.pose(s).map(|(p, _)| p)),
-        carried: effective_carried(Some(active), holds, input.character),
-        held_body: effective_held_body(Some(active), holds, input.character),
-        link: None,
-        gate: None,
-    }
-}
-
-pub(super) fn call_ending_fn<Ctx, Char, State, Val, Evt>(
-    step: &Step<Ctx, Char, State, Val, Evt>,
-    frame: &FrameState<State>,
-    ending: Ending,
-    input: &ActInput<'_, Ctx>,
-    ectx: &EndingContext,
-    target: (&mut Val, &mut Char, &mut ActOutbox<Evt>),
-) {
-    let (value, char_data, outbox) = target;
-    if let StepKind::Custom {
-        end: Some(end_fn), ..
-    } = &step.kind
-    {
-        let mut ctx = EndStepCtx {
-            character: input.character,
-            tick: input.tick,
-            started_tick: frame.started_tick,
-            dt: input.dt,
-            about: ectx.about,
-            about_place: ectx.about_pos,
-            spot: ectx.spot,
-            spot_place: ectx.spot_place,
-            carried: ectx.carried,
-            held_body: ectx.held_body,
-            link: ectx.link,
-            gate: ectx.gate,
-            world: input.world,
-            seed: input.seed,
-            character_data: char_data,
-            routine_value: value,
-            events: &mut outbox.step_events,
-        };
-        end_fn(&mut ctx, ending, &frame.step_state);
     }
 }
 

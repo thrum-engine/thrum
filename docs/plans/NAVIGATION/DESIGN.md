@@ -158,7 +158,7 @@ guides the fine one (`coarse.rs`). Without it a search floods the valley to get 
 ### Routes: the engine keeps asking so games don't
 
 A caller that holds a bare path must ask again when it goes stale, when the goal moves and when it ends short, as
-`tests/trek-3d/src/rules.rs` does by hand. `route.rs` does it once for every character.
+`tests/trek-3d/src/rules.rs` does by hand. `route/pass.rs` does it once for every character.
 
 - **Searches are rationed in work, not time.** `DEFAULT_ROUTE_ALLOWANCE` is 8,000 polygons and coarse nodes a tick.
   Routes are served in turn, up to eight side by side. Each reserves its worst case first, so the number of workers

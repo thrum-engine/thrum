@@ -1,4 +1,4 @@
-//! Movement, spot-claim, carry, and held-body leaf step execution.
+//! Movement, claim, carry, hold and day-clock leaf steps.
 
 use thrum_core::profile::Number;
 use thrum_sim3d::Vector3;
@@ -6,16 +6,16 @@ use thrum_sim3d::Vector3;
 use crate::holds::{HoldKind, HoldPhase, HoldRequest, Holds};
 use crate::senses::Memory;
 use crate::steering::{SteeringWant, Want};
-use crate::{About, Entity, Find, SpotRef, SpotTag};
+use crate::{About, DayClock, Entity, Find, ForceDormant, SpotRef, SpotTag};
 
+use super::claims::transfer_spot_with_routines;
+use super::context::{ActInput, LeafTick, about_place, make_view};
 use super::cursor::ActiveRoutine;
-use super::exec::{
-    ActInput, ActOutbox, LeafTick, about_place, make_view, resolve_step_at,
-    transfer_spot_with_routines,
-};
+use super::lookup::resolve_step_at;
+use super::outbox::{ActOutbox, SleepRequest};
 use super::types::{
-    Arg, ClaimTarget, Ending, EntityTarget, FailReason, GoTarget, RoutineSet, Step, StepKind,
-    StepView,
+    Arg, ClaimTarget, Ending, EntityTarget, FailReason, GoTarget, RoutineSet, SleepUntil, Step,
+    StepKind, StepView,
 };
 use super::wants::{QueryFilter, RouteStatus, RouteWant};
 use crate::steering::Pace;
@@ -615,4 +615,74 @@ pub(super) fn find_claim_target<Ctx, Val>(
             (found, Some(resolved_tag))
         }
     }
+}
+
+pub(super) fn run_wait_until_moment<Ctx, State, Val>(
+    moment: &Arg<Number, Ctx, Val>,
+    active: &mut ActiveRoutine<State, Val>,
+    leaf_info: (usize, bool),
+    input: &ActInput<'_, Ctx>,
+    ctx: (Option<&Holds>, Option<&Memory>, Option<&DayClock>),
+) -> LeafTick {
+    let (leaf_idx, first_tick) = leaf_info;
+    let (holds, memory, day_clock) = ctx;
+    let started_tick = active.frames[leaf_idx].started_tick;
+    if first_tick {
+        let view = make_view(input, active, holds, memory, started_tick);
+        let target = moment.resolve(&view);
+        active.frames[leaf_idx].resolved.place =
+            Some(Vector3::new(target, Number::ZERO, Number::ZERO));
+    }
+    let target = active.frames[leaf_idx]
+        .resolved
+        .place
+        .map_or(Number::ZERO, |p| p.x);
+    if day_clock.is_some_and(|c| c.reached(target)) {
+        LeafTick::Ended(Ending::Succeeded)
+    } else {
+        LeafTick::Running
+    }
+}
+
+pub(super) fn run_asleep_until<Ctx, State, Val, Evt>(
+    until: &SleepUntil<Ctx, Val>,
+    active: &mut ActiveRoutine<State, Val>,
+    leaf_info: (usize, bool),
+    input: &ActInput<'_, Ctx>,
+    ctx: (Option<&Holds>, Option<&Memory>, Option<&DayClock>),
+    outbox: &mut ActOutbox<Evt>,
+) -> LeafTick {
+    let (leaf_idx, first_tick) = leaf_info;
+    let (holds, memory, day_clock) = ctx;
+    let started_tick = active.frames[leaf_idx].started_tick;
+    if !first_tick {
+        return LeafTick::Ended(Ending::Succeeded);
+    }
+    let view = make_view(input, active, holds, memory, started_tick);
+    match until {
+        SleepUntil::Tick(arg) => {
+            let target_tick = arg.resolve(&view);
+            active.frames[leaf_idx].resolved.duration = Some(target_tick);
+            if input.tick >= target_tick {
+                return LeafTick::Ended(Ending::Succeeded);
+            }
+            outbox.sleep_requests.push(SleepRequest {
+                character: input.character,
+                until: ForceDormant::Tick(target_tick),
+            });
+        }
+        SleepUntil::Moment(arg) => {
+            let target_moment = arg.resolve(&view);
+            active.frames[leaf_idx].resolved.place =
+                Some(Vector3::new(target_moment, Number::ZERO, Number::ZERO));
+            if day_clock.is_some_and(|c| c.reached(target_moment)) {
+                return LeafTick::Ended(Ending::Succeeded);
+            }
+            outbox.sleep_requests.push(SleepRequest {
+                character: input.character,
+                until: ForceDormant::Moment(target_moment),
+            });
+        }
+    }
+    LeafTick::Running
 }

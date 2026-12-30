@@ -3,7 +3,8 @@ use thrum_sim3d::Vector3;
 
 use crate::{
     NetError,
-    cloth::{length, unit},
+    geometry::{add_outer, length, unit},
+    limits,
 };
 
 /// How far apart two points of a net lie.
@@ -74,18 +75,11 @@ fn symmetric_inverse([a, b, c]: [Vector3; 3]) -> Option<[Vector3; 3]> {
     (size > Number::ZERO).then(|| [x / size, y / size, z / size])
 }
 
-/// Add the product of `left` and the row `right` to a matrix kept by columns.
-pub(crate) fn add_outer(to: &mut [Vector3; 3], left: Vector3, right: Vector3) {
-    to[0] = to[0] + left * right.x;
-    to[1] = to[1] + left * right.y;
-    to[2] = to[2] + left * right.z;
-}
-
 impl Net {
     /// The most points one net has.
-    pub const MOST_POINTS: usize = 1_024;
+    pub const MOST_POINTS: usize = limits::MOST_POINTS;
     /// The most limbs one net keeps out of.
-    pub const MOST_LIMBS: usize = 64;
+    pub const MOST_LIMBS: usize = limits::MOST_LIMBS;
 
     /// A net whose file has `unit` metres to a unit.
     ///

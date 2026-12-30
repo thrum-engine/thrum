@@ -80,7 +80,7 @@ pub fn solve(pose: &mut Pose, parents: &[Option<usize>], leg: &Leg, target: Vec3
     {
         return;
     }
-    let lasts = crate::lasts(parents);
+    let lasts = crate::pose::lasts(parents);
     solve_about(pose, (parents, &lasts), leg, target, rotation, None, false);
 }
 

@@ -1,18 +1,21 @@
 //! The tiles of one nav agent, their generations and the queue of tiles waiting.
 
+pub(crate) mod loaded;
+mod ready;
+
 use std::{collections::BTreeMap, sync::Arc};
 
 use thrum_core::profile::{Number, StateEncode};
 use thrum_sim3d::Vector3;
 
 use crate::{
-    NavAgent, NavLevel, NavLink, NavPoint, NavTile, TILE_CELLS, TileBuilder,
+    NavAgent, NavLevel, NavLink, NavPoint, NavTile, PolyRef, TileBuilder,
     agent::Grid,
-    coarse::{CoarseLink, Graph},
+    coarse::{CoarseLink, Component, Graph},
+    geometry::{closest_on_polygon, n},
     input::{Primitive, TileId, TilePrice, price},
-    n,
+    mesh::loaded::{Loaded, corners, overlap},
     state::{GateState, LinkState, NavState, Queued, TileSlot, TileStatus},
-    tile::{Polygon, world},
 };
 
 /// A nav link whose two ends attach on usable tiles of this mesh.
@@ -26,100 +29,6 @@ pub(crate) struct AttachedLink {
     pub(crate) cost: Number,
     pub(crate) open: bool,
     pub(crate) generation: u32,
-}
-
-/// A polygon's identity: its tile, then its index there. Searches break ties
-/// by this order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PolyRef {
-    /// Tile on the grid.
-    pub tile: [i32; 2],
-    /// Polygon in the tile.
-    pub poly: u16,
-}
-
-/// A polygon edge on one side of a tile, along that side's axis in global cells.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct SideEdge {
-    pub(crate) poly: u16,
-    pub(crate) edge: u8,
-    /// Global cell coordinates along the side of the edge's start and end.
-    pub(crate) along: [i32; 2],
-    /// Vertical cells of the edge's start and end.
-    pub(crate) height: [i32; 2],
-}
-
-pub(crate) struct Loaded {
-    pub(crate) tile: NavTile,
-    pub(crate) world: Vec<Vector3>,
-    pub(crate) bounds: Vec<[Vector3; 2]>,
-    /// Whether polygon corners run anticlockwise in (x, z).
-    pub(crate) anticlockwise: Vec<bool>,
-    pub(crate) sides: [Vec<SideEdge>; 4],
-    /// Each polygon's component: polygons joined through inner edges share one.
-    pub(crate) component: Vec<u16>,
-}
-
-impl Loaded {
-    /// Work out once what the queries ask of a tile's polygons.
-    pub(crate) fn new(tile: NavTile, grid: &Grid) -> Self {
-        let scale = (grid.cs, grid.ch);
-        let world: Vec<Vector3> = tile
-            .vertices
-            .iter()
-            .map(|&v| {
-                let [x, y, z] = world(scale, tile.coord, v);
-                Vector3::new(x, y, z)
-            })
-            .collect();
-        let mut bounds = Vec::with_capacity(tile.polygons.len());
-        let mut anticlockwise = Vec::with_capacity(tile.polygons.len());
-        let mut sides: [Vec<SideEdge>; 4] = Default::default();
-        for (index, polygon) in tile.polygons.iter().enumerate() {
-            let count = usize::from(polygon.count);
-            let points: Vec<Vector3> = polygon.vertices[..count]
-                .iter()
-                .map(|&v| world[usize::from(v)])
-                .collect();
-            bounds.push(
-                points
-                    .iter()
-                    .skip(1)
-                    .fold([points[0], points[0]], |[lo, hi], p| {
-                        [
-                            Vector3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
-                            Vector3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
-                        ]
-                    }),
-            );
-            let mut twice_area = 0i64;
-            for e in 0..count {
-                let a = tile.vertices[usize::from(polygon.vertices[e])];
-                let b = tile.vertices[usize::from(polygon.vertices[(e + 1) % count])];
-                twice_area += i64::from(a[0]) * i64::from(b[2]) - i64::from(b[0]) * i64::from(a[2]);
-                if let Some(side) = polygon.portal_side(e) {
-                    let axis = if side % 2 == 0 { 2 } else { 0 };
-                    let base = tile.coord[axis / 2] * TILE_CELLS;
-                    sides[side].push(SideEdge {
-                        poly: u16::try_from(index).unwrap_or(u16::MAX),
-                        edge: u8::try_from(e).unwrap_or(u8::MAX),
-                        along: [base + a[axis], base + b[axis]],
-                        height: [a[1], b[1]],
-                    });
-                }
-            }
-            anticlockwise.push(twice_area > 0);
-        }
-        let component = crate::coarse::components(&tile);
-        Self {
-            tile,
-            world,
-            bounds,
-            anticlockwise,
-            sides,
-            component,
-        }
-    }
 }
 
 /// A point of interest: tiles whose square lies within its radius across the
@@ -239,6 +148,19 @@ struct Resident {
 }
 
 impl Resident {
+    fn usable<'a>(
+        state: &NavState,
+        resident: &'a BTreeMap<[i32; 2], Self>,
+        coord: [i32; 2],
+    ) -> Option<&'a Loaded> {
+        let slot = state.slots.get(&coord)?;
+        if slot.status != TileStatus::Usable {
+            return None;
+        }
+        let resident = resident.get(&coord)?;
+        (resident.generation == slot.generation).then_some(&*resident.loaded)
+    }
+
     // Each polygon can close once. Opposing sides with a and b edges
     // create at most a*b coarse nodes, bounded by (a² + b²)/2.
     fn search_bound(&self) -> u64 {
@@ -419,6 +341,23 @@ impl NavMesh {
             self.search_bound -= old.search_bound();
             self.graph.detach(coord);
         }
+    }
+
+    pub(crate) fn component_of(&self, poly: PolyRef) -> Option<Component> {
+        let loaded = self.loaded(poly.tile)?;
+        Some((poly.tile, *loaded.component.get(usize::from(poly.poly))?))
+    }
+
+    /// Tile edges whose coarse joins this mesh has computed since creation.
+    pub fn coarse_edges_worked(&self) -> u64 {
+        self.joined_edges
+    }
+
+    fn join_tile(&mut self, tile: [i32; 2]) {
+        let (state, resident) = (&self.state, &self.resident);
+        self.joined_edges += self.graph.join_tile(tile, &self.grid, |coord| {
+            Resident::usable(state, resident, coord)
+        });
     }
 
     fn install(&mut self, coord: [i32; 2], resident: Resident) {
@@ -837,86 +776,6 @@ impl NavMesh {
         report
     }
 
-    /// Ready the bytes of every tile the nav state calls admitted or usable
-    /// that the cache lacks: from the cache by identity, then the store, then
-    /// by building. `run` executes the builds, side by side if it likes; they
-    /// are joined in grid order. Call it before the tick's first query.
-    /// After restore, a path whose gate entries contradict the ready tiles
-    /// is discarded and its route waits for a new search.
-    pub fn ready<R>(&mut self, level: NavLevel<'_>, store: &dyn TileStore, run: R) -> ReadyCounts
-    where
-        R: FnOnce(&mut [BuildJob], &(dyn Fn(&mut BuildJob) + Sync)),
-    {
-        let mut counts = ReadyCounts::default();
-        let mut jobs = Vec::new();
-        let wanted: Vec<([i32; 2], u32)> = self
-            .state
-            .slots
-            .iter()
-            .filter(|(coord, slot)| {
-                slot.status != TileStatus::Queued
-                    && self
-                        .resident
-                        .get(*coord)
-                        .is_none_or(|r| r.generation != slot.generation)
-            })
-            .map(|(coord, slot)| (*coord, slot.generation))
-            .collect();
-        for (coord, generation) in wanted {
-            let identity = price(level, &self.agent, coord, &mut self.scratch).identity;
-            if let Some(loaded) = self.cache.get(&identity) {
-                let loaded = Arc::clone(loaded);
-                self.install(coord, Resident { generation, loaded });
-                counts.cached += 1;
-                continue;
-            }
-            if let Some(bytes) = store.fetch(identity) {
-                if let Ok(tile) = NavTile::from_stored(&self.agent, coord, identity, &bytes) {
-                    self.place(coord, identity, tile);
-                    counts.stored += 1;
-                    continue;
-                }
-                counts.refused += 1;
-            }
-            jobs.push(BuildJob {
-                coord,
-                identity,
-                tile: None,
-            });
-        }
-        let agent = self.agent;
-        run(&mut jobs, &|job: &mut BuildJob| {
-            job.tile = Some(TileBuilder::default().build(level, &agent, job.coord));
-        });
-        for job in jobs {
-            let tile = job
-                .tile
-                .unwrap_or_else(|| TileBuilder::default().build(level, &agent, job.coord));
-            self.place(job.coord, job.identity, tile);
-            counts.built += 1;
-        }
-        if !self.state.links.is_empty() {
-            self.refresh_links();
-        }
-        if std::mem::take(&mut self.restored_routes) {
-            self.check_restored_routes();
-        }
-        let referenced: std::collections::BTreeSet<*const Loaded> = self
-            .resident
-            .values()
-            .map(|r| Arc::as_ptr(&r.loaded))
-            .collect();
-        if self.cache.len() > 2 * self.resident.len() + 64 {
-            self.cache
-                .retain(|_, loaded| referenced.contains(&Arc::as_ptr(loaded)));
-        }
-        self.totals.cached += counts.cached;
-        self.totals.stored += counts.stored;
-        self.totals.built += counts.built;
-        self.totals.refused += counts.refused;
-        counts
-    }
-
     /// The admitted cost and identity of a tile, from the level alone.
     pub fn price(&mut self, level: NavLevel<'_>, coord: [i32; 2]) -> TilePrice {
         price(level, &self.agent, coord, &mut self.scratch)
@@ -940,6 +799,57 @@ impl NavMesh {
             .filter_map(|&coord| self.loaded(coord).map(|l| &l.tile))
     }
 
+    /// The closest point on the mesh no further than the nav agent's height
+    /// above or below the position, nor further than that across the ground.
+    pub fn nearest_point(&self, position: Vector3) -> Option<NavPoint> {
+        let reach = self.agent.height;
+        let mut best: Option<(Number, NavPoint)> = None;
+        let [x0, z0] = self.agent.tile_of(position.x - reach, position.z - reach);
+        let [x1, z1] = self.agent.tile_of(position.x + reach, position.z + reach);
+        for z in z0..=z1 {
+            for x in x0..=x1 {
+                let Some(loaded) = self.loaded([x, z]) else {
+                    continue;
+                };
+                for (index, polygon) in loaded.tile.polygons.iter().enumerate() {
+                    let [lo, hi] = loaded.bounds[index];
+                    if position.x < lo.x - reach
+                        || position.x > hi.x + reach
+                        || position.z < lo.z - reach
+                        || position.z > hi.z + reach
+                        || position.y < lo.y - reach
+                        || position.y > hi.y + reach
+                    {
+                        continue;
+                    }
+                    let points: Vec<Vector3> = corners(loaded, polygon).collect();
+                    let at = closest_on_polygon(&points, position);
+                    let (dx, dz) = (at.x - position.x, at.z - position.z);
+                    if (at.y - position.y).abs() > reach || dx * dx + dz * dz > reach * reach {
+                        continue;
+                    }
+                    let offset = at - position;
+                    let distance = offset.dot(offset);
+                    if best.is_none_or(|(d, _)| distance < d) {
+                        best = Some((
+                            distance,
+                            NavPoint {
+                                at,
+                                poly: PolyRef {
+                                    tile: [x, z],
+                                    poly: u16::try_from(index).unwrap_or(u16::MAX),
+                                },
+                                area: polygon.area,
+                                gate: polygon.gate,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        best.map(|(_, point)| point)
+    }
+
     /// A polygon's corners in world space.
     pub fn polygon(&self, poly: PolyRef) -> Option<Vec<Vector3>> {
         let loaded = self.loaded(poly.tile)?;
@@ -948,13 +858,9 @@ impl NavMesh {
     }
 
     pub(crate) fn loaded(&self, coord: [i32; 2]) -> Option<&Loaded> {
-        let slot = self.state.slots.get(&coord)?;
-        if slot.status != TileStatus::Usable {
-            return None;
-        }
-        let resident = self.resident.get(&coord)?;
-        (resident.generation == slot.generation).then_some(&*resident.loaded)
+        Resident::usable(&self.state, &self.resident, coord)
     }
+
     /// Polygons beyond one edge, with the portal between them as (left, right)
     /// seen walking out of `from`. Tiles that are absent give none.
     pub(crate) fn neighbors(
@@ -1054,43 +960,6 @@ impl NavMesh {
             order(a.0, b.0).then(order(a.1, b.1))
         });
     }
-}
-
-/// Where two side edges overlap by a positive length with floors within a
-/// step, as fractions along the first.
-pub(crate) fn overlap(grid: &Grid, mine: SideEdge, theirs: SideEdge) -> Option<(Number, Number)> {
-    let (a0, a1) = (mine.along[0], mine.along[1]);
-    let (lo, hi) = (a0.min(a1), a0.max(a1));
-    let (b_lo, b_hi) = (
-        theirs.along[0].min(theirs.along[1]),
-        theirs.along[0].max(theirs.along[1]),
-    );
-    let (start, end) = (lo.max(b_lo), hi.min(b_hi));
-    if end <= start || a0 == a1 {
-        return None;
-    }
-    let height = |edge: SideEdge, at: i32| {
-        let [s, e] = edge.along;
-        n(edge.height[0]) + n(edge.height[1] - edge.height[0]) * n(at - s) / n(e - s)
-    };
-    let climb = n(grid.climb);
-    for at in [start, end] {
-        if (height(mine, at) - height(theirs, at)).abs() > climb {
-            return None;
-        }
-    }
-    let fraction = |at: i32| n(at - a0) / n(a1 - a0);
-    let (t0, t1) = (fraction(start), fraction(end));
-    Some((t0.min(t1), t0.max(t1)))
-}
-
-pub(crate) fn corners<'a>(
-    loaded: &'a Loaded,
-    polygon: &'a Polygon,
-) -> impl Iterator<Item = Vector3> + 'a {
-    polygon.vertices[..usize::from(polygon.count)]
-        .iter()
-        .map(|&v| loaded.world[usize::from(v)])
 }
 
 /// Every tile whose square reaches a piece on the agent's layers or a box only

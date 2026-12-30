@@ -1,7 +1,7 @@
 use thrum_core::profile::{Number, StateEncode};
 use thrum_sim3d::{MoveSettings, Vector3};
 
-use crate::n;
+use crate::geometry::n;
 
 /// Cells along one edge of a nav tile, inside its padded bounds.
 pub const TILE_CELLS: i32 = 64;

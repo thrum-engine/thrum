@@ -22,7 +22,7 @@ pub mod limbs;
 mod step;
 mod turn;
 
-pub use body::{Body, BodyError, BodyKind, BodyShape, BodyState, Mass, Riding};
+pub use body::{Body, BodyEntry, BodyError, BodyKind, BodyShape, BodyState, Mass, Riding};
 pub use car::{Axle, Car, CarEntry, CarError, CarReading, Wheel, Wish};
 pub use contacts::{
     ContactEntry, ContactEvent, ContactEventKind, ContactKey, ContactPartner, ContactPoint,
@@ -33,8 +33,7 @@ pub use joint::{
     Aim, Frame, Joint, JointEntry, JointError, JointId, JointKind, Motor, Reading, Spring,
 };
 pub use step::{
-    BodyEntry, BodyStep, Joined, JointBreak, LevelInput, Material, Phase, Settings, StepError,
-    StepStats,
+    BodyStep, Joined, JointBreak, LevelInput, Material, Phase, Settings, StepError, StepStats,
 };
 pub use turn::Turn;
 

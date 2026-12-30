@@ -1,17 +1,12 @@
-use std::fmt;
-
 use thrum_core::profile::{Number, StateEncode};
 
 use crate::{
-    ConvexHull, Vector3,
-    convex::{Solid, core},
-    n,
-    predicates::{affine_within, sum},
+    ConvexHull, DOMAIN_BOUND, QueryError, Vector3,
+    convex::{near::core, solid::Solid},
+    domain::{validate_extent, validate_point},
     tree::Bounds,
+    vector::n,
 };
-
-/// Inclusive bound of the query domain on each axis, in world units.
-pub const DOMAIN_BOUND: i32 = 32_768;
 
 /// Shapes accepted by the pair tests. A triangle is a two-sided surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,53 +48,6 @@ pub enum Shape {
     },
 }
 
-/// Invalid input to a collision query.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QueryError {
-    /// A coordinate or radius is not finite.
-    NonFinite,
-    /// A shape or query origin lies outside the domain.
-    OutsideDomain,
-    /// A radius is negative.
-    NegativeRadius,
-    /// A motion places an endpoint outside the domain.
-    MotionOutsideDomain,
-    /// A half-gap sweep exceeds the allowed motion length.
-    HalfGapMotionTooLong,
-    /// A triangle was supplied as the moving shape.
-    TriangleMover,
-    /// The nonzero half-edges of a cuboid are not perpendicular.
-    SkewedCuboid,
-    /// The axes of a hull have no volume or mirror it.
-    FlatHull,
-    /// The kinematic up direction is not a unit vector.
-    MoveUpNotUnit,
-    /// The kinematic slope limit is outside zero through one.
-    MoveSlopeOutsideRange,
-    /// The kinematic step height or snap distance is negative.
-    MoveDistanceNegative,
-}
-
-impl fmt::Display for QueryError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::NonFinite => "collision input is not finite",
-            Self::OutsideDomain => "collision input is outside the query domain",
-            Self::NegativeRadius => "collision radius is negative",
-            Self::MotionOutsideDomain => "collision motion ends outside the query domain",
-            Self::HalfGapMotionTooLong => "half-gap sweep exceeds 4,096 units",
-            Self::TriangleMover => "a triangle cannot be the mover",
-            Self::SkewedCuboid => "cuboid half-edges must be perpendicular",
-            Self::FlatHull => "the axes of a hull must have a volume and not mirror it",
-            Self::MoveUpNotUnit => "move up must be a unit vector",
-            Self::MoveSlopeOutsideRange => "move slope cosine must be between zero and one",
-            Self::MoveDistanceNegative => "move step height and snap distance must be nonnegative",
-        })
-    }
-}
-
-impl std::error::Error for QueryError {}
-
 impl Shape {
     /// Translate the shape using the same coordinate operations as a sweep.
     #[must_use]
@@ -128,10 +76,51 @@ impl Shape {
         }
     }
 
+    /// The unrounded corners about an origin, with the faces that join them.
+    pub(crate) fn solid(self, origin: Vector3) -> Solid {
+        match self {
+            Self::Sphere { center, .. } => Solid::point(center - origin),
+            Self::Capsule { ends, .. } => Solid::segment(ends.map(|end| end - origin)),
+            Self::Cuboid { center, half_edges } => Solid::cuboid(center - origin, half_edges),
+            Self::Hull { hull, center, axes } => Solid::hull(hull, center - origin, axes),
+            Self::Triangle { corners } => Solid::triangle(corners.map(|at| at - origin)),
+        }
+    }
+
     /// Least and greatest corners of the axis-aligned box that encloses the shape.
     pub fn bounds(self) -> (Vector3, Vector3) {
-        let bounds = Bounds::shape(self);
+        let bounds = self.envelope();
         (bounds.min, bounds.max)
+    }
+
+    pub(crate) fn envelope(self) -> Bounds {
+        match self {
+            Shape::Sphere { center, radius } => Bounds::point(center).widen(radius),
+            Shape::Capsule {
+                ends: [a, b],
+                radius,
+            } => Bounds::point(a).union(Bounds::point(b)).widen(radius),
+            Shape::Cuboid { center, half_edges } => {
+                let extent = half_edges
+                    .into_iter()
+                    .map(Vector3::abs)
+                    .fold(Vector3::ZERO, |a, b| a + b);
+                Bounds {
+                    min: center - extent,
+                    max: center + extent,
+                }
+            }
+            Shape::Hull { .. } => {
+                let solid = self.solid(Vector3::ZERO);
+                let corners = solid.corners().iter().map(|&corner| Bounds::point(corner));
+                corners
+                    .reduce(Bounds::union)
+                    .unwrap_or(Bounds::point(Vector3::ZERO))
+            }
+            Shape::Triangle { corners: [a, b, c] } => Bounds::point(a)
+                .union(Bounds::point(b))
+                .union(Bounds::point(c)),
+        }
     }
 
     /// How far a hull or a box holds a ball about its middle, or zero for the other shapes.
@@ -139,7 +128,7 @@ impl Shape {
         let (Self::Hull { center, .. } | Self::Cuboid { center, .. }) = self else {
             return Number::ZERO;
         };
-        let solid = Solid::new(self, center);
+        let solid = self.solid(center);
         let heights = solid.faces().filter_map(|face| {
             let normal = solid.normal(face)?;
             Some(solid.corner(face[0]).dot(normal))
@@ -168,7 +157,7 @@ impl Shape {
     #[must_use]
     pub fn farthest(self, along: Vector3) -> Vector3 {
         let from = self.reference();
-        let solid = Solid::new(self, from);
+        let solid = self.solid(from);
         from + solid.corners()[solid.farthest(along)]
     }
 
@@ -179,7 +168,7 @@ impl Shape {
             center: at,
             radius: Number::ZERO,
         };
-        core(&Solid::new(point, at), &Solid::new(self, at)).map_or(at, |[_, near]| at + near)
+        core(&point.solid(at), &self.solid(at)).map_or(at, |[_, near]| at + near)
     }
 
     pub(crate) fn radius(self) -> Number {
@@ -210,7 +199,7 @@ impl Shape {
             Self::Cuboid { half_edges, .. } => half_edges
                 .into_iter()
                 .fold(Number::ZERO, |reach, edge| reach + edge.dot(up).abs()),
-            Self::Hull { center, .. } => Solid::new(self, center).reach(-up),
+            Self::Hull { center, .. } => self.solid(center).reach(-up),
             Self::Triangle { corners } => {
                 corners.into_iter().fold(Number::ZERO, |reach, corner| {
                     reach.max((corners[0] - corner).dot(up))
@@ -231,7 +220,7 @@ impl Shape {
                 faces[1] = normal.map(|normal| -normal);
             }
             Self::Hull { center, .. } => {
-                let solid = Solid::new(self, center);
+                let solid = self.solid(center);
                 let near = Number::ONE / n(256);
                 let meets = solid.faces().filter_map(|face| {
                     let normal = solid.normal(face)?;
@@ -330,7 +319,7 @@ impl Shape {
             }
             Self::Cuboid { center, half_edges } => check(center, half_edges),
             Self::Hull { center, .. } => {
-                let solid = Solid::new(self, center);
+                let solid = self.solid(center);
                 let corners = solid.corners().iter();
                 let reach = |along: fn(&Vector3) -> Number| {
                     corners
@@ -347,73 +336,4 @@ impl Shape {
 
 fn splat(value: Number) -> Vector3 {
     Vector3::new(value, value, value)
-}
-
-fn validate_extent(
-    center: Vector3,
-    motion: Vector3,
-    extents: [Vector3; 3],
-) -> Result<(), QueryError> {
-    validate_point(center)?;
-    let [a, b, c] = extents;
-    let bound = n(DOMAIN_BOUND);
-    for (coordinate, displacement, edges) in [
-        (center.x, motion.x, [a.x, b.x, c.x]),
-        (center.y, motion.y, [a.y, b.y, c.y]),
-        (center.z, motion.z, [a.z, b.z, c.z]),
-    ] {
-        let [a, b, c] = edges.map(Number::abs);
-        if [a, b, c].into_iter().any(|extent| extent > bound) {
-            return Err(QueryError::OutsideDomain);
-        }
-        for sign in [Number::ONE, -Number::ONE] {
-            let at = sign * coordinate;
-            let delta = sign * displacement;
-            let rounded = (at + delta) + ((a + b) + c);
-            // Away from a face the rounded sum already decides the result.
-            // Near it, preserve the remainder in the sum of the input words.
-            let margin = Number::ONE / n(32);
-            if rounded > bound + margin
-                || ((rounded - bound).abs() <= margin
-                    && sum([at, delta, a, b, c, -bound]) > Number::ZERO)
-            {
-                return Err(QueryError::OutsideDomain);
-            }
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_point(point: Vector3) -> Result<(), QueryError> {
-    if !point.is_finite() {
-        return Err(QueryError::NonFinite);
-    }
-    if point.max_component() > n(DOMAIN_BOUND) {
-        return Err(QueryError::OutsideDomain);
-    }
-    Ok(())
-}
-
-/// Admit a placed coordinate only if both the stored point and the unrounded
-/// sum of the input words fit. A term-wise bound avoids expansions far inside.
-pub(crate) fn validate_affine_coordinate<const N: usize>(
-    origin: Number,
-    offsets: [(Number, Number); N],
-    placed: Number,
-) -> Result<(), QueryError> {
-    let bound = n(DOMAIN_BOUND);
-    if !placed.is_finite() || placed.abs() > bound {
-        return Err(QueryError::OutsideDomain);
-    }
-    let maximum = offsets
-        .iter()
-        .fold(origin.abs(), |extent, &(scale, coordinate)| {
-            extent + (scale * coordinate).abs()
-        });
-    // At most three products and three additions contribute to the stored
-    // coordinate. This allowance covers their rounding even after cancellation.
-    if placed.abs() + maximum / n(1 << 20) >= bound && !affine_within(origin, offsets, bound) {
-        return Err(QueryError::OutsideDomain);
-    }
-    Ok(())
 }

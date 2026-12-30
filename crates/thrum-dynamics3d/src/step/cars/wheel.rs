@@ -10,7 +10,7 @@ use thrum_sim3d::{Shape, SweepGap, Vector3, sweep};
 
 use crate::{
     ContactPartner, Wheel,
-    step::solver::{Motion, Rates, Row, Soft},
+    step::constraint::{Motion, Rates, Row, Soft},
 };
 
 /// Swings a second of a wheel's spring under its share of the car, and how soon they end.

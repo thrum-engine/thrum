@@ -5,8 +5,8 @@ use thrum_sim3d::Vector3;
 
 use crate::{
     PolyRef,
-    ground::{Ground, NEAR, Part, Spot},
-    query::{closest_on_segment, cross2, flat_distance_squared},
+    geometry::{closest_on_segment, cross2, flat_distance_squared},
+    ground::{Ground, Lead, NEAR, Part, Spot},
     table::Table,
 };
 
@@ -200,15 +200,6 @@ pub struct Tree {
     free: Vec<u32>,
     /// How far apart two places in one polygon can be.
     wide: Number,
-}
-
-/// Where to walk next on the way to a goal.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Lead {
-    /// The next corner, or the goal itself.
-    pub corner: Vector3,
-    /// The corner after it, unless `corner` is the goal.
-    pub after: Option<Vector3>,
 }
 
 /// The best way for somebody, how far it is and where he walks next.

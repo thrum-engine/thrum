@@ -6,7 +6,7 @@ use crate::{
     predicates::{conditioned, cross, determinant_sum},
 };
 
-use super::RayHit;
+use super::hit::{RayHit, dominant_axis};
 
 #[derive(Clone, Copy)]
 struct Crossing {
@@ -93,7 +93,7 @@ fn cast_flat(
         // Within the plane, the dominant projection preserves the two
         // edge coordinates. Crossing with a world axis only permutes and
         // negates components, so the slab bounds retain their exact edges.
-        let axis = super::dominant_axis(normal);
+        let axis = dominant_axis(normal);
         return clip(start, motion, center, half_edges, [a, b, axis], 2);
     }
 

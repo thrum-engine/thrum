@@ -1,9 +1,9 @@
-//! How near two shapes are when one of them is a hull, and where a ray meets one.
+//! Closest points and shallowest overlaps of convex cores.
 
 use thrum_core::profile::Number;
 
-use super::{ConvexHull, Solid};
-use crate::{Shape, Vector3, n, pair::Pair, ray::RayHit, sweep::SweepGap};
+use super::solid::Solid;
+use crate::{Vector3, vector::n};
 
 /// The most steps towards the closest points. A pair of hulls takes about five.
 const STEPS: u32 = 24;
@@ -233,101 +233,7 @@ fn shallowest(first: &Solid, second: &Solid) -> (Vector3, Number) {
     best.unwrap_or((Vector3::AXES[1], Number::ZERO))
 }
 
-/// What [`crate::pair::pair`] finds, where a hull takes part.
-pub(crate) fn pair(first: Shape, second: Shape) -> Pair {
-    let origin = first.reference();
-    let radius = first.radius() + second.radius();
-    let (a, b) = (Solid::new(first, origin), Solid::new(second, origin));
-    if let Some([on_first, on_second]) = closest(&a, &b) {
-        let away = on_first - on_second;
-        let gap = away.length() - radius;
-        return Pair {
-            gap: gap.max(Number::ZERO),
-            depth: (-gap).max(Number::ZERO),
-            normal: away.unit().unwrap_or(Vector3::AXES[1]),
-            origin,
-            point_on_hull: on_second,
-            intersecting_hulls: false,
-        };
-    }
-    let (normal, depth) = shallowest(&a, &b);
-    let depth = depth.max(Number::ZERO);
-    let deepest = a.corners()[a.farthest(-normal)];
-    Pair {
-        gap: Number::ZERO,
-        depth: depth + radius,
-        normal,
-        origin,
-        point_on_hull: deepest + normal * depth,
-        intersecting_hulls: false,
-    }
-}
-
 /// The closest points of the cores of two shapes about an origin, or none when they cross.
 pub(crate) fn core(first: &Solid, second: &Solid) -> Result<[Vector3; 2], (Vector3, Number)> {
     closest(first, second).ok_or_else(|| shallowest(first, second))
-}
-
-/// Where a ray first meets a hull, in the way of [`crate::ray()`].
-pub(crate) fn ray(
-    start: Vector3,
-    motion: Vector3,
-    (hull, center, axes): (&'static ConvexHull, Vector3, [Vector3; 3]),
-) -> Option<RayHit> {
-    let solid = Solid::new(Shape::Hull { hull, center, axes }, start);
-    // An entry within the contact tolerance past the ray's end counts as one at its end.
-    let length = motion.length();
-    let end = if length > Number::ZERO {
-        Number::ONE + SweepGap::Tolerance.units() / length
-    } else {
-        Number::ONE
-    };
-    let (mut enter, mut leave) = (Number::ZERO, end);
-    let mut struck = None;
-    let mut depth: Option<(Number, Vector3)> = None;
-    for face in solid.faces() {
-        let Some(normal) = solid.normal(face) else {
-            continue;
-        };
-        let height = -solid.corner(face[0]).dot(normal);
-        let speed = motion.dot(normal);
-        if depth.is_none_or(|(least, _)| -height < least) {
-            depth = Some((-height, normal));
-        }
-        if height > Number::ZERO && speed >= Number::ZERO {
-            return None;
-        }
-        if speed == Number::ZERO {
-            continue;
-        }
-        let at = -height / speed;
-        if speed < Number::ZERO {
-            if height > Number::ZERO && at >= enter {
-                enter = at;
-                struck = Some(normal);
-            }
-        } else {
-            leave = leave.min(at);
-        }
-        if enter > leave {
-            return None;
-        }
-    }
-    let Some(normal) = struck else {
-        // It starts within the hull.
-        let (depth, normal) = depth?;
-        return Some(RayHit {
-            fraction: Number::ZERO,
-            point: start,
-            normal,
-            depth,
-        });
-    };
-    let enter = enter.min(Number::ONE);
-    Some(RayHit {
-        fraction: enter,
-        point: start + motion * enter,
-        normal,
-        depth: Number::ZERO,
-    })
 }

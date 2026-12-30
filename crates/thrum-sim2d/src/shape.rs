@@ -1,5 +1,43 @@
-use crate::{Circle, valid};
-use thrum_core::profile::{Number as N, Vector};
+//! Query geometry and the coordinate domain shared by grids and sweeps.
+use thrum_core::profile::{Number as N, StateEncode, Vector};
+
+/// An indexed circle with a game-selected logical slot.
+#[derive(Clone, Copy, Debug)]
+pub struct Circle {
+    /// Logical slot, ascending in build input.
+    pub slot: u32,
+    /// Centre.
+    pub centre: Vector,
+    /// Nonnegative radius.
+    pub radius: N,
+}
+
+/// Invalid spatial data, refused before replacing the index.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QueryError {
+    /// Cell size is nonfinite or below 1/16.
+    CellSize,
+    /// A body is outside the query domain or out of slot order.
+    Body(u32),
+    /// A query is outside the query domain.
+    Query,
+}
+impl std::fmt::Display for QueryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for QueryError {}
+
+pub(super) fn valid(value: N) -> bool {
+    value.is_finite() && value.abs() <= N::from_i32(16_777_216)
+}
+pub(super) fn valid_circle(circle: &Circle) -> bool {
+    valid(circle.centre.x)
+        && valid(circle.centre.y)
+        && valid(circle.radius)
+        && circle.radius >= N::ZERO
+}
 
 /// Read-only query geometry. Touching counts as intersection.
 #[derive(Clone, Copy, Debug)]
