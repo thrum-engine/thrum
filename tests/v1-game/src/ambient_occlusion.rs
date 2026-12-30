@@ -36,7 +36,7 @@ pub(crate) fn showcase_occlusion(
     Ok(AmbientOcclusionRequest::Radius { metres, preferred })
 }
 
-#[cfg(any(feature = "proving", target_arch = "wasm32"))]
+#[cfg(any(all(feature = "proving", target_os = "macos"), target_arch = "wasm32"))]
 pub(crate) fn ambient_selection(
     selection: thrum_render::capabilities::AmbientOcclusionSelection,
 ) -> serde_json::Value {
@@ -84,7 +84,7 @@ pub(crate) fn showcase_global_illumination(
     }
 }
 
-#[cfg(any(feature = "proving", target_arch = "wasm32"))]
+#[cfg(any(all(feature = "proving", target_os = "macos"), target_arch = "wasm32"))]
 pub(crate) fn global_illumination_report(
     selection: thrum_render::capabilities::GlobalIlluminationSelection,
 ) -> serde_json::Value {
@@ -119,7 +119,7 @@ pub(crate) fn showcase_reflections(
     }
 }
 
-#[cfg(any(feature = "proving", target_arch = "wasm32"))]
+#[cfg(any(all(feature = "proving", target_os = "macos"), target_arch = "wasm32"))]
 pub(crate) fn reflections_report(
     selection: thrum_render::capabilities::ReflectionsSelection,
 ) -> serde_json::Value {

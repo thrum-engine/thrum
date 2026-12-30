@@ -7,11 +7,11 @@
 //! The route walks 6 m toward the pond, turns about, walks back and turns again, holding still
 //! at both ends of each leg so a render-scale step can land on a held pose.
 
+#[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
 use std::sync::Mutex;
 
 use thrum_asset_gpu::{
-    CookedMaterial, CrownImpostorBatch, FoliageBatch, FoliageDetailBand, FoliageInstance,
-    MeshPlacement,
+    CookedMaterial, FoliageBatch, FoliageDetailBand, FoliageInstance, MeshPlacement,
 };
 
 /// Vertical field of view of the walk camera.
@@ -188,10 +188,12 @@ pub(crate) const TREE_FULL_PX: f32 = 600.0;
 
 /// Tier label of each banded geometry placement (by index in the config's meshes) and each
 /// crown impostor batch (by index in the config's impostors), for the walk's report.
+#[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
 static TIERS: Mutex<Option<TierLabels>> = Mutex::new(None);
 
 /// Tier labels by geometry placement index (`None` for an untiered placement) and by impostor
 /// batch index.
+#[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
 type TierLabels = (Vec<Option<&'static str>>, Vec<&'static str>);
 
 /// True if `mode` names the moving walk or one of its fixed poses.
@@ -427,7 +429,8 @@ pub(crate) fn populate(draws: &mut Vec<MeshPlacement>, wind: [f32; 2]) {
 }
 
 /// Record which tier each banded placement and impostor batch of the walk draws.
-pub(crate) fn register(draws: &[MeshPlacement], impostors: &[CrownImpostorBatch]) {
+#[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
+pub(crate) fn register(draws: &[MeshPlacement], impostors: &[thrum_asset_gpu::CrownImpostorBatch]) {
     let geometry = draws
         .iter()
         .enumerate()
@@ -463,7 +466,7 @@ pub(crate) fn register(draws: &[MeshPlacement], impostors: &[CrownImpostorBatch]
 }
 
 /// Staged instances of each walk tier in the last submitted frame, or `None` outside the walk.
-#[cfg(feature = "proving")]
+#[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
 pub(crate) fn summary(draws: &thrum_asset_gpu::FoliageDraws) -> Option<serde_json::Value> {
     let tiers = TIERS.lock().ok()?;
     let (geometry, crowns) = tiers.as_ref()?;

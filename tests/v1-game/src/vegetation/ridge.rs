@@ -682,6 +682,7 @@ fn populate_walk(
             .retain(|plant| impostor_clear_of_mirror(plant, pivot, half));
     }
     super::walk::populate(draws, initial_wind);
+    #[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
     super::walk::register(draws, impostors);
 }
 

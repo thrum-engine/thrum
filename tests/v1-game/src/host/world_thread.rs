@@ -56,7 +56,8 @@ impl WorldControls {
 pub(crate) struct WorldClient(
     WorldLane<ClockedWorld<GameRules>>,
     StableId,
-    #[cfg(feature = "proving")] std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    #[cfg(all(feature = "proving", target_os = "macos"))]
+    std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
 );
 
 impl WorldClient {
@@ -75,7 +76,7 @@ impl WorldClient {
     ) -> Result<(Self, WorldControls), String> {
         let initial_controls = driver.held_controls();
         let controlled = driver.controlled_id();
-        #[cfg(feature = "proving")]
+        #[cfg(all(feature = "proving", target_os = "macos"))]
         let env_tick_samples = std::sync::Arc::clone(&driver.world.game().env_tick_samples);
         let (lane, controls) =
             WorldLane::start_with_clock(driver.world, initial_controls, now, wake)
@@ -84,7 +85,7 @@ impl WorldClient {
             Self(
                 lane,
                 controlled,
-                #[cfg(feature = "proving")]
+                #[cfg(all(feature = "proving", target_os = "macos"))]
                 env_tick_samples,
             ),
             WorldControls(controls),

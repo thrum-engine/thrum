@@ -379,7 +379,7 @@ pub(super) struct GameRules {
     forest_day: bool,
     #[cfg(feature = "proving")]
     forest_rain: bool,
-    #[cfg(feature = "proving")]
+    #[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
     pub(super) env_tick_samples: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
     rain: Option<crate::rain::ValleyRain>,
     fauna_feed: Option<crate::fauna::FaunaFeed>,
@@ -484,7 +484,7 @@ impl WorldDriver {
             forest_day: false,
             #[cfg(feature = "proving")]
             forest_rain: false,
-            #[cfg(feature = "proving")]
+            #[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
             env_tick_samples: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             rain: None,
             fauna_feed: None,
@@ -801,7 +801,7 @@ impl WorldGame for GameRules {
         {
             feed.publish(std::sync::Arc::clone(state));
         }
-        #[cfg(feature = "proving")]
+        #[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
         if self.forest_day || self.forest_rain {
             let env_cpu_us = self.sim.last_weather_cpu_us();
             let tick = self.sim.tick();

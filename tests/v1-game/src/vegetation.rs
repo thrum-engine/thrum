@@ -322,7 +322,7 @@ pub(crate) fn orbit(seconds: f64) -> ([f32; 3], f32, f32) {
     (eye, pitch, yaw)
 }
 
-#[cfg(feature = "proving")]
+#[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
 pub(crate) fn report_with_extras(
     stats: &thrum_asset_gpu::CookedStats,
     eye: Option<[f32; 3]>,
@@ -405,7 +405,7 @@ pub(crate) fn report_with_extras(
     })
 }
 
-#[cfg(feature = "proving")]
+#[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
 fn staging_json(s: thrum_asset_gpu::FoliageStagingStats) -> serde_json::Value {
     serde_json::json!({
         "plants_tested": s.plants_tested,

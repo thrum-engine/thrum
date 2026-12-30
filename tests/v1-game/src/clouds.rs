@@ -271,7 +271,7 @@ impl CloudSelection {
 pub(crate) const WORLD_LIGHT_AIR_SHADOW: bool = true;
 
 /// Distant heaped density reader, fill and sparse residency for a run record.
-#[cfg(feature = "proving")]
+#[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
 pub(crate) fn heaped_report(input: &thrum_clouds::WeatherInput) -> Option<serde_json::Value> {
     let record = input.heaped_record()?;
     let frames = record.sparse_frames + record.walk_frames;
@@ -310,7 +310,7 @@ pub(crate) fn heaped_report(input: &thrum_clouds::WeatherInput) -> Option<serde_
 }
 
 /// The local light selection, fill, size and fallbacks for a run record.
-#[cfg(feature = "proving")]
+#[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
 fn light_report(input: &thrum_clouds::WeatherInput) -> Option<serde_json::Value> {
     let light = input.light_record()?;
     #[expect(clippy::cast_precision_loss, reason = "record means")]

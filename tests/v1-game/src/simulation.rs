@@ -420,7 +420,7 @@ impl Simulation {
         self.runtime.tick()
     }
     /// Environment CPU time in microseconds for the last committed weather rule step.
-    #[cfg(feature = "proving")]
+    #[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
     pub(crate) fn last_weather_cpu_us(&self) -> f64 {
         self.rules
             .weather

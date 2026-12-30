@@ -210,11 +210,12 @@ pub(super) struct Permits {
     pub(super) handle: Option<Handle>,
     read: ReadPermit<Weather>,
     write: WritePermit<Weather>,
+    #[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
     last_step_us: std::sync::atomic::AtomicU64,
     pending_fauna: std::sync::Mutex<Option<crate::fauna::FaunaState>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "proving", target_os = "macos"))]
 fn now_us() -> f64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     START
@@ -224,7 +225,7 @@ fn now_us() -> f64 {
         * 1_000_000.0
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(feature = "proving", target_arch = "wasm32"))]
 fn now_us() -> f64 {
     web_sys::window()
         .and_then(|window| window.performance())
@@ -237,12 +238,13 @@ impl Permits {
             handle: None,
             read: runtime.read_permit(WEATHER).map_err(super::map_runtime)?,
             write: runtime.write_permit(WEATHER).map_err(super::map_runtime)?,
+            #[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
             last_step_us: std::sync::atomic::AtomicU64::new(0),
             pending_fauna: std::sync::Mutex::new(None),
         })
     }
 
-    #[cfg(feature = "proving")]
+    #[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
     pub(super) fn last_step_us(&self) -> f64 {
         f64::from_bits(self.last_step_us.load(std::sync::atomic::Ordering::Relaxed))
     }
@@ -254,11 +256,15 @@ impl Permits {
         dt: f64,
         commands: &[super::Command],
     ) -> Result<(), SimError> {
+        #[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
         let start = now_us();
         let result = self.step_inner(world, tick, dt, commands);
-        let elapsed = (now_us() - start).max(0.0);
-        self.last_step_us
-            .store(elapsed.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        #[cfg(all(feature = "proving", any(target_os = "macos", target_arch = "wasm32")))]
+        {
+            let elapsed = (now_us() - start).max(0.0);
+            self.last_step_us
+                .store(elapsed.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        }
         result
     }
 
