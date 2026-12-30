@@ -1,6 +1,8 @@
 use super::{Host, Policy, gpu, host};
 use std::time::{Duration, Instant};
 
+mod admission;
+
 fn retire_scene(host: &mut Host) {
     // Each poll gets what is left of the one deadline, as before the conversion.
     let deadline = Instant::now() + Duration::from_secs(10);

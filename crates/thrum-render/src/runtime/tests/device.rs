@@ -13,6 +13,7 @@ use std::{
 struct Policy {
     players: u8,
     monitor: Option<crate::monitor::Monitor>,
+    monitor_submissions: Cell<u32>,
     selected: u8,
     native: crate::synthetic::NativeWitness,
     native_content_origin: Option<[u32; 2]>,
@@ -40,6 +41,11 @@ impl SceneSource<SourceTick> for Policy {
         let mut requests = crate::monitor::Monitors::default();
         requests.slots[0] = self.monitor;
         Ok(requests)
+    }
+
+    fn monitor_submitted(&self, _slot: usize) {
+        self.monitor_submissions
+            .set(self.monitor_submissions.get() + 1);
     }
 
     fn select_view(&mut self, seat: u8) {
@@ -371,6 +377,26 @@ pub(super) fn surface() -> SurfaceProfile {
     }
 }
 
+fn surface_view(device: &wgpu::Device) -> wgpu::TextureView {
+    let profile = surface();
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("offscreen window"),
+        size: wgpu::Extent3d {
+            width: profile.extent[0],
+            height: profile.extent[1],
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: profile.format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
 #[test]
 fn a_missing_surface_binding_has_one_drop_and_one_scene_commit_on_both_routes() {
     pollster::block_on(async {
@@ -383,24 +409,8 @@ fn a_missing_surface_binding_has_one_drop_and_one_scene_commit_on_both_routes() 
         };
         let (capabilities, queue) = gpu(&test_gpu, 7).await;
         let profile = surface();
-        let texture = capabilities
-            .device()
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("unbound drawable fixture"),
-                size: wgpu::Extent3d {
-                    width: profile.extent[0],
-                    height: profile.extent[1],
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: profile.format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
         let output = super::super::SurfaceOutput {
-            view: &texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            view: &surface_view(capabilities.device()),
             extent: profile.extent,
         };
         for late in [false, true] {

@@ -436,10 +436,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> EncodedFrame<'_, W, V> {
         let discarded = host.active.slots[recorded.slot_index]
             .discard_timing(host.generation, &mut host.timing_stats);
         debug_assert!(discarded.is_ok(), "unsubmitted scene timing state changed");
-        host.dropped_views = host.dropped_views.saturating_add(1);
-        if host.presenter.is_some() {
-            host.dropped_surface = host.dropped_surface.saturating_add(1);
-        }
+        host.drop_window_view();
         Some(host)
     }
 }

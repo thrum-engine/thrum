@@ -266,6 +266,8 @@ thrum-render	runtime::tests::device::timing_demand_switches_with_both_slots_in_f
 thrum-render	runtime::tests::device::timing_replay_across_slots_and_after_a_refusal_never_publishes	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::view_history::a_skipped_camera_cut_resets_only_the_first_submitted_view_in_its_epoch	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::view_history::a_view_resuming_after_a_gap_rejects_history_until_the_next_submission	workspace
+thrum-render	runtime::tests::device::view_history::admission::a_refused_camera_does_not_repeat_the_previous_submission	workspace
+thrum-render	runtime::tests::device::view_history::admission::a_refused_player_cannot_publish_an_incomplete_window	workspace
 thrum-render	runtime::tests::device::view_history::edits::scene_edits_reach_four_panes_and_a_continuous_camera_once	workspace
 thrum-render	runtime::tests::device::view_history::edits::sharing_a_site_preserves_each_worlds_shader_reset	workspace
 thrum-render	runtime::tests::device::view_history::four_player_views_submit_one_window_with_distinct_histories	workspace

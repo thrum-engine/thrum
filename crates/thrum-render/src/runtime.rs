@@ -1202,6 +1202,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         report
     }
 
+    // A window that lost one or several panes counts as one missed display.
+    fn drop_window_view(&mut self) {
+        self.dropped_views = self.dropped_views.saturating_add(1);
+        if self.presenter.is_some() {
+            self.dropped_surface = self.dropped_surface.saturating_add(1);
+        }
+    }
+
     fn skip_advance(&mut self, report: &mut DriveReport, recovered_publication: bool) {
         if report.overload.is_some() {
             if report.completed_ticks > 0 {
@@ -1211,10 +1219,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         } else if self.world.has_current_page()
             && (report.completed_ticks > 0 || recovered_publication)
         {
-            self.dropped_views = self.dropped_views.saturating_add(1);
-            if self.presenter.is_some() {
-                self.dropped_surface = self.dropped_surface.saturating_add(1);
-            }
+            self.drop_window_view();
             report.dropped_view = true;
         }
     }

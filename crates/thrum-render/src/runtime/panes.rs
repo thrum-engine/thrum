@@ -11,6 +11,14 @@ use crate::resources::readback::CaptureLayout;
 use crate::runtime_host::targets;
 use std::mem::swap;
 
+// The window may retry the same submission number. Only this queue
+// attempt can say whether the camera supplied a fresh picture.
+#[must_use]
+enum PaneSubmission {
+    Submitted,
+    Refused,
+}
+
 impl RenderView {
     /// Camera identity within this world.
     #[must_use]
@@ -543,15 +551,21 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .governor_state()
             .map_or(0, |quality| quality.level(crate::governor::GivesWay::Views));
         if self.with_monitor(frame.presentation_alpha, economy, |world| {
-            world.render_pane(slot, report, frame, None)?;
-            Ok(world.active.last_submitted_frame_id == Some(world.next_submission_order))
+            Ok(matches!(
+                world.render_pane(slot, report, frame, None)?,
+                PaneSubmission::Submitted
+            ))
         })? {
             frame.reused_source = true;
         }
         if let Some(mut grid) = self.panes.take() {
             let result = self.render_other_views(slot, report, frame, &mut grid);
             self.panes = Some(grid);
-            result?;
+            if let PaneSubmission::Refused = result? {
+                // A monitor can keep its last picture. A window needs every player.
+                self.drop_window_view();
+                return Ok(None);
+            }
             frame.reused_source = true;
         }
         self.prepare_eye(slot, report, frame)
@@ -563,7 +577,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         report: &mut DriveReport,
         frame: SubmitFrame,
         grid: &mut SplitViews,
-    ) -> Result<(), FrameError> {
+    ) -> Result<PaneSubmission, FrameError> {
         // The first eye applies the canonical rows for this tick. Presentation
         // changes are sampled independently in prepare_eye for every camera.
         let mut frame = frame;
@@ -572,10 +586,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             let result =
                 self.render_pane(slot, report, frame, Some((&grid.output[slot], seat == 1)));
             self.set_other(other, 0)?;
-            result?;
+            if let PaneSubmission::Refused = result? {
+                return Ok(PaneSubmission::Refused);
+            }
             frame.reused_source = true;
         }
-        Ok(())
+        Ok(PaneSubmission::Submitted)
     }
 
     fn render_pane(
@@ -584,7 +600,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         report: &mut DriveReport,
         frame: SubmitFrame,
         canvas: Option<(&wgpu::Texture, bool)>,
-    ) -> Result<(), FrameError> {
+    ) -> Result<PaneSubmission, FrameError> {
         let Some(mut sample) = self.prepare_eye(slot, report, frame)? else {
             return Err(FrameError::InvalidState("stale player view"));
         };
@@ -620,7 +636,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         ) {
             report.dropped_view = true;
             self.active.history_reset_pending = ViewDiscontinuity::CameraCut;
-            return Ok(());
+            return Ok(PaneSubmission::Refused);
         }
         if let Some(native) = rendered.native {
             let (completion, _) =
@@ -645,6 +661,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.active.last_view_source = Some(frame.source);
         self.active.submitted_view_history_epoch = epoch;
         self.active.history_reset_pending = ViewDiscontinuity::None;
-        Ok(())
+        Ok(PaneSubmission::Submitted)
     }
 }
