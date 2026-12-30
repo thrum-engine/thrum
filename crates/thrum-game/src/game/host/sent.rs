@@ -29,7 +29,7 @@ impl crate::TestGame {
     pub(in crate::game) fn play_on(&mut self) -> Result {
         self.session.record_mut().audience = crate::game::recording::Audience::Maker;
         self.session.resume_after_replay();
-        self.screens.active_mut().primary_mut().tool_hold = None;
+        self.screens.active_mut().restore_tool_hold(None);
         if self.session.world().state().paused() {
             self.unpause();
         }

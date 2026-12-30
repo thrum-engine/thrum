@@ -244,7 +244,7 @@ impl TestGame {
                 restart: root.restart.clone(),
                 moved,
                 initial_digest: committed_digest,
-                tool_hold: self.screens.active().primary().tool_hold,
+                tool_hold: self.screens.active().tool_hold(),
                 ticks: Vec::new(),
                 pending: None,
                 cut_off: false,

@@ -47,7 +47,7 @@ fn replayed(run: Recording) -> Result<LiveHost> {
 #[test]
 fn a_take_of_a_held_game_is_heard_to_its_end() -> Result {
     let mut played = game().start_for_tool(None, None)?;
-    played.screens.active_mut().primary_mut().tool_hold = Some(false);
+    played.screens.active_mut().restore_tool_hold(Some(false));
     played.pause();
     played.step()?;
     let start = played.__take_reload_handoff()?;

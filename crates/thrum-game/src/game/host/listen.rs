@@ -119,7 +119,7 @@ impl TestGame {
                     .primary_mut()
                     .speaker
                     .get_mut()
-                    .stepped = self.screens.active().primary().tool_hold.is_some();
+                    .stepped = self.screens.active().tool_hold().is_some();
             }
             self.draw_for(tick.float(), super::screen::NoticeOwner::Step)?;
             self.submit_screen_picture();

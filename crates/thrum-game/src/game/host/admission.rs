@@ -12,14 +12,19 @@ use {
     crate::runtime::CommitPolicy,
 };
 
+/// Only these requests may leave the screen queues when the tick commits.
+struct ScreenAdmission {
+    command: bool,
+    replies: usize,
+}
+
 /// Session-side receipt for a single call to WorldRun::advance. The admission
 /// is durable before dispatch. Screen queues stay here until that result arrives.
 pub(in crate::game) struct Admission {
     pub(in crate::game) policy: CommitPolicy,
     recorded: Option<recording::Input>,
     poll: bool,
-    screen_command: Option<Message>,
-    replies: usize,
+    screen: Option<ScreenAdmission>,
     #[cfg(feature = "dev")]
     samples_dev_actions: bool,
     #[cfg(all(feature = "dev", thrum_play))]
@@ -41,7 +46,8 @@ impl TestGame {
             return Delivery::Closed;
         }
         let readers = &self.definition.program().command_readers;
-        self.session.controls_mut().queue_command(readers, command)
+        self.session
+            .queue_command(readers, self.first_here(), command)
     }
 
     pub(in crate::game) fn report_notices(&mut self) {
@@ -105,13 +111,14 @@ impl TestGame {
             .cloned()
     }
 
-    fn admit_controls(&mut self) -> Option<Message> {
+    fn admit_controls(&mut self) -> Option<ScreenAdmission> {
         let roster = self.input_roster();
+        self.session.controls_mut().stage_commands(&roster);
         *self.session.controls_mut().inputs.frames =
             self.session.controls_mut().sampler.frames(&roster);
         self.screens.get()?;
         self.retire_requests(&roster);
-        let screen_command = Self::ready_command(
+        let command = Self::ready_command(
             self.screens
                 .active_mut()
                 .primary_mut()
@@ -120,12 +127,8 @@ impl TestGame {
                 .get_mut(),
             &roster,
             &self.session.controls().inputs,
-        );
-        self.session
-            .controls_mut()
-            .inputs
-            .commands
-            .extend(screen_command.iter().cloned());
+        )
+        .is_some_and(|next| self.session.controls_mut().add_screen_command(next));
         self.session.controls_mut().inputs.replies.clone_from(
             self.screens
                 .active_mut()
@@ -134,12 +137,13 @@ impl TestGame {
                 .replies
                 .get_mut(),
         );
+        let replies = self.session.controls().inputs.replies.len();
         #[cfg(feature = "dev")]
         self.session.controls_mut().stage_turn_replies(&roster);
         #[cfg(feature = "multiplayer")]
         self.admit_solo_lobby_setup();
         self.admit_save_input();
-        screen_command
+        Some(ScreenAdmission { command, replies })
     }
 
     /// Advance once and distinguish a refused tick from an output failure
@@ -186,7 +190,6 @@ impl TestGame {
     fn sample_tick(&mut self) -> Result<Admission> {
         #[cfg(all(feature = "dev", thrum_play))]
         let tool_stepped = self.session.controls().inputs.time_step;
-        self.session.controls_mut().stage_commands();
         #[cfg(feature = "dev")]
         let carried = self.admit_carried()?;
         #[cfg(feature = "dev")]
@@ -216,7 +219,7 @@ impl TestGame {
         if self.screens.get().is_some() {
             self.sample_dev_actions(poll)?;
         }
-        let screen_command = self.admit_controls();
+        let screen = self.admit_controls();
         let recording = self.session.record().recording.is_some();
         let recorded_attempt = if recording {
             Some(recording::Input::capture(&self.session.controls().inputs)?)
@@ -233,11 +236,7 @@ impl TestGame {
             },
             recorded: recorded_attempt,
             poll,
-            screen_command,
-            replies: self
-                .screens
-                .get()
-                .map_or(0, |view| view.primary().submission.replies.borrow().len()),
+            screen,
             #[cfg(feature = "dev")]
             samples_dev_actions,
             #[cfg(all(feature = "dev", thrum_play))]
@@ -254,8 +253,7 @@ impl TestGame {
             policy,
             mut recorded,
             poll,
-            screen_command,
-            replies,
+            screen,
             #[cfg(feature = "dev")]
             samples_dev_actions,
             #[cfg(all(feature = "dev", thrum_play))]
@@ -313,7 +311,7 @@ impl TestGame {
             #[cfg(thrum_play)]
             if let Some(link) = self.tools.link_mut()
                 && (link.has_no_display()
-                    || self.screens.active().primary().tool_hold.is_some() && tool_stepped)
+                    || self.screens.active().tool_hold().is_some() && tool_stepped)
             {
                 link.pending_screen_dt =
                     crate::Num::ratio(1, u64::from(self.definition.program().rate())).float();
@@ -321,21 +319,12 @@ impl TestGame {
         }
         self.session.controls_mut().inputs.commands.clear();
         self.session.controls_mut().clear_commands();
-        if screen_command.is_some() {
-            self.screens
-                .active_mut()
-                .primary_mut()
-                .submission
-                .outbox
-                .get_mut()
-                .pop_front();
-        }
-        if let Some(view) = self.screens.get_mut() {
-            view.primary_mut()
-                .submission
-                .replies
-                .get_mut()
-                .drain(..replies);
+        if let (Some(accepted), Some(view)) = (screen, self.screens.get_mut()) {
+            let requests = &mut view.primary_mut().submission;
+            if accepted.command {
+                requests.outbox.get_mut().pop_front();
+            }
+            requests.replies.get_mut().drain(..accepted.replies);
         }
         self.session.controls_mut().inputs.replies.clear();
         self.collect_step_events(&mut committed);

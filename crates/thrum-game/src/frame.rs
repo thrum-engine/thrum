@@ -384,6 +384,7 @@ pub struct FrameContext<'a> {
 /// What one picture shows its frame functions of the world, and how far it has got.
 #[derive(Clone, Copy)]
 pub(crate) struct Picture<'a> {
+    pub(crate) tool_hold: Option<bool>,
     pub(crate) world: &'a PublishedContext,
     /// What the host of a match last confirmed, where the world is played ahead of it.
     pub(crate) confirmed: Option<&'a PublishedContext>,
@@ -1091,9 +1092,6 @@ pub(crate) struct ViewerScreen {
     #[cfg(feature = "sound")]
     pub(crate) sounded: Option<events::Sounded>,
 
-    /// A tool holds the game's clock with the pause switch. The value is where the game's own
-    /// switch would be, which is what its screen sees.
-    pub(crate) tool_hold: Option<bool>,
     /// What went wrong in the game's own code, and whether the game waits for a correction.
     #[cfg(feature = "dev")]
     pub(crate) stopped: Option<Box<Stopped>>,
@@ -1443,6 +1441,7 @@ impl ViewerScreen {
     ) -> Result {
         let Picture {
             world,
+            tool_hold,
             confirmed,
             names,
             command_readers,
@@ -1497,7 +1496,7 @@ impl ViewerScreen {
                 pose_cuts: &self.pending_pose_cuts,
                 screens: &self.values,
                 requested_pause: &self.submission.requested_pause,
-                tool_hold: self.tool_hold,
+                tool_hold,
                 requested_scene: &self.submission.requested_scene,
                 #[cfg(feature = "multiplayer")]
                 match_saves: &self.submission.match_saves,

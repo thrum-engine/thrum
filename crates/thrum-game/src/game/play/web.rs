@@ -334,7 +334,7 @@ fn join_tools(
                 .state()
                 .holds_pause(crate::Player::FIRST)
         {
-            game.screens.active_mut().primary_mut().tool_hold = Some(false);
+            game.screens.active_mut().restore_tool_hold(Some(false));
         }
         if !brought {
             game.pause();

@@ -10,6 +10,7 @@ use crate::{
 struct TurnRequests {
     pauses: std::ops::Range<usize>,
     roster: std::ops::Range<usize>,
+    commands: Vec<Message>,
     replies: Vec<crate::input::offer::Reply>,
 }
 
@@ -40,16 +41,20 @@ impl InputQueue {
         }
     }
 
-    pub(in crate::game) fn queue_command(
+    pub(super) fn queue_command(
         &mut self,
         readers: &CommandReaders,
+        sender: Player,
         command: impl Command,
+        reserved: usize,
     ) -> Delivery {
         const LIMIT: usize = 8;
-        if self.pending_commands.len() >= LIMIT {
+        if self.pending_commands.len()
+            >= LIMIT.min(TickInputs::MAX_COMMANDS.saturating_sub(reserved))
+        {
             return Delivery::Closed;
         }
-        let Some(message) = readers.message(Player::FIRST, command) else {
+        let Some(message) = readers.message(sender, command) else {
             return Delivery::Closed;
         };
         self.pending_commands.push(message);
@@ -72,10 +77,29 @@ impl InputQueue {
         Ok(())
     }
 
-    /// Retain the player's requests until a commit. Each attempt adds the
-    /// turn's recorded commands and the screen's ready command to this copy.
-    pub(in crate::game) fn stage_commands(&mut self) {
-        self.inputs.commands.clone_from(&self.pending_commands);
+    /// Test and screen commands use the same incoming roster. Filter only
+    /// this attempt, before adding the turn's already recorded commands.
+    pub(in crate::game) fn stage_commands(&mut self, roster: &crate::player::Roster) {
+        self.inputs.commands.clear();
+        self.inputs.commands.extend(
+            self.pending_commands
+                .iter()
+                .filter(|message| roster.get(message.player()).is_some())
+                .cloned(),
+        );
+        #[cfg(feature = "dev")]
+        if let Some(turn) = &mut self.turn {
+            self.inputs.commands.append(&mut turn.commands);
+        }
+    }
+
+    /// A screen command may wait in the outbox until a turn has room.
+    pub(in crate::game) fn add_screen_command(&mut self, command: Message) -> bool {
+        if self.inputs.commands.len() >= TickInputs::MAX_COMMANDS {
+            return false;
+        }
+        self.inputs.commands.push(command);
+        true
     }
 
     /// The roster and pause switch must see the combination during sampling.
@@ -88,10 +112,10 @@ impl InputQueue {
         let roster = self.inputs.roster.len();
         self.inputs.pause.append(&mut input.pause);
         self.inputs.roster.append(&mut input.roster);
-        self.inputs.commands.append(&mut input.commands);
         self.turn = Some(TurnRequests {
             pauses: pauses..self.inputs.pause.len(),
             roster: roster..self.inputs.roster.len(),
+            commands: std::mem::take(&mut input.commands),
             replies: std::mem::take(&mut input.replies),
         });
         Ok(())

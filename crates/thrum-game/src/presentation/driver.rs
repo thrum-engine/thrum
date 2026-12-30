@@ -260,6 +260,7 @@ impl FrameDriver<'_> {
             &self.definition.frames()[frame_scene],
             crate::frame::Picture {
                 world: state,
+                tool_hold: inputs.tool_hold,
                 confirmed,
                 names: self.definition.program().names(),
                 command_readers: &self.definition.program().command_readers,

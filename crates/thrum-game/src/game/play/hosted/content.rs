@@ -31,7 +31,9 @@ pub(super) fn ready(
         .use_products(prior.screens.active());
     assets.verify(game)?;
     // First, so that the recording that begins here knows of it.
-    game.screens.active_mut().primary_mut().tool_hold = prior.screens.active().primary().tool_hold;
+    game.screens
+        .active_mut()
+        .restore_tool_hold(prior.screens.active().tool_hold());
     game.retain_inputs()?;
     // A structural fallback starts a new scene. Preserve the agent's pause
     // using the same recorded pause commit as an initial MCP start.
@@ -134,8 +136,9 @@ pub(super) fn handoff(
     if let Some(link) = next.tools.link_mut() {
         link.unseen_ticks = crate::game::host::screen::MOST_UNSEEN;
     }
-    next.screens.active_mut().primary_mut().tool_hold =
-        current.screens.active().primary().tool_hold;
+    next.screens
+        .active_mut()
+        .restore_tool_hold(current.screens.active().tool_hold());
     next.screens.active_mut().primary_mut().view3d_cuts +=
         current.screens.active().primary().view3d_cuts;
     // A world that begins again looks where its scene says, if it says so.

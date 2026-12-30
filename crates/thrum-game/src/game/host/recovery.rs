@@ -24,7 +24,7 @@ impl Game {
         let mut played = crate::fault::quietly(|| again.play_run(run))?;
         let handoff = played.take_code_handoff()?;
         let (mut game, _) = self.start_for_reload(handoff)?;
-        game.screens.active_mut().primary_mut().tool_hold = held;
+        game.screens.active_mut().restore_tool_hold(held);
         // One that drew when the program ended would end this one too.
         let drew = why["fault"]["frame_function"].as_str();
         let names = game

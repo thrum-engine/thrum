@@ -528,6 +528,29 @@ impl RunSession {
     pub(super) fn diagnostics(&self) -> &crate::fault::Diagnostics {
         &self.diagnostics
     }
+    /// A direct send promises admission on the next committed tick. A carried turn
+    /// already owns some of that tick, even before the devices are sampled.
+    pub(super) fn queue_command(
+        &mut self,
+        readers: &crate::input::command::CommandReaders,
+        sender: crate::Player,
+        command: impl crate::Command,
+    ) -> crate::Delivery {
+        #[cfg(feature = "dev")]
+        let reserved = if let Some(turn) = &self.record.carried {
+            let Some(world) = self.local() else {
+                return crate::Delivery::Closed;
+            };
+            turn.command_count(world.tick())
+        } else {
+            0
+        };
+        #[cfg(not(feature = "dev"))]
+        let reserved = 0;
+        self.controls
+            .queue_command(readers, sender, command, reserved)
+    }
+
     pub(super) fn controls(&self) -> &InputQueue {
         &self.controls
     }

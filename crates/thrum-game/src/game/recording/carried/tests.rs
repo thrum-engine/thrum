@@ -323,7 +323,7 @@ fn a_scene_entered_again_gives_out_the_same_identities_and_ends_on_the_same_tick
     // As a tool records one: the world stands paused, and each tick is stepped.
     let mut played = fenced(false).start_for_tool(None, None)?;
     let stood = posts(&played);
-    played.screens.active_mut().primary_mut().tool_hold = Some(false);
+    played.screens.active_mut().restore_tool_hold(Some(false));
     played.pause();
     played.step()?;
     let start = played.__take_reload_handoff()?;
@@ -345,11 +345,7 @@ fn a_scene_entered_again_gives_out_the_same_identities_and_ends_on_the_same_tick
     // The player did not pause it, so their screen does not say so.
     let sees_a_pause = |game: &TestGame| {
         let pause = game.session.world().state().pause.as_ref();
-        pause.is_some_and(|pause| {
-            pause
-                .shown(game.screens.active().primary().tool_hold)
-                .is_some()
-        })
+        pause.is_some_and(|pause| pause.shown(game.screens.active().tool_hold()).is_some())
     };
     let from = [kept.committed_tick(), again.committed_tick()];
     for ticks in 1..=8 {

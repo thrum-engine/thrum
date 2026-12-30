@@ -328,8 +328,8 @@ impl TestGame {
     /// effects nor shader clocks.
     #[cfg(all(feature = "dev", thrum_play))]
     pub(in crate::game) fn picture_dt(&mut self, display: f32, viewport: [f32; 2]) -> f32 {
-        let held = self.screens.active().primary().tool_hold.is_some()
-            && self.published_view().state().paused();
+        let held =
+            self.screens.active().tool_hold().is_some() && self.published_view().state().paused();
         let Some(link) = self.tools.link_mut() else {
             return display;
         };
@@ -782,8 +782,7 @@ impl TestGame {
             .submission
             .requested_pause
             .take()?;
-        if let Some(own) = &mut self.screens.active_mut().primary_mut().tool_hold {
-            *own = pause;
+        if self.screens.active_mut().pause_while_held(pause) {
             return None;
         }
         self.screens.active_mut().primary_mut().input.paused(pause);

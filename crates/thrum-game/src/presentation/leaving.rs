@@ -62,6 +62,7 @@ impl Presentation {
             let alpha = state.way_through(1.0);
             let picture = Picture {
                 world: state,
+                tool_hold: inputs.tool_hold,
                 confirmed: None,
                 names: definition.program().names(),
                 command_readers: &definition.program().command_readers,

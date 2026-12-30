@@ -245,7 +245,7 @@ impl TestGame {
         link.flush();
         if link.closed() {
             let link = self.tools.link_mut().take().expect("attached tool");
-            self.screens.active_mut().primary_mut().tool_hold = None;
+            self.screens.active_mut().restore_tool_hold(None);
             self.hold_carried(false);
             for hold in link.actions {
                 if hold.epoch.is_some()
@@ -1203,10 +1203,11 @@ impl TestGame {
             .inputs
             .pause
             .retain(|request| request.ask != crate::runtime::PauseAsk::Switch(false));
-        if self.screens.active().primary().tool_hold.is_none() {
+        if self.screens.active().tool_hold().is_none() {
             let switch = self.session.world().state().pause.as_ref();
-            self.screens.active_mut().primary_mut().tool_hold =
-                Some(switch.is_some_and(|pause| pause.by.is_some()));
+            self.screens
+                .active_mut()
+                .restore_tool_hold(Some(switch.is_some_and(|pause| pause.by.is_some())));
         }
         self.keep_tool_hold()
     }
@@ -1231,7 +1232,7 @@ impl TestGame {
             return Ok(());
         }
         // A game that paused itself under the tool's hold stays as a player would find it.
-        if self.screens.active_mut().primary_mut().tool_hold.take() != Some(true)
+        if self.screens.active_mut().release_tool_hold() != Some(true)
             && self.session.world().state().paused()
         {
             self.unpause();
@@ -2373,6 +2374,55 @@ mod paused_edit_tests {
         assert_eq!(game.session.world().tick(), tick);
         assert!(game.session.world().runtime().has_current_publication());
         assert_eq!(game.session.world().latest().unwrap().previous_id(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_tool_hold_shows_the_same_player_pause_to_each_local_screen() -> Result {
+        use crate::prelude::*;
+        use std::sync::{Arc, Mutex};
+
+        let samples = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&samples);
+        let mut game = Game::new("One switch")
+            .local_players(LocalPlayers::up_to(2))
+            .scene(move |scene: &mut Scene| {
+                scene.players().spawn(|| (Transform2d::ORIGIN,));
+                scene.split(Split::per_player());
+                let log = Arc::clone(&log);
+                scene.each_frame(move |me: Me, pause: Pause<'_>| {
+                    log.lock().unwrap().push((me.player(), pause.by()));
+                });
+            })
+            .test()?;
+        game.screen().key(Key::D, true);
+        game.step()?;
+        game.screen().advance(seconds(0.016))?;
+        let pad = game.plug_in_pad();
+        for button in [Pad::START, Pad::SOUTH] {
+            game.pad(pad).press(button);
+            game.step()?;
+            game.screen().advance(seconds(0.016))?;
+        }
+        let players: Vec<_> = game.players().iter().collect();
+        assert_eq!(players.len(), 2);
+        for switch in [None, Some(players[0]), Some(players[1])] {
+            game.unpause();
+            game.step()?;
+            if let Some(player) = switch {
+                game.request_pause_for(player, crate::runtime::PauseAsk::Switch(true));
+                game.step()?;
+            }
+            game.dev_pause()?;
+            assert!(game.session.world().state().paused());
+            samples.lock().unwrap().clear();
+            game.screen().picture(true)?;
+            assert_eq!(
+                *samples.lock().unwrap(),
+                [(players[0], switch), (players[1], switch)]
+            );
+            game.dev_resume()?;
+        }
         Ok(())
     }
 

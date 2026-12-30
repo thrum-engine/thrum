@@ -224,11 +224,7 @@ impl TestGame {
     /// Whether the game itself is paused, as its player sees it.
     fn own_pause(&self) -> bool {
         let pause = self.session.world().state().pause.as_ref();
-        pause.is_some_and(|pause| {
-            pause
-                .shown(self.screens.active().primary().tool_hold)
-                .is_some()
-        })
+        pause.is_some_and(|pause| pause.shown(self.screens.active().tool_hold()).is_some())
     }
 
     /// Take a press as the player's own. A tool's hold is nothing the player sees, so a press under
@@ -237,7 +233,7 @@ impl TestGame {
         &mut self,
         press: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        if self.screens.active().primary().tool_hold.is_none() {
+        if self.screens.active().tool_hold().is_none() {
             return press(self);
         }
         let paused = !self.screens.active().primary().input.accepts_play_presses();
@@ -301,19 +297,19 @@ impl TestGame {
     pub(in crate::game) fn keep_tool_hold(&mut self) -> Result {
         #[cfg(feature = "multiplayer")]
         if !matches!(self.session.dev_access(), super::Access::Solo) {
-            self.screens.active_mut().primary_mut().tool_hold = None;
+            self.screens.active_mut().restore_tool_hold(None);
         }
         let switch = self.session.world().state().pause.as_ref();
         // What a recording commits is all it commits.
         let replays = self.session.replaying() || self.session.replay_finished();
         if replays
-            || self.screens.active().primary().tool_hold.is_none()
+            || self.screens.active().tool_hold().is_none()
             || switch.is_some_and(|pause| pause.by.is_some())
         {
             return Ok(());
         }
         if !self.session.world().state().paused() {
-            self.screens.active_mut().primary_mut().tool_hold = Some(false);
+            self.screens.active_mut().restore_tool_hold(Some(false));
         }
         self.pause();
         self.step()
@@ -409,8 +405,7 @@ impl TestGame {
             stage: Stage::Press,
             shown: false,
             // Nobody but this request moves a game without a host.
-            held: self.screens.active().primary().tool_hold.is_some()
-                || !self.session.services().hosted,
+            held: self.screens.active().tool_hold().is_some() || !self.session.services().hosted,
             from: self.game_tick(),
             pressed: Vec::new(),
             pad,

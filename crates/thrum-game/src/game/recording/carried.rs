@@ -163,6 +163,12 @@ impl Carried {
         (at < self.entries.len()).then_some(at)
     }
 
+    /// Reserve the encoded commands before offering the remaining slots to a tool.
+    pub(in crate::game) fn command_count(&self, tick: u64) -> usize {
+        self.at(tick)
+            .map_or(0, |at| self.entries[at].input.commands.len())
+    }
+
     /// The tick that the turn's last input makes.
     pub(in crate::game) const fn end(&self) -> u64 {
         self.started + self.entries.len() as u64

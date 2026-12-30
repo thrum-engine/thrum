@@ -45,7 +45,7 @@ impl Game {
                 None,
             ),
         };
-        game.screens.active_mut().primary_mut().tool_hold = run.tool_hold;
+        game.screens.active_mut().restore_tool_hold(run.tool_hold);
         let current = game.definition.program().input.frame_layout();
         let actions = if run.actions.is_empty() {
             &current
@@ -315,7 +315,9 @@ impl TestGame {
         let digest = known.unwrap_or_else(|| self.digest());
         if let Some(carried) = &mut self.session.record_mut().carried {
             // The screen shows the player's own pause, and not that of a tool that stepped the turn.
-            self.screens.active_mut().primary_mut().tool_hold = carried.observe(at, tick, digest);
+            self.screens
+                .active_mut()
+                .restore_tool_hold(carried.observe(at, tick, digest));
         }
     }
 }

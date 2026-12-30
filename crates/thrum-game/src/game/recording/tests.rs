@@ -522,6 +522,68 @@ mod command_identity {
         Ok(())
     }
 
+    #[cfg(feature = "dev")]
+    #[test]
+    fn a_full_recorded_turn_leaves_the_screen_command_for_the_next_tick() -> Result {
+        use crate::run::input::TickInputs;
+        fn count(mut commands: Commands<'_, Registered>, mut count: ResMut<'_, Count>) {
+            for _ in commands.read() {
+                count.0 += 1;
+            }
+        }
+        let build = || {
+            counter().scene(|scene: &mut Scene| {
+                scene.rules(count);
+                scene.each_frame(|mut outbox: Outbox<'_>| {
+                    assert_eq!(outbox.send(Registered), Delivery::Queued);
+                });
+            })
+        };
+        let limit = TickInputs::MAX_COMMANDS;
+        for reserved in [limit - 1, limit] {
+            // Build a real turn one accepted batch at a time.
+            let mut original = build().test()?;
+            let mut written = 0;
+            let turn = loop {
+                original.start_recording()?;
+                for _ in 0..8.min(reserved - written) {
+                    assert_eq!(original.send(Registered), Delivery::Queued);
+                    written += 1;
+                }
+                original.step()?;
+                let run = original.finish_recording().expect("a committed turn");
+                assert_eq!(run.0.ticks[0].input.commands.len(), written);
+                if written == reserved {
+                    break run;
+                }
+                original = build().carry(run)?;
+            };
+            for recording in [false, true] {
+                let mut target =
+                    build().carry(crate::game::recording::Recording(turn.0.clone()))?;
+                if recording {
+                    target.start_recording()?;
+                }
+                target.screen().advance(seconds(0.016))?;
+                if reserved < limit {
+                    assert_eq!(target.send(Registered), Delivery::Queued);
+                }
+                assert_eq!(target.send(Registered), Delivery::Closed);
+                target.step()?;
+                assert_eq!(target.resource::<Count>()?.0 as usize, limit);
+                target.step()?;
+                assert_eq!(target.resource::<Count>()?.0 as usize, limit + 1);
+                if recording {
+                    let final_run = target.finish_recording().expect("two committed turns");
+                    assert_eq!(final_run.0.ticks[0].input.commands.len(), limit);
+                    assert_eq!(final_run.0.ticks[1].input.commands.len(), 1);
+                    assert_eq!(build().play_run(final_run)?.digest(), target.digest());
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn both_local_senders_require_the_receiving_type() -> Result {
         let game = || {

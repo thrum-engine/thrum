@@ -1035,8 +1035,7 @@ impl FrameWorld for World {
         }
         if game.session.replaying() || game.session.replay_finished() {
             // The ticks that a tool stepped are heard as they were then.
-            let stepped =
-                game.session.replaying() && game.screens.active().primary().tool_hold.is_some();
+            let stepped = game.session.replaying() && game.screens.active().tool_hold().is_some();
             game.screens
                 .active_mut()
                 .primary_mut()

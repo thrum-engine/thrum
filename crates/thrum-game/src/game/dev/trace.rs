@@ -237,7 +237,7 @@ impl Prepared {
             }
             screen.events(game, &entry.screen_events, false, None)?;
             game.step_admitted(&admitted)?;
-            game.screens.active_mut().primary_mut().tool_hold = entry.tool_hold;
+            game.screens.active_mut().restore_tool_hold(entry.tool_hold);
             verify_recorded(game, entry.tick, entry.digest)?;
             if let Some(digests) = &mut digests {
                 digests.push(reached(game));
@@ -438,7 +438,7 @@ impl Screen {
         before: &Value,
     ) -> Result<Value> {
         game.screens.active_mut().primary_mut().trace = Some(Box::default());
-        let own = game.screens.active().primary().tool_hold;
+        let own = game.screens.active().tool_hold();
         let selected = probe.and_then(|p| {
             probe::select(
                 p,
@@ -506,7 +506,7 @@ impl Screen {
         }).collect::<Vec<_>>();
         // While a tool holds the clock, the switch that the tick admits is the tool's, and what the
         // screen asked for moved only the game's own.
-        let now = game.screens.active().primary().tool_hold;
+        let now = game.screens.active().tool_hold();
         let tools = own.or(tool_hold).is_some();
         let asked =
             |request: &&PauseRequest| !(tools && matches!(request.ask, PauseAsk::Switch(_)));
@@ -524,8 +524,9 @@ impl Screen {
         let tick = game.committed_tick() + 1;
         game.step_admitted(input)?;
         // A probe's own press stands instead of the one recorded.
-        game.screens.active_mut().primary_mut().tool_hold =
-            tool_hold.map(|on| now.filter(|_| injected).unwrap_or(on));
+        game.screens
+            .active_mut()
+            .restore_tool_hold(tool_hold.map(|on| now.filter(|_| injected).unwrap_or(on)));
         if !injected {
             verify_recorded(game, tick, expected)?;
         }

@@ -132,7 +132,7 @@ impl TestGame {
             tick,
             digest,
             observations: live.history.observations,
-            tool_hold: self.screens.active().primary().tool_hold,
+            tool_hold: self.screens.active().tool_hold(),
             seconds: self.screens.active().primary().seconds_f64,
             // These observations belong to the approach. The next commit
             // will take them, so retain the bounded pending prefix only.
@@ -172,7 +172,7 @@ impl TestGame {
             .filter(|&ticks| ticks <= limit)
             .ok_or_else(|| Error::invalid("rewind", "the mark is outside the rewind window"))?;
         self.rewind(span)?;
-        self.screens.active_mut().primary_mut().tool_hold = tool_hold;
+        self.screens.active_mut().restore_tool_hold(tool_hold);
         self.screens.active_mut().primary_mut().set_clock(seconds);
         let mark = self.screens.active_mut().replace_mark(None);
         let mark = mark.expect("checked mark");

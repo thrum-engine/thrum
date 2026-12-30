@@ -61,6 +61,34 @@ fn the_pause_bound_is_admitted_before_the_commit() -> Result {
 }
 
 #[test]
+fn departure_retires_test_and_screen_commands_together() -> Result {
+    let mut game = arena().test()?;
+    game.start_recording()?;
+    let mut here = Player::FIRST;
+    for _ in 0..2 {
+        assert_eq!(game.send(Mark), Delivery::Queued);
+        game.screens
+            .active_mut()
+            .primary_mut()
+            .submission
+            .outbox
+            .get_mut()
+            .push_back(mark(here));
+        let before = game.resource::<Score>()?.0;
+        game.leave(here);
+        let next = game.join()?;
+        assert_ne!(here, next);
+        game.step()?;
+        assert_eq!(game.resource::<Score>()?.0, before + 1);
+        assert_eq!(game.first_here(), next);
+        here = next;
+    }
+    let recorded = game.finish_recording().unwrap();
+    assert_eq!(arena().play_run(recorded)?.digest(), game.digest());
+    Ok(())
+}
+
+#[test]
 fn a_departed_sender_cannot_block_a_live_sender() -> Result {
     let mut game = arena().test()?;
     let here = game.join()?;
@@ -250,6 +278,30 @@ fn rewind_disposes_of_uncommitted_requests() -> Result {
     );
     game.step()?;
     assert_eq!(game.resource::<Score>()?.0, 2);
+    Ok(())
+}
+
+#[test]
+fn a_direct_command_follows_the_player_who_took_the_seat() -> Result {
+    let mut game = arena().test()?;
+    game.start_recording()?;
+    let mut here = Player::FIRST;
+    for _ in 0..2 {
+        game.leave(here);
+        let next = game.join()?;
+        assert_ne!(next, here);
+        game.step()?;
+        assert_eq!(game.first_here(), next);
+        let before = game.resource::<Score>()?.0;
+        assert_eq!(game.send(Mark), Delivery::Queued);
+        game.step()?;
+        assert_eq!(game.resource::<Score>()?.0, before + 2);
+        game.step()?;
+        assert_eq!(game.resource::<Score>()?.0, before + 3);
+        here = next;
+    }
+    let recorded = game.finish_recording().unwrap();
+    assert_eq!(arena().play_run(recorded)?.digest(), game.digest());
     Ok(())
 }
 

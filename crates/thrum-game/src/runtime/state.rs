@@ -57,7 +57,7 @@ impl PauseState {
     pub(crate) fn shown(&self, tool: Option<bool>) -> Option<crate::Player> {
         match tool {
             None => self.who(),
-            Some(true) => Some(crate::Player::FIRST),
+            Some(true) => Some(self.by.unwrap_or(crate::Player::FIRST)),
             Some(false) => self.holds.first().copied(),
         }
     }

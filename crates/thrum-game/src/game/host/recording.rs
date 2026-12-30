@@ -103,7 +103,7 @@ impl TestGame {
             restart: None,
             moved: Some(self.moved_settings()?),
             initial_digest: digest,
-            tool_hold: self.screens.active().primary().tool_hold,
+            tool_hold: self.screens.active().tool_hold(),
             ticks: Vec::new(),
             pending: None,
             cut_off: false,
@@ -142,7 +142,7 @@ impl TestGame {
             restart: None,
             moved: Some(self.moved_settings()?),
             initial_digest: digest,
-            tool_hold: self.screens.active().primary().tool_hold,
+            tool_hold: self.screens.active().tool_hold(),
             ticks: Vec::new(),
             pending: None,
             cut_off: false,
@@ -272,7 +272,7 @@ impl TestGame {
             tick: self.session.world().tick(),
             digest: digest.unwrap_or_else(|| self.digest()),
             input,
-            tool_hold: self.screens.active().primary().tool_hold,
+            tool_hold: self.screens.active().tool_hold(),
         };
         #[cfg(any(
             all(thrum_play, target_os = "macos"),
@@ -338,7 +338,7 @@ impl Game {
         }
         game.session.resume_after_replay();
         // The tool that held the clock is gone, and the switch is the game's again.
-        game.screens.active_mut().primary_mut().tool_hold = None;
+        game.screens.active_mut().restore_tool_hold(None);
         Ok(game)
     }
 
@@ -381,7 +381,7 @@ pub(in crate::game) trait ReplaySource: Sized {
             compare,
             run.initial_digest,
         )?;
-        game.screens.active_mut().primary_mut().tool_hold = run.tool_hold;
+        game.screens.active_mut().restore_tool_hold(run.tool_hold);
         if run.sent.is_some() {
             game.session.record_mut().audience = Audience::Receiver;
         }
@@ -514,7 +514,7 @@ impl TestGame {
         }
         let input = entry.input.decode(self)?;
         self.step_admitted(&input)?;
-        self.screens.active_mut().primary_mut().tool_hold = entry.tool_hold;
+        self.screens.active_mut().restore_tool_hold(entry.tool_hold);
         verify(self, compare, entry.tick, entry.digest)
     }
 

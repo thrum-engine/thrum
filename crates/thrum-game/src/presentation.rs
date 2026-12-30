@@ -74,6 +74,8 @@ pub(crate) struct Presentation {
     /// How a 3D game's pictures are drawn. A 2D game's are not.
     look: crate::Look,
     effects: Arc<std::collections::BTreeMap<u128, thrum_schema::effect::EffectSpec>>,
+    /// While a tool holds the clock, every viewer sees the game's own pause switch.
+    tool_hold: Option<bool>,
     test_picture_discarded: bool,
     frames_events: Option<EventRing>,
     viewers: Vec<ViewerScreen>,
@@ -88,6 +90,28 @@ pub(crate) struct Presentation {
 }
 
 impl Presentation {
+    pub(crate) fn tool_hold(&self) -> Option<bool> {
+        self.tool_hold
+    }
+
+    pub(crate) fn restore_tool_hold(&mut self, pause: Option<bool>) {
+        self.tool_hold = pause;
+    }
+
+    #[cfg(feature = "dev")]
+    pub(crate) fn release_tool_hold(&mut self) -> Option<bool> {
+        self.tool_hold.take()
+    }
+
+    /// The player can move the displayed switch without releasing the tool's clock.
+    pub(crate) fn pause_while_held(&mut self, pause: bool) -> bool {
+        let Some(own) = &mut self.tool_hold else {
+            return false;
+        };
+        *own = pause;
+        true
+    }
+
     /// Screen time advances once per picture, including pictures that reuse
     /// a publication while the rules own the world.
     pub(crate) fn advance_input(&mut self, dt: f32) {
@@ -324,6 +348,7 @@ impl Presentation {
             listening: false,
             look,
             effects,
+            tool_hold: None,
             test_picture_discarded: false,
             frames_events: events,
             viewers: vec![ViewerScreen::default()],
@@ -521,6 +546,7 @@ impl Presentation {
 /// Copy also makes a new exclusive reference in this projection a compile error.
 #[derive(Clone, Copy)]
 pub(crate) struct FrameInputs<'a> {
+    tool_hold: Option<bool>,
     endpoints: &'a PublishedPair,
     events: Option<&'a EventRing>,
     saves: &'a SaveView,
@@ -565,6 +591,7 @@ impl Presentation {
     pub(crate) fn frame_inputs(&mut self) -> (FrameInputs<'_>, &mut [ViewerScreen]) {
         (
             FrameInputs {
+                tool_hold: self.tool_hold,
                 endpoints: &self.published,
                 events: self.frames_events.as_ref(),
                 saves: &self.saves,
