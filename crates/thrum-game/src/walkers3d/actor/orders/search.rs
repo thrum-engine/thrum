@@ -54,7 +54,7 @@ impl Walker3d {
         &self,
         at: Vec3,
         level: &Level3d<'_>,
-        resolve: impl Fn(Goal3d) -> Vec3,
+        resolve: impl FnOnce(Goal3d) -> Vec3,
     ) -> Result<Option<Heads>, NoMark> {
         let Some(order) = self.order else {
             return Ok(None);

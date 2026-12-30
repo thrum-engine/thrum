@@ -46,7 +46,7 @@ pub use walkable::{Walkable3d, WalkableLoan};
 use actor::doors::gate::{Doors, Gates};
 use actor::walk;
 use notice::observe;
-use rows::{Others, Walkers, Watchers};
+use rows::{Others, WalkerRows, Watchers};
 
 /// The walkers' step, named once in a scene's rules after the rules that give orders and before
 /// `physics3d::step`. It takes in what has changed in the level, finds the ways asked for, steers
@@ -72,7 +72,7 @@ use rows::{Others, Walkers, Watchers};
     reason = "the SDK lends rule parameters by value"
 )]
 pub fn step(
-    mut walkers: Walkers<'_, '_, '_, '_, '_, '_>,
+    walkers: WalkerRows<'_, '_, '_, '_, '_, '_>,
     others: Others<'_, '_, '_, '_>,
     mut watchers: Watchers<'_, '_, '_, '_>,
     places: Query<'_, &Transform3d, Without<Walker3d>>,
@@ -99,8 +99,10 @@ pub fn step(
     let mut down: Vec<Entity> = down.map(|(who, _)| who).collect();
     down.sort_unstable();
     let gates = Gates::gather(&doors, &mut ground, &level);
+    let scratch = work.borrow::<walk::Scratch>();
+    let mut walkers = scratch.attached.in_world(walkers, &family);
     let world = walk::World {
-        work: &mut work,
+        scratch,
         level: &level,
         family: &family,
         settings: *settings,
@@ -111,7 +113,7 @@ pub fn step(
         gates: &gates,
     };
     let mut hands = (&mut doors, &mut used);
-    walk::step(
+    let result = walk::step(
         &mut walkers,
         &others,
         &places,
@@ -119,16 +121,20 @@ pub fn step(
         world,
         players,
         &mut hands,
-    )?;
-    observe::step(
-        &mut walkers,
-        &others,
-        &mut watchers,
-        &mut noises,
-        (&level, &family, &down),
-        |count| ground.rooms(gates.shut(), count),
-        tick,
     )
+    .and_then(|()| {
+        observe::step(
+            &mut walkers,
+            &others,
+            &mut watchers,
+            &mut noises,
+            (&level, &family, &down),
+            |count| ground.rooms(gates.shut(), count),
+            tick,
+        )
+    });
+    scratch.attached.localize(walkers, &family);
+    result
 }
 
 /// What the step walks on and hears: the ground, the level it is made of, the noises, the doors, the

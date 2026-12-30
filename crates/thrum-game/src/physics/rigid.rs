@@ -257,7 +257,6 @@ struct ChangeSet {
     shape: Shaping,
     component: bool,
     descend: bool,
-    rehung: bool,
 }
 
 /// Only an edited collider needs its previous geometry. Preserve first
@@ -289,9 +288,8 @@ impl<B: Rigid> Affected<B> {
         });
         &mut self.rows[i].1
     }
-    fn moved(&mut self, entity: Entity, rehung: bool) {
+    fn moved(&mut self, entity: Entity) {
         let row = self.row(entity);
-        row.rehung |= rehung;
         if !std::mem::replace(&mut row.descend, true) {
             self.pending.push(entity);
         }
@@ -316,12 +314,12 @@ fn stage<B: Rigid>(
     }
     match change {
         Change::Born => shapes.lane::<B>().row(entity).shape = Shaping::Born,
-        Change::Rehung => shapes.lane::<B>().moved(entity, true),
+        Change::Rehung => shapes.lane::<B>().moved(entity),
         Change::Component(id) if id == TypeId::of::<B>() => {
             shapes.lane::<B>().row(entity).shape = Shaping::Replaced;
         }
         Change::Component(id) if id == TypeId::of::<B::Transform>() => {
-            shapes.lane::<B>().moved(entity, false);
+            shapes.lane::<B>().moved(entity);
         }
         Change::Component(id) if id == TypeId::of::<B::Collider>() => {
             let old = world
@@ -360,7 +358,7 @@ fn written<B: Rigid>(
     } else if component::<B::Transform>(world, bindings, handle).as_ref()
         != value.downcast_ref::<B::Transform>()
     {
-        shapes.lane::<B>().moved(entity, false);
+        shapes.lane::<B>().moved(entity);
     }
 }
 
@@ -384,7 +382,7 @@ impl<B: Rigid> ShapeLane for Affected<B> {
     ) -> Result {
         while let Some(parent) = self.pending.pop() {
             for &child in tree.children(parent) {
-                self.moved(child, false);
+                self.moved(child);
             }
         }
         for (entity, change) in &self.rows {
@@ -407,7 +405,6 @@ impl<B: Rigid> ShapeLane for Affected<B> {
             };
             let replaced = change.shape != Shaping::Existing;
             if !replaced
-                && !change.rehung
                 && !self.prior.contains_key(entity)
                 && let (Some(body), Some(collider)) = (body, collider)
                 && body.matches_collider(collider, at)
@@ -447,8 +444,7 @@ impl<B: Rigid> ShapeLane for Affected<B> {
             } else {
                 body
             };
-            if change.shape != Shaping::Born && (change.shape == Shaping::Replaced || change.rehung)
-            {
+            if change.shape == Shaping::Replaced {
                 next.mark_support_changed();
             }
             if next != body {

@@ -508,6 +508,11 @@ impl Rigid for Body2d {
         let Some(shape) = shape_at(collider.geometry(), at.scale) else {
             return self;
         };
+        // An insert may put back the same collider. A new local size and the
+        // final world scale can also cancel out without changing the support.
+        if self.shaped && self.body.shape() == shape {
+            return self;
+        }
         if Body::try_new(self.kind.engine(), shape, self.density_as(shape)).is_err() {
             return self;
         }

@@ -479,10 +479,10 @@ fn run(
         let left =
             !(at.position.same_encoding(&body2d.placed) && at.turn.same_encoding(&body2d.turned));
         let moved = Seat::moved(body2d.on, seat, left);
-        if body2d.support_changed()
-            || body2d.kind != Kind::Dynamic
-                && (resized || moved == Some(Moved::Rehung) || left && body2d.kind == Kind::Fixed)
-        {
+        // A rehang alone can leave a floor exactly where it was. A kinematic
+        // floor rehung elsewhere has no travel velocity to wake its old island.
+        let displaced = left && (body2d.kind == Kind::Fixed || moved == Some(Moved::Rehung));
+        if body2d.support_changed() || body2d.kind != Kind::Dynamic && (resized || displaced) {
             scratch.moved_supports.push(entity.stable());
         }
         if let Some(moved) = moved.filter(|_| left) {

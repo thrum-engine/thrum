@@ -2015,6 +2015,64 @@ fn a_stationary_kinematic_floor_wakes_sleepers_when_its_support_changes() {
     }
 }
 
+/// A floor can change parent or store a different local size and still offer the very
+/// same support. Only taking it away in the final rule should disturb the sleeper.
+#[test]
+fn sleep_depends_on_the_final_support_in_world_space() -> Result {
+    fn change(
+        tick: Tick,
+        roots: Query<'_, Entity, With<Other>>,
+        mut floors: Query<'_, (Entity, &mut Collider2d, &mut Transform2d), With<Support>>,
+        mut entities: Entities<'_>,
+    ) {
+        let root = roots.iter().next().unwrap();
+        let (floor, shape, at) = floors.iter_mut().next().unwrap();
+        if tick.number() == tick_no(127) {
+            entities.attach(floor).to(root).keep_world();
+        } else if tick.number() == tick_no(128) {
+            entities.detach(floor).keep_world();
+        } else if tick.number() == tick_no(129) {
+            entities.insert(floor, *shape);
+        } else if tick.number() == tick_no(130) {
+            *shape = Collider2d::rect(16, 2);
+            at.scale = num(0.5);
+        } else if tick.number() == tick_no(131) {
+            entities.attach(floor).to(root).keep_local(at.pose());
+        }
+    }
+
+    for kind in [Body2d::fixed(), Body2d::kinematic()] {
+        let mut game = start_marked(|scene| scene.rules((change, physics::step)));
+        game.spawn((Transform2d::at(12, 0), Other))?;
+        game.spawn((
+            Transform2d::at(0, -0.5),
+            kind,
+            Collider2d::rect(8, 1),
+            Support,
+        ))?;
+        let top = game.spawn((
+            Transform2d::at(2, 0.5),
+            Body2d::dynamic(),
+            Collider2d::rect(1, 1),
+        ))?;
+        game.step_ticks(126)?;
+        assert!(body(&game, top).asleep());
+        let mut seen = Vec::new();
+        for tick in 127..=142 {
+            game.step()?;
+            assert_eq!(body(&game, top).asleep(), tick < 131, "tick {tick}");
+            seen.push(game.digest());
+        }
+        assert!(at(&game, top).position.y < 0.4);
+        game.rewind(seen.len())?;
+        for digest in seen {
+            game.step()?;
+            assert_eq!(game.digest(), digest);
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn resizing_several_posts_wakes_only_the_islands_they_reach() {
     let mut game = start_marked(|scene| {

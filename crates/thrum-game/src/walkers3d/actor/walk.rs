@@ -21,7 +21,7 @@ use super::super::{
     ground::{self, Ask, Barred, BoxParts, GroundWork, Leads, STEP, Wanted},
     held::{self, HELD},
     notice::{EYES, observe::place},
-    rows::{Others, Walkers},
+    rows::{Attachments, Others, Walkers},
     target::Goal3d,
 };
 use super::{
@@ -55,7 +55,8 @@ const LOOKS: u64 = 60;
 const FALLS: Num = num(-9.81);
 
 #[derive(Default)]
-struct Scratch {
+pub(in crate::walkers3d) struct Scratch {
+    pub(in crate::walkers3d) attached: Attachments,
     held: held::Said,
     said: std::collections::BTreeSet<(Entity, [u32; 3])>,
     crowd: Crowd,
@@ -232,7 +233,7 @@ fn unfit(entity: Entity, why: &str) -> Error {
 
 /// What a tick walks through, besides the ground it makes.
 pub(in crate::walkers3d) struct World<'a, 't> {
-    pub(in crate::walkers3d) work: &'a mut crate::__derive::StepWork<'t>,
+    pub(in crate::walkers3d) scratch: &'a mut Scratch,
     pub(in crate::walkers3d) level: &'a Level3d<'t>,
     pub(in crate::walkers3d) family: &'a Family<'t>,
     pub(in crate::walkers3d) settings: crate::definition::steps::spatial::Walkers3d,
@@ -254,7 +255,7 @@ pub(in crate::walkers3d) fn step(
     hands: &mut Hands<'_, '_, '_>,
 ) -> Result {
     let World {
-        work,
+        scratch,
         level,
         family,
         settings,
@@ -264,22 +265,21 @@ pub(in crate::walkers3d) fn step(
         down,
         gates,
     } = world;
-    let scratch = work.borrow::<Scratch>();
-    scratch.gather(ground, walkers, places, level)?;
+    scratch.gather(ground, walkers, places, level, family)?;
     scratch.head(walkers, tick);
     let characters = players
         .iter()
         .filter_map(|player| players.character(player));
     let characters: Vec<Entity> = characters.collect();
     let others = || apart(others, places, family).filter(|(who, ..)| !gates.has(*who));
-    scratch.near_whom(walkers, others(), family);
+    scratch.near_whom(walkers, others());
     boxes(&mut scratch.boxes, others(), &characters);
     ground.settle_boxes(level, tick, &scratch.boxes);
     scratch.lay_ground(ground, walkers, level, workers, tick);
     let dt = tick.dt();
     let seen = characters
         .iter()
-        .filter_map(|&character| Some((character, places.get(character).copied()?.position)));
+        .filter_map(|&who| Some((who, scratch.attached.position(family, places, who)?)));
     let seen = ground.follow_players(seen, dt);
     scratch.share(walkers, &seen, settings.full(), tick);
     scratch.place(ground, walkers, level, down);
@@ -445,9 +445,10 @@ impl Scratch {
         walkers: &mut Walkers<'_, '_, '_, '_, '_, '_>,
         places: &Query<'_, &Transform3d, Without<Walker3d>>,
         level: &Level3d<'_>,
+        family: &Family<'_>,
     ) -> Result {
         self.rows.clear();
-        for (entity, walker, at, collider, body, _) in walkers.iter() {
+        for (here, (entity, walker, at, collider, body, _)) in walkers.all() {
             if body.is_some_and(Body3d::is_dynamic) {
                 return Err(unfit(entity, "has a dynamic body, which only forces move"));
             }
@@ -455,6 +456,9 @@ impl Scratch {
             let known = ground.known(radius, height, &walker.on);
             if known.is_none() && ground::agent(radius, height).is_none() {
                 return Err(unfit(entity, "has a capsule without a size"));
+            }
+            if !here {
+                continue;
             }
             let sort = known.or_else(|| ground.sort_of(radius, height, &walker.on));
             let sort = sort.ok_or_else(|| {
@@ -475,7 +479,7 @@ impl Scratch {
                 Goal3d::Entity(entity) => walkers
                     .get(entity)
                     .map(|(_, _, at, ..)| at.position)
-                    .or_else(|| places.get(entity).map(|at| at.position))
+                    .or_else(|| self.attached.position(family, places, entity))
                     .unwrap_or(walker.goal),
             };
             let heads = walker.heads(at.position, level, resolve);
@@ -913,7 +917,6 @@ impl Scratch {
         &mut self,
         walkers: &Walkers<'_, '_, '_, '_, '_, '_>,
         others: impl Iterator<Item = Other<'a>>,
-        family: &Family<'_>,
     ) {
         let sent = |walker: &Walker3d| {
             // At a metre they are as near as they come.
@@ -923,17 +926,14 @@ impl Scratch {
         if !walkers.iter().any(|(_, walker, ..)| sent(walker).is_some()) {
             return;
         }
-        let tree = family.tree();
         let wide = |shape: thrum_sim3d::Shape| {
             let (low, high) = shape.bounds();
             Num((high.x - low.x).max(high.z - low.z)) / 2
         };
-        let widths = others.filter_map(|(who, at, collider, _)| {
-            if tree.ancestors(who).last().unwrap_or(who) != who {
-                return None;
-            }
+        // The same colliders as steering. The things a walker carries were left out in apart.
+        let widths = others.map(|(who, at, collider, _)| {
             let parts = collider.parts().iter().map(|part| wide(part.placed(at)));
-            Some((who, parts.reduce(Num::max).unwrap_or(Num::ZERO)))
+            (who, parts.reduce(Num::max).unwrap_or(Num::ZERO))
         });
         let radii = walkers
             .iter()

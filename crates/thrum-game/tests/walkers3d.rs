@@ -644,6 +644,237 @@ fn a_walker_sent_to_somebody_stops_short_and_follows() -> Result {
     Ok(())
 }
 
+/// A hare that rides on a parent is chased where it is in the yard. Moving the parent in
+/// the rule just before the chase has exactly the same effect as moving the hare itself.
+#[test]
+fn the_chase_follows_a_child_in_world_space() -> Result {
+    fn move_hare(
+        tick: Tick,
+        prey: Res<'_, Prey>,
+        family: Family<'_>,
+        mut places: Query<'_, &mut Transform3d>,
+    ) {
+        if tick.number() == Tick::test(80).number() {
+            let hare = prey.0.expect("a hare");
+            let moving = family.parent(hare).unwrap_or(hare);
+            places.get_mut(moving).unwrap().position.x += Num::from(5);
+        }
+    }
+
+    fn path(attached: bool) -> Result<Vec<Vec3>> {
+        let mut game = Game::new("Chase")
+            .resource(Prey::default())
+            .scene(|scene: &mut Scene| {
+                scene.ground(Ground::flat().on(GROUND));
+                scene.rules((move_hare, hunt, walkers3d::step));
+            })
+            .test_setup()
+            .history_ticks(HISTORY)
+            .start()?;
+        let root = game.spawn((Transform3d::at(6, 0, 0),))?;
+        let hare = game.spawn((Transform3d::at(4, 0, 0),))?;
+        let dog = game.spawn((Transform3d::ORIGIN, body(), Walker3d::new()))?;
+        if attached {
+            game.run(move |mut entities: Entities<'_>| {
+                entities
+                    .attach(hare)
+                    .to(root)
+                    .keep_local(Transform3d::at(-2, 0, 0));
+            })?;
+        }
+        game.set_resource(Prey(Some(hare)))?;
+        game.step_ticks(78)?;
+        let mut path = vec![at(&game, dog)];
+        let mut seen = Vec::new();
+        for _ in 0..96 {
+            game.step()?;
+            path.push(at(&game, dog));
+            seen.push(game.digest());
+        }
+        game.rewind(seen.len())?;
+        for digest in seen {
+            game.step()?;
+            assert_eq!(game.digest(), digest);
+        }
+        game.step_ticks(60)?;
+        assert!(walker(&game, dog).arrived());
+        let end = at(&game, dog);
+        assert!(end.distance(vec3(9, 0, 0)) < 1.4, "{end:?}");
+        path.push(end);
+        Ok(path)
+    }
+
+    assert_eq!(path(true)?, path(false)?);
+    Ok(())
+}
+
+/// The step sees an attached walker in the yard. The next rule sees its own transform,
+/// including the scale that cancels what it rides on.
+#[test]
+fn an_attached_walker_steers_in_world_space() -> Result {
+    let mut game = started(&[]);
+    let root = game.spawn((Transform3d::at(8, 0, 0)
+        .turned_y(Angle::degrees(90))
+        .scaled(2),))?;
+    let goal = vec3(4, 0, 0);
+    let dog = send(&mut game, Vec3::ZERO, goal);
+    game.run(move |mut entities: Entities<'_>| {
+        entities.attach(dog).to(root).keep_world();
+    })?;
+    let mut seen = Vec::new();
+    for _ in 0..90 {
+        game.step()?;
+        seen.push(game.digest());
+    }
+    game.rewind(seen.len())?;
+    for digest in seen {
+        game.step()?;
+        assert_eq!(game.digest(), digest);
+    }
+    game.step_ticks(300)?;
+    let own = game.get::<Transform3d>(dog)?;
+    let world = game.run(move |family: Family<'_>| family.world3d(dog))?;
+    assert_eq!(own.scale, num(0.5));
+    assert_eq!(world.scale, Num::ONE);
+    assert!(walker(&game, dog).arrived());
+    assert!(world.position.distance(goal) < 0.15, "{world:?}");
+    assert!(world.rotation.forward().x > 0.95, "{world:?}");
+    Ok(())
+}
+
+/// A parent can also walk in this step. Resolve it first even when its child was born first.
+#[test]
+fn an_attached_walker_keeps_its_course_when_its_ancestor_walks() -> Result {
+    let mut game = started(&[]);
+    let dog = send(&mut game, Vec3::ZERO, vec3(-4, 0, 0));
+    let saddle = game.spawn((Transform3d::ORIGIN,))?;
+    let horse = send(&mut game, vec3(6, 0, 0), vec3(10, 0, 0));
+    game.run(move |mut entities: Entities<'_>| {
+        entities
+            .attach(saddle)
+            .to(horse)
+            .keep_local(Transform3d::at(-6, 0, 0));
+        entities
+            .attach(dog)
+            .to(saddle)
+            .keep_local(Transform3d::ORIGIN);
+    })?;
+    game.step_ticks(390)?;
+    assert!(walker(&game, horse).arrived());
+    assert!(walker(&game, dog).arrived());
+    let world = game.run(move |family: Family<'_>| family.world3d(dog))?;
+    assert!(world.position.distance(vec3(-4, 0, 0)) < 0.15, "{world:?}");
+    Ok(())
+}
+
+/// A walker has no ground to stand on while its parent has no invertible frame.
+/// Moving even one step in that frame would fling it away when the parent grows.
+#[test]
+fn an_attached_walker_waits_while_its_parent_is_shrunk_away() -> Result {
+    let mut game = started(&[]);
+    let root = game.spawn((Transform3d::ORIGIN,))?;
+    let goal = vec3(4, 0, 0);
+    let dog = send(&mut game, Vec3::ZERO, goal);
+    game.run(move |mut entities: Entities<'_>| {
+        entities.attach(dog).to(root).keep_world();
+    })?;
+    let scout = send(&mut game, vec3(-12, 0, 8), vec3(-6, 0, 8));
+    game.step_ticks(18)?;
+    let own = game.get::<Transform3d>(dog)?;
+    let velocity = walker(&game, dog).velocity();
+    assert!(velocity.x > 0);
+    for scale in [0.000_001, 0.0, -0.000_001] {
+        game.set(root, Transform3d::at(8, 0, 0).scaled(scale))?;
+        let before = at(&game, scout);
+        game.step_ticks(5)?;
+        assert!(at(&game, scout).x > before.x);
+        assert_eq!(game.get::<Transform3d>(dog)?, own, "scale {scale}");
+        assert_eq!(walker(&game, dog).velocity(), velocity);
+        let digest = game.digest();
+        game.rewind(5)?;
+        game.step_ticks(5)?;
+        assert_eq!(game.digest(), digest);
+    }
+    game.set(root, Transform3d::ORIGIN)?;
+    arrives(&mut game, dog, 400);
+    assert!(at(&game, dog).distance(goal) < 0.15);
+    game.set(dog, own.scaled(0))?;
+    assert_eq!(game.step().expect_err("no size of its own").code(), "T0628");
+    Ok(())
+}
+
+#[test]
+fn a_crowd_resolves_a_shared_target_chain_once() -> Result {
+    let mut game = Game::new("Chase")
+        .resource(Prey::default())
+        .scene(chase)
+        .test()?;
+    let (hare, dog) = game.run(|mut entities: Entities<'_>| {
+        let mut root = entities.spawn((Transform3d::at(6, 0, 0),));
+        for _ in 1..16 {
+            let child = entities.spawn((Transform3d::ORIGIN,));
+            entities
+                .attach(child)
+                .to(root)
+                .keep_local(Transform3d::ORIGIN);
+            root = child;
+        }
+        let hare = entities.spawn((Transform3d::at(4, 0, 0),));
+        entities
+            .attach(hare)
+            .to(root)
+            .keep_local(Transform3d::at(-2, 0, 0));
+        let dog = entities.spawn((Transform3d::ORIGIN, body(), Walker3d::new()));
+        for z in 1..64 {
+            entities.spawn((Transform3d::at(0, 0, z), body(), Walker3d::new()));
+        }
+        (hare, dog)
+    })?;
+    game.set_resource(Prey(Some(hare)))?;
+    let before = game.attached_places();
+    game.step()?;
+    let visits = game.attached_places() - before;
+    assert!(walker(&game, dog).velocity().x > 0);
+    assert!(visits <= 17, "{visits} visits to a chain of 17");
+    Ok(())
+}
+
+/// Close enough to touch means the same distance at a child collider as at a free one.
+#[test]
+fn the_chase_stops_at_the_surface_of_a_child() -> Result {
+    fn catch(prey: Res<'_, Prey>, mut walkers: Query<'_, &mut Walker3d>) {
+        if let Some(hare) = prey.0 {
+            for walker in &mut walkers {
+                walker.within(0).run_to(hare);
+            }
+        }
+    }
+
+    fn path(child: bool) -> Result<(u32, Vec3)> {
+        let mut game = Game::new("Close")
+            .resource(Prey::default())
+            .scene(|scene: &mut Scene| {
+                scene.ground(Ground::flat().on(GROUND));
+                scene.rules((catch, walkers3d::step));
+            })
+            .test()?;
+        let root = game.spawn((Transform3d::ORIGIN,))?;
+        let hare = game.spawn((Transform3d::at(4, 0, 0), body()))?;
+        let dog = game.spawn((Transform3d::ORIGIN, body(), Walker3d::new()))?;
+        if child {
+            game.run(move |mut entities: Entities<'_>| {
+                entities.attach(hare).to(root).keep_world();
+            })?;
+        }
+        game.set_resource(Prey(Some(hare)))?;
+        let tick = arrives(&mut game, dog, 240);
+        Ok((tick, at(&game, dog)))
+    }
+
+    assert_eq!(path(false)?, path(true)?);
+    Ok(())
+}
+
 /// Under a bird that no way leads to he stands as near as he can, and goes along below it as it flies.
 #[test]
 fn a_walker_goes_along_under_what_he_cannot_reach() -> Result {

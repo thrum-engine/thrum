@@ -964,6 +964,9 @@ fn residual(
     (maximum(delta / extent, relative), Num::ratio(1, 1 << 17))
 }
 
+/// Below this magnitude a parent cannot safely take a world pose back into its local frame.
+pub(crate) const MIN_PARENT_SCALE: Num = num(0.0001);
+
 pub(crate) fn preserve<T: Transform>(
     parent: Option<T>,
     before: T,
@@ -975,7 +978,7 @@ pub(crate) fn preserve<T: Transform>(
         None => format!("child {child:?} detaching to the world"),
     };
     let scale = Num(parent.unwrap_or(T::ORIGIN).scale().0.abs());
-    if !(Num::ratio(1, 10_000)..=Num::from(10_000)).contains(&scale) {
+    if !(MIN_PARENT_SCALE..=Num::from(10_000)).contains(&scale) {
         return Err(crate::Error::refused(
             "T0311",
             subject(),

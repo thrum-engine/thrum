@@ -138,6 +138,25 @@ fn at(game: &TestGame, who: Entity) -> Vec3 {
     game.get::<Transform3d>(who).expect("a place").position
 }
 
+#[test]
+fn an_attached_guard_looks_from_the_world_pose() -> Result {
+    let mut game = started(open);
+    let root = game.spawn((Transform3d::at(30, 0, 0).turned_y(Angle::degrees(90)),))?;
+    let there = vec3(5, 0, 0);
+    let guard = post(&mut game, Vec3::ZERO, there, stands());
+    let thief = thief(&mut game, there, Vec3::ZERO);
+    game.run(move |mut entities: Entities<'_>| {
+        entities.attach(guard).to(root).keep_world();
+    })?;
+    game.step_ticks(2)?;
+    let seen = senses(&game, guard)
+        .sees()
+        .expect("the thief straight ahead");
+    assert_eq!(seen.who, Some(thief));
+    assert_eq!(seen.place, there);
+    Ok(())
+}
+
 /// He sees whoever stands in his cone and near enough, and a wall that is seen hides them.
 #[test]
 fn he_sees_down_his_cone_and_not_through_a_wall() -> Result {
