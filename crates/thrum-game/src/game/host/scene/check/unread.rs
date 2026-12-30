@@ -91,9 +91,7 @@ impl Used {
             }
         }
         for reader in &signature.2 {
-            if reader.kind == crate::data::image::ValueKind::Offer {
-                self.offered.entry(reader.id).or_insert(reader.label);
-            }
+            self.offered.entry(reader.id).or_insert(reader.label);
         }
     }
 

@@ -182,8 +182,9 @@ impl Identity {
         for column in &program.columns {
             self.field(&column.stable_schema().0.to_le_bytes());
         }
-        self.number(program.image_readers.len());
-        for &(kind, schema) in program.image_readers.keys() {
+        let images = program.image_readers.keys();
+        self.number(images.len());
+        for &(kind, schema) in images {
             self.field(&[kind as u8]);
             self.field(&schema.to_le_bytes());
         }

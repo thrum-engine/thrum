@@ -200,7 +200,7 @@ impl<T> Default for CommandRead<T> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct CommandReader {
-    pub(crate) kind: TypeId,
+    image: crate::data::image::ValueReader,
     pub(crate) name: &'static str,
     declared_bytes: usize,
     max_bytes: usize,
@@ -219,7 +219,7 @@ impl CommandReaders {
     ) -> crate::Result<Self> {
         let mut readers = Vec::<CommandReader>::new();
         for (rule, &reader) in declarations {
-            if readers.iter().any(|known| known.kind == reader.kind) {
+            if readers.iter().any(|known| known.kind() == reader.kind()) {
                 continue;
             }
             let size = reader.declared_bytes;
@@ -275,7 +275,7 @@ impl CommandReaders {
     #[cfg(feature = "multiplayer")]
     pub(super) fn sample(&self, slot: usize, player: Player, value: &ValueRef) -> Option<Message> {
         let reader = self.0.get(slot)?;
-        (reader.kind == value.id() && reader.fits(value.as_ref())).then(|| Message {
+        (reader.kind() == value.id() && reader.fits(value.as_ref())).then(|| Message {
             player,
             value: Arc::clone(value),
         })
@@ -288,7 +288,11 @@ impl CommandReaders {
     }
 
     pub(super) fn slot(&self, kind: TypeId) -> Option<usize> {
-        self.0.iter().position(|reader| reader.kind == kind)
+        self.0.iter().position(|reader| reader.kind() == kind)
+    }
+
+    pub(crate) fn images(&self) -> impl Iterator<Item = &crate::data::image::ValueReader> {
+        self.0.iter().map(|reader| &reader.image)
     }
 
     #[cfg(feature = "multiplayer")]
@@ -298,6 +302,10 @@ impl CommandReaders {
 }
 
 impl CommandReader {
+    pub(crate) const fn kind(&self) -> TypeId {
+        self.image.id
+    }
+
     /// A declaration that fit before custom shaders can still carry the
     /// same values. Only measure an instance if the extension could overflow.
     fn fits(self, value: &dyn Value) -> bool {
@@ -311,7 +319,7 @@ impl CommandReader {
 
     pub(crate) fn of<T: Command>() -> Self {
         Self {
-            kind: TypeId::of::<T>(),
+            image: crate::data::image::ValueReader::of::<T>(),
             name: registered::<T>(),
             declared_bytes: T::__INPUT_BYTES,
             max_bytes: T::MAX_ENCODED_BYTES,

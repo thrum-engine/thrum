@@ -116,11 +116,8 @@ impl WorldShape {
         let level_maps = program.content.tile_names.clone();
         let offer_types = program
             .image_readers
-            .iter()
-            .filter(|&(&(kind, _), _)| kind == crate::data::image::ValueKind::Offer)
-            .map(|(&(_, schema), &(_, name, _))| {
-                (schema, crate::names::presented(name).into_owned())
-            })
+            .offers()
+            .map(|(schema, name)| (schema, crate::names::presented(name).into_owned()))
             .collect();
         Self {
             epoch,

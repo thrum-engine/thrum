@@ -214,7 +214,7 @@ impl RuleTrace {
                 .state
                 .commands
                 .iter()
-                .filter(|m| sig.1.iter().any(|reader| reader.kind == m.kind()))
+                .filter(|m| sig.1.iter().any(|reader| reader.kind() == m.kind()))
                 .map(|m| {
                     (
                         m.send_identity(),

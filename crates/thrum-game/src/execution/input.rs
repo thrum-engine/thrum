@@ -276,9 +276,6 @@ unsafe impl<T: Command> Param for Commands<'_, T> {
     fn describe(name: &str, list: &mut ParameterList) {
         list.0.include_data::<T>();
         list.writer::<CommandRead<T>>(name);
-        list.0.2.push(crate::data::image::ValueReader::of::<T>(
-            crate::data::image::ValueKind::Command,
-        ));
         list.0.1.push(CommandReader::of::<T>());
     }
 
@@ -334,9 +331,7 @@ unsafe impl<T: Data> Param for Offers<'_, T> {
     fn describe(name: &str, list: &mut ParameterList) {
         list.0.include_data::<T>();
         list.writer::<OfferBook>(name);
-        list.0.2.push(crate::data::image::ValueReader::of::<T>(
-            crate::data::image::ValueKind::Offer,
-        ));
+        list.0.2.push(crate::data::image::ValueReader::of::<T>());
     }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
         let world = &context.candidate.state;

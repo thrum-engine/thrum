@@ -140,6 +140,7 @@ impl Parameter {
 pub(crate) struct Signature(
     pub(crate) Vec<Parameter>,
     pub(crate) Vec<crate::input::command::CommandReader>,
+    // Offers only. The command registration already owns its image reader.
     pub(crate) Vec<crate::data::image::ValueReader>,
     // The exported SDK must also provide types used outside component columns.
     bool,

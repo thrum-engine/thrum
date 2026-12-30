@@ -83,7 +83,10 @@ impl Program {
                 providers.extend(scenes[scene].resources.iter().map(|value| value.id()));
                 for (name, signature) in step.signatures() {
                     signature.validate(name, &providers, Some(&names.0[scene]))?;
-                    let readers = signature.1.iter().map(|reader| reader.kind);
+                    let readers = signature
+                        .1
+                        .iter()
+                        .map(crate::input::command::CommandReader::kind);
                     scenes[scene].commands.extend(readers);
                     let steps = &mut scenes[scene].steps;
                     steps[0] |= name == crate::definition::steps::STEP_NAME;
@@ -281,7 +284,7 @@ impl Program {
                         .signature
                         .1
                         .iter()
-                        .map(|reader| (*phase, reader.kind))
+                        .map(|reader| (*phase, reader.kind()))
                 })
                 .collect();
             let controls = Self::schedule_players(
@@ -451,15 +454,12 @@ impl Program {
                 .flat_map(Step::signatures)
                 .flat_map(|(rule, signature)| signature.1.iter().map(move |reader| (rule, reader))),
         )?;
-        let image_readers = main
+        let offers = main
             .iter()
             .flat_map(Step::signatures)
-            .flat_map(|(_, signature)| &signature.2)
-            .map(|reader| {
-                let (schema, name) = (reader.identity)(epoch);
-                ((reader.kind, schema), (reader.id, name, reader.read))
-            })
-            .collect();
+            .flat_map(|(_, signature)| &signature.2);
+        let image_readers =
+            crate::data::image::ValueReaders::compile(epoch, command_readers.images(), offers)?;
         let (slots, systems, rule_names) =
             Self::bind_schedule(main, &columns, &scenes, rules_module)?;
         Ok((

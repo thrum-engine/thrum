@@ -345,3 +345,78 @@ fn three_plain_colours_still_travel_but_excess_shader_bytes_are_refused() -> Res
     assert_eq!(replay.digest(), game.digest());
     Ok(())
 }
+
+#[test]
+fn two_command_paths_cannot_share_a_world_image_schema() {
+    fn left(scene: &mut Scene) {
+        #[derive(Command)]
+        struct Pair;
+        fn earn(mut commands: Commands<'_, Pair>, mut count: ResMut<'_, Count>) {
+            for _ in commands.read() {
+                count.0 += 1;
+            }
+        }
+        scene.rules(earn);
+    }
+    fn right(scene: &mut Scene) {
+        #[derive(Command)]
+        struct Pair;
+        fn spend(mut commands: Commands<'_, Pair>, mut count: ResMut<'_, Count>) {
+            for _ in commands.read() {
+                count.0 += 10;
+            }
+        }
+        scene.rules(spend);
+    }
+    // The full names include the function, but the schema includes only the
+    // module and declaration. A paused command must survive an image by schema.
+    let candidate = counter().scene(|scene: &mut Scene| {
+        left(scene);
+        right(scene);
+    });
+    let Err(error) = candidate.test() else {
+        panic!("a paused command could reach the other rule on resume");
+    };
+    let report = error.to_string();
+    assert!(
+        report.contains("Pair") && report.contains("world image schema"),
+        "{report}"
+    );
+}
+
+#[test]
+fn image_readers_distinguish_kinds_and_share_only_the_same_type() -> Result {
+    use crate::{
+        data::image::{ValueReader, ValueReaders},
+        ids::Epoch,
+    };
+    fn first() -> ValueReader {
+        #[derive(Command)]
+        struct Choice(u8);
+        ValueReader::of::<Choice>()
+    }
+    fn second() -> ValueReader {
+        #[derive(Command)]
+        struct Choice(u8);
+        ValueReader::of::<Choice>()
+    }
+    let one = first();
+    let two = second();
+    assert_ne!(one.id, two.id);
+    for epoch in [Epoch::Original, Epoch::Canonical] {
+        let repeated = [&one, &one];
+        let separate = [&one, &two];
+        let good = ValueReaders::compile(epoch, repeated.into_iter(), [&two].into_iter())?;
+        let (key, _) = good.offers().next().unwrap();
+        assert_eq!(good.offer(key).unwrap().0, two.id);
+        for swaps in [separate, [&two, &one]] {
+            let Err(reason) = ValueReaders::compile(epoch, std::iter::empty(), swaps.into_iter())
+            else {
+                panic!("two offers shared a schema");
+            };
+            assert!(reason.to_string().contains("Offer"), "{reason}");
+            assert!(ValueReaders::compile(epoch, swaps.into_iter(), std::iter::empty()).is_err());
+        }
+    }
+    Ok(())
+}

@@ -101,21 +101,15 @@ fn offer(
     let invalid = StateDecodeError::Invalid;
     let id: OfferId = read_data(reader)?;
     let schema = u128::decode(reader)?;
-    let &(kind, offer_type_name, _) =
-        layout
-            .readers
-            .get(&(ValueKind::Offer, schema))
-            .ok_or_else(|| {
-                if let Some(old_type) = crate::data::lookup_old_offer_type(reader, schema) {
-                    crate::data::record_image_issue(
-                        reader,
-                        format!(
-                            "open offer of type {old_type} is not registered in the rebuilt game"
-                        ),
-                    );
-                }
-                invalid
-            })?;
+    let (kind, offer_type_name) = layout.readers.offer(schema).ok_or_else(|| {
+        if let Some(old_type) = crate::data::lookup_old_offer_type(reader, schema) {
+            crate::data::record_image_issue(
+                reader,
+                format!("open offer of type {old_type} is not registered in the rebuilt game"),
+            );
+        }
+        invalid
+    })?;
     let audience = match u8::decode(reader)? {
         0 => Audience::One(read_data(reader)?),
         1 => Audience::Each,

@@ -49,7 +49,7 @@ pub(crate) fn read_value<T: Data>(
     Ok(std::sync::Arc::new(value))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ValueKind {
     Command,
     Offer,
@@ -58,17 +58,15 @@ pub(crate) enum ValueKind {
 /// One command or offer type registered by a rule before a world is built.
 #[derive(Clone, Copy)]
 pub(crate) struct ValueReader {
-    pub(crate) kind: ValueKind,
     pub(crate) id: std::any::TypeId,
     pub(crate) label: &'static str,
-    pub(crate) identity: fn(crate::ids::Epoch) -> (u128, &'static str),
-    pub(crate) read: ReadValue,
+    identity: fn(crate::ids::Epoch) -> (u128, &'static str),
+    read: ReadValue,
 }
 
 impl ValueReader {
-    pub(crate) fn of<T: Data>(kind: ValueKind) -> Self {
+    pub(crate) fn of<T: Data>() -> Self {
         Self {
-            kind,
             id: std::any::TypeId::of::<T>(),
             label: T::SCHEMA,
             identity: |epoch| {
@@ -82,8 +80,68 @@ impl ValueReader {
     }
 }
 
-pub(crate) type ValueReaders =
-    std::collections::BTreeMap<(ValueKind, u128), (std::any::TypeId, &'static str, ReadValue)>;
+struct Registered {
+    id: std::any::TypeId,
+    name: &'static str,
+    read: ReadValue,
+}
+
+/// An image carries only a kind and a schema. Repeated readers of the same
+/// type share one entry. Choosing among different types at read time would
+/// change which rule consumes a paused command or an open offer.
+pub(crate) struct ValueReaders(std::collections::BTreeMap<(ValueKind, u128), Registered>);
+
+impl ValueReaders {
+    pub(crate) fn compile<'a>(
+        epoch: crate::ids::Epoch,
+        commands: impl Iterator<Item = &'a ValueReader>,
+        offers: impl Iterator<Item = &'a ValueReader>,
+    ) -> crate::Result<Self> {
+        use std::collections::btree_map::Entry;
+        let mut table = std::collections::BTreeMap::new();
+        let commands = commands.map(|r| (ValueKind::Command, r));
+        let offers = offers.map(|r| (ValueKind::Offer, r));
+        for (kind, reader) in commands.chain(offers) {
+            let (schema, name) = (reader.identity)(epoch);
+            match table.entry((kind, schema)) {
+                Entry::Vacant(slot) => {
+                    slot.insert(Registered {
+                        id: reader.id,
+                        name,
+                        read: reader.read,
+                    });
+                }
+                Entry::Occupied(slot) if slot.get().id == reader.id => {}
+                Entry::Occupied(_) => {
+                    return Err(crate::Error::invalid(
+                        name,
+                        format!(
+                            "two {kind:?} types have the same world image schema. Give them distinct names or modules."
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(Self(table))
+    }
+
+    pub(crate) fn offer(&self, schema: u128) -> Option<(std::any::TypeId, &'static str)> {
+        self.0
+            .get(&(ValueKind::Offer, schema))
+            .map(|reader| (reader.id, reader.name))
+    }
+
+    pub(crate) fn offers(&self) -> impl Iterator<Item = (u128, &'static str)> + '_ {
+        self.0.iter().filter_map(|(&(kind, schema), reader)| {
+            (kind == ValueKind::Offer).then_some((schema, reader.name))
+        })
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(crate) fn keys(&self) -> impl ExactSizeIterator<Item = &(ValueKind, u128)> {
+        self.0.keys()
+    }
+}
 
 pub(crate) fn registered(
     readers: &ValueReaders,
@@ -92,8 +150,9 @@ pub(crate) fn registered(
     schema: u128,
     reader: &mut StateReader<'_>,
 ) -> Result<super::value::ValueRef, StateDecodeError> {
-    let (_, name, read) = readers
+    let entry = readers
+        .0
         .get(&(kind, schema))
         .ok_or(StateDecodeError::Invalid)?;
-    read(reader, content, Some((*name).to_owned()))
+    (entry.read)(reader, content, Some(entry.name.to_owned()))
 }
