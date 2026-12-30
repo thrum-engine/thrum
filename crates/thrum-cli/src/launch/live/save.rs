@@ -14,16 +14,14 @@ pub(super) fn prepare<'a>(
     project: &Cargo<'_>,
     changes: &mut changes::Changes,
     accepted: &changes::Edition,
-    code_unconfirmed: bool,
+    unconfirmed: &super::Unconfirmed,
     admit: impl FnOnce() -> MutexGuard<'a, ()>,
 ) -> Result<Prepared> {
     changes.retarget(project)?;
     let keep_records = accepted.records.is_some();
     let mut next = changes.read(keep_records)?;
-    let first = next.since(accepted);
-    // A late reply can leave the host on a different program even
-    // when a revert exactly matches the last confirmed source.
-    let mut needs_build = first.code || code_unconfirmed;
+    let first = unconfirmed.plan(next.since(accepted));
+    let mut needs_build = first.code;
     let scenery = project.directory.join(catalog::SCENERY);
     let held = first
         .world
@@ -49,7 +47,7 @@ pub(super) fn prepare<'a>(
 
     // Reading the refreshed edition consumes saves that arrived while
     // acquiring the catalog lock. Promote every input in that edition.
-    let mut plan = next.since(accepted);
+    let mut plan = unconfirmed.plan(next.since(accepted));
     plan.code |= needs_build;
     Ok(Prepared {
         next,
@@ -110,7 +108,11 @@ mod tests {
                 let mut changes = changes::Changes::new(&project).unwrap();
                 let prior = changes.read(false).unwrap();
                 place(2.0);
-                let update = prepare(&project, &mut changes, &prior, unconfirmed, || {
+                let mut pending = super::super::Unconfirmed::default();
+                if unconfirmed {
+                    pending.sent(super::super::Write::Program);
+                }
+                let update = prepare(&project, &mut changes, &prior, &pending, || {
                     if edit {
                         fs::write(&source, "pub const SPEED:u8=2;").unwrap();
                     }

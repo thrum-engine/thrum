@@ -2,6 +2,7 @@
 //! The fixture records subprocesses and refuses at compile, so these assertions
 //! include admission, locking, invalidation and errors without a nested game build.
 
+mod receipt;
 mod split;
 mod web;
 use super::version_match::Scratch;
@@ -550,6 +551,26 @@ fn cpu_peer_with_limit(
                 // Each build of the game sails one knot faster than the last, once it has sailed.
                 "world" => json!({"digest":((tick - 19) * (saves + 1)).to_string(),"entities":{},
                     "resources":{"game::Helm":{"at":19 + (tick - 19) * (saves + 1)}}}),
+                "reload_shader" if base.join("refuse-shader").exists() => {
+                    writeln!(
+                        game.get_mut(),
+                        "{}",
+                        json!({"id":id,"tick":19,"error":"the renderer refused the hook"})
+                    )
+                    .expect("send shader refusal");
+                    line.clear();
+                    continue;
+                }
+                "reload_shader" if base.join("installed-hook").exists() => {
+                    fs::write(
+                        base.join("installed-hook"),
+                        message["shaders"]["sea"]
+                            .as_str()
+                            .expect("delivered shader"),
+                    )
+                    .expect("record installed shader");
+                    json!({"world":"kept"})
+                }
                 "reload_content" => {
                     if fs::read_to_string(base.join("assets/content/tide.ron"))
                         .expect("read live tuning")
@@ -563,6 +584,13 @@ fn cpu_peer_with_limit(
                         .expect("send content refusal");
                         line.clear();
                         continue;
+                    }
+                    if base.join("installed-tide").exists() {
+                        fs::copy(
+                            base.join("assets/content/tide.ron"),
+                            base.join("installed-tide"),
+                        )
+                        .expect("record installed data");
                     }
                     recording = "image";
                     json!({"kept_world":true})

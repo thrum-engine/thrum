@@ -34,7 +34,7 @@ impl AgentGame {
         if web != (command.mode == Mode::Web) {
             return Ok(None);
         }
-        if self.code_unconfirmed {
+        if self.unconfirmed.any() {
             return Err("Confirm the running game with a successful reload before tracing a private replay.".into());
         }
         let session = Session::new(&self.session.0)?;
@@ -86,7 +86,7 @@ impl AgentGame {
             tools,
             watch: std::sync::Arc::clone(&self.watch),
             native: None,
-            code_unconfirmed: false,
+            unconfirmed: super::Unconfirmed::default(),
             session,
             slots: None,
             live: None,

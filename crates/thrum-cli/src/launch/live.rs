@@ -1,5 +1,6 @@
 //! One admission and promotion path for an explicitly reloaded MCP game
 //! and the automatic watcher in thrum run.
+mod receipt;
 mod replay;
 mod save;
 
@@ -10,6 +11,8 @@ use crate::{
     rules::{Cargo, CheckedBy, warm},
     tools_page::Bridge,
 };
+pub(super) use receipt::Unconfirmed;
+use receipt::Write;
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
@@ -92,7 +95,7 @@ impl Live {
         }
         self.started = started;
         // It waits for a correction, which may be the code that it has.
-        host.code_unconfirmed = true;
+        host.unconfirmed.sent(Write::Program);
         if let Some(program) = &host.program {
             program.connected()?;
         }
@@ -143,7 +146,7 @@ impl Live {
             &project,
             &mut self.changes,
             &self.accepted,
-            host.code_unconfirmed,
+            &host.unconfirmed,
             || watch.admission(),
         )?;
         let cargo = Cargo {
@@ -212,7 +215,7 @@ impl Live {
         }
         self.drawn = generation;
         self.accepted = next;
-        host.code_unconfirmed = false;
+        host.unconfirmed.confirmed();
         Ok(reply)
     }
 }
@@ -242,7 +245,9 @@ fn promote_code(
         let outcome = server.promote(&host.tools.bridge, cargo, &built.built, &built.pass);
         // Hidden validation can refuse the bundle before a switch. Once it
         // is served, a lost reply can leave the tab running this generation.
-        host.code_unconfirmed |= server.serving(number);
+        if server.serving(number) {
+            host.unconfirmed.sent(Write::Program);
+        }
         let reply = outcome?;
         super::web::tell_prints(cargo, &host.tools.bridge)?;
         built.accepted(cargo)?;
@@ -284,14 +289,7 @@ fn promote_code(
             // The saved code itself hangs as it starts, so the game stays with what it had.
             program.free()?;
         }
-        if let Ok(refused) = &answer
-            && refused.get("error").is_some()
-        {
-            // A definite refusal leaves the previous program in place.
-            return Err(refused.to_string().into());
-        }
-        host.code_unconfirmed = true;
-        let reply = answer?["result"].clone();
+        let reply = host.unconfirmed.reply(Write::Program, answer)?;
         program.runs(library);
         reply
     } else {
@@ -299,7 +297,7 @@ fn promote_code(
         // its entry before closing the current window or offscreen host.
         mac_reload::preflight(cargo, &host.session, &built.built, &built.pass)?;
         built.accepted(cargo)?;
-        host.code_unconfirmed = true;
+        host.unconfirmed.sent(Write::Program);
         host.native = None;
         drop(host.program.take());
         let entry = host.session.0.join("entry");
@@ -343,7 +341,7 @@ fn promote_code(
 }
 
 fn promote_data(
-    host: &AgentGame,
+    host: &mut AgentGame,
     base: &std::path::Path,
     plan: &changes::Plan,
     native_shaders: &mut Option<Value>,
@@ -364,25 +362,45 @@ fn promote_data(
     let waiting = host.web.is_some() && !bridge.page_ready();
     let mut reply = Value::Null;
     if plan.content {
-        if let Some(server) = &host.web {
-            reply = server.refresh_content(base, bridge, waiting)?;
+        let write = if plan.world {
+            Write::World
         } else {
-            reply = request(bridge, json!({"request":"reload_content"}))?;
-        }
+            Write::Content
+        };
+        let mut notify = || {
+            if waiting {
+                host.unconfirmed.sent(write);
+                Ok(Value::Null)
+            } else {
+                host.unconfirmed
+                    .request(write, bridge, json!({"request":"reload_content"}))
+            }
+        };
+        reply = if let Some(server) = &host.web {
+            server.refresh_content(base, notify)?
+        } else {
+            notify()?
+        };
     }
     if let Some(shaders) = shaders {
         if !waiting {
-            request(bridge, json!({"request":"reload_shader","shaders":shaders}))?;
+            host.unconfirmed.request(
+                Write::Shaders,
+                bridge,
+                json!({"request":"reload_shader","shaders":shaders}),
+            )?;
         }
         if let Some(server) = &host.web {
             server.store_shaders(&shaders)?;
+            host.unconfirmed.sent(Write::Shaders);
         } else {
             *native_shaders = Some(serde_json::to_value(shaders)?);
         }
     }
     if let Some(effects) = effects {
         if !waiting {
-            reply = request(
+            reply = host.unconfirmed.request(
+                Write::Effects,
                 bridge,
                 json!({"request":"reload_effects","effects":effects}),
             )?;
@@ -542,7 +560,7 @@ impl AgentGame {
     pub(crate) fn save_waits(&self) -> bool {
         self.live.as_ref().is_some_and(|live| {
             let published = changes::Check::Published;
-            live.changes.verify(&live.accepted, published).is_err()
+            self.unconfirmed.any() || live.changes.verify(&live.accepted, published).is_err()
         })
     }
 
@@ -550,14 +568,14 @@ impl AgentGame {
         let Some(mut live) = self.live.take() else {
             return refusal("this session cannot reload a solo game");
         };
-        let was_unconfirmed = self.code_unconfirmed;
+        let was_unconfirmed = self.unconfirmed.any();
         let result = live
             .promote(self)
             .and_then(|reply| self.reload_engine_shaders(reply));
         self.live = Some(live);
         result.unwrap_or_else(|error| {
             let mut item = refusal(&error.to_string());
-            if self.code_unconfirmed {
+            if self.unconfirmed.any() {
                 if !was_unconfirmed {
                     item["error_code"] = "reload-unconfirmed".into();
                 }

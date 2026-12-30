@@ -81,8 +81,7 @@ impl Server {
     pub(in crate::launch) fn refresh_content(
         &self,
         base: &Path,
-        bridge: &Bridge,
-        waiting: bool,
+        notify: impl FnOnce() -> Result<Value>,
     ) -> Result<Value> {
         let (root, previous) = {
             let edition = self.edition.lock().expect("game server edition");
@@ -90,10 +89,7 @@ impl Server {
             write_content(base, &edition.root)?;
             (edition.root.clone(), previous)
         };
-        if waiting {
-            return Ok(Value::Null);
-        }
-        match live::request(bridge, json!({"request":"reload_content"})) {
+        match notify() {
             Ok(reply) => Ok(reply),
             Err(error) => {
                 // A tab opened after the refusal must still get the last

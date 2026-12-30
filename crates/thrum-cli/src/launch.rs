@@ -210,9 +210,9 @@ pub(super) struct AgentGame {
     pub(super) tools: tools_page::Server,
     watch: std::sync::Arc<catalog::AssetWatch>,
     native: Option<mac_reload::MacParts>,
-    // The host or browser can install code before we receive its confirmation.
-    // Until a complete receipt, never infer what is running from disk.
-    code_unconfirmed: bool,
+    // The host or browser can install a write before we receive the
+    // complete receipt. Until then, disk cannot say what is running.
+    unconfirmed: live::Unconfirmed,
     session: Session,
     /// Where this game keeps its saves, where the tool chose it.
     slots: Option<PathBuf>,
@@ -482,7 +482,7 @@ fn launch_game(
         tools,
         watch: std::sync::Arc::new(watch),
         native: native_parts,
-        code_unconfirmed: false,
+        unconfirmed: live::Unconfirmed::default(),
         session,
         slots,
         live,
