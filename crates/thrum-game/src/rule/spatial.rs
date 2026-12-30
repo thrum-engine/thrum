@@ -1,14 +1,14 @@
 //! Prepare read-only spatial parameters. Only the adapter knows the
 //! candidate, its rule bindings, and the scene's explicit membership.
 
-use thrum_core::sim::WorldRead;
+use thrum_core::{Handle, sim::WorldRead};
 
 use super::{
     access::{Bindings, Parameter},
     params::{Context, Param, ParameterList, ReadContext, ReadOnly},
 };
 use crate::{
-    Result, Space2d,
+    Entity, Result, Space2d,
     entity::family::Tree,
     space::{Input as Input2d, SpaceLoan},
 };
@@ -17,6 +17,17 @@ use crate::{
     Space3d,
     space3d::{Input, Space3dLoan},
 };
+
+/// A scene can start while the previous scene's entities still occupy the world.
+/// In that interval a rule must see only the entering scene's explicit members.
+fn scene_subset<'a>(
+    context: &'a ReadContext<'_>,
+    world: &WorldRead<'_>,
+) -> Option<&'a [(Entity, Handle)]> {
+    let candidate = context.candidate;
+    (candidate.entities_valid && !candidate.lists_world(world))
+        .then_some(context.entities.as_slice())
+}
 
 impl Bindings {
     pub(crate) fn spatial2d<'a>(&'a self, world: &'a WorldRead<'_>, tree: &'a Tree) -> Input2d<'a> {
@@ -46,7 +57,6 @@ unsafe impl Param for Space2d<'_> {
         *state = SpaceLoan::default();
         let world = context.world.expect("space snapshot before rule loans");
         let candidate = context.candidate;
-        debug_assert!(candidate.lists_world(world));
         let input = context
             .bindings
             .spatial2d(world, &candidate.state.hierarchy.tree);
@@ -54,6 +64,7 @@ unsafe impl Param for Space2d<'_> {
         *state = SpaceLoan::read(
             &mut rows,
             input,
+            scene_subset(context, world),
             candidate.state.environment.space_cell.unwrap_or_default(),
             candidate.state.environment.level_built.0.collision(),
             context.tick.dt(),
@@ -92,10 +103,6 @@ unsafe impl Param for Space3d<'_> {
         *state = Space3dLoan::default();
         let world = context.world.expect("space snapshot before rule loans");
         let candidate = context.candidate;
-        // A scene can start while the previous scene's entities still
-        // occupy the world. The scene's explicit list wins then.
-        let subset = (candidate.entities_valid && !candidate.lists_world(world))
-            .then_some(context.entities.as_slice());
         let input = context
             .bindings
             .spatial3d(world, &candidate.state.hierarchy.tree);
@@ -103,7 +110,7 @@ unsafe impl Param for Space3d<'_> {
         *state = Space3dLoan::read(
             &mut rows,
             input,
-            subset,
+            scene_subset(context, world),
             candidate.state.environment.level3d.collision(),
             context.tick.dt(),
             candidate.refusals(),

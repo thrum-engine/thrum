@@ -2,8 +2,8 @@
 
 use thrum_render::hook::HookValue;
 
-impl From<&crate::frame::shader::ShaderEntry> for HookValue<'static> {
-    fn from(entry: &crate::frame::shader::ShaderEntry) -> Self {
+impl From<&crate::definition::shader::ShaderEntry> for HookValue<'static> {
+    fn from(entry: &crate::definition::shader::ShaderEntry) -> Self {
         Self {
             name: entry.field,
             components: entry.components,

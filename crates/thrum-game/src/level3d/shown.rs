@@ -36,7 +36,7 @@ impl Held {
     /// the box around it is not known.
     #[cfg(thrum_play)]
     pub(crate) fn shapes(&self) -> impl Iterator<Item = super::Placed> {
-        use crate::frame::model::Solid::Asset;
+        use crate::definition::model::Solid::Asset;
         self.drawn().filter_map(|(_, drawn)| match drawn {
             Drawn::Model(model, pose) if !matches!(model.solid, Asset(_)) => {
                 Some(super::Placed::new(model, pose))

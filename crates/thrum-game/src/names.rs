@@ -31,7 +31,98 @@ pub(crate) fn engine(name: &str) -> bool {
 /// when its type appears inside another type. Keep both paths qualified
 /// as a game spells them. The type's schema has its own explicit origin.
 const MOVED: &[(&str, &str)] = &[
-    ("thrum::observation::Place", "thrum::sketch::Place"),
+    (
+        "thrum::definition::model::Model",
+        "thrum::frame::model::Model",
+    ),
+    (
+        "thrum::definition::model::Solid",
+        "thrum::frame::model::Solid",
+    ),
+    (
+        "thrum::definition::model::shape::Form",
+        "thrum::frame::model::shape::Form",
+    ),
+    (
+        "thrum::definition::model::shape::Asked",
+        "thrum::frame::model::shape::Asked",
+    ),
+    (
+        "thrum::definition::model::shape::Shape",
+        "thrum::frame::model::shape::Shape",
+    ),
+    (
+        "thrum::definition::model::shape::Made",
+        "thrum::frame::model::shape::Made",
+    ),
+    (
+        "thrum::definition::model::shape::Stance",
+        "thrum::frame::model::shape::Stance",
+    ),
+    (
+        "thrum::definition::model::shape::build::Section",
+        "thrum::frame::model::shape::build::Section",
+    ),
+    (
+        "thrum::definition::model::shape::build::Turned",
+        "thrum::frame::model::shape::build::Turned",
+    ),
+    (
+        "thrum::definition::model::shape::build::Built",
+        "thrum::frame::model::shape::build::Built",
+    ),
+    (
+        "thrum::definition::model::shape::construct::Cut",
+        "thrum::frame::model::shape::Cut",
+    ),
+    (
+        "thrum::definition::model::shape::construct::SurfaceCuts",
+        "thrum::frame::model::shape::SurfaceCuts",
+    ),
+    (
+        "thrum::definition::material::Material",
+        "thrum::frame::model::Material",
+    ),
+    (
+        "thrum::definition::material::Laid",
+        "thrum::frame::model::surface::Laid",
+    ),
+    (
+        "thrum::definition::material::Cover",
+        "thrum::frame::model::surface::Cover",
+    ),
+    (
+        "thrum::definition::material::Pattern",
+        "thrum::frame::model::surface::Pattern",
+    ),
+    (
+        "thrum::definition::material::Under",
+        "thrum::frame::model::surface::Under",
+    ),
+    (
+        "thrum::definition::material::shade::Shade",
+        "thrum::frame::model::shade::Shade",
+    ),
+    (
+        "thrum::definition::material::shade::Given",
+        "thrum::frame::model::shade::Given",
+    ),
+    (
+        "thrum::definition::shader::ShaderAsset",
+        "thrum::scene::ShaderAsset",
+    ),
+    (
+        "thrum::definition::shader::ShaderInput",
+        "thrum::frame::shader::ShaderInput",
+    ),
+    (
+        "thrum::definition::shader::ShaderInputs",
+        "thrum::frame::shader::ShaderInputs",
+    ),
+    (
+        "thrum::definition::shader::ShaderEntry",
+        "thrum::frame::shader::ShaderEntry",
+    ),
     (
         "thrum::definition::picture::SpriteAsset",
         "thrum::frame::look::SpriteAsset",
@@ -108,6 +199,7 @@ const MOVED: &[(&str, &str)] = &[
         "thrum::definition::clip::geometry::ModelAsset",
         "thrum::frame::model::asset::geometry::ModelAsset",
     ),
+    ("thrum::observation::Place", "thrum::sketch::Place"),
     ("thrum::ids::entity::Entity", "thrum::entity::Entity"),
     ("thrum::player::identity::Player", "thrum::player::Player"),
     ("thrum::number::Rect", "thrum::space::Rect"),

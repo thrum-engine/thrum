@@ -7,7 +7,7 @@ use serde::Deserialize;
 use crate::{
     ClipAsset, Error, Model, ModelAsset, ModelClip, Result, Sprite, SpriteAsset,
     data::{Stored, schema_id},
-    frame::model::Solid,
+    definition::model::Solid,
     prefab::Prepared,
     rule::access::Column,
 };

@@ -1,5 +1,5 @@
 //! The surface shader that a material wears, and the values that one thing has of its own.
-use crate::{Data, Material, Num, ShaderAsset, ShaderInput, frame::shader::key};
+use crate::{Data, Num, ShaderInput, definition::shader::key};
 
 /// The most values that one thing has of its own.
 pub(crate) const OWN: usize = 4;
@@ -65,41 +65,6 @@ impl Shade {
 }
 
 /// Surfaces that one of the game's own files makes.
-impl Material {
-    /// Hand the surface to one of the game's own shader files, whose `shade_surface` gets this material at
-    /// each point and gives back what the scene lights: its colour, relief, roughness, metal and glow, and
-    /// whether the point is there at all. It works on every shape, on models from files and on the ground.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// # mod art { pub const LAVA: thrum::ShaderAsset = thrum::ShaderAsset::new("lava"); }
-    /// let _pool = Model::cuboid(6, 0.2, 6).material(Material::stone(Color::GREY).shaded(art::LAVA));
-    /// ```
-    #[must_use]
-    pub fn shaded(mut self, shader: ShaderAsset) -> Self {
-        self.cover.shade = Some(Shade::new(shader.0).over(self.cover.shade));
-        self
-    }
-
-    /// Give one `f32` field of a surface shader's `Inputs` a value for the things of this material alone, up
-    /// to four of them. What it does not name has the value of `Screen<ShaderInputs>`, which every thing
-    /// shares. A material that wears another shader wears the field's from here on.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// # mod art {
-    /// #     pub const DISSOLVE: thrum::ShaderAsset = thrum::ShaderAsset::new("dissolve");
-    /// #     pub mod dissolve { pub const GONE: thrum::ShaderInput<f32> = thrum::__derive::shader_input("dissolve", "gone"); }
-    /// # }
-    /// let _half_gone = Material::brick(Color::RED).shaded(art::DISSOLVE).with(art::dissolve::GONE, 0.5);
-    /// ```
-    #[must_use]
-    pub fn with(mut self, input: ShaderInput<f32>, value: impl Into<Num>) -> Self {
-        self.cover.shade = Some(Shade::of(input, value.into()).over(self.cover.shade));
-        self
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +74,7 @@ mod tests {
         data::{DataReader, DataWriter},
         num,
     };
+    use crate::{Material, ShaderAsset};
     use thrum_core::profile::{StateBytes, StateReader};
 
     const DISSOLVE: ShaderAsset = ShaderAsset::new("dissolve");

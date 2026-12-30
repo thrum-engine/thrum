@@ -3,7 +3,11 @@ use std::collections::HashMap;
 use super::*;
 use thrum_core::profile::{StateBytes, StateDecode, StateEncode, StateReader};
 
-use crate::{Material, data::Stored};
+use crate::{
+    Material,
+    data::Stored,
+    definition::model::{Model, Solid},
+};
 
 /// Every way to make a shape, with one of each that its words change.
 fn all() -> Vec<Model> {

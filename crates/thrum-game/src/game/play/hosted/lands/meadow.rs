@@ -7,7 +7,7 @@ use thrum_render::extract::SourceTick;
 
 use crate::{
     Entity, Model, Num, Transform3d, Vec3, Weather,
-    frame::model::Solid,
+    definition::model::Solid,
     game::models::ShownAs,
     level3d::{Grown, Placed, SoilAsset},
     weather,

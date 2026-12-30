@@ -9,17 +9,9 @@ use thrum_render::frame::{FrameWorker, SendFault};
 
 use crate::{
     Error, Result,
-    game::{TestGame, WorldRun, admission::Admission},
-    run::input::{AdmittedInput, TickInputs},
-    runtime::{CommitPolicy, TripOutputs},
+    game::{TestGame, admission::Admission, seat::Borrower, session::Trip},
+    run::input::TickInputs,
 };
-
-struct Trip {
-    world: Box<WorldRun>,
-    input: Box<TickInputs>,
-    policy: CommitPolicy,
-    outputs: TripOutputs,
-}
 
 struct Return {
     trip: Trip,
@@ -29,10 +21,7 @@ struct Return {
 
 fn execute(mut trip: Trip) -> Return {
     let start = Instant::now();
-    let result = AdmittedInput::check(&trip.input).and_then(|input| {
-        trip.world
-            .advance(input, true, trip.policy, &mut trip.outputs)
-    });
+    let result = trip.execute();
     Return {
         trip,
         result,
@@ -42,6 +31,7 @@ fn execute(mut trip: Trip) -> Return {
 
 pub(super) struct RulesWorker {
     lane: FrameWorker<Trip, Return>,
+    borrower: Borrower,
     input: Option<Box<TickInputs>>,
     pending: Option<Admission>,
 }
@@ -50,6 +40,7 @@ impl RulesWorker {
     pub(super) fn open() -> std::io::Result<Self> {
         let mut policy = thrum_core::sim::FrameThread::default();
         Ok(Self {
+            borrower: Borrower::default(),
             lane: FrameWorker::start(
                 "thrum-rules",
                 move |trip| {
@@ -70,22 +61,14 @@ impl RulesWorker {
     /// The request is flushed before the worker can take it. The original
     /// stays available for restore fallback and settlement by the session.
     pub(super) fn send(&mut self, game: &mut TestGame) -> Result {
-        if self.busy() {
+        if self.busy() || game.session.local().is_none() {
             return Err(Error::invalid("rules", "a tick is already in flight"));
         }
         game.session.world_mut().prepare_worker_publication();
         game.prepare_lent_display();
         let admission = game.admit_tick()?;
-        let session = &mut game.session;
-        let mut input = self.input.take().expect("one free input per idle worker");
-        input.as_mut().clone_from(&session.controls().inputs);
-        let (world, outputs) = session.lend();
-        let trip = Trip {
-            world,
-            input,
-            policy: admission.policy,
-            outputs,
-        };
+        let input = self.input.take().expect("one free input per idle worker");
+        let trip = game.session.lend(&self.borrower, input, admission.policy);
         match self.lane.try_send(trip) {
             Ok(()) => {
                 self.pending = Some(admission);
@@ -99,6 +82,10 @@ impl RulesWorker {
     }
 
     pub(super) fn poll(&mut self, game: &mut TestGame) -> Result<Option<Duration>> {
+        // Check before consuming either the reply or its recording admission.
+        if self.busy() && !game.session.awaits(&self.borrower) {
+            return Err(Error::invalid("rules", "this trip belongs to another game"));
+        }
         let Some(reply) = self.lane.try_recv() else {
             if self.busy() && self.lane.is_closed() {
                 return Err(Error::invalid(
@@ -123,8 +110,7 @@ impl RulesWorker {
             result,
             elapsed,
         } = returned;
-        self.input = Some(trip.input);
-        game.session.receive(trip.world, trip.outputs);
+        self.input = Some(game.session.receive(trip));
         game.settle_tick(admission, result)?;
         game.settle_lent_display()?;
         Ok(elapsed)
@@ -176,6 +162,44 @@ impl Pace {
 mod tests {
     use super::*;
     use crate::{Game, Scene};
+
+    #[test]
+    fn only_the_borrowing_session_may_collect_a_rules_trip() -> Result {
+        let template = || Game::new("Two lanes").scene(|_: &mut Scene| {}).test();
+        let mut first = template()?;
+        let mut second = template()?;
+        first.step()?;
+        let mut a = RulesWorker::open().unwrap();
+        let mut b = RulesWorker::open().unwrap();
+        a.send(&mut first)?;
+        assert!(
+            b.send(&mut first).is_err(),
+            "a second lane cannot take an absent world"
+        );
+        b.send(&mut second)?;
+        let start = Instant::now();
+        let wrong = loop {
+            let answer = a.poll(&mut second);
+            if !matches!(answer, Ok(None)) {
+                break answer;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::yield_now();
+        };
+        assert!(
+            wrong.is_err() && a.busy() && b.busy(),
+            "a foreign poll returned {wrong:?} and left the second game at published tick {}",
+            second.published_view().tick()
+        );
+        for (lane, home, tick) in [(&mut b, &mut second, 1), (&mut a, &mut first, 2)] {
+            while lane.poll(home)?.is_none() {
+                assert!(start.elapsed() < Duration::from_secs(10));
+                std::thread::yield_now();
+            }
+            assert_eq!(home.published_view().tick(), tick);
+        }
+        Ok(())
+    }
 
     #[test]
     fn one_worker_keeps_one_world_across_ticks_and_a_display_can_read_the_other_endpoint() -> Result

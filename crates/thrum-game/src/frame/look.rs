@@ -7,9 +7,7 @@ use crate::{Entity, Seconds, Vec2, ids::location::Made};
 use super::{EventCursor, FrameArgument, FrameContext};
 
 pub(crate) use crate::definition::picture::opacity;
-pub use crate::definition::picture::{
-    ClipAsset, Color, EffectAsset, Shape2d, SoundAsset, Sprite, SpriteAsset, TileAsset, TilesAsset,
-};
+use crate::{ClipAsset, Color, EffectAsset, Sprite, SpriteAsset};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Playing {

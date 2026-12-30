@@ -16,7 +16,7 @@ use thrum_asset_gpu::{
 use thrum_render::{contribution::FeaturePlace, extract::SourceTick, synthetic::SyntheticMesh};
 
 use super::super::{super::hosted_assets::AssetReader, lands, made, meshes::Mesh, props, solids};
-use crate::{LevelPiece, Model, Pose3d, Transform3d, frame::model::Solid, level3d};
+use crate::{LevelPiece, Model, Pose3d, Transform3d, definition::model::Solid, level3d};
 
 /// The plants that a picture shows.
 pub(super) struct Woods {

@@ -88,6 +88,13 @@ mod weather;
 pub use choice::Choice;
 pub use content::{Content, ContentType, Id, test_id};
 pub use data::{Component, Data, Event, PhaseType, Resource, SceneType};
+pub use definition::clip::{ModelAsset, ModelClip, Play};
+pub use definition::material::Material;
+pub use definition::model::Model;
+pub use definition::picture::{
+    ClipAsset, Color, EffectAsset, Shape2d, Sprite, SpriteAsset, TileAsset, TilesAsset,
+};
+pub use definition::shader::{ShaderAsset, ShaderInput, ShaderInputs, ShaderValue};
 #[cfg(not(thrum_flat))]
 pub use doors3d::{Door3d, DoorUse, DoorUsed3d, Doors3d};
 pub use entity::Entity;
@@ -111,16 +118,12 @@ pub use frame::kick::{Kick, KickParts, Spring};
 pub use frame::lens::Lens;
 pub use frame::light::{Light2d, LightCone, LightDraw, LightLook, Lighting2d, ShownLight};
 pub use frame::light3d::{Light3d, LightLook3d, ShownLight3d};
-pub use frame::look::{
-    BurstDraw, ClipAsset, Color, Draw2d, DrawnSprite, EffectAsset, Shape2d, Shown, ShownSprite,
-    Sprite, SpriteAsset, SpriteDraw, SpriteLook, TileAsset, TilesAsset,
-};
-pub use frame::model::{Material, Model, ModelAsset, ModelClip, ModelLook, Play, ShownModel};
+pub use frame::look::{BurstDraw, Draw2d, DrawnSprite, Shown, ShownSprite, SpriteDraw, SpriteLook};
+pub use frame::model::{ModelLook, ShownModel};
 pub use frame::outline::Outlines;
 pub use frame::particle::deep::DrawnParticle3d;
 pub use frame::particle::{DrawnParticle, EmitDraw};
 pub use frame::rendering::{Contact, Edges, GivesWay, Look, WaterDetail, WeatherDetail};
-pub use frame::shader::{ShaderInput, ShaderInputs, ShaderValue};
 pub use frame::shape::{DrawnShape, DrawnShapeKind, LineDraw, RingDraw, ShapeDraw};
 pub use frame::sky::{Below, Ground, Sky};
 pub use frame::spot::Spot3d;
@@ -182,9 +185,7 @@ pub use rule::query::{
 pub use rule::{ConfiguredRules, Rules, Scheduling};
 pub use run::edits::family::Family;
 pub use run::edits::{Attach, Detach, Entities, Reparenting};
-pub use scene::{
-    HitStop, Phase, PhaseBlock, PhaseMut, PlayerLine, Scene, SceneCamera, Scenes, ShaderAsset,
-};
+pub use scene::{HitStop, Phase, PhaseBlock, PhaseMut, PlayerLine, Scene, SceneCamera, Scenes};
 pub use settings::Settings;
 pub use sound::{
     Acoustics, Audio, HEARD_WITHIN, Mix, Music, MusicAsset, MusicLayer, PlaySound, PlayedSound,
@@ -486,10 +487,10 @@ pub mod __derive {
         Catalog as ContentCatalog, ContentField, ContentFields, ContentInput, ContentShape,
         FieldCheck, IdDeclaration, ValidateContent, written,
     };
+    pub use crate::definition::shader::shader_input;
     #[cfg(feature = "dev")]
     #[cfg_attr(docsrs, doc(cfg(feature = "dev")))]
     pub use crate::dev::{ActionEdit, FieldValue, field_unknown, fields_value, variants_shape};
-    pub use crate::frame::shader::shader_input;
     pub use crate::level::{GlyphSpawn, TileSpawn};
     pub use crate::rule::{PhaseSelection, RuleShape};
     pub use crate::save::kept::Respawn;

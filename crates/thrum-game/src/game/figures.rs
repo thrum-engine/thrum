@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{TestGame, TestScreen, assets::Assets};
 use crate::{
     ClothLook, Entity, Error, FigureLook, Model,
-    frame::model::{Name, Solid},
+    definition::{clip::Name, model::Solid},
 };
 
 mod acting;
@@ -32,8 +32,8 @@ mod tread;
 pub(crate) struct Figures {
     host: Option<Box<dyn host::Host>>,
     models: Models,
-    /// The tick last noted.
-    sampled: Option<u64>,
+    /// The publication last noted, including corrections at the same tick.
+    sampled: Option<thrum_core::sim::PublicationStamp>,
     /// The models already said to have no gaits.
     told: BTreeSet<u128>,
 }
@@ -356,39 +356,26 @@ impl super::Authority {
 impl crate::presentation::FrameDriver<'_> {
     /// Note what every figure did at the tick just committed.
     pub(super) fn sample_figures(&mut self) {
-        self.screen_mut().figures.sampled = Some(self.published().current().page.id().tick);
-        let mut found = self.all_with::<crate::Figure>();
-        found.sort_unstable_by_key(|row| row.1);
-        let sockets = if found.is_empty() {
-            Vec::new()
-        } else {
-            self.all_with::<crate::Socket>()
-        };
-        self.tell_figures(&found, &sockets);
+        let page = &self.published().current().page;
+        if self
+            .screen()
+            .figures
+            .sampled
+            .as_ref()
+            .is_some_and(|known| known.matches(page))
         {
-            let solids = if found.is_empty() {
-                Vec::new()
-            } else {
-                self.all_with::<crate::Collider3d>()
-            };
-            let fallen = if found.is_empty() {
-                Vec::new()
-            } else {
-                self.fallen()
-            };
-            self.walk_figures(&found, &solids, &sockets, &fallen);
+            return;
         }
-    }
-
-    fn fallen(&self) -> Vec<(Entity, crate::physics3d::Shown)> {
-        self.published()
-            .current()
-            .context
-            .bodies
-            .iter()
-            .filter(|f| f.shown != crate::physics3d::Shown::Up)
-            .map(|f| (Entity(f.stable), f.shown.clone()))
-            .collect()
+        let stamp = page.stamp();
+        let inputs = self.figure_inputs();
+        self.screen_mut().figures.sampled = Some(stamp);
+        self.tell_figures(inputs.figures(), inputs.sockets());
+        self.walk_figures(
+            inputs.figures(),
+            inputs.solids(),
+            inputs.sockets(),
+            inputs.fallen(),
+        );
     }
 
     fn tell_figures(

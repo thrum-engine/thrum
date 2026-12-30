@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use super::*;
-use crate::{Model, frame::model::Solid};
+use crate::{Model, definition::model::Solid};
 
 fn made(model: &Model) -> Made {
     let Solid::Made(made) = &model.solid else {

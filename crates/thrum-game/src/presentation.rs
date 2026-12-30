@@ -11,6 +11,8 @@ use crate::{
     game::save,
 };
 use std::sync::Arc;
+#[cfg(not(thrum_flat))]
+mod cast;
 mod driver;
 pub(crate) use driver::{FrameDriver, finish_sound};
 
@@ -19,6 +21,8 @@ pub(crate) struct PublishedPair {
     current: crate::runtime::PublishedWorld,
     previous: Option<crate::runtime::PublishedWorld>,
     slots: thrum_core::sim::PublicationIndex,
+    #[cfg(not(thrum_flat))]
+    cast: cast::Cast,
 }
 
 impl Presentation {
@@ -34,6 +38,8 @@ impl PublishedPair {
     pub(crate) fn new(world: crate::runtime::PublishedWorld) -> Self {
         Self {
             slots: thrum_core::sim::PublicationIndex::new(Arc::clone(&world.page)),
+            #[cfg(not(thrum_flat))]
+            cast: cast::Cast::default(),
             previous: None,
             current: world,
         }
@@ -276,6 +282,11 @@ impl Presentation {
 }
 
 impl PublishedPair {
+    #[cfg(all(test, not(thrum_flat)))]
+    pub(crate) fn figure_visits(&self) -> [usize; 3] {
+        self.cast.visits()
+    }
+
     pub(crate) fn current(&self) -> &crate::runtime::PublishedWorld {
         &self.current
     }

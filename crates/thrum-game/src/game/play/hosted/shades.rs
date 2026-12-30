@@ -16,7 +16,7 @@ use thrum_render::{
 };
 
 use super::solids::Solids;
-use crate::{Material, frame::shader::key};
+use crate::{Material, definition::shader::key};
 
 /// What a game may do to its own 3D pictures.
 #[derive(Default)]
@@ -341,7 +341,7 @@ mod tests {
     fn a_name_goes_by_the_number_the_renderer_knows_it_by() {
         for name in ["gone", "dissolve", "effects/lava", ""] {
             assert_eq!(
-                crate::frame::shader::key(name),
+                crate::definition::shader::key(name),
                 thrum_render::hook::field_key(name)
             );
         }

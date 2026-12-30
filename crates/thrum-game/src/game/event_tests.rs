@@ -530,3 +530,107 @@ fn odd_drawable_sizes_are_owned_once_in_every_layout() {
         }
     }
 }
+
+#[cfg(all(debug_assertions, not(thrum_flat)))]
+#[test]
+fn the_number_of_viewers_does_not_change_raw_figure_work() -> Result {
+    fn sample(size: u32, figures: bool) -> Result<(usize, usize)> {
+        let mut game = Game::new("One casting")
+            .max_entities(size + 8)
+            .component::<Collider3d>()
+            .scene(move |scene: &mut Scene| {
+                scene.camera(Camera3d::default());
+                scene.on_enter(move |mut entities: Entities<'_>| {
+                    for _ in 0..size {
+                        entities.spawn((Transform3d::ORIGIN,));
+                    }
+                    if figures {
+                        entities.spawn((Transform3d::ORIGIN, Figure::new()));
+                    }
+                });
+            })
+            .test()?;
+        for slot in 1..4 {
+            let mut screen = crate::frame::ViewerScreen::default();
+            screen.viewer = slot;
+            game.screens.active_mut().add_viewer(screen);
+        }
+        let current = game.session.world().latest().unwrap();
+        let before = current.columns_resolved();
+        game.sample_figures();
+        let once = current.columns_resolved();
+        game.sample_figures();
+        let twice = current.columns_resolved();
+        let visits = game.screens.active().published().figure_visits();
+        println!("membership visits {visits:?}");
+        if figures {
+            assert_eq!(visits, [1025, 1025, 1025]);
+        } else {
+            assert_eq!(visits, [1024, 0, 0]);
+        }
+        let retained = game.driver().figure_inputs();
+        assert_eq!(retained.figures().len(), usize::from(figures));
+        game.step()?;
+        assert_eq!(
+            visits,
+            game.screens.active().published().figure_visits(),
+            "steady world"
+        );
+        Ok((once - before, twice - once))
+    }
+    let empty = sample(1024, false)?;
+    let sparse = sample(1024, true)?;
+    println!("four eyes, 1024 other rows, zero figures {empty:?}, one figure {sparse:?}");
+    assert!(
+        empty.0 <= 1 && sparse.0 <= 15,
+        "three shared column bindings and three standing lookups per eye"
+    );
+    assert_eq!((empty.1, sparse.1), (0, 0), "no binding on a redraw");
+    Ok(())
+}
+
+#[cfg(not(thrum_flat))]
+#[test]
+fn figure_membership_follows_retirement_rewind_and_another_world() -> Result {
+    fn new_game() -> Result<TestGame> {
+        Game::new("Follow")
+            .scene(|scene: &mut Scene| {
+                scene.camera(Camera3d::default());
+            })
+            .test()
+    }
+    let mut game = new_game()?;
+    let first = game.spawn((Figure::new(), Transform3d::ORIGIN))?;
+    assert!(game.publish_screen_page());
+    let retained = game.driver().figure_inputs();
+    assert_eq!(retained.figures()[0].1, first);
+    assert!(game.despawn(first)?);
+    assert!(game.publish_screen_page());
+    assert_eq!(game.driver().figure_inputs().figures(), []);
+    let second = game.spawn((Figure::new(), Transform3d::ORIGIN))?;
+    assert!(game.publish_screen_page());
+    assert!(game.despawn(second)?);
+    let third = game.spawn((Figure::new(), Transform3d::ORIGIN))?;
+    assert!(game.publish_screen_page());
+    assert_eq!(game.driver().figure_inputs().figures()[0].1, third);
+    assert_eq!(
+        retained.figures()[0].1,
+        first,
+        "held samples stay immutable"
+    );
+    game.step_ticks(3)?;
+    game.rewind(2)?;
+    assert!(game.publish_screen_page());
+    assert_eq!(game.driver().figure_inputs().figures()[0].1, third);
+    let mut other = new_game()?;
+    other.step()?;
+    let other_world = other.screens.active().published().current().clone();
+    assert_eq!(
+        other_world.page.id(),
+        game.screens.active().published().current().page.id()
+    );
+    game.screens.active_mut().accept_publication(other_world);
+    assert_eq!(game.driver().figure_inputs().figures(), []);
+    assert_ne!(game.screens.active().published().figure_visits(), [0; 3]);
+    Ok(())
+}

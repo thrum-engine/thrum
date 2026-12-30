@@ -155,6 +155,55 @@ use crate::{
     run::input::TickInputs,
     runtime::{EventBuffers, TripOutputs},
 };
+/// A worker can run the admitted input and return the trip. Only this
+/// module can assemble the world, input and outputs or separate them again.
+#[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
+pub(super) struct Trip {
+    borrower: seat::Borrower,
+    world: Box<WorldRun>,
+    input: Box<TickInputs>,
+    policy: crate::runtime::CommitPolicy,
+    outputs: TripOutputs,
+}
+
+#[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
+impl Trip {
+    pub(super) fn execute(&mut self) -> crate::Result<thrum_core::sim::RuntimeEndpoint> {
+        let input = crate::run::input::AdmittedInput::check(&self.input)?;
+        self.world
+            .advance(input, true, self.policy, &mut self.outputs)
+    }
+}
+
+#[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
+impl RunSession {
+    pub(super) fn lend(
+        &mut self,
+        borrower: &seat::Borrower,
+        mut input: Box<TickInputs>,
+        policy: crate::runtime::CommitPolicy,
+    ) -> Trip {
+        input.as_mut().clone_from(&self.controls.inputs);
+        Trip {
+            borrower: borrower.clone(),
+            world: self.world.lend(borrower),
+            input,
+            policy,
+            outputs: std::mem::take(&mut self.outputs),
+        }
+    }
+
+    pub(super) fn awaits(&self, lane: &seat::Borrower) -> bool {
+        self.world.awaits(lane)
+    }
+
+    pub(super) fn receive(&mut self, trip: Trip) -> Box<TickInputs> {
+        self.world.receive(&trip.borrower, trip.world);
+        self.outputs = trip.outputs;
+        trip.input
+    }
+}
+
 /// Scene entry has committed. Neither the screen nor a live connection has been installed.
 pub(super) struct Opening {
     pub(super) world: WorldRun,
@@ -357,16 +406,6 @@ impl RunSession {
     pub(super) fn local(&self) -> Option<&WorldRun> {
         self.world.present()
     }
-    #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
-    pub(super) fn lend(&mut self) -> (Box<WorldRun>, TripOutputs) {
-        (self.world.lend(), std::mem::take(&mut self.outputs))
-    }
-    #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
-    pub(super) fn receive(&mut self, world: Box<WorldRun>, outputs: TripOutputs) {
-        self.world.receive(world);
-        self.outputs = outputs;
-    }
-
     pub(super) fn record(&self) -> &RecordingState {
         &self.record
     }

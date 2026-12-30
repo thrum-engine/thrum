@@ -11,10 +11,8 @@ use thrum_render::{
 };
 
 use crate::{
-    Car, Collider3d, Color, Entity, Material, Model, Pose3d, Rot3, Transform3d,
-    data::Stored,
-    frame::{model::Solid, standing::Showing},
-    physics3d::Rolling,
+    Car, Collider3d, Color, Entity, Material, Model, Pose3d, Rot3, Transform3d, data::Stored,
+    definition::model::Solid, frame::standing::Showing, physics3d::Rolling,
 };
 
 use super::{

@@ -1,11 +1,166 @@
 //! Surfaces made by rule: what lies on a shape, in what colours, at what size and how old.
-use super::shade::Shade;
+mod shade;
 use crate::{
-    Angle, Color, Data, Material, Num, SpriteAsset,
+    Angle, Color, Data, Num, ShaderAsset, ShaderInput, SpriteAsset,
     data::{DataReader, DataWriter, InvalidData},
 };
+pub(crate) use shade::Shade;
 #[cfg(not(thrum_flat))]
-use crate::{SoilAsset, level3d::MadeOf};
+mod soil;
+
+/// How a surface takes light: its colour, how rough it is, whether it is a metal and how much it
+/// glows.
+///
+/// A colour on its own is a matte material wherever one is asked for.
+///
+/// ```
+/// use thrum::prelude::*;
+/// let _wet_stone = Material::matte(Color::hex(0x55585c)).roughness(0.3);
+/// ```
+#[derive(Data, Copy)]
+#[thrum_schema("thrum::Material", "frame::model")]
+pub struct Material {
+    pub(crate) color: Color,
+    pub(crate) roughness: Num,
+    pub(crate) metal: bool,
+    pub(crate) glow: Num,
+    pub(crate) cover: Cover,
+}
+
+impl Material {
+    /// A dull surface, such as cloth, soil or painted wood.
+    ///
+    /// ```
+    /// let _clay = thrum::Material::matte(thrum::Color::hex(0xb5651d));
+    /// ```
+    pub fn matte(color: Color) -> Self {
+        Self {
+            color,
+            roughness: Num::ratio(17, 20),
+            metal: false,
+            glow: Num::ZERO,
+            cover: Cover::PLAIN,
+        }
+    }
+
+    /// The materials in an asset's own file, their colours multiplied by this one. White leaves
+    /// them as they are, which is how [`Model::new`] starts. Roughness and glow stay the file's.
+    /// A built-in shape has no materials of its own, and is matte.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// # const FLAG: ModelAsset = ModelAsset::new("flag", [0.0; 3], [1.0, 2.0, 0.1]);
+    /// let _blue_flag = Model::new(FLAG).material(Material::own(Color::BLUE));
+    /// ```
+    pub fn own(color: Color) -> Self {
+        Self {
+            cover: Cover::OWN,
+            ..Self::matte(color)
+        }
+    }
+
+    /// A polished metal, which reflects the sky and the Sun in its own colour.
+    ///
+    /// ```
+    /// let _coin = thrum::Material::metal(thrum::Color::GOLD);
+    /// ```
+    pub fn metal(color: Color) -> Self {
+        Self {
+            roughness: Num::ratio(1, 4),
+            metal: true,
+            ..Self::matte(color)
+        }
+    }
+
+    /// A surface that shines with its own colour by day and by night. Give its entity a
+    /// [`Light3d::glow`](crate::Light3d::glow) to light what is round it.
+    ///
+    /// ```
+    /// let _lamp = thrum::Material::glowing(thrum::Color::hex(0xffd58a));
+    /// ```
+    pub fn glowing(color: Color) -> Self {
+        Self::matte(color).glow(1)
+    }
+
+    /// Set how rough the surface is, from polished at 0 to chalk at 1.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// let _worn_steel = Material::metal(Color::GREY).roughness(0.6);
+    /// ```
+    #[must_use]
+    pub fn roughness(mut self, roughness: impl Into<Num>) -> Self {
+        self.roughness = roughness.into().max(Num::ZERO).min(Num::ONE);
+        self
+    }
+
+    /// Set how strongly the surface shines with its own colour: 0 not at all, 1 as
+    /// [`glowing`](Self::glowing) does, and more for a brighter one.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// let _embers = Material::matte(Color::hex(0x7a2410)).glow(0.3);
+    /// ```
+    #[must_use]
+    pub fn glow(mut self, amount: impl Into<Num>) -> Self {
+        self.glow = amount.into().max(Num::ZERO);
+        self
+    }
+
+    pub(crate) fn tinted(mut self, tint: Color) -> Self {
+        let change = |color: &mut Color| {
+            for (channel, by) in color.0.iter_mut().zip(tint.0) {
+                *channel *= by;
+            }
+        };
+        change(&mut self.color);
+        if let Some(laid) = self.cover.laid_mut() {
+            change(&mut laid.second);
+        }
+        self
+    }
+}
+
+impl From<Color> for Material {
+    fn from(color: Color) -> Self {
+        Self::matte(color)
+    }
+}
+
+impl Material {
+    /// Hand the surface to one of the game's own shader files, whose `shade_surface` gets this material at
+    /// each point and gives back what the scene lights: its colour, relief, roughness, metal and glow, and
+    /// whether the point is there at all. It works on every shape, on models from files and on the ground.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// # mod art { pub const LAVA: thrum::ShaderAsset = thrum::ShaderAsset::new("lava"); }
+    /// let _pool = Model::cuboid(6, 0.2, 6).material(Material::stone(Color::GREY).shaded(art::LAVA));
+    /// ```
+    #[must_use]
+    pub fn shaded(mut self, shader: ShaderAsset) -> Self {
+        self.cover.shade = Some(Shade::new(shader.0).over(self.cover.shade));
+        self
+    }
+
+    /// Give one `f32` field of a surface shader's `Inputs` a value for the things of this material alone, up
+    /// to four of them. What it does not name has the value of `Screen<ShaderInputs>`, which every thing
+    /// shares. A material that wears another shader wears the field's from here on.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// # mod art {
+    /// #     pub const DISSOLVE: thrum::ShaderAsset = thrum::ShaderAsset::new("dissolve");
+    /// #     pub mod dissolve { pub const GONE: thrum::ShaderInput<f32> = thrum::__derive::shader_input("dissolve", "gone"); }
+    /// # }
+    /// let _half_gone = Material::brick(Color::RED).shaded(art::DISSOLVE).with(art::dissolve::GONE, 0.5);
+    /// ```
+    #[must_use]
+    pub fn with(mut self, input: ShaderInput<f32>, value: impl Into<Num>) -> Self {
+        self.cover.shade = Some(Shade::of(input, value.into()).over(self.cover.shade));
+        self
+    }
+}
 
 /// What is laid on a shape. The numbers are in saves.
 #[derive(Data, Copy, Eq)]
@@ -442,21 +597,6 @@ impl Material {
     #[must_use]
     pub fn turned(self, angle: Angle) -> Self {
         self.change(|laid| laid.turn = angle)
-    }
-}
-
-/// A soil on a shape, such as a rock or a heap of sand: its picture covers 2.5 m, comes again after that,
-/// and stands upright on a wall.
-#[cfg(not(thrum_flat))]
-impl From<SoilAsset> for Material {
-    fn from(soil: SoilAsset) -> Self {
-        match soil.0 {
-            MadeOf::Plain(material) => material,
-            MadeOf::Pictures(name) => Self::matte(Color::WHITE)
-                .roughness(1)
-                .lay(Pattern::Soil, soil.colour(), Num::ratio(5, 2))
-                .showing(name.id),
-        }
     }
 }
 

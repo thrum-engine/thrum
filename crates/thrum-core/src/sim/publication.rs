@@ -907,6 +907,28 @@ impl PublicationChanges {
     }
 }
 
+/// A light-weight identity for a cache built from one publication. This does
+/// not lease the page. Unrelated worlds can have identical epochs, tick and
+/// timeline numbers, so the lineage is part of every comparison.
+#[derive(Clone, Debug)]
+pub struct PublicationStamp {
+    lineage: std::sync::Arc<()>,
+    at: (SnapshotId, u64),
+}
+
+impl PublicationStamp {
+    /// This is the endpoint the cache already contains.
+    pub fn matches(&self, page: &PublicationPage) -> bool {
+        self.at == (page.id, page.timeline) && std::sync::Arc::ptr_eq(&self.lineage, &page.lineage)
+    }
+
+    /// The page's outbound changes start at exactly the retained endpoint.
+    pub fn precedes(&self, page: &PublicationPage) -> bool {
+        page.source_endpoint == Some(self.at)
+            && std::sync::Arc::ptr_eq(&self.lineage, &page.lineage)
+    }
+}
+
 /// One immutable engine-owned committed endpoint and its adjacent temporal data.
 /// Game types remain in registry-selected columns; page layout and lifecycle
 /// differences belong to the engine.
@@ -1008,6 +1030,14 @@ impl<'a, T: 'static> PublishedColumn<'a, T> {
 }
 
 impl PublicationPage {
+    /// Keep a cache identity without holding this page out of its ring.
+    pub fn stamp(&self) -> PublicationStamp {
+        PublicationStamp {
+            lineage: std::sync::Arc::clone(&self.lineage),
+            at: (self.id, self.timeline),
+        }
+    }
+
     /// Allocate all page and scratch storage before the world begins ticking.
     pub fn new(registry: &ComponentRegistry, epoch: WorldEpoch, capacity: usize) -> Self {
         let columns = PublicationColumns::new(registry, capacity);

@@ -46,7 +46,7 @@ use place::Spot;
 pub use rain::RainOn;
 pub use unheard::{Unheard, UnheardSound};
 
-pub use crate::frame::look::SoundAsset;
+pub use crate::definition::picture::SoundAsset;
 
 /// How far a sound played at a place carries when it does not say, in world units.
 ///

@@ -7,7 +7,7 @@ use super::grass::Grass;
 use crate::{
     Angle, Color, Data, Material, Num,
     data::{DataWriter, schema_id},
-    frame::model::Name,
+    definition::clip::Name,
     num,
 };
 

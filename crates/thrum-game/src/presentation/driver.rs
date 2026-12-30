@@ -106,21 +106,9 @@ impl FrameDriver<'_> {
     }
 
     #[cfg(not(thrum_flat))]
-    /// Bind one published column, then visit only live slots.
-    pub(crate) fn all_with<C: crate::Component>(
-        &self,
-    ) -> Vec<(thrum_core::Handle, crate::Entity, C)> {
-        let page = &self.presentation.published().current().page;
-        let mut found = Vec::new();
-        let column = page.bind::<Stored<C>>();
-        if column.is_selected() {
-            page.visit(|handle, id| {
-                if let Some(value) = column.current(handle) {
-                    found.push((handle, crate::Entity(id.0), value.0.clone()));
-                }
-            });
-        }
-        found
+    pub(crate) fn figure_inputs(&mut self) -> std::sync::Arc<super::cast::FigureInputs> {
+        let pair = &mut self.presentation.published;
+        pair.cast.gather(&pair.current)
     }
 
     pub(crate) fn render(

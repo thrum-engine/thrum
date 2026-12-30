@@ -16,7 +16,10 @@ use super::{
 };
 use crate::{
     Model, Num, Pose3d, SoilAsset,
-    frame::model::{Laid, Material, Pattern, Shape, Solid},
+    definition::{
+        material::{Laid, Material, Pattern},
+        model::{Solid, shape::Shape},
+    },
     ids::model::Names,
 };
 
@@ -55,7 +58,7 @@ impl Covered {
     pub(super) fn shows_camera(&self) -> bool {
         matches!(
             self.material.cover.under,
-            crate::frame::model::Under::View { .. }
+            crate::definition::material::Under::View { .. }
         )
     }
 
@@ -94,7 +97,7 @@ impl Covered {
             [r, g, b].map(|channel| channel.clamp(0.0, 1.0))
         };
         let [r, g, b] = light_of(material.color);
-        if let crate::frame::model::Under::View { name, window } = material.cover.under {
+        if let crate::definition::material::Under::View { name, window } = material.cover.under {
             let camera = pictures.cameras.as_deref().and_then(|channels| {
                 (0u32..).zip(channels).find_map(|(slot, channel)| {
                     channel

@@ -8,12 +8,15 @@ use thrum_core::{Handle, sim::PublicationPage};
 
 use super::{
     EventCursor, FrameArgument, FrameContext,
-    light::LightIndex,
-    look::{Color, IdentityHasher, Looks, Shown},
-    model::Solid,
+    look::{IdentityHasher, Looks, Shown},
     standing::Stood,
 };
-use crate::{Angle, Entity, Model, Num, Transform3d, data::Stored, ids::location::Made};
+use crate::Color;
+use crate::definition::model::Solid;
+use crate::{
+    Angle, Entity, Model, Num, Transform3d, data::Stored, ids::location::Made,
+    run::members::PublishedMembers,
+};
 
 /// The size of a light on an entity that shows no model, in metres.
 const BARE_BULB: f32 = 0.1;
@@ -377,7 +380,7 @@ pub(crate) struct ScreenLights3d {
     pub(crate) carried: Vec<Entity>,
     /// Lights the last picture left out for the limit.
     pub(crate) dropped: usize,
-    index: LightIndex<Light3d>,
+    index: PublishedMembers<Light3d>,
     limit_reported: bool,
 }
 

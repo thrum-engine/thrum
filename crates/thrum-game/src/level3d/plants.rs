@@ -15,7 +15,8 @@ use super::{Feel, Flooded, GroundPoint, Level3d, LevelMut3d, Recipe, Solid, Terr
 use crate::{
     Angle, Data, Error, Layer, LevelPiece, Model, Num, Result, SolidLayer, Transform3d, Vec3,
     data::{DataReader, DataWriter, schema_hash, schema_id},
-    frame::{model, particle::mix64},
+    definition::model,
+    frame::particle::mix64,
     num,
     space3d::point,
     vec3,

@@ -25,7 +25,6 @@ pub(crate) mod rendering;
 mod renumber;
 mod request;
 pub(crate) mod seats;
-pub(crate) mod shader;
 pub(crate) mod shape;
 pub(crate) mod sight;
 pub(crate) mod sky;

@@ -18,16 +18,16 @@ use std::{
     hash::BuildHasherDefault,
 };
 
-use thrum_core::{
-    Handle,
-    sim::{PublicationPage, SnapshotId},
-};
+use thrum_core::{Handle, sim::PublicationPage};
 
 use super::{
     EventCursor, FrameArgument, FrameContext,
-    look::{Color, IdentityHasher, Looks, Shown},
+    look::{IdentityHasher, Looks, Shown},
 };
-use crate::{Angle, Entity, Num, Seconds, Vec2, data::Stored, ids::location::Made};
+use crate::Color;
+use crate::{
+    Angle, Entity, Num, Seconds, Vec2, ids::location::Made, run::members::PublishedMembers,
+};
 
 /// The most lights one picture may hold unless the scene's [`Lighting2d::lights`] says otherwise.
 const DEFAULT_LIGHTS: u32 = 256;
@@ -327,7 +327,7 @@ pub(crate) struct ScreenLights {
     limit: usize,
     dropped: u32,
     limit_reported: bool,
-    index: LightIndex<Light2d>,
+    index: PublishedMembers<Light2d>,
     /// The scenes already named as holding a light they do not draw.
     unlit_reported: BTreeSet<usize>,
 }
@@ -353,68 +353,6 @@ impl ScreenLights {
                     .is_none_or(|since| since + duration > time)
             })
         });
-    }
-}
-
-/// Which slots of the published world hold a kind of light, kept from the publications'
-/// differences so a picture visits its lights and not the whole world.
-pub(super) struct LightIndex<T> {
-    endpoint: Option<(SnapshotId, u64)>,
-    slots: BTreeSet<u32>,
-    kind: std::marker::PhantomData<fn() -> T>,
-}
-
-impl<T> Default for LightIndex<T> {
-    fn default() -> Self {
-        Self {
-            endpoint: None,
-            slots: BTreeSet::new(),
-            kind: std::marker::PhantomData,
-        }
-    }
-}
-
-impl<T: crate::Component> LightIndex<T> {
-    pub(super) fn slots(&self) -> &BTreeSet<u32> {
-        &self.slots
-    }
-
-    pub(super) fn update<'a>(
-        &mut self,
-        page: &'a PublicationPage,
-    ) -> thrum_core::sim::PublishedColumn<'a, Stored<T>> {
-        let column = page.bind::<Stored<T>>();
-        let endpoint = (page.id(), page.timeline());
-        if self.endpoint == Some(endpoint) {
-            return column;
-        }
-        let lit = |slot: u32| {
-            page.handle(slot)
-                .is_some_and(|handle| column.current(handle).is_some())
-        };
-        if self.endpoint.is_some() && page.source_endpoint() == self.endpoint {
-            let dirt = page.dirty();
-            for &slot in dirt
-                .component::<Stored<T>>()
-                .iter()
-                .chain(dirt.structural())
-            {
-                if lit(slot) {
-                    self.slots.insert(slot);
-                } else {
-                    self.slots.remove(&slot);
-                }
-            }
-        } else {
-            self.slots.clear();
-            page.visit(|handle, _| {
-                if column.current(handle).is_some() {
-                    self.slots.insert(handle.slot);
-                }
-            });
-        }
-        self.endpoint = Some(endpoint);
-        column
     }
 }
 
@@ -444,7 +382,7 @@ impl ScreenLights {
         let Some(declared) = scene.declared else {
             self.ambient = None;
             self.dropped = 0;
-            if !self.index.slots.is_empty() && self.unlit_reported.insert(scene.scene) {
+            if !self.index.slots().is_empty() && self.unlit_reported.insert(scene.scene) {
                 diagnostics.push(format!(
                     "Light2d: the scene {} is not lit, so its lights draw nothing. Declare it lit with scene.lighting(Lighting2d::ambient(..)).",
                     scene.label
@@ -465,7 +403,7 @@ impl ScreenLights {
         };
         let mut dropped = 0_u32;
         let page = scene.page;
-        for &slot in &self.index.slots {
+        for &slot in self.index.slots() {
             let Some(handle) = page.handle(slot) else {
                 continue;
             };

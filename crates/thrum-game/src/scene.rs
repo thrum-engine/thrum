@@ -431,29 +431,7 @@ pub(crate) enum Landing {
     EnteringPhase,
 }
 
-/// A shader file of the game's own, `assets/<name>.wgsl`, as the asset catalog names it.
-///
-/// The function that the file defines says what it draws: `shade_sprite` the sprites of a 2D scene,
-/// `shade_surface` the things in a 3D one whose material wears it, and `shade_picture` a 3D scene's
-/// finished picture.
-///
-/// ```
-/// const TINT: thrum::ShaderAsset = thrum::ShaderAsset::new("tint");
-/// ```
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct ShaderAsset(pub(crate) &'static str);
-
-impl ShaderAsset {
-    /// Resolve a path under `assets` without its `.wgsl` extension.
-    ///
-    /// ```
-    /// let tint = thrum::ShaderAsset::new("effects/tint");
-    /// ```
-    #[must_use]
-    pub const fn new(name: &'static str) -> Self {
-        Self(name)
-    }
-}
+use crate::definition::shader::ShaderAsset;
 
 /// The camera `Scene::camera` takes: a `Camera2d` for a 2D scene or a `Camera3d` for a 3D one.
 ///

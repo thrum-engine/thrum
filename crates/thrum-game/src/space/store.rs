@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use thrum_core::Handle;
+
 use super::{
     collider::CellSize,
     fixed::Collision,
@@ -129,18 +131,29 @@ impl SpaceRows {
         }
     }
 
-    pub(super) fn read(&mut self, input: Input<'_>, cell: CellSize) -> Result<ReadRows> {
+    pub(super) fn read(
+        &mut self,
+        input: Input<'_>,
+        cell: CellSize,
+        subset: Option<&[(Entity, Handle)]>,
+    ) -> Result<ReadRows> {
         let motion = &self.motion;
-        Standing::refresh(
-            &mut self.current,
-            input,
-            cell,
-            std::mem::take(&mut self.began),
-            |slot, entity| motion.began(slot, entity),
-        );
-        self.current.check()?;
+        let start = |slot, entity| motion.began(slot, entity);
+        let current = if let Some(subset) = subset {
+            Arc::new(Standing::in_scene(input, cell, subset, start))
+        } else {
+            Standing::refresh(
+                &mut self.current,
+                input,
+                cell,
+                std::mem::take(&mut self.began),
+                start,
+            );
+            Arc::clone(&self.current)
+        };
+        current.check()?;
         Ok(ReadRows {
-            current: Arc::clone(&self.current),
+            current,
             motion: Arc::clone(motion),
             paths: Arc::clone(&self.paths),
         })

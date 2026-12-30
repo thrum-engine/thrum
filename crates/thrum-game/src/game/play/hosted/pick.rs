@@ -19,8 +19,8 @@ use super::{DeviceEvent, PointerEvent, Source, drawn3d, extraction, props, solid
 use crate::{
     Entity, Model, Shape2d, Sprite, TestGame, Vec3,
     data::Stored,
+    definition::model::Solid,
     dev::pointing::{Asker, By, Mark, Question},
-    frame::model::Solid,
     ids::location::{Made, Origin},
     level3d::Drawn,
 };

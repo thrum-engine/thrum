@@ -1,9 +1,9 @@
 //! What a [`Figure`](super::Figure) does besides going: how it stands, the clip it plays over its
 //! walk, what its arms hold and what it looks and aims at.
 use crate::{
-    Component, Data, Entity, Rot3, Tick, Transform3d, Vec3,
+    Component, Data, Entity, ModelClip, Play, Rot3, Tick, Transform3d, Vec3,
     data::schema_id,
-    frame::model::{ModelClip, Name, Play},
+    definition::clip::Name,
     prefab::{Spawn, SpawnValue},
 };
 use thrum_core::sim::{EntityWriter, RegisteredWorldError};

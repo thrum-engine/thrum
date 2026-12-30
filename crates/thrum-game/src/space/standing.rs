@@ -6,7 +6,10 @@ use std::{
     sync::Arc,
 };
 
-use thrum_core::sim::{ChangePoint, WorldRead};
+use thrum_core::{
+    Handle,
+    sim::{ChangePoint, WorldRead},
+};
 use thrum_sim2d::{Circle, MovingCircles, QueryError, Shape};
 
 use super::{
@@ -158,6 +161,33 @@ impl Standing {
         Ok(())
     }
 
+    /// During scene entry the explicit members can be a strict subset
+    /// of the world's slots. That view cannot advance either grid's trails.
+    pub(super) fn in_scene(
+        input: Input<'_>,
+        cell: CellSize,
+        members: &[(Entity, Handle)],
+        start: impl Fn(u32, Entity) -> Option<Body>,
+    ) -> Self {
+        let mut grid = Self::default();
+        if members.is_empty() {
+            return grid;
+        }
+        let columns = SpaceColumns::new(input);
+        input.world.look_at(members.len());
+        for &(entity, handle) in members {
+            if let Some(body) = columns.body(entity, handle) {
+                let slot = handle.slot;
+                if slot as usize >= grid.rows.len() {
+                    grid.rows.resize(slot as usize + 1, None);
+                }
+                grid.place(slot, Some(body), cell, &start);
+            }
+        }
+        grid.settle();
+        grid
+    }
+
     /// One look at each trail answers both whether this grid is current
     /// and which slots to revisit if it is behind.
     pub(super) fn refresh(
@@ -227,6 +257,11 @@ impl Standing {
             self.place(slot, body, now.cell, &start);
         }
         self.asked = asked;
+        self.settle();
+        self.seen = Some(now);
+    }
+
+    fn settle(&mut self) {
         for rows in self.layers.values_mut() {
             if std::mem::take(&mut rows.changed) {
                 rows.grid.settle();
@@ -234,7 +269,6 @@ impl Standing {
                 self.builds += 1;
             }
         }
-        self.seen = Some(now);
     }
 
     /// List the slots whose collider may stand elsewhere than it did.

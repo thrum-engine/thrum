@@ -19,12 +19,13 @@ use super::{Source, shades::Surfaces, solids::Solids};
 use crate::{
     Entity, Model, ModelClip, Num, Pose3d,
     data::Stored,
-    frame::{
-        held::Shrink,
-        model::{Material, PlayedPose, Solid, Under},
-    },
+    frame::held::Shrink,
     game::{assets::CatalogModel, figures},
     level3d::{Drawn, Held},
+};
+use crate::{
+    Material,
+    definition::{clip::PlayedPose, material::Under, model::Solid},
 };
 
 /// Sets the pieces' keys apart from the entities', which are 32 bits long.

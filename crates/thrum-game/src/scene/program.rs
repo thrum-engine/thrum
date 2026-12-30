@@ -1932,7 +1932,7 @@ impl Program {
         let space3d = call.candidate.state.environment.space3d;
         if has_roster_edits || space3d || call.candidate.state.environment.space_cell.is_some() {
             let world = call.world.read();
-            if has_roster_edits || call.candidate.state.environment.space_cell.is_some() {
+            if has_roster_edits {
                 call.candidate.list_entities(&world);
             }
             if call.candidate.state.environment.space_cell.is_some() {

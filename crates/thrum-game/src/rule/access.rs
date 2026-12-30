@@ -251,12 +251,10 @@ impl Signature {
     }
 
     pub(crate) fn needs_entities(&self) -> bool {
-        self.0.iter().any(|parameter| {
-            matches!(
-                parameter,
-                Parameter::Query(..) | Parameter::Family | Parameter::Space
-            )
-        }) || crate::level::edits(self)
+        self.0
+            .iter()
+            .any(|parameter| matches!(parameter, Parameter::Query(..) | Parameter::Family))
+            || crate::level::edits(self)
             || crate::run::edits::contains_entities(self)
             || self.mutates_roster()
     }

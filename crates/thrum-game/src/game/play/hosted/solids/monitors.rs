@@ -4,9 +4,7 @@
 use super::super::surfaces::{Channel, Channels};
 use super::{Entity, FrameError, Model, Solids, Stored, Transform3d};
 use crate::{
-    View3d, ViewName,
-    frame::{camera3d::View, model::Under},
-    game::PublishedView,
+    View3d, ViewName, definition::material::Under, frame::camera3d::View, game::PublishedView,
 };
 use glam::Vec3;
 use thrum_render::{

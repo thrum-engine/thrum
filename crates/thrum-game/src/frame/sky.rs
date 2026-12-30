@@ -3,7 +3,7 @@
 use crate::Terrain;
 use crate::{Color, SolidLayer};
 
-use super::model::Material;
+use crate::Material;
 
 /// The light and the air of a 3D scene, on this player's screen.
 ///

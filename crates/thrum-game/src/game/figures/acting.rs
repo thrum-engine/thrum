@@ -9,11 +9,11 @@ use thrum_asset::animation::{Clip, SocketRecord};
 
 use thrum_sim3d::Shape;
 
+use crate::definition::model::Solid;
 use crate::{
     Collider3d, Entity, Figure, Model, ModelClip, Num, Transform3d,
     frame::{
         figure::{LookTarget, Seen},
-        model::Solid,
         standing::Standing,
     },
     space3d::from_point,

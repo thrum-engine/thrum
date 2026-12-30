@@ -1,9 +1,9 @@
 use std::sync::{Arc, OnceLock};
 
-use thrum_core::sim::WorldTxn;
+use thrum_core::{Handle, sim::WorldTxn};
 
 use self::{fixed::Collision, requests::Refuse, store::ReadRows};
-use crate::{Num, Result};
+use crate::{Entity, Num, Result};
 
 #[doc(hidden)]
 /// ```
@@ -18,12 +18,13 @@ impl SpaceLoan {
     pub(crate) fn read(
         store: &mut SpaceRows,
         input: Input<'_>,
+        subset: Option<&[(Entity, Handle)]>,
         cell: CellSize,
         level: Collision,
         tick_dt: Num,
         requests: Arc<dyn Refuse>,
     ) -> Result<Self> {
-        let rows = store.read(input, cell)?;
+        let rows = store.read(input, cell, subset)?;
         Ok(Self(Some(Loan {
             rows,
             level,

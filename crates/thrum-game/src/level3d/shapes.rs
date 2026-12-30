@@ -8,7 +8,7 @@ use thrum_sim3d::{MeshPlacement, MeshShape, MeshSource, Piece, PieceBuilder, Sou
 
 use crate::{
     Angle, Model, ModelAsset, Num, Transform3d, Vec3,
-    frame::model::{Made, Solid},
+    definition::model::{Solid, shape::Made},
     num,
     space3d::{finite, point},
     vec3,

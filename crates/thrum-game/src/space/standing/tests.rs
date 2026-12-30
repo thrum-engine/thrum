@@ -227,3 +227,76 @@ fn replacing_a_borrowed_grid_keeps_the_unchanged_colliders() -> Result {
     assert_eq!(after.body(second).expect("unchanged").centre, vec2(5, 6));
     Ok(())
 }
+
+#[test]
+fn an_entering_scene_sees_its_own_colliders_without_listing_the_old_world() -> Result {
+    use crate::rule::access::{Parameter, Signature};
+
+    fn empty(space: Space2d<'_>) {
+        assert!(!space.nearest(Vec2::ZERO).any());
+    }
+
+    fn enter(mut entities: Entities<'_>) {
+        entities.spawn((Transform2d::at(5, 6), Collider2d::circle(1)));
+    }
+
+    fn arrived(space: Space2d<'_>) {
+        assert_eq!(space.nearest(Vec2::ZERO).count(), 1);
+        assert_eq!(
+            space
+                .nearest(Vec2::ZERO)
+                .first()
+                .expect("new arrival")
+                .position,
+            vec2(5, 6)
+        );
+    }
+
+    let mut signature = Signature::default();
+    signature.0.push(Parameter::Space);
+    assert!(signature.reads_space());
+    assert!(!signature.needs_entities());
+    signature.0.push(Parameter::Family);
+    assert!(signature.needs_entities());
+
+    let mut game = Game::new("Scene membership")
+        .scene(|scene: &mut Scene| {
+            scene.on_enter((empty, enter, arrived));
+            scene.rules(|_: Space2d<'_>| {});
+        })
+        .test()?;
+    game.spawn((Transform2d::ORIGIN, Collider2d::circle(1)))?;
+    game.step()?;
+    game.go_to(())?;
+    game.run(arrived)?;
+    Ok(())
+}
+
+#[test]
+fn reverting_a_birth_restores_a_grid_without_the_born_collider() -> Result {
+    let mut game = Game::new("Reverted birth")
+        .max_entities(1025)
+        .scene(|scene: &mut Scene| {
+            scene.rules((
+                |_: Space2d<'_>| {},
+                |mut births: Entities<'_>| {
+                    births.spawn((Transform2d::at(-9, 0), Collider2d::circle(1)));
+                },
+            ));
+        })
+        .test()?;
+    game.run(|mut entities: Entities<'_>| {
+        for x in 0..1024 {
+            if x % 32 == 0 {
+                entities.spawn((Transform2d::at(x, 0), Collider2d::circle(1)));
+            } else {
+                entities.spawn((Transform2d::at(x, 0),));
+            }
+        }
+    })?;
+    game.step()?;
+    game.rewind(1)?;
+    let count = game.run(|space: Space2d<'_>| space.nearest(Vec2::ZERO).count())?;
+    assert_eq!(count, 32);
+    Ok(())
+}

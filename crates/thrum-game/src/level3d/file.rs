@@ -16,7 +16,7 @@ use crate::{
     Camera3d, Collider3d, Data, Light3d, Mark, Model, ModelAsset, Prefab, Result, SolidLayer,
     Transform3d, Vec3,
     data::{DataWriter, schema_id},
-    frame::model::Name,
+    definition::clip::Name,
     ids::location::Made,
     prefab::{self, FieldTweak, Prepared},
     scenery,

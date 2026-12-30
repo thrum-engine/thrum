@@ -22,6 +22,7 @@ use super::{
     stage::{Footing, RISING, Shown, Stage, borne, identity},
     tread::Tread,
 };
+use crate::definition::model::Solid;
 #[cfg(feature = "multiplayer")]
 use crate::game::multiplayer::prediction::births::Renumbered;
 use crate::{
@@ -30,7 +31,7 @@ use crate::{
     frame::{
         camera3d::View,
         look::Looks,
-        model::{Blow, ModelDressing, Solid},
+        model::{Blow, ModelDressing},
         standing::{Carried, Showing, Standing},
     },
     physics3d::Shown as Fell,
@@ -1716,7 +1717,13 @@ impl crate::presentation::FrameDriver<'_> {
         viewport: Option<[f32; 2]>,
     ) {
         // A world that was handed over whole, as a match hands one, has had no tick here yet.
-        if self.screen().figures.sampled != Some(page.id().tick) {
+        if !self
+            .screen()
+            .figures
+            .sampled
+            .as_ref()
+            .is_some_and(|known| known.matches(page))
+        {
             self.sample_figures();
         }
         let Some(mut host) = self.screen_mut().figures.host.take() else {

@@ -15,9 +15,9 @@ use thrum_asset_gpu::{CookedStats, ModelInstances};
 
 use super::Instant;
 use crate::{
-    Car, TestGame,
+    Car, Model, TestGame,
     data::Stored,
-    frame::model::{Model, Solid},
+    definition::model::Solid,
     game::assets::{self, CatalogModel},
 };
 

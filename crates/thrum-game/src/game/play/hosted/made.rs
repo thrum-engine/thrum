@@ -13,13 +13,8 @@ use thrum_render::synthetic::{
 };
 
 use super::meshes::{Mesh, vertex};
-use crate::{
-    Num,
-    frame::{
-        camera3d::View,
-        model::{Made, Shape, SurfaceCuts},
-    },
-};
+use crate::definition::model::shape::{Made, Shape, construct::SurfaceCuts};
+use crate::{Num, frame::camera3d::View};
 
 /// Different meshes that a picture may show. A shape takes one for each distance it is seen from.
 const PLACES: usize = 384;

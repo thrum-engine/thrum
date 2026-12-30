@@ -35,12 +35,9 @@ use thrum_render::{governor::QualityState, look::ResolvedLook};
 use crate::{
     Below, Entity, Ground, LightLook3d, Model, Pose3d, Sky, Transform3d,
     data::Stored,
-    frame::{
-        look::Looks,
-        model::{Material, Solid},
-        standing::Showing,
-    },
+    frame::{look::Looks, standing::Showing},
 };
+use crate::{Material, definition::model::Solid};
 
 use super::{
     super::hosted_assets::AssetReader,

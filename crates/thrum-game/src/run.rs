@@ -18,6 +18,7 @@ pub(crate) mod edits;
 pub(crate) mod input;
 #[cfg(feature = "dev")]
 pub(crate) mod makers;
+pub(crate) mod members;
 mod roster;
 
 /// One deterministic world. A history always belongs to the runtime and permissions that produced it.

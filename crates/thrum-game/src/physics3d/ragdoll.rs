@@ -14,9 +14,9 @@ use thrum_dynamics3d::{
 
 use super::{Joints, Rows, STEP3D_NAME, from_point, point, refused, rotation_of, turn_of};
 use crate::{
-    Data, Entity, Family, Level3d, Model, Num, Rot3, Seconds, Transform3d, Vec3,
+    Data, Entity, Family, Level3d, Model, ModelClip, Num, Rot3, Seconds, Transform3d, Vec3,
     data::{DataReader, DataWriter, InvalidData, schema_id},
-    frame::model::{ModelClip, Name, Solid},
+    definition::{clip::Name, model::Solid},
     num, vec3,
 };
 

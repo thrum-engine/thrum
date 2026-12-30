@@ -1,11 +1,8 @@
 //! What one picture shows of each entity's model, for the host's rows and for a test's readings.
+use crate::definition::clip::PlayedPose;
 use crate::{
     Entity, Model, Pose3d, Spot3d, Transform3d,
-    frame::{
-        held::Shrink,
-        model::{ModelDressing, PlayedPose},
-        standing::Showing,
-    },
+    frame::{held::Shrink, model::ModelDressing, standing::Showing},
 };
 use thrum_core::Handle;
 
