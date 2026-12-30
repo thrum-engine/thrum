@@ -13,7 +13,7 @@ use thrum_render::capabilities::{
 };
 use winit::event_loop::EventLoopProxy;
 
-use super::UserEvent;
+use super::messages::UserEvent;
 
 pub(super) struct WindowDevice {
     pub(super) instance: wgpu::Instance,

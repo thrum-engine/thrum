@@ -1,6 +1,6 @@
 //! On-demand observation of the last submitted layout. No log on the input path.
 
-use super::{ButtonState, Event, Owner, Routed, Router, focus};
+use super::{ButtonState, Event, Owner, Routed, Router, layout};
 use crate::{Box2, NodeId};
 use std::time::Duration;
 
@@ -57,7 +57,7 @@ impl<K: Copy + Ord> Router<K> {
         };
         let control = self.shown.controls.iter().find(|c| Some(c.id) == node);
         let hit = control.map(|c| {
-            let edges = [0, 1].map(|i| focus::hit_edges(c, i));
+            let edges = [0, 1].map(|i| layout::hit_edges(c, i));
             Box2 {
                 origin: edges.map(|e| e[0]),
                 size: edges.map(|e| e[1] - e[0]),
@@ -96,7 +96,7 @@ impl<K: Copy + Ord> Router<K> {
                     } => {
                         let outside = match event {
                             Event::Move(_, p) | Event::Release(_, Some(p)) => {
-                                !focus::contains(&self.shown, id, *p)
+                                !self.shown.contains(id, *p)
                             }
                             _ => false,
                         };

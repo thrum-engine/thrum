@@ -199,7 +199,7 @@ impl ExtentCapture {
         host: &mut RenderWorld<W, V>,
         recipe: &str,
         adapter: &str,
-        wake: &winit::event_loop::EventLoopProxy<super::UserEvent>,
+        wake: &winit::event_loop::EventLoopProxy<super::messages::UserEvent>,
     ) -> Result<bool, FrameError> {
         while let Some(image) = host.try_submitted_image()? {
             let order = image.sample.submission_order;
@@ -283,12 +283,12 @@ impl ExtentCapture {
                 }
                 if !resized && let Some(next) = self.resize {
                     self.resize_requested = true;
-                    wake.send_event(super::UserEvent::ExtentResize(next))
+                    wake.send_event(super::messages::UserEvent::ExtentResize(next))
                         .map_err(|error| FrameError::Scene(error.to_string()))?;
                 } else {
                     host.disable_submitted_capture();
                     if self.status {
-                        wake.send_event(super::UserEvent::ExtentCaptured)
+                        wake.send_event(super::messages::UserEvent::ExtentCaptured)
                             .map_err(|error| FrameError::Scene(error.to_string()))?;
                     }
                     return Ok(true);
@@ -917,30 +917,30 @@ impl Observer {
     clippy::print_stderr,
     reason = "a record that could not be written is named beside the run's own result"
 )]
-pub(super) fn record_samples<G: super::WindowGame>(
-    app: &super::App<G>,
+pub(super) fn record_samples(
     options: &WindowQualification,
+    name: &str,
+    thermal_states: [bool; 4],
+    window_occlusions: u64,
+    occluded: usize,
+    samples: &[FrameSample],
 ) -> Result<(), String> {
     let output = &options.output;
-    let [nominal, fair, serious, critical] = app.thermal_states;
+    let [nominal, fair, serious, critical] = thermal_states;
     let window = std::fs::write(
         output.join("refresh-window.txt"),
         format!(
-            "occluded_window_events={}\noccluded_surface_attempts={}\nthermal_nominal={nominal}\nthermal_fair={fair}\nthermal_serious={serious}\nthermal_critical={critical}\n",
-            app.window_occlusions, app.occluded
+            "occluded_window_events={window_occlusions}\noccluded_surface_attempts={occluded}\nthermal_nominal={nominal}\nthermal_fair={fair}\nthermal_serious={serious}\nthermal_critical={critical}\n",
         ),
     );
     let measured = options.refresh_measurement.is_some();
     let samples = if measured {
-        write_cadence_samples(output, &app.samples)
+        write_cadence_samples(output, samples)
     } else {
-        std::fs::write(
-            output.join("gpu-samples.txt"),
-            format!("{:#?}\n", app.samples),
-        )
+        std::fs::write(output.join("gpu-samples.txt"), format!("{samples:#?}\n"))
     };
     if let Err(error) = &samples {
-        eprintln!("{}: sample record: {error}", app.config.name);
+        eprintln!("{name}: sample record: {error}");
     }
     window.map_err(|error| format!("refresh window: {error}"))?;
     if measured {

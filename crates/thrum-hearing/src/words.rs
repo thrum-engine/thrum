@@ -4,8 +4,8 @@ use std::fmt::{self, Write as _};
 
 use crate::{
     SILENCE,
-    recorder::Kind,
-    report::{Played, Report, Sound, Span, Where},
+    report::{Played, Report, Sound, Span},
+    track::{Kind, Where},
 };
 
 /// The most sounds that a report names unless more is asked.

@@ -1,10 +1,26 @@
-use super::{AudioProductError as Error, HEADER, Header, MUSIC, encode_header, qoa};
+use super::{
+    frames,
+    header::{AudioProductError as Error, HEADER, Header, MUSIC, encode_header},
+};
 
 /// The greatest number of recordings in a cooked music track.
 pub const MAX_MUSIC_LAYERS: usize = 4;
 const QOA_FILE_HEADER: usize = 8;
 const LAYERED_CODEC: u8 = 2;
 const NAMES_OFFSET: usize = HEADER + 3;
+
+/// Write the music product header preceding the QOA file.
+#[must_use]
+pub fn music_header(frames: u32, channels: u8, loop_point: Option<u32>) -> [u8; HEADER] {
+    encode_header(
+        MUSIC,
+        1,
+        frames,
+        channels,
+        loop_point,
+        frames::file_size(frames, channels),
+    )
+}
 
 /// Byte count of a layered header for a valid ordered list of layer names.
 pub fn layered_music_header_size(names: &[&str]) -> Option<usize> {
@@ -51,7 +67,7 @@ pub fn layered_music_header<'a>(
 }
 
 fn codec_bytes(frames: u32, channels: u8) -> u64 {
-    qoa::file_size(frames, channels) - QOA_FILE_HEADER as u64
+    frames::file_size(frames, channels) - QOA_FILE_HEADER as u64
 }
 
 fn valid_names(names: &[&str]) -> bool {
@@ -201,22 +217,22 @@ impl MusicLayout {
 
     /// Number of multi-layer QOA stretches of up to 5,120 frames in this track.
     pub fn stretch_count(self) -> u32 {
-        self.frames().div_ceil(qoa::FRAME_SAMPLES)
+        self.frames().div_ceil(frames::FRAME_SAMPLES)
     }
 
     /// Maximum byte length of a single multi-layer stretch for this layout's layer and channel counts.
     pub fn max_stretch_bytes(self) -> usize {
-        self.layers() * qoa::frame_size(qoa::FRAME_SAMPLES, self.channels()) as usize
+        self.layers() * frames::frame_size(frames::FRAME_SAMPLES, self.channels()) as usize
     }
 
     /// Byte range in the cooked product for the multi-layer stretch starting at `start_frame`.
     pub fn stretch_range(self, start_frame: u32) -> Option<core::ops::Range<usize>> {
-        if start_frame >= self.frames() || !start_frame.is_multiple_of(qoa::FRAME_SAMPLES) {
+        if start_frame >= self.frames() || !start_frame.is_multiple_of(frames::FRAME_SAMPLES) {
             return None;
         }
-        let count = (self.frames() - start_frame).min(qoa::FRAME_SAMPLES);
+        let count = (self.frames() - start_frame).min(frames::FRAME_SAMPLES);
         let start = self.frame_at(start_frame, 0);
-        let len = self.layers() * qoa::frame_size(count, self.channels()) as usize;
+        let len = self.layers() * frames::frame_size(count, self.channels()) as usize;
         Some(start..start + len)
     }
 
@@ -229,21 +245,21 @@ impl MusicLayout {
         if block.len() != range.len() {
             return Err(Error::Length);
         }
-        let count = (self.frames() - start_frame).min(qoa::FRAME_SAMPLES);
+        let count = (self.frames() - start_frame).min(frames::FRAME_SAMPLES);
         let channels = self.channels();
-        let frame_len = qoa::frame_size(count, channels) as usize;
+        let frame_len = frames::frame_size(count, channels) as usize;
         for layer in 0..self.layers() {
             let start = layer * frame_len;
             let header = block.get(start..start + 8).ok_or(Error::Length)?;
-            if header != qoa::frame_header(count, channels) {
+            if header != frames::frame_header(count, channels) {
                 return Err(Error::Qoa);
             }
-            let tail = count % qoa::SLICE_SAMPLES;
+            let tail = count % frames::SLICE_SAMPLES;
             if tail != 0 {
                 let last = block
                     .get(start + frame_len - 8 * usize::from(channels)..start + frame_len)
                     .ok_or(Error::Length)?;
-                let blank = (1_u64 << ((qoa::SLICE_SAMPLES - tail) * 3)) - 1;
+                let blank = (1_u64 << ((frames::SLICE_SAMPLES - tail) * 3)) - 1;
                 if last
                     .as_chunks::<8>()
                     .0
@@ -258,10 +274,10 @@ impl MusicLayout {
     }
 
     pub(super) fn frame_at(self, position: u32, layer: usize) -> usize {
-        let count = (self.frames() - position).min(qoa::FRAME_SAMPLES);
+        let count = (self.frames() - position).min(frames::FRAME_SAMPLES);
         self.codec_start
-            + self.layers() * qoa::frame_offset(position, self.channels())
-            + layer * qoa::frame_size(count, self.channels()) as usize
+            + self.layers() * frames::frame_offset(position, self.channels())
+            + layer * frames::frame_size(count, self.channels()) as usize
     }
 
     /// Verify newly available codec headers, including a header in a partially arrived stretch.
@@ -272,28 +288,28 @@ impl MusicLayout {
     pub fn validate_prefix(self, bytes: &[u8], mut next: u32) -> Result<u32, Error> {
         if bytes.len() > self.byte_len()
             || next > self.frames()
-            || (next != self.frames() && !next.is_multiple_of(qoa::FRAME_SAMPLES))
+            || (next != self.frames() && !next.is_multiple_of(frames::FRAME_SAMPLES))
         {
             return Err(Error::Length);
         }
         let channels = self.channels();
         while next < self.frames() {
-            let count = (self.frames() - next).min(qoa::FRAME_SAMPLES);
-            let frame_len = qoa::frame_size(count, channels) as usize;
+            let count = (self.frames() - next).min(frames::FRAME_SAMPLES);
+            let frame_len = frames::frame_size(count, channels) as usize;
             for layer in 0..self.layers() {
                 let start = self.frame_at(next, layer);
                 let Some(header) = bytes.get(start..start + 8) else {
                     return Ok(next);
                 };
-                if header != qoa::frame_header(count, channels) {
+                if header != frames::frame_header(count, channels) {
                     return Err(Error::Qoa);
                 }
-                let tail = count % qoa::SLICE_SAMPLES;
+                let tail = count % frames::SLICE_SAMPLES;
                 if tail != 0
                     && let Some(last) =
                         bytes.get(start + frame_len - 8 * usize::from(channels)..start + frame_len)
                 {
-                    let blank = (1_u64 << ((qoa::SLICE_SAMPLES - tail) * 3)) - 1;
+                    let blank = (1_u64 << ((frames::SLICE_SAMPLES - tail) * 3)) - 1;
                     if last
                         .as_chunks::<8>()
                         .0

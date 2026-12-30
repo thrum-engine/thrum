@@ -140,6 +140,22 @@ impl Display {
     }
 }
 
+/// Round a display number to six significant digits. Engine values are `f32`, so `1°` in
+/// radians shows as `0.99999994` without this; a view would then build a slider whose step
+/// or range drifts from the authored one.
+pub(super) fn tidy(value: f64) -> f64 {
+    if value == 0.0 || !value.is_finite() {
+        return value;
+    }
+    let exp = value.abs().log10().floor();
+    let scale = 10_f64.powf(5.0 - exp);
+    if scale.is_finite() && scale > 0.0 {
+        (value * scale).round() / scale
+    } else {
+        value
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Display;

@@ -20,21 +20,19 @@ use winit::{
     window::Window,
 };
 
-use super::UserEvent;
+use super::messages::UserEvent;
 
 /// What a display that doesn't say its rate is asked for, since every one has it.
 const UNKNOWN_REFRESH_HZ: f32 = 60.0;
 
 /// From here on half of a display's refreshes are enough pictures to make the others up from.
-pub(super) const FAST_REFRESH_HZ: f32 = 90.0;
+const FAST_REFRESH_HZ: f32 = 90.0;
 
 /// How a window's pictures share its display's refreshes.
-pub(super) struct Pace {
+struct Pace {
     /// How many refreshes each picture is shown for. The governor asks for two on a fast display
     /// that the game cannot keep up with.
     refreshes: u8,
-    /// Whether the chip can make up a picture between each two that it draws.
-    pub(super) makes_up: bool,
     /// The last call of the display link for which a picture was due.
     due: u64,
 }
@@ -43,7 +41,6 @@ impl Default for Pace {
     fn default() -> Self {
         Self {
             refreshes: 1,
-            makes_up: false,
             due: 0,
         }
     }
@@ -72,7 +69,7 @@ pub(super) struct FrameRateRequest {
 }
 
 impl FrameRateRequest {
-    pub(super) fn fixed_period(self) -> Option<f64> {
+    fn fixed_period(self) -> Option<f64> {
         self.fixed.then(|| 1.0 / f64::from(self.preferred))
     }
 
@@ -207,7 +204,7 @@ pub fn thermal_state() -> ThermalState {
 /// even if it received a few while hidden. Before its first submission,
 /// allow one reconnection after a full second of visible silence.
 #[derive(Default)]
-pub(super) enum FirstSubmission {
+enum FirstSubmission {
     #[default]
     Off,
     Hidden,
@@ -220,7 +217,7 @@ pub(super) enum FirstSubmission {
 impl FirstSubmission {
     const GRACE: Duration = Duration::from_secs(1);
 
-    pub(super) fn visibility(&mut self, visible: bool, now: Duration, callbacks: u64) {
+    fn visibility(&mut self, visible: bool, now: Duration, callbacks: u64) {
         match (&*self, visible) {
             (Self::Hidden, true) => {
                 *self = Self::Visible {
@@ -259,7 +256,59 @@ impl FirstSubmission {
     }
 }
 
-impl<G: super::WindowGame + 'static> super::App<G> {
+/// A link and the cadence negotiated for its current display. Closing the link retains
+/// the last requested rate for the qualification receipt.
+#[derive(Default)]
+pub(super) struct Schedule {
+    link: Option<ViewDisplayLink>,
+    first_submission: FirstSubmission,
+    requested: Option<FrameRateRequest>,
+    refresh_period: Option<f64>,
+    pace: Pace,
+    /// Whether this chip can make up a picture between two that it draws.
+    can_make_up: bool,
+}
+
+impl Schedule {
+    pub(super) fn start(
+        &mut self,
+        window: &Window,
+        wake: EventLoopProxy<UserEvent>,
+        observes_display: bool,
+    ) -> Result<(), String> {
+        self.link = Some(ViewDisplayLink::start(
+            window,
+            wake,
+            observes_display,
+            self.requested.ok_or("frame rate missing")?,
+        )?);
+        Ok(())
+    }
+
+    pub(super) fn stop(&mut self) {
+        drop(self.link.take());
+    }
+
+    pub(super) const fn requested(&self) -> Option<FrameRateRequest> {
+        self.requested
+    }
+
+    pub(super) fn fixed_period(&self) -> Option<f64> {
+        self.requested.and_then(FrameRateRequest::fixed_period)
+    }
+
+    pub(super) const fn refresh_period(&self) -> Option<f64> {
+        self.refresh_period
+    }
+
+    pub(super) fn wait_for_visibility(&mut self) {
+        self.first_submission = FirstSubmission::Hidden;
+    }
+
+    pub(super) fn visibility(&mut self, visible: bool, now: Duration, callbacks: u64) {
+        self.first_submission.visibility(visible, now, callbacks);
+    }
+
     pub(super) fn panel_hz(&self) -> f32 {
         self.refresh_period.map_or(UNKNOWN_REFRESH_HZ, |period| {
             #[expect(
@@ -271,85 +320,91 @@ impl<G: super::WindowGame + 'static> super::App<G> {
         })
     }
 
-    /// Whether every second picture that this display shows is made up.
-    pub(super) fn makes_pictures_up(&self) -> bool {
-        self.asked.make_up && !self.asked.sixty && self.told.is_some_and(|window| window.makes_up)
+    pub(super) fn set_make_up_support(&mut self, available: bool) {
+        self.can_make_up = available;
+    }
+
+    /// This cadence needs a fast display and a floating-point surface.
+    pub(super) fn offers_make_up(&self, format: Option<wgpu::TextureFormat>) -> bool {
+        self.can_make_up
+            && format == Some(wgpu::TextureFormat::Rgba16Float)
+            && self.panel_hz() >= FAST_REFRESH_HZ
     }
 
     /// The number of the picture that is drawn for the display link's call `number`, if one is. A
     /// picture that is made up is shown by the render worker, together with the drawn one after it.
-    pub(super) fn drawn_refresh(&mut self, number: u64) -> Option<u64> {
-        let due = self.pace.due_by(number, self.makes_pictures_up());
-        (due > 0).then_some(self.display_tick + due)
+    pub(super) fn drawn_refresh(
+        &mut self,
+        number: u64,
+        display_tick: u64,
+        makes_up: bool,
+    ) -> Option<u64> {
+        let due = self.pace.due_by(number, makes_up);
+        (due > 0).then_some(display_tick + due)
     }
 
     /// The governor works from the display's own refresh, which the link no longer follows while
     /// pictures stay for two.
-    pub(super) fn note_refresh(&mut self, seconds: f64) {
+    pub(super) fn note_refresh(
+        &self,
+        seconds: f64,
+        display: &mut thrum_render::governor::DisplayRecord,
+    ) {
         if self.pace.refreshes == 1 {
-            self.governor_display.interval =
-                Duration::try_from_secs_f64(seconds).unwrap_or_default();
+            display.interval = Duration::try_from_secs_f64(seconds).unwrap_or_default();
         }
     }
 
     /// Show each picture for this many refreshes, as the governor of the last one asks.
-    pub(super) fn hold_pictures(&mut self, refreshes: u8) {
-        if self.pace.refreshes != refreshes {
-            self.pace.refreshes = refreshes;
-            self.ask_for_rate();
-        }
+    pub(super) fn hold_pictures(&mut self, refreshes: u8) -> bool {
+        std::mem::replace(&mut self.pace.refreshes, refreshes) != refreshes
     }
 
-    pub(super) fn refresh_monitor_period(&mut self) {
+    pub(super) fn monitor_changed(&mut self, window: Option<&Window>) -> bool {
         let before = self.refresh_period;
-        self.refresh_period = self
-            .window
-            .as_ref()
-            .and_then(|window| window.current_monitor())
+        self.refresh_period = window
+            .and_then(Window::current_monitor)
             .and_then(|monitor| monitor.refresh_rate_millihertz())
             .filter(|&rate| rate > 0)
             .map(|rate| 1000.0 / f64::from(rate));
         if self.refresh_period != before {
             // What another display could not hold says nothing about this one.
             self.pace.refreshes = 1;
-            self.fitted_output.reset();
+            return true;
         }
-        self.ask_for_rate();
+        false
     }
 
-    pub(super) fn ask_for_rate(&mut self) {
+    pub(super) fn ask_for_rate(
+        &mut self,
+        fullscreen: bool,
+        rate: Option<crate::MacFrameRate>,
+        makes_up: bool,
+    ) {
         let rate = FrameRateRequest::resolve(
             self.panel_hz(),
-            self.output_mode.fullscreen(),
-            self.config
-                .mac_frame_rate
-                .or(self.asked.sixty.then_some(crate::MacFrameRate::Sixty)),
-            if self.makes_pictures_up() {
-                2
-            } else {
-                self.pace.refreshes
-            },
+            fullscreen,
+            rate,
+            if makes_up { 2 } else { self.pace.refreshes },
         );
-        if let Some(link) = &self.display_link {
+        if let Some(link) = &self.link {
             // The display has to keep its own rate to show what is made up in between.
-            let preferred = if self.makes_pictures_up() {
+            let preferred = if makes_up {
                 self.panel_hz()
             } else {
                 rate.preferred
             };
             link.set_rate(FrameRateRequest { preferred, ..rate });
         }
-        self.frame_rate = Some(rate);
+        self.requested = Some(rate);
     }
 
     pub(super) fn check_first_submission(
         &mut self,
         now: Duration,
+        window: Option<&Window>,
     ) -> Result<Option<Duration>, String> {
-        if self.presented == 0
-            && self.placement.unattended().is_some()
-            && let (Some(link), Some(window)) = (&mut self.display_link, &self.window)
-        {
+        if let (Some(link), Some(window)) = (&mut self.link, window) {
             // Include callbacks already queued on AppKit's main loop, even
             // when winit has yet to deliver the matching DisplayTarget.
             let count = link.target.ivars().callbacks.get();
@@ -363,7 +418,7 @@ impl<G: super::WindowGame + 'static> super::App<G> {
 
 /// One display link tied to the actual NSView selected by winit. Retaining the
 /// target and link together ensures the callback cannot outlive its event sink.
-pub(super) struct ViewDisplayLink {
+struct ViewDisplayLink {
     link: Retained<CADisplayLink>,
     target: Retained<LinkTarget>,
     observes_display: bool,
@@ -399,7 +454,7 @@ impl ViewDisplayLink {
         unsafe_code,
         reason = "register the display notification observer on the main thread"
     )]
-    pub(super) fn start(
+    fn start(
         window: &Window,
         wake: EventLoopProxy<UserEvent>,
         observes_display: bool,
@@ -509,6 +564,27 @@ mod tests {
         assert_eq!(due(true, &[6, 7, 8, 9, 13]), [0, 1, 0, 1, 2]);
         assert_eq!(due(false, &[14, 15]), [1, 1]);
         assert_eq!(due(false, &[1, 2]), [1, 1], "another link");
+    }
+
+    #[test]
+    fn only_a_fast_display_with_a_capable_device_and_surface_can_make_up_pictures() {
+        let surface = Some(wgpu::TextureFormat::Rgba16Float);
+        let mut schedule = super::Schedule {
+            refresh_period: Some(1.0 / 120.0),
+            ..super::Schedule::default()
+        };
+        assert!(!schedule.offers_make_up(surface));
+        schedule.set_make_up_support(true);
+        assert!(schedule.offers_make_up(surface));
+        assert!(!schedule.offers_make_up(Some(wgpu::TextureFormat::Bgra8Unorm)));
+        assert!(schedule.hold_pictures(2));
+        assert!(!schedule.hold_pictures(2));
+        schedule.ask_for_rate(false, None, false);
+        assert_eq!(schedule.fixed_period(), Some(1.0 / 60.0));
+        assert!(schedule.monitor_changed(None));
+        assert!(!schedule.offers_make_up(surface));
+        schedule.ask_for_rate(false, None, false);
+        assert_eq!(schedule.fixed_period(), None);
     }
 
     #[test]

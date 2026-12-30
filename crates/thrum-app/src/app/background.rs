@@ -20,6 +20,10 @@ use std::{
 };
 use winit::{dpi::Size, window::Window};
 
+/// Set to `1` to collect GPU timestamps throughout a window run and print the frames report.
+/// [`run`](crate::run) always prints a frames report.
+pub const REPORT_VARIABLE: &str = "THRUM_REPORT";
+
 #[derive(Default)]
 pub(super) struct LaunchOptions {
     pub(super) unattended: bool,
@@ -54,7 +58,7 @@ impl LaunchOptions {
                 Some("THRUM_PARAMS") => options.params = Some(value.into()),
                 #[cfg(feature = "dev-link")]
                 Some(crate::link::ADDRESS_VARIABLE) => options.tools = Some(value),
-                Some(super::REPORT_VARIABLE) => options.report = value.into_string().ok(),
+                Some(REPORT_VARIABLE) => options.report = value.into_string().ok(),
                 Some(key) if key == frames_variable => options.frames = value.into_string().ok(),
                 _ => {}
             }
@@ -79,6 +83,17 @@ pub(super) enum Placement {
 }
 
 impl Placement {
+    pub(super) fn report_submission(
+        &self,
+        presented: usize,
+        window: Option<&Window>,
+    ) -> Result<(), String> {
+        if let (1, Some(placement), Some(window)) = (presented, self.unattended(), window) {
+            placement.record_frame(window)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn unattended(&self) -> Option<&Background> {
         match self {
             Self::Background(placement) => Some(placement),
@@ -573,17 +588,6 @@ impl Background {
             if let Some(error) = &journal.ivars().borrow().1 {
                 return Err(error.clone());
             }
-        }
-        Ok(())
-    }
-}
-
-impl<G: super::WindowGame + 'static> super::App<G> {
-    pub(super) fn report_background_submission(&self) -> Result<(), String> {
-        if let (1, Some(placement), Some(window)) =
-            (self.presented, self.placement.unattended(), &self.window)
-        {
-            placement.record_frame(window)?;
         }
         Ok(())
     }

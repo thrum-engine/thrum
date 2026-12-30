@@ -1,33 +1,31 @@
 //! Fixed slot storage with leases that retire on the producer, never during a pull.
 
-use std::{
-    cell::UnsafeCell,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
-
-struct Slot<T> {
-    value: UnsafeCell<Option<T>>,
-    pins: AtomicUsize,
-}
-
-impl<T> Slot<T> {
-    fn new() -> Self {
-        Self {
-            value: UnsafeCell::new(None),
-            pins: AtomicUsize::new(0),
-        }
-    }
-}
-
 #[expect(
     unsafe_code,
     reason = "one producer publishes immutable data, which is retired off the mix thread"
 )]
 mod bank {
-    use super::{Arc, Ordering, Slot};
+    use std::{
+        cell::UnsafeCell,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    struct Slot<T> {
+        value: UnsafeCell<Option<T>>,
+        pins: AtomicUsize,
+    }
+
+    impl<T> Slot<T> {
+        fn new() -> Self {
+            Self {
+                value: UnsafeCell::new(None),
+                pins: AtomicUsize::new(0),
+            }
+        }
+    }
 
     // SAFETY: Only the pool owner writes a slot. It publishes before minting a lease and never changes the
     // slot until all leases have been dropped. Release/Acquire on pins separates readers from reuse.

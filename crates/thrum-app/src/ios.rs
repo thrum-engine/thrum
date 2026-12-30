@@ -3,10 +3,7 @@
 //! render owner prepares, encodes, acquires late and presents.
 
 use std::{
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicU8, Ordering},
-    },
+    sync::{Arc, OnceLock, atomic::Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -31,6 +28,7 @@ use crate::{
 };
 
 mod capture;
+mod frame;
 mod game;
 #[cfg(feature = "interface")]
 mod interface;
@@ -39,12 +37,12 @@ pub use game::{
 };
 
 mod render;
+mod signals;
 mod witness;
 
-use render::{
-    FrameRequest, Job, Lease, RecoverFault, Recovered, RenderWorker, Reply, Reported, Signals,
-    StallPoint, Wakes,
-};
+use frame::{FrameRequest, Lease, StallPoint};
+use render::{Job, RecoverFault, Recovered, RenderWorker, Reply, Reported, Wakes};
+use signals::Signals;
 use witness::Witness;
 
 static SHELL: OnceLock<EventLoopProxy<ShellEvent>> = OnceLock::new();
@@ -84,9 +82,6 @@ struct DisplayTick {
     interval: Duration,
     heat: ThermalState,
 }
-
-/// For how many refreshes each picture should stay up, as the last picture's governor asks.
-static PICTURE_REFRESHES: AtomicU8 = AtomicU8::new(1);
 
 /// Qualification commands admitted only by an app that enables the witness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -143,7 +138,7 @@ extern "C" fn thrum_ios_display_target(
             },
         })));
     }
-    i32::from(PICTURE_REFRESHES.load(Ordering::Acquire))
+    i32::from(signals::picture_refreshes())
 }
 
 #[expect(
@@ -433,7 +428,7 @@ impl<G: MobileGame> Shell<G> {
             }
         };
         #[cfg(feature = "interface")]
-        self.listen(&window);
+        self.voice.listen(&window, self.options.title);
         attach_to_scene(&window)?;
         if self.hidden {
             window.set_visible(false);
@@ -523,6 +518,7 @@ impl<G: MobileGame> Shell<G> {
             Arc::clone(&self.signals),
             &self.options,
             Wakes {
+                world: notify_world,
                 reply: Box::new(move || {
                     drop(wake.send_event(ShellEvent::RenderDone));
                 }),
@@ -633,6 +629,35 @@ impl<G: MobileGame> Shell<G> {
         Ok(())
     }
 
+    #[cfg(feature = "interface")]
+    fn interface_event(&mut self, event: thrum_ui::Event<crate::KeyCode>) -> Result<(), String> {
+        if let Some(input) = &mut self.input {
+            G::event(input, event, self.origin.elapsed());
+        }
+        self.interface_input()
+    }
+
+    #[cfg(feature = "interface")]
+    fn interface_input(&mut self) -> Result<(), String> {
+        let Some(input) = &mut self.input else {
+            return Ok(());
+        };
+        let density = self
+            .window
+            .as_ref()
+            .map_or(1.0, |window| window.scale_factor());
+        let axes = interface::axes(
+            &mut self.gesture,
+            G::take_input(input),
+            self.interface_scale,
+            density,
+        );
+        if let Some(axes) = axes {
+            self.send_axes(axes)?;
+        }
+        Ok(())
+    }
+
     fn send_axes(&mut self, axes: [f32; 3]) -> Result<(), String> {
         if self.replacing_scene {
             return Ok(());
@@ -670,7 +695,7 @@ impl<G: MobileGame> Shell<G> {
         };
         #[cfg(feature = "interface")]
         if current_window && self.input.as_ref().is_some_and(G::wants_input) {
-            self.interface_touch(id, phase, location)?;
+            self.interface_event(interface::touch(id, phase, location))?;
             return Ok(());
         }
         let _ = current_window;
@@ -847,7 +872,11 @@ impl<G: MobileGame> Shell<G> {
         #[cfg(feature = "interface")]
         if let Some(input) = &mut self.input {
             G::tick(input, self.origin.elapsed());
-            self.speak()?;
+            if let Some(window) = &self.window {
+                for ask in self.voice.speak::<G>(input, window) {
+                    self.interface_event(thrum_ui::Event::Ask(ask))?;
+                }
+            }
             self.interface_input()?;
         }
         // A stall request stays until a frame reaches the section and holds it.
@@ -862,7 +891,7 @@ impl<G: MobileGame> Shell<G> {
             },
             target_media_seconds: target,
             extent: self.observed_extent,
-            platform: render::FrameAdmission {
+            platform: frame::FrameAdmission {
                 present: !self.hidden && self.window.is_some(),
                 display: self.display,
                 display_tick: self.witness.display_link_callbacks,
@@ -1010,7 +1039,7 @@ impl<G: MobileGame> Shell<G> {
                         self.write();
                     }
                 }
-                if frame.platform.status == render::SurfaceStatus::DeviceLost
+                if frame.platform.status == frame::SurfaceStatus::DeviceLost
                     && frame.platform.acquired
                     && self.state == State::Active
                 {
@@ -1262,7 +1291,7 @@ impl<G: MobileGame> ApplicationHandler<ShellEvent> for Shell<G> {
                 shell.witness.screen_headroom = headroom;
                 // The governor works from the screen's own refresh, which the link no longer
                 // follows while pictures stay up for two.
-                if PICTURE_REFRESHES.load(Ordering::Acquire) == 1 {
+                if signals::picture_refreshes() == 1 {
                     shell.display.interval = tick.interval;
                 }
                 shell.display.thermal = tick.heat;
@@ -1332,7 +1361,12 @@ impl<G: MobileGame> ApplicationHandler<ShellEvent> for Shell<G> {
                 true,
             ),
             #[cfg(feature = "interface")]
-            WindowEvent::KeyboardInput { event, .. } => shell.keyboard(&event),
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let Some(event) = shell.voice.keyboard(&event) {
+                    shell.interface_event(event)?;
+                }
+                Ok(())
+            }
             WindowEvent::Resized(_) => {
                 // winit also queues `Resized` at window creation and layout
                 // with sizes that can lag the layer; read the one source.

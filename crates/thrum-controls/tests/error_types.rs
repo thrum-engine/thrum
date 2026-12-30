@@ -5,7 +5,7 @@ fn assert_error<T: std::error::Error>() {}
 #[test]
 fn public_errors_implement_error() {
     assert_error::<thrum_controls::ControlError>();
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "native-panel"))]
     assert_error::<thrum_controls::macos::PanelError>();
 }
 

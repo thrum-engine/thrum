@@ -39,7 +39,6 @@ pub mod macos;
 use std::{fmt, ops::RangeInclusive};
 
 pub use display::Display;
-pub use file::FileReport;
 
 /// Longest accepted control key and text value, in bytes.
 pub const MAX_KEY_BYTES: usize = 64;
@@ -307,6 +306,50 @@ pub enum Edited {
     Accepted(bool),
     /// The visitor supplied a value which failed validation.
     Refused,
+}
+
+/// Outcome of applying a parameter file. Valid entries apply; each invalid one is reported
+/// with its key, cause and next step, and leaves that control unchanged.
+#[derive(Debug, Default, PartialEq)]
+pub struct FileReport {
+    /// Entries whose value changed.
+    pub changed: usize,
+    /// Entries that already held the file's value.
+    pub unchanged: usize,
+    /// Entries refused, sorted by key.
+    pub problems: Vec<ControlError>,
+}
+
+impl fmt::Display for FileReport {
+    /// One line for a status bar or log, such as `2 changed, 1 unchanged, 1 refused`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} changed, {} unchanged, {} refused",
+            self.changed,
+            self.unchanged,
+            self.problems.len()
+        )
+    }
+}
+
+impl FileReport {
+    fn record(&mut self, result: Result<bool, ControlError>) -> Edited {
+        match result {
+            Ok(changed) => {
+                if changed {
+                    self.changed += 1;
+                } else {
+                    self.unchanged += 1;
+                }
+                Edited::Accepted(changed)
+            }
+            Err(problem) => {
+                self.problems.push(problem);
+                Edited::Refused
+            }
+        }
+    }
 }
 
 type ResolveEdits = dyn Fn(&mut Controls, &[(ControlId, Edited)]) + Send + Sync;

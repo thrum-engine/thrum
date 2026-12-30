@@ -1,3 +1,14 @@
+/// One argument a program takes after its own name.
+#[derive(Clone, Copy, Debug)]
+pub struct Argument {
+    /// As it is written, such as `--join-ticket`.
+    pub name: &'static str,
+    /// What follows it, such as `<file>`. Every argument takes one value.
+    pub value: &'static str,
+    /// What it does, for `--help`.
+    pub says: &'static str,
+}
+
 /// The game's window settings, worker name and diagnostic labels.
 #[derive(Clone, Debug)]
 #[cfg_attr(not(target_os = "macos"), derive(Copy))]
@@ -7,7 +18,7 @@ pub struct Config {
     /// What the program takes after its name. The window's runners and test harnesses refuse
     /// anything else before they open anything, and print this for `--help`. `None` leaves the
     /// arguments to a program that has read them all itself.
-    pub arguments: Option<&'static [crate::arguments::Argument]>,
+    pub arguments: Option<&'static [Argument]>,
     /// Environment variable bounding the run's presented frames (at most 100 000). When it is
     /// unset, [`crate::run`] presents 600 frames and [`crate::run_until_closed`] runs until the
     /// window closes.

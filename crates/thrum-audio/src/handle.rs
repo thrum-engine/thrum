@@ -15,7 +15,7 @@ use crate::{
     MusicId, Outcome, Play, PlayNumber, ProgressiveStatus, Record, SoundId, SpatialMode,
     VoiceSettings, Volumes,
     mix::{
-        Command, EmitterVoice, StateChange,
+        command::{Command, EmitterVoice, StateChange},
         music::{MusicChange, Request, Selection},
         snapshot, tail_capacity,
     },

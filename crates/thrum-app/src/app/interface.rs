@@ -10,8 +10,7 @@ use winit::{
     window::Window,
 };
 
-use super::{App, WindowGame};
-use crate::{ClipboardAccess, KeyCode, KeyResponse, reader::Reader};
+use crate::{ClipboardAccess, Game, KeyCode, reader::Reader};
 
 #[derive(Default)]
 pub(super) struct WindowInput {
@@ -44,61 +43,37 @@ impl WindowInput {
             self.reader = Some(unsafe { Reader::new(handle.ns_view.as_ptr(), title) });
         }
     }
-}
-
-impl<G: WindowGame + 'static> App<G> {
-    pub(super) fn interface_event(&mut self, event: Event<KeyCode>) -> Result<(), String> {
-        let reply = self
-            .game
-            .interface_input(event, self.origin.elapsed())
-            .map_err(|error| error.to_string())?;
-        self.flush_clipboard_copy();
-        match reply {
-            KeyResponse::Ignored => Ok(()),
-            KeyResponse::Edited => self.controls_edited(),
-            KeyResponse::Input => {
-                self.input_changed();
-                Ok(())
-            }
-        }
-    }
 
     /// Letters go to the field that a player writes in, ahead of the keys they are on. The game
     /// drops them where there is none.
-    pub(super) fn interface_text(&mut self, event: &KeyEvent) -> Result<(), String> {
-        let held = self.interface_input.modifiers;
+    pub(super) fn text(&self, event: &KeyEvent) -> Option<Event<KeyCode>> {
+        let held = self.modifiers;
         if event.state != ElementState::Pressed || held.super_key() || held.control_key() {
-            return Ok(());
+            return None;
         }
-        match crate::reader::letters(event) {
-            Some(text) => self.interface_event(Event::Text(text, TextSource::Typed)),
-            None => Ok(()),
-        }
+        crate::reader::letters(event).map(|text| Event::Text(text, TextSource::Typed))
     }
 
     /// Tell the system's reader and its input methods what the screen says now, and take what the
     /// reader asks.
-    pub(super) fn speak(&mut self) -> Result<(), String> {
-        self.flush_clipboard_copy();
-        let Some(window) = self.window.clone() else {
-            return Ok(());
-        };
-        let input = &mut self.interface_input;
-        if let Some(listens) = input.reader.as_ref().and_then(Reader::listens) {
-            self.game.reader_listens(listens);
+    pub(super) fn speak(
+        &mut self,
+        game: &mut impl Game,
+        window: &Window,
+        shown: Option<[u32; 2]>,
+    ) -> Vec<thrum_ui::Ask> {
+        if let Some(listens) = self.reader.as_ref().and_then(Reader::listens) {
+            game.reader_listens(listens);
         }
-        if let Some(spoken) = self.game.spoken() {
+        if let Some(spoken) = game.spoken() {
             let bounds = window.inner_size();
-            let shown = self
-                .presented_output
-                .map(|shown| shown.output.output_extent);
             let [wide, high] = shown.unwrap_or([bounds.width, bounds.height]);
             let scale = [
                 f64::from(bounds.width) / f64::from(wide.max(1)),
                 f64::from(bounds.height) / f64::from(high.max(1)),
             ];
             let writing = spoken.writing.is_some();
-            if std::mem::replace(&mut input.writing, writing) != writing {
+            if std::mem::replace(&mut self.writing, writing) != writing {
                 window.set_ime_allowed(writing);
             }
             if let Some(field) = spoken.writing.and_then(|(id, _)| spoken.part(id)) {
@@ -108,66 +83,88 @@ impl<G: WindowGame + 'static> App<G> {
                     winit::dpi::PhysicalSize::new(wide * scale[0], high * scale[1]),
                 );
             }
-            if let Some(reader) = &mut input.reader {
+            if let Some(reader) = &mut self.reader {
                 reader.hear(&spoken, scale);
             }
         }
-        let asks = input.reader.as_ref().map_or_default(Reader::asks);
-        for ask in asks {
-            self.interface_event(Event::Ask(ask))?;
-        }
-        Ok(())
+        self.reader.as_ref().map_or_default(Reader::asks)
     }
 
     /// The window took the keyboard or gave it up, which a reader follows.
-    pub(super) fn interface_focus(&mut self, focused: bool) {
-        if let Some(reader) = &mut self.interface_input.reader {
+    pub(super) fn focus(&mut self, focused: bool) {
+        if let Some(reader) = &mut self.reader {
             reader.focused(focused);
         }
     }
 
-    pub(super) fn flush_clipboard_copy(&mut self) {
-        if let Some(text) = self.game.take_clipboard_copy() {
-            self.game
-                .clipboard_result(ClipboardAccess::Write, copy(&text));
-        }
-    }
-
-    pub(super) fn interface_key(
+    pub(super) fn key(
         &mut self,
+        game: &mut impl Game,
         code: KeyCode,
         state: ElementState,
         repeat: bool,
         unattended: bool,
-    ) -> Result<(), String> {
+    ) -> Option<Event<KeyCode>> {
         let pressed = state == ElementState::Pressed;
         if code == KeyCode::KeyV {
-            if !pressed && std::mem::take(&mut self.interface_input.paste_held) {
-                return Ok(());
+            if !pressed && std::mem::take(&mut self.paste_held) {
+                return None;
             }
-            if pressed && self.interface_input.paste_held {
-                return Ok(());
+            if pressed && self.paste_held {
+                return None;
             }
-            if pressed && !repeat && self.interface_input.modifiers.super_key() {
-                self.interface_input.paste_held = true;
+            if pressed && !repeat && self.modifiers.super_key() {
+                self.paste_held = true;
                 let text = paste(unattended);
-                self.game
-                    .clipboard_result(ClipboardAccess::Read, text.is_some());
-                return text.map_or(Ok(()), |text| {
-                    self.interface_event(Event::Text(text, TextSource::Paste))
-                });
+                game.clipboard_result(ClipboardAccess::Read, text.is_some());
+                return text.map(|text| Event::Text(text, TextSource::Paste));
             }
         }
-        self.interface_event(crate::interface_key(
+        Some(crate::interface_key(
             code,
             pressed,
             repeat,
-            self.interface_input.modifiers.shift_key(),
+            self.modifiers.shift_key(),
         ))
     }
 
+    pub(super) fn pointer<'a>(
+        &'a mut self,
+        window: Option<&'a Window>,
+        presented: Option<crate::DisplayRecord>,
+    ) -> Pointer<'a> {
+        Pointer {
+            input: self,
+            window,
+            presented,
+        }
+    }
+
+    pub(super) fn dragging(&self) -> bool {
+        !self.buttons.is_empty()
+    }
+
+    pub(super) fn leave(&mut self) {
+        self.cursor = None;
+    }
+}
+
+pub(super) fn flush_clipboard_copy(game: &mut impl Game) {
+    if let Some(text) = game.take_clipboard_copy() {
+        game.clipboard_result(ClipboardAccess::Write, copy(&text));
+    }
+}
+
+/// Backing coordinates use the last presented picture, even while the window resizes.
+pub(super) struct Pointer<'a> {
+    input: &'a mut WindowInput,
+    window: Option<&'a Window>,
+    presented: Option<crate::DisplayRecord>,
+}
+
+impl Pointer<'_> {
     fn picture_point(&self, point: [f64; 2]) -> [f64; 2] {
-        let (Some(window), Some(presented)) = (&self.window, self.presented_output) else {
+        let (Some(window), Some(presented)) = (self.window, self.presented) else {
             return point;
         };
         let bounds = window.inner_size();
@@ -178,32 +175,22 @@ impl<G: WindowGame + 'static> App<G> {
         )
     }
 
-    pub(super) fn interface_cursor(&mut self, point: [f64; 2]) -> Result<(), String> {
-        self.interface_input.cursor = Some(point);
-        let point = self.picture_point(point);
-        if self.interface_input.buttons.is_empty() {
-            return self.interface_event(Event::Hover(point));
-        }
-        let buttons = self.interface_input.buttons.clone();
-        for button in buttons {
-            self.interface_event(Event::Move(Contact::Pointer(button), point))?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn interface_cursor_left(&mut self) -> Result<(), String> {
-        if !self.interface_input.buttons.is_empty() {
-            self.interface_cursor([-1e6; 2])?;
-        }
-        self.interface_input.cursor = None;
-        Ok(())
-    }
-
-    pub(super) fn interface_mouse(
+    pub(super) fn cursor(
         &mut self,
-        button: MouseButton,
-        state: ElementState,
-    ) -> Result<(), String> {
+        point: [f64; 2],
+    ) -> impl Iterator<Item = Event<KeyCode>> + use<> {
+        self.input.cursor = Some(point);
+        let point = self.picture_point(point);
+        let buttons = self.input.buttons.clone();
+        let hover = buttons.is_empty().then_some(Event::Hover(point));
+        hover.into_iter().chain(
+            buttons
+                .into_iter()
+                .map(move |button| Event::Move(Contact::Pointer(button), point)),
+        )
+    }
+
+    pub(super) fn mouse(&mut self, button: MouseButton, state: ElementState) -> Event<KeyCode> {
         let button = match button {
             MouseButton::Left => 0,
             MouseButton::Right => 1,
@@ -213,57 +200,50 @@ impl<G: WindowGame + 'static> App<G> {
             MouseButton::Other(number) => number.saturating_add(5),
         };
         let contact = Contact::Pointer(button);
-        let position = self
-            .interface_input
-            .cursor
-            .map(|point| self.picture_point(point));
-        let event = if state == ElementState::Pressed {
-            self.interface_input.buttons.insert(button);
+        let position = self.input.cursor.map(|point| self.picture_point(point));
+        if state == ElementState::Pressed {
+            self.input.buttons.insert(button);
             Event::Press {
                 contact,
                 position,
                 intent: None,
             }
         } else {
-            self.interface_input.buttons.remove(&button);
+            self.input.buttons.remove(&button);
             Event::Release(contact, position)
-        };
-        self.interface_event(event)
+        }
     }
 
     /// Where the pointer is on the picture. A game without an interface is not told where, and nothing is there.
-    fn interface_pointer(&self) -> [f64; 2] {
-        self.interface_input
+    fn position(&self) -> [f64; 2] {
+        self.input
             .cursor
             .map_or([-1e6; 2], |cursor| self.picture_point(cursor))
     }
 
     /// A wheel or two fingers on a trackpad moved what is under the pointer.
-    pub(super) fn interface_wheel(&mut self, delta: MouseScrollDelta) -> Result<(), String> {
+    pub(super) fn wheel(&self, delta: MouseScrollDelta) -> Event<KeyCode> {
         /// How far one notch of a wheel goes, in points.
         const NOTCH: f64 = 40.0;
         let by = match delta {
             MouseScrollDelta::LineDelta(x, y) => [x, y].map(|lines| whole(lines) * NOTCH),
             MouseScrollDelta::PixelDelta(pixels) => {
-                let density = self
-                    .window
-                    .as_ref()
-                    .map_or(1.0, |window| window.scale_factor());
+                let density = self.window.map_or(1.0, Window::scale_factor);
                 [pixels.x, pixels.y].map(|side| side / density)
             }
         };
-        self.interface_event(Event::Scroll(self.interface_pointer(), by))
+        Event::Scroll(self.position(), by)
     }
 
     /// Two fingers moved apart on a trackpad, by so large a part of what is under the pointer.
-    pub(super) fn interface_pinch(&mut self, larger: f64) -> Result<(), String> {
-        self.interface_event(Event::Pinch(self.interface_pointer(), 1.0 + larger))
+    pub(super) fn pinch(&self, larger: f64) -> Event<KeyCode> {
+        Event::Pinch(self.position(), 1.0 + larger)
     }
 
-    pub(super) fn interface_touch(&mut self, touch: Touch) -> Result<(), String> {
+    pub(super) fn touch(&self, touch: Touch) -> Event<KeyCode> {
         let contact = Contact::Touch(touch.id);
         let point = self.picture_point([touch.location.x, touch.location.y]);
-        self.interface_event(match touch.phase {
+        match touch.phase {
             TouchPhase::Started => Event::Press {
                 contact,
                 position: Some(point),
@@ -272,7 +252,7 @@ impl<G: WindowGame + 'static> App<G> {
             TouchPhase::Moved => Event::Move(contact, point),
             TouchPhase::Ended => Event::Release(contact, Some(point)),
             TouchPhase::Cancelled => Event::Cancel(contact),
-        })
+        }
     }
 }
 
@@ -346,6 +326,40 @@ mod tests {
         assert_eq!(
             map_picture_point([96.5, 54.5], window, window),
             [96.5, 54.5]
+        );
+    }
+
+    #[test]
+    fn every_held_button_moves_in_order_until_release_or_interruption() {
+        use super::WindowInput;
+        use thrum_ui::{Contact, Event};
+        use winit::event::{ElementState, MouseButton};
+
+        let mut input = WindowInput::default();
+        let point = [11.5, 26.0];
+        let mut pointer = input.pointer(None, None);
+        assert_eq!(pointer.cursor(point).next(), Some(Event::Hover(point)));
+        pointer.mouse(MouseButton::Right, ElementState::Pressed);
+        pointer.mouse(MouseButton::Left, ElementState::Pressed);
+        assert_eq!(
+            pointer.cursor(point).collect::<Vec<_>>(),
+            [
+                Event::Move(Contact::Pointer(0), point),
+                Event::Move(Contact::Pointer(1), point)
+            ]
+        );
+        assert_eq!(
+            pointer.mouse(MouseButton::Left, ElementState::Released),
+            Event::Release(Contact::Pointer(0), Some(point))
+        );
+        assert_eq!(
+            pointer.cursor(point).collect::<Vec<_>>(),
+            [Event::Move(Contact::Pointer(1), point)]
+        );
+        input.release();
+        assert_eq!(
+            input.pointer(None, None).cursor(point).next(),
+            Some(Event::Hover(point))
         );
     }
 }

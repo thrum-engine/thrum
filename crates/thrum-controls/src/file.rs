@@ -1,31 +1,6 @@
 //! Parameter files: authored values that hot reload into a running demo.
 
-use crate::{ControlError, Controls, Edited, Kind, Value};
-
-/// Outcome of applying a parameter file. Valid entries apply; each invalid one is reported
-/// with its key, cause and next step, and leaves that control unchanged.
-#[derive(Debug, Default, PartialEq)]
-pub struct FileReport {
-    /// Entries whose value changed.
-    pub changed: usize,
-    /// Entries that already held the file's value.
-    pub unchanged: usize,
-    /// Entries refused, sorted by key.
-    pub problems: Vec<ControlError>,
-}
-
-impl std::fmt::Display for FileReport {
-    /// One line for a status bar or log, such as `2 changed, 1 unchanged, 1 refused`.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{} changed, {} unchanged, {} refused",
-            self.changed,
-            self.unchanged,
-            self.problems.len()
-        )
-    }
-}
+use crate::{ControlError, Controls, FileReport, Kind, Value, display::tidy};
 
 impl Controls {
     /// Apply a parameter file: one JSON object of control keys to **display** values (the
@@ -42,21 +17,11 @@ impl Controls {
         let mut report = FileReport::default();
         let mut edits = Vec::new();
         for (key, value) in entries {
-            let result = self.apply_entry(&key, &value);
+            let edited = report.record(self.apply_entry(&key, &value));
             if self.resolver.is_some()
                 && let Some(id) = self.find(&key)
             {
-                edits.push((
-                    id,
-                    result
-                        .as_ref()
-                        .map_or(Edited::Refused, |&changed| Edited::Accepted(changed)),
-                ));
-            }
-            match result {
-                Ok(true) => report.changed += 1,
-                Ok(false) => report.unchanged += 1,
-                Err(problem) => report.problems.push(problem),
+                edits.push((id, edited));
             }
         }
         self.resolve_edits(&edits);
@@ -85,8 +50,8 @@ impl Controls {
                 if !engine.is_finite() || engine < min - tolerance || engine > max + tolerance {
                     return Err(invalid(format!(
                         "{shown} is outside {}–{} (display units); choose a value in that range",
-                        crate::json::tidy(display.to_display(min)),
-                        crate::json::tidy(display.to_display(max))
+                        tidy(display.to_display(min)),
+                        tidy(display.to_display(max))
                     )));
                 }
                 self.edit_display_value(id, shown)

@@ -2,6 +2,7 @@
 //! ticks, GPU scene packets and the prepared presentation pass.
 
 mod background;
+pub use background::REPORT_VARIABLE;
 mod cost_text;
 mod device;
 mod display;
@@ -14,6 +15,7 @@ mod frame_class;
 mod interface;
 #[cfg(feature = "interface")]
 mod interface_script;
+mod messages;
 mod occlusion;
 #[cfg(feature = "interface")]
 pub use interface_script::InterfaceScript;
@@ -27,6 +29,7 @@ mod raw_mouse;
 mod recovery;
 mod refresh_account;
 mod render_actor;
+mod run_policy;
 #[cfg(test)]
 mod test_clock;
 mod window_input;
@@ -48,14 +51,16 @@ use std::{
 };
 
 use device::WindowDevice;
-use display_link::{FrameRateRequest, ViewDisplayLink};
+use display_link::Schedule;
 use edit_flow::EditFlow;
+use messages::{
+    FrameCounters, FrameEdits, FrameRequest, RecoveryFailure, RenderJob, RenderOutcome,
+    RenderReply, SurfaceStatus, UserEvent,
+};
 use output_scale::{ModeChange, ModeEvent, OutputRequest};
 use recovery::Recovery;
-use render_actor::{
-    FrameCounters, FrameEdits, FrameRequest, RecoveryFailure, RenderJob, RenderOutcome,
-    RenderReply, RenderWorker, SurfaceStatus,
-};
+use render_actor::RenderWorker;
+use run_policy::{RunMode, closed_without_frames, frame_limit, never_drawn_hint, prints_report};
 use thrum_controls::macos::MacPanel;
 use thrum_core::sim::{WorldLaneFault, WorldLifecyclePolicy, WorldLifecycleStatus};
 use thrum_render::{
@@ -83,8 +88,6 @@ pub trait WindowGame: Game<World: Send, Scene: Send> {}
 
 impl<G> WindowGame for G where G: Game<World: Send, Scene: Send> {}
 
-const DEFAULT_FRAMES: usize = 600;
-const MAX_FRAMES: usize = 100_000;
 /// Entries each profile history keeps in a run until closed; the oldest half is dropped
 /// when one exceeds it, so a long session holds a bounded recent window.
 const RETAINED_PROFILES: usize = 36_000;
@@ -94,52 +97,20 @@ enum TimingPolicy {
     Profiler,
 }
 
-#[derive(Clone, Copy)]
-enum RunMode {
-    Ordinary,
-    Bounded,
-    QuietUntilClosed,
-    /// Hold the whole screen for this long and account for every refresh.
-    FullScreen(Duration),
-}
-
-#[derive(Clone, Copy, Debug)]
-enum UserEvent {
-    WorldAdvanced,
-    DisplayTarget {
-        target: f64,
-        callback: f64,
-        number: u64,
-    },
-    DisplayParametersChanged,
-    ThermalState(thrum_render::governor::ThermalState),
-    RenderDone,
-    DeviceLost(u64),
-    ControlsEdited,
-    ExtentResize([u32; 2]),
-    ExtentCaptured,
-    /// A watched parameter or game file settled on new bytes; [`FileWatch::take`] says which.
-    FilesSaved,
-}
-
 use occlusion::WindowVisibility;
 
 struct App<G: Game> {
     #[cfg(live_shaders)]
     shaders: thrum_render::live_shaders::LiveShaders,
     placement: background::Placement,
-    frame_visibility: frame_class::Visibility,
+    window_visibility: WindowVisibility,
     extent_capture: Option<WindowExtentCapture>,
     transition_proof: Option<WindowTransitionProof>,
     config: Config,
     wake: EventLoopProxy<UserEvent>,
     display: Option<display::MacDisplay>,
     display_options: Option<WindowDisplayOptions>,
-    display_link: Option<ViewDisplayLink>,
-    first_submission: display_link::FirstSubmission,
-    frame_rate: Option<FrameRateRequest>,
-    refresh_period: Option<f64>,
-    pace: display_link::Pace,
+    schedule: Schedule,
     fitted_output: output_scale::FittedOutput,
     window: Option<Arc<Window>>,
     pointer_grab: CursorGrabMode,
@@ -169,7 +140,6 @@ struct App<G: Game> {
     interface_input: interface::WindowInput,
     #[cfg(feature = "interface")]
     interface_script: Option<interface_script::Script>,
-    window_visibility: WindowVisibility,
     surface_generation: Arc<AtomicU64>,
     render_stopped: Arc<AtomicBool>,
     render: Option<RenderWorker<G>>,
@@ -181,7 +151,6 @@ struct App<G: Game> {
     render_in_flight: Option<u64>,
     refresh_account: Arc<Mutex<refresh_account::Account>>,
     rate_check: Option<rate_check::RateCheck>,
-    window_occlusions: u64,
     thermal_states: [bool; 4],
     counters: FrameCounters,
     /// The game's controls are shared by keys and the panel. Edits travel to the render
@@ -218,7 +187,7 @@ struct App<G: Game> {
     worker_walls: Vec<Duration>,
     acquire_walls: Vec<Duration>,
     samples: Vec<FrameSample>,
-    profile: crate::profile::ProfileWindow,
+    profile: crate::profile::window::ProfileWindow,
     profile_recording: Option<profile_recording::Recording>,
     timing_policy: TimingPolicy,
     profiler_title_at: Duration,
@@ -232,13 +201,59 @@ struct App<G: Game> {
 }
 
 impl<G: WindowGame + 'static> App<G> {
+    fn observe_occlusion(&mut self, occluded: bool) -> Result<(), String> {
+        self.sample_output()?;
+        if self.presented == 0 {
+            self.schedule
+                .visibility(!occluded, self.origin.elapsed(), self.display_tick);
+        }
+        if self.window_visibility.observe(
+            occluded,
+            self.output_mode.held(),
+            self.placement.unattended().is_none(),
+        ) {
+            self.invalidate_surface()?;
+        }
+        Ok(())
+    }
+
+    /// Whether every second picture that this display shows is made up.
+    fn makes_pictures_up(&self) -> bool {
+        self.asked.make_up && !self.asked.sixty && self.told.is_some_and(|window| window.makes_up)
+    }
+
+    fn ask_for_rate(&mut self) {
+        self.schedule.ask_for_rate(
+            self.output_mode.fullscreen(),
+            self.config
+                .mac_frame_rate
+                .or(self.asked.sixty.then_some(crate::MacFrameRate::Sixty)),
+            self.makes_pictures_up(),
+        );
+    }
+
+    fn refresh_monitor_period(&mut self) {
+        if self.schedule.monitor_changed(self.window.as_deref()) {
+            self.fitted_output.reset();
+        }
+        self.ask_for_rate();
+    }
+
+    fn check_first_submission(&mut self, now: Duration) -> Result<Option<Duration>, String> {
+        if self.presented == 0 && self.placement.unattended().is_some() {
+            return self
+                .schedule
+                .check_first_submission(now, self.window.as_deref());
+        }
+        Ok(None)
+    }
+
     fn start_display_link(&mut self, wake: &EventLoopProxy<UserEvent>) -> Result<(), String> {
-        self.display_link = Some(ViewDisplayLink::start(
+        self.schedule.start(
             self.window.as_ref().ok_or("window missing")?,
             wake.clone(),
             self.display.is_some(),
-            self.frame_rate.ok_or("frame rate missing")?,
-        )?);
+        )?;
         if self
             .transition_proof
             .as_ref()
@@ -335,7 +350,7 @@ impl<G: WindowGame + 'static> App<G> {
             self.record_held_backing(backing)?;
         }
 
-        let hz = self.panel_hz();
+        let hz = self.schedule.panel_hz();
         let kind = self.scene_kind;
         let forced = self.config.mac_output_scale;
         let proof = self
@@ -436,18 +451,14 @@ impl<G: WindowGame + 'static> App<G> {
             #[cfg(live_shaders)]
             shaders: game.shader_session().cloned().unwrap_or(shaders),
             placement: background::Placement::default(),
-            frame_visibility: frame_class::Visibility::default(),
+            window_visibility: WindowVisibility::default(),
             extent_capture: None,
             transition_proof: None,
             config,
             wake,
             display: None,
             display_options: None,
-            display_link: None,
-            first_submission: display_link::FirstSubmission::default(),
-            frame_rate: None,
-            refresh_period: None,
-            pace: display_link::Pace::default(),
+            schedule: Schedule::default(),
             fitted_output: output_scale::FittedOutput::default(),
             window: None,
             pointer_grab: CursorGrabMode::None,
@@ -479,7 +490,6 @@ impl<G: WindowGame + 'static> App<G> {
             interface_input: interface::WindowInput::default(),
             #[cfg(feature = "interface")]
             interface_script: None,
-            window_visibility: WindowVisibility::Visible,
             surface_generation: Arc::new(AtomicU64::new(1)),
             render_stopped: Arc::new(AtomicBool::new(false)),
             render: None,
@@ -491,7 +501,6 @@ impl<G: WindowGame + 'static> App<G> {
             render_in_flight: None,
             refresh_account: Arc::default(),
             rate_check: None,
-            window_occlusions: 0,
             thermal_states: [false; 4],
             counters: FrameCounters::default(),
             game,
@@ -519,7 +528,7 @@ impl<G: WindowGame + 'static> App<G> {
             worker_walls: Vec::with_capacity(reserved * 4),
             acquire_walls: Vec::with_capacity(reserved * 4),
             samples: Vec::with_capacity(reserved * 2),
-            profile: crate::profile::ProfileWindow::new(),
+            profile: crate::profile::window::ProfileWindow::new(),
             profile_recording: profile_recording::Recording::from_environment(),
             timing_policy: TimingPolicy::Profiler,
             profiler_title_at: Duration::ZERO,
@@ -946,7 +955,8 @@ impl<G: WindowGame + 'static> App<G> {
             )?;
         }
         frame_class::install();
-        self.show_to_frame_threads(true);
+        self.window_visibility
+            .show(self.placement.unattended().is_none());
         self.prepare_transition_window(&window)?;
         if physical {
             background::verify_built_in(&window)?;
@@ -1051,7 +1061,7 @@ impl<G: WindowGame + 'static> App<G> {
             return Err("prepared scene kind differs from the Mac launch scene kind".into());
         }
         self.scene_kind = host.scene_kind();
-        self.pace.makes_up = host.can_make_up();
+        self.schedule.set_make_up_support(host.can_make_up());
         self.counters = FrameCounters::read(&host);
         if let Some(observer) = &self.qualification {
             let number = display_link::window_number(&window)?;
@@ -1149,11 +1159,13 @@ impl<G: WindowGame + 'static> App<G> {
     fn keep_sample(&mut self, sample: FrameSample) {
         self.game.observe_frame(&sample);
         if let Some(governor) = &sample.governor {
-            self.hold_pictures(governor.state.refreshes);
+            if self.schedule.hold_pictures(governor.state.refreshes) {
+                self.ask_for_rate();
+            }
             // Only a whole panel has something to give, and only the output policy of a fast one asks.
             if self.output_mode.fullscreen()
                 && !self.output_mode.held()
-                && self.panel_hz() > 60.0
+                && self.schedule.panel_hz() > 60.0
                 && self.config.mac_output_scale.is_none()
                 && self.fitted_output.note(&governor.state)
                 && let Err(error) = self.sample_output()
@@ -1165,6 +1177,13 @@ impl<G: WindowGame + 'static> App<G> {
             check.keep(&sample);
         }
         self.samples.push(sample);
+    }
+
+    fn note_format(&mut self, format: wgpu::TextureFormat) {
+        self.surface_format = Some(format);
+        if let Some(display) = &mut self.display {
+            display.configured(format == wgpu::TextureFormat::Rgba16Float);
+        }
     }
 
     /// Count timed-out acquisitions and note each present's time for the profile sink.
@@ -1202,10 +1221,7 @@ impl<G: WindowGame + 'static> App<G> {
             match result {
                 Ok(info) => {
                     self.adapter_name = info.adapter_name;
-                    self.surface_format = Some(info.format);
-                    if let Some(display) = &mut self.display {
-                        display.configured(info.format == wgpu::TextureFormat::Rgba16Float);
-                    }
+                    self.note_format(info.format);
                     self.surface_extent = reply.surface_extent;
                     self.recovery_error = if self.recovery.ready() {
                         None
@@ -1264,11 +1280,7 @@ impl<G: WindowGame + 'static> App<G> {
         }
         self.surface_extent = reply.surface_extent;
         if self.surface_format != Some(reply.platform.surface_format) {
-            self.surface_format = Some(reply.platform.surface_format);
-            if let Some(display) = &mut self.display {
-                display
-                    .configured(reply.platform.surface_format == wgpu::TextureFormat::Rgba16Float);
-            }
+            self.note_format(reply.platform.surface_format);
         }
         #[cfg(feature = "interface")]
         if matches!(reply.platform.surface_status, SurfaceStatus::Presented) {
@@ -1295,7 +1307,8 @@ impl<G: WindowGame + 'static> App<G> {
         match reply.platform.surface_status {
             SurfaceStatus::Presented => {
                 self.presented += 1;
-                self.report_background_submission()?;
+                self.placement
+                    .report_submission(self.presented, self.window.as_deref())?;
                 if self.transition_proof.as_ref().is_some_and(|proof| {
                     proof
                         .finish_after_tick
@@ -1510,7 +1523,7 @@ impl<G: WindowGame + 'static> App<G> {
                 ),
                 edits_revision: self.edits.revision(),
                 mode_held: self.output_mode.held(),
-                fixed_period: self.frame_rate.and_then(FrameRateRequest::fixed_period),
+                fixed_period: self.schedule.fixed_period(),
                 governor_display: self.governor_display,
                 display_tick: self.display_tick,
                 edits: self.edits.pending(),
@@ -1772,30 +1785,10 @@ impl<G: Game> Drop for App<G> {
         // No save may reach a renderer that is shutting down.
         drop(self.watch.take());
         self.render_stopped.store(true, Ordering::Release);
-        drop(self.display_link.take());
+        self.schedule.stop();
         if let Some(render) = self.render.take() {
             render.shutdown();
         }
-    }
-}
-
-/// The outcome of a run that presented no surface frame. A run until closed whose window
-/// closed first ends normally, as closing is how it ends, whether the close came before the
-/// first display callback or while the first frame was in flight. A bounded run, which never
-/// sets `window_closed`, still fails.
-fn closed_without_frames(
-    window_closed: bool,
-    adapter: &str,
-    callbacks: usize,
-    display_link_callbacks: usize,
-) -> Result<String, String> {
-    if window_closed {
-        Ok(format!(
-            "adapter={adapter}; presented=0; callbacks={callbacks}; display_link_callbacks={display_link_callbacks}; the window closed before any surface frame was presented{}",
-            never_drawn_hint(0, display_link_callbacks)
-        ))
-    } else {
-        Err("no surface frames were presented".into())
     }
 }
 
@@ -1846,13 +1839,17 @@ impl<G: WindowGame + 'static> ApplicationHandler<UserEvent> for App<G> {
                 callback,
                 number,
             } => {
-                let Some(number) = self.drawn_refresh(number) else {
+                let Some(number) = self.schedule.drawn_refresh(
+                    number,
+                    self.display_tick,
+                    self.makes_pictures_up(),
+                ) else {
                     return;
                 };
                 let observed_period = target - callback;
-                let fixed_period = self.frame_rate.and_then(FrameRateRequest::fixed_period);
+                let fixed_period = self.schedule.fixed_period();
                 let period = fixed_period
-                    .or(self.refresh_period)
+                    .or(self.schedule.refresh_period())
                     .unwrap_or(observed_period);
                 let interval = {
                     let mut account = self.refresh_account.lock().expect("refresh account lock");
@@ -1860,7 +1857,10 @@ impl<G: WindowGame + 'static> ApplicationHandler<UserEvent> for App<G> {
                     account.callback(target, period)
                 };
                 self.display_tick = number;
-                self.note_refresh(fixed_period.unwrap_or(observed_period));
+                self.schedule.note_refresh(
+                    fixed_period.unwrap_or(observed_period),
+                    &mut self.governor_display,
+                );
                 self.profile.set_available(self.recovery.ready());
                 if let Ok(timestamp) = Duration::try_from_secs_f64(callback) {
                     self.profile.callback(timestamp);
@@ -2088,23 +2088,30 @@ impl<G: WindowGame + 'static> ApplicationHandler<UserEvent> for App<G> {
                 self.interface_mouse(button, state)
             }
             #[cfg(feature = "interface")]
-            WindowEvent::MouseWheel { delta, .. } => self.interface_wheel(delta),
+            WindowEvent::MouseWheel { delta, .. } => {
+                let event = self.interface_pointer().wheel(delta);
+                self.interface_event(event)
+            }
             #[cfg(feature = "interface")]
-            WindowEvent::PinchGesture { delta, .. } => self.interface_pinch(delta),
+            WindowEvent::PinchGesture { delta, .. } => {
+                let event = self.interface_pointer().pinch(delta);
+                self.interface_event(event)
+            }
             #[cfg(feature = "interface")]
             WindowEvent::Touch(touch) if self.game.wants_interface_input() => {
-                self.interface_touch(touch)
+                let event = self.interface_pointer().touch(touch);
+                self.interface_event(event)
             }
             #[cfg(feature = "interface")]
             WindowEvent::Focused(false) if self.game.wants_interface_input() => {
                 self.set_pointer_capture(false);
                 self.interface_input.release();
-                self.interface_focus(false);
+                self.interface_input.focus(false);
                 self.interface_event(thrum_ui::Event::Interrupted)
             }
             #[cfg(feature = "interface")]
             WindowEvent::Focused(true) => {
-                self.interface_focus(true);
+                self.interface_input.focus(true);
                 Ok(())
             }
             #[cfg(feature = "interface")]
@@ -2398,10 +2405,6 @@ pub fn run_with_display<G: WindowGame + 'static, E: std::error::Error>(
     );
 }
 
-/// Set to `1` to collect GPU timestamps throughout a window run and print the frames report.
-/// [`run`] always prints a frames report.
-pub const REPORT_VARIABLE: &str = "THRUM_REPORT";
-
 #[expect(
     clippy::print_stdout,
     reason = "the bounded diagnostic reports its measured surface frame"
@@ -2509,7 +2512,7 @@ fn run_with<G: WindowGame + 'static, E: std::error::Error>(
         app.rate_check = Some(check);
     }
     if unattended && leased {
-        app.first_submission = display_link::FirstSubmission::Hidden;
+        app.schedule.wait_for_visibility();
     }
     app.extent_capture = extent_capture;
     app.transition_proof = transition_proof;
@@ -2569,7 +2572,7 @@ fn run_with<G: WindowGame + 'static, E: std::error::Error>(
             if let Err(error) = account.write(output) {
                 result = Err(format!("refresh account: {error}"));
             }
-            if let Some(rate) = app.frame_rate {
+            if let Some(rate) = app.schedule.requested() {
                 let record = serde_json::json!({
                     "preferred_hz": rate.preferred, "fixed": rate.fixed, "forced": rate.forced,
                 });
@@ -2585,13 +2588,20 @@ fn run_with<G: WindowGame + 'static, E: std::error::Error>(
         && let Some(check) = &app.rate_check
     {
         let account = app.refresh_account.lock().expect("refresh account lock");
-        result = check.report(&account, app.panel_hz(), app.surface_extent);
+        result = check.report(&account, app.schedule.panel_hz(), app.surface_extent);
         if let Ok(report) = &result {
             println!("{report}");
         }
     }
     if let Some(observer) = &app.qualification
-        && let Err(error) = qualification::record_samples(&app, &observer.options)
+        && let Err(error) = qualification::record_samples(
+            &observer.options,
+            app.config.name,
+            app.thermal_states,
+            app.window_visibility.occlusions(),
+            app.occluded,
+            &app.samples,
+        )
         && result.is_ok()
     {
         result = Err(error);
@@ -2610,46 +2620,6 @@ fn run_with<G: WindowGame + 'static, E: std::error::Error>(
     }
 }
 
-/// The ordinary window and proofs print their reports. Starter windows report on request.
-fn prints_report(mode: RunMode, requested: Option<&str>) -> bool {
-    !matches!(mode, RunMode::QuietUntilClosed | RunMode::FullScreen(_)) || requested == Some("1")
-}
-
-/// The run's presented-frame bound, or `None` to run until the window closes.
-fn frame_limit(
-    variable: &str,
-    value: Option<&str>,
-    until_closed: bool,
-) -> Result<Option<usize>, String> {
-    if until_closed && value.is_none() {
-        return Ok(None);
-    }
-    run_frames(variable, value).map(Some)
-}
-
-fn run_frames(variable: &str, value: Option<&str>) -> Result<usize, String> {
-    let Some(value) = value else {
-        return Ok(DEFAULT_FRAMES);
-    };
-    let frames = value
-        .parse::<usize>()
-        .map_err(|_| format!("{variable} must be a positive integer"))?;
-    if !(1..=MAX_FRAMES).contains(&frames) {
-        return Err(format!("{variable} must be between 1 and {MAX_FRAMES}"));
-    }
-    Ok(frames)
-}
-
-/// The likely cause when the display never asked for a frame, which the counters alone do not say.
-fn never_drawn_hint(presented: usize, display_link_callbacks: usize) -> &'static str {
-    if presented == 0 && display_link_callbacks == 0 {
-        "; the display never asked for a frame, so the window drew nothing. A locked or sleeping screen, or a \
-         window on no display, does this; review frames offscreen with THRUM_CAPTURE_PNG instead"
-    } else {
-        ""
-    }
-}
-
 fn retire_display_target(pending: &mut bool, latest: u64, replied: u64) {
     if replied == latest {
         *pending = false;
@@ -2659,7 +2629,8 @@ fn retire_display_target(pending: &mut bool, latest: u64, replied: u64) {
 #[cfg(test)]
 mod tests {
     use super::{
-        RunMode, closed_without_frames, frame_limit, never_drawn_hint, prints_report, run_frames,
+        RunMode, closed_without_frames, frame_limit, never_drawn_hint, prints_report,
+        run_policy::run_frames,
     };
 
     #[test]

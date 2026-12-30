@@ -4,46 +4,10 @@ use std::collections::{BTreeMap, VecDeque};
 
 use crate::{
     RATE,
-    report::{Missed, Report, Where, within},
-    spectrum::{BANDS, HOP, Heard, look},
+    report::{Report, Stretch},
+    spectrum::{HOP, look},
+    track::{Fact, Kind, Missed, Track, is_nothing},
 };
-
-/// What kind of sound a source is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    /// It was played once.
-    Play,
-    /// A thing makes it for as long as it is there.
-    Loop,
-    /// A layer of the music.
-    Music,
-    /// What the place gave back of the placed sounds.
-    Echo,
-}
-
-/// What is known of a source beside its sound.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Fact {
-    /// What kind of sound it is.
-    pub kind: Kind,
-    /// The sound's name in the game's catalog. A layer's has its track's before it: `music/night: calm`.
-    pub name: String,
-    /// The line of code that played it.
-    pub line: Option<String>,
-    /// The thing it is on, for a loop, or the nearest to it, for a play at a place.
-    pub on: Option<String>,
-    /// Where it is.
-    pub at: Option<Where>,
-    /// The world's tick when it was played.
-    pub tick: Option<u64>,
-    /// Its volume as the game said it.
-    pub volume: f32,
-    /// How much of it a wall takes.
-    pub muffle: f32,
-    /// The game's pause holds it.
-    pub held: bool,
-}
 
 /// A source that something asked for and that made no sound.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,65 +18,6 @@ pub struct Soundless {
     pub at: f32,
     /// Seconds from then until now.
     pub since: f32,
-}
-
-/// One source's levels, look after look.
-pub(crate) struct Track {
-    pub(crate) fact: Option<Fact>,
-    /// The hop it was first told of in, and the last it was asked for in. None goes on.
-    begun: u64,
-    until: Option<u64>,
-    /// The look that `looks` begins with.
-    pub(crate) first: u64,
-    pub(crate) looks: VecDeque<Told>,
-}
-
-/// The levels of one source in one look, small enough to keep minutes of them.
-#[derive(Clone, Copy)]
-pub struct Told {
-    /// Half decibels over -127.5 in each band of each ear, or zero for nothing.
-    bands: [[u8; BANDS]; 2],
-    /// Each ear's mean square, weighted for loudness.
-    pub(crate) loud: [f32; 2],
-}
-
-impl Told {
-    const NOTHING: Self = Self {
-        bands: [[0; BANDS]; 2],
-        loud: [0.0; 2],
-    };
-
-    fn new(heard: [Heard; 2]) -> Self {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a level in half decibels fits a byte"
-        )]
-        let small = |power: f32| {
-            let level = 10.0 * power.max(1e-20).log10();
-            ((level + 127.5) * 2.0).round().clamp(0.0, 255.0) as u8
-        };
-        Self {
-            bands: heard.map(|ear| ear.bands.map(small)),
-            loud: heard.map(|ear| ear.loud),
-        }
-    }
-
-    /// Whether anything but silence is in it.
-    pub(crate) fn is_heard(&self) -> bool {
-        !is_nothing(self.loud)
-    }
-
-    /// The mean square in each band of an ear.
-    pub(crate) fn bands(&self, ear: usize) -> [f32; BANDS] {
-        self.bands[ear].map(|small| {
-            if small == 0 {
-                0.0
-            } else {
-                10_f32.powf((f32::from(small) / 2.0 - 127.5) / 10.0)
-            }
-        })
-    }
 }
 
 /// A source that is sounding: its last two hops of samples.
@@ -192,10 +97,7 @@ impl Recorder {
             now: [0.0; 2],
         });
         for own in &mut self.sounding {
-            let fact = self
-                .tracks
-                .get(&own.key)
-                .and_then(|track| track.fact.as_ref());
+            let fact = self.tracks.get(&own.key).and_then(Track::fact);
             own.alone = name.is_some_and(|name| is_of(fact, name));
         }
     }
@@ -220,23 +122,21 @@ impl Recorder {
     /// Say what the source `key` is, or that it has moved. A loop goes on until [`Self::end`], and
     /// anything else was asked for in this moment.
     pub fn tell(&mut self, key: u64, fact: Fact) {
-        let until = (fact.kind != Kind::Loop).then_some(self.hop);
+        let hop = self.hop;
         if self.alone.is_some() {
             let alone = self.is_alone(Some(&fact));
             for own in self.sounding.iter_mut().filter(|own| own.key == key) {
                 own.alone = alone;
             }
         }
-        let track = self.track(key);
-        track.until = until;
-        track.fact = Some(fact);
+        self.track(key).tell(hop, fact);
     }
 
     /// Nothing asks for the source `key` any more.
     pub fn end(&mut self, key: u64) {
         let hop = self.hop;
         if let Some(track) = self.tracks.get_mut(&key) {
-            track.until = Some(hop);
+            track.end(hop);
         }
     }
 
@@ -252,13 +152,7 @@ impl Recorder {
 
     fn track(&mut self, key: u64) -> &mut Track {
         let first = self.hop;
-        self.tracks.entry(key).or_insert_with(|| Track {
-            fact: None,
-            begun: first,
-            until: Some(first),
-            first,
-            looks: VecDeque::new(),
-        })
+        self.tracks.entry(key).or_insert_with(|| Track::new(first))
     }
 
     /// One source's part of the frame that [`Self::whole`] ends.
@@ -275,7 +169,7 @@ impl Recorder {
                     return;
                 }
                 self.next = self.sounding.len();
-                let fact = self.tracks.get(&key).and_then(|track| track.fact.as_ref());
+                let fact = self.tracks.get(&key).and_then(Track::fact);
                 let alone = self.is_alone(fact);
                 self.sounding.push(Sounding {
                     key,
@@ -332,16 +226,8 @@ impl Recorder {
                 return false;
             }
             let [first, second] = &mut *own.hops;
-            let told = Told::new(look(first, second));
-            let track = self.track(own.key);
-            if track.looks.is_empty() {
-                track.first = hop;
-            }
-            let gap = usize::try_from(hop - track.first).unwrap_or(usize::MAX);
-            if track.looks.len() < gap {
-                track.looks.resize(gap, Told::NOTHING);
-            }
-            track.looks.push_back(told);
+            let heard = look(first, second);
+            self.track(own.key).record(hop, heard);
             std::mem::swap(first, second);
             second.fill([0.0; 2]);
             own.heard = [own.heard[1], false];
@@ -370,12 +256,7 @@ impl Recorder {
         }
         let sounding = &self.sounding;
         self.tracks.retain(|key, track| {
-            while track.first < first && track.looks.pop_front().is_some() {
-                track.first += 1;
-            }
-            !track.looks.is_empty()
-                || track.until.is_none_or(|until| until >= first)
-                || sounding.iter().any(|own| own.key == *key)
+            track.retain_from(first) || sounding.iter().any(|own| own.key == *key)
         });
     }
 
@@ -427,14 +308,21 @@ impl Recorder {
         let second = |hop: u64| (hop as f64 * HOP as f64 / f64::from(RATE)) as f32;
         self.tracks
             .values()
-            .filter(|track| track.until.is_none_or(|until| until >= begins))
-            .filter(|track| !within(track, begins, self.hop).any(|(_, told)| told.is_heard()))
+            .filter(|track| track.requested_since(begins))
+            .filter(|track| {
+                !track
+                    .within(begins, self.hop)
+                    .any(|(_, told)| told.is_heard())
+            })
             .filter_map(|track| {
-                let fact = track.fact.clone().filter(|fact| fact.kind != Kind::Echo)?;
+                let fact = track
+                    .fact()
+                    .cloned()
+                    .filter(|fact| fact.kind != Kind::Echo)?;
                 self.tells_of(&fact.name).then_some(Soundless {
                     fact,
-                    at: second(track.begun),
-                    since: second(self.hop - track.begun),
+                    at: second(track.begun()),
+                    since: second(self.hop - track.begun()),
                 })
             })
             .collect()
@@ -468,24 +356,4 @@ impl Recorder {
         }
         report
     }
-}
-
-/// What a report is made from.
-pub(crate) struct Stretch<'a> {
-    /// The run's second it begins at, and the seconds before that which are no longer kept.
-    pub(crate) from: f32,
-    pub(crate) left_out: f32,
-    pub(crate) frames: Vec<[f32; 2]>,
-    /// The looks it covers.
-    pub(crate) begins: u64,
-    pub(crate) ends: u64,
-    pub(crate) highest: &'a VecDeque<f32>,
-    pub(crate) highest_from: u64,
-    pub(crate) tracks: &'a BTreeMap<u64, Track>,
-    pub(crate) missed: &'a VecDeque<(u64, Missed)>,
-}
-
-/// Whether a frame is exactly silent, as a voice is before and after it sounds.
-pub(crate) fn is_nothing(frame: [f32; 2]) -> bool {
-    frame.iter().all(|own| own.abs() <= 0.0)
 }

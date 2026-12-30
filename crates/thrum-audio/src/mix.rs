@@ -1,6 +1,9 @@
+pub(crate) mod command;
 mod echo;
 mod headphones;
 pub(crate) mod music;
+#[cfg(all(target_arch = "wasm32", feature = "mix-module"))]
+mod observation;
 mod restore;
 pub(crate) mod snapshot;
 mod voice;
@@ -12,8 +15,8 @@ use std::sync::{Arc, atomic::Ordering};
 use rtrb::Consumer;
 
 use crate::{
-    Config, DEFAULT_FORWARD, Ear, Fate, Listener, Outcome, Play, PlayNumber, Record, SoundId,
-    Source, SpatialMode, VoiceSettings, Volumes,
+    Config, DEFAULT_FORWARD, Ear, Fate, Listener, Outcome, Play, Record, SoundId, Source,
+    SpatialMode, VoiceSettings, Volumes,
     apart::Listening,
     record::Transport,
     samples::{Bank, Lease},
@@ -21,31 +24,9 @@ use crate::{
     tracks::TrackBank,
 };
 
-use music::{Music, MusicChange};
+use command::{Command, EmitterVoice, StateChange};
+use music::Music;
 use voice::{Envelope, Voice, range_ramp_frames};
-
-pub(crate) enum Command {
-    Play(Play, Outcome, Lease, bool, i32),
-    Stop(PlayNumber),
-    State(u64, StateChange),
-}
-
-pub(crate) enum StateChange {
-    Emitter(usize, Option<EmitterVoice>, Option<u64>),
-    Listener(crate::types::Audience, [f32; 3], SpatialMode),
-    Volumes(Volumes, crate::Buses),
-    Echo(Option<crate::Echo>),
-    Music(MusicChange),
-}
-
-pub(crate) struct EmitterVoice {
-    pub(crate) identity: u64,
-    pub(crate) sound: SoundId,
-    pub(crate) settings: VoiceSettings,
-    pub(crate) held: bool,
-    pub(crate) start_phase: Option<f64>,
-    pub(crate) samples: Lease,
-}
 
 struct VoiceSlots {
     slots: Box<[Option<Voice>]>,
@@ -166,7 +147,7 @@ pub struct Mix {
     record: Record,
     last_applied_play: u64,
     #[cfg(all(target_arch = "wasm32", feature = "mix-module"))]
-    web_observation: Option<web::PlayObservation>,
+    web_observation: Option<observation::PlayObservation>,
     retired: bool,
     commands: Consumer<Command>,
     pub(crate) transport: Arc<Transport>,
@@ -421,11 +402,11 @@ impl Mix {
                     };
                     voice.retarget(&audience, effective_mode);
                     if let Some(hp) = &mut self.headphones {
-                        let response = voice
-                            .place()
-                            .map_or_else(spatial::HeadphoneResponse::default, |place| {
-                                audience.response(place, forward)
-                            });
+                        let response = spatial::HeadphoneResponse::for_source(
+                            &audience,
+                            voice.place(),
+                            forward,
+                        );
                         hp.set(
                             index,
                             response,
@@ -501,12 +482,11 @@ impl Mix {
             {
                 *slot = request.take().map(|request| {
                     if let Some(hp) = &mut self.headphones {
-                        let response = request
-                            .settings
-                            .place
-                            .map_or_else(spatial::HeadphoneResponse::default, |place| {
-                                self.audience.response(place, self.forward)
-                            });
+                        let response = spatial::HeadphoneResponse::for_source(
+                            &self.audience,
+                            request.settings.place,
+                            self.forward,
+                        );
                         hp.set(index, response, true);
                     }
                     let retained = slot
@@ -678,12 +658,11 @@ impl Mix {
             && voice.emitter == Some(next.identity)
         {
             if let Some(hp) = &mut self.headphones {
-                let response = next
-                    .settings
-                    .place
-                    .map_or_else(spatial::HeadphoneResponse::default, |place| {
-                        self.audience.response(place, self.forward)
-                    });
+                let response = spatial::HeadphoneResponse::for_source(
+                    &self.audience,
+                    next.settings.place,
+                    self.forward,
+                );
                 hp.set(index, response, restoring || next.settings.place.is_none());
             }
             let was_sounding = voice.sounding();
@@ -717,12 +696,11 @@ impl Mix {
         }
         if let Some(next) = new {
             if let Some(hp) = &mut self.headphones {
-                let response = next
-                    .settings
-                    .place
-                    .map_or_else(spatial::HeadphoneResponse::default, |place| {
-                        self.audience.response(place, self.forward)
-                    });
+                let response = spatial::HeadphoneResponse::for_source(
+                    &self.audience,
+                    next.settings.place,
+                    self.forward,
+                );
                 hp.set(index, response, true);
             }
             let mut voice = Self::new_emitter(

@@ -1,9 +1,17 @@
 //! Bounded lossless temporal-XOR intermediate; no rendering or timestamp policy.
-use super::SpoolEncoding;
 use std::{
     io::{self, Write},
     time::{Duration, Instant},
 };
+
+/// Live spool representation; both preserve the complete original byte stream.
+#[derive(Clone, Copy, Debug)]
+pub enum SpoolEncoding {
+    /// Uncompressed diagnostic control.
+    Raw,
+    /// Two-worker Zstd level 1 over exact consecutive-frame XOR differences.
+    ZstdDelta,
+}
 
 pub(super) struct Metered<W> {
     output: W,

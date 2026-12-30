@@ -2,38 +2,19 @@
 
 use std::num::NonZeroUsize;
 
-use super::{Command, Mix, music::checkpoint::MusicCheckpoint, snapshot::Snapshot};
+use super::{
+    Mix, command::Command, music::checkpoint::MusicCheckpoint, observation::PlayObservation,
+    snapshot::Snapshot,
+};
 use crate::{PlayNumber, Record};
-
-pub(super) struct PlayObservation {
-    number: PlayNumber,
-    pub(crate) sample: Option<(u64, f32, Option<NonZeroUsize>)>,
-}
-
-impl PlayObservation {
-    pub(super) fn record(
-        &mut self,
-        number: PlayNumber,
-        frame: u64,
-        pitch: f32,
-        limit: Option<NonZeroUsize>,
-    ) {
-        if self.number == number {
-            self.sample = Some((frame, pitch, limit));
-        }
-    }
-}
 
 impl Mix {
     pub(crate) fn web_observe(&mut self, number: PlayNumber) {
-        self.web_observation = Some(PlayObservation {
-            number,
-            sample: None,
-        });
+        self.web_observation = Some(PlayObservation::new(number));
     }
 
     pub(crate) fn web_observed(&self) -> Option<(u64, f32, Option<NonZeroUsize>)> {
-        self.web_observation.as_ref()?.sample
+        self.web_observation.as_ref()?.sample()
     }
 
     pub(crate) fn web_pending(&self) -> usize {

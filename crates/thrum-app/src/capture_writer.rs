@@ -15,14 +15,7 @@ mod spool;
 
 const MAX_SESSION_RECORDS: u64 = 16_384;
 
-/// Live spool representation; both preserve the complete original byte stream.
-#[derive(Clone, Copy, Debug)]
-pub enum SpoolEncoding {
-    /// Uncompressed diagnostic control.
-    Raw,
-    /// Two-worker Zstd level 1 over exact consecutive-frame XOR differences.
-    ZstdDelta,
-}
+pub use spool::SpoolEncoding;
 
 /// Writer-thread observations, separate from render/GPU work and storage flush.
 #[derive(Clone, Debug, Default)]
@@ -204,7 +197,10 @@ impl<I: AsRef<[u8]> + Send + 'static> ImageWriter<I> {
                             frame_limit,
                         );
                         let begin = Instant::now();
-                        let io = worker.finish();
+                        let io = worker
+                            .finish()
+                            .map_err(|_| WriterError::WorkerStopped)
+                            .and_then(|result| result.map_err(WriterError::Io));
                         let tail = begin.elapsed();
                         let mut report = match result {
                             Err(WriterError::Io(error)) if io_worker::is_stopped(&error) => {

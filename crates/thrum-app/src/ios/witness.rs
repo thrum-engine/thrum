@@ -6,7 +6,10 @@ use std::{fmt::Write as _, fs, time::Duration};
 use thrum_core::sim::WorldLifecycle;
 use thrum_render::frame::TargetLeadStatus;
 
-use super::render::{FrameReply, Recovered, SurfaceStatus};
+use super::{
+    frame::{FrameReply, SurfaceStatus},
+    render::Recovered,
+};
 use crate::ios_gesture::GestureCounters;
 
 #[derive(Default)]

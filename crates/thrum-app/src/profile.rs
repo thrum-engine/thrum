@@ -8,9 +8,7 @@ pub use system_costs::{
 };
 
 #[cfg(any(target_os = "macos", target_arch = "wasm32", test))]
-mod window;
-#[cfg(any(target_os = "macos", target_arch = "wasm32", test))]
-pub(crate) use window::ProfileWindow;
+pub(crate) mod window;
 
 /// Whether this program carries the profiler.
 #[cfg(any(target_os = "macos", target_arch = "wasm32", test))]

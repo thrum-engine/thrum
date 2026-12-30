@@ -1,5 +1,4 @@
 //! Finite encoded-byte handoff; disk waits never serialize the next image hash.
-use super::WriterError;
 use std::{
     io::{self, Write},
     sync::{
@@ -125,10 +124,7 @@ impl Write for Output {
     }
 }
 impl Worker {
-    pub(super) fn finish(self) -> Result<IoReport, WriterError> {
-        self.thread
-            .join()
-            .map_err(|_| WriterError::WorkerStopped)?
-            .map_err(WriterError::Io)
+    pub(super) fn finish(self) -> thread::Result<io::Result<IoReport>> {
+        self.thread.join()
     }
 }

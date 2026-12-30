@@ -1,7 +1,7 @@
 //! Platform-owned, detached graphics preparation. The mailbox contains no world
 //! or game reference; dropping the game also abandons late preparation results.
 
-use super::{DeviceOptions, WebHostError};
+use super::device::{DeviceOptions, WebHostError};
 use std::{cell::RefCell, rc::Rc};
 
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};

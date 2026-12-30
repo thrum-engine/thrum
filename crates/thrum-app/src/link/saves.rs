@@ -9,7 +9,7 @@ use std::{
 
 use thrum_render::live_shaders;
 
-use super::{LinkError, LinkedScene, Session, say};
+use super::scene::{LinkError, LinkedScene, Scene, say};
 use crate::{
     ContentStatus,
     offscreen::{OffscreenError, pixel::RESTORE_WAIT},
@@ -88,27 +88,29 @@ impl Saves {
             .map(String::as_str)
             .collect()
     }
-}
 
-impl<G: LinkedScene> Session<G> {
     /// Bring every save into the scene. `published` is the newest generation of its cooked store.
-    pub(super) fn take_saves(&mut self, published: Option<u64>) -> Result<(), LinkError> {
-        self.take_parameters()?;
+    pub(super) fn take_saves<G: LinkedScene>(
+        &mut self,
+        scene: &mut Scene<G>,
+        published: Option<u64>,
+    ) -> Result<(), LinkError> {
+        self.take_parameters(scene)?;
         let mut own_saved = false;
-        for file in &mut self.saves.own {
+        for file in &mut self.own {
             own_saved |= file.saved();
         }
         if own_saved {
-            self.reload_own()?;
+            self.reload_own(scene)?;
         }
-        self.take_shaders()?;
-        self.await_content(published)
+        self.take_shaders(scene)?;
+        self.await_content(scene, published)
     }
 
     /// Apply the parameter file as the window does: every value it refuses stays, and the others
     /// change.
-    fn take_parameters(&mut self) -> Result<(), LinkError> {
-        let Some(file) = &mut self.saves.parameters else {
+    fn take_parameters<G: LinkedScene>(&mut self, scene: &mut Scene<G>) -> Result<(), LinkError> {
+        let Some(file) = &mut self.parameters else {
             return Ok(());
         };
         if !file.saved() {
@@ -117,7 +119,7 @@ impl<G: LinkedScene> Session<G> {
         let path = file.path.display();
         let refused = match &file.held {
             None => vec![format!("{path}: the file is gone or cannot be read")],
-            Some(held) => match self.output.parameters(&String::from_utf8_lossy(held)) {
+            Some(held) => match scene.output.parameters(&String::from_utf8_lossy(held)) {
                 Ok(()) => Vec::new(),
                 Err(OffscreenError::Parameters(error)) => vec![format!("{path}: {error}")],
                 Err(OffscreenError::RefusedParameters(report)) => report
@@ -128,25 +130,27 @@ impl<G: LinkedScene> Session<G> {
                 Err(error) => return Err(error.into()),
             },
         };
-        self.saves.refused_parameters = refused;
-        self.unsettle();
+        self.refused_parameters = refused;
+        scene.unsettle();
         Ok(())
     }
 
     /// Have the scene read its own files again, and draw until it says what became of them.
-    pub(super) fn reload_own(&mut self) -> Result<(), LinkError> {
-        if self.saves.own.is_empty() {
+    pub(super) fn reload_own<G: LinkedScene>(
+        &mut self,
+        scene: &mut Scene<G>,
+    ) -> Result<(), LinkError> {
+        if self.own.is_empty() {
             return Ok(());
         }
-        self.output.reload();
+        scene.output.reload();
         let started = Instant::now();
-        self.saves.refused_own = loop {
-            if let Some(outcome) = self.output.game().reloaded() {
+        self.refused_own = loop {
+            if let Some(outcome) = scene.output.game().reloaded() {
                 break outcome.err().map(str::to_owned);
             }
             if started.elapsed() > ANSWER_WAIT {
                 let files: Vec<_> = self
-                    .saves
                     .own
                     .iter()
                     .map(|file| file.path.display().to_string())
@@ -157,17 +161,17 @@ impl<G: LinkedScene> Session<G> {
                     ANSWER_WAIT.as_secs()
                 ));
             }
-            self.draw()?;
+            scene.draw()?;
         };
-        self.unsettle();
+        scene.unsettle();
         Ok(())
     }
 
     /// Compile the engine's saved shaders, or learn what became of a save that the thread watching
     /// them has already compiled.
-    fn take_shaders(&mut self) -> Result<(), LinkError> {
-        let tick = self.tick();
-        let shaders = self
+    fn take_shaders<G: LinkedScene>(&mut self, scene: &mut Scene<G>) -> Result<(), LinkError> {
+        let tick = scene.tick();
+        let shaders = scene
             .output
             .host()
             .device_capabilities()
@@ -177,19 +181,19 @@ impl<G: LinkedScene> Session<G> {
         let told = std::thread::scope(|scope| {
             let compiled = scope.spawn(|| shaders.report());
             while !compiled.is_finished() {
-                say(&mut self.link, &mut self.answering, tick, Some("shaders"));
+                say(&mut scene.link, &mut scene.answering, tick, Some("shaders"));
                 std::thread::sleep(Duration::from_millis(1));
             }
             compiled.join()
         })
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        self.saves.refused_shaders = match told {
+        self.refused_shaders = match told {
             None => None,
             Some(Ok(_)) => {
                 for _ in 0..SHADER_FRAMES {
-                    self.draw()?;
+                    scene.draw()?;
                 }
-                self.unsettle();
+                scene.unsettle();
                 None
             }
             Some(Err(error)) => Some(format!("{error}; the picture keeps the last good shaders")),
@@ -198,13 +202,17 @@ impl<G: LinkedScene> Session<G> {
     }
 
     /// Draw until the scene shows the cooked generation `published`, or refuses it.
-    fn await_content(&mut self, published: Option<u64>) -> Result<(), LinkError> {
-        let game = self.output.game();
+    fn await_content<G: LinkedScene>(
+        &mut self,
+        scene: &mut Scene<G>,
+        published: Option<u64>,
+    ) -> Result<(), LinkError> {
+        let game = scene.output.game();
         let wanted = published.filter(|_| game.draws_store()).unwrap_or(0);
-        let (answered, refusals) = self.saves.answered;
+        let (answered, refusals) = self.answered;
         let started = Instant::now();
-        self.saves.refused_content = loop {
-            let game = self.output.game();
+        self.refused_content = loop {
+            let game = scene.output.game();
             match game.content() {
                 None => break None,
                 Some(ContentStatus::Failed(reason)) => break Some(reason),
@@ -214,7 +222,7 @@ impl<G: LinkedScene> Session<G> {
                     if count > refusals || answered >= wanted {
                         break reason
                             .map(str::to_owned)
-                            .or_else(|| self.saves.refused_content.take());
+                            .or_else(|| self.refused_content.take());
                     }
                 }
                 Some(ContentStatus::Loading) => {}
@@ -225,11 +233,11 @@ impl<G: LinkedScene> Session<G> {
                     ANSWER_WAIT.as_secs()
                 ));
             }
-            self.draw()?;
+            scene.draw()?;
             std::thread::sleep(Duration::from_millis(1));
         };
-        let (refusals, _) = self.output.game().refused_content();
-        self.saves.answered = (answered.max(wanted), refusals);
+        let (refusals, _) = scene.output.game().refused_content();
+        self.answered = (answered.max(wanted), refusals);
         Ok(())
     }
 }

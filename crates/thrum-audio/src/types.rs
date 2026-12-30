@@ -460,19 +460,4 @@ impl Audience {
     pub(crate) fn ear(&self, source: Option<Place>) -> Listener {
         self.ears[self.nearest(source)]
     }
-
-    pub(crate) fn response(
-        &self,
-        place: Place,
-        forward: [f32; 3],
-    ) -> crate::spatial::HeadphoneResponse {
-        let seat = self.nearest(Some(place));
-        let ear = self.ears[seat];
-        let facing = if seat == 0 {
-            forward
-        } else {
-            crate::spatial::default_forward_for(ear.right, crate::DEFAULT_FORWARD)
-        };
-        crate::spatial::headphone_response(place, ear, facing)
-    }
 }

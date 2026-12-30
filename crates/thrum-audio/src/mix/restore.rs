@@ -1,4 +1,4 @@
-use super::{EmitterVoice, voice::Voice};
+use super::{command::EmitterVoice, voice::Voice};
 
 #[derive(Clone, Copy, Default)]
 struct Entry {

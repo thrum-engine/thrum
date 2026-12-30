@@ -64,7 +64,7 @@ impl<G: MobileGame> Owner<G> {
                             },
                         },
                         origin,
-                        crate::ios::notify_world,
+                        self.world_wake,
                         Some(request.clone()),
                         self.diagnostics,
                     )

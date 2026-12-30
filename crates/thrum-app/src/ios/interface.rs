@@ -9,8 +9,8 @@ use winit::{
     window::Window,
 };
 
-use super::{MobileGame, Shell};
-use crate::ios_gesture::Phase;
+use super::game::MobileGame;
+use crate::ios_gesture::{Gesture, Phase};
 use crate::{
     KeyCode, OutputMetrics,
     reader::{Reader, letters},
@@ -45,146 +45,118 @@ pub(super) fn output(window: &Window, extent: [u32; 2]) -> Option<OutputMetrics>
     })
 }
 
-impl<G: MobileGame> Shell<G> {
+impl Voice {
     /// Let the system's reader find the game in this window, which is not shown yet.
     #[expect(unsafe_code, reason = "the reader asks the window's own view")]
-    pub(super) fn listen(&mut self, window: &Window) {
-        let previous = std::mem::take(&mut self.voice);
+    pub(super) fn listen(&mut self, window: &Window, title: &str) {
+        let previous = std::mem::take(self);
         let handle = window.window_handle().map(|handle| handle.as_raw());
         if let Ok(RawWindowHandle::UiKit(handle)) = handle {
             // SAFETY: The view is the new window's, which the reader keeps.
-            let mut reader = unsafe { Reader::new(handle.ui_view.as_ptr(), self.options.title) };
+            let mut reader = unsafe { Reader::new(handle.ui_view.as_ptr(), title) };
             if let Some(old) = previous.reader {
                 reader.carry_from(&old);
                 if previous.writing.is_some() {
                     window.set_ime_allowed(true);
                 }
-                self.voice.writing = previous.writing;
+                self.writing = previous.writing;
             }
-            self.voice.reader = Some(reader);
+            self.reader = Some(reader);
         }
     }
 
     /// Letters from the system's keyboard, whose return key is a field's end.
-    pub(super) fn keyboard(&mut self, event: &KeyEvent) -> Result<(), String> {
+    pub(super) fn keyboard(&self, event: &KeyEvent) -> Option<Event<KeyCode>> {
         if event.state != ElementState::Pressed {
-            return Ok(());
+            return None;
         }
         if event
             .text
             .as_deref()
             .is_some_and(|text| text == "\n" || text == "\r")
-            && let Some(id) = self.voice.writing
+            && let Some(id) = self.writing
         {
-            return self.interface_event(Event::Ask(Ask::Enter(id)));
+            return Some(Event::Ask(Ask::Enter(id)));
         }
-        match letters(event) {
-            Some(text) => self.interface_event(Event::Text(text, TextSource::Typed)),
-            None => Ok(()),
-        }
+        letters(event).map(|text| Event::Text(text, TextSource::Typed))
     }
 
     /// Tell the system's reader what the screen says now, bring its keyboard up for a field and take
     /// it away after, and take what the reader asks.
-    pub(super) fn speak(&mut self) -> Result<(), String> {
-        let (Some(input), Some(window)) = (&mut self.input, &self.window) else {
-            return Ok(());
-        };
-        let voice = &mut self.voice;
-        if let Some(listens) = voice.reader.as_ref().and_then(Reader::listens) {
+    pub(super) fn speak<G: MobileGame>(
+        &mut self,
+        input: &mut G::Input,
+        window: &Window,
+    ) -> Vec<Ask> {
+        if let Some(listens) = self.reader.as_ref().and_then(Reader::listens) {
             G::reader_listens(input, listens);
         }
         if let Some(spoken) = G::spoken(input) {
             let writing = spoken.writing.map(|(id, _)| id);
-            if writing.is_some() != voice.writing.is_some() {
+            if writing.is_some() != self.writing.is_some() {
                 window.set_ime_allowed(writing.is_some());
             }
-            voice.writing = writing;
-            if let Some(reader) = &mut voice.reader {
+            self.writing = writing;
+            if let Some(reader) = &mut self.reader {
                 reader.hear(&spoken, [1.0; 2]);
             }
         }
-        let asks = voice.reader.as_ref().map_or_default(Reader::asks);
-        for ask in asks {
-            self.interface_event(Event::Ask(ask))?;
-        }
-        Ok(())
+        self.reader.as_ref().map_or_default(Reader::asks)
     }
+}
 
-    pub(super) fn interface_touch(
-        &mut self,
-        id: u64,
-        phase: Phase,
-        location: [f64; 2],
-    ) -> Result<(), String> {
-        let contact = Contact::Touch(id);
-        let event = match phase {
-            Phase::Started => Event::Press {
-                contact,
-                position: Some(location),
-                intent: None,
-            },
-            Phase::Moved => Event::Move(contact, location),
-            Phase::Ended => Event::Release(contact, Some(location)),
-            Phase::Cancelled => Event::Cancel(contact),
+pub(super) fn touch(id: u64, phase: Phase, location: [f64; 2]) -> Event<KeyCode> {
+    let contact = Contact::Touch(id);
+    match phase {
+        Phase::Started => Event::Press {
+            contact,
+            position: Some(location),
+            intent: None,
+        },
+        Phase::Moved => Event::Move(contact, location),
+        Phase::Ended => Event::Release(contact, Some(location)),
+        Phase::Cancelled => Event::Cancel(contact),
+    }
+}
+
+/// Take the last change sent by the routed contacts, preserving the order of the gesture.
+pub(super) fn axes(
+    gesture: &mut Gesture,
+    events: impl Iterator<Item = Routed<KeyCode>>,
+    ui_scale: f64,
+    density: f64,
+) -> Option<[f32; 3]> {
+    let physical = |point: [f64; 2]| point.map(|axis| axis * ui_scale);
+    let mut axes = None;
+    for routed in events {
+        let next = match routed {
+            Routed::Game(Event::Press {
+                contact: Contact::Touch(id),
+                position: Some(point),
+                ..
+            }) => gesture.touch(id, Phase::Started, physical(point), density),
+            Routed::Game(Event::Move(Contact::Touch(id), point)) => {
+                gesture.touch(id, Phase::Moved, physical(point), density)
+            }
+            Routed::Game(Event::Release(Contact::Touch(id), Some(point))) => {
+                gesture.touch(id, Phase::Ended, physical(point), density)
+            }
+            Routed::Game(Event::Cancel(Contact::Touch(id))) => {
+                gesture.touch(id, Phase::Cancelled, [0.0; 2], density)
+            }
+            Routed::Interrupted => gesture.interrupt(),
+            Routed::Resumed(held) => {
+                let touches =
+                    held.into_iter()
+                        .filter_map(|held| match (held.contact, held.position) {
+                            (Contact::Touch(id), Some(point)) => Some((id, physical(point))),
+                            _ => None,
+                        });
+                gesture.resume(touches, density)
+            }
+            _ => None,
         };
-        self.interface_event(event)
+        axes = next.or(axes);
     }
-
-    pub(super) fn interface_event(&mut self, event: Event<KeyCode>) -> Result<(), String> {
-        if let Some(input) = &mut self.input {
-            G::event(input, event, self.origin.elapsed());
-        }
-        self.interface_input()
-    }
-
-    pub(super) fn interface_input(&mut self) -> Result<(), String> {
-        let Some(input) = &mut self.input else {
-            return Ok(());
-        };
-        let ui_scale = self.interface_scale;
-        let density = self
-            .window
-            .as_ref()
-            .map_or(1.0, |window| window.scale_factor());
-        let physical = |point: [f64; 2]| point.map(|axis| axis * ui_scale);
-        let mut axes = None;
-        for routed in G::take_input(input) {
-            let next = match routed {
-                Routed::Game(Event::Press {
-                    contact: Contact::Touch(id),
-                    position: Some(point),
-                    ..
-                }) => self
-                    .gesture
-                    .touch(id, Phase::Started, physical(point), density),
-                Routed::Game(Event::Move(Contact::Touch(id), point)) => {
-                    self.gesture
-                        .touch(id, Phase::Moved, physical(point), density)
-                }
-                Routed::Game(Event::Release(Contact::Touch(id), Some(point))) => self
-                    .gesture
-                    .touch(id, Phase::Ended, physical(point), density),
-                Routed::Game(Event::Cancel(Contact::Touch(id))) => {
-                    self.gesture.touch(id, Phase::Cancelled, [0.0; 2], density)
-                }
-                Routed::Interrupted => self.gesture.interrupt(),
-                Routed::Resumed(held) => {
-                    let touches =
-                        held.into_iter()
-                            .filter_map(|held| match (held.contact, held.position) {
-                                (Contact::Touch(id), Some(point)) => Some((id, physical(point))),
-                                _ => None,
-                            });
-                    self.gesture.resume(touches, density)
-                }
-                _ => None,
-            };
-            axes = next.or(axes);
-        }
-        if let Some(axes) = axes {
-            self.send_axes(axes)?;
-        }
-        Ok(())
-    }
+    axes
 }

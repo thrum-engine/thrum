@@ -275,7 +275,7 @@ Each is off by default, and off keeps the arithmetic and the digest. [The sound 
 
 | Rule | Where it is held |
 |---|---|
-| 48 kHz, stereo, 32-bit float; at most four layers | `thrum-audio-format/src/lib.rs`, `music.rs` |
+| 48 kHz, stereo, 32-bit float; at most four layers | `thrum-audio-format/src/header.rs`, `music.rs` |
 | Defaults: 48 one-shots, 16 emitters, 256 commands, 512 outcomes, 256 sounds and 256 tracks | `Config` in `types.rs`, repeated in `audio/web/port.mjs` |
 | The SDK's 48 emitters, of which a 2D scene lets 16 sound | `LOOPS` in `thrum-game/src/sound/output.rs`, repeated in the CLI's `play.html` and `export.html` |
 | Ramp 128 frames, glide 1/128 a frame, knee 0.75, emitter margin 0.125 | the same two files; not yet tuned by ear |

@@ -1,25 +1,14 @@
 //! Interface events, focus scopes and contact ownership.
 
-mod disposition;
-mod focus;
-pub use disposition::{Disposition, Routing};
+pub(super) mod disposition;
+pub(super) mod focus;
+pub(super) mod layout;
 
+use focus::{Direction, OpenScope, Scope};
+use layout::InputLayout;
 use std::{collections::BTreeMap, time::Duration};
 
 use crate::{Box2, NodeId};
-
-/// The four directions a control can name a neighbour in.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Direction {
-    /// Toward the left.
-    Left,
-    /// Toward the right.
-    Right,
-    /// Toward the top.
-    Up,
-    /// Toward the bottom.
-    Down,
-}
 
 /// The action bound to a key by the game.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -123,50 +112,6 @@ pub enum Routed<K> {
     Text(NodeId, String, TextSource),
 }
 
-/// Per-button input policy.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Button {
-    /// Whether activation is permitted.
-    pub enabled: bool,
-    /// The part of the picture a pointer reaches it in, for a control that is scrolled partly out
-    /// of sight. Keys reach it wherever it is.
-    pub within: Option<Box2>,
-    /// Explicit neighbours in left, right, up, down order. Where there is none, the nearest control
-    /// that way is next.
-    pub neighbours: [Option<NodeId>; 4],
-    /// Whether those are all it has: a way with none goes nowhere.
-    pub settled: bool,
-}
-
-impl Default for Button {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            within: None,
-            neighbours: [None; 4],
-            settled: false,
-        }
-    }
-}
-
-/// Input policy of a scope node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Scope {
-    /// Preferred control on entry and when focus is invalidated.
-    pub initial: Option<NodeId>,
-    /// Interrupt and suspend game contacts while the scope is open.
-    pub exclusive: bool,
-}
-
-impl Default for Scope {
-    fn default() -> Self {
-        Self {
-            initial: None,
-            exclusive: true,
-        }
-    }
-}
-
 /// Visual state a game uses to choose a button's style.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ButtonState {
@@ -178,62 +123,6 @@ pub enum ButtonState {
     Pressed,
     /// The button cannot be activated.
     Disabled,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Control {
-    pub id: NodeId,
-    pub bounds: Box2,
-    pub button: Button,
-    pub scope: Option<NodeId>,
-    /// The side of the square a press is given on a smaller control.
-    pub(crate) finger: f64,
-}
-
-/// The input geometry corresponding to an immutable paint list.
-#[derive(Clone, Debug, Default)]
-pub struct InputLayout {
-    pub(crate) controls: Vec<Control>,
-    pub(crate) drops: Vec<(Option<NodeId>, NodeId, usize)>,
-}
-
-impl InputLayout {
-    /// Add a control over those there are, for whoever lays out an interface without a [`Tree`].
-    ///
-    /// [`Tree`]: crate::Tree
-    pub fn add(&mut self, id: NodeId, bounds: Box2, button: Button, scope: Option<NodeId>) {
-        self.controls.push(Control {
-            id,
-            bounds,
-            button,
-            scope,
-            finger: 44.0,
-        });
-    }
-
-    /// Take a press on a control smaller than this as if it were this large, in the layout's own
-    /// units. It is 44 unless set, a fingertip in points.
-    pub fn set_finger(&mut self, side: f64) {
-        for control in &mut self.controls {
-            control.finger = side;
-        }
-    }
-
-    /// The unrounded drawn box of a visible control.
-    pub fn bounds(&self, id: NodeId) -> Option<Box2> {
-        self.controls
-            .iter()
-            .find(|control| control.id == id)
-            .map(|control| control.bounds)
-    }
-}
-
-#[derive(Clone)]
-struct OpenScope {
-    id: NodeId,
-    policy: Scope,
-    focus: Option<NodeId>,
-    armed_at: Duration,
 }
 
 #[derive(Clone, Copy)]
@@ -291,12 +180,12 @@ impl<K: Copy + Ord> Router<K> {
                 .iter()
                 .skip_while(|control| control.id != focus)
                 .skip(1)
-                .find(|control| eligible(shown, self.top_id(), control.id))
+                .find(|control| shown.eligible(self.top_id(), control.id))
                 .map(|control| control.id)
         });
         for press in self.presses.values_mut() {
             if let Owner::Interface { button, scope, .. } = &mut press.owner
-                && button.is_some_and(|id| !eligible(shown, *scope, id))
+                && button.is_some_and(|id| !shown.eligible(*scope, id))
             {
                 *button = None;
             }
@@ -313,12 +202,7 @@ impl<K: Copy + Ord> Router<K> {
         }
         let blocked = self.blocks_game();
         self.cancel_scope_presses();
-        self.scopes.push(OpenScope {
-            id,
-            policy,
-            focus: None,
-            armed_at,
-        });
+        self.scopes.push(OpenScope::new(id, policy, armed_at));
         self.show_focus = true;
         self.reconcile_focus(None);
         if !blocked && self.blocks_game() {
@@ -379,7 +263,66 @@ impl<K: Copy + Ord> Router<K> {
 
     /// The focused identity, including focus hidden by touch modality.
     pub fn focus(&self) -> Option<NodeId> {
-        self.scopes.last().and_then(|scope| scope.focus)
+        self.scopes.last().and_then(OpenScope::focus)
+    }
+
+    /// State of a displayed button, for the game's chosen styles.
+    pub fn button_state(&self, id: NodeId) -> ButtonState {
+        if self
+            .shown
+            .controls
+            .iter()
+            .any(|c| c.id == id && !c.button.enabled)
+        {
+            return ButtonState::Disabled;
+        }
+        if self.presses.values().any(|press| {
+            matches!(press.owner, Owner::Interface { button: Some(button), .. } if button == id)
+        }) {
+            return ButtonState::Pressed;
+        }
+        if self.show_focus && self.focus() == Some(id) {
+            ButtonState::Focused
+        } else {
+            ButtonState::Idle
+        }
+    }
+
+    /// Give a control of the open scope the focus, as a menu does that goes back to where it was, or
+    /// take it from all of them until there is one to give it to. One that is not there or not
+    /// enabled leaves the focus where it is.
+    pub fn focus_on(&mut self, id: Option<NodeId>) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.set(&self.shown, id);
+        }
+    }
+
+    fn set_focus(&mut self, id: Option<NodeId>) {
+        if id.is_some() {
+            self.focus_on(id);
+        }
+    }
+
+    fn reconcile_focus(&mut self, successor: Option<NodeId>) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.reconcile(&self.shown, successor);
+        }
+    }
+
+    fn hit(&self, point: [f64; 2]) -> Option<NodeId> {
+        self.shown.hit(self.top_id(), point)
+    }
+
+    fn apply_intent(&mut self, intent: Intent) -> Option<Routed<K>> {
+        let scope = self.scopes.last()?;
+        let focus = match intent {
+            Intent::Activate => return scope.focus().map(Routed::Activated),
+            Intent::Cancel => return Some(Routed::Cancelled(scope.id)),
+            Intent::Direction(direction) => scope.direction(&self.shown, direction),
+            Intent::Next | Intent::Previous => scope.adjacent(&self.shown, intent == Intent::Next),
+        };
+        self.set_focus(focus);
+        None
     }
 
     /// Number of drops rejected by the top scope's designated receiver.
@@ -489,7 +432,7 @@ impl<K: Copy + Ord> Router<K> {
         let hit = position.and_then(|point| self.hit(point));
         let disarmed = !self.armed(now);
         let owner = if self.blocks_game() || hit.is_some() || intent.is_some() {
-            let button = hit.filter(|id| !disarmed && eligible(&self.shown, self.top_id(), *id));
+            let button = hit.filter(|id| !disarmed && self.shown.eligible(self.top_id(), *id));
             if !disarmed && !matches!(contact, Contact::Key(_)) {
                 self.set_focus(button);
             }
@@ -551,7 +494,7 @@ impl<K: Copy + Ord> Router<K> {
         match &mut press.owner {
             Owner::Game => Some(Routed::Game(Event::Move(contact, position))),
             Owner::Interface { button, .. } => {
-                if button.is_some_and(|id| !focus::contains(shown, id, position)) {
+                if button.is_some_and(|id| !shown.contains(id, position)) {
                     *button = None;
                 }
                 if armed && matches!(contact, Contact::Pointer(_)) {
@@ -590,7 +533,7 @@ impl<K: Copy + Ord> Router<K> {
                 && self.armed(now)
                 && position
                     .or(press.position)
-                    .is_some_and(|point| focus::contains(&self.shown, id, point)) =>
+                    .is_some_and(|point| self.shown.contains(id, point)) =>
             {
                 Some(Routed::Activated(id))
             }
@@ -602,12 +545,7 @@ impl<K: Copy + Ord> Router<K> {
         if !self.armed(now) {
             return None;
         }
-        if let Some(&(_, id, limit)) = self
-            .shown
-            .drops
-            .iter()
-            .find(|drop| drop.0.is_some() && drop.0 == self.top_id())
-        {
+        if let Some((id, limit)) = self.shown.receiver(self.top_id()) {
             if value.chars().take(limit.saturating_add(1)).count() > limit
                 || value.chars().any(char::is_control)
             {
@@ -620,11 +558,4 @@ impl<K: Copy + Ord> Router<K> {
             Some(Routed::Game(Event::Text(value, source)))
         }
     }
-}
-
-fn eligible(layout: &InputLayout, scope: Option<NodeId>, id: NodeId) -> bool {
-    layout
-        .controls
-        .iter()
-        .any(|control| control.scope == scope && control.id == id && control.button.enabled)
 }

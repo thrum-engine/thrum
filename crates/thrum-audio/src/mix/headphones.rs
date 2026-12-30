@@ -1,10 +1,7 @@
 //! Bounded per-emitter short-HRTF headphone filter history.
 use crate::{
-    Config,
-    spatial::{
-        EarTaps, HEADPHONE_HISTORY_FRAMES, HEADPHONE_TAPS_PER_EAR, HeadphoneResponse,
-        HeadphoneSupport,
-    },
+    Config, HeadphoneSupport,
+    spatial::{EarTaps, HEADPHONE_HISTORY_FRAMES, HEADPHONE_TAPS_PER_EAR, HeadphoneResponse},
 };
 
 pub(super) struct Headphones {

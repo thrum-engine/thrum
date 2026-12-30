@@ -3,7 +3,20 @@
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::Refused;
+/// A refusal in the words and code the tools pass on.
+pub(super) struct Refused {
+    pub(super) code: &'static str,
+    pub(super) message: String,
+}
+
+impl Refused {
+    pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
 
 /// The requests of the link that an engine scene answers.
 #[derive(Debug, Deserialize, PartialEq)]

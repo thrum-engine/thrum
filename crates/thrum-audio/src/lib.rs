@@ -25,10 +25,12 @@ pub use apart::{Ear, Source};
 pub use buses::{Bus, Buses, Ducking};
 pub use handle::{Handle, music_join, music_layer_names, sound_frames};
 pub use mix::Mix;
+pub use spatial::settings::{
+    HeadphoneFallback, HeadphoneSupport, HeadphoneUnavailable, SpatialConfig, SpatialMode,
+};
 pub use spatial::{
-    DEFAULT_FORWARD, HEADPHONE_HISTORY_FRAMES, HEADPHONE_TAPS_PER_EAR, HeadphoneFallback,
-    HeadphoneSupport, HeadphoneUnavailable, MAX_ITD_FRAMES, PINNA_ALPHA, PINNA_CENTER_LAG,
-    PINNA_FRONT_LAG, PINNA_REAR_LAG, SpatialConfig, SpatialMode,
+    DEFAULT_FORWARD, HEADPHONE_HISTORY_FRAMES, HEADPHONE_TAPS_PER_EAR, MAX_ITD_FRAMES, PINNA_ALPHA,
+    PINNA_CENTER_LAG, PINNA_FRONT_LAG, PINNA_REAR_LAG,
 };
 pub use types::{
     BlockFeed, Config, CrowdConfig, EmitterId, Error, Fate, Listener, MusicId, Outcome, Place,

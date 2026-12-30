@@ -1,126 +1,111 @@
-use super::{
-    ButtonState, Control, Direction, InputLayout, Intent, Owner, Routed, Router, eligible,
-};
+//! Selection and navigation inside one open scope.
+
+use super::layout::{Control, InputLayout};
 use crate::NodeId;
+use std::time::Duration;
 
-impl<K: Copy + Ord> Router<K> {
-    /// State of a displayed button, for the game's chosen styles.
-    pub fn button_state(&self, id: NodeId) -> ButtonState {
-        if self
-            .shown
+/// The four directions a control can name a neighbour in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Direction {
+    /// Toward the left.
+    Left,
+    /// Toward the right.
+    Right,
+    /// Toward the top.
+    Up,
+    /// Toward the bottom.
+    Down,
+}
+
+/// Input policy of a scope node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scope {
+    /// Preferred control on entry and when focus is invalidated.
+    pub initial: Option<NodeId>,
+    /// Interrupt and suspend game contacts while the scope is open.
+    pub exclusive: bool,
+}
+
+impl Default for Scope {
+    fn default() -> Self {
+        Self {
+            initial: None,
+            exclusive: true,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct OpenScope {
+    pub(super) id: NodeId,
+    pub(super) policy: Scope,
+    focus: Option<NodeId>,
+    pub(super) armed_at: Duration,
+}
+
+impl OpenScope {
+    pub(super) const fn new(id: NodeId, policy: Scope, armed_at: Duration) -> Self {
+        Self {
+            id,
+            policy,
+            armed_at,
+            focus: None,
+        }
+    }
+
+    pub(super) const fn focus(&self) -> Option<NodeId> {
+        self.focus
+    }
+
+    pub(super) fn set(&mut self, shown: &InputLayout, id: Option<NodeId>) {
+        if id.is_none_or(|id| shown.eligible(Some(self.id), id)) {
+            self.focus = id;
+        }
+    }
+
+    pub(super) fn reconcile(&mut self, shown: &InputLayout, successor: Option<NodeId>) {
+        let id = Some(self.id);
+        self.focus = self
+            .focus
+            .filter(|focus| shown.eligible(id, *focus))
+            .or_else(|| {
+                self.policy
+                    .initial
+                    .filter(|focus| shown.eligible(id, *focus))
+            })
+            .or(successor)
+            .or_else(|| {
+                let controls = shown.controls.iter().filter(|control| control.scope == id);
+                let next = controls
+                    .clone()
+                    .skip_while(|control| Some(control.id) != self.focus)
+                    .skip(1)
+                    .chain(controls)
+                    .find(|control| control.button.enabled);
+                next.map(|control| control.id)
+            });
+    }
+
+    pub(super) fn adjacent(&self, shown: &InputLayout, forward: bool) -> Option<NodeId> {
+        let controls = shown
             .controls
             .iter()
-            .any(|c| c.id == id && !c.button.enabled)
-        {
-            return ButtonState::Disabled;
-        }
-        if self.presses.values().any(|press| {
-            matches!(press.owner, Owner::Interface { button: Some(button), .. } if button == id)
-        }) {
-            return ButtonState::Pressed;
-        }
-        if self.show_focus && self.focus() == Some(id) {
-            ButtonState::Focused
+            .filter(|control| control.scope == Some(self.id) && control.button.enabled);
+        if forward {
+            adjacent(controls, self.focus)
         } else {
-            ButtonState::Idle
+            adjacent(controls.rev(), self.focus)
         }
     }
 
-    /// Give a control of the open scope the focus, as a menu does that goes back to where it was, or
-    /// take it from all of them until there is one to give it to. One that is not there or not
-    /// enabled leaves the focus where it is.
-    pub fn focus_on(&mut self, id: Option<NodeId>) {
-        if id.is_none()
-            && let Some(scope) = self.scopes.last_mut()
-        {
-            scope.focus = None;
-        }
-        self.set_focus(id);
-    }
-
-    pub(super) fn set_focus(&mut self, id: Option<NodeId>) {
-        let Some(id) = id else { return };
-        if self.top_id().is_some()
-            && eligible(&self.shown, self.top_id(), id)
-            && let Some(scope) = self.scopes.last_mut()
-        {
-            scope.focus = Some(id);
-        }
-    }
-
-    pub(super) fn reconcile_focus(&mut self, successor: Option<NodeId>) {
-        if let Some(scope) = self.scopes.last_mut() {
-            let shown = &self.shown;
-            let id = Some(scope.id);
-            scope.focus = scope
-                .focus
-                .filter(|focus| eligible(shown, id, *focus))
-                .or_else(|| {
-                    scope
-                        .policy
-                        .initial
-                        .filter(|focus| eligible(shown, id, *focus))
-                })
-                .or(successor)
-                .or_else(|| {
-                    let controls = shown.controls.iter().filter(|control| control.scope == id);
-                    let next = controls
-                        .clone()
-                        .skip_while(|control| Some(control.id) != scope.focus)
-                        .skip(1)
-                        .chain(controls)
-                        .find(|control| control.button.enabled);
-                    next.map(|control| control.id)
-                });
-        }
-    }
-
-    pub(super) fn hit(&self, point: [f64; 2]) -> Option<NodeId> {
-        self.shown
+    pub(super) fn direction(&self, shown: &InputLayout, direction: Direction) -> Option<NodeId> {
+        let current = shown
             .controls
             .iter()
-            .rev()
-            .filter(|control| control.scope == self.top_id() && in_hit_box(control, point))
-            .min_by(|a, b| distance_squared(a, point).total_cmp(&distance_squared(b, point)))
-            .map(|control| control.id)
-    }
-
-    pub(super) fn apply_intent(&mut self, intent: Intent) -> Option<Routed<K>> {
-        let scope = self.top_id()?;
-        match intent {
-            Intent::Activate => self.focus().map(Routed::Activated),
-            Intent::Cancel => Some(Routed::Cancelled(scope)),
-            Intent::Direction(direction) => {
-                let focus = self.direction(direction);
-                self.set_focus(focus);
-                None
-            }
-            Intent::Next | Intent::Previous => {
-                let controls = self
-                    .shown
-                    .controls
-                    .iter()
-                    .filter(|control| control.scope == Some(scope) && control.button.enabled);
-                let focus = if intent == Intent::Next {
-                    adjacent(controls, self.focus())
-                } else {
-                    adjacent(controls.rev(), self.focus())
-                };
-                self.set_focus(focus);
-                None
-            }
-        }
-    }
-
-    fn direction(&self, direction: Direction) -> Option<NodeId> {
-        let current = self
-            .shown
-            .controls
-            .iter()
-            .find(|control| Some(control.id) == self.focus())?;
+            .find(|control| Some(control.id) == self.focus)?;
         let index = direction as usize;
         if let Some(id) = current.button.neighbours[index]
-            && eligible(&self.shown, current.scope, id)
+            && shown.eligible(current.scope, id)
         {
             return Some(id);
         }
@@ -133,7 +118,7 @@ impl<K: Copy + Ord> Router<K> {
         let start = current.bounds.origin;
         let end = current.bounds.end();
         let centre = centre(current);
-        self.shown
+        shown
             .controls
             .iter()
             .filter(|candidate| candidate.scope == current.scope && candidate.button.enabled)
@@ -187,39 +172,4 @@ fn adjacent<'a>(
 
 fn centre(control: &Control) -> [f64; 2] {
     std::array::from_fn(|axis| control.bounds.size[axis].mul_add(0.5, control.bounds.origin[axis]))
-}
-
-pub(super) fn contains(layout: &InputLayout, id: NodeId, point: [f64; 2]) -> bool {
-    layout
-        .controls
-        .iter()
-        .any(|control| control.id == id && in_hit_box(control, point))
-}
-
-pub(super) fn hit_edges(control: &Control, axis: usize) -> [f64; 2] {
-    let padding = (control.finger - control.bounds.size[axis]).max(0.0) * 0.5;
-    let start = control.bounds.origin[axis] - padding;
-    let end = control.bounds.origin[axis] + control.bounds.size[axis] + padding;
-    [start, end]
-}
-
-fn in_hit_box(control: &Control, point: [f64; 2]) -> bool {
-    let seen = control.button.within.is_none_or(|within| {
-        let end = within.end();
-        (0..2).all(|axis| (within.origin[axis]..=end[axis]).contains(&point[axis]))
-    });
-    seen && (0..2).all(|axis| {
-        let [start, end] = hit_edges(control, axis);
-        (start..=end).contains(&point[axis])
-    })
-}
-
-fn distance_squared(control: &Control, point: [f64; 2]) -> f64 {
-    let end = control.bounds.end();
-    let [x, y] = std::array::from_fn(|axis| {
-        (control.bounds.origin[axis] - point[axis])
-            .max(point[axis] - end[axis])
-            .max(0.0)
-    });
-    x.mul_add(x, y * y)
 }

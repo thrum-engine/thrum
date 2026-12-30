@@ -14,7 +14,11 @@ use crate::{
     HeadphoneUnavailable, Listener, Mix, MusicId, Place, Play, PlayNumber, SoundId, SpatialConfig,
     SpatialMode, VoiceSettings, Volumes,
     handle::CONTROLS,
-    mix::{Command, StateChange, music::Selection, snapshot::Snapshot},
+    mix::{
+        command::{Command, StateChange},
+        music::Selection,
+        snapshot::Snapshot,
+    },
     samples::{Clip, Samples},
     tracks::{Data, Progressive, Track, Tracks},
 };

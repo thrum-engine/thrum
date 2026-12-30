@@ -4,12 +4,19 @@ use crate::{
     Config, Error, Fate, Handle, Listener, Mix, MusicId, Outcome, Place, Play, PlayNumber, SoundId,
     VoiceSettings, Volumes,
     mix::{
-        Command, EmitterVoice, StateChange,
+        command::{Command, EmitterVoice, StateChange},
         music::{MusicChange, Request, Selection},
     },
 };
 
 use super::{LAYER_NAMES, layered_fixture};
+
+const REFERENCE_PRODUCTS: [&[u8]; 4] = [
+    include_bytes!("../../tests/fixtures/audio/effect.sound"),
+    include_bytes!("../../tests/fixtures/audio/track-a.music"),
+    include_bytes!("../../tests/fixtures/audio/track-b.music"),
+    include_bytes!("../../tests/fixtures/audio/track-c.music"),
+];
 
 const LENGTH: usize = 16_385;
 const STEPS: &[(usize, Step)] = &[
@@ -117,7 +124,7 @@ pub struct ReferenceRun {
 
 impl Default for ReferenceRun {
     fn default() -> Self {
-        Self::new(super::REFERENCE_PRODUCTS).expect("valid retained reference products")
+        Self::new(REFERENCE_PRODUCTS).expect("valid retained reference products")
     }
 }
 

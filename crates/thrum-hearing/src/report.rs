@@ -1,15 +1,30 @@
 //! What was heard in a stretch of a mix, and what was not.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     RATE, SILENCE, decibels, meter,
-    recorder::{Kind, Stretch, Told, Track, is_nothing},
     recording::{Join, Recording},
     spectrum::{BANDS, HOP, middle},
+    track::{Kind, Missed, Told, Track, Where, is_nothing},
 };
+
+/// What a report is made from.
+pub(crate) struct Stretch<'a> {
+    /// The run's second it begins at, and the seconds before that which are no longer kept.
+    pub(crate) from: f32,
+    pub(crate) left_out: f32,
+    pub(crate) frames: Vec<[f32; 2]>,
+    /// The looks it covers.
+    pub(crate) begins: u64,
+    pub(crate) ends: u64,
+    pub(crate) highest: &'a VecDeque<f32>,
+    pub(crate) highest_from: u64,
+    pub(crate) tracks: &'a BTreeMap<u64, Track>,
+    pub(crate) missed: &'a VecDeque<(u64, Missed)>,
+}
 
 /// Seconds from one look to the next.
 pub(crate) const LOOK: f64 = HOP as f64 / RATE as f64;
@@ -19,35 +34,6 @@ const MOMENTARY: usize = 37;
 const QUIET: f32 = -60.0;
 /// The limiter bends a mix from here on, which is half a decibel under -2.
 const KNEE: f32 = 0.75;
-
-/// A place as the listener has it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Where {
-    /// Its place in the world.
-    pub place: [f32; 3],
-    /// Metres or units to the right of the listener, above and ahead of it.
-    pub right: f32,
-    /// How far up, which in a flat scene is up the screen.
-    pub up: f32,
-    /// How far ahead. A flat scene has none.
-    pub ahead: Option<f32>,
-    /// How far it carries. None carries everywhere.
-    pub radius: Option<f32>,
-}
-
-impl Where {
-    /// How far off it is.
-    #[must_use]
-    pub fn away(&self) -> f32 {
-        self.right.hypot(self.up).hypot(self.ahead.unwrap_or(0.0))
-    }
-
-    /// Whether it is too far off to be heard at all.
-    #[must_use]
-    pub fn is_out_of_range(&self) -> bool {
-        self.radius.is_some_and(|radius| self.away() >= radius)
-    }
-}
 
 /// From one second of the run to another.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -144,24 +130,6 @@ pub struct Sound {
     pub plays: Vec<Played>,
     /// When it sounded, and how much came through then.
     pub when: Vec<Span>,
-}
-
-/// A sound that was played and not heard.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Missed {
-    /// The sound's name.
-    pub name: String,
-    /// Why it was not heard.
-    pub why: String,
-    /// The line of code that played it.
-    pub line: Option<String>,
-    /// Where it was. Of several, the nearest.
-    pub at: Option<Where>,
-    /// The second it was last played at.
-    #[serde(default)]
-    pub last: f32,
-    /// How often.
-    pub times: u32,
 }
 
 /// What a listener would say of a stretch of a mix. Every second in it is counted from the beginning
@@ -285,27 +253,9 @@ impl Family<'_> {
     }
 }
 
-/// A track's looks that fall in the stretch, each with its place in it.
-pub(crate) fn within(
-    track: &Track,
-    begins: u64,
-    ends: u64,
-) -> impl Iterator<Item = (usize, &Told)> {
-    let skipped = begins.saturating_sub(track.first);
-    let first = track.first.max(begins);
-    track
-        .looks
-        .iter()
-        .skip(usize::try_from(skipped).unwrap_or(usize::MAX))
-        .enumerate()
-        .map(move |(nth, told)| (first + nth as u64, told))
-        .take_while(move |&(look, _)| look < ends)
-        .map(move |(look, told)| (usize::try_from(look - begins).unwrap_or(usize::MAX), told))
-}
-
 /// Sounds that do not hide one another: every play of one, or the layers of one track.
 fn family<'a>(track: &Track, name: &'a str) -> &'a str {
-    match track.fact.as_ref().map(|fact| fact.kind) {
+    match track.fact().map(|fact| fact.kind) {
         Some(Kind::Music) => name.split_once(": ").map_or(name, |(track, _)| track),
         _ => name,
     }
@@ -437,7 +387,7 @@ fn power(told: &Told) -> f64 {
 
 /// The loudest 400 ms of these powers, each with its look, in LUFS.
 fn loudest(looks: impl Iterator<Item = (usize, f64)>) -> f32 {
-    let mut window = std::collections::VecDeque::new();
+    let mut window = VecDeque::new();
     let (mut sum, mut most) = (0.0_f64, 0.0_f64);
     for (look, power) in looks {
         window.push_back((look, power));
@@ -555,7 +505,7 @@ fn plain(frames: Vec<[f32; 2]>) -> Report {
         highest: &highest,
         highest_from: 0,
         tracks: &BTreeMap::new(),
-        missed: &std::collections::VecDeque::new(),
+        missed: &VecDeque::new(),
     });
     // Whether a limiter was at work is not to be seen from here.
     report.limited = None;
@@ -649,8 +599,8 @@ fn limited(stretch: &Stretch<'_>) -> Option<Limited> {
     let looks: Vec<_> = highs().filter(|look| look.1 >= least).collect();
     let mut by = BTreeMap::<&str, (f64, bool)>::new();
     for track in stretch.tracks.values() {
-        let Some(fact) = &track.fact else { continue };
-        for (look, told) in within(track, stretch.begins, stretch.ends) {
+        let Some(fact) = track.fact() else { continue };
+        for (look, told) in track.within(stretch.begins, stretch.ends) {
             if looks.binary_search_by(|own| own.0.cmp(&look)).is_ok() {
                 let own = by.entry(&fact.name).or_default();
                 *own = (own.0 + power(told), fact.kind == Kind::Echo);
@@ -736,8 +686,8 @@ fn sounds(stretch: &Stretch<'_>) -> Vec<Sound> {
         .tracks
         .values()
         .filter_map(|track| {
-            let fact = track.fact.as_ref()?;
-            let looks: Vec<_> = within(track, stretch.begins, stretch.ends).collect();
+            let fact = track.fact()?;
+            let looks: Vec<_> = track.within(stretch.begins, stretch.ends).collect();
             let heard = looks.iter().any(|(_, told)| told.is_heard());
             heard.then_some((track, fact, looks))
         })

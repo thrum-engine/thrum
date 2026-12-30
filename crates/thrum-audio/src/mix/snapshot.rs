@@ -8,7 +8,7 @@ use std::{
 
 use crate::{DEFAULT_FORWARD, Listener, SpatialMode, Volumes};
 
-use super::{EmitterVoice, music::MusicChange};
+use super::{command::EmitterVoice, music::MusicChange};
 
 /// One reusable copy of the desired state. One-shots never enter this mailbox.
 pub(crate) struct Snapshot {

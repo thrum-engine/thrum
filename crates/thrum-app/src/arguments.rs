@@ -10,16 +10,7 @@ use std::{
     fmt::Write as _,
 };
 
-/// One argument a program takes after its own name.
-#[derive(Clone, Copy, Debug)]
-pub struct Argument {
-    /// As it is written, such as `--join-ticket`.
-    pub name: &'static str,
-    /// What follows it, such as `<file>`. Every argument takes one value.
-    pub value: &'static str,
-    /// What it does, for `--help`.
-    pub says: &'static str,
-}
+pub use crate::config::Argument;
 
 /// An argument as it was given, with its value.
 pub type Given = (&'static str, OsString);

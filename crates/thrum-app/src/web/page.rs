@@ -4,9 +4,11 @@ use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
 use super::{
-    ControlBinding, DeviceOptions, DeviceProfiles, WebHostError, WebShell, create_game_with_options,
+    controls::ControlBinding,
+    device::{DeviceOptions, WebHostError},
+    shell::{WebShell, create_game_with_options},
 };
-use crate::{Game, InlineWorld, KeyCode, KeyResponse};
+use crate::{Game, InlineWorld, KeyCode, KeyResponse, web_profile_choice::DeviceProfiles};
 
 /// When browser edits reach the render runtime.
 #[derive(Clone, Copy, Default)]

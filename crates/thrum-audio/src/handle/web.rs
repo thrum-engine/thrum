@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering;
 
 use super::Handle;
-use crate::{Fate, Mix, MusicId, Outcome, Record, SoundId, mix::Command};
+use crate::{Fate, Mix, MusicId, Outcome, Record, SoundId, mix::command::Command};
 
 impl Handle {
     pub(crate) fn web_music_version(&self, id: MusicId) -> Option<(u32, usize, usize)> {

@@ -1,9 +1,8 @@
 //! Real Metal completion → qualification observer → platform reply regression.
 use super::*;
 use crate::{
-    app::render_actor::{
-        FrameCounters, FrameReadback, RenderOutcome, RenderReply, SurfaceStatus, collect_observer,
-    },
+    app::messages::{FrameCounters, FrameReadback, RenderOutcome, RenderReply, SurfaceStatus},
+    app::render_actor::collect_observer,
     app::test_clock::TestClock,
 };
 use std::time::Duration;
@@ -191,28 +190,30 @@ fn metal_observer_preserves_and_discovers_native_loss_in_platform_reply() {
         return;
     };
     pollster::block_on(async {
-        let OpenedDevice {
-            device,
-            queue,
-            capabilities,
-            watch,
-            ..
-        } = DeviceRecipe {
-            profile: DeviceProfile::Portable,
-            generation: 7,
-            ..Default::default()
-        }
-        .open(&gpu.instance, None)
-        .await
-        .unwrap();
-        let surface = SurfaceProfile {
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            extent: [64, 64],
-        };
-        let output = output(&device, surface);
         // Both poll-first (the review's overwrite) and tap-first completion order.
         // The third arm verifies optional rejection still delivers a normal frame.
         for case in ["poll-first", "tap-first", "rejection"] {
+            // Publishing the replacement retires the original generation, including
+            // every outstanding watch. Give each order its own live generation.
+            let OpenedDevice {
+                device,
+                queue,
+                capabilities,
+                watch,
+                ..
+            } = DeviceRecipe {
+                profile: DeviceProfile::Portable,
+                generation: 7,
+                ..Default::default()
+            }
+            .open(&gpu.instance, None)
+            .await
+            .unwrap();
+            let surface = SurfaceProfile {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                extent: [64, 64],
+            };
+            let output = output(&device, surface);
             let mut scene = SyntheticScene::grid(1).unwrap();
             scene.view = scene.view.with_native_witness(NativeWitness::Metal);
             let mut host = RenderWorld::new(
@@ -290,6 +291,15 @@ fn metal_observer_preserves_and_discovers_native_loss_in_platform_reply() {
                     Err(FrameError::NativeCommandBuffer { generation: 7 })
                 ));
                 Box::pin(recover_observer(&gpu, &mut host, &mut observer, surface)).await;
+                assert!(
+                    watch.is_lost(),
+                    "the replaced generation no longer accepts work"
+                );
+                assert_eq!(
+                    watch.loss_message(),
+                    None,
+                    "wgpu did not report the native fault"
+                );
             }
             observer
                 .writer

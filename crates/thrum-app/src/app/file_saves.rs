@@ -2,7 +2,7 @@
 
 use winit::event_loop::EventLoopProxy;
 
-use super::{App, UserEvent, WindowGame};
+use super::{App, WindowGame, messages::UserEvent};
 use crate::file_watch::{self, FileWatch, Kinds};
 
 impl<G: WindowGame + 'static> App<G> {

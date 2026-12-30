@@ -6,7 +6,7 @@ use crate::{
     Fate, Listener, MusicId, Outcome, Place, Play, PlayNumber, Record, SoundId, SpatialMode,
     VoiceSettings, Volumes,
     mix::{
-        Command, EmitterVoice, StateChange,
+        command::{Command, EmitterVoice, StateChange},
         music::{
             LayerGain, MusicChange, Request, Selection,
             checkpoint::{MusicCheckpoint, StreamCheckpoint},

@@ -1,6 +1,6 @@
 //! Opt-in observations of the ordinary Mac render owner's surface changes.
 
-use super::super::render_actor::{RenderOutcome, RenderReply};
+use super::super::messages::{RenderOutcome, RenderReply};
 use crate::offscreen::thread_policy::WorkClock;
 use objc2_quartz_core::CACurrentMediaTime;
 use serde_json::{Value, json};
