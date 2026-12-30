@@ -744,7 +744,7 @@ impl SaveCoordinator {
         }
         let Some(scene) = Sample::restore_scene(
             restore.scene.as_ref(),
-            program.names().0.iter().map(|entry| entry.id),
+            program.names().ordered().iter().map(|entry| entry.id),
         ) else {
             self.storage.fail(
                 name,

@@ -191,6 +191,7 @@ impl Game {
         };
         let content = compile_content()?;
         let (names, mut scenes): (Vec<_>, Vec<_>) = scenes.into_iter().unzip();
+        let names = Names::compile(names, epoch)?;
         #[cfg(any(
             feature = "sound",
             all(
@@ -269,6 +270,7 @@ impl Game {
                 label: scene.plan.label,
                 models: scene.models.clone(),
                 leads: names
+                    .ordered()
                     .iter()
                     .enumerate()
                     .filter(|(_, known)| scene.plan.accepts.contains_key(&known.id))
@@ -365,7 +367,7 @@ impl Game {
                         .any(|need| need.id == TypeId::of::<crate::Draw3d<'static>>())
             });
         let (mut program, mut registry, systems) = Program::compile(
-            Names(names),
+            names,
             scenes.into_iter().map(|scene| scene.plan),
             epoch,
             columns,

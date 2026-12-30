@@ -2,10 +2,13 @@
 use crate::{Error, PhaseType, Result, SceneType, data::value::ValueRef, ids::AuthoredField};
 use std::any::TypeId;
 
+/// The scene index on a match packet is the declaration order. Recordings
+/// and restarts address the same entries by the game's full published name.
 #[derive(Default)]
-pub(crate) struct Names(pub(crate) Vec<SceneNames>);
+pub(crate) struct Names(Vec<SceneNames>);
 
 pub(crate) struct SceneNames {
+    published: std::borrow::Cow<'static, str>,
     pub(crate) id: TypeId,
     pub(crate) phase_values: Vec<ValueRef>,
     pub(crate) authored: fn(&str) -> Result<ValueRef>,
@@ -21,7 +24,54 @@ pub(crate) struct SceneNames {
 
 type PortableScene = crate::data::value::DecodeValue;
 
+impl SceneNames {
+    pub(crate) fn of<S: SceneType>(phase_values: Vec<ValueRef>) -> Self {
+        Self {
+            id: TypeId::of::<S>(),
+            published: crate::names::type_name::<S>(),
+            schema: S::SCHEMA_ID,
+            former_schema: S::FORMER_SCHEMA_ID,
+            #[cfg(feature = "dev")]
+            shape: S::dev_shape,
+            saved: [S::SAVED_ID, S::SAVED_WITH_CONTENT_PATHS],
+            portable: crate::data::value::decode::<S>,
+            image: crate::data::image::read_value::<S>,
+            phase_values,
+            authored: |text| {
+                S::__authored(text).map(|value| -> ValueRef { std::sync::Arc::new(value) })
+            },
+            fields: S::__fields,
+        }
+    }
+
+    pub(crate) fn published(&self) -> &str {
+        &self.published
+    }
+}
+
 impl Names {
+    pub(crate) fn compile(mut scenes: Vec<SceneNames>, epoch: crate::ids::Epoch) -> Result<Self> {
+        let mut names = std::collections::BTreeSet::new();
+        for scene in &mut scenes {
+            scene.schema = epoch.choose(scene.schema, scene.former_schema);
+            if !names.insert(scene.published()) {
+                return Err(Error::invalid(
+                    scene.published(),
+                    "two scenes record with this name. Register each scene once and give distinct scene types different names or modules.",
+                ));
+            }
+        }
+        Ok(Self(scenes))
+    }
+
+    pub(crate) fn ordered(&self) -> &[SceneNames] {
+        &self.0
+    }
+
+    pub(crate) fn recorded(&self, name: &str) -> Option<&SceneNames> {
+        self.0.iter().find(|scene| scene.published() == name)
+    }
+
     pub(crate) fn phase_at(
         &self,
         scene: usize,

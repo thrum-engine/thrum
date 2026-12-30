@@ -82,7 +82,7 @@ impl Program {
                 let mut providers = global.to_vec();
                 providers.extend(scenes[scene].resources.iter().map(|value| value.id()));
                 for (name, signature) in step.signatures() {
-                    signature.validate(name, &providers, Some(&names.0[scene]))?;
+                    signature.validate(name, &providers, Some(&names.ordered()[scene]))?;
                     let readers = signature
                         .1
                         .iter()
@@ -218,7 +218,7 @@ impl Program {
         reason = "assemble the scene, phase, admission and landing steps in schedule order"
     )]
     pub(crate) fn compile(
-        mut names: Names,
+        names: Names,
         definitions: impl Iterator<Item = Plan>,
         epoch: crate::ids::Epoch,
         mut columns: Vec<Column>,
@@ -235,9 +235,6 @@ impl Program {
         library_set: usize,
     ) -> Result<(Self, ComponentRegistry, Vec<RegisteredSystem<Authority>>)> {
         let mut scenes = Vec::new();
-        for name in &mut names.0 {
-            name.schema = epoch.choose(name.schema, name.former_schema);
-        }
         let mut main = vec![Step::Manual];
         let mut expiries = Vec::new();
         let mut exits = Vec::new();
@@ -250,7 +247,7 @@ impl Program {
             for value in definition
                 .resources
                 .iter()
-                .chain(&names.0[scene].phase_values)
+                .chain(&names.ordered()[scene].phase_values)
             {
                 crate::data::value::check_value(value.as_ref())?;
             }
@@ -393,7 +390,7 @@ impl Program {
             for callback in scene.tiles.callbacks() {
                 let callback = &callback.invoke;
                 let signature = &callback.signature;
-                signature.validate(callback.name, &providers, Some(&names.0[index]))?;
+                signature.validate(callback.name, &providers, Some(&names.ordered()[index]))?;
                 glyph_maps.extend(signature.action_maps());
                 if signature.reads_space() {
                     scene.space_cell.get_or_insert_default();

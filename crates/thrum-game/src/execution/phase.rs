@@ -327,7 +327,7 @@ impl<P> Default for PhaseRequests<P> {
 
 impl<P: PhaseType> PhaseRequests<P> {
     fn unknown(&self, phase: &P, call: &str) -> Error {
-        crate::definition::scene::unknown_phase(phase, call, self.names.0.get(self.scene))
+        crate::definition::scene::unknown_phase(phase, call, self.names.ordered().get(self.scene))
     }
 }
 

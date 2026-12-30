@@ -78,7 +78,7 @@ impl Program {
         phase: Option<usize>,
         rule: &Rule,
     ) -> Option<crate::dev::FieldValue> {
-        let phases = &self.names().0[scene].phase_values;
+        let phases = &self.names().ordered()[scene].phase_values;
         if let Some(index) = phase {
             return Some(phases[index].read_fields(&self.layers));
         }
@@ -111,7 +111,7 @@ impl Program {
     pub(crate) fn dev_scenes(&self) -> serde_json::Value {
         self.plans()
             .iter()
-            .zip(&self.names().0)
+            .zip(self.names().ordered())
             .map(|(scene, names)| {
                 let phases: Vec<_> = names.phase_values.iter().map(|p| p.read_fields(&self.layers)).collect();
                 serde_json::json!({"name": crate::names::presented(scene.label), "phases": phases, "fields": (names.shape)()})
@@ -121,8 +121,9 @@ impl Program {
 
     /// The running scene's label and phase.
     pub(crate) fn dev_place(&self, scene: usize, phase: Option<usize>) -> serde_json::Value {
-        let phase =
-            phase.map(|phase| self.names().0[scene].phase_values[phase].read_fields(&self.layers));
+        let phase = phase.map(|phase| {
+            self.names().ordered()[scene].phase_values[phase].read_fields(&self.layers)
+        });
         serde_json::json!({"name": crate::names::presented(self.plans()[scene].label), "phase": phase})
     }
 }

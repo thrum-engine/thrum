@@ -118,7 +118,7 @@ impl GameDefinition {
         let restart_warning = entry.select(&mut value, program)?;
         let index = program
             .names()
-            .0
+            .ordered()
             .iter()
             .position(|known| known.id == value.id())
             .ok_or_else(|| {

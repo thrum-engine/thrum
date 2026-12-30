@@ -21,7 +21,7 @@ pub(crate) fn frames(
     global: &[TypeId],
 ) -> Result {
     use crate::frame::NeedKind;
-    let running = &program.names().0[scene];
+    let running = &program.names().ordered()[scene];
     for frame in frames {
         for need in frame.needs.iter().filter(|need| !need.optional) {
             match need.kind {

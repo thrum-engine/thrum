@@ -200,12 +200,9 @@ impl Program {
         bytes: &[u8],
     ) -> Result<crate::data::value::ValueRef> {
         let scene = self
-            .schedule
-            .scenes
-            .iter()
-            .position(|scene| crate::names::presented(scene.label) == name)
+            .names()
+            .recorded(name)
             .ok_or_else(|| Error::invalid(name, "recorded scene is not registered"))?;
-        (self.schedule.names.0[scene].portable)(bytes, self.content.as_ref())
-            .map_err(|why| Error::invalid(name, why))
+        (scene.portable)(bytes, self.content.as_ref()).map_err(|why| Error::invalid(name, why))
     }
 }

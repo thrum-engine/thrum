@@ -602,19 +602,7 @@ impl<S: SceneType> Scene<S> {
                 .phase_values
                 .iter()
                 .any(|value| value.spatial());
-        let names = SceneNames {
-            id: TypeId::of::<S>(),
-            schema: S::SCHEMA_ID,
-            former_schema: S::FORMER_SCHEMA_ID,
-            #[cfg(feature = "dev")]
-            shape: S::dev_shape,
-            saved: [S::SAVED_ID, S::SAVED_WITH_CONTENT_PATHS],
-            portable: crate::data::value::decode::<S>,
-            image: crate::data::image::read_value::<S>,
-            phase_values: std::mem::take(&mut self.definition.plan.phase_values),
-            authored: |text| S::__authored(text).map(|value| -> ValueRef { Arc::new(value) }),
-            fields: S::__fields,
-        };
+        let names = SceneNames::of::<S>(std::mem::take(&mut self.definition.plan.phase_values));
         Ok((names, self.definition))
     }
 }

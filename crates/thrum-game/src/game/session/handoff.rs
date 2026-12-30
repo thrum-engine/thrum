@@ -83,7 +83,7 @@ impl WorldShape {
             .collect();
         let scenes = (0..program.scene_plans_count())
             .map(|index| {
-                let names = &program.names().0[index];
+                let names = &program.names().ordered()[index];
                 let phases = names
                     .phase_values
                     .iter()
@@ -98,7 +98,7 @@ impl WorldShape {
                     })
                     .collect();
                 SceneShape {
-                    name: crate::names::presented(program.scene_label(index)).into_owned(),
+                    name: names.published().to_owned(),
                     schema: names.schema,
                     phases,
                     resources,

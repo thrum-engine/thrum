@@ -50,12 +50,9 @@ impl Restart {
     }
 
     pub(in crate::game) fn resolve(&self, program: &Program) -> Result<ValueRef, String> {
-        let (_, names) = program
+        let names = program
             .names()
-            .0
-            .iter()
-            .enumerate()
-            .find(|(index, _)| crate::names::presented(program.scene_label(*index)) == self.scene)
+            .recorded(&self.scene)
             .ok_or("its name is gone")?;
         let [saved, with_paths] = names.saved;
         if ![saved, with_paths, names.schema, names.former_schema]

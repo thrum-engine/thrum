@@ -35,7 +35,7 @@ impl Program {
         signature.validate(
             rule,
             &state.resources.types(),
-            self.names().0.get(state.stage.scene),
+            self.names().ordered().get(state.stage.scene),
         )?;
         for (column, _) in signature.columns() {
             if !self.columns.iter().any(|known| known.key == column.key) {
@@ -813,7 +813,7 @@ impl Program {
             }
             let target = self
                 .names()
-                .0
+                .ordered()
                 .iter()
                 .position(|known| known.id == request.id())
                 .ok_or_else(|| {

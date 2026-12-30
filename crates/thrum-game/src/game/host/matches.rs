@@ -378,7 +378,7 @@ impl crate::TestGame {
                             self.definition
                                 .program()
                                 .names()
-                                .0
+                                .ordered()
                                 .iter()
                                 .map(|entry| entry.portable),
                             self.definition.program().content.as_ref(),
@@ -518,7 +518,7 @@ impl crate::TestGame {
                 .is_some_and(|piece| piece.offset + piece.bytes.len() == piece.total)
         {
             input.scene = action.admitted_restore_scene(
-                program.names().0.iter().map(|entry| entry.portable),
+                program.names().ordered().iter().map(|entry| entry.portable),
                 program.content.as_ref(),
             );
         }

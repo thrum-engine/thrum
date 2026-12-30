@@ -203,7 +203,7 @@ impl super::ScenePhaseState {
         use super::SceneValue;
         let invalid = StateDecodeError::Invalid;
         let scene = read_index(reader)?;
-        let names = &program.names().0;
+        let names = program.names().ordered();
         let label = names.get(scene).ok_or(invalid)?;
         let scene_label = program.scene_label(scene);
         let scene_value = Some(SceneValue((label.image)(
@@ -685,7 +685,7 @@ impl super::AuthorityState {
             .image_scene_layout(scene, &unseeded.resources)
             .ok_or(invalid)?;
         let space3d = program.has_space3d(scene);
-        let names = &program.names().0;
+        let names = program.names().ordered();
         let next_entity = u128::decode(reader)?;
         let seed = u64::decode(reader)?;
         let entry_counts = match u8::decode(reader)? {

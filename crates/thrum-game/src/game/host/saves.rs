@@ -469,7 +469,7 @@ impl TestGame {
                 self.definition
                     .program()
                     .names()
-                    .0
+                    .ordered()
                     .iter()
                     .map(|entry| entry.id),
             )
