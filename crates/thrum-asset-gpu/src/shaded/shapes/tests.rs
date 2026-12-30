@@ -118,3 +118,84 @@ fn shade_surface(sample: SurfaceSample) -> Surface { return sample.surface; }";
     // missing history must never replace that shape's previous input.
     assert_eq!(picture(&mut shapes, 6., true, true), (5., 5.));
 }
+
+#[test]
+fn only_casters_missing_from_this_preparation_lose_their_old_bounds() {
+    fn shape(slot: u32, casts: bool) -> Placed {
+        let low = slot as f32;
+        let bounds = ShadowBounds::new([low; 3], [low + 1.0; 3]).unwrap();
+        Placed {
+            row: ShadedRow {
+                slot,
+                life: 1,
+                material: 0,
+                worn: Worn::default(),
+                audience: u8::MAX,
+                transform: Mat4::IDENTITY.to_cols_array_2d(),
+                casts_shadow: casts,
+                two_sided: false,
+                mesh_box: bounds.corners(),
+                indices: 0..36,
+                base_vertex: 0,
+            },
+            bounds,
+            finish: Finish::WHOLE,
+            secondary: [false; SecondaryViewSlot::MAX_COUNT],
+            main: true,
+            casts,
+            swayed: None,
+        }
+    }
+
+    let lost = |shapes: &ShadedShapes| {
+        shapes
+            .lost_casters()
+            .map(|bounds| bounds.corners()[0][0])
+            .collect::<Vec<_>>()
+    };
+    let mut shapes = ShadedShapes::default();
+    shapes
+        .placed
+        .extend((0..4096).map(|slot| shape(slot, slot != 3)));
+    shapes.submitted(true);
+    assert_eq!(shapes.lost_casters().count(), 0);
+
+    // Slot 0 leaves, 1 changes hands, 2 stops casting and 3 begins.
+    shapes.clear_placed();
+    for slot in (1..4096).rev() {
+        let mut now = shape(slot, slot != 2);
+        if slot == 1 {
+            now.row.life += 1;
+        }
+        let previous = now.match_slot(&mut shapes.before, false);
+        assert_eq!(previous.is_some(), slot != 1);
+        shapes.placed.push(now);
+    }
+    let expected = shapes
+        .before
+        .keys()
+        .filter(|&&slot| matches!(slot, 0 | 2))
+        .map(|&slot| slot as f32)
+        .collect::<Vec<_>>();
+    assert_eq!(lost(&shapes), expected);
+    shapes.submitted(false);
+    assert_eq!(lost(&shapes), expected);
+    let mut parked = ShapeView::default();
+    shapes.exchange_view(&mut parked);
+    assert_eq!(shapes.lost_casters().count(), 0);
+    shapes.exchange_view(&mut parked);
+    assert_eq!(lost(&shapes), expected);
+
+    // A history reset replaces the one remaining caster and retires all others.
+    shapes.clear_placed();
+    let reset = shape(7, true);
+    assert!(reset.match_slot(&mut shapes.before, true).is_none());
+    shapes.placed.push(reset);
+    assert_eq!(shapes.lost_casters().count(), 4094);
+
+    // Empty preparation after a discard must retire that last caster too.
+    shapes.clear_placed();
+    assert_eq!(shapes.lost_casters().count(), 4095);
+    shapes.submitted(true);
+    assert_eq!(shapes.lost_casters().count(), 0);
+}

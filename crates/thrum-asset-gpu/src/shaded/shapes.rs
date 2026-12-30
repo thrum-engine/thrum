@@ -68,9 +68,19 @@ struct Was {
     transform: [[f32; 4]; 4],
     worn: Worn,
     cast: Option<ShadowBounds>,
+    /// A caster occupies this slot in the picture being prepared.
+    casts_now: bool,
 }
 
 impl Placed {
+    fn match_slot<'a>(&self, before: &'a mut HashMap<u32, Was>, reset: bool) -> Option<&'a Was> {
+        let row = &self.row;
+        let was = before.get_mut(&row.slot)?;
+        // A replacement reports both boxes itself, even when it cannot reuse the old pose.
+        was.casts_now |= self.casts;
+        (was.life == row.life && was.indices == row.indices.start && !reset).then_some(was)
+    }
+
     /// What two shapes have to share to be drawn as one.
     fn kind(&self) -> (usize, u32, usize) {
         (
@@ -125,14 +135,28 @@ impl Held {
 }
 
 impl ShadedShapes {
+    fn clear_placed(&mut self) {
+        self.placed.clear();
+        for was in self.before.values_mut() {
+            was.casts_now = false;
+        }
+    }
+
+    fn lost_casters(&self) -> impl Iterator<Item = ShadowBounds> {
+        self.before
+            .values()
+            .filter(|was| !was.casts_now)
+            .filter_map(|was| was.cast)
+    }
+
     /// Lay out what this picture shows.
     fn place(&mut self, frame: &ContributionFrame) {
+        self.clear_placed();
         let Some(held) = &mut self.held else { return };
         held.programs.follow();
         let shaders = held.programs.stage.shaders.clone();
         held.values.begin(&shaders);
         held.data.clear();
-        self.placed.clear();
         for row in self.asked.drain(..) {
             let transform = Mat4::from_cols_array_2d(&row.transform);
             let reach = held.programs.reach(row.worn.shader);
@@ -156,9 +180,7 @@ impl ShadedShapes {
         self.placed.sort_by_key(Placed::kind);
         for placed in &mut self.placed {
             let row = &placed.row;
-            let before = self.before.get(&row.slot).filter(|was| {
-                was.life == row.life && was.indices == row.indices.start && !frame.history_reset
-            });
+            let before = placed.match_slot(&mut self.before, frame.history_reset);
             let values = held
                 .values
                 .row(&shaders, &row.worn, before.map(|was| &was.worn));
@@ -360,11 +382,8 @@ impl thrum_render::contribution::FeatureShadows for ShadedShapes {
                 }
             }
         }
-        let gone = |slot: &u32| !self.casting().any(|placed| placed.row.slot == *slot);
-        for (_, was) in self.before.iter().filter(|(slot, _)| gone(slot)) {
-            if let Some(was) = was.cast {
-                changes.replaced(was);
-            }
+        for bounds in self.lost_casters() {
+            changes.replaced(bounds);
         }
     }
 
@@ -457,7 +476,7 @@ impl FeatureEntry for ShadedShapes {
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
         let current = |held: &Held| held.generation == frame.generation;
         if !self.held.as_ref().is_some_and(current) {
-            self.placed.clear();
+            self.clear_placed();
             return;
         }
         self.place(frame);
@@ -496,6 +515,7 @@ impl FeatureEntry for ShadedShapes {
                 transform: row.transform,
                 worn: row.worn,
                 cast: placed.casts.then_some(placed.bounds),
+                casts_now: placed.casts,
             };
             (row.slot, was)
         }));
