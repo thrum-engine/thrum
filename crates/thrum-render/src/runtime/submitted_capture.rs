@@ -12,6 +12,13 @@ use crate::{
 };
 use std::collections::VecDeque;
 
+// A detached resize observes the tap without occupying a writer's buffer.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct TapOwner;
+
+// Only the tap and its outstanding images participate in this reference count.
+struct ImageLease;
+
 /// Pixels from one ordinary submission, with its immutable render-time identity.
 pub struct SubmittedImage {
     /// The sample recorded at submission, before any subsequent world advance.
@@ -50,7 +57,7 @@ pub struct SubmittedImage {
     /// Lead actually consumed by world interpolation for this submission.
     pub presentation_lead: std::time::Duration,
     // Drop the lease after its pixels, including when a writer simply drops the image.
-    lease: std::sync::Arc<()>,
+    lease: std::sync::Arc<ImageLease>,
 }
 
 impl SubmittedImage {
@@ -201,8 +208,8 @@ pub(super) struct Tap {
     spec: TapSpec,
     source: CaptureSource,
     #[cfg(not(target_arch = "wasm32"))]
-    owner: std::sync::Arc<()>,
-    leases: std::sync::Arc<()>,
+    owner: std::sync::Arc<TapOwner>,
+    leases: std::sync::Arc<ImageLease>,
     session: u64,
     generation: u64,
     extent: [u32; 2],
@@ -428,12 +435,12 @@ impl Captures {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn owner(&self) -> Option<std::sync::Arc<()>> {
+    pub(super) fn owner(&self) -> Option<std::sync::Arc<TapOwner>> {
         self.active.as_ref().map(Tap::owner)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn admits(&self, owner: Option<&std::sync::Arc<()>>) -> bool {
+    pub(super) fn admits(&self, owner: Option<&std::sync::Arc<TapOwner>>) -> bool {
         match (&self.active, owner) {
             (Some(tap), Some(owner)) => tap.owns(owner),
             (None, None) => true,
@@ -527,12 +534,12 @@ impl Tap {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn owner(&self) -> std::sync::Arc<()> {
+    fn owner(&self) -> std::sync::Arc<TapOwner> {
         std::sync::Arc::clone(&self.owner)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn owns(&self, owner: &std::sync::Arc<()>) -> bool {
+    fn owns(&self, owner: &std::sync::Arc<TapOwner>) -> bool {
         std::sync::Arc::ptr_eq(&self.owner, owner)
     }
 
@@ -581,8 +588,8 @@ impl Tap {
             source,
             limits,
             #[cfg(not(target_arch = "wasm32"))]
-            owner: std::sync::Arc::new(()),
-            leases: std::sync::Arc::new(()),
+            owner: std::sync::Arc::new(TapOwner),
+            leases: std::sync::Arc::new(ImageLease),
             session: spec.session,
             generation,
             extent,

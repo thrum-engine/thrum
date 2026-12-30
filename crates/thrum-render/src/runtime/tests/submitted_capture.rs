@@ -748,10 +748,21 @@ fn saturated_cpu_and_gpu_leases_do_not_stop_ordinary_submissions() {
         }
         host.disable_submitted_capture();
         host.enable_submitted_capture(2).unwrap();
+        // Keeping an extent candidate cannot reserve a writer buffer.
+        let detached = host
+            .extent_prepare_inputs(host.active.render_extent)
+            .unwrap()
+            .build(&std::sync::atomic::AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
+        assert!(host.admits_extent(&detached));
+        assert_eq!(host.submitted_capture_usage(), Some((0, 0)));
         submit(&mut host, &output);
         let pending = image(&mut host);
         host.disable_submitted_capture();
         host.enable_submitted_capture(2).unwrap();
+        // Same session number and device, but this is a different tap.
+        assert!(!host.admits_extent(&detached));
         submit(&mut host, &output);
         let fresh = image(&mut host);
         host.recycle_submitted_image(pending);

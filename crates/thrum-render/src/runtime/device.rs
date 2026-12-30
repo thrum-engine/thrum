@@ -12,12 +12,13 @@ impl DevicePrepareInputs {
     pub(super) fn restore_targets<W: FrameWorld, V: SceneSource<W::Page>>(
         &self,
         host: &mut RenderWorld<W, V>,
+        players: Option<u8>,
     ) -> Result<(), FrameError> {
         if !self.can_restore(host.device_owner(), host.active.render_extent) {
             return Err(FrameError::InvalidState("stale parked scene"));
         }
-        if host.source.local_views() > 1 {
-            host.prepare_grid()?;
+        if let Some(count) = players {
+            host.fit_grid(count)?;
         } else {
             let mut slots = targets::prepare_slots(
                 &host.prepared,

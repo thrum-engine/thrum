@@ -11,7 +11,7 @@ use crate::{
     runtime::{
         sample::FrameOutput,
         slot::FrameSlot,
-        submitted_capture::{Tap, TapSpec, capture_extent},
+        submitted_capture::{Tap, TapOwner, TapSpec, capture_extent},
     },
     runtime_host::targets,
 };
@@ -36,14 +36,14 @@ pub struct ExtentPrepareInputs {
     pub(super) generation: u64,
     pub(super) source: CaptureSource,
     pub(super) capture: Option<TapSpec>,
-    pub(super) capture_owner: Option<Arc<()>>,
+    pub(super) capture_owner: Option<Arc<TapOwner>>,
     pub(super) contribution: Option<targets::ContributionResize>,
 }
 
 /// A fully bound generation that can be taken after the surface configures.
 pub struct PreparedExtent {
     pub(super) capture: Option<Tap>,
-    pub(super) capture_owner: Option<Arc<()>>,
+    pub(super) capture_owner: Option<Arc<TapOwner>>,
     pub(super) contribution: Option<targets::ContributionExtent>,
     pub(super) extent: [u32; 2],
     pub(super) output: Option<FrameOutput>,

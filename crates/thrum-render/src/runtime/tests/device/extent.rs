@@ -444,5 +444,55 @@ fn a_tight_scene_refusal_restores_parked_slots_and_the_old_scene_draws() {
         assert_eq!(controls, 42);
         assert!(!Arc::ptr_eq(&retired.visual_owner, &live.visual_owner));
         verify(&mut live, extent);
+        // The source can request a new split before the next picture has
+        // installed it. Cancelling must restore the last drawable layout.
+        assert!(live.resize_scene_surface([1, 1]).expect("tiny drawable"));
+        assert!(live.has_free_slot());
+        live.source_mut().players = 2;
+        let refusal = live
+            .reassemble::<FrameError>(
+                budget,
+                async |_, _, _| Err(FrameError::InvalidState("declined replacement")),
+                |_, _, _, _| panic!("published a rejected scene"),
+            )
+            .await;
+        assert!(refusal.is_err());
+        live.source_mut().players = 1;
+        assert!(
+            live.has_free_slot(),
+            "lost the installed layout after {refusal:?}"
+        );
+        assert!(live.extent_prepare_inputs(extent).is_ok());
+        assert!(
+            live.resize_scene_surface(extent)
+                .expect("return to full size")
+        );
+        verify(&mut live, extent);
+        // A request to close an installed split must not flatten it on cancellation.
+        live.source_mut().players = 2;
+        live.prepare_grid().expect("two installed panes");
+        let primary = live.active.pane.expect("primary pane");
+        live.source_mut().players = 1;
+        {
+            use std::task::{Context, Waker};
+            let mut candidate = std::pin::pin!(live.reassemble::<FrameError>(
+                budget,
+                async |_, _, _| std::future::pending().await,
+                |_, _, _, _| panic!("published a cancelled scene")
+            ));
+            assert!(
+                candidate
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+        }
+        assert_eq!(live.active.pane, Some(primary));
+        assert_eq!(live.panes.as_ref().unwrap().others.len(), 1);
+        assert!(live.has_free_slot());
+        live.prepare_grid()
+            .expect("apply the new request on the next picture");
+        assert!(live.panes.is_none());
+        verify(&mut live, extent);
     });
 }

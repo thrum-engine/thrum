@@ -372,10 +372,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     }
 
     pub(super) fn prepare_grid(&mut self) -> Result<(), FrameError> {
-        let window = self.active.render_extent;
-        self.source.begin_views(window);
+        self.source.begin_views(self.active.render_extent);
+        self.fit_grid(self.source.local_views())
+    }
 
-        let count = self.source.local_views();
+    /// Build a known layout without asking the source to begin another picture.
+    pub(super) fn fit_grid(&mut self, count: u8) -> Result<(), FrameError> {
+        let window = self.active.render_extent;
         if self.panes.as_ref().map_or(count == 1, |grid| {
             grid.window == window && grid.others.len() + 1 == usize::from(count)
         }) {

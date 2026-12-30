@@ -121,6 +121,9 @@ pub use world::{FrameWorld, IdleReadiness, PresentationActivity};
 
 use crate::device::GPU_WAIT;
 use crate::graph::IN_FLIGHT;
+// An endpoint readback survives scene changes but belongs to one host.
+struct EndpointOwner;
+
 /// A submitted capture of one committed endpoint, owned by the caller until
 /// [`RenderWorld::try_finish_capture`] returns its pixels. It retains its own
 /// readback and belongs to the recording host's device generation.
@@ -128,7 +131,7 @@ use crate::graph::IN_FLIGHT;
 pub struct PendingCapture {
     pixels: PixelReadback,
     submitted: wgpu::SubmissionIndex,
-    owner: Arc<()>,
+    owner: Arc<EndpointOwner>,
     generation: u64,
     tick: u64,
     extent: [u32; 2],
@@ -297,7 +300,7 @@ pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     device: wgpu::Device,
     queue: wgpu::Queue,
     /// Stable across visual changes. Backend device IDs can repeat across instances.
-    capture_owner: Arc<()>,
+    capture_owner: Arc<EndpointOwner>,
     captures: submitted_capture::Captures,
     presentation_lead: Duration,
     presentation_lead_limit: Duration,
@@ -894,7 +897,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             },
             device: wgpu::Device::clone(capabilities.device()),
             queue: queue.clone(),
-            capture_owner: Arc::new(()),
+            capture_owner: Arc::new(EndpointOwner),
             captures: submitted_capture::Captures::default(),
             presentation_lead: Duration::ZERO,
             presentation_lead_limit: Duration::MAX,

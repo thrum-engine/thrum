@@ -93,15 +93,22 @@ pub struct SceneDevice<'a> {
     pub surface: Option<SurfaceProfile>,
 }
 
+/// A pending player change belongs to the next picture. Roll back to the
+/// layout whose targets were actually released, even if the request changed.
+struct ParkedTargets {
+    inputs: DevicePrepareInputs,
+    players: Option<u8>,
+}
+
 struct Transition<'a, W: FrameWorld, V: SceneSource<W::Page>> {
     world: &'a mut RenderWorld<W, V>,
-    parked: Option<DevicePrepareInputs>,
+    parked: Option<ParkedTargets>,
 }
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> Transition<'_, W, V> {
     fn restore(&mut self) -> Result<(), FrameError> {
-        if let Some(inputs) = &self.parked {
-            inputs.restore_targets(self.world)?;
+        if let Some(parked) = &self.parked {
+            parked.inputs.restore_targets(self.world, parked.players)?;
             self.parked = None;
         }
         Ok(())
@@ -257,12 +264,17 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                     )
                     .into());
                 }
-                let inputs = self.device_prepare_inputs()?;
+                let parked = ParkedTargets {
+                    inputs: self.device_prepare_inputs()?,
+                    players: self.panes.as_ref().map(|grid| {
+                        u8::try_from(grid.others.len() + 1).expect("at most four player views")
+                    }),
+                };
                 self.active.slots.clear();
                 self.active.retired_slots.clear();
                 self.discard_split();
                 self.making_up.discard();
-                Some(inputs)
+                Some(parked)
             }
         };
         let mut turn = Transition {
