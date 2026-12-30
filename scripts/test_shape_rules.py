@@ -933,6 +933,89 @@ test_role="fixtures"
             self.write(inner, restricted + " { super::super::callback(); }")
             self.assertTrue(self.found("module-cycle", outer))
 
+    def test_a_reexport_charges_the_named_layer_and_keeps_the_declaring_owner(self):
+        for crate, low, high in (("game", "definition", "save"), ("render", "graph", "runtime_host")):
+            files = {
+                "lib.rs": f"extern crate self as sdk; mod {low}; mod {high}; pub use {low}::Token as Public;",
+                low + ".rs": "pub struct Token; mod reader;",
+                high + ".rs": f"pub use crate::{low}::Token as Lent;",
+            }
+            reader = low + "/reader.rs"
+            for bad in (f"use crate::{{{high}::Lent as Ticket}};",
+                        f"fn read(_: super::super::{high}::Lent) {{}}",
+                        f"fn read(_: ::sdk::{high}::Lent) {{}}"):
+                self.runtime_case(crate, {**files, reader: bad}, {"module-direction"}, reader)
+            for good in ("use super::Token;", "fn read(_: crate::Public) {}", "use ::sdk::Public;"):
+                self.runtime_case(crate, {**files, reader: good}, set(), reader)
+            # Only the declaration at the root names the intermediate module here.
+            files["lib.rs"] += f" pub use {high}::Lent;"
+            self.runtime_case(crate, {**files, reader: "use crate::Lent;"}, set(), "lib.rs")
+            # A public root spelling cannot hide a high provider.
+            files["lib.rs"] += f" pub use {high}::Other;"
+            files[high + ".rs"] += " pub struct Other;"
+            self.runtime_case(crate, {**files, reader: "use crate::Other;"}, {"module-direction"}, "lib.rs")
+
+    def test_explicit_bindings_can_close_either_graph_in_any_target(self):
+        for via, rules in (("route::Alias", {"module-cycle"}), ("Public", set()), ("leaf::Item", set())):
+            # One file, two mutually dependent inline modules. The owner of Item is independent.
+            source = ("mod leaf { pub struct Item; } pub use leaf::Item as Public;\n"
+                      "mod route { pub use crate::leaf::Item as Alias; use crate::read::Body; }\n"
+                      f"mod read {{ pub struct Body; fn take(_: crate::{via}) {{}} }}")
+            self.runtime_case("audio", {"lib.rs": source}, rules)
+            self.runtime_case("start", {"main.rs": source + " fn main() {}"}, rules)
+            self.runtime_case("cli", {"lib.rs": "", "bin/show.rs": source + " fn main() {}"}, rules, "bin/show.rs")
+            # Here the two readers are separate inline children, so only the files depend on each other.
+            files = {
+                "lib.rs": "mod route; mod read; mod leaf; pub use leaf::Item as Public;",
+                "leaf.rs": "pub struct Item;",
+                "route.rs": "pub use crate::leaf::Item as Alias; mod helper { use crate::read::Body; }",
+                "read.rs": f"pub struct Body; mod helper {{ use crate::{via}; }}",
+            }
+            self.runtime_case("core", files, rules, "route.rs")
+
+        # A child can also rely on a private use in its parent.
+        for value in ("super::Item", "crate::leaf::Item"):
+            src = ("mod leaf { pub struct Item; } mod route { use crate::leaf::Item; use child::Body;"
+                   f" mod child {{ pub struct Body; fn take(_: {value}) {{}} }} }}")
+            self.runtime_case("audio", {"lib.rs": src}, {"module-cycle"} if value == "super::Item" else set())
+
+    def test_a_body_edit_can_change_only_the_binding_and_keep_the_same_provider(self):
+        self.snippets(warm=True)
+        base = "crates/thrum-game/src/"
+        reader, route = base + "run.rs", base + "host.rs"
+        self.write(base + "lib.rs", "mod run; mod host; mod data; pub use data::Token;")
+        self.write(base + "data.rs", "pub struct Token;")
+        self.write(route, "pub use crate::data::Token;\nuse crate::run::Body;")
+        for value, line in (("Token", 0), ("data::Token", 0), ("host::Token", 2),
+                            ("host::Token", 3), ("data::Token", 0)):
+            body = "pub struct Body; fn take() {" + "\n" * ((line or 2) - 1) + f"let _ = crate::{value}; }}"
+            self.write(reader, body)
+            expected = sorted([(reader, line), (route, 2)]) if line else []
+            # Compare a warm one-file rebind and an unchanged neighbour with an independent cold scan.
+            cold = self.snapshot()
+            cold["sources"].caching = False
+            for _, sites in (self.inventory([reader]), self.inventory([route]), self.inventory(),
+                             shapes.inventory(self.root, **cold)):
+                self.assertEqual(sorted(sites["module-cycle"]), expected)
+                self.assertEqual(sites["module-direction"], [(reader, line)] if line else [])
+
+    def test_an_explicit_binding_stays_visible_when_its_export_changes(self):
+        self.snippets(warm=True)
+        base = "crates/thrum-game/src/"
+        reader, route = base + "run.rs", base + "runtime.rs"
+        self.write(base + "lib.rs", "mod run; mod runtime; mod data; mod host;")
+        self.write(base + "data.rs", "pub struct Token;")
+        self.write(base + "host.rs", "pub struct Token;")
+        self.write(reader, "pub struct Body;\nuse crate::runtime::Shared;")
+        for name in ("", "data", "host", "data", ""):
+            declaration = f"pub use crate::{name}::Token as Shared;" if name else ""
+            self.write(route, "use crate::run::Body;\n" + declaration)
+            for only in ([route], [reader], None):
+                sites = self.inventory(only)[1]
+                self.assertEqual(sorted(sites["module-cycle"]), sorted([(reader, 2), (route, 1)]))
+                up = [(reader, 2), (route, 2)] if name == "host" else []
+                self.assertEqual(sorted(sites["module-direction"]), sorted(up))
+
     def test_module_cycles_are_recomputed_for_one_side_and_resolve_reexports(self):
         self.snippets()
         root = "crates/thrum-game/src"
@@ -997,8 +1080,8 @@ test_role="fixtures"
             self.write(provider, "pub use super::safe::Row;")
             self.assertFalse(self.found("module-cycle", provider))
             self.write(provider, "pub use super::left::Row;")
-            # Neither cyclic site is in the edited file. The previously clean readers now form a cycle.
-            expected = [(left, 1), (right, 1)]
+            # The right-hand reader relies on both the edited export and the unchanged definition.
+            expected = sorted([(provider, 1), (left, 1), (right, 1), (right, 1)])
             for changed in (provider, root, parent, left, right):
                 self.assertEqual(sorted(self.inventory([changed])[1]["module-cycle"]), expected)
             self.assertEqual(sorted(self.sites("module-cycle")), expected)
@@ -1011,6 +1094,13 @@ test_role="fixtures"
             self.assertFalse(self.found("module-cycle", provider))
             self.write(provider, "pub use super::left::Row;")
             self.assertTrue(self.found("module-cycle", provider))
+            # Editing just a public root alias can still bring two unchanged readers into a cycle.
+            self.write(parent, "pub mod left; mod right; mod export; pub mod safe { pub struct Row; }")
+            self.write(root, "mod jobs; pub use jobs::safe::Row;")
+            self.write(right, "pub struct Answer; fn f(_: crate::Row) {}")
+            self.assertFalse(self.found("module-cycle", right))
+            self.write(root, "mod jobs; pub use jobs::left::Row;")
+            self.assertEqual(sorted(self.inventory([root])[1]["module-cycle"]), [(left, 1), (right, 1)])
             del self.inputs[right]
             self.assertFalse(self.found("module-cycle", right))
 
@@ -1540,8 +1630,18 @@ test_role="fixtures"
                  "synthetic.rs": "pub const COUNT: usize = 1;",
                  "shader_constants.rs": "pub const COUNT: usize = 1;"}
         self.runtime_case("render", files, {"module-direction"}, "records.rs")
+        # A low provider does not make the reader's explicit upward reference disappear.
         files["synthetic.rs"] = "pub use crate::shader_constants::COUNT;"
-        self.runtime_case("render", files, set(), "synthetic.rs")
+        self.runtime_case("render", files, {"module-direction"}, "synthetic.rs")
+        files["records.rs"] = "records! { list: [Entry; crate::shader_constants::COUNT] }"
+        self.runtime_case("render", files, set(), "records.rs")
+        files["lib.rs"] += " mod abi;"
+        files["abi.rs"] = "pub const COUNT: usize = 1;"
+        files["shader_constants.rs"] = "pub use crate::abi::COUNT;"
+        self.runtime_case("render", files, set(), "shader_constants.rs")
+        files["synthetic.rs"] = "pub const COUNT: usize = 1;"
+        files["shader_constants.rs"] = "pub use crate::synthetic::COUNT;"
+        self.runtime_case("render", files, {"module-direction"}, "shader_constants.rs")
 
     def test_every_production_configuration_reaches_the_import_guard(self):
         for crate, low, high in (("game", "definition", "host"), ("render", "graph", "runtime")):

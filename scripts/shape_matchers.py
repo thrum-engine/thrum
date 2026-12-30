@@ -17,9 +17,9 @@ POLICY = (__file__, package_reach.__file__)
 
 
 RULES = {
-    "module-direction": (1, "runtime-ownership", "assign new module roots a rank and pass shared values up from their owner"),
+    "module-direction": (1, "runtime-ownership", "rank new roots and take names from the same or a lower layer"),
     "module-reexport": (1, "runtime-ownership", "name the items re-exported across this module boundary"),
-    "module-cycle": (1, "runtime-ownership", "break the import cycle at the owner of the decision"),
+    "module-cycle": (1, "runtime-ownership", "check the named binding and the declaration when breaking the import cycle"),
     "engine-schema": (1, "runtime-ownership", "give every engine declaration one stable thrum_schema and keep its save layout"),
     "feature-forwarding": (1, "runtime-ownership", "implement every feature protocol method on FeatureTable, including defaults"),
     "exhaustive-owner": (1, "runtime-ownership", "name every field of a codec, host or capability record"),

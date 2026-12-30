@@ -20,6 +20,7 @@ import re
 import subprocess
 import tempfile
 import tomllib
+from typing import NamedTuple
 
 
 TIER_2A = frozenset({"thrum-core", "thrum-sim2d", "thrum-sim3d", "thrum-dynamics3d",
@@ -245,13 +246,20 @@ def production(parsed, entry=""):
             yield target + tuple(info["scope"]), path, info
 
 
+class Resolution(NamedTuple):
+    """Keep ultimate providers separate from the module that lends the written name."""
+
+    providers: tuple
+    via: tuple = ()
+
+
 class Crate:
     """Resolve module, item and alias paths in the union of production configurations.
 
     A name may have several providers (native, web, feature-on, feature-off). Keep all of them.
-    An import of a re-export consumes the original item at the provider's rank. The re-export
-    itself is an edge too. Private glob imports bring their supplying module and the items
-    actually read from it. Layered crates refuse exported globs even without a reader.
+    An explicit name like bridge::Item consumes both bridge's binding and Item's provider.
+    Private glob imports bring their supplying module and the items actually read from it.
+    Layered crates refuse exported globs even without a reader.
     """
 
     def __init__(self, prefix, parsed, *, lexical=False, entry=""):
@@ -301,12 +309,15 @@ class Crate:
 
     def resolve(self, owner, text, seen=()):
         """Resolve a path to the item or module it reads. Keep external names for the owner checks."""
+        return self.resolution(owner, text, seen).providers
+
+    def resolution(self, owner, text, seen=()):
         key = owner, text
         memo = self.reader, key
         if memo in self.resolved:
             return self.resolved[memo]
         if key in seen:
-            return ()
+            return Resolution(())
         active = seen + (key,)
         parts = tuple(text.split("::"))
         head = parts[0]
@@ -314,7 +325,7 @@ class Crate:
         # local module cannot hide it. Keep extern crate self aliases local.
         if head == "":
             if len(parts) < 2 or parts[1] not in self.crate_names:
-                return (parts,)
+                return Resolution((parts,))
             base, parts = (), parts[2:]
         elif head in self.crate_names:
             base, parts = (), parts[1:]
@@ -330,7 +341,7 @@ class Crate:
                 local = owner + parts[:1]
                 self.observe(owner, local)
                 if local not in self.named and local not in self.modules and local not in self.imports:
-                    return (("",) + parts,)
+                    return Resolution((("",) + parts,))
         found = self.lookup(base, parts, active)
         if not seen:
             self.resolved[memo] = found
@@ -341,7 +352,7 @@ class Crate:
         # sought separately from the import expressions used to reach it.
         key = base, parts
         if key in seen:
-            return ()
+            return Resolution(())
         seen = seen + (key,)
         while parts:
             name = base + (parts[0],)
@@ -352,19 +363,22 @@ class Crate:
                 for text in self.imports[name]:
                     for target in self.resolve(base, text, seen):
                         if tail and target in self.modules:
-                            found.update(self.lookup(target, tail, seen))
+                            found.update(self.lookup(target, tail, seen).providers)
                         else:
                             found.add(target + tail)
                 if name in self.named or name in self.modules:
                     found.add(name + tail)
+                    return Resolution(tuple(sorted(found)))
                 if found:
-                    return tuple(sorted(found))
+                    # Only the binding written in this path belongs to this reader.
+                    # Later re-exports have edges at their own use declarations.
+                    return Resolution(tuple(sorted(found)), base)
             if name in self.modules:
                 through_glob = False
                 base, parts = name, tail
                 continue
             if name in self.named:
-                return (name + tail,)
+                return Resolution((name + tail,))
             if base in self.globs:
                 found = set()
                 for glob in self.globs[base]:
@@ -377,13 +391,13 @@ class Crate:
                                 found.add(src + parts)
                         if (src in self.globs or candidate in self.named
                                 or candidate in self.modules or candidate in self.imports):
-                            found.update(self.lookup(src, parts, seen, through_glob=True))
+                            found.update(self.lookup(src, parts, seen, through_glob=True).providers)
                 if found:
-                    return tuple(sorted(found))
+                    return Resolution(tuple(sorted(found)))
             # The following member may have been generated by a macro. Its explicit module
             # path is still an edge. A path relative to the current module stays local.
-            return () if through_glob else (base + parts,)
-        return (base,)
+            return Resolution(() if through_glob else (base + parts,))
+        return Resolution((base,))
 
     def names(self, owner, text, seen=(), *, fields=False):
         """Follow both use renames and aliases. Only storage checks inspect the fields of a type."""
@@ -467,7 +481,8 @@ class Crate:
             imports = ((text, line) for line, text, _, _ in data["imports"])
             for values in (imports, data["paths"]):
                 for text, line in values:
-                    for symbol in self.resolve(owner, text):
+                    symbols, via = self.resolution(owner, text)
+                    for symbol in symbols:
                         target = symbol
                         while target and target not in self.files:
                             target = target[:-1]
@@ -479,7 +494,13 @@ class Crate:
                             if not self.rank or self.rank(symbol) is None:
                                 continue
                             target = symbol[:1]
+                        if target == via:
+                            via = ()
                         yield owner, target, path, line, text
+                    # Root aliases expose the public API. Only an item actually
+                    # declared at the root charges that module above.
+                    if via and via != owner:
+                        yield owner, via, path, line, text
 
     def bindings(self, prior=None, reused=(), *, relocate=False):
         """Keep resolved dependencies, including physical providers of each cfg variant."""
