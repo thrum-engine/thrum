@@ -29,7 +29,7 @@ impl Use {
 
 impl Seen<'_> {
     pub(super) fn materials(&self) -> Vec<(Wears, Use)> {
-        let own = self.model.materials();
+        let own = self.loaded.model().materials();
         let mut uses = vec![(Use::default(), None, true); own.len().max(1)];
         let mut places = vec![Vec::new(); own.len().max(1)];
         for triangle in &self.surface.triangles {
@@ -54,10 +54,11 @@ impl Seen<'_> {
             }
         }
         let images: Vec<_> = self
-            .model
+            .loaded
+            .model()
             .maps
             .par_iter()
-            .map(|map| map.image(self.root, self.path).ok())
+            .map(|map| map.image(self.root, self.path, self.loaded).ok())
             .collect();
         let default = thrum_asset::ModelMaterial::default();
         let mut worn = Vec::new();
@@ -75,15 +76,21 @@ impl Seen<'_> {
                 &material.emissive_map,
             ];
             for name in named.into_iter().flatten() {
-                let Some(at) = self.model.maps.iter().position(|map| map.name == *name) else {
+                let Some(at) = self
+                    .loaded
+                    .model()
+                    .maps
+                    .iter()
+                    .position(|map| map.name == *name)
+                else {
                     continue;
                 };
                 let Some(image) = &images[at] else { continue };
                 let size = [image.width(), image.height()];
-                let role = self.model.maps[at].role.name();
+                let role = self.loaded.model().maps[at].role.name();
                 if role == "colour" {
                     shown = Some(mean(image, &places[slot], srgb_to_linear));
-                } else if role == "surface" && self.model.maps[at].has_metal() {
+                } else if role == "surface" && self.loaded.model().maps[at].has_metal() {
                     let of = mean(image, &places[slot], |value| f32::from(value) / 255.0);
                     roughness *= of[1];
                     metalness *= of[2];

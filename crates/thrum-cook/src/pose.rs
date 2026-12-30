@@ -238,7 +238,7 @@ impl Posable {
     fn cook(path: &Path) -> Result<Self, PoseError> {
         let read = crate::inspect::model::read(path)?;
         let mut words = CookWords {
-            notes: read.model.notes.clone(),
+            notes: read.loaded.model().notes.clone(),
             ..CookWords::default()
         };
         let pictures = read.pictures_missing.iter();
@@ -246,8 +246,8 @@ impl Posable {
             let name = &picture.path;
             format!("its image {name} is missing, so what wears it is drawn without it")
         }));
-        let moves = !read.model.clips.is_empty();
-        let rig = moves.then(|| rig::cook(&read.path, &read.model));
+        let moves = !read.loaded.model().clips.is_empty();
+        let rig = moves.then(|| rig::cook_loaded(&read.loaded));
         match &rig {
             None => {}
             Some(Ok(rig)) => words.notes.extend(rig.notes.iter().cloned()),
@@ -265,7 +265,7 @@ impl Posable {
     /// The names of its clips.
     #[must_use]
     pub fn clips(&self) -> Vec<&str> {
-        self.read.model.clip_names()
+        self.read.loaded.model().clip_names()
     }
 
     /// The model at a moment of a clip, by the clip's name and seconds, or else as its file rests.
@@ -286,14 +286,9 @@ impl Posable {
     }
 
     fn at_rest(&self) -> Result<Parts, InspectError> {
-        let Read {
-            path,
-            document,
-            model,
-            ..
-        } = &self.read;
+        let Read { path, loaded, .. } = &self.read;
         let (bytes, became) =
-            crate::mesh::cook_told(path, model).map_err(|error| invalid(path, &error))?;
+            crate::mesh::at_rest(path, loaded).map_err(|error| invalid(path, &error))?;
         let product = MeshProduct::open(ProductBytes::copy_from(&bytes))
             .map_err(|error| invalid(path, &error))?;
         let stored = product.positions().iter().zip(product.attributes());
@@ -306,17 +301,16 @@ impl Posable {
             became: became.to,
             runs: became.runs,
         };
-        Ok((rig::pose::at_rest(document, model), None, vertices))
+        Ok((
+            rig::pose::at_rest(loaded.document(), loaded.model()),
+            None,
+            vertices,
+        ))
     }
 
     fn in_clip(&self, name: &str, at: f32) -> Result<Parts, PoseError> {
-        let Read {
-            path,
-            document,
-            buffers,
-            model,
-            ..
-        } = &self.read;
+        let Read { path, loaded, .. } = &self.read;
+        let (document, buffers, model) = (loaded.document(), loaded.buffers(), loaded.model());
         let index = model.clips.iter().position(|clip| clip.name == name.trim());
         let (Some(index), Some(rig)) = (index, &self.rig) else {
             return Err(self.no_clip(name.trim()));
@@ -346,8 +340,8 @@ impl Posable {
 
     /// The refusal of a clip that it does not play, with the cook's reason if the file has it.
     fn no_clip(&self, asked: &str) -> PoseError {
-        let model = &self.read.model;
-        let left_out = rig::clips_left_out(&self.read.document, &model.clips);
+        let model = self.read.loaded.model();
+        let left_out = rig::clips_left_out(self.read.loaded.document(), &model.clips);
         let there = left_out.iter().any(|name| name == asked);
         let mut why = Vec::new();
         if there || model.clips.is_empty() {
@@ -355,7 +349,7 @@ impl Posable {
             let its = notes.filter(|note| note.clip.as_deref().is_none_or(|clip| clip == asked));
             why.extend(its.map(|note| note.why.clone()));
         }
-        if there && !rig::draws_anything(&self.read.document) {
+        if there && !rig::draws_anything(self.read.loaded.document()) {
             let nothing = "it draws nothing, so its clips have no vertices to move. Ask for a \
                            model that borrows them";
             return invalid(&self.read.path, &nothing).into();
@@ -377,7 +371,7 @@ impl Posable {
         moment: Option<Moment>,
         vertices: &Vertices,
     ) -> Result<Pose, PoseError> {
-        let (path, document) = (&self.read.path, &self.read.document);
+        let (path, document) = (&self.read.path, self.read.loaded.document());
         let mut words = self.words.clone();
         let runs = vertices.in_file_order();
         words.refused = left_out(document, &vertices.runs);

@@ -4,7 +4,10 @@ use std::path::{Component, Path, PathBuf};
 use serde::Serialize;
 
 use super::records::{Bounds3, InspectError, MissingInput};
-use crate::{material::Model, mesh::primitives};
+use crate::{
+    document::guarded,
+    material::{Loaded, import::Source},
+};
 
 /// Material summary from a static glTF/GLB model.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -47,9 +50,7 @@ pub(crate) struct Read {
     pub(crate) path: PathBuf,
     /// The folder it is read from, as a game's `assets` is.
     pub(crate) root: PathBuf,
-    pub(crate) document: gltf::Gltf,
-    pub(crate) buffers: Vec<gltf::buffer::Data>,
-    pub(crate) model: Model,
+    pub(crate) loaded: Loaded,
     /// The pictures that it names and that are not there.
     pub(crate) pictures_missing: Vec<MissingInput>,
 }
@@ -64,7 +65,9 @@ pub(crate) fn read(path: &Path) -> Result<Read, InspectError> {
         path: path.clone(),
         reason,
     };
-    let document = crate::document::open(&path).map_err(|error| invalid(error.to_string()))?;
+    let bytes = crate::fs::read(&path).map_err(|error| invalid(error.to_string()))?;
+    let source = Source::parse(&bytes).map_err(|error| invalid(error.to_string()))?;
+    let document = source.document();
 
     let folder = path.parent().unwrap_or(Path::new(""));
     let missing = |kind: &str, uris: Vec<&str>| {
@@ -102,22 +105,19 @@ pub(crate) fn read(path: &Path) -> Result<Read, InspectError> {
         });
     }
 
-    let buffers = crate::document::buffers(&document, document.blob.clone(), &path)
-        .map_err(|error| invalid(error.to_string()))?;
-    let bytes = crate::fs::read(&path).map_err(|error| invalid(error.to_string()))?;
     // A game reads what lies in its `assets`. Outside one, whatever the model names is read.
     let game = game_assets(&path);
     let within = game.unwrap_or(Path::new(""));
-    let model =
-        crate::material::import::read(within, path.strip_prefix(within).unwrap_or(&path), &bytes)
-            .map_err(|error| invalid(error.to_string()))?;
-    let root = game.map_or_else(|| shared_folder(&path, &model.files()), Path::to_owned);
+    let loaded = guarded(|| source.load(within, path.strip_prefix(within).unwrap_or(&path)))
+        .map_err(|error| invalid(error.to_string()))?;
+    let root = game.map_or_else(
+        || shared_folder(&path, &loaded.model().files()),
+        Path::to_owned,
+    );
     Ok(Read {
         path,
         root,
-        document,
-        buffers,
-        model,
+        loaded,
         pictures_missing,
     })
 }
@@ -127,11 +127,10 @@ pub(super) fn inspect(path: &Path) -> Result<MeshInspection, InspectError> {
     let Read {
         path,
         root,
-        document,
-        buffers,
-        model,
+        loaded,
         pictures_missing,
     } = read(path)?;
+    let document = loaded.document();
     if !pictures_missing.is_empty() {
         return Err(InspectError::MissingInputs {
             path,
@@ -151,13 +150,8 @@ pub(super) fn inspect(path: &Path) -> Result<MeshInspection, InspectError> {
     for node in scene.iter().flat_map(gltf::Scene::nodes) {
         count_nodes(&node, &mut node_count, &mut mesh_count);
     }
-    let primitives =
-        primitives(&document, &buffers, &model).map_err(|error| invalid(error.to_string()))?;
-
-    if primitives.is_empty() {
-        return Err(invalid(crate::level::no_mesh(&model)));
-    }
-
+    let (appraisal, primitives) = guarded(|| crate::appraisal::describe(&root, &path, &loaded))
+        .map_err(|error| invalid(error.to_string()))?;
     let primitive_count = primitives.len();
     let vertex_count: usize = primitives.iter().map(|part| part.vertices.len()).sum();
     let triangle_count: usize = primitives.iter().map(|part| part.indices.len() / 3).sum();
@@ -218,8 +212,8 @@ pub(super) fn inspect(path: &Path) -> Result<MeshInspection, InspectError> {
         bounds,
         material_count: materials.len(),
         materials,
-        notes: model.notes,
-        model: crate::appraise(&root, &path).map_err(|error| invalid(error.to_string()))?,
+        model: appraisal,
+        notes: loaded.into_model().notes,
     })
 }
 

@@ -52,10 +52,11 @@ pub struct FigureClip {
 pub fn sdk_figure(root: &Path, path: &Path) -> Result<FigureReport, CookError> {
     let bytes = crate::fs::read(path)?;
     guarded(|| {
-        let model =
-            crate::material::import::read(root, path.strip_prefix(root).unwrap_or(path), &bytes)?;
-        let seconds = crate::mesh::measure(path, &model)?.seconds;
-        let gaits = crate::rig::gaits(path, &model)?;
+        let loaded = crate::material::import::Source::parse(&bytes)?
+            .load(root, path.strip_prefix(root).unwrap_or(path))?;
+        let model = loaded.model();
+        let seconds = crate::mesh::measure(&loaded)?.seconds;
+        let gaits = crate::rig::gaits(&loaded)?;
         let lacks = || {
             super::lacks(&model.clip_names(), model.figure.as_ref())
                 .unwrap_or("its clips hold no pose")

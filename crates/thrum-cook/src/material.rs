@@ -137,9 +137,13 @@ impl Map {
         matches!(self.role, Role::Surface { .. }) && self.images[1].is_some()
     }
 
-    /// Its image as the file has it, of the model at `path` under the source root `root`: for a
-    /// surface the roughness and metalness, or else the occlusion.
-    pub(crate) fn image(&self, root: &Path, path: &Path) -> Result<image::RgbaImage, CookError> {
+    /// The map of the opened model, using its own buffers even if its file has since changed.
+    pub(crate) fn image(
+        &self,
+        root: &Path,
+        path: &Path,
+        loaded: &Loaded,
+    ) -> Result<image::RgbaImage, CookError> {
         let missing = || CookError::Source("a model map has no image".into());
         let image = self
             .images
@@ -147,7 +151,20 @@ impl Map {
             .flatten()
             .next_back()
             .ok_or_else(missing)?;
-        image::load_from_memory(&image.read(root, path)?)
+        let bytes = match &image.encoded {
+            Encoded::File(name) => crate::fs::read(root.join(name))?,
+            _ => image_bytes(
+                loaded.document(),
+                image.index,
+                path.parent(),
+                Some(loaded.buffers()),
+            )
+            .map_err(|source| CookError::MeshImport {
+                path: Some(path.into()),
+                source,
+            })?,
+        };
+        image::load_from_memory(&bytes)
             .map(|image| image.to_rgba8())
             .map_err(CookError::ImageImport)
     }
@@ -193,7 +210,8 @@ impl Image {
                     source,
                 };
                 let document = crate::document::open(path)?;
-                let bytes = image_bytes(&document, self.index, path.parent()).map_err(import)?;
+                let bytes =
+                    image_bytes(&document, self.index, path.parent(), None).map_err(import)?;
                 (bytes, hash)
             }
         };
@@ -263,6 +281,7 @@ fn image_bytes(
     document: &gltf::Gltf,
     index: usize,
     base: Option<&Path>,
+    loaded: Option<&[gltf::buffer::Data]>,
 ) -> Result<Vec<u8>, gltf::Error> {
     let image = document
         .images()
@@ -279,6 +298,13 @@ fn image_bytes(
                 expected: range.end,
                 actual: 0,
             };
+            if let Some(buffers) = loaded {
+                return buffers
+                    .get(view.buffer().index())
+                    .and_then(|data| data.0.get(range))
+                    .map(<[u8]>::to_vec)
+                    .ok_or(short);
+            }
             match view.buffer().source() {
                 gltf::buffer::Source::Bin => document
                     .blob
@@ -292,6 +318,32 @@ fn image_bytes(
                 }
             }
         }
+    }
+}
+
+/// One model as a tool opened it. Geometry, joints and materials belong to this same read.
+/// The cooker can still plan from a material table without holding all the geometry.
+pub(crate) struct Loaded {
+    document: gltf::Gltf,
+    buffers: Vec<gltf::buffer::Data>,
+    model: Model,
+}
+
+impl Loaded {
+    pub(crate) fn document(&self) -> &gltf::Gltf {
+        &self.document
+    }
+
+    pub(crate) fn buffers(&self) -> &[gltf::buffer::Data] {
+        &self.buffers
+    }
+
+    pub(crate) fn model(&self) -> &Model {
+        &self.model
+    }
+
+    pub(crate) fn into_model(self) -> Model {
+        self.model
     }
 }
 
@@ -793,7 +845,7 @@ impl Reader<'_> {
                     })
             }
             source => {
-                let bytes = image_bytes(self.document, image.index(), Some(&self.base))
+                let bytes = image_bytes(self.document, image.index(), Some(&self.base), None)
                     .map_err(|error| error.to_string())?;
                 match image::guess_format(&bytes) {
                     Ok(image::ImageFormat::Png | image::ImageFormat::Jpeg) => {

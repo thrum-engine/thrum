@@ -190,9 +190,10 @@ pub(crate) fn cloths(document: &gltf::Gltf, clips: &[ClipName]) -> Vec<String> {
     found
 }
 
-/// What the cook makes of each cloth of the model at `path`. It hangs on an idle and streams at a
+/// What the cook makes of each cloth of the opened model. It hangs on an idle and streams at a
 /// gait, so a model without those has none.
-pub(crate) fn found_cloths(path: &Path, model: &Model) -> Result<Vec<ClothFound>, CookError> {
+pub(crate) fn found_cloths(loaded: &crate::material::Loaded) -> Result<Vec<ClothFound>, CookError> {
+    let model = loaded.model();
     if model.cloths.is_empty() {
         return Ok(Vec::new());
     }
@@ -200,7 +201,7 @@ pub(crate) fn found_cloths(path: &Path, model: &Model) -> Result<Vec<ClothFound>
         let left = |name: &String| ClothFound::left(name, only_a_figure(why));
         return Ok(model.cloths.iter().map(left).collect());
     }
-    let rig = cook(path, model)?;
+    let rig = cook_loaded(loaded)?;
     if rig.cloths.is_empty() {
         let left = |name: &String| ClothFound::left(name, only_a_figure("its clips hold no pose"));
         return Ok(model.cloths.iter().map(left).collect());
@@ -214,18 +215,30 @@ pub(crate) fn found_cloths(path: &Path, model: &Model) -> Result<Vec<ClothFound>
 /// Cook the rig of the model at `path`, whose clips are `model.clips`.
 pub(crate) fn cook(path: &Path, model: &Model) -> Result<Rig, CookError> {
     let (document, buffers) = crate::document::load(path)?;
-    let layout = Layout::read(&document, &model.clips);
+    cook_rig(&document, &buffers, model)
+}
+
+pub(crate) fn cook_loaded(loaded: &crate::material::Loaded) -> Result<Rig, CookError> {
+    cook_rig(loaded.document(), loaded.buffers(), loaded.model())
+}
+
+fn cook_rig(
+    document: &gltf::Gltf,
+    buffers: &[gltf::buffer::Data],
+    model: &Model,
+) -> Result<Rig, CookError> {
+    let layout = Layout::read(document, &model.clips);
     let mut notes = Vec::new();
-    let (joints, bound) = joints(&document, &buffers, &layout, &mut notes)?;
+    let (joints, bound) = joints(document, buffers, &layout, &mut notes)?;
     let skeleton = Skeleton::encode(&joints);
     let rig = Skeleton::open(ProductBytes::copy_from(&skeleton))?;
     let binding = [*rig.binding().as_bytes()];
     let (skinned, became) = skin(
-        &document, &buffers, model, &layout, &bound, &binding, &mut notes,
+        document, buffers, model, &layout, &bound, &binding, &mut notes,
     )?;
-    let lenders = borrowed::lenders(model, &document, &layout)?;
-    let sampled = sampled(&document, &buffers, &layout, &lenders, &model.clips);
-    let names = names(&document, &layout);
+    let lenders = borrowed::lenders(model, document, &layout)?;
+    let sampled = sampled(document, buffers, &layout, &lenders, &model.clips);
+    let names = names(document, &layout);
     let skin = Skin::open(ProductBytes::copy_from(&skinned))?;
     let gaits = figure(&names, &joints, skin.vertices(), model, &sampled);
     let figure = match &gaits {
@@ -360,11 +373,12 @@ impl Gaits {
 }
 
 /// The gaits of a model, or `None` when its clips are not named for an idle and a gait.
-pub(crate) fn gaits(path: &Path, model: &Model) -> Result<Option<Gaits>, CookError> {
+pub(crate) fn gaits(loaded: &crate::material::Loaded) -> Result<Option<Gaits>, CookError> {
+    let model = loaded.model();
     if crate::figure::lacks(&model.clip_names(), model.figure.as_ref()).is_some() {
         return Ok(None);
     }
-    Ok(posed(path, model)?.and_then(|posed| posed.gaits))
+    Ok(posed(loaded)?.and_then(|posed| posed.gaits))
 }
 
 /// A model on its skeleton, and every pose of its clips.
@@ -376,24 +390,24 @@ pub(crate) struct Posed {
     pub(crate) gaits: Option<Gaits>,
 }
 
-/// The model at `path` with its poses, or `None` when nothing in it moves by a joint.
-pub(crate) fn posed(path: &Path, model: &Model) -> Result<Option<Posed>, CookError> {
-    let (document, buffers) = crate::document::load(path)?;
-    let layout = Layout::read(&document, &model.clips);
+/// The opened model with its poses, or None when nothing in it moves by a joint.
+pub(crate) fn posed(loaded: &crate::material::Loaded) -> Result<Option<Posed>, CookError> {
+    let (document, buffers, model) = (loaded.document(), loaded.buffers(), loaded.model());
+    let layout = Layout::read(document, &model.clips);
     if layout.meshes.is_empty() || !(1..MAX_JOINTS).contains(&layout.bones.len()) {
         return Ok(None);
     }
     let mut notes = Vec::new();
-    let (joints, bound) = joints(&document, &buffers, &layout, &mut notes)?;
+    let (joints, bound) = joints(document, buffers, &layout, &mut notes)?;
     let skeleton = Skeleton::open(ProductBytes::copy_from(&Skeleton::encode(&joints)))?;
     let binding = [*skeleton.binding().as_bytes()];
     let (skin, _) = skin(
-        &document, &buffers, model, &layout, &bound, &binding, &mut notes,
+        document, buffers, model, &layout, &bound, &binding, &mut notes,
     )?;
     let skin = Skin::open(ProductBytes::copy_from(&skin))?;
-    let lenders = borrowed::lenders(model, &document, &layout)?;
-    let clips = sampled(&document, &buffers, &layout, &lenders, &model.clips);
-    let names = names(&document, &layout);
+    let lenders = borrowed::lenders(model, document, &layout)?;
+    let clips = sampled(document, buffers, &layout, &lenders, &model.clips);
+    let names = names(document, &layout);
     let gaits = figure(&names, &joints, skin.vertices(), model, &clips);
     Ok(Some(Posed {
         skeleton: crate::locomotion::Skeleton { names, joints },

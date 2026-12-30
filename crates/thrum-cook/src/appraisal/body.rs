@@ -86,7 +86,7 @@ impl Seen<'_> {
                 }
             }));
         }
-        body.extend(self.model.cloths.iter().map(|cloth| BodyPart {
+        body.extend(self.loaded.model().cloths.iter().map(|cloth| BodyPart {
             part: "cloth",
             bones: vec![cloth.clone()],
             from: "name",
@@ -122,7 +122,8 @@ impl Seen<'_> {
         let gaits = posed.gaits.as_ref();
         let size = self.surface.size().max_element();
         let followed = followed(posed);
-        self.model
+        self.loaded
+            .model()
             .clips
             .iter()
             .enumerate()

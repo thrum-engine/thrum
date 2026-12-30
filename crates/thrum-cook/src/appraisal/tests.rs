@@ -360,6 +360,35 @@ fn walls_that_do_not_quite_meet_are_a_crack() {
 }
 
 #[test]
+fn an_open_model_still_has_its_embedded_picture_and_geometry_after_replacement() {
+    let root = Scratch::new("appraisal-opened");
+    let path = root.join("crate.glb");
+    let mut writer = ModelWriter::default();
+    let picture = writer
+        .texture(8, 4, |_, _| [200, 80, 40, 255])
+        .expect("a texture");
+    let paint = writer.material(&format!(
+        r#"{{"name":"Bark","pbrMetallicRoughness":{{"baseColorTexture":{{"index":{picture}}}}}}}"#
+    )).expect("material");
+    writer.part(Part::cuboid([0.0, 1.5, 0.0], [1.5; 3]), Some(paint));
+    writer.write_glb(&path).expect("original");
+    let bytes = crate::fs::read(&path).expect("original bytes");
+    let mut replacement = ModelWriter::default();
+    sound(&mut replacement);
+    replacement.write_glb(&path).expect("replacement");
+    let source = crate::material::import::Source::parse(&bytes).expect("original file");
+    let loaded = source
+        .load(root.path(), Path::new("crate.glb"))
+        .expect("original buffers");
+    let (own, _) = describe(root.path(), &path, &loaded).expect("original report");
+    assert_eq!((&*own.materials[0].name, own.high[1]), ("Bark", 3.0));
+    assert_eq!(own.materials[0].maps[0].size, [8, 4]);
+    let other = appraise(root.path(), &path).expect("second report");
+    assert_eq!((&*other.materials[0].name, other.high[1]), ("Paint", 1.0));
+    assert_eq!(other.materials[0].maps, []);
+}
+
+#[test]
 fn a_picture_is_judged_by_its_texels_on_the_model() {
     let picture = |side: u32, half: f32| {
         move |writer: &mut ModelWriter| {

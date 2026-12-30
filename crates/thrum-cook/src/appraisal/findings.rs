@@ -50,7 +50,7 @@ impl Seen<'_> {
         self.clips_and_bones(own, &mut found);
         found.extend(Self::solid(own));
         found.extend(self.far());
-        let notes = &self.model.notes;
+        let notes = &self.loaded.model().notes;
         found.extend(notes.iter().map(|note| {
             let (what, mend) = note.split_once("; ").unwrap_or((note, ""));
             Finding {
@@ -91,7 +91,7 @@ impl Seen<'_> {
     fn far(&self) -> Option<Finding> {
         #[expect(clippy::cast_precision_loss, reason = "a power of two")]
         const FARTHEST: f32 = thrum_sim3d::DOMAIN_BOUND as f32;
-        let level = &self.model.level.as_ref()?.level;
+        let level = &self.loaded.model().level.as_ref()?.level;
         let met = |thing: &&Thing| matches!(&thing.kind, Kind::Model { solid, .. } if *solid != Wish::Nothing);
         let far = level.things.iter().filter(met);
         let far: Vec<_> = far
@@ -328,7 +328,7 @@ impl Seen<'_> {
     /// Whether the material of a triangle draws its back.
     fn is_two_sided(&self, triangle: u32) -> bool {
         let part = self.surface.triangles[triangle as usize].part as usize;
-        self.model.double_sided(self.parts[part].material)
+        self.loaded.model().double_sided(self.parts[part].material)
     }
 
     /// The largest of some openings, and what draws its shell.
@@ -518,7 +518,7 @@ impl Seen<'_> {
             1 => " is".to_owned(),
             many => format!(" and {} more are", many - 1),
         };
-        let file = self.document.materials().len() > 0;
+        let file = self.loaded.document().materials().len() > 0;
         Some(Finding {
             about: "metal",
             fault: !file,

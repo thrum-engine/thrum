@@ -52,10 +52,14 @@ impl File {
         let path = scratch.join("person.glb");
         self.write(&path);
         let bytes = std::fs::read(&path).expect("what was written");
-        let model = crate::material::import::read(Path::new(""), &path, &bytes).expect("glTF");
-        assert_eq!(model.cloths, cloths);
-        let found = crate::rig::found_cloths(&path, &model).expect("cooks");
-        let rig = (!model.clips.is_empty()).then(|| crate::rig::cook(&path, &model));
+        let loaded = crate::material::import::Source::parse(&bytes)
+            .expect("glTF")
+            .load(Path::new(""), &path)
+            .expect("buffers");
+        assert_eq!(loaded.model().cloths, cloths);
+        let found = crate::rig::found_cloths(&loaded).expect("cooks");
+        let rig =
+            (!loaded.model().clips.is_empty()).then(|| crate::rig::cook(&path, loaded.model()));
         (rig.map(|rig| rig.expect("cooks")), found)
     }
 

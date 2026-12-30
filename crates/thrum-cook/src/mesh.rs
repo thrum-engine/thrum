@@ -86,16 +86,25 @@ pub(crate) fn of_mesh(
 
 /// Cook a glTF or GLB file into a meshlet mesh container.
 pub(crate) fn cook(path: &Path, model: &Model) -> Result<Vec<u8>, CookError> {
-    Ok(cook_told(path, model)?.0)
+    let (document, buffers) = crate::document::load(path)?;
+    Ok(cook_told(path, &document, &buffers, model)?.0)
 }
 
 /// The same, with the vertex of the mesh that each of the file's became.
-pub(crate) fn cook_told(
+pub(crate) fn at_rest(
     path: &Path,
+    loaded: &crate::material::Loaded,
+) -> Result<(Vec<u8>, Became<Vertex>), CookError> {
+    cook_told(path, loaded.document(), loaded.buffers(), loaded.model())
+}
+
+fn cook_told(
+    path: &Path,
+    document: &gltf::Gltf,
+    buffers: &[gltf::buffer::Data],
     model: &Model,
 ) -> Result<(Vec<u8>, Became<Vertex>), CookError> {
-    let (document, buffers) = crate::document::load(path)?;
-    let primitives = primitives(&document, &buffers, model)?;
+    let primitives = primitives(document, buffers, model)?;
     if primitives.is_empty() {
         return Err(CookError::Source(format!(
             "{}: no triangle primitives",
@@ -167,9 +176,9 @@ pub(crate) struct Measure {
     pub(crate) seconds: Vec<f32>,
 }
 
-pub(crate) fn measure(path: &Path, model: &Model) -> Result<Measure, CookError> {
-    let (document, buffers) = crate::document::load(path)?;
-    let primitives = primitives(&document, &buffers, model)?;
+pub(crate) fn measure(loaded: &crate::material::Loaded) -> Result<Measure, CookError> {
+    let (document, buffers, model) = (loaded.document(), loaded.buffers(), loaded.model());
+    let primitives = primitives(document, buffers, model)?;
     let corners = primitives.iter().flat_map(|part| {
         part.indices
             .iter()
@@ -196,7 +205,7 @@ pub(crate) fn measure(path: &Path, model: &Model) -> Result<Measure, CookError> 
     Ok(Measure {
         low: low.to_array(),
         high: high.to_array(),
-        seconds: crate::rig::seconds(&document, &buffers, model)?,
+        seconds: crate::rig::seconds(document, buffers, model)?,
     })
 }
 

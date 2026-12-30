@@ -669,6 +669,37 @@ fn skins_that_share_bones_hung_and_mirrored_parts_and_cubic_keys_are_where_the_f
 }
 
 #[test]
+fn an_open_model_keeps_its_names_and_positions_across_a_replacement() {
+    let root = Scratch::new("pose-replaced");
+    let path = root.join("crate.glb");
+    let place = |name: &str, x: f32| {
+        let mut file = Maker::default();
+        let side = file.ribbon([x, 0.0, 0.0], None, None);
+        let document = json!({
+            "scenes": [{"nodes":[0]}],
+            "meshes": [{"primitives": [side]}],
+            "nodes": [{"mesh": 0,"name":name}],
+        });
+        file.write(document, &path);
+    };
+    let extent = |opened: &Posable| {
+        let rest = opened.pose(None).expect("a standing ribbon");
+        (rest.meshes[0].node_name.clone(), rest.bounds.max[0])
+    };
+    place("first", 0.0);
+    let kept = Posable::open(&path).expect("first ribbon");
+    let first = (Some("first".to_owned()), 1.0);
+    assert_eq!(extent(&kept), first);
+    place("second", 10.0);
+    let new = Posable::open(&path).expect("second ribbon");
+    assert_eq!(extent(&new), (Some("second".to_owned()), 11.0));
+    assert_eq!(extent(&kept), first);
+    std::fs::remove_file(&path).expect("leave only the opened models");
+    assert_eq!(extent(&kept), first);
+    assert_eq!(extent(&new), (Some("second".to_owned()), 11.0));
+}
+
+#[test]
 fn a_model_without_a_skin_or_a_clip_stands_in_the_order_of_its_file() {
     let root = Scratch::new("pose-crate");
     let path = root.join("crate.glb");

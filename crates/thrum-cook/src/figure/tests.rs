@@ -152,14 +152,20 @@ fn gaits(model: &ModelWriter) -> Option<Gaits> {
 /// The gaits of `model` from a tool that writes `prefix` before every clip's name.
 fn gaits_named(model: &ModelWriter, prefix: &str) -> Option<Gaits> {
     let root = Scratch::new("figure");
-    let path = root.join("person.glb");
-    model.write_glb(&path).expect("write");
+    let path = root.join("person.gltf");
+    model.write_gltf(root.path(), "person").expect("write");
     let bytes = std::fs::read(&path).expect("read");
-    let mut model = crate::material::import::read(Path::new(""), &path, &bytes).expect("glTF");
-    for clip in &mut model.clips {
-        clip.name.insert_str(0, prefix);
+    let mut file: serde_json::Value = serde_json::from_slice(&bytes).expect("glTF");
+    for clip in file["animations"].as_array_mut().expect("clips") {
+        let name = clip["name"].as_str().expect("named clip");
+        clip["name"] = format!("{prefix}{name}").into();
     }
-    crate::rig::gaits(&path, &model).expect("cooks")
+    let bytes = serde_json::to_vec(&file).expect("renamed clips");
+    let model = crate::material::import::Source::parse(&bytes)
+        .expect("glTF")
+        .load(Path::new(""), &path)
+        .expect("buffers");
+    crate::rig::gaits(&model).expect("cooks")
 }
 
 #[test]
@@ -246,10 +252,11 @@ fn the_template_s_person_walks_and_runs_with_her_feet_still_on_the_ground() {
     let assets = "../thrum-cli/templates/3d/assets/person.glb";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(assets);
     let bytes = std::fs::read(&path).expect("person.glb");
-    let model = crate::material::import::read(Path::new(""), &path, &bytes).expect("glTF");
-    let found = crate::rig::gaits(&path, &model)
-        .expect("cooks")
-        .expect("gaits");
+    let model = crate::material::import::Source::parse(&bytes)
+        .expect("glTF")
+        .load(Path::new(""), &path)
+        .expect("buffers");
+    let found = crate::rig::gaits(&model).expect("cooks").expect("gaits");
     assert_eq!(found.missing, None);
     assert_eq!(found.set.forward, Some([0.0, 0.0, 1.0]));
     let near = |name, pace: f32| {
@@ -411,8 +418,11 @@ fn people() -> Vec<(&'static str, Gaits)> {
         let bytes = std::fs::read(&path).expect(file);
         let root = path.parent().expect("a folder");
         let own = path.file_name().expect("a name");
-        let model = crate::material::import::read(root, Path::new(own), &bytes).expect(file);
-        let gaits = crate::rig::gaits(&path, &model).expect(file).expect(file);
+        let model = crate::material::import::Source::parse(&bytes)
+            .expect(file)
+            .load(root, Path::new(own))
+            .expect(file);
+        let gaits = crate::rig::gaits(&model).expect(file).expect(file);
         (file, gaits)
     })
     .collect()

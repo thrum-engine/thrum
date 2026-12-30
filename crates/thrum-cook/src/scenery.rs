@@ -127,14 +127,14 @@ pub(crate) fn one<'k>(
     let name = name
         .to_string_lossy()
         .replace(std::path::MAIN_SEPARATOR, "/");
-    let model = crate::material::import::read(root, own, &bytes)?;
-    let (document, buffers) = crate::document::load(path)?;
+    let loaded = crate::material::import::Source::parse(&bytes)?.load(root, own)?;
+    let (document, buffers, model) = (loaded.document(), loaded.buffers(), loaded.model());
     if let Some(outline) = &model.level {
-        let studies = level::studies(outline, &document, &buffers, &model, known)?;
+        let studies = level::studies(outline, document, buffers, model, known)?;
         let mut hasher = solid::printer();
         hasher.update(&level::VERSION.to_le_bytes());
         hasher.update(&bytes);
-        for buffer in &buffers {
+        for buffer in buffers {
             hasher.update(&buffer.0);
         }
         let mut level = outline.level.clone();
@@ -145,7 +145,7 @@ pub(crate) fn one<'k>(
             level: Some(level),
         });
     }
-    let parts = mesh::primitive::solid_parts(&mesh::everything(&document, &buffers, &model)?);
+    let parts = mesh::primitive::solid_parts(&mesh::everything(document, buffers, model)?);
     let mut hasher = solid::printer();
     solid::print(&mut hasher, &parts);
     let source = solid::printed(&hasher);

@@ -177,12 +177,12 @@ fn record(root: &Path, name: &str, path: &Path) -> Result<(Value, Model), CookEr
         return Ok((level_record(&level.level), model));
     }
     let (model, size, gaits, cloths) = guarded(|| {
-        let model =
-            crate::material::import::read(root, path.strip_prefix(root).unwrap_or(path), &bytes)?;
-        let size = crate::mesh::measure(path, &model)?;
-        let gaits = crate::rig::gaits(path, &model)?;
-        let cloths = crate::rig::found_cloths(path, &model)?;
-        Ok((model, size, gaits, cloths))
+        let loaded = crate::material::import::Source::parse(&bytes)?
+            .load(root, path.strip_prefix(root).unwrap_or(path))?;
+        let size = crate::mesh::measure(&loaded)?;
+        let gaits = crate::rig::gaits(&loaded)?;
+        let cloths = crate::rig::found_cloths(&loaded)?;
+        Ok((loaded.into_model(), size, gaits, cloths))
     })?;
     let clips: Vec<Value> = model
         .clips

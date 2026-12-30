@@ -8,7 +8,7 @@ use glam::Vec3;
 use serde::Serialize;
 
 use crate::{
-    CookError, document::guarded, material::Model, mesh::primitive::Primitive, rig::Posed,
+    CookError, document::guarded, material::Loaded, mesh::primitive::Primitive, rig::Posed,
 };
 use surface::Surface;
 
@@ -172,43 +172,48 @@ pub struct Finding {
 pub fn appraise(root: &Path, path: &Path) -> Result<Appraisal, CookError> {
     let bytes = crate::fs::read(path)?;
     guarded(|| {
-        let model =
-            crate::material::import::read(root, path.strip_prefix(root).unwrap_or(path), &bytes)?;
-        let (document, buffers) = crate::document::load(path)?;
-        let parts = crate::mesh::primitives(&document, &buffers, &model)?;
-        if parts.is_empty() {
-            return Err(CookError::Source(crate::level::no_mesh(&model)));
-        }
-        let posed = crate::rig::posed(path, &model)?;
-        let surface = Surface::read(&parts);
-        let studies = match &model.level {
-            Some(outline) => {
-                crate::level::studies(outline, &document, &buffers, &model, |_, _| None)?
-            }
-            None => vec![taken::study(&crate::mesh::everything(
-                &document, &buffers, &model,
-            )?)],
-        };
-        let seen = Seen {
-            root,
-            path,
-            document: &document,
-            model: &model,
-            parts: &parts,
-            surface: &surface,
-            posed: posed.as_ref(),
-            studies: &studies,
-        };
-        Ok(seen.appraisal())
+        let loaded = crate::material::import::Source::parse(&bytes)?
+            .load(root, path.strip_prefix(root).unwrap_or(path))?;
+        describe(root, path, &loaded).map(|(report, _)| report)
     })
+}
+
+/// The inspection and the appraisal describe the same triangles, even across a file replacement.
+pub(crate) fn describe(
+    root: &Path,
+    path: &Path,
+    loaded: &Loaded,
+) -> Result<(Appraisal, Vec<Primitive>), CookError> {
+    let (document, buffers, model) = (loaded.document(), loaded.buffers(), loaded.model());
+    let parts = crate::mesh::primitives(document, buffers, model)?;
+    if parts.is_empty() {
+        return Err(CookError::Source(crate::level::no_mesh(model)));
+    }
+    let posed = crate::rig::posed(loaded)?;
+    let surface = Surface::read(&parts);
+    let studies = match &model.level {
+        Some(outline) => crate::level::studies(outline, document, buffers, model, |_, _| None)?,
+        None => vec![taken::study(&crate::mesh::everything(
+            document, buffers, model,
+        )?)],
+    };
+    let seen = Seen {
+        root,
+        path,
+        loaded,
+        parts: &parts,
+        surface: &surface,
+        posed: posed.as_ref(),
+        studies: &studies,
+    };
+    Ok((seen.appraisal(), parts))
 }
 
 /// A model as it is looked at.
 struct Seen<'m> {
     root: &'m Path,
     path: &'m Path,
-    document: &'m gltf::Gltf,
-    model: &'m Model,
+    loaded: &'m Loaded,
     parts: &'m [Primitive],
     surface: &'m Surface,
     posed: Option<&'m Posed>,
@@ -221,7 +226,12 @@ impl Seen<'_> {
         let (body, faces) = self.body();
         let clips = self.clips();
         let gaits = self.posed.and_then(|posed| posed.gaits.as_ref());
-        let level = self.model.level.as_ref().map(|outline| &outline.level);
+        let level = self
+            .loaded
+            .model()
+            .level
+            .as_ref()
+            .map(|outline| &outline.level);
         let mut appraisal = Appraisal {
             low: self.surface.low.to_array(),
             high: self.surface.high.to_array(),
@@ -252,13 +262,17 @@ impl Seen<'_> {
     }
 
     fn files(&self) -> Vec<PathBuf> {
-        let files = self.model.files();
+        let files = self.loaded.model().files();
         files.iter().map(|file| self.root.join(file)).collect()
     }
 
     /// The name of the node that draws a part, or of its mesh.
     fn drawn_by(&self, part: u32) -> String {
-        let node = self.document.nodes().nth(self.parts[part as usize].node);
+        let node = self
+            .loaded
+            .document()
+            .nodes()
+            .nth(self.parts[part as usize].node);
         node.and_then(|node| {
             let mesh = node.mesh();
             let mesh = mesh.as_ref().and_then(gltf::Mesh::name);
