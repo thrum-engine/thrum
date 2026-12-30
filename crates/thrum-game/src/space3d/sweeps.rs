@@ -12,7 +12,7 @@ use thrum_core::profile::StateEncode;
 use thrum_sim3d::{BoundsIndex, DOMAIN_BOUND, SweepGap, Vector3};
 
 use super::coordinates::point;
-use crate::{Num, Vec3, space::path::Path};
+use crate::{Num, Vec3, space::trajectory::Path};
 
 #[derive(Default)]
 pub(super) struct Sweeps {

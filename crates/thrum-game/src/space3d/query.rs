@@ -8,7 +8,7 @@ use crate::{
     Data, Entity, Error, Layer, Layers, Level3d, Num, Vec3,
     space::{
         Filter,
-        path::{Path, Waypoint, times},
+        trajectory::{Path, Waypoint, times},
     },
 };
 

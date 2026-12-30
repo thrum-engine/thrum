@@ -460,7 +460,7 @@ unsafe impl<T: ControlEdit> Param for &mut T {
         let handle = context
             .world
             .map(|world| world.handle(entity.stable()).expect("live character"));
-        let edit = T::start(value, entity, Writer::new(context.candidate));
+        let edit = T::start(value, entity, context.candidate.path_writer());
         *state = Some((entity, handle, edit));
         Ok(())
     }
@@ -469,7 +469,7 @@ unsafe impl<T: ControlEdit> Param for &mut T {
     }
     fn journal(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
         let (entity, handle, edit) = state.take().expect("prepared control component");
-        let value = edit.finish(entity, Writer::new(context.candidate));
+        let value = edit.finish(entity, context.candidate.path_writer());
         #[cfg(feature = "multiplayer")]
         if let Some(columns) = &mut context.controller {
             crate::data::value::check_value(&value)?;

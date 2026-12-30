@@ -1311,12 +1311,18 @@ impl Candidate {
             .end_motion();
     }
 
-    /// Whether this tick keeps the paths transforms take: for a space that asks after them, or
-    /// for a picture that must not draw across a cut.
-    pub(crate) const fn tracks_paths(&self) -> bool {
-        self.state.environment.space_cell.is_some()
+    /// Lend only the row stores that can record cuts and bends. A
+    /// transform can also need a cut for a picture with no spatial rules.
+    pub(crate) const fn path_writer(&self) -> crate::space::path::Writer<'_> {
+        let tracking = self.state.environment.space_cell.is_some()
             || self.state.environment.space3d
-            || self.state.presentation
+            || self.state.presentation;
+        crate::space::path::Writer::new(
+            tracking,
+            &self.derived.space,
+            #[cfg(not(thrum_flat))]
+            &self.derived.space3d,
+        )
     }
 
     /// Forget the built levels of ticks the game can no longer go back to.

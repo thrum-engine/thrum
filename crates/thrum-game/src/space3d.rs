@@ -22,7 +22,7 @@ use crate::{
         params::{Context, Param, ParameterList, ReadContext, ReadOnly},
     },
     runtime::Requests,
-    space::path,
+    space::trajectory::{Paths, Tracked},
     transform::Transform,
 };
 
@@ -297,7 +297,7 @@ impl Snapshot {
 pub(crate) struct SpaceRows {
     motion: Arc<MotionRows>,
     current: Arc<Snapshot>,
-    paths: Arc<path::Paths<Vec3>>,
+    paths: Arc<Paths<Vec3>>,
     tracker: standing::Tracker,
 }
 
@@ -321,12 +321,12 @@ fn reuse<T: Default>(storage: &mut Arc<T>) -> &mut T {
     Arc::get_mut(storage).expect("space owns its snapshot")
 }
 
-impl path::Tracked<Vec3> for SpaceRows {
+impl Tracked<Vec3> for SpaceRows {
     fn start_position(&self, entity: Entity) -> Option<Vec3> {
         self.motion.start_of(entity).map(|body| body.position)
     }
 
-    fn paths(&mut self) -> &mut Arc<path::Paths<Vec3>> {
+    fn paths(&mut self) -> &mut Arc<Paths<Vec3>> {
         &mut self.paths
     }
 }
@@ -506,7 +506,7 @@ pub struct Space3dLoan {
     sweeps: sweeps::Sweeps,
     current: Arc<Snapshot>,
     motion: Arc<MotionRows>,
-    paths: Arc<path::Paths<Vec3>>,
+    paths: Arc<Paths<Vec3>>,
     tick_dt: Num,
     level: level3d::Held,
     requests: Option<Arc<Mutex<Requests>>>,
@@ -592,7 +592,7 @@ unsafe impl Param for Space3d<'_> {
     }
 }
 
-static EMPTY_PATHS: LazyLock<Arc<path::Paths<Vec3>>> = LazyLock::new(Arc::default);
+static EMPTY_PATHS: LazyLock<Arc<Paths<Vec3>>> = LazyLock::new(Arc::default);
 static EMPTY_MOTION: LazyLock<Arc<MotionRows>> = LazyLock::new(Arc::default);
 static EMPTY_SNAPSHOT: LazyLock<Arc<Snapshot>> = LazyLock::new(Arc::default);
 

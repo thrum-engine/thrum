@@ -745,7 +745,7 @@ fn column<T: Component>(context: &ReadContext<'_>) -> RuleColumn<Stored<T>> {
 fn write_column<T: Mutable>(context: &ReadContext<'_>) -> WriteColumn<T> {
     WriteColumn {
         column: column(context),
-        prior: T::Edit::prior(path::Writer::new(context.candidate)),
+        prior: T::Edit::prior(context.candidate.path_writer()),
     }
 }
 
@@ -802,7 +802,7 @@ fn journal_component<T: Mutable, R>(
         });
         note_written(context, written);
     }
-    let mut batch = T::Edit::batch(path::Writer::new(context.candidate));
+    let mut batch = T::Edit::batch(context.candidate.path_writer());
     let writes = rows.iter_mut().filter_map(|row| {
         let edit = project(&mut row.data).take()?;
         Some((row.handle, Stored(edit.submit(row.entity, &mut batch))))

@@ -3,8 +3,8 @@ use smallvec::SmallVec;
 use crate::{Collider2d, Data, Entity, Hit, Layers, Num, Vec2, num, vec2};
 
 use super::{
-    path::{Path, Waypoint},
     query::{BodyPath, Filter, Source, hit_order},
+    trajectory::{Path, Waypoint},
 };
 
 /// The side of a character that is against a wall.

@@ -72,7 +72,7 @@ pub(crate) fn from_planar(point: Vector) -> Vec2 {
 pub(crate) struct SpaceRows {
     motion: Arc<MotionRows>,
     current: Arc<Standing>,
-    paths: Arc<path::Paths>,
+    paths: Arc<Paths>,
     /// A tick began, and `current` has not been told.
     began: bool,
 }
@@ -114,12 +114,12 @@ fn reuse<T: Default>(storage: &mut Arc<T>) -> &mut T {
     Arc::get_mut(storage).expect("space owns its snapshot")
 }
 
-impl path::Tracked<Vec2> for SpaceRows {
+impl Tracked<Vec2> for SpaceRows {
     fn start_position(&self, entity: Entity) -> Option<Vec2> {
         self.motion.start_of(entity).map(|body| body.position)
     }
 
-    fn paths(&mut self) -> &mut Arc<path::Paths> {
+    fn paths(&mut self) -> &mut Arc<Paths> {
         &mut self.paths
     }
 }
@@ -320,7 +320,7 @@ fn collider_error(entity: Entity) -> Error {
 pub struct SpaceLoan {
     current: Arc<Standing>,
     motion: Arc<MotionRows>,
-    paths: Arc<path::Paths>,
+    paths: Arc<Paths>,
     /// How far any path that this tick recorded goes from where its collider now stands.
     excursion: std::sync::OnceLock<Num>,
     tick_dt: Num,
@@ -419,7 +419,7 @@ unsafe impl Param for Space2d<'_> {
     }
 }
 
-static EMPTY_PATHS: std::sync::LazyLock<Arc<path::Paths>> = std::sync::LazyLock::new(Arc::default);
+static EMPTY_PATHS: std::sync::LazyLock<Arc<Paths>> = std::sync::LazyLock::new(Arc::default);
 static EMPTY_MOTION: std::sync::LazyLock<Arc<MotionRows>> = std::sync::LazyLock::new(Arc::default);
 static EMPTY_SNAPSHOT: std::sync::LazyLock<Arc<Standing>> = std::sync::LazyLock::new(Arc::default);
 
@@ -450,7 +450,9 @@ mod movement;
 mod standing;
 use standing::Standing;
 pub(crate) mod path;
+pub(crate) mod trajectory;
 pub use movement::{Move2d, Moved2d, Side};
+use trajectory::{Paths, Tracked};
 mod query;
 pub(crate) use query::{BodyPath, Filter};
 pub use query::{Found, Hit, Layers, Motion, Near, Swept};

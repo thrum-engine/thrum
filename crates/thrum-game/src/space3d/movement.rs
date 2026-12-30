@@ -9,7 +9,7 @@ use crate::{
     Angle, Collider3d, Entity, Error, Layer, Layers, Level3d, Num, Result, Transform3d, Vec3,
     space::{
         Filter,
-        path::{Path, Waypoint},
+        trajectory::{Path, Waypoint},
     },
 };
 

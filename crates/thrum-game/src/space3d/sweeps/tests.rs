@@ -3,7 +3,7 @@ use std::sync::{Arc, atomic::Ordering::Relaxed};
 use crate::{
     Hit3d, TestGame,
     prelude::*,
-    space::path::{Path, Traced, Waypoint},
+    space::trajectory::{Path, Traced, Waypoint},
     space3d::Space3dLoan,
 };
 

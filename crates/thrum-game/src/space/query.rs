@@ -11,7 +11,7 @@ use crate::{Data, Entity, Error, Num, Rect, Vec2, vec2};
 #[cfg(feature = "dev")]
 use crate::dev::seen::{self, Asked, Met, Reach};
 
-use super::path::{Path, times};
+use super::trajectory::{Path, times};
 use super::{Body, Geometry, Layer, Move2d, Space2d, Standing, from_planar, planar, spatial_error};
 
 /// A set of named collision layers.
@@ -651,7 +651,7 @@ impl<'t> Space2d<'t> {
                 .path
                 .bends
                 .iter()
-                .map(|point| super::path::Waypoint {
+                .map(|point| super::trajectory::Waypoint {
                     time: point.time,
                     position: to.world_path_point(point.position)
                         + start_delta * (Num::ONE - point.time),
