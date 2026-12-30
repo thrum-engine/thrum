@@ -244,25 +244,11 @@ impl MatchWorld {
     }
 
     pub(super) fn bind_local(&mut self, slot: Option<usize>) -> Option<crate::Player> {
-        let player = slot
-            .and_then(|seat| {
-                self.game
-                    .session
-                    .world()
-                    .state()
-                    .players
-                    .roster
-                    .occupant(seat)
-            })
-            .filter(|entry| entry.status != crate::PlayerStatus::Bot)
-            .map(|entry| entry.player);
+        let player = slot.and_then(|seat| self.game.session.confirmed_player(seat));
         if self.local_stay.is_none() && player.is_some() {
             self.local_stay = player;
             self.profile_send = None;
-            // A world played ahead has things in it that may not come to be. Its next confirmed tick is soon.
-            if !self.game.screens.active().primary().prediction.whole.on() {
-                self.confirm_owned_saves();
-            }
+            self.confirm_owned_saves();
         }
         player.filter(|player| Some(*player) == self.local_stay)
     }
@@ -334,6 +320,10 @@ impl World for MatchWorld {
                 .retain(self.game.committed_tick(), self.game.digest());
         }
         Ok(())
+    }
+
+    fn accepted_set(&mut self) {
+        self.confirm_owned_saves();
     }
 
     fn step_cost(&self) -> Option<f64> {
@@ -414,7 +404,10 @@ impl MatchWorld {
                 }
         );
         self.game.commit_session_input(frames, events, windowed)?;
-        self.confirm_owned_saves();
+        // A replica's digest is checked by the client after this step.
+        if self.is_authority() {
+            self.confirm_owned_saves();
+        }
         #[cfg(feature = "dev")]
         self.game.publish_dev_tick();
         Ok(())

@@ -113,6 +113,52 @@ mod reconnecting {
     }
 
     #[test]
+    fn a_disagreed_set_never_reaches_the_guests_profile_slot() -> Result {
+        let due = 3 * u64::from(Settings::default().digest_interval);
+        let setup = |disagree: bool| {
+            Game::new("One disagreement")
+                .multiplayer(Multiplayer::players(1..=2))
+                .profile::<Own>(Slot::new("own"))
+                .scene(move |scene: &mut Scene| {
+                    scene.rules(
+                        move |tick: Tick,
+                              players: Players<'_>,
+                              mut profiles: ResMut<'_, PerPlayer<Own>>| {
+                            for player in players.iter() {
+                                let profile = profiles.get_mut(player).unwrap();
+                                if tick.number() == Tick::test(due).number() {
+                                    profile.0 = if disagree { 31 } else { 19 };
+                                } else if profile.0 == 0 {
+                                    profile.0 = 7;
+                                }
+                            }
+                        },
+                    );
+                })
+                .test_setup()
+        };
+        let mut table = Table::new(setup(false), setup(true));
+        table.pulses(60);
+        let player = table.guest.session().world().game.my_player()?;
+        assert_eq!(kept(&table.guest.session().world().game), (0, 7));
+        for _ in 0..120 {
+            table.pulse();
+            if matches!(table.guest.session().state(), ClientState::Repairing) {
+                break;
+            }
+        }
+        let client = table.guest.session();
+        assert_eq!(client.state(), &ClientState::Repairing);
+        assert_eq!(client.world().game.profile::<Own>(player)?.0, 31);
+        assert_eq!(table.host.world().game.profile::<Own>(player)?.0, 19);
+        assert_eq!(kept(&client.world().game), (0, 7));
+        table.pulses(120);
+        assert_eq!(table.guest.session().state(), &ClientState::Playing);
+        assert_eq!(kept(&table.guest.session().world().game), (0, 19));
+        Ok(())
+    }
+
+    #[test]
     fn the_live_guest_replaces_its_timed_out_link_and_reclaims_the_stay() {
         let mut table = Table::new(two_seats().test_setup(), two_seats().test_setup());
         table.pulses(60);
@@ -254,6 +300,88 @@ mod reconnecting {
         }
     }
 
+    /// One confirmed award is still waiting for a disk retry when a new stay
+    /// starts. Neither the old seat nor an older file decides the next upload.
+    #[test]
+    fn a_new_stay_takes_the_last_confirmation_after_a_failed_profile_write() -> Result {
+        const SLOT: Slot = Slot::new("book");
+        fn award(tick: Tick, players: Players<'_>, mut books: ResMut<'_, PerPlayer<Book>>) {
+            if tick.number() == Tick::test(30).number() {
+                for player in players.iter().filter(|&player| player != Player::FIRST) {
+                    books.get_mut(player).unwrap().best = 19;
+                }
+            }
+        }
+        let setup = || {
+            Game::new("One award")
+                .multiplayer(Multiplayer::players(1..=2).grace(seconds(0.5)))
+                .profile::<Book>(SLOT)
+                .scene(|scene: &mut Scene| scene.rules(award))
+                .test_setup()
+        };
+        for existing in [false, true] {
+            let folder = Scratch::new("stay-retry");
+            let path = folder.join("book.save");
+            if existing {
+                let initial = Book {
+                    best: 7,
+                    ..Book::default()
+                };
+                std::fs::write(&path, crate::save::SlotBytes::encode(&initial)?.0).unwrap();
+            }
+            let blocked = folder.join(format!(".book.save-{}.tmp", std::process::id()));
+            std::fs::create_dir(&blocked).unwrap();
+            let mut guest = setup();
+            let backend = Backend::native(folder.path().to_owned());
+            guest.game.description.save_setup.backend = backend.clone();
+            let Backend::Native(_, disk) = backend else {
+                unreachable!()
+            };
+            let mut table = Table::new(setup(), guest);
+            table.pulses(80);
+            let player = table.guest.session().world().game.my_player()?;
+            assert_eq!(table.host.world().game.profile::<Book>(player)?.best, 19);
+            table.memory.cut(true);
+            table.pulses(90);
+            assert_eq!(table.host.world().game.players().count(), 1);
+            disk.wait();
+            let storage = &mut table
+                .guest
+                .session_mut()
+                .world_mut()
+                .game
+                .session
+                .saves_mut()
+                .storage;
+            storage.poll();
+            assert!(matches!(storage.status(SLOT), SaveStatus::Failed(_)));
+            assert_eq!(path.exists(), existing);
+            std::fs::remove_dir(&blocked).unwrap();
+            table.memory.cut(false);
+            table.pulses(200);
+            let guest = &mut table.guest.session_mut().world_mut().game;
+            let next = guest.my_player()?;
+            assert_ne!(player, next);
+            assert_eq!(table.host.world().game.profile::<Book>(next)?.best, 19);
+            assert_eq!(guest.profile::<Book>(next)?.best, 19);
+            disk.wait();
+            guest.session.saves_mut().storage.poll();
+            assert!(matches!(
+                guest.save_status(SLOT),
+                SaveStatus::Written { .. }
+            ));
+            let kept = Book {
+                best: 19,
+                ..Book::default()
+            };
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                crate::save::SlotBytes::encode(&kept)?.0
+            );
+        }
+        Ok(())
+    }
+
     /// A guest whose stay ended while it was away comes back as a new player.
     #[test]
     fn a_guest_back_after_its_seat_was_given_up_takes_a_new_one() {
@@ -352,6 +480,65 @@ mod reconnecting {
         assert!(control.available > 0);
         assert_eq!(control.available, control.confirmed);
         assert_eq!(picture(&mut game)?, control);
+        Ok(())
+    }
+
+    /// Between receiving a baseline and the next picture the client can guess
+    /// ahead. Leaving on this picture must keep exactly the restored progress.
+    #[test]
+    fn rebinding_a_predicted_guest_keeps_the_restored_profile_on_immediate_leave() -> Result {
+        use thrum_core::{ActorId, Origin, PeerId, profile::StateBytes, sim::InputFrame};
+        use thrum_network::session::World as _;
+
+        let mut table = Table::new(counting().test_setup(), counting().test_setup());
+        table.pulses(60);
+        let guest = table.guest.session();
+        let slot = guest.slot();
+        let player = guest.world().game.my_player()?;
+        let previous = kept(&guest.world().game).1;
+
+        table.now += 3 * u64::from(Settings::default().tick_us);
+        table.host.advance(table.now, u64::MAX);
+        let host = table.host.world();
+        let confirmed = host.game.profile::<Own>(player)?.0;
+        assert!(confirmed > previous);
+        let mut image = StateBytes::new(Settings::default().image_limit as usize);
+        host.image(&mut image)?;
+        let guest = table.guest.session_mut().world_mut();
+        guest.relink();
+        guest.restore(host.tick(), &image.into_bytes().unwrap())?;
+        let next = host.tick() + 1;
+        let frames = std::array::from_fn(|seat| {
+            let seat = seat as u64;
+            InputFrame::new(
+                Origin {
+                    peer: PeerId(seat),
+                    connection_epoch: 1,
+                    sequence: next,
+                },
+                ActorId(seat),
+                next,
+                [0.0; 3],
+            )
+        });
+        guest.guess_once(&frames, true)?;
+        assert_eq!(guest.game.profile::<Own>(player)?.0, confirmed + 1);
+        assert_eq!(guest.bind_local(slot), Some(player));
+        assert_eq!(kept(&guest.game), (0, confirmed));
+
+        let mut game = RunningGame::Guest(Box::new(table.guest));
+        *game
+            .screens
+            .active_mut()
+            .primary_mut()
+            .submission
+            .lobby
+            .intent
+            .get_mut() = Some(Intent::Leave);
+        game.advance_match(Duration::from_micros(table.now))?;
+        assert!(!game.is_match());
+        assert_eq!(game.profile::<Own>(Player::FIRST)?.0, confirmed);
+        assert_eq!(kept(&game), (0, confirmed));
         Ok(())
     }
 

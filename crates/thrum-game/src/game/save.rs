@@ -474,15 +474,30 @@ impl Storage {
         self.confirmed_for(state, tick, oldest, true, Some(Player::FIRST));
     }
 
+    /// Rejoining before a failed write can be retried must send this machine's
+    /// last confirmed value. The slot itself still shows the last durable bytes.
+    #[cfg(feature = "multiplayer")]
+    fn profile_to_offer(&self, slot: Slot) -> Option<SlotBytes> {
+        for &index in &self.again {
+            let entry = &self.persisted[index];
+            if entry.owner() == Owner::Player
+                && entry.slot() == slot
+                && let Some(value) = self.observed[index].as_deref()
+                && let Ok(bytes) = entry.encode(value, &self.content)
+            {
+                return Some(bytes);
+            }
+        }
+        self.slot_bytes(slot).ok().flatten()
+    }
+
     #[cfg(feature = "multiplayer")]
     pub(super) fn local_profile_fixtures(&self) -> Vec<(Slot, SlotBytes)> {
         self.persisted
             .iter()
             .filter(|entry| entry.owner() == Owner::Player)
             .filter_map(|entry| {
-                self.slot_bytes(entry.slot())
-                    .ok()
-                    .flatten()
+                self.profile_to_offer(entry.slot())
                     .map(|bytes| (entry.slot(), bytes))
             })
             .collect()

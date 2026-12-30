@@ -120,6 +120,19 @@ impl<E> UnconfirmedGuessRing<E> {
         self.0.front()?.endpoint.tick().checked_sub(1)
     }
 
+    /// The roster and the progress for a new binding must come from the same
+    /// confirmation, even when the first picture after restore is predicted.
+    fn confirmed_state<'a>(
+        &self,
+        world: &'a WorldRun,
+    ) -> Option<(&'a crate::runtime::AuthorityState, u64)> {
+        if let Some(tick) = self.last_confirmed() {
+            Some((world.state_at(tick)?, tick))
+        } else {
+            Some((world.state(), world.tick()))
+        }
+    }
+
     pub(super) fn full(&self) -> bool {
         self.0.len() >= 64
     }
@@ -639,15 +652,23 @@ impl RunSession {
     }
 
     #[cfg(feature = "multiplayer")]
+    pub(super) fn confirmed_player(&self, seat: usize) -> Option<crate::Player> {
+        let (state, _) = self
+            .network
+            .unconfirmed
+            .confirmed_state(self.world.attached())?;
+        let entry = state.players.roster.occupant(seat)?;
+        (entry.status != crate::PlayerStatus::Bot).then_some(entry.player)
+    }
+
+    #[cfg(feature = "multiplayer")]
     pub(super) fn confirm_match_saves(&mut self, host: bool, local: Option<crate::Player>) {
         let world = self.world.attached();
-        self.saves.storage.confirmed_match(
-            world.state(),
-            world.tick(),
-            world.oldest_tick(),
-            host,
-            local,
-        );
+        if let Some((state, tick)) = self.network.unconfirmed.confirmed_state(world) {
+            self.saves
+                .storage
+                .confirmed_match(state, tick, world.oldest_tick(), host, local);
+        }
     }
 
     pub(super) fn checkpoint(&mut self) -> (&WorldRun, &mut save::Storage) {

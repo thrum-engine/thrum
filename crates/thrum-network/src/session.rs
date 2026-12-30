@@ -376,6 +376,9 @@ pub trait World {
     /// # Errors
     /// The image was incompatible, invalid, or belonged to a different tick.
     fn restore(&mut self, tick: u64, image: &[u8]) -> Result<(), Self::Error>;
+    /// A client stepped the host's ordered set and any supplied digest agreed.
+    /// A correct prediction is accepted separately by [`Self::keep`].
+    fn accepted_set(&mut self) {}
     /// Observe the authority's pre-tick barrier for instrumentation.
     fn barrier(&mut self, _tick: u64) {}
     /// Observe the last send attempt of a tick whose set entered a link.

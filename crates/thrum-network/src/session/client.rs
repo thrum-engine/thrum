@@ -1398,6 +1398,9 @@ impl<W: World, Codec: ActionWire<W::Action>> Replica<W, Codec> {
             None
         };
         let agrees = stepped && actual == set.digest;
+        if agrees {
+            self.world.accepted_set();
+        }
         if stepped {
             // A digest disagreement still leaves a new committed endpoint.
             let verified = agrees.then_some(set.results[slot]);

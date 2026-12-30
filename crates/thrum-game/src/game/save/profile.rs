@@ -10,9 +10,7 @@ pub(in crate::game) fn packed(specs: &[Spec], storage: &Storage) -> Vec<u8> {
     for (index, spec) in specs.iter().enumerate() {
         let remaining_headers = (specs.len() - index).saturating_mul(4);
         let loaded = storage
-            .slot_bytes(spec.slot)
-            .ok()
-            .flatten()
+            .profile_to_offer(spec.slot)
             .filter(|value| value.0.len() <= spec.limit);
         if let Some(SlotBytes(bytes)) = loaded
             && result
