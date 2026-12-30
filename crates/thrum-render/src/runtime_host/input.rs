@@ -1,7 +1,6 @@
 //! Published-world input shared by the 2D and 3D preparation adapters.
 
 use crate::{
-    capabilities::culling::CullMode,
     error::{RenderError, frame::FrameError},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     resources::materials::MaterialRows,
@@ -190,19 +189,6 @@ pub trait SceneSource<P> {
     /// The boxes that [`Self::marked`] things fill on the last picture, whose size is `extent`, in
     /// its pixels: left, top, right and bottom.
     fn mark_boxes(&mut self, _extent: [u32; 2], _boxes: Vec<Option<[f32; 4]>>) {}
-}
-
-/// Requests shared launch controls may offer when selecting a 2D scene.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SpriteSceneRequests {
-    /// A request for temporal sampling.
-    pub temporal_sampling: bool,
-    /// An explicit camera culling selection.
-    pub culling: Option<CullMode>,
-    /// A requested reconstruction provider or explicitly disabled reconstruction.
-    pub reconstruction: crate::render_config::display::Reconstruction,
-    /// A requested camera chain stage, refused on 2D scenes.
-    pub camera_chain: crate::capabilities::CameraChainRequest,
 }
 
 /// One sampled camera/lighting input; resource updates belong to the executor.

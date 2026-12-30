@@ -5,10 +5,7 @@ use super::{
     DevicePrepareInputs, FrameError, FrameWorld, PreparedDevice, PreparedRenderer, RenderWorld,
     SceneSource,
 };
-use crate::{
-    capabilities::DeviceContext,
-    runtime_host::{device::DeviceOwner, prepare, targets},
-};
+use crate::runtime_host::{device::DeviceOwner, prepare, targets};
 use std::sync::Arc;
 
 impl DevicePrepareInputs {
@@ -144,32 +141,5 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         }
         drop(retired);
         Ok(())
-    }
-}
-
-impl DeviceContext {
-    pub(crate) fn no_reconstructor(
-        requested: crate::render_config::Reconstruction,
-    ) -> Result<(), FrameError> {
-        use crate::render_config::Reconstruction;
-        if requested == Reconstruction::Off {
-            Ok(())
-        } else {
-            Err(FrameError::SpriteReconstruction(requested))
-        }
-    }
-
-    /// Refuse any camera chain stage on a 2D scene at preparation.
-    ///
-    /// # Errors
-    /// Returns [`FrameError::SpriteCameraChain`] naming the stage.
-    pub fn no_camera_chain(
-        requested: crate::capabilities::CameraChainRequest,
-    ) -> Result<(), FrameError> {
-        if let Some(stage) = requested.first_stage() {
-            Err(FrameError::SpriteCameraChain(stage))
-        } else {
-            Ok(())
-        }
     }
 }

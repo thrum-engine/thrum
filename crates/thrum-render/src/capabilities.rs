@@ -3,6 +3,7 @@
 
 mod context;
 pub(crate) mod culling;
+pub(crate) mod sprites;
 pub use crate::device::DeviceGeneration;
 pub use context::{
     DeviceContext, FIRST_DEVICE_GENERATION, RayProvider, RayStructureSelection, Reconstructor,
@@ -267,7 +268,7 @@ impl CameraChainRequest {
     /// Whether any stage is requested.
     #[must_use]
     pub const fn any(self) -> bool {
-        self.bloom || self.eye
+        self.first_stage().is_some()
     }
 
     /// Whether no stage is requested.
@@ -279,9 +280,10 @@ impl CameraChainRequest {
     /// First requested stage, in chain order, if any.
     #[must_use]
     pub const fn first_stage(self) -> Option<CameraStage> {
-        if self.bloom {
+        let Self { bloom, eye } = self;
+        if bloom {
             Some(CameraStage::Bloom)
-        } else if self.eye {
+        } else if eye {
             Some(CameraStage::Eye)
         } else {
             None

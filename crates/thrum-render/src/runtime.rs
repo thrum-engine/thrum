@@ -67,7 +67,8 @@ pub use crate::monitor::TemporalMode;
 pub use crate::resources::materials::MaterialRows;
 pub use crate::resources::presentation::output::{FrameConfig, SceneKind, SurfaceOutput, ViewPane};
 mod sample;
-pub use crate::runtime_host::input::{SceneFrame, SceneSource, SpriteSceneRequests};
+pub use crate::capabilities::sprites::SpriteSceneRequests;
+pub use crate::runtime_host::input::{SceneFrame, SceneSource};
 
 pub use crate::runtime_host::picture::PicturePart;
 pub use sample::{FrameExtent, FrameOutput, FrameSample, GovernorFrame, SubmittedFrameClock};
@@ -781,16 +782,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         sprites: crate::sprite::SpriteScene,
         requests: SpriteSceneRequests,
     ) -> Result<Self, FrameError> {
-        if requests.temporal_sampling {
-            return Err(FrameError::InvalidState(
-                "2D scene refuses temporal sampling",
-            ));
-        }
-        if let Some(mode) = requests.culling {
-            return Err(FrameError::SpriteCulling(mode));
-        }
-        DeviceContext::no_reconstructor(requests.reconstruction)?;
-        DeviceContext::no_camera_chain(requests.camera_chain)?;
+        requests.validate()?;
         let extent = config
             .surface
             .map_or(config.render_extent, |profile| profile.extent);
