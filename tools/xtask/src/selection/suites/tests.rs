@@ -94,6 +94,8 @@ fn a_rust_parser_edit_selects_each_suite_that_reads_its_facts() {
     let graph = Graph { packages: vec![] };
     for (path, expected) in [
         ("tools/xtask/src/shape_syntax.rs", true),
+        ("scripts/guard_suites.py", true),
+        ("tools/xtask/src/script_suites.rs", true),
         ("tools/xtask/src/shape_syntax/declarations.rs", true),
         ("tools/xtask/src/help.rs", false),
     ] {

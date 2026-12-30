@@ -133,6 +133,11 @@ class FixtureHistory(shapes.History):
     def commit(self, *, replace=False):
         self.tip = self.store.save(self.tree, None if replace else self.tip)
 
+    def name_branch(self, name):
+        # The next checkout checkpoints this ref along with the imported commits.
+        mark = self.store.marks[self.tip]
+        self.store.process.stdin.write(f"reset refs/heads/{name}\nfrom :{mark}\n\n".encode())
+
     def head(self):
         return shapes.Tip(False, self.tip)
 

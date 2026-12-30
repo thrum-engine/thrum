@@ -17,6 +17,8 @@ macro_rules! syntax_inputs {
         &[
             $($data,)+
             "tools/xtask/src/shape_syntax.rs",
+            "scripts/guard_suites.py",
+            "tools/xtask/src/script_suites.rs",
             "tools/xtask/src/shape_syntax/",
             "tools/xtask/src/main.rs",
             "tools/xtask/Cargo.toml",

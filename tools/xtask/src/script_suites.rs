@@ -42,9 +42,33 @@ fn python_args<'a>(name: &'a str, only: &[&'a str]) -> Vec<&'a str> {
     args
 }
 
-/// One suite's command: Python, or node for a page's suite.
-fn suite(name: &str, all: bool) -> Command {
-    let mut command = if Path::new(name).extension().is_some_and(|ext| ext == "mjs") {
+/// Keep the guard suites in a single interpreter. Selection and module fixtures stay independent.
+fn jobs(names: Vec<String>) -> VecDeque<Vec<String>> {
+    let mut queue = VecDeque::new();
+    let mut guards = Vec::new();
+    for name in names {
+        match name.as_str() {
+            "test_repo_check.py" | "test_shape_rules.py" | "test_shape_ratchet.py" => {
+                guards.push(name);
+            }
+            _ => queue.push_back(vec![name]),
+        }
+    }
+    if !guards.is_empty() {
+        queue.push_front(guards);
+    }
+    queue
+}
+
+/// A single suite keeps its ordinary discovery and slow-case filters.
+fn suite(names: &[String], all: bool) -> Command {
+    let name = &names[0];
+    let mut command = if names.len() > 1 {
+        let mut python = command(python_executable());
+        python.arg("scripts/guard_suites.py");
+        python.args(names);
+        python
+    } else if Path::new(name).extension().is_some_and(|ext| ext == "mjs") {
         let mut node = command("node");
         node.args(["--test", &format!("scripts/{name}")]);
         node
@@ -72,21 +96,23 @@ fn suite(name: &str, all: bool) -> Command {
 /// Runs the chosen suites, a few at a time, and prints each one's output when it ends; `all` adds
 /// the slow drills. A failure stops no other suite, and the error names every one that failed.
 pub(crate) fn run(chosen: &Selection, all: bool) -> TaskResult {
-    let node = Command::new("node")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success());
+    let node = std::sync::LazyLock::new(|| {
+        Command::new("node")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    });
     let (names, skipped): (Vec<String>, Vec<String>) = discover(Path::new("."))?
         .into_iter()
         .filter(|name| name != SDK_GUIDES && chosen.includes(name))
-        .partition(|name| node || Path::new(name).extension().is_none_or(|ext| ext != "mjs"));
+        .partition(|name| Path::new(name).extension().is_none_or(|ext| ext != "mjs") || *node);
     for name in skipped {
         writeln!(
             std::io::stdout().lock(),
             "script suite {name} skipped: node is not installed"
         )?;
     }
-    let queue = Mutex::new(VecDeque::from(names));
+    let queue = Mutex::new(jobs(names));
     let done: Mutex<Vec<(Duration, String, bool)>> = Mutex::default();
     thread::scope(|scope| {
         for _ in 0..SIDE_BY_SIDE {
@@ -96,9 +122,10 @@ pub(crate) fn run(chosen: &Selection, all: bool) -> TaskResult {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .pop_front();
-                    let Some(name) = next else { break };
+                    let Some(names) = next else { break };
                     let started = Instant::now();
-                    let output = suite(&name, all).output();
+                    let output = suite(&names, all).output();
+                    let name = names.join(" ");
                     let time = started.elapsed();
                     let mut out = std::io::stdout().lock();
                     drop(writeln!(out, "==> script suite: {name}"));
@@ -144,5 +171,30 @@ pub(crate) fn run(chosen: &Selection, all: bool) -> TaskResult {
         Ok(())
     } else {
         Err(format!("failed: {}", failed.join(", ")).into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{jobs, suite};
+
+    #[test]
+    fn grouped_guards_run_exactly_the_chosen_modules() {
+        let mut queue = jobs(vec![
+            "test_repo_check.py".into(),
+            "test_background_launch.py".into(),
+            "test_shape_rules.py".into(),
+        ]);
+        let guards = queue.pop_front().unwrap();
+        assert_eq!(
+            suite(&guards, false).get_args().collect::<Vec<_>>(),
+            [
+                "scripts/guard_suites.py",
+                "test_repo_check.py",
+                "test_shape_rules.py"
+            ]
+        );
+        assert_eq!(queue.pop_front().unwrap(), ["test_background_launch.py"]);
+        assert_eq!(queue.pop_front(), None);
     }
 }

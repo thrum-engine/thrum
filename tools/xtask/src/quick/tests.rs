@@ -18,6 +18,8 @@ fn quick_selects_guard_suites_for_launcher_and_parser_inputs() {
     ];
     for (path, expected) in [
         ("tools/xtask/src/shape_syntax.rs", &guards[..]),
+        ("scripts/guard_suites.py", &guards),
+        ("tools/xtask/src/script_suites.rs", &guards),
         ("tools/xtask/src/shape_syntax/declarations.rs", &guards),
         ("tools/xtask/src/main.rs", &guards),
         ("tools/xtask/Cargo.toml", &guards),

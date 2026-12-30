@@ -77,8 +77,10 @@ class Ratchet(unittest.TestCase):
 
     def inflate(self):
         self.write("crates/engine/src/new.rs", '// new source\npub fn second() -> Result<(), String> { todo!() }')
-        current = shapes.inventory(self.root)[0]
+        files = shapes.files_in(self.root)
+        current = shapes.inventory(self.root, known=files)[0]
         shapes.save_baseline(self.root / shapes.BASELINE, current)
+        return files
 
     def test_uncommitted_committed_second_worktree_and_recovery(self):
         self.write("crates/engine/src/new.rs", 'pub fn second() -> Result<(), String> { todo!() }')
@@ -214,8 +216,7 @@ class Ratchet(unittest.TestCase):
         shapes.historical_lows.cache_clear()
         with patch.object(shapes, "baseline_blobs", side_effect=AssertionError("warm cache missed")):
             self.assertEqual(shapes.check_files(self.root, [path], known=files), [])
-        self.inflate()
-        files = shapes.files_in(self.root)
+        files = self.inflate()
         self.assertIn("exceeds historical low", "\n".join(shapes.check_files(self.root, [path], known=files)))
         self.commit()
         self.assertIn("exceeds historical low", "\n".join(shapes.check_files(self.root, [path], known=files)))
@@ -257,9 +258,8 @@ class Ratchet(unittest.TestCase):
         (self.root / shapes.BASELINE).unlink()
         self.write("crates/engine/src/new.rs", 'pub fn second() -> Result<(), String> { todo!() }')
         self.commit()
-        main = self.archive.tip
+        self.archive.name_branch("main")
         self.use_checkout(builder, "builder")
-        self.git("branch", "main", main)
         self.git("rebase", "main")
         # A soft reset, tighten and commit change history and contents, never the source list.
         files = shapes.files_in(self.root)
@@ -269,7 +269,8 @@ class Ratchet(unittest.TestCase):
         # baseline equals its tree; no commit raises an already registered mark.
         self.git("reset", "--soft", "main")
         self.assertEqual(self.tighten(known=files), [])
-        self.commit()
+        # The soft reset kept the new baseline in the index.
+        self.git("commit", "-qam", "fixture")
         self.assertEqual(self.check(known=files), [])
         revisions = self.git("rev-list", "main..HEAD").splitlines()
         self.assertEqual(len(revisions), 1)
