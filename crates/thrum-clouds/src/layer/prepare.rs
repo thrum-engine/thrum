@@ -185,7 +185,6 @@ impl Layer {
             let (fine, coarse) = weather.volume.light_levels();
             super::light_cache::LightCache::new(
                 device,
-                surface.queue,
                 &fine,
                 coarse
                     .map(|bricks| bricks.slots)

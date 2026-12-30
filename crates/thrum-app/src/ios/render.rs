@@ -467,7 +467,15 @@ impl<G: MobileGame> Owner<G> {
                 }),
         )
         .map_err(|error| error.to_string())?;
-        let capabilities = self.app.resolve(capabilities);
+        let request_epoch = Arc::new(AtomicU64::new(epoch));
+        let capabilities = self
+            .app
+            .resolve(capabilities)
+            .with_submission_lease(ForegroundLease {
+                lease: Arc::clone(&self.lease),
+                request_epoch: Arc::clone(&request_epoch),
+                background: Arc::clone(&self.signals.background),
+            });
         // Adapter selection cannot hold the revocable surface lease while the
         // request runs. Check the live format offer when the lease is current.
         let format = self
@@ -492,13 +500,7 @@ impl<G: MobileGame> Owner<G> {
             self.diagnostics,
         ))
         .map_err(|error| error.to_string())?;
-        let (mut host, presentation, scene) = SceneReady::split(prepared, self.origin);
-        let request_epoch = Arc::new(AtomicU64::new(epoch));
-        host.set_submission_lease(Box::new(ForegroundLease {
-            lease: Arc::clone(&self.lease),
-            request_epoch: Arc::clone(&request_epoch),
-            background: Arc::clone(&self.signals.background),
-        }));
+        let (host, presentation, scene) = SceneReady::split(prepared, self.origin);
         let name = format!(
             "{:?}; downlevel={:?}; recipe={:?}; registry={}; unified_memory={:?}; texture_profiles={:?}; max_storage_buffers_per_shader_stage={}",
             capabilities.adapter(),
@@ -668,7 +670,15 @@ impl<G: MobileGame> Owner<G> {
         if extent.contains(&0) {
             return Err(RecoverFault::Deferred);
         }
-        let capabilities = self.app.resolve(capabilities);
+        let request_epoch = Arc::new(AtomicU64::new(self.lease.epoch()));
+        let capabilities = self
+            .app
+            .resolve(capabilities)
+            .with_submission_lease(ForegroundLease {
+                lease: Arc::clone(&self.lease),
+                request_epoch: Arc::clone(&request_epoch),
+                background: Arc::clone(&self.signals.background),
+            });
         let mut prepared = pollster::block_on(inputs.prepare(
             &capabilities,
             &queue,
@@ -719,12 +729,14 @@ impl<G: MobileGame> Owner<G> {
                 return None;
             }
             leased.configured = None;
+            request_epoch.store(self.lease.epoch(), Ordering::Release);
             Some(gpu.host.publish_device(&mut prepared))
         });
         let Some(Some(published)) = published else {
             return Err(RecoverFault::Deferred);
         };
         published.map_err(fail)?;
+        gpu.request_epoch = request_epoch;
         gpu.adapter = adapter;
         gpu.device = device;
         gpu.queue = queue;

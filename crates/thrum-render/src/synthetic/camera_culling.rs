@@ -324,7 +324,11 @@ impl PreparedSynthetic {
                 .finish_render(generation, &encoder)
                 .map_err(RenderError::Timing)?;
         }
-        let submission = queue.submit([encoder.finish()]);
+        let submission = self
+            .capabilities()
+            .site()
+            .try_submit(queue, [encoder.finish()])
+            .ok_or(RenderError::SubmissionRefused)?;
         target.map_culling_stats(self);
         Ok(CountedFrame::new(target.culling_stats.as_mut(), submission))
     }

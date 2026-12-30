@@ -139,11 +139,10 @@ struct Cycle {
     key: u64,
 }
 
-// The shaders' fallback count, copied out after a submission and read when
+// The shaders' fallback count, copied with the cloud trace and read when
 // its map completes, never waited on.
 #[derive(Default)]
 struct Readback {
-    busy: bool,
     /// Fallbacks, deck samples, visible refreshes and peak node count.
     value: Option<[u32; 4]>,
     refreshed: u32,
@@ -151,8 +150,6 @@ struct Readback {
 
 pub(crate) struct LightCache {
     pub(crate) buffer: wgpu::Buffer,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
     staging: wgpu::Buffer,
     readback: Arc<Mutex<Readback>>,
     enabled: bool,
@@ -208,7 +205,6 @@ impl LightCache {
     /// does behind ground condensate, which leaves it no binding.
     pub(crate) fn new(
         device: &PipelineDevice,
-        queue: &wgpu::Queue,
         fine: &[FineLight],
         slots: Option<u32>,
         ground: bool,
@@ -266,8 +262,6 @@ impl LightCache {
         });
         Self {
             buffer,
-            device: (**device).clone(),
-            queue: queue.clone(),
             staging,
             readback: Arc::default(),
             enabled,
@@ -314,7 +308,7 @@ impl LightCache {
             .clamp(1, 16);
     }
 
-    /// Take the last completed fallback count, then copy out the next.
+    /// Take a completed count only at a submitted picture.
     pub(crate) fn submitted(&mut self, ordinal: u32, record: &mut LightRecord) {
         let Ok(mut readback) = self.readback.lock() else {
             return;
@@ -334,43 +328,33 @@ impl LightCache {
             }
             record.deck_samples = deck;
         }
-        if readback.busy || !self.enabled {
+    }
+
+    /// The map callback owns the other reference until the device completes it
+    /// or the frame drops its unsubmitted encoder. Never enqueue work from a
+    /// submission notification, which runs outside the frame's permission.
+    pub(crate) fn read_counters(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        if !self.enabled || Arc::get_mut(&mut self.readback).is_none() {
             return;
         }
-        readback.busy = true;
-        drop(readback);
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("cloud local light fallbacks"),
-            });
         encoder.copy_buffer_to_buffer(&self.buffer, 16, &self.staging, 0, 16);
-        self.queue.submit([encoder.finish()]);
         let staging = self.staging.clone();
         let readback = Arc::clone(&self.readback);
-        self.staging
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                let value = result
-                    .ok()
-                    .and_then(|()| staging.slice(..).get_mapped_range().ok())
-                    .map(|bytes| {
-                        let word = |at: usize| {
-                            u32::from_le_bytes([
-                                bytes[at],
-                                bytes[at + 1],
-                                bytes[at + 2],
-                                bytes[at + 3],
-                            ])
-                        };
-                        [word(0), word(4), word(8), word(12)]
-                    });
-                staging.unmap();
-                if let Ok(mut readback) = readback.lock() {
-                    readback.busy = false;
-                    readback.value = value;
-                }
-            });
+        encoder.map_buffer_on_submit(&self.staging, wgpu::MapMode::Read, .., move |result| {
+            let value = result
+                .ok()
+                .and_then(|()| staging.slice(..).get_mapped_range().ok())
+                .map(|bytes| {
+                    let word = |at: usize| {
+                        u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+                    };
+                    [word(0), word(4), word(8), word(12)]
+                });
+            staging.unmap();
+            if let Ok(mut readback) = readback.lock() {
+                readback.value = value;
+            }
+        });
     }
 
     pub(crate) fn record_into(&self, record: &mut LightRecord) {
@@ -773,6 +757,53 @@ fn needs_visible_refresh(frames: u32, rate: f64, age: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{LocalLight, NoLightCache, needs_visible_refresh};
+
+    #[test]
+    fn only_a_submitted_cloud_trace_reads_the_light_counters() {
+        let Some(thrum_test_support::Opened { device, queue, .. }) = thrum_test_support::open(
+            "local light counter transfer",
+            None,
+            thrum_test_support::Profile::Portable,
+            &thrum_test_support::Restriction::default(),
+        ) else {
+            return;
+        };
+        let site = thrum_render::runtime::PipelineDevice::untracked(device.clone());
+        let mut cache = super::LightCache::new(&site, &[], Some(1), false);
+        let mut record = super::LightRecord::default();
+        queue.write_buffer(&cache.buffer, 16, bytemuck::cast_slice(&[21_u32, 13, 8, 5]));
+        queue.submit([]);
+        cache.submitted(1, &mut record);
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        cache.submitted(2, &mut record);
+        assert_eq!(
+            record.fallback_samples, 0,
+            "the completion callback began new GPU work"
+        );
+
+        // A veto discards the recording before it reaches the queue. The next
+        // encoder can reclaim the slot without polling a nonexistent submission.
+        let mut discarded =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        cache.read_counters(&mut discarded);
+        drop(discarded.finish());
+        cache.submitted(3, &mut record);
+        assert_eq!(record.fallback_samples, 0);
+
+        let mut accepted =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        cache.read_counters(&mut accepted);
+        queue.submit([accepted.finish()]);
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        cache.submitted(4, &mut record);
+        assert_eq!(record.fallback_samples, 21);
+        assert_eq!(record.deck_samples, 13);
+        assert_eq!(record.nodes_filled, 8);
+        assert_eq!(record.nodes_filled_peak, 5);
+        assert_eq!(record.last_fallback_frame, 4);
+        cache.submitted(5, &mut record);
+        assert_eq!(record.nodes_filled, 8);
+    }
 
     #[test]
     fn a_cache_that_does_not_fit_says_what_it_needs() {

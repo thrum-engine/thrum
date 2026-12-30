@@ -50,6 +50,7 @@ thrum-asset-gpu::it	wood_gpu::a_far_wood_covers_what_its_trees_would	workspace
 thrum-asset-gpu::it	wood_gpu::a_pixel_names_its_tree_as_a_model_and_as_a_card	workspace
 thrum-asset-gpu::it	wood_gpu::a_wood_shades_the_ground_and_a_gale_moves_it	workspace
 thrum-asset-gpu::it	wood_gpu::what_stands_before_a_trunk_stays_there_as_its_card_takes_over	workspace
+thrum-clouds	layer::light_cache::tests::only_a_submitted_cloud_trace_reads_the_light_counters	workspace
 thrum-clouds	layer::tests::history::cloud_history_keeps_uniform_radiance_across_storage_changes	workspace
 thrum-clouds	layer::tests::sun::cumulative_depth_stays_monotone_without_ringing_or_negative_extinction	workspace
 thrum-clouds	noise::tests::heaped_material_is_invariant_to_sampling_origin_on_metal	workspace
@@ -327,6 +328,7 @@ thrum-render	synthetic::history_gpu::tests::metal_motion_history_follows_submitt
 thrum-render	synthetic::history_gpu::tests::metal_motion_history_uses_interpolated_display_samples	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::history_gpu::tests::player_cameras_share_scene_buffers_and_retain_separate_samples	workspace
 thrum-render	synthetic::history_gpu::tests::two_dressed_partitions_keep_casters_picks_and_motion_separate	workspace
+thrum-render	synthetic::laid::grains::tests::first_grain_upload_respects_the_host_lease	workspace
 thrum-render	synthetic::mesh_arena::tests::growth_keeps_every_row_and_live_reservation_follows_the_scene	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::mesh_route::tests::admission::invalid_selections_are_refused_and_a_valid_one_prepares	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::mesh_route::tests::aloft::sun_cascades_gpu_aloft_casters_draw_into_cascades_only	feature:thrum-render:creation-counters, workspace

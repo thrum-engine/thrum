@@ -67,6 +67,8 @@ enum Stage {
     New,
     /// A thread makes it.
     Making(mpsc::Receiver<Made>),
+    /// The CPU mesh survived a frame that lost its submission permission.
+    Waiting(Option<Made>),
     Ready(Shape),
 }
 
@@ -154,7 +156,8 @@ impl Rays {
 
     /// Bring the shape on by a step, waiting for it where a still needs it.
     pub(crate) fn build(&mut self, kit: &Kit, land: &Arc<Land>, patient: bool) {
-        let made = match &self.stage {
+        let made = match &mut self.stage {
+            Stage::Waiting(made) => made.take(),
             Stage::Ready(_) => None,
             Stage::Making(made) if patient => made.recv().ok(),
             Stage::Making(made) => made.try_recv().ok(),
@@ -180,7 +183,13 @@ impl Rays {
         };
         if let Some(made) = made {
             self.stage = Stage::Ready(match made {
-                Made::Mesh(mesh, normals) => Shape::Structure(self.structure(kit, &mesh), normals),
+                Made::Mesh(mesh, normals) => {
+                    let Some(blas) = self.structure(kit, &mesh) else {
+                        self.stage = Stage::Waiting(Some(Made::Mesh(mesh, normals)));
+                        return;
+                    };
+                    Shape::Structure(blas, normals)
+                }
                 Made::Shape(shape) => Shape::Tree(shape),
             });
         }
@@ -195,7 +204,7 @@ impl Rays {
         }
     }
 
-    fn structure(&mut self, kit: &Kit, mesh: &Mesh) -> wgpu::Blas {
+    fn structure(&mut self, kit: &Kit, mesh: &Mesh) -> Option<wgpu::Blas> {
         let count = |len: usize| u32::try_from(len).unwrap_or(0);
         let size = wgpu::BlasTriangleGeometrySizeDescriptor {
             vertex_format: wgpu::VertexFormat::Float32x3,
@@ -249,8 +258,8 @@ impl Rays {
             }],
             [],
         );
-        self.building = Some(kit.queue.submit([encoder.finish()]));
-        blas
+        self.building = Some(kit.device.try_submit(&kit.queue, [encoder.finish()])?);
+        Some(blas)
     }
 
     pub(crate) fn offer(&self, instances: &mut RayInstances<'_>, soils: &[SoilLook]) {

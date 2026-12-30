@@ -17,6 +17,7 @@ use super::{
 #[derive(Clone)]
 pub struct PipelineDevice {
     compiler: Compiler,
+    setup: super::Setup,
     #[cfg(live_shaders)]
     shaders: LiveShaders,
 }
@@ -36,9 +37,43 @@ impl PipelineDevice {
     fn new(compiler: Compiler) -> Self {
         Self {
             compiler,
+            setup: super::Setup::default(),
             #[cfg(live_shaders)]
             shaders: LiveShaders::default(),
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn bind_setup(
+        &mut self,
+        lease: impl super::SubmissionLease + Send + Sync + 'static,
+    ) {
+        self.setup = super::Setup::new(lease);
+    }
+
+    pub(crate) fn setup(&self) -> &super::Setup {
+        &self.setup
+    }
+
+    /// Initialize private resources before their first use. While a platform
+    /// has withdrawn permission the commands stay with this candidate. Its
+    /// first accepted submission runs them before any readers.
+    pub fn initialize(
+        &self,
+        queue: &wgpu::Queue,
+        commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
+    ) -> Option<wgpu::SubmissionIndex> {
+        self.setup.send(queue, commands, true)
+    }
+
+    /// Try work that needs its own completion receipt. A refused command is
+    /// discarded so the caller can retry from the same source.
+    pub fn try_submit(
+        &self,
+        queue: &wgpu::Queue,
+        commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
+    ) -> Option<wgpu::SubmissionIndex> {
+        self.setup.send(queue, commands, false)
     }
 
     /// Shader saves, trial edits and reloads for this host.

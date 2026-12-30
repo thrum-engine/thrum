@@ -458,7 +458,7 @@ impl FeatureEntry for Sky {
 
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
         let (gpu, init) = self.prepare(surface)?;
-        surface.queue.submit([init]);
+        let _submitted = surface.device.initialize(surface.queue, [init]);
         self.install(gpu);
         Ok(())
     }

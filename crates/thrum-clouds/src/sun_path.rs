@@ -110,7 +110,7 @@ pub struct SunPath {
     pipelines: [thrum_render::runtime::ComputePipeline; 3],
     groups: Vec<wgpu::BindGroup>,
     pub(crate) shape_noise: Noise,
-    noise_preparation: Option<wgpu::CommandBuffer>,
+    noise_preparation: Option<(PipelineDevice, wgpu::CommandBuffer)>,
     pub(crate) frame_heights: [f64; 2],
     schedule: SunSchedule,
 }
@@ -240,7 +240,10 @@ impl SunPath {
             source: wgpu::ShaderSource::Wgsl(COMPOSE_SHADER.into()),
         });
         let shape_noise = Noise::new(device, SHAPE_SIZE, "cloud shape noise");
-        let noise_preparation = Some(shape_noise.prepare(device, weather.seed(), "shape"));
+        let noise_preparation = Some((
+            device.clone(),
+            shape_noise.prepare(device, weather.seed(), "shape"),
+        ));
         let pipelines = std::array::from_fn(|i| {
             device.compute(&wgpu::ComputePipelineDescriptor {
                 label: Some(["cloud Sun path", GROUND_PASS, FAR_PASS][i]),
@@ -372,12 +375,12 @@ impl SunPath {
     }
 
     pub(crate) fn take_initialization(&mut self) -> Option<wgpu::CommandBuffer> {
-        self.noise_preparation.take()
+        self.noise_preparation.take().map(|(_, cmd)| cmd)
     }
 
     pub(crate) fn prepare_noise(&mut self, queue: &wgpu::Queue) {
-        if let Some(command) = self.take_initialization() {
-            queue.submit([command]);
+        if let Some((device, command)) = self.noise_preparation.take() {
+            let _submitted = device.initialize(queue, [command]);
         }
     }
 

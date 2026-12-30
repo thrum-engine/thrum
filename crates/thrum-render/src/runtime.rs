@@ -920,7 +920,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             submitted_clock: None,
             timing_requested: true,
             ticks: submission::TickStage::default(),
-            gate: submission::SubmissionGate::default(),
+            gate: submission::SubmissionGate::for_site(capabilities.site()),
             native_failed_generation: None,
             dropped_views: 0,
             dropped_stale_views: 0,

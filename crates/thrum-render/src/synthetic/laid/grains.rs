@@ -46,7 +46,10 @@ impl Grains {
             new = true;
         }
         if self.made.is_none() && needs_grains {
-            self.made = Some(make(device, queue));
+            let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("laid grains"),
+            });
+            self.made = Some(make(device, queue, encoder));
             new = true;
         }
         new
@@ -105,7 +108,11 @@ fn view(texture: &wgpu::Texture, layer: u32, mip: u32) -> wgpu::TextureView {
 }
 
 /// Make every grain with its smaller copies, and send the work.
-fn make(device: &PipelineDevice, queue: &wgpu::Queue) -> [wgpu::TextureView; 2] {
+fn make(
+    device: &PipelineDevice,
+    queue: &wgpu::Queue,
+    mut encoder: wgpu::CommandEncoder,
+) -> [wgpu::TextureView; 2] {
     let layers = u32::try_from(GRAINS.len()).expect("a few grains");
     let mips = SIDE.ilog2() + 1;
     let [leans, tones] = ["laid leans", "laid tones"].map(|label| {
@@ -143,9 +150,6 @@ fn make(device: &PipelineDevice, queue: &wgpu::Queue) -> [wgpu::TextureView; 2] 
         size: u64::from(SIDE) * u64::from(SIDE) * 16,
         usage: wgpu::BufferUsages::STORAGE,
         mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("laid grains"),
     });
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
         label: Some("laid grains"),
@@ -207,11 +211,81 @@ fn make(device: &PipelineDevice, queue: &wgpu::Queue) -> [wgpu::TextureView; 2] 
         }
     }
     drop(pass);
-    queue.submit([encoder.finish()]);
+    let _submitted = device.initialize(queue, [encoder.finish()]);
     [leans, tones].map(|texture| {
         texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    struct Allowed(Arc<AtomicBool>);
+    impl crate::runtime::SubmissionLease for Allowed {
+        fn permits_frame(&self) -> bool {
+            self.0.load(Ordering::Acquire)
+        }
+        fn with_entry(&self, record: &mut dyn FnMut(&dyn Fn() -> bool)) {
+            if self.permits_frame() {
+                record(&|| self.permits_frame());
+            }
+        }
+    }
+
+    #[test]
+    fn first_grain_upload_respects_the_host_lease() {
+        let Some(gpu) = thrum_test_support::gpu("grain setup lease", Some(wgpu::Backend::Metal))
+        else {
+            return;
+        };
+        let (device, queue) = pollster::block_on(crate::test_device::portable(&gpu, None));
+        let grant = Arc::new(AtomicBool::new(true));
+        let permissions = Allowed(Arc::clone(&grant));
+        let capabilities = crate::capabilities::DeviceContext::capture(&gpu.adapter, &device, 1)
+            .with_submission_lease(permissions);
+        let gate = capabilities.site().setup();
+        grant.store(false, Ordering::Release);
+        assert!(!gate.permitted());
+        let mark = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("grain encoder completion"),
+            size: 4,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // Distinguish submitting the texture encoder itself from wgpu's
+        // independent staging writes, which can finish as a buffer is mapped.
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let (send, done) = std::sync::mpsc::channel();
+        encoder.clear_buffer(&mark, 0, None);
+        encoder.map_buffer_on_submit(&mark, wgpu::MapMode::Read, .., move |result| {
+            send.send(result).unwrap();
+        });
+        let pictures = super::make(capabilities.site(), &queue, encoder);
+        assert!(!gate.resume(&queue));
+        let retire = || {
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(crate::device::GPU_WAIT),
+                })
+                .unwrap()
+        };
+        retire();
+        assert!(
+            matches!(done.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)),
+            "the first material reached the queue after its lease was revoked"
+        );
+        grant.store(true, Ordering::Release);
+        assert!(gate.resume(&queue));
+        retire();
+        done.try_recv().expect("resumed preparation").unwrap();
+        mark.unmap();
+        drop(pictures);
+    }
 }

@@ -100,7 +100,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.device_capabilities().pool().retire();
         self.retire_device_timings();
         self.ticks.retire_device();
-        self.gate.retire_device();
         self.completed.retire(self.pending_frames());
         #[cfg(live_shaders)]
         self.device_capabilities()
@@ -123,6 +122,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 next.inherit_world(current);
             }
             let contribution_prepared = self.install_scene_publication(publication);
+            self.gate.move_to(self.prepared.capabilities().site());
             self.active.retired_slots.clear();
             self.invalidate_submitted_capture();
             self.presenter = resources.presenter;

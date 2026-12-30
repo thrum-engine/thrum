@@ -64,6 +64,9 @@ impl thrum_render::contribution::FeatureLate for Observed {
     fn after_opaque_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
         self.shade.after_opaque_runs(index, frame)
     }
+    fn encode_after_opaque_readback(&mut self, index: usize, encoder: &mut wgpu::CommandEncoder) {
+        self.shade.encode_after_opaque_readback(index, encoder);
+    }
     fn draw_after_opaque(
         &self,
         index: usize,

@@ -33,6 +33,17 @@ pub(crate) use overlay::DEFAULT_OVERLAY_SLICES;
 const TRACE_TEXTURE_OWNER: u64 = 100;
 const HISTORY_TEXTURE_OWNER: u64 = 103;
 
+/// An overlay supplies the hemisphere earlier. Every late hook follows the
+/// remaining declared order, including the trace's tentative readback.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Late {
+    Hemisphere,
+    Trace,
+    Resolve,
+    Compose,
+    Field,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Quality {
     pub stride: u32,
@@ -858,6 +869,25 @@ impl Layer {
         self.overlay.is_some()
     }
 
+    pub(crate) fn late(&self, index: usize) -> Option<Late> {
+        let passes = [
+            Late::Hemisphere,
+            Late::Trace,
+            Late::Resolve,
+            Late::Compose,
+            Late::Field,
+        ];
+        passes[usize::from(self.has_overlay())..]
+            .get(index)
+            .copied()
+    }
+
+    pub(crate) fn read_counters(&mut self, index: usize, encoder: &mut wgpu::CommandEncoder) {
+        if self.late(index) == Some(Late::Trace) && self.programs.fill_light.is_some() {
+            self.light_cache.read_counters(encoder);
+        }
+    }
+
     pub(crate) fn encode(
         &mut self,
         index: usize,
@@ -865,15 +895,19 @@ impl Layer {
         frame: &ContributionFrame,
         shapes: Option<&crate::shapes::Shapes>,
     ) {
-        if index == 0 {
-            self.lighting
-                .encode(pass, &self.environment, frame.exposure_side);
-            return;
-        }
-        if index == 2 {
-            self.temporal
-                .encode(pass, self.active_extent(), frame.exposure_side);
-            return;
+        match self.late(index) {
+            Some(Late::Hemisphere) => {
+                self.lighting
+                    .encode(pass, &self.environment, frame.exposure_side);
+                return;
+            }
+            Some(Late::Resolve) => {
+                self.temporal
+                    .encode(pass, self.active_extent(), frame.exposure_side);
+                return;
+            }
+            Some(Late::Trace) => {}
+            Some(Late::Field | Late::Compose) | None => return,
         }
         pass.set_bind_group(0, self.environment.group(frame.exposure_side), &[]);
         pass.set_bind_group(2, &self.trace_groups.weather, &[]);

@@ -302,7 +302,7 @@ impl MakePictures for PicturesOnShapes {
             making.encode(&mut pass, &texture, 2 * place, pictures);
         }
         drop(pass);
-        queue.submit([encoder.finish()]);
+        let _submitted = device.initialize(queue, [encoder.finish()]);
         // Both arrays are the one texture, the second a layer on.
         [0, 1].map(|first| {
             texture.create_view(&wgpu::TextureViewDescriptor {

@@ -152,6 +152,8 @@ pub enum RenderError {
     StaleTarget,
     /// Target extent exceeds device or readback limits.
     TargetExtent,
+    /// The platform withdrew its lease before the command could be submitted.
+    SubmissionRefused,
     /// Compiled pass does not match its prepared recorder.
     GraphPassMismatch,
     /// Readback is already pending or failed.
@@ -320,6 +322,7 @@ impl fmt::Display for RenderError {
                 f.write_str("Target or readback belongs to another generation, grid or exposure")
             }
             Self::TargetExtent => f.write_str("Target extent exceeds device or readback limits"),
+            Self::SubmissionRefused => f.write_str("the platform withdrew its submission lease"),
             Self::GraphPassMismatch => {
                 f.write_str("Compiled pass does not match its prepared recorder")
             }

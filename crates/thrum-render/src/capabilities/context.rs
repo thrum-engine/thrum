@@ -614,6 +614,18 @@ impl DeviceContext {
         &self.site
     }
 
+    /// Bind an independent foreground lease before making any scene resources.
+    /// A clone of the resulting context shares the same staging lifetime.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn with_submission_lease(
+        mut self,
+        lease: impl crate::device::SubmissionLease + Send + Sync + 'static,
+    ) -> Self {
+        self.site.bind_setup(lease);
+        self
+    }
+
     /// Keep a development host's source files across device replacement. Bind the new
     /// generation before making any shader on it.
     #[cfg(live_shaders)]

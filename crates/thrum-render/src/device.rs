@@ -21,6 +21,9 @@ pub(crate) mod timestamp;
 pub use pool::{DeviceGeneration, DevicePool, PoolLease, ProductSerial};
 mod compile;
 mod pipeline;
+mod submission;
+pub(crate) use submission::Setup;
+pub use submission::SubmissionLease;
 mod preparation_inputs;
 pub use pipeline::{ComputePipeline, PipelineDevice, RenderPipeline};
 #[cfg(native_pinned_metal)]

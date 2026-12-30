@@ -127,7 +127,7 @@ pub(super) async fn prepare(
             label: Some("prepare resident ray meshes"),
         });
         scene.record_initial_meshes(&mut encoder, &builds);
-        let submitted = queue.submit([encoder.finish()]);
+        let submitted = device.try_submit(queue, [encoder.finish()])?;
         // Apple tile is native. Complete the arena builds before the host can
         // publish this preparation, including a detached replacement device.
         device

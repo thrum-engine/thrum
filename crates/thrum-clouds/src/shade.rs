@@ -590,14 +590,19 @@ impl thrum_render::contribution::FeatureDraw for Shade {
 }
 impl thrum_render::contribution::FeatureLate for Shade {
     fn after_opaque_runs(&self, index: usize, frame: &ContributionFrame) -> bool {
+        use crate::layer::Late;
+
         let Some(sky) = self.gpu.as_ref().and_then(|gpu| gpu.sky.as_ref()) else {
             return false;
         };
         let arm = self.cost_arm(frame);
-        match index + usize::from(sky.has_overlay()) {
-            2 => !frame.time.capture && !matches!(arm, CostArm::NoResolve | CostArm::NoCloudPasses),
-            4 => self.valid_recording && sky.field_runs(),
-            _ => arm != CostArm::NoCloudPasses,
+        match sky.late(index) {
+            Some(Late::Resolve) => {
+                !frame.time.capture && !matches!(arm, CostArm::NoResolve | CostArm::NoCloudPasses)
+            }
+            Some(Late::Field) => self.valid_recording && sky.field_runs(),
+            Some(Late::Hemisphere | Late::Trace | Late::Compose) => arm != CostArm::NoCloudPasses,
+            None => false,
         }
     }
     fn encode_after_opaque(
@@ -610,12 +615,14 @@ impl thrum_render::contribution::FeatureLate for Shade {
             && let Some(gpu) = self.gpu.as_mut()
             && let Some(sky) = &mut gpu.sky
         {
-            sky.encode(
-                index + usize::from(sky.has_overlay()),
-                pass,
-                frame,
-                gpu.shapes.as_deref(),
-            );
+            sky.encode(index, pass, frame, gpu.shapes.as_deref());
+        }
+    }
+    fn encode_after_opaque_readback(&mut self, index: usize, encoder: &mut wgpu::CommandEncoder) {
+        if self.valid_recording
+            && let Some(sky) = self.gpu.as_mut().and_then(|gpu| gpu.sky.as_mut())
+        {
+            sky.read_counters(index, encoder);
         }
     }
     fn draw_after_opaque(
@@ -627,7 +634,7 @@ impl thrum_render::contribution::FeatureLate for Shade {
         if self.valid_recording
             && let Some(sky) = self.gpu.as_ref().and_then(|gpu| gpu.sky.as_ref())
         {
-            let field = index + usize::from(sky.has_overlay()) == 4;
+            let field = sky.late(index) == Some(crate::layer::Late::Field);
             let arm = self.cost_arm(frame);
             if field || !matches!(arm, CostArm::NoCompose | CostArm::NoCloudPasses) {
                 sky.draw(pass, frame, field);
@@ -895,9 +902,9 @@ impl FeatureEntry for Shade {
         }
         let mut staged = self.stage(surface)?;
         if !staged.initialization.is_empty() {
-            surface
-                .queue
-                .submit(std::mem::take(&mut staged.initialization));
+            let _submitted = surface
+                .device
+                .initialize(surface.queue, std::mem::take(&mut staged.initialization));
         }
         staged.install(self);
         Ok(())

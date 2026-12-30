@@ -5,24 +5,23 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-/// A platform’s revocable right to submit work. Checked again at the actual queue boundary.
-pub trait SubmissionLease: wgpu::WasmNotSend {
-    /// May the prepared work enter the queue now? Never acquire a surface lock
-    /// here. The presenter can already hold it across acquisition and submission.
-    fn permits_frame(&self) -> bool;
-
-    /// Enter the shell's permission section or return without calling `record`.
-    /// Call it once while the section is held. Its argument rechecks the right
-    /// to submit while still inside that section.
-    fn with_entry(&self, record: &mut dyn FnMut(&dyn Fn() -> bool));
-}
+pub use crate::device::SubmissionLease;
 
 #[derive(Default)]
 pub(super) struct SubmissionGate {
+    setup: crate::device::Setup,
     permission: Option<Box<dyn SubmissionLease>>,
     deferred: Vec<wgpu::CommandBuffer>,
 }
 impl SubmissionGate {
+    pub(super) fn for_site(site: &crate::device::PipelineDevice) -> Self {
+        Self {
+            setup: site.setup().clone(),
+            permission: None,
+            deferred: Vec::new(),
+        }
+    }
+
     pub(super) fn install(&mut self, lease: Box<dyn SubmissionLease>) {
         self.permission = Some(lease);
     }
@@ -31,15 +30,20 @@ impl SubmissionGate {
         if let Some(permission) = &self.permission {
             permission.with_entry(record);
         } else {
-            record(&|| true);
+            self.setup.with_entry(record);
         }
     }
 
-    pub(super) fn retire_device(&mut self) {
+    pub(super) fn move_to(&mut self, site: &crate::device::PipelineDevice) {
+        self.setup = site.setup().clone();
         self.deferred.clear();
     }
 
     pub(super) fn permitted(&self) -> bool {
+        self.setup.permitted() && self.local_permission()
+    }
+
+    fn local_permission(&self) -> bool {
         self.permission
             .as_ref()
             .is_none_or(|lease| lease.permits_frame())
@@ -50,7 +54,10 @@ impl SubmissionGate {
         queue: &wgpu::Queue,
         work: impl IntoIterator<Item = wgpu::CommandBuffer>,
     ) -> Option<wgpu::SubmissionIndex> {
-        self.permitted().then(|| queue.submit(work))
+        if !self.local_permission() {
+            return None;
+        }
+        self.setup.send(queue, work, false)
     }
 
     /// Queue writes still need a submission after an abandoned recording, as long as
@@ -82,10 +89,15 @@ impl SubmissionGate {
     }
 
     pub(super) fn resume(&mut self, queue: &wgpu::Queue) -> bool {
-        if !self.permitted() {
+        if !self.local_permission() || !self.setup.resume(queue) {
             return false;
         }
         if !self.deferred.is_empty() {
+            // Initialization may just have submitted a batch. It cannot
+            // authorize the separate submission of deferred readbacks.
+            if !self.permitted() {
+                return false;
+            }
             queue.submit(self.deferred.drain(..));
         }
         true
@@ -192,5 +204,55 @@ pub(super) mod staging_flush {
         // Count the attempt before wgpu can silently discard a lost-device submit.
         ATTEMPTS.set(ATTEMPTS.get() + 1);
         queue.submit([]);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::{SubmissionGate, SubmissionLease};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct Permission(Arc<AtomicUsize>);
+
+    impl SubmissionLease for Permission {
+        fn permits_frame(&self) -> bool {
+            self.0
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                    left.checked_sub(1)
+                })
+                .is_ok()
+        }
+
+        fn with_entry(&self, record: &mut dyn FnMut(&dyn Fn() -> bool)) {
+            if self.permits_frame() {
+                record(&|| self.permits_frame());
+            }
+        }
+    }
+
+    #[test]
+    fn permission_can_end_between_initialization_and_deferred_readback() {
+        let (device, queue) = thrum_test_support::device_without_gpu();
+        let encoder = || device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let remaining = Arc::new(AtomicUsize::new(0));
+        let mut site = crate::device::PipelineDevice::mint(&device, 1);
+        site.bind_setup(Permission(Arc::clone(&remaining)));
+        let mut gate = SubmissionGate::for_site(&site);
+        assert!(site.initialize(&queue, [encoder().finish()]).is_none());
+        gate.resolve(&queue, encoder());
+        assert_eq!(gate.deferred.len(), 1);
+        remaining.store(1, Ordering::Release);
+        assert!(!gate.resume(&queue), "only initialization was allowed");
+        assert_eq!(
+            gate.deferred.len(),
+            1,
+            "readback waits for the next permission"
+        );
+        remaining.store(2, Ordering::Release);
+        assert!(gate.resume(&queue));
+        assert!(gate.deferred.is_empty());
     }
 }

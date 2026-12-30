@@ -37,11 +37,22 @@ impl<G: MobileGame> Owner<G> {
             return Ok(None);
         }
         let origin = Instant::now();
+        // A vetoed preparation must not leave its pending uploads in the
+        // live scene. Only a published candidate can resume them.
+        let capabilities = gpu
+            .host
+            .device_capabilities()
+            .clone()
+            .with_submission_lease(ForegroundLease {
+                lease: Arc::clone(&self.lease),
+                request_epoch: Arc::clone(&gpu.request_epoch),
+                background: Arc::clone(&self.signals.background),
+            });
         let candidate = pollster::block_on(self.game.prepare(
             PrepareGpu {
                 device: &gpu.device,
                 queue: &gpu.queue,
-                capabilities: gpu.host.device_capabilities(),
+                capabilities: &capabilities,
                 surface: SurfaceProfile {
                     format: gpu.format,
                     extent,
@@ -55,13 +66,8 @@ impl<G: MobileGame> Owner<G> {
         if background() || gpu.watch.is_lost() || !self.lease.is_current(epoch) {
             return Ok(None);
         }
-        let (mut candidate, presentation, ready) =
+        let (candidate, presentation, ready) =
             SceneReady::split(candidate.map_err(|error| error.to_string())?, origin);
-        candidate.set_submission_lease(Box::new(ForegroundLease {
-            lease: Arc::clone(&self.lease),
-            request_epoch: Arc::clone(&gpu.request_epoch),
-            background: Arc::clone(&self.signals.background),
-        }));
         // Publish at a live lease without holding it across preparation or
         // stopping the old world lane.
         let mut candidate = Some(candidate);

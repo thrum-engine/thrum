@@ -161,8 +161,13 @@ impl PreparedScene {
         prepared.set_contribution_passes(passes);
         self.slots = prepare_slots(&self.prepared, queue, extent, presenter.into())?;
         self.bind_presenter(presenter)?;
-        if !candidate.initialization.is_empty() {
-            let submission = queue.submit(std::mem::take(&mut candidate.initialization));
+        if !candidate.initialization.is_empty()
+            && let Some(submission) = self
+                .prepared
+                .capabilities()
+                .site()
+                .initialize(queue, std::mem::take(&mut candidate.initialization))
+        {
             self.prepared
                 .capabilities()
                 .device()
