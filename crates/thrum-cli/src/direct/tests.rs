@@ -477,3 +477,78 @@ fn the_watcher_and_compiler_follow_conditional_paths_and_inline_directories() {
         assert!(!watched.contains(&path.join("platform.rs")));
     });
 }
+
+#[test]
+fn the_watcher_and_compiler_follow_named_includes_and_docs_together() {
+    let root = Folder::new("include-names");
+    let rustc = root.0.join("rustc");
+    fs::write(&rustc, "").unwrap();
+    with_game(&root.0, &rustc, &root.0, |cargo| {
+        let path = root.0.join("tides/src");
+        fs::write(
+            path.join("lib.rs"),
+            r#"
+           use std::{include_str as note, include_bytes as map};
+           use std::include as pages;
+           #[doc=note!("port")]
+           pub mod harbour {}
+           #[cfg_attr(any(),doc=include_str!("other"))]
+           #[cfg_attr(all(),cfg_attr(all(),doc=include_str!("wind")))]
+           pub mod surface;
+           const DRAW: &[u8]=map!("atlas");
+           const RAW:&str=r#include_str!("raw");
+           const MARK:&str=include_str!(stringify!(anchor));
+           const ZONE:&str=concat!(note!("zone"),"!");
+           pages!("bank.rs");
+        "#,
+        )
+        .unwrap();
+        fs::write(path.join("surface.rs"), "").unwrap();
+        fs::write(
+            path.join("bank.rs"),
+            r#"const C:&str=include_str!("bank");"#,
+        )
+        .unwrap();
+        let used = ["port", "wind", "atlas", "raw", "anchor", "zone", "bank"];
+        for file in used.into_iter().chain(["other"]) {
+            fs::write(path.join(file), "A").unwrap();
+        }
+        let watched = super::Sources::new(cargo, true).unwrap().files();
+        let inputs = || Inputs::read(cargo, cargo.directory, None, &[]).unwrap();
+        for file in used.into_iter().chain(["other"]) {
+            let name = path.join(file);
+            let before = inputs();
+            fs::write(&name, "B").unwrap();
+            assert_eq!(
+                watched.contains(&name),
+                used.contains(&file),
+                "watching {file}"
+            );
+            assert!(before.1, "an understood expression can reuse a command");
+            assert_eq!(before != inputs(), used.contains(&file), "hashing {file}");
+        }
+    });
+}
+
+#[test]
+fn a_generated_path_dependency_returns_command_selection_to_cargo() {
+    let root = Folder::new("generated-modules");
+    let rustc = root.0.join("rustc");
+    fs::write(&rustc, "").unwrap();
+    with_game(&root.0, &rustc, &root.0, |cargo| {
+        let path = root.0.join("tides/src");
+        fs::write(
+            path.join("lib.rs"),
+            r"
+            macro_rules! ports { ($($p:ident),*)=> {$(pub mod $p;)*} }
+            ports!(bank,reef);
+        ",
+        )
+        .unwrap();
+        for file in ["bank.rs", "reef.rs"] {
+            fs::write(path.join(file), "pub fn chart(){}").unwrap();
+        }
+        let inputs = Inputs::read(cargo, cargo.directory, None, &[]).unwrap();
+        assert!(!inputs.1, "the expander decides which modules to read");
+    });
+}

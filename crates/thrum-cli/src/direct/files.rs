@@ -9,7 +9,9 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
-use syn::{Expr, Lit, Meta, Token, punctuated::Punctuated, visit::Visit};
+use syn::{Expr, Meta, Token, punctuated::Punctuated, visit::Visit};
+mod names;
+use names::{Include, Names, literal};
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct Sources(Vec<Root>);
@@ -161,15 +163,24 @@ impl Scan<'_> {
             self.complete = false;
             return;
         }
+        let parsed = syn::parse_file(body);
+        let mut names = Names::default();
+        if body.contains("use")
+            && body.contains("include")
+            && let Ok(file) = &parsed
+        {
+            names.visit_file(file);
+        }
         let mut visitor = Edges {
             scan: self,
             root,
+            names: &names,
             file: path,
             modules,
             beside: path.parent().unwrap_or(modules),
             web,
         };
-        if let Ok(file) = syn::parse_file(body) {
+        if let Ok(file) = parsed {
             visitor.visit_file(&file);
         } else if let Ok(expr) = syn::parse_str::<Expr>(body) {
             visitor.visit_expr(&expr);
@@ -184,6 +195,7 @@ struct Edges<'a, 'h> {
     scan: &'a mut Scan<'h>,
     root: &'a Root,
     file: &'a Path,
+    names: &'a Names,
     modules: &'a Path,
     // At file scope #[path] is relative to the file. Inside an inline
     // module it is relative to that module's directory. Includes always
@@ -198,16 +210,16 @@ struct ModulePaths {
     selected: bool,
 }
 
-impl ModulePaths {
+impl Edges<'_, '_> {
     // When a feature or a custom cfg is unknown, visit both alternatives.
     // A definite #[path] rules out the implicit mod.rs and name.rs.
-    fn collect(&mut self, attr: &Meta, root: &Root, web: bool, certain: bool) -> Option<()> {
+    fn attribute(&mut self, attr: &Meta, paths: &mut ModulePaths, certain: bool) -> Option<()> {
         if attr.path().is_ident("path") {
             let Meta::NameValue(pair) = attr else {
                 return None;
             };
-            self.paths.insert(literal(&pair.value, root)?);
-            self.selected |= certain;
+            paths.paths.insert(literal(&pair.value, self.root)?);
+            paths.selected |= certain;
         } else if attr.path().is_ident("cfg_attr") {
             let Meta::List(args) = attr else {
                 return None;
@@ -216,18 +228,19 @@ impl ModulePaths {
                 .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
                 .ok()?
                 .into_iter();
-            let enabled = resolution::enabled(&args.next()?, web);
+            let enabled = resolution::enabled(&args.next()?, self.web);
             if enabled != Some(false) {
                 for arg in args {
-                    self.collect(&arg, root, web, certain && enabled == Some(true))?;
+                    self.attribute(&arg, paths, certain && enabled == Some(true))?;
                 }
             }
+        } else {
+            // A doc on a module can itself read a file.
+            self.visit_meta(attr);
         }
         Some(())
     }
-}
 
-impl Edges<'_, '_> {
     fn child(&mut self, item: &syn::ItemMod, explicit: Option<&str>) {
         let name = item.ident.to_string();
         let name = name.trim_start_matches("r#");
@@ -241,6 +254,7 @@ impl Edges<'_, '_> {
                 scan: &mut *self.scan,
                 root: self.root,
                 file: self.file,
+                names: self.names,
             };
             for inner in items {
                 nested.visit_item(inner);
@@ -270,14 +284,26 @@ impl Edges<'_, '_> {
 
     fn nested(&mut self, stream: proc_macro2::TokenStream) {
         use proc_macro2::{TokenStream, TokenTree};
-        let tokens: Vec<_> = stream.into_iter().collect();
+        let tokens: Vec<_> = stream.clone().into_iter().collect();
+        if tokens
+            .iter()
+            .any(|token| matches!(token, TokenTree::Ident(name) if name=="mod"))
+        {
+            // A macro can choose a different name or directory at expansion.
+            // Keep watching any literal children, but leave reuse to Cargo.
+            self.scan.complete = false;
+            if let Ok(file) = syn::parse2::<syn::File>(stream) {
+                self.visit_file(&file);
+                return;
+            }
+        }
         for (i, token) in tokens.iter().enumerate() {
             let TokenTree::Group(group) = token else {
                 continue;
             };
             if i >= 2
                 && let TokenTree::Ident(name) = &tokens[i - 2]
-                && (name == "include_bytes" || name == "include_str" || name == "include")
+                && self.names.lookup(name).is_some()
                 && let TokenTree::Punct(bang) = &tokens[i - 1]
                 && bang.as_char() == '!'
             {
@@ -294,6 +320,15 @@ impl Edges<'_, '_> {
 }
 
 impl<'s> Visit<'s> for Edges<'_, '_> {
+    fn visit_attribute(&mut self, attr: &'s syn::Attribute) {
+        if self
+            .attribute(&attr.meta, &mut ModulePaths::default(), true)
+            .is_none()
+        {
+            self.scan.complete = false;
+        }
+    }
+
     fn visit_item_mod(&mut self, item: &'s syn::ItemMod) {
         if !self.root.direct
             && item.attrs.iter().any(|attr| {
@@ -307,10 +342,7 @@ impl<'s> Visit<'s> for Edges<'_, '_> {
         }
         let mut paths = ModulePaths::default();
         for attr in &item.attrs {
-            if paths
-                .collect(&attr.meta, self.root, self.web, true)
-                .is_none()
-            {
+            if self.attribute(&attr.meta, &mut paths, true).is_none() {
                 self.scan.complete = false;
             }
         }
@@ -326,12 +358,11 @@ impl<'s> Visit<'s> for Edges<'_, '_> {
         let Some(name) = mac.path.segments.last() else {
             return;
         };
-        let include = name.ident == "include";
-        if !include && name.ident != "include_bytes" && name.ident != "include_str" {
+        let Some(include) = self.names.lookup(&name.ident) else {
             // A game often embeds art via another macro, e.g. scenery!(include_bytes!(...)).
             self.nested(mac.tokens.clone());
             return;
-        }
+        };
         let args = mac.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated);
         let Some(name) = args
             .ok()
@@ -341,7 +372,7 @@ impl<'s> Visit<'s> for Edges<'_, '_> {
             return;
         };
         let path = self.file.parent().unwrap_or(self.modules).join(name);
-        if include {
+        if include == Include::Source {
             self.scan.module(
                 self.root,
                 &path,
@@ -351,30 +382,5 @@ impl<'s> Visit<'s> for Edges<'_, '_> {
         } else {
             self.scan.read(&path, true);
         }
-    }
-}
-
-fn literal(expr: &Expr, root: &Root) -> Option<String> {
-    match expr {
-        Expr::Lit(expression) => match &expression.lit {
-            Lit::Str(value) => Some(value.value()),
-            _ => None,
-        },
-        Expr::Macro(expr) if expr.mac.path.is_ident("concat") => {
-            let parts = expr
-                .mac
-                .parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated)
-                .ok()?;
-            parts.iter().map(|part| literal(part, root)).collect()
-        }
-        Expr::Macro(expr) if expr.mac.path.is_ident("env") => {
-            let key = expr.mac.parse_body::<syn::LitStr>().ok()?.value();
-            match key.as_str() {
-                "CARGO_MANIFEST_DIR" => Some(root.manifest.parent()?.to_str()?.to_owned()),
-                "CARGO_MANIFEST_PATH" => Some(root.manifest.to_str()?.to_owned()),
-                _ => None,
-            }
-        }
-        _ => None,
     }
 }
