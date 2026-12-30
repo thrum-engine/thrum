@@ -6,6 +6,54 @@ use std::sync::{Arc, Mutex};
 
 use crate::device::PipelineDevice;
 
+/// A scene and its detached mesh copy share the same optional observation.
+/// Retaining unobserved meshes must not turn measurement on during a rebuild.
+#[derive(Clone, Default)]
+pub(crate) struct BuildObservation(Option<RayBuildProbe>);
+
+impl BuildObservation {
+    pub(crate) fn retain_or_begin(
+        retained: Option<&Self>,
+        requested: bool,
+        device: &PipelineDevice,
+    ) -> Self {
+        if let Some(retained) = retained {
+            return retained.clone();
+        }
+        let mut observation = Self::default();
+        if requested {
+            let _ = observation.enable(device);
+        }
+        observation
+    }
+
+    pub(crate) fn enable(&mut self, device: &PipelineDevice) -> Option<&RayBuildProbe> {
+        if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+            return None;
+        }
+        Some(self.0.get_or_insert_with(|| RayBuildProbe::new(device)))
+    }
+
+    pub(crate) fn current(&self) -> Option<RayBuildProbe> {
+        self.0.clone()
+    }
+
+    /// The caller records a single batch itself when observation is off.
+    pub(crate) fn record(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        builds: &[wgpu::BlasBuildEntry<'_>],
+    ) -> bool {
+        let Some(probe) = &self.0 else {
+            return false;
+        };
+        for (index, build) in builds.iter().enumerate() {
+            probe.encode(encoder, format!("arena mesh {index}"), build);
+        }
+        true
+    }
+}
+
 /// Opt-in observer for mesh structure builds recorded on one device.
 #[derive(Clone)]
 pub struct RayBuildProbe(Arc<Probe>);
@@ -54,7 +102,7 @@ impl RayBuildSample {
 }
 
 impl RayBuildProbe {
-    pub(super) fn new(device: &PipelineDevice) -> Self {
+    fn new(device: &PipelineDevice) -> Self {
         let _transition = device.transition("ray-mesh-build-probe");
         let shader = crate::features::programs::Shader::RayBuild
             .compile(device, "ray mesh timestamp marker");

@@ -71,9 +71,16 @@ impl PreparedRenderer {
         if let Some(scene) = self.three_d() {
             frame.aerial_age = scene.aerial_age();
             frame.chart_update = scene.pending_chart_update();
-            frame.chart_position = scene.pending_chart_position();
-            frame.chart_change = scene.pending_chart_change();
+            self.refresh_chart(frame);
         }
+    }
+
+    /// The chart may have changed during encoding. Keep age and update intent
+    /// sampled before the first pass, and refresh only the recorded values.
+    pub(crate) fn refresh_chart(&self, frame: &mut GovernorFrame) {
+        let scene = self.three_d();
+        frame.chart_position = scene.and_then(PreparedSynthetic::pending_chart_position);
+        frame.chart_change = scene.and_then(PreparedSynthetic::pending_chart_change);
     }
 
     pub(crate) fn commit_quality(&mut self) {

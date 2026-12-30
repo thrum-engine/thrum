@@ -2,6 +2,10 @@
 //! records only the placements that can be traced by its provider.
 use crate::synthetic::{RayMotion, RayNormals, RayShape};
 
+#[cfg(all(feature = "creation-counters", target_os = "macos"))]
+pub(crate) mod build_probe;
+pub(crate) mod structure;
+
 /// Ray instance mask bit 0: casts shadows (Sun and lamps).
 pub const RAY_MASK_CAST_SHADOW: u8 = 0b001;
 /// Ray instance mask bit 1: occludes traced ambient light.

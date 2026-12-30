@@ -143,7 +143,8 @@ fn metal_native_detached_extent_preparation_admission_and_overlap() {
             }))
             .unwrap();
         let mut candidate = worker.join().unwrap().unwrap();
-        let new_bytes = candidate.scene.as_ref().unwrap().slots[0]
+        let new_bytes = candidate
+            .first_slot()
             .target
             .require_3d()
             .expect("3D target")

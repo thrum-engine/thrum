@@ -14,7 +14,6 @@ use crate::contribution::{ContributionPasses, FeatureEntry};
 use crate::runtime_host::renderer::{FrameTarget, PreparedRenderer};
 use crate::{
     capabilities::DeviceContext,
-    capabilities::culling::{CullMode, CullingReason, CullingSelection},
     error::RenderError,
     extract::{ExtractReport, RenderExtractor, SourceTick},
     history::{RenderViewId, ViewDiscontinuity},
@@ -24,10 +23,7 @@ use crate::{
         native::NativeFrame,
         readback::{CaptureSource, PixelReadback},
     },
-    synthetic::{
-        FrameLighting, OffscreenTarget, PreparedSynthetic, SceneApplyReport, SyntheticScene,
-        SyntheticView, ViewStorage,
-    },
+    synthetic::{FrameLighting, OffscreenTarget, SceneApplyReport, SyntheticScene, SyntheticView},
     timing::{FrameCounters, TimingFrame, TimingStats},
 };
 use thrum_core::sim::{WorldAdvance, WorldPublication};
@@ -105,6 +101,8 @@ pub use creation::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
+pub use crate::runtime_host::visual::{PreparedVisual, VisualPrepareInputs};
+#[cfg(not(target_arch = "wasm32"))]
 pub use extent::detached::{ExtentPrepareInputs, PreparedExtent};
 #[cfg(not(target_arch = "wasm32"))]
 pub use extent_transition::{ExtentRequest, ExtentTransition};
@@ -115,8 +113,6 @@ pub use submitted_capture::{SubmittedExposure, SubmittedImage};
 pub use surface_switch::SurfaceLease;
 pub use surface_switch::{SurfaceSwitch, SurfaceSwitchOutcome, SurfaceSwitchRecord};
 pub use together::{CompileTogether, compile_together};
-#[cfg(not(target_arch = "wasm32"))]
-pub use visual::{PreparedVisual, VisualPrepareInputs};
 pub use world::{FrameWorld, IdleReadiness, PresentationActivity};
 
 use crate::device::GPU_WAIT;
@@ -256,8 +252,7 @@ struct StillPicture {
 
 struct ParkedView {
     view: RenderView,
-    scene: Option<Box<ViewStorage>>,
-    features: crate::contribution::FeatureView,
+    camera: crate::runtime_host::camera::ParkedCamera,
 }
 
 struct MonitorViews {
@@ -368,7 +363,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Install before attaching a contribution whose builds should be observed.
     #[cfg(all(feature = "creation-counters", target_os = "macos"))]
     #[must_use]
-    pub fn observe_ray_mesh_builds(&mut self) -> Option<crate::synthetic::RayBuildProbe> {
+    pub fn observe_ray_mesh_builds(
+        &mut self,
+    ) -> Option<crate::features::rays::build_probe::RayBuildProbe> {
         match &mut self.prepared {
             PreparedRenderer::ThreeD(scene) => scene.observe_ray_mesh_builds(),
             PreparedRenderer::TwoD(_) => None,
@@ -378,7 +375,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Inspect the actual scene structure from the latest recording.
     #[cfg(all(feature = "creation-counters", target_os = "macos"))]
     #[must_use]
-    pub fn ray_structure_instances(&self) -> Option<Vec<crate::synthetic::RayStructureInstance>> {
+    pub fn ray_structure_instances(
+        &self,
+    ) -> Option<Vec<crate::features::rays::structure::RayStructureInstance>> {
         self.prepared.three_d()?.ray_structure_instances()
     }
 
@@ -1122,38 +1121,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         Ok(())
     }
 
-    /// Copy presentation inputs once for an asynchronous visual preparation.
-    /// This copies the finite scene only on accepted edits, never on ticks.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn visual_prepare_inputs(&self) -> VisualPrepareInputs {
-        let prepared = self.prepared.three_d();
-        VisualPrepareInputs {
-            interface_inputs: self.interface_inputs(),
-            queue: self.queue.clone(),
-            capabilities: self.prepared.capabilities().clone(),
-            scene: self.scene.clone(),
-            retained_ray_meshes: prepared.and_then(PreparedSynthetic::retained_ray_meshes),
-            destination: self.destination(),
-            contribution_passes: prepared.map_or_else(
-                ContributionPasses::default,
-                PreparedSynthetic::contribution_passes,
-            ),
-            contribution_owners: prepared
-                .map_or_else(crate::timing::ContributionOwners::default, |scene| {
-                    scene.contribution_owners().clone()
-                }),
-            effect_graph: prepared
-                .map_or_else(crate::contribution::EffectGraph::default, |scene| {
-                    scene.effect_graph().clone()
-                }),
-            render_extent: self.active.render_extent,
-            owner: Arc::clone(&self.visual_owner),
-            creations: self.creations.detach(),
-            kind: self.scene_kind(),
-            refuses_rays: self.refuses_rays(),
-        }
-    }
-
     /// The native render lane extracts the current publication itself, without
     /// waiting for a world update.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1169,106 +1136,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub fn has_current_scene_for_display(&self) -> bool {
         self.active.last_view_source == Some(self.world.source())
             && self.admissible_slot().is_some()
-    }
-
-    /// Select a fully prepared cooked view at a GPU-safe extraction barrier.
-    /// `false` retains the candidate for retry while older packets are live.
-    ///
-    /// # Errors
-    ///
-    /// Returns a binding, upload or failed Maps retry without replacing the active view.
-    ///
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn publish_visual(&mut self, candidate: &mut PreparedVisual) -> Result<bool, FrameError> {
-        if !Arc::ptr_eq(&candidate.owner, &self.visual_owner) {
-            return Err(FrameError::InvalidState(
-                "stale or foreign visual candidate",
-            ));
-        }
-        self.poll_gpu()?;
-        if self.pending_frames() != 0 {
-            return Ok(false);
-        }
-        let creations = self.creations.clone();
-        let _region = creations.region(CreationPhase::Transition, "publish-visual");
-        let selection = candidate
-            .scene
-            .as_ref()
-            .ok_or(FrameError::InvalidState(
-                "visual candidate already published",
-            ))?
-            .prepared
-            .require_3d()?
-            .ray_structure_selection();
-        let queue = self.queue.clone();
-        let extent = candidate
-            .extent
-            .as_ref()
-            .map_or(self.active.render_extent, |(extent, _)| *extent);
-        let frame = self.replacement_frame(extent, Some(candidate.lighting))?;
-        let publication = if prepare::is_candidate_transition(selection) {
-            let detached = candidate.scene.take().ok_or(FrameError::InvalidState(
-                "visual candidate already published",
-            ))?;
-            let capabilities = detached.prepared.capabilities().clone();
-            let exposure = detached.prepared.require_3d()?.fallback_exposure();
-            let presenter = self.presenter.take();
-            let replacement = candidate.extent.as_ref().map(|(_, presenter)| presenter);
-            let staged = self.stage_attached_3d_transition(
-                selection,
-                Some(detached),
-                prepare::TransitionInputs {
-                    capabilities: &capabilities,
-                    queue: &queue,
-                    extent,
-                    presenter: replacement.or(presenter.as_ref()),
-                    frame: &frame,
-                    exposure,
-                },
-            );
-            self.presenter = presenter;
-            prepare::ScenePublication::Candidate(staged?)
-        } else {
-            let scene = candidate.scene.as_mut().ok_or(FrameError::InvalidState(
-                "visual candidate already published",
-            ))?;
-            if candidate.extent.is_none() {
-                scene.bind_presenter(self.presenter.as_ref())?;
-            }
-            let (view, inherit_rows) = self.refresh_replacement(scene, &queue, &frame)?;
-            if inherit_rows {
-                scene
-                    .prepared
-                    .require_3d_mut()?
-                    .commit_mesh_rows(self.prepared.require_3d_mut()?);
-            }
-            prepare::ScenePublication::Legacy(
-                candidate.scene.take().ok_or(FrameError::InvalidState(
-                    "visual candidate already published",
-                ))?,
-                Some(view),
-            )
-        };
-        let contribution_prepared = self.install_scene_publication(publication);
-        self.visual_lighting = Some(candidate.lighting);
-        self.visual_revision = candidate.revision;
-        if let Some((extent, presenter)) = candidate.extent.take() {
-            self.active.render_extent = extent;
-            if self
-                .surface_output_policy
-                .is_some_and(|output| output.output_extent != presenter.extent())
-            {
-                self.surface_output_policy = None;
-            }
-            self.presenter = Some(presenter);
-            self.presenter_generation += 1;
-        }
-        self.reset_replacement_history();
-        self.visual_owner = Arc::new(());
-        if !contribution_prepared {
-            self.rebuild_contribution(crate::features::surface::Rebuild::Replacement);
-        }
-        Ok(true)
     }
 
     fn replacement_frame(
@@ -2114,10 +1981,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             }
             done();
         });
-        let draw_counts = slot
-            .target
-            .three_d()
-            .is_some_and(OffscreenTarget::culling_stats_armed);
+        let draw_counts = slot.target.culling_stats_armed();
         self.creations.frame();
         slot.prepare_submitted_readbacks(
             &self.prepared,

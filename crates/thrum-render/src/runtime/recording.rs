@@ -2,7 +2,7 @@
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use super::NativeFrame;
-use super::{CaptureSource, PreparedSynthetic, RenderViewId};
+use super::{CaptureSource, RenderViewId};
 use super::{
     Clock, CommandRecording, FrameError, FrameTarget, FrameWorld, Instant, PreparedRenderer,
     PreparedSample, RecordedScene, RenderError, RenderWorld, SceneSource, command_recording,
@@ -31,18 +31,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let slot = &mut self.active.slots[slot_index];
         let native = slot
             .target
-            .three_d()
-            .map(|target| {
-                let view = self
-                    .prepared
-                    .three_d()
-                    .and_then(PreparedSynthetic::pending_view)
-                    .unwrap_or(&self.scene.view);
-                target.reserve_native(view)
-            })
-            .transpose()
-            .map_err(FrameError::Render)?
-            .flatten();
+            .reserve_native(&self.prepared, &self.scene.view)?;
         let mut segments = Vec::new();
         if let FrameTarget::ThreeD(target) = &mut slot.target {
             target.arm_culling_stats(
@@ -123,9 +112,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             }));
         }
         if let Some(quality) = &mut prepared.sample.governor {
-            let scene = self.prepared.three_d();
-            quality.chart_position = scene.and_then(PreparedSynthetic::pending_chart_position);
-            quality.chart_change = scene.and_then(PreparedSynthetic::pending_chart_change);
+            self.prepared.refresh_chart(quality);
         }
         let mut capture_slot = capture_slot;
         if let Some(panes) = &self.panes {

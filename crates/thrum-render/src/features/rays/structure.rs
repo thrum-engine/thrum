@@ -1,8 +1,8 @@
 //! Acceleration structure layouts used for dispatch and pipeline preparation.
 /// Bytes of one triangle: a corner and the two sides from it.
-pub(super) const TRIANGLE_BYTES: usize = size_of::<[[f32; 4]; 3]>();
+pub(crate) const TRIANGLE_BYTES: usize = size_of::<[[f32; 4]; 3]>();
 
-pub(super) fn create_tlas(device: &wgpu::Device, capacity: u32) -> wgpu::Tlas {
+pub(crate) fn create_tlas(device: &wgpu::Device, capacity: u32) -> wgpu::Tlas {
     device.create_tlas(&wgpu::CreateTlasDescriptor {
         label: Some("scene ray structure"),
         max_instances: capacity,
@@ -23,4 +23,21 @@ pub struct RayStructureInstance {
     pub transform: [f32; 12],
     /// Ray mask for shadows and ambient occlusion.
     pub mask: u8,
+}
+
+#[cfg(all(feature = "creation-counters", target_os = "macos"))]
+impl RayStructureInstance {
+    pub(crate) fn recorded(tlas: &wgpu::Tlas, mesh_rows: &[u32]) -> Vec<Self> {
+        tlas.get()
+            .iter()
+            .flatten()
+            .zip(mesh_rows)
+            .map(|(instance, &mesh_row)| Self {
+                slot: instance.custom_data,
+                mesh_row,
+                transform: instance.transform,
+                mask: instance.mask,
+            })
+            .collect()
+    }
 }

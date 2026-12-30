@@ -30,8 +30,12 @@ pub(super) mod mesh;
 mod motion;
 pub(super) mod normals;
 mod placements;
-mod structure;
-use structure::create_tlas;
+use crate::features::rays::structure::create_tlas;
+#[cfg(all(feature = "creation-counters", target_os = "macos"))]
+use crate::features::rays::{
+    build_probe::{BuildObservation, RayBuildProbe},
+    structure::RayStructureInstance,
+};
 pub(crate) mod program;
 pub(super) mod radiance;
 pub(super) mod rows;
@@ -151,7 +155,7 @@ pub(super) async fn prepare(
 pub(crate) struct RetainedRayMeshes {
     meshes: Vec<MeshStructure>,
     #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-    probe: Option<RayBuildProbe>,
+    observation: BuildObservation,
 }
 
 /// The lamps, visibility passes and hit table that consume the current structure.
@@ -175,7 +179,7 @@ pub(super) struct SceneStructure {
     state: Mutex<SceneInstances>,
     slots: u32,
     #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-    probe: Option<RayBuildProbe>,
+    observation: BuildObservation,
 }
 
 struct SceneInstances {
@@ -262,13 +266,10 @@ impl SceneStructure {
             }),
             slots,
             #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-            probe: retained.map_or_else(
-                || {
-                    (capabilities.observes_ray_preparation()
-                        && device.features().contains(wgpu::Features::TIMESTAMP_QUERY))
-                    .then(|| RayBuildProbe::new(device))
-                },
-                |retained| retained.probe.clone(),
+            observation: BuildObservation::retain_or_begin(
+                retained.map(|meshes| &meshes.observation),
+                capabilities.observes_ray_preparation(),
+                device,
             ),
         })
     }
@@ -285,10 +286,7 @@ impl SceneStructure {
         builds: &[wgpu::BlasBuildEntry<'_>],
     ) {
         #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-        if let Some(probe) = &self.probe {
-            for (index, build) in builds.iter().enumerate() {
-                probe.encode(encoder, format!("arena mesh {index}"), build);
-            }
+        if self.observation.record(encoder, builds) {
             return;
         }
         #[cfg(not(all(feature = "creation-counters", target_os = "macos")))]
@@ -499,10 +497,7 @@ impl SceneStructure {
             return Ok(());
         }
         #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-        if let Some(probe) = &self.probe {
-            for (index, build) in builds.iter().enumerate() {
-                probe.encode(encoder, format!("arena mesh {index}"), build);
-            }
+        if self.observation.record(encoder, &builds) {
             encoder.build_acceleration_structures([], std::iter::once(tlas));
             return Ok(());
         }
@@ -631,7 +626,7 @@ impl SceneStructure {
         RetainedRayMeshes {
             meshes: arena.mesh_structures().to_vec(),
             #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-            probe: self.probe.clone(),
+            observation: self.observation.clone(),
         }
     }
 }
@@ -673,49 +668,24 @@ pub(super) fn append_graph(
 }
 
 #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-pub use structure::RayStructureInstance;
-#[cfg(all(feature = "creation-counters", target_os = "macos"))]
-mod build_probe;
-#[cfg(all(feature = "creation-counters", target_os = "macos"))]
-pub use build_probe::{RayBuildProbe, RayBuildSample};
-
-#[cfg(all(feature = "creation-counters", target_os = "macos"))]
 impl SceneStructure {
     pub(super) fn observe(
         &mut self,
         device: &crate::device::PipelineDevice,
     ) -> Option<RayBuildProbe> {
-        if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
-            return None;
-        }
-        Some(
-            self.probe
-                .get_or_insert_with(|| RayBuildProbe::new(device))
-                .clone(),
-        )
+        self.observation.enable(device).cloned()
     }
 
     pub(super) fn probe(&self) -> Option<RayBuildProbe> {
-        self.probe.clone()
+        self.observation.current()
     }
 
     pub(super) fn recorded_instances(&self) -> Option<Vec<RayStructureInstance>> {
         let state = self.instances().ok()?;
-        Some(
-            state
-                .tlas
-                .get()
-                .iter()
-                .flatten()
-                .zip(&state.mesh_rows)
-                .map(|(instance, &mesh_row)| RayStructureInstance {
-                    slot: instance.custom_data,
-                    mesh_row,
-                    transform: instance.transform,
-                    mask: instance.mask,
-                })
-                .collect(),
-        )
+        Some(RayStructureInstance::recorded(
+            &state.tlas,
+            &state.mesh_rows,
+        ))
     }
 }
 

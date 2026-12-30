@@ -113,7 +113,12 @@ impl HitRadianceState {
                 vec![
                     binding::storage(0, visibility, true, size_of::<RayNode>() as u64),
                     binding::storage(1, visibility, true, size_of::<RayThing>() as u64),
-                    binding::storage(2, visibility, true, super::structure::TRIANGLE_BYTES as u64),
+                    binding::storage(
+                        2,
+                        visibility,
+                        true,
+                        crate::features::rays::structure::TRIANGLE_BYTES as u64,
+                    ),
                     config(visibility),
                 ]
             }

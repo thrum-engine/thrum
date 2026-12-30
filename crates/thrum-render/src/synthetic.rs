@@ -89,9 +89,12 @@ mod preparation;
 pub(crate) mod probe_volume;
 mod quality;
 pub(crate) mod raytrace;
-pub(crate) use raytrace::RetainedRayMeshes;
 #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-pub use raytrace::{RayBuildProbe, RayBuildSample, RayStructureInstance};
+pub use crate::features::rays::{
+    build_probe::{RayBuildProbe, RayBuildSample},
+    structure::RayStructureInstance,
+};
+pub(crate) use raytrace::RetainedRayMeshes;
 mod readback;
 pub use crate::render_config::scale::RenderScale;
 mod effect_recording;

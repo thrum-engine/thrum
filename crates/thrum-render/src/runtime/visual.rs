@@ -1,163 +1,89 @@
-//! Prepared replacement resources, host-bound until GPU-safe installation.
+//! The frame owner schedules detached builds and chooses the publication barrier.
 
 use super::{
-    FrameError,
-    creation::{CreationPhase, Detached},
-};
-use crate::runtime_host::{
-    prepare::{self, PreparedScene, prepare_scene},
-    targets,
-};
-use crate::{
-    capabilities::DeviceContext,
-    contribution::ContributionPasses,
-    resources::presentation::{SurfacePresenter, SurfaceProfile},
-    synthetic::{FrameLighting, RetainedRayMeshes, SyntheticScene},
+    CreationPhase, FrameError, FrameWorld, PreparedVisual, RenderWorld, SceneSource,
+    VisualPrepareInputs,
 };
 use std::sync::Arc;
 
-/// A detached copy of the scene and executor handles for preparing one cooked
-/// visual generation without borrowing the ticking host.
-pub struct VisualPrepareInputs {
-    pub(super) refuses_rays: bool,
-    pub(super) kind: super::SceneKind,
-    pub(super) interface_inputs: Option<crate::sprite::interface::SpriteInputs>,
-    pub(super) queue: wgpu::Queue,
-    pub(super) capabilities: DeviceContext,
-    pub(super) scene: SyntheticScene,
-    pub(super) retained_ray_meshes: Option<RetainedRayMeshes>,
-    pub(super) destination: targets::Destination,
-    pub(super) contribution_passes: ContributionPasses,
-    pub(super) contribution_owners: crate::timing::ContributionOwners,
-    pub(super) effect_graph: crate::contribution::EffectGraph,
-    pub(super) render_extent: [u32; 2],
-    pub(super) owner: Arc<()>,
-    pub(super) creations: Detached,
-}
-
-/// Prepared product and GPU targets awaiting an extraction-barrier selection.
-/// Keep this value across a busy frame ring and retry publication later.
-pub struct PreparedVisual {
-    pub(super) lighting: FrameLighting,
-    pub(super) revision: Option<[u8; 32]>,
-    pub(super) scene: Option<PreparedScene>,
-    pub(super) owner: Arc<()>,
-    pub(super) extent: Option<([u32; 2], SurfacePresenter)>,
-}
-
-impl VisualPrepareInputs {
-    /// Build a complete presentation generation off the authoritative tick path.
-    /// # Errors
-    /// Returns a GPU preparation fault without affecting the running host.
-    pub async fn prepare(
-        self,
-        lighting: FrameLighting,
-        exposure: f32,
-        revision: Option<[u8; 32]>,
-    ) -> Result<PreparedVisual, FrameError> {
-        Box::pin(self.prepare_bound(lighting, exposure, revision, None)).await
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
+    /// Copy presentation inputs once for an asynchronous visual preparation.
+    /// This copies the finite scene only on accepted edits, never on ticks.
+    pub fn visual_prepare_inputs(&self) -> VisualPrepareInputs {
+        VisualPrepareInputs::retain(
+            &self.prepared,
+            &self.scene,
+            &self.queue,
+            self.interface_inputs(),
+            self.destination(),
+            self.active.render_extent,
+            &self.visual_owner,
+            self.creations.detach(),
+            self.refuses_rays(),
+        )
     }
 
-    async fn prepare_bound(
-        self,
-        lighting: FrameLighting,
-        exposure: f32,
-        revision: Option<[u8; 32]>,
-        surface_profile: Option<SurfaceProfile>,
-    ) -> Result<PreparedVisual, FrameError> {
-        if self.kind == super::SceneKind::TwoD {
-            return Err(FrameError::InvalidState(
-                "2D scene refuses a 3D visual replacement",
-            ));
+    /// Select a fully prepared cooked view at a GPU-safe extraction barrier.
+    /// `false` retains the candidate for retry while older packets are live.
+    ///
+    /// # Errors
+    ///
+    /// Returns a binding, upload or failed Maps retry without replacing the active view.
+    ///
+    pub fn publish_visual(&mut self, candidate: &mut PreparedVisual) -> Result<bool, FrameError> {
+        candidate.validate_owner(&self.visual_owner)?;
+        self.poll_gpu()?;
+        if self.pending_frames() != 0 {
+            return Ok(false);
         }
-        let region = self
-            .creations
-            .region(CreationPhase::Transition, "prepare-visual");
-        let admission = prepare::contribution_admission(
-            self.scene.ray_admission(&self.capabilities),
-            self.refuses_rays,
-        );
-        let failed = |error: &FrameError| self.capabilities.rays_failed(error);
-        let (scene, presenter) =
-            prepare::prepare_3d_transition(admission, failed, async |selection| {
-                prepare::validate_attempt(&self.capabilities, selection, async || {
-                    let (passes, owners, graph) = if prepare::is_candidate_transition(selection) {
-                        (
-                            ContributionPasses::default(),
-                            crate::timing::ContributionOwners::default(),
-                            crate::contribution::EffectGraph::default(),
-                        )
-                    } else {
-                        (
-                            self.contribution_passes,
-                            self.contribution_owners.clone(),
-                            self.effect_graph.clone(),
-                        )
-                    };
-                    let mut scene = prepare_scene(
-                        &self.capabilities,
-                        &self.queue,
-                        &self.scene,
-                        lighting,
-                        exposure,
-                        self.render_extent,
-                        if surface_profile.is_some() {
-                            targets::Destination::surface(true)
-                        } else {
-                            self.destination
-                        },
-                        passes,
-                        owners,
-                        graph,
-                        self.retained_ray_meshes.clone(),
-                        selection,
-                        self.interface_inputs.clone(),
-                    )
-                    .await?;
-                    let presenter = if let Some(profile) = surface_profile {
-                        let presenter = SurfacePresenter::prepare(
-                            &self.capabilities,
-                            self.render_extent,
-                            profile,
-                        )
-                        .await
-                        .map_err(|error| FrameError::gpu("extent presenter", error))?;
-                        scene.bind_presenter(Some(&presenter))?;
-                        Some(presenter)
-                    } else {
-                        None
-                    };
-                    Ok((scene, presenter))
-                })
-                .await
+        let creations = self.creations.clone();
+        let _region = creations.region(CreationPhase::Transition, "publish-visual");
+        let mut accepted = candidate.request(self.active.render_extent)?;
+        let queue = self.queue.clone();
+        let frame = self.replacement_frame(accepted.extent, Some(accepted.lighting))?;
+        let presenter = self.presenter.take();
+        let publication = if accepted.needs_staging() {
+            accepted.stage(
+                presenter.as_ref(),
+                &queue,
+                &frame,
+                |selection, detached, inputs| {
+                    self.stage_attached_3d_transition(selection, Some(detached), inputs)
+                },
+            )
+        } else {
+            accepted.refresh(presenter.as_ref(), |scene| {
+                let (view, inherit_rows) = self.refresh_replacement(scene, &queue, &frame)?;
+                if inherit_rows {
+                    scene
+                        .prepared
+                        .require_3d_mut()?
+                        .commit_mesh_rows(self.prepared.require_3d_mut()?);
+                }
+                Ok(view)
             })
-            .await?;
-        drop(region);
-        Ok(PreparedVisual {
-            lighting,
-            revision,
-            scene: Some(scene),
-            owner: self.owner,
-            extent: presenter.map(|presenter| (self.render_extent, presenter)),
-        })
-    }
-
-    /// Prepare a bounded scene/provider extent replacement on a worker, including
-    /// its presenter. The active host remains usable throughout.
-    /// # Errors
-    /// Refuses invalid extents or GPU preparation without changing the live view.
-    pub async fn prepare_extent(
-        mut self,
-        extent: [u32; 2],
-        mut profile: SurfaceProfile,
-        lighting: FrameLighting,
-        exposure: f32,
-    ) -> Result<PreparedVisual, FrameError> {
-        if extent.contains(&0) {
-            return Err(FrameError::InvalidState("extent must be nonzero"));
+        };
+        self.presenter = presenter;
+        let contribution_prepared = self.install_scene_publication(publication?);
+        let generation = accepted.finish();
+        self.visual_lighting = Some(generation.lighting);
+        self.visual_revision = generation.revision;
+        if let Some((extent, presenter)) = generation.extent {
+            self.active.render_extent = extent;
+            if self
+                .surface_output_policy
+                .is_some_and(|output| output.output_extent != presenter.extent())
+            {
+                self.surface_output_policy = None;
+            }
+            self.presenter = Some(presenter);
+            self.presenter_generation += 1;
         }
-        self.render_extent = extent;
-        profile.extent = extent;
-        Box::pin(self.prepare_bound(lighting, exposure, None, Some(profile))).await
+        self.reset_replacement_history();
+        self.visual_owner = Arc::new(());
+        if !contribution_prepared {
+            self.rebuild_contribution(crate::features::surface::Rebuild::Replacement);
+        }
+        Ok(true)
     }
 }

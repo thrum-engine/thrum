@@ -39,7 +39,7 @@ pub struct SceneSurface<'a> {
     pub(crate) hit_radiance: Option<HitRadianceProducts>,
     /// Optional mesh-build observation for a contended diagnostic capture.
     #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-    pub ray_build_probe: Option<crate::synthetic::RayBuildProbe>,
+    pub ray_build_probe: Option<crate::features::rays::build_probe::RayBuildProbe>,
     /// Prepared pipeline surfaces for all slots, lent only to a contribution
     /// that opts in through [`FeatureCameras::secondary_views_enabled`](crate::contribution::FeatureCameras::secondary_views_enabled).
     pub secondary_surfaces: Vec<SecondarySceneSurface<'a>>,

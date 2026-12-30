@@ -407,7 +407,7 @@ fn four_player_views_submit_one_window_with_distinct_histories() {
             for eye in &views.others {
                 assert_eq!(eye.view.last_submitted_frame_id(), Some(display));
                 assert_eq!(eye.view.extent(), [32, 32]);
-                assert_eq!(eye.view.id(), eye.scene.as_ref().unwrap().id());
+                assert_eq!(Some(eye.view.id()), eye.camera.id());
             }
             assert_eq!(host.active.last_submitted_frame_id(), Some(display));
             if display == 0 {

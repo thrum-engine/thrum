@@ -227,12 +227,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     }
 
     pub(super) fn set_other(&mut self, other: &mut ParkedView, seat: u8) -> Result<(), FrameError> {
-        if let (Some(scene), Some(state)) = (self.prepared.three_d_mut(), other.scene.as_mut()) {
-            scene.exchange_view(state).map_err(FrameError::Render)?;
-        }
-        if let Some(feature) = self.contribution.as_mut() {
-            feature.swap_view(&mut other.features);
-        }
+        other.camera.exchange(
+            other.view.id,
+            &mut self.prepared,
+            self.contribution.as_deref_mut(),
+        )?;
         // Interface rows are written on the same queue as each eye. Its one
         // upload arena can serve every pane, with a different CPU layout.
         if self.active.monitor.is_none() && other.view.monitor.is_none() {
@@ -256,32 +255,17 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         ring: &mut [crate::graph::ViewGraphSlot; super::IN_FLIGHT],
     ) -> Result<ParkedView, FrameError> {
         let extent = viewport.map_or(window, |pane| pane.extent);
-        let mut camera = if let Some(scene) = self.prepared.three_d_mut() {
-            let mut view = Box::new(
-                scene
-                    .prepare_view(id, &self.scene)
-                    .map_err(FrameError::Render)?,
-            );
-            scene.exchange_view(&mut view).map_err(FrameError::Render)?;
-            Some(view)
-        } else {
-            None
-        };
-        // Acquire camera-specific view and environment groups while
-        // the new eye is mounted. Restore the first eye even on error.
-        let features = match (self.prepared.three_d(), self.contribution.as_ref()) {
-            (Some(scene), Some(feature)) => {
-                feature.camera_storage(&scene.scene_surface(&self.queue))
-            }
-            _ => Ok(crate::contribution::FeatureView::default()),
-        };
-        let inputs = targets::TargetPreparation::new(&self.prepared)
-            .shown_on(self.destination().pane(extent));
-        if let (Some(scene), Some(state)) = (self.prepared.three_d_mut(), camera.as_mut()) {
-            scene.exchange_view(state).map_err(FrameError::Render)?;
-        }
-        let targets =
-            inputs.prepare_view(&self.queue, extent, CaptureSource::Sdr, None, None, ring)?;
+        let destination = self.destination();
+        let (camera, targets) = crate::runtime_host::camera::ParkedCamera::prepare(
+            &mut self.prepared,
+            &self.scene,
+            self.contribution.as_deref(),
+            &self.queue,
+            id,
+            extent,
+            destination,
+            ring,
+        )?;
         Ok(ParkedView {
             view: RenderView {
                 id,
@@ -300,8 +284,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 retired_slots: Vec::new(),
                 pick: crate::pick::desk::Desk::default(),
             },
-            scene: camera,
-            features: features?,
+            camera,
         })
     }
 

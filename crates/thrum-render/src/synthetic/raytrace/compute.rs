@@ -17,12 +17,12 @@ use std::sync::{Mutex, PoisonError};
 use glam::{Affine3A, Mat4, Vec3};
 
 use super::radiance::{HitRadianceState, write_config};
-use super::structure::TRIANGLE_BYTES;
 use super::{
     motion::RayMotion,
     rows::{RayRows, transform},
 };
 use crate::error::RenderError;
+use crate::features::rays::structure::TRIANGLE_BYTES;
 use crate::graph::{
     Access, AccessKind, FrameGraph, GraphError, PassBody, PassScope, ResourceDescriptor,
     ResourceId, ResourceScope,

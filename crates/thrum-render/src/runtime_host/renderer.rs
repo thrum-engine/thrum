@@ -90,6 +90,21 @@ pub(crate) enum FrameTarget {
 }
 
 impl FrameTarget {
+    pub(crate) fn reserve_native(
+        &self,
+        prepared: &PreparedRenderer,
+        fallback: &crate::synthetic::SyntheticView,
+    ) -> Result<Option<crate::resources::native::NativeFrame>, FrameError> {
+        let Some(target) = self.three_d() else {
+            return Ok(None);
+        };
+        let view = prepared
+            .three_d()
+            .and_then(PreparedSynthetic::pending_view)
+            .unwrap_or(fallback);
+        target.reserve_native(view).map_err(FrameError::Render)
+    }
+
     pub(crate) fn bind_presenter(
         &mut self,
         prepared: &PreparedRenderer,

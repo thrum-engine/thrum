@@ -4,13 +4,13 @@
 #[cfg(feature = "creation-counters")]
 use super::CreationReport;
 use super::{
-    CullMode, CullingReason, CullingSelection, FrameError, FrameTarget, FrameWorld,
-    OffscreenTarget, PreparedRenderer, PreparedSynthetic, RenderError, RenderWorld, SceneSource,
+    FrameError, FrameTarget, FrameWorld, PreparedRenderer, RenderError, RenderWorld, SceneSource,
 };
 use crate::{
     capabilities::{
         AmbientOcclusionSelection, CameraChainSelection, GlobalIlluminationSelection,
         HitRadianceSelection, RayStructureSelection, ReflectionsSelection, ShadowSelection,
+        culling::{CullMode, CullingSelection},
     },
     graph::CompiledGraph,
     look::ResolvedLook,
@@ -21,113 +21,69 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// The camera culling mode the prepared renderer runs; it survives
     /// surface resize and device replacement.
     pub fn camera_culling(&self) -> CullMode {
-        self.prepared
-            .three_d()
-            .map_or(CullMode::Direct, PreparedSynthetic::camera_culling)
+        self.prepared.camera_culling()
     }
     /// Capability decision belonging to the currently published generation.
     pub fn culling_selection(&self) -> CullingSelection {
-        self.prepared.three_d().map_or(
-            CullingSelection {
-                requested: CullMode::Direct,
-                resolved: CullMode::Direct,
-                reason: CullingReason::NoCameraCulling,
-            },
-            PreparedSynthetic::culling_selection,
-        )
+        self.prepared.culling_selection()
     }
 
     /// Global illumination selected by the live scene generation: what was
     /// asked, what it resolved to and why.
     #[must_use]
     pub fn global_illumination_selection(&self) -> GlobalIlluminationSelection {
-        self.prepared.three_d().map_or_else(
-            GlobalIlluminationSelection::default,
-            PreparedSynthetic::global_illumination_selection,
-        )
+        self.prepared.global_illumination_selection()
     }
 
     /// Camera chain selection resolved when the prepared 3D scene was created.
     #[must_use]
     pub fn camera_chain_selection(&self) -> CameraChainSelection {
-        self.prepared.three_d().map_or_else(
-            CameraChainSelection::default,
-            PreparedSynthetic::camera_chain_selection,
-        )
+        self.prepared.camera_chain_selection()
     }
 
     /// Screen-space reflections selected by the live scene generation: what was
     /// asked and what it resolved to.
     #[must_use]
     pub fn reflections_selection(&self) -> ReflectionsSelection {
-        self.prepared.three_d().map_or_else(
-            ReflectionsSelection::default,
-            PreparedSynthetic::reflections_selection,
-        )
+        self.prepared.reflections_selection()
     }
 
     /// Shadow methods of the Sun and of local lights in the live scene generation.
     #[must_use]
     pub fn shadow_selection(&self) -> ShadowSelection {
-        self.prepared.three_d().map_or_else(
-            ShadowSelection::default,
-            PreparedSynthetic::shadow_selection,
-        )
+        self.prepared.shadow_selection()
     }
 
     /// What the live scene generation's rendering requests became on this device, with the
     /// reason for each fallback.
     #[must_use]
     pub fn resolved_look(&self) -> ResolvedLook {
-        ResolvedLook {
-            reductions: self
-                .prepared
-                .three_d()
-                .map_or_else(Vec::new, PreparedSynthetic::light_reductions),
-            recipe: self.device_capabilities().recipe().ok(),
-            reconstruction: self.reconstruction(),
-            ambient_occlusion: self.ambient_occlusion_selection(),
-            global_illumination: self.global_illumination_selection(),
-            reflections: self.reflections_selection(),
-            shadows: self.shadow_selection(),
-            camera_chain: self.camera_chain_selection(),
-            refusal: self.ray_refusal.clone(),
-        }
+        self.prepared
+            .resolved_look(self.reconstruction(), self.ray_refusal.clone())
     }
 
     /// Rays traced per frame and GPU bytes held by the probe volume, when active.
     #[must_use]
     pub fn probe_volume_stats(&self) -> Option<(u32, u64)> {
-        self.prepared
-            .three_d()
-            .and_then(PreparedSynthetic::probe_volume_stats)
+        self.prepared.probe_volume_stats()
     }
 
     /// Ambient occlusion selected by the live scene generation.
     #[must_use]
     pub fn ambient_occlusion_selection(&self) -> AmbientOcclusionSelection {
-        self.prepared.three_d().map_or_else(
-            AmbientOcclusionSelection::default,
-            PreparedSynthetic::ambient_occlusion_selection,
-        )
+        self.prepared.ambient_occlusion_selection()
     }
 
     /// Requested and resolved ray-structure admission of the active 3D scene.
     #[must_use]
     pub fn ray_structure_selection(&self) -> RayStructureSelection {
-        self.prepared.three_d().map_or(
-            RayStructureSelection::NotRequested,
-            PreparedSynthetic::ray_structure_selection,
-        )
+        self.prepared.ray_structure_selection()
     }
 
     /// Requested and resolved radiance-at-a-hit selection of the active 3D scene.
     #[must_use]
     pub fn hit_radiance_selection(&self) -> HitRadianceSelection {
-        self.prepared.three_d().map_or_else(
-            HitRadianceSelection::default,
-            PreparedSynthetic::hit_radiance_selection,
-        )
+        self.prepared.hit_radiance_selection()
     }
 
     /// Bytes of Sun visibility history shared by this host's active frame slots.
@@ -136,8 +92,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.active
             .slots
             .first()
-            .and_then(|slot| slot.target.three_d())
-            .map_or(0, OffscreenTarget::sun_penumbra_history_bytes)
+            .map_or(0, |slot| slot.target.sun_history_bytes())
     }
 
     /// Number of optional views skipped because all GPU packet slots were held.
@@ -222,20 +177,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub fn memory(&self) -> Vec<crate::memory::MemoryHeld> {
         let mut targets = self.target_tally(false);
         self.making_up.tally(&mut targets);
-        // MetalFX keeps its history inside the framework.
-        let scene = self.prepared.three_d();
-        let hidden = scene
-            .is_some_and(|scene| scene.native.is_some())
-            .then_some("the platform's own reconstruction does not say what it holds");
         let contributed = self
             .contribution
             .as_deref()
             .map_or_default(crate::contribution::FeatureEntry::memory);
-        crate::memory::join(
-            std::iter::once(targets.finish("targets", hidden))
-                .chain(scene.into_iter().flat_map(PreparedSynthetic::memory))
-                .chain(contributed),
-        )
+        self.prepared.join_memory(targets, contributed)
     }
 
     /// Resident bytes of the prepared forward wetness texture, when selected.
@@ -310,24 +256,28 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// [`crate::synthetic::DisplayOverlay::TemporalInputs`] to declare the diagnostic reader.
     #[must_use]
     pub fn submitted_temporal_witness(&self) -> Option<&wgpu::Texture> {
-        self.latest_submitted_target()?.temporal_witness()
+        self.latest_submitted_target()?
+            .three_d()?
+            .temporal_witness()
     }
 
     /// Queue-ordered depth layers of the latest submitted diagnostic frame.
     #[cfg(feature = "creation-counters")]
     #[must_use]
     pub fn submitted_shadow_witness(&self) -> Option<&wgpu::Texture> {
-        self.latest_submitted_target()?.shadow_witness()
+        self.latest_submitted_target()?.three_d()?.shadow_witness()
     }
 
     /// Raw Sun disc ray results from the newest in-flight submitted frame.
     #[cfg(feature = "creation-counters")]
     #[must_use]
     pub fn submitted_sun_disc_witness(&self) -> Option<&wgpu::Texture> {
-        self.latest_submitted_target()?.sun_disc_witness()
+        self.latest_submitted_target()?
+            .three_d()?
+            .sun_disc_witness()
     }
 
-    fn latest_submitted_target(&self) -> Option<&OffscreenTarget> {
+    fn latest_submitted_target(&self) -> Option<&FrameTarget> {
         self.active
             .slots
             .iter()
@@ -336,7 +286,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 Some((sample.submission_order, &slot.target))
             })
             .max_by_key(|(order, _)| *order)
-            .and_then(|(_, target)| target.three_d())
+            .map(|(_, target)| target)
     }
 
     /// Pipeline creation events in this generation, when creation instrumentation is enabled.
