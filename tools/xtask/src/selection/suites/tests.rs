@@ -1,6 +1,15 @@
 use super::*;
 use crate::selection::Package;
 
+impl Selection {
+    pub(crate) fn includes(&self, name: &str) -> bool {
+        match self {
+            Self::All(_) => true,
+            Self::Suites(names) => names.contains(name),
+        }
+    }
+}
+
 #[test]
 fn suite_inputs_follow_imports_and_spelled_filenames_transitively() {
     let dir = std::env::temp_dir().join(format!("xtask-script-inputs-{}", std::process::id()));

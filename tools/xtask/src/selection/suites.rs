@@ -361,6 +361,20 @@ impl Inputs {
     }
 }
 
+/// Every suite in `scripts/`, in filename order.
+fn discover(root: &Path) -> std::io::Result<Vec<String>> {
+    let mut suites = Vec::new();
+    for entry in std::fs::read_dir(root.join("scripts"))? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        let extension = Path::new(&name).extension().and_then(|e| e.to_str());
+        if name.starts_with("test_") && matches!(extension, Some("py" | "mjs")) {
+            suites.push(name);
+        }
+    }
+    suites.sort();
+    Ok(suites)
+}
+
 #[derive(Debug)]
 pub(crate) enum Selection {
     All(String),
@@ -368,11 +382,21 @@ pub(crate) enum Selection {
 }
 
 impl Selection {
-    pub(crate) fn includes(&self, name: &str) -> bool {
-        match self {
-            Self::All(_) => true,
-            Self::Suites(names) => names.contains(name),
+    /// Reuse an exact selection. A second discovery could silently drop a required suite.
+    pub(crate) fn files(&self, root: &Path) -> std::io::Result<Vec<String>> {
+        let Self::Suites(names) = self else {
+            return discover(root);
+        };
+        let scripts = root.join("scripts");
+        for name in names {
+            if !scripts.join(name).is_file() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("selected script suite scripts/{name} is missing"),
+                ));
+            }
         }
+        Ok(names.iter().cloned().collect())
     }
 
     pub(crate) fn report(&self) -> String {
@@ -406,7 +430,7 @@ pub(crate) fn select(
     paths: &[String],
     closures: &Result<Dependencies, String>,
 ) -> Selection {
-    let available = match crate::script_suites::discover(dir) {
+    let available = match discover(dir) {
         Ok(suites) => suites,
         Err(error) => {
             return Selection::All(format!("the script suites cannot be listed: {error}"));
@@ -445,7 +469,7 @@ pub(crate) fn select(
 /// The suites that read one of `paths`, for `./dev quick`. A suite nobody declared inputs for runs
 /// when it, or a script it reaches by name, changed.
 pub(crate) fn select_read(dir: &Path, graph: &Graph, paths: &[String]) -> Selection {
-    let suites = match crate::script_suites::discover(dir) {
+    let suites = match discover(dir) {
         Ok(suites) => suites,
         Err(error) => {
             return Selection::All(format!("the script suites cannot be listed: {error}"));

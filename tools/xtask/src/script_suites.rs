@@ -19,20 +19,6 @@ const SDK_GUIDES: &str = "test_sdk_guides.py";
 /// Suites at a time. They use folders of their own, and a few wait far longer than they compute.
 const SIDE_BY_SIDE: usize = 4;
 
-/// Every suite in `scripts/`, in filename order.
-pub(crate) fn discover(root: &Path) -> std::io::Result<Vec<String>> {
-    let mut suites = Vec::new();
-    for entry in std::fs::read_dir(root.join("scripts"))? {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        let extension = Path::new(&name).extension().and_then(|e| e.to_str());
-        if name.starts_with("test_") && matches!(extension, Some("py" | "mjs")) {
-            suites.push(name);
-        }
-    }
-    suites.sort();
-    Ok(suites)
-}
-
 /// The arguments that run one Python suite. Discovery includes cases after a `__main__` guard.
 fn python_args<'a>(name: &'a str, only: &[&'a str]) -> Vec<&'a str> {
     let mut args = vec!["-m", "unittest", "discover", "-s", "scripts", "-p", name];
@@ -102,9 +88,10 @@ pub(crate) fn run(chosen: &Selection, all: bool) -> TaskResult {
             .output()
             .is_ok_and(|output| output.status.success())
     });
-    let (names, skipped): (Vec<String>, Vec<String>) = discover(Path::new("."))?
+    let (names, skipped): (Vec<String>, Vec<String>) = chosen
+        .files(Path::new("."))?
         .into_iter()
-        .filter(|name| name != SDK_GUIDES && chosen.includes(name))
+        .filter(|name| name != SDK_GUIDES)
         .partition(|name| Path::new(name).extension().is_none_or(|ext| ext != "mjs") || *node);
     for name in skipped {
         writeln!(
@@ -177,6 +164,14 @@ pub(crate) fn run(chosen: &Selection, all: bool) -> TaskResult {
 #[cfg(test)]
 mod tests {
     use super::{jobs, suite};
+
+    #[test]
+    fn a_selected_suite_cannot_disappear_before_the_runner_starts() {
+        let missing = "test_selected_but_removed_before_run.py";
+        let chosen = super::Selection::Suites([missing.to_owned()].into());
+        let error = super::run(&chosen, false).unwrap_err();
+        assert!(error.to_string().contains(missing), "{error}");
+    }
 
     #[test]
     fn grouped_guards_run_exactly_the_chosen_modules() {
