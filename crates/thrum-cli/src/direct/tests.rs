@@ -178,7 +178,7 @@ fn a_compilers_messages_are_told_apart_from_its_failures() {
 
 /// Run `check` for a game in `root/game` that uses another package in `root/tides`, compiled by
 /// `compiler` as `path` finds it.
-fn with_game(root: &Path, compiler: &Path, path: &Path, check: impl FnOnce(&Cargo<'_>)) {
+pub(crate) fn with_game(root: &Path, compiler: &Path, path: &Path, check: impl FnOnce(&Cargo<'_>)) {
     let (game, tides) = (root.join("game"), root.join("tides"));
     fs::create_dir_all(game.join("src")).unwrap();
     fs::create_dir_all(tides.join("src")).unwrap();

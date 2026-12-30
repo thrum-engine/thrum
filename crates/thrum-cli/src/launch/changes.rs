@@ -17,27 +17,19 @@ use serde_json::Value;
 const QUIET: Duration = Duration::from_millis(60);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Stamp {
-    File {
-        modified: Option<SystemTime>,
-        bytes: u64,
-        // A copy or atomic rename can preserve the modification time
-        // and length. Observe the file change without reading every
-        // source file on every idle scan.
-        #[cfg(unix)]
-        changed: (u64, i64, i64),
-    },
-    /// What the catalog lists of a file: a track's layers, or a model's box and clips.
-    Listed(u64),
-    /// What the rules read of a model's file from `src/art.world` while the game runs.
-    World(u64),
+struct Stamp {
+    modified: Option<SystemTime>,
+    bytes: u64,
+    // A copy or atomic rename can preserve the modification time and length.
+    #[cfg(unix)]
+    changed: (u64, i64, i64),
 }
 
 impl Stamp {
     fn file(meta: &fs::Metadata) -> Self {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt as _;
-        Self::File {
+        Self {
             modified: meta.modified().ok(),
             bytes: meta.len(),
             #[cfg(unix)]
@@ -46,7 +38,30 @@ impl Stamp {
     }
 }
 
-type Files = BTreeMap<PathBuf, Stamp>;
+/// One file can be both a compiler input and a live asset. An include in a
+/// dependency can also end in .wgsl without being part of the game's assets.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+struct Readers {
+    compiler: Option<Stamp>,
+    asset: Option<Asset>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Asset {
+    Content(Stamp),
+    Shader(Stamp),
+    Effect(Stamp),
+    Layers(u64),
+    Model(Model),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Model {
+    program: u64,
+    world: u64,
+}
+
+type Files = BTreeMap<PathBuf, Readers>;
 
 /// Stable snapshots of build inputs; cooked outputs and generated catalog are not edit signals.
 pub(super) struct Changes {
@@ -180,7 +195,6 @@ fn snapshot(
 ) -> Result<Files> {
     let mut models = models.borrow_mut();
     let mut source = catalog::files(&base.join("src"))?;
-    let content = catalog::files(&base.join("assets/content"))?;
     let mut manifests = vec![base.join("Cargo.toml"), workspace.join("Cargo.lock")];
     if base != workspace {
         manifests.push(workspace.join("Cargo.toml"));
@@ -198,50 +212,46 @@ fn snapshot(
     for path in source
         .into_iter()
         .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
-        .chain(content)
         .chain(manifests)
         .chain(external.iter().cloned())
     {
         match fs::metadata(&path) {
             Ok(meta) => {
-                files.insert(path, Stamp::file(&meta));
+                files.entry(path).or_default().compiler = Some(Stamp::file(&meta));
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
             Err(error) => return Err(error.into()),
         }
     }
-    // A track's list of layers is part of the catalog: a save that changes it builds and restarts
-    // the game. Any other save of a `Music(..)` file is cooked and heard in the running game.
     let assets = base.join("assets");
+    let content = assets.join("content");
     for path in catalog::files(&assets)? {
-        if catalog::is_shader(&path) || catalog::is_effect(&path) {
-            let meta = fs::metadata(&path)?;
-            files.insert(path, Stamp::file(&meta));
-            continue;
-        }
-        // So are a model's box and clips. A save that keeps both, such as one of a texture, is
-        // cooked and shown in the running game.
-        if catalog::is_model(&path) {
-            if let Some([program, world]) = models.stamp(&assets, &path)? {
-                files.insert(path.join(WORLD), world);
-                files.insert(path, program);
-            }
-            continue;
-        }
-        if path
+        // A model's box and clips or a track's layers affect the catalog.
+        // An ordinary texture edit only needs cooking, unless Rust embeds it.
+        let asset = if catalog::is_shader(&path) {
+            Some(Asset::Shader(Stamp::file(&fs::metadata(&path)?)))
+        } else if catalog::is_effect(&path) {
+            Some(Asset::Effect(Stamp::file(&fs::metadata(&path)?)))
+        } else if catalog::is_model(&path) {
+            models.stamp(&assets, &path)?.map(Asset::Model)
+        } else if path
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.ends_with(".music.ron"))
             && let Ok(text) = fs::read_to_string(&path)
         {
-            files.insert(path, Stamp::Listed(layers_stamp(&text)));
+            Some(Asset::Layers(layers_stamp(&text)))
+        } else if path.starts_with(&content) {
+            Some(Asset::Content(Stamp::file(&fs::metadata(&path)?)))
+        } else {
+            None
+        };
+        if let Some(asset) = asset {
+            files.entry(path).or_default().asset = Some(asset);
         }
     }
     Ok(files)
 }
-
-/// What follows a model's path for what the rules read of it, beside what its program names.
-const WORLD: &str = "world";
 
 /// What the catalog lists of each model, read again only when a file of the model changes.
 #[derive(Default)]
@@ -251,12 +261,12 @@ struct Listed {
     /// The model's file and its external buffers as they were read.
     files: Vec<(PathBuf, Option<Stamp>)>,
     /// What its program names, and what its rules read.
-    stamp: Option<[Stamp; 2]>,
+    stamp: Option<Model>,
 }
 
 impl Models {
     /// A model that cannot be read keeps what it had, for the cooker to report.
-    fn stamp(&mut self, assets: &Path, path: &Path) -> Result<Option<[Stamp; 2]>> {
+    fn stamp(&mut self, assets: &Path, path: &Path) -> Result<Option<Model>> {
         let now = |path: &Path| fs::metadata(path).ok().map(|meta| Stamp::file(&meta));
         let earlier = self.0.get(path);
         if let Some(listed) = earlier
@@ -273,7 +283,10 @@ impl Models {
             }));
             let mut hasher = DefaultHasher::new();
             listed.program.hash(&mut hasher);
-            stamp = Some([Stamp::Listed(hasher.finish()), Stamp::World(listed.world)]);
+            stamp = Some(Model {
+                program: hasher.finish(),
+                world: listed.world,
+            });
         }
         self.0.insert(path.to_owned(), Listed { files, stamp });
         Ok(stamp)
@@ -397,47 +410,57 @@ impl Changes {
         let (mut code, mut content, mut shaders, mut effects) =
             (Sha256::new(), Sha256::new(), Sha256::new(), Sha256::new());
         let mut world = Sha256::new();
-        for (path, stamp) in &files {
-            if let Stamp::World(stamp) = stamp {
-                world.update(path.as_os_str().as_encoded_bytes());
-                world.update(stamp.to_le_bytes());
+        for (path, readers) in &files {
+            let name = path.as_os_str().as_encoded_bytes();
+            let live = match readers.asset {
+                Some(Asset::Content(_)) => Some(&mut content),
+                Some(Asset::Shader(_)) => Some(&mut shaders),
+                Some(Asset::Effect(_)) => Some(&mut effects),
+                Some(Asset::Layers(program) | Asset::Model(Model { program, .. })) => {
+                    program.hash(&mut writes);
+                    code.update(name);
+                    code.update([0]);
+                    code.update(program.to_le_bytes());
+                    fixed.update(program.to_le_bytes());
+                    None
+                }
+                None => None,
+            };
+            if let Some(Asset::Model(model)) = readers.asset {
+                world.update(name);
+                world.update(model.world.to_le_bytes());
+            }
+            if readers.compiler.is_none() && live.is_none() {
                 continue;
             }
-            let digest = if catalog::is_shader(path) {
-                &mut shaders
-            } else if catalog::is_effect(path) {
-                &mut effects
-            } else if path.starts_with(&root) {
-                &mut content
-            } else {
+
+            // Both readers see the same saved bytes, even during another edit.
+            let bytes = fs::read(path)?;
+            let hash = Sha256::digest(&bytes);
+            if let Some(stamp) = readers.compiler {
                 stamp.hash(&mut writes);
-                &mut code
-            };
-            digest.update(path.as_os_str().as_encoded_bytes());
-            digest.update([0]);
-            if let Stamp::Listed(stamp) = stamp {
-                digest.update(stamp.to_le_bytes());
-                fixed.update(stamp.to_le_bytes());
-            } else {
-                let bytes = fs::read(path)?;
-                let hash = Sha256::digest(&bytes);
-                digest.update(hash);
-                let data =
-                    catalog::is_shader(path) || catalog::is_effect(path) || path.starts_with(&root);
-                if !data && (*path == catalog || !path.starts_with(&source)) {
-                    fixed.update(path.as_os_str().as_encoded_bytes());
+                code.update(name);
+                code.update([0]);
+                code.update(hash);
+                if *path == catalog || !path.starts_with(&source) {
+                    fixed.update(name);
                     fixed.update(hash);
                 }
                 if let (Some((manifest, source)), Some(package)) = (&self.rules, &mut package)
                     && (path == manifest || path.starts_with(source))
                 {
-                    package.update(path.as_os_str().as_encoded_bytes());
+                    package.update(name);
                     package.update([0]);
                     package.update(hash);
                     let mut revision = DefaultHasher::new();
                     stamp.hash(&mut revision);
                     package.update(revision.finish().to_le_bytes());
                 }
+            }
+            if let Some(digest) = live {
+                digest.update(name);
+                digest.update([0]);
+                digest.update(hash);
                 if let Some(records) = &mut records
                     && path.starts_with(&root)
                     && path.extension().is_some_and(|ext| ext == "ron")
@@ -480,6 +503,91 @@ mod tests {
     use thrum_cook::demo::{ModelWriter, Part};
 
     #[test]
+    fn compiler_and_live_assets_can_read_the_same_edit() {
+        let home = thrum_test_support::Scratch::new("source-and-content");
+        let compiler = home.join("rustc");
+        fs::write(&compiler, "").unwrap();
+        crate::direct::tests::with_game(home.path(), &compiler, home.path(), |cargo| {
+            let game = cargo.directory;
+            let dependency = home.join("tides/src");
+            fs::create_dir_all(game.join("assets/content")).unwrap();
+            fs::write(
+                game.join("src/lib.rs"),
+                r#"
+                   const BOX:&[u8]=include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/assets/box.glb"));
+                   const SUN:&str=include_str!("sun.wgsl");
+                   const SKY:&str=include_str!(concat!(env!("CARGO_MANIFEST_DIR"),"/assets/sky.wgsl"));
+                   const HUE:&str=include_str!(concat!(env!("CARGO_MANIFEST_DIR"),"/assets/content/hue.ron"));
+                   const FOG:&str=include_str!(concat!(env!("CARGO_MANIFEST_DIR"),"/assets/fog.effect.ron"));
+                "#,
+            ).unwrap();
+            fs::write(
+                dependency.join("lib.rs"),
+                r#"const WATER:&str=include_str!("water.wgsl");"#,
+            )
+            .unwrap();
+            // Code, content, shaders, effects. Some inputs take two paths.
+            let shader = [false, false, true, false];
+            let code = [true, false, false, false];
+            let cases = [
+                (game.join("src/sun.wgsl"), code),
+                (game.join("assets/box.glb"), code),
+                (game.join("assets/plain.glb"), [false; 4]),
+                (dependency.join("water.wgsl"), code),
+                (game.join("assets/sky.wgsl"), [true, false, true, false]),
+                (
+                    game.join("assets/content/hue.ron"),
+                    [true, true, false, false],
+                ),
+                (
+                    game.join("assets/fog.effect.ron"),
+                    [true, false, false, true],
+                ),
+                (game.join("assets/free.wgsl"), shader),
+                (
+                    game.join("assets/content/free.ron"),
+                    [false, true, false, false],
+                ),
+                (
+                    game.join("assets/free.effect.ron"),
+                    [false, false, false, true],
+                ),
+            ];
+            let save = |path: &Path, version: u8| {
+                if catalog::is_model(path) {
+                    let mut model = ModelWriter::default();
+                    let paint = model.texture(4, 4, |_, _| [version, 0, 0, 255]).unwrap();
+                    let material =
+                        json!({"pbrMetallicRoughness":{"baseColorTexture":{"index":paint}}});
+                    let paint = model.material(&material.to_string()).unwrap();
+                    model.part(Part::cuboid([0.0; 3], [1.0; 3]), Some(paint));
+                    model.write_glb(path).unwrap();
+                } else {
+                    fs::write(path, version.to_string()).unwrap();
+                }
+            };
+            for (file, _) in &cases {
+                save(file, 1);
+            }
+            let mut observed = Changes::new(cargo).unwrap();
+            let mut wrong = Vec::new();
+            for (file, expected) in cases {
+                let first = observed.read(false).unwrap();
+                assert_eq!(observed.external.contains(&file), expected[0], "{file:?}");
+                save(&file, 2);
+                let next = observed.read(false).unwrap();
+                let plan = next.since(&first);
+                let actual = [plan.code, plan.content, plan.shaders, plan.effects];
+                if actual != expected {
+                    wrong.push((file.file_name().unwrap().to_owned(), actual, expected));
+                }
+                assert_eq!(next.inputs.game != first.inputs.game, plan.code);
+            }
+            assert!(wrong.is_empty(), "wrong reloads: {wrong:?}");
+        });
+    }
+
+    #[test]
     fn only_a_models_box_and_clips_ask_for_a_build() -> Result<()> {
         let root = thrum_test_support::Scratch::new("model-changes");
         let path = root.join("crate.glb");
@@ -497,7 +605,7 @@ mod tests {
         let first = models.stamp(root.path(), &path)?;
         assert!(first.is_some());
         let level = root.join("yard.level.glb");
-        let place = |at: f32, name: &str| -> Result<[Stamp; 2]> {
+        let place = |at: f32, name: &str| -> Result<Model> {
             let nodes = json!([
                 {"name": "House", "mesh": 0, "translation": [at, 0, 0]},
                 {"name": name},
@@ -508,9 +616,12 @@ mod tests {
             let stamp = Models::default().stamp(root.path(), &level)?;
             Ok(stamp.ok_or("an unreadable level")?)
         };
-        let [program, world] = place(1.0, "Start")?;
+        let Model { program, world } = place(1.0, "Start")?;
         for (at, name) in [(2.0, "Start"), (1.0, "Goal")] {
-            let [next, read] = place(at, name)?;
+            let Model {
+                program: next,
+                world: read,
+            } = place(at, name)?;
             assert!(
                 next == program,
                 "a moved house and a new mark are no program"

@@ -393,4 +393,4 @@ impl<T: Clone> Memory<T> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
