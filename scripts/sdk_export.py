@@ -286,8 +286,7 @@ def mac_app(stack, log, app, folder, profile, env):
     # The exported app compiles nothing; the guard refuses any build inside the lease regardless.
     env = lease_build.guard(env, folder.parent / "lease-builds.jsonl")
     child = stack.enter_context(window_process(log, [
-        # The display stays awake for this window only: a sleeping display stops its frames.
-        "/usr/bin/caffeinate", "-di", "/usr/bin/sandbox-exec", "-f", profile, program,
+        "/usr/bin/sandbox-exec", "-f", profile, program,
         "--thrum-proof-window", folder, "--thrum-slot-directory", folder / "slots",
         "--thrum-window-witness", witness], folder, env, witness))
     ready_window(log, folder, child)
@@ -359,7 +358,6 @@ def mac_web(state, output):
         result["unreachable"] = away
         stack.enter_context(background_launch.native_entry())
         window_env = background_launch.with_lease(env)
-        wake_display(output / "window.log")
         window = folder / "window"
         child = mac_app(stack, output / "mac-app.log", app, window, away["profile"], window_env)
         picture(window, child, output, "mac-lobby", has_text("Play alone"))
@@ -647,7 +645,6 @@ def server_match(state, output, cid):
         stack.enter_context(static_site(state, site, output / "static-server.log"))
         stack.enter_context(background_launch.native_entry())
         window_env = background_launch.with_lease(env)
-        wake_display(output / "window.log")
         window = folder / "window"
         mac = mac_app(stack, output / "mac-app.log", app, window, away["profile"], window_env)
         picture(window, mac, output, "mac-lobby", has_text("Host", "Join"))

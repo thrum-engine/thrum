@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 
 import background_launch
 import lease_build
-from sdk_outside_game import ROOT, capture, capture_matching, installed, key, process, read_json, ready_window, run, wait_for, wake_display, window_process
+from sdk_outside_game import ROOT, capture, capture_matching, installed, key, process, read_json, ready_window, run, wait_for, window_process
 from t2_writer_probe import package as rgba_to_png
 
 EVIDENCE = ROOT / ".evidence/GAME-SDK/WP5"
@@ -47,7 +47,7 @@ def native_process(stack, log, game, env, trace, command, flag_prefix=""):
     slots = trace / "slots"
     slots.mkdir()
     witness = trace / "pid.txt"
-    child = stack.enter_context(window_process(log, ["/usr/bin/caffeinate", "-di", *command,
+    child = stack.enter_context(window_process(log, [*command,
         f"--{flag_prefix}proof-window", trace, f"--{flag_prefix}slot-directory", slots,
         f"--{flag_prefix}window-witness", witness], game, env, witness))
     ready_window(log, trace, child)
@@ -203,7 +203,6 @@ def windowed(tool, game, work, env, output, url):
         host_folder, peer_folder = (work / name for name in ("host-window", "peer-window"))
         host_log = output / "window-host.log"
         host_log.unlink(missing_ok=True)
-        wake_display(host_log)
         # Open the second window before starting the host's recording.
         tools_marker = game / "target/.thrum-tools"
         peer_env = dict(window_env, **peer_target)
@@ -358,7 +357,6 @@ def serve(tool, game, work, env, output, url):
     run(log, ["cargo", "test", "--locked", "--lib", "a_match_that_was_begun"], game,
         dict(env, THRUM_MATCH_TEST_SAVE=str(save)))
     source.write_text(written)
-    wake_display(log)
     builds = output / "lease-builds.jsonl"
     builds.unlink(missing_ok=True)
     guest_binary = work / "mac-guest"

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 
+import background_launch
 from apple_display_proof import all_format, window_arm
 from apple_presentation import mac_binary, read_rows
 from capture_spool import decoded_frames
@@ -116,7 +117,7 @@ def observed(output, binary, env):
                   THRUM_MAC_QUALIFY=str(observer), THRUM_MAC_TAP="on", THRUM_MAC_REPLACE="1",
                   THRUM_V1_FRAMES="380", THRUM_RECIPE="portable")
     with (output / "launch.log").open("w") as log:
-        subprocess.run(["/usr/bin/caffeinate", "-d", "-i", "-u", str(binary)], env=launch,
+        subprocess.run([str(binary)], env=launch,
                        stdout=log, stderr=subprocess.STDOUT, timeout=150, check=True)
 
     surface = table(observer / "surface.tsv")
@@ -158,7 +159,8 @@ def observed(output, binary, env):
 def proof(action, output):
     binary, env = mac_binary(counters=True, crowd=action == "edr-crowd")
     check = {"edr": sprite, "edr-crowd": crowd, "edr-observed": observed}[action]
-    record = check(output, binary, env)
+    with background_launch.native_entry():
+        record = check(output, binary, background_launch.with_lease(env))
     with binary.open("rb") as source:
         record["binary_sha256"] = hashlib.file_digest(source, "sha256").hexdigest()
     return record

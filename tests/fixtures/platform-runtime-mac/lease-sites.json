@@ -98,6 +98,22 @@
       "in_lease": "nothing built"
     },
     {
+      "script": "scripts/render2d_edr.py",
+      "function": "proof",
+      "call": "native_entry",
+      "occurrence": 1,
+      "modes": "edr, edr-crowd, edr-observed",
+      "asserts": "The sprite and crowd windows present the selected SDR or float surface. The observer records both generations of a replaced float surface.",
+      "owner": "RENDER-2D sprite display checks",
+      "needs": [
+        "window",
+        "presentation"
+      ],
+      "outcome": "keeps_lease",
+      "before_lease": "mac_binary builds the selected game and its creation counters before taking a display.",
+      "in_lease": "nothing built"
+    },
+    {
       "script": "scripts/sdk_crowd_match.py",
       "function": "windowed",
       "call": "native_entry",

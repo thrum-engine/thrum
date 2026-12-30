@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 
-from game_ui_status import wake_window_display
+from game_ui_status import launch_console
 from t2_writer_probe import package
 
 EXAMPLE = "tests/crowd-2d-status"
@@ -36,8 +36,8 @@ def verify_mac(root, out, scratch, lease):
 
 
 def mac_windows(root, out, store, exe):
-    before, awake = wake_window_display()
-    require(not awake["display_idle"], "the Mac window console did not wake")
+    before, awake = launch_console()
+    require(not awake["display_idle"], "the Mac window console is asleep")
     env = dict(os.environ, THRUM_ASSET_STORE=str(store))
     steps = [
         {"action": "key", "code": "ArrowRight", "down": True},
@@ -54,7 +54,7 @@ def mac_windows(root, out, store, exe):
 
     def window(name, **settings):
         with (out / f"{name}.log").open("w") as log:
-            subprocess.run(["/usr/bin/caffeinate", "-d", "-i", exe], cwd=root, timeout=120,
+            subprocess.run([exe], cwd=root, timeout=120,
                            check=True, stdout=log, stderr=subprocess.STDOUT,
                            env=dict(env, THRUM_FRAMES="150", **settings))
 

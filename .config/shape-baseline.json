@@ -21,26 +21,14 @@
     "display-wake": {
       "version": 1,
       "files": {
-        "scripts/apple_display_proof.py": 2,
         "scripts/apple_governor_proof.py": 2,
-        "scripts/apple_presentation.py": 2,
+        "scripts/apple_presentation.py": 1,
         "scripts/check_background_windows.py": 8,
-        "scripts/check_water_browser.mjs": 1,
         "scripts/cloud_cadence_capture.py": 2,
-        "scripts/game_sdk_proof.py": 1,
-        "scripts/game_ui_crowd.py": 1,
-        "scripts/game_ui_menu.py": 1,
-        "scripts/game_ui_status.py": 3,
-        "scripts/host_lifecycle.py": 3,
-        "scripts/ray_tracing_proof.py": 2,
+        "scripts/host_lifecycle.py": 2,
         "scripts/render2d_crisp.py": 1,
-        "scripts/render2d_edr.py": 1,
-        "scripts/sdk_crowd_match.py": 1,
-        "scripts/sdk_export.py": 2,
-        "scripts/sdk_invite_match.py": 1,
-        "scripts/sdk_outside_game.py": 3,
-        "scripts/sdk_tools_page.py": 3,
-        "scripts/session_windowed.py": 2
+        "scripts/sdk_export.py": 1,
+        "scripts/sdk_outside_game.py": 2
       }
     },
     "doc-example": {

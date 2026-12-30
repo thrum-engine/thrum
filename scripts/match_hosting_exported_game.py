@@ -44,7 +44,7 @@ import match_hosting_linux as linux
 import sdk_export
 from sdk_export import copy_app, copy_site, game_away, has_text, mac_app, picture, served_requests, static_site, tools_on_path
 from sdk_invite_match import CODE, Browser, chrome_rows, compare, mac_rows, tap
-from sdk_outside_game import ROOT, capture_matching, edit, installed, key, read_json, run, wait_for, wake_display
+from sdk_outside_game import ROOT, capture_matching, edit, installed, key, read_json, run, wait_for
 
 EVIDENCE = ROOT / ".evidence/MATCH-HOSTING/WP3"
 WORK = Path(tempfile.gettempdir()) / "thrum-mh-wp3"
@@ -479,7 +479,6 @@ def play_two_matches(state, output, recipe, identity):
         stack.enter_context(background_launch.native_entry())
         # The exported apps compile nothing: the guard refuses any build inside the lease (as mac_app's does).
         env = lease_build.guard(background_launch.with_lease(state["env"]), players_log(folder))
-        wake_display(output / "window.log")
         players = folder / "players"
         players.mkdir()
 

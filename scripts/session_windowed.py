@@ -76,7 +76,6 @@ class WindowMatch(sockets.Match):
         if env["THRUM_BACKGROUND"] == "1":
             env["THRUM_WINDOW_REPORT"] = str(path)
             self.windows[peer] = sockets.Log(path)
-        # caffeinate is scoped to the complete proof, not another foreground app.
         process = self.process([self.programs[sockets.MAC], *arguments], stderr, env=env)
         self.launches[peer] = process.pid
         return process
@@ -192,8 +191,6 @@ def proof(target, scenario, output, motion, prepared=None):
     provenance = conformance.identity()
     match = WindowMatch(stage / "match", artifacts, 2_000, TICKS, listen=True)
     match.capture = motion
-    subprocess.run(["caffeinate", "-u", "-t", "3"], check=True)
-    display = subprocess.Popen(["caffeinate", "-d", "-i", "-w", str(os.getpid())])
     print(f"Windowed {target} {scenario or 'steady'} in {stage}", flush=True)
     try:
         match.launch_host()
@@ -211,11 +208,7 @@ def proof(target, scenario, output, motion, prepared=None):
                           "children": [process.pid for process, _ in match.processes]}), flush=True)
         raise
     finally:
-        try:
-            match.close()
-        finally:
-            display.terminate()
-            display.wait(timeout=5)
+        match.close()
     row = validate(match, peer, scenario)
     if motion:
         capture = peer.log.events("capture_finished")[-1]

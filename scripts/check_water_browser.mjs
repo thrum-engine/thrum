@@ -1017,7 +1017,7 @@ async function inspectSurf(evaluate,result,frame) {
 
 const log=await fs.open(path.join(output,'command.log'),'w');
 const command=spawn('./dev',['scene',example,'--web'],{env:{...process.env,THRUM_SCENE_OUTPUT:sceneOutput,THRUM_SCENE_WEB_CAPTURE:'1'},stdio:['ignore',log.fd,log.fd],detached:true});
-let chrome,keepAwake,cdp,sid,failure,motionExport;
+let chrome,cdp,sid,failure,motionExport;
 const result={mode,command:`./dev scene ${example} --web`,commit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),target:'chrome-webgpu',extent:[width,height],output,frames:[]};
 result.dirty_diff_sha256=hash(execFileSync('git',['diff','HEAD']));
 result.source_sha256={};
@@ -1046,12 +1046,6 @@ try {
   const wasm=await fs.readFile(path.join(sceneOutput,'web/scene_bg.wasm'));result.wasm=hash(wasm);
   const profile=path.join(output,'chrome-profile');await fs.mkdir(profile);
   const chromeLog=await fs.open(path.join(output,'chrome.log'),'w');
-  if(mode==='under-light'||fullRain||rainMotion){
-    // Even in headless Chrome, a display power transition can interrupt Metal
-    // canvas presentation while this check is switching between fixtures.
-    keepAwake=spawn('/usr/bin/caffeinate',['-d','-i','-u','-w',String(process.pid)],{stdio:'ignore'});
-    await new Promise((resolve,reject)=>{keepAwake.once('spawn',resolve);keepAwake.once('error',reject);});
-  }
   chrome=spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',[`--user-data-dir=${profile}`,'--headless=new','--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--window-size=2560,1600','about:blank'],{stdio:['ignore',chromeLog.fd,chromeLog.fd]});
   const endpoint=await until(async()=>{
     try {
@@ -3075,7 +3069,6 @@ finally{
   cdp?.socket.close();
   if (chrome?.exitCode === null && chrome.signalCode === null) chrome.kill();
   if(motionExport)await motionExport.close();
-  keepAwake?.kill();
   try{process.kill(-command.pid,'SIGTERM');}catch{}await log.close();
   await fs.writeFile(path.join(output,'run.json'),JSON.stringify(result,null,2)+'\n');
 }

@@ -108,7 +108,7 @@ def mac_extent(output, *, window_only=False):
                           THRUM_MAC_EXTENT_PROOF=str(arm), THRUM_MAC_EXTENT_WINDOW=setting)
             if background_launch.display_metadata(launch):
                 launch["THRUM_WINDOW_REPORT"] = str(arm / "window.jsonl")
-            run("/usr/bin/caffeinate", "-d", "-i", "-u", str(binary), env=launch, timeout=90)
+            run(str(binary), env=launch, timeout=90)
             window = json.loads((arm / "window.json").read_text())
             submission = json.loads((arm / "submitted.json").read_text())
             backing = window["backing"]

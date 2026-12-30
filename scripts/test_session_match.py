@@ -7,10 +7,31 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).with_name("session_match.py")
 CHILD_SHIM = Path(__file__).with_name("child_fixture_exec.sh").resolve()
+
+
+class LeasedMatch(unittest.TestCase):
+    def test_a_failed_host_launch_closes_the_match_without_another_display_process(self):
+        # The transport launcher looks up rustc on import. This case starts no peers.
+        with patch.dict(sys.modules, transport_link=object()):
+            import session_windowed
+
+        with (
+            patch.object(session_windowed.conformance, "identity", return_value={}),
+            patch.object(session_windowed, "WindowMatch") as match,
+            patch.object(session_windowed, "subprocess") as processes,
+        ):
+            match.return_value.launch_host.side_effect = RuntimeError("no host")
+            prepared = (Path("stage"), Path("unused"), {}, {})
+            with self.assertRaisesRegex(RuntimeError, "no host"):
+                session_windowed.proof("mac-metal", None, None, False, prepared)
+            match.return_value.close.assert_called_once_with()
+            processes.run.assert_not_called()
+            processes.Popen.assert_not_called()
 
 
 @unittest.skipUnless(os.name == "posix", "the Mac program fixture uses an executable script")

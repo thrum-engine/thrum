@@ -372,21 +372,8 @@ def launch_proof(binary, store):
         ("opt-in-device-retry", {"THRUM_RAY_TRACED_SHADOWS": "on", "THRUM_WINDOW_DEVICE_FAULT": "fail-first-device"}),
         ("no-selection", {}),
     ]
-    # A sleeping panel stops the shared virtual display's display link too, and
-    # a window then never draws (presented=0, display_link_callbacks=0). Hold a
-    # user-activity assertion for these short launches only, and release it as
-    # soon as the last case ends.
-    awake = None
-    if sys.platform == "darwin" and shutil.which("caffeinate"):
-        awake = subprocess.Popen(["caffeinate", "-u", "-t", str(120 * len(cases))])
-
     results = {}
-    try:
-        _launch_cases(binary, base_env, cases, results)
-    finally:
-        if awake is not None:
-            awake.terminate()
-            awake.wait()
+    _launch_cases(binary, base_env, cases, results)
 
     base = results["no-selection"]["fields"]
     assert base["recipe"] == "Ok(Portable)", base

@@ -1,13 +1,15 @@
 """Sprite cost and window proof checks."""
 
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 import gzip
 from io import StringIO
 import json
+import os
 from pathlib import Path
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from render2d import FIXTURES, TARGETS, validate
 from render2d_crisp import occluded_transition
@@ -16,6 +18,50 @@ from render2d_crisp import occluded_transition
 def retained(target):
     with gzip.open(FIXTURES / f"cost-{target}.json.gz", "rt") as receipt:
         return json.load(receipt)
+
+
+class DisplayChoice(unittest.TestCase):
+    def test_build_first_and_pass_one_grant_to_every_edr_check(self):
+        import background_launch
+        import render2d_edr
+
+        with TemporaryDirectory() as working:
+            output = Path(working)
+            binary = output / "game"
+            binary.write_bytes(b"fixture")
+            for action, check in (("edr", "sprite"), ("edr-crowd", "crowd"), ("edr-observed", "observed")):
+                order = []
+
+                def build(*, counters, crowd):
+                    self.assertTrue(counters)
+                    self.assertEqual(crowd, action == "edr-crowd")
+                    order.append("build")
+                    return binary, {"THRUM_RECIPE": "portable"}
+
+                @contextmanager
+                def grant():
+                    order.append("grant")
+                    with patch.dict(os.environ, THRUM_BACKGROUND="1", THRUM_VIRTUAL_DISPLAY_ID="72"):
+                        yield
+                    order.append("release")
+
+                def measure(folder, program, env):
+                    order.append("measure")
+                    self.assertEqual((folder, program), (output, binary))
+                    self.assertEqual(env["THRUM_RECIPE"], "portable")
+                    self.assertEqual(env.get("THRUM_VIRTUAL_DISPLAY_ID"), "72")
+                    return {"case": action}
+
+                with (
+                    self.subTest(action=action),
+                    patch.object(render2d_edr, "mac_binary", build),
+                    patch.object(background_launch, "native_entry", grant),
+                    patch.object(render2d_edr, check, measure),
+                ):
+                    record = render2d_edr.proof(action, output)
+                    self.assertEqual(order, ["build", "grant", "measure", "release"])
+                    self.assertEqual(record["case"], action)
+                    self.assertIn("binary_sha256", record)
 
 
 class CostRecord(unittest.TestCase):

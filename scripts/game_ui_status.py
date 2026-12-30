@@ -69,13 +69,11 @@ def window_console():
     return {**summary, "display_idle": display_idle}
 
 
-def wake_window_display():
+def launch_console():
+    # Keep both observations in the proof. Only the lease manages display power.
     before = window_console()
-    subprocess.run(["/usr/bin/caffeinate", "-u", "-t", "3"], check=True)
-    if window_console()["display_idle"]:
-        subprocess.run(["/usr/bin/pmset", "displaysleepnow"], check=True)
+    if before["display_idle"]:
         time.sleep(3)
-        subprocess.run(["/usr/bin/caffeinate", "-u", "-t", "3"], check=True)
     return before, window_console()
 
 
@@ -88,7 +86,7 @@ def windows(root, destination, scratch, revision, environment):
     target = root / "target/debug"
     game = target / "v1-game"
     oracle = target / "examples" / EXAMPLE
-    console_before, console_at_launch = wake_window_display()
+    console_before, console_at_launch = launch_console()
     (destination / "console.json").write_text(json.dumps({
         "before": console_before, "at_launch": console_at_launch,
     }, indent=2) + "\n")
@@ -111,7 +109,7 @@ def windows(root, destination, scratch, revision, environment):
         else:
             env = background_launch.built_in_display(env)
         with (directory / "run.log").open("wb") as log:
-            subprocess.run(["/usr/bin/caffeinate", "-d", "-i", "-u", game],
+            subprocess.run([game],
                            cwd=root, env=env, check=True, timeout=40, stdout=log, stderr=log)
         window = json.loads((directory / "window.json").read_text())
         if window["points"] != points or window["scale"] != 2 or len(window["insets"]) != 4:

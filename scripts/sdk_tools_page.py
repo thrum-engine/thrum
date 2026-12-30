@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Run the 2,000-entity tools-page proof on the Mac or Chrome."""
 import argparse
-from contextlib import nullcontext
 import json
 from pathlib import Path
 import os
@@ -66,17 +65,13 @@ def game_pid(tool, generation=0):
     return wait_for(child, "native game process", tool)
 
 
-def wake_display(log, sender=None):
-    run(log, ["/usr/bin/caffeinate", "-u", "-t", "3"], ROOT)
-    if sender is None or run(log, [sender, "console"], ROOT).strip() == "awake":
+def require_console(log, sender):
+    # The lease owns display power. Its grant can precede the console update.
+    if run(log, [sender, "console"], ROOT).strip() == "awake":
         return
-    # A user-activity assertion alone can leave this Mac's session idle.
-    # Cycle the display before taking the longer assertion for the run.
-    run(log, ["/usr/bin/pmset", "displaysleepnow"], ROOT)
     time.sleep(3)
-    run(log, ["/usr/bin/caffeinate", "-u", "-t", "3"], ROOT)
     if run(log, [sender, "console"], ROOT).strip() != "awake":
-        raise RuntimeError("The Mac did not return to its console session after waking the display")
+        raise RuntimeError("The Mac console is asleep. The native tools proof needs an active display.")
 
 
 def native_steps(path, keys, initial_frames=1):
@@ -212,11 +207,6 @@ def proof(target, output, folder, keys_only, *, smoke=False):
             THRUM_CHROME_LOG=str(output / "chrome.log"),
         )
     launch_log = output / "game.log"
-    display_hold = nullcontext()
-    if target == "mac-metal":
-        wake_display(log, sender)
-        display_hold = process(launch_log, ["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())],
-                               folder, os.environ)
     builds = output / "lease-builds.jsonl"
     builds.unlink(missing_ok=True)
     native = target == "mac-metal"
@@ -225,9 +215,10 @@ def proof(target, output, folder, keys_only, *, smoke=False):
         lease_build.prebuild([tool, "run", *([] if keys_only else capture_args)], game,
                              env if keys_only else launch_env, builds)
     # Lease a display only now: the tool, the game, its template and the key sender are built.
-    with background_launch.native_entry(existing=not native), display_hold:
+    with background_launch.native_entry(existing=not native):
         env, launch_env = background_launch.with_lease(env), background_launch.with_lease(launch_env)
         if native:
+            require_console(log, sender)
             env, launch_env = lease_build.guard(env, builds), lease_build.guard(launch_env, builds)
         marker = game / "target/.thrum-tools"
         if keys_only:

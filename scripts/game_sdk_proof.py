@@ -16,7 +16,7 @@ import time
 import tomllib
 import uuid
 
-from game_ui_status import wake_window_display
+from game_ui_status import launch_console
 from play_catalog import asset_cooker, cargo_environment
 from repo_check import check_sdk_headless_closure
 
@@ -492,11 +492,11 @@ def window_take(log, name, game, activator):
     output = EVIDENCE / f"window-{name}.log"
     owned = bool(background_launch.display_metadata(environment))
     witness_flag = "--window-pointer-proof" if name == "skylark" else "--window-witness"
-    before, at_launch = wake_window_display()
+    before, at_launch = launch_console()
     with log.open("a") as stream:
-        stream.write(f"{name} console before wake: {before}; at launch: {at_launch}\n")
+        stream.write(f"{name} console before launch: {before}; at launch: {at_launch}\n")
     with output.open("w") as sink:
-        player = subprocess.Popen(["caffeinate", "-d", "-i", "cargo", "play", witness_flag, witness],
+        player = subprocess.Popen(["cargo", "play", witness_flag, witness],
                                   cwd=game, env=environment, stdout=sink, stderr=subprocess.STDOUT,
                                   start_new_session=not owned)
         try:

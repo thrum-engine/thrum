@@ -18,7 +18,7 @@ def window_arm(root, binary, env, name, force, *, frames=40, tap=False):
                   THRUM_MAC_EDR_PROOF=str(arm), THRUM_RECIPE="portable")
     if tap:
         launch["THRUM_MAC_EDR_TAP"] = "1"
-    run("/usr/bin/caffeinate", "-d", "-i", "-u", str(binary), env=launch, timeout=150)
+    run(str(binary), env=launch, timeout=150)
     display = read_rows(arm / "display.jsonl")
     rows = read_rows(arm / "frames.jsonl")
     layers = [row for row in display if "layer_headroom" in row]
@@ -68,7 +68,7 @@ def observe_display_selection(output, binary, env):
         if override is not None:
             launch["THRUM_MAC_EDR"] = override
         with (directory / "launch.log").open("w") as log:
-            subprocess.run(["/usr/bin/caffeinate", "-d", "-i", "-u", str(binary)], cwd=ROOT,
+            subprocess.run([str(binary)], cwd=ROOT,
                            env=launch, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=150)
         report = (directory / "launch.log").read_text()
         match = re.search(r"surface=(\w+) \d+x\d+; presented=2;", report)

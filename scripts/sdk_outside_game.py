@@ -451,7 +451,7 @@ def leased(env, tool, game, *args, builds):
 @contextmanager
 def mac_window(log, tool, env, game, folder, *args):
     witness = folder / "pid.txt"
-    with window_process(log, ["/usr/bin/caffeinate", "-d", "-i", tool, "run", *args,
+    with window_process(log, [tool, "run", *args,
                               "--proof-window", folder, "--window-witness", witness],
                         game, background_launch.environment(env), witness) as player:
         yield player
@@ -482,9 +482,6 @@ def ready_window(log, folder, player, previous=None):
         pid = current_pid(pid_file)
         return pid if pid is not None and pid != previous else None
     pid = wait_for(ready, "native process", timeout=420)
-    # A cold build may finish long after the first wake. Input is delivered by
-    # the proof window's command file, so don't activate the new process.
-    wake_display(log)
     return pid
 
 
@@ -535,7 +532,6 @@ def prove_mac(folder, log):
     make_default(folder, tool, log, env)
     for name in ("first", "second"):
         run(log, [tool, "check"], folder / name, env)
-    wake_display(log)
     game = folder / "first"
     native = EVIDENCE / "native"
     native.mkdir(exist_ok=True)
@@ -722,7 +718,6 @@ def prove_restart(folder, log):
     game = folder / "second"
     add_reward(game)
     run(log, [tool, "check"], game, env)
-    wake_display(log)
     captures = EVIDENCE / "restart"
     captures.mkdir(exist_ok=True)
     for previous in captures.iterdir():

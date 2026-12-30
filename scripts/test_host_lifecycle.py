@@ -12,6 +12,25 @@ from host_lifecycle import simulator
 
 
 class ChromeInputs(unittest.TestCase):
+    def test_headless_chrome_runs_under_the_device_lock_without_a_display_wrapper(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            output = root / 'tmp' / 'prepared'
+            output.mkdir(parents=True)
+            (output / 'revision').write_text('revision\n')
+            argv = ['host_lifecycle.py', 'check', '--prepared', '--target', 'chrome-webgpu', '--output', str(output)]
+            with (
+                patch.object(host_lifecycle, 'ROOT', root),
+                patch.object(sys, 'argv', argv),
+                patch.object(host_lifecycle.subprocess, 'check_output', return_value='revision\n'),
+                patch.object(host_lifecycle.device_lock, 'wrap', return_value=['under-lock']) as wrap,
+                patch.object(host_lifecycle, 'run') as run,
+            ):
+                host_lifecycle.main()
+            wrap.assert_called_once_with('chrome', [sys.executable, host_lifecycle.__file__, 'run-target',
+                                                    '--target', 'chrome-webgpu', '--output', output / 'chrome'])
+            run.assert_called_once_with('under-lock')
+
     def test_prepared_cases_survive_checkout_build_cache_removal(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

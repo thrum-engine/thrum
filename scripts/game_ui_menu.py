@@ -5,7 +5,7 @@ from itertools import groupby
 import re
 import subprocess
 
-from game_ui_status import prepare_store, wake_window_display, window_console
+from game_ui_status import prepare_store, launch_console, window_console
 
 CARDS = [110, 120, 130, 140]
 TICKET = "THRUM-ALPHA-29406-A82EXACL79FTG2OXQ4X65SPPDLX2OUF6KR18PJH5902C01W64NFQVE82NHXQ33DM0-COAST-8432"
@@ -155,7 +155,7 @@ def run_window(command, root, env, witness):
     launch_log = witness.with_name(f"{stem}-launch.json")
     attempts = []
     for attempt in (1, 2):
-        before, awake = wake_window_display()
+        before, awake = launch_console()
         log_path = witness.with_name(f"{stem}-attempt-{attempt}.log")
         with log_path.open("wb") as log:
             result = subprocess.run(command, cwd=root, env=env, timeout=70,
@@ -167,6 +167,7 @@ def run_window(command, root, env, witness):
                           r"display_link_callbacks=0, render_callbacks=0,", output, re.MULTILINE) is not None
             and "the display never asked for a frame" in output
         )
+        # The original field names keep old and new launch records comparable.
         attempts.append({"log": log_path.name, "exit_code": result.returncode,
                          "no_display_callbacks": no_display_callbacks, "before_wake": before,
                          "after_wake": awake, "after_run": window_console()})
@@ -195,7 +196,7 @@ def run(root, destination, scratch, revision, environment, mode, load, digest):
         env = dict(environment, THRUM_SCENE="interface", THRUM_INTERFACE_TEXT="menu",
                    THRUM_FONT_STORE=str(store), THRUM_V1_FRAMES=str(capacity),
                    THRUM_UI_EVENT_SCRIPT=str(steps), THRUM_UI_EVENT_REPORT=str(witness))
-        command = ["/usr/bin/caffeinate", "-d", "-i", "-u", str(binary)]
+        command = [str(binary)]
         if mode == "drops":
             command.extend(["--join-ticket", TICKET])
         before = load()

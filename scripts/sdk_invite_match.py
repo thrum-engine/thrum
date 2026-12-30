@@ -35,7 +35,7 @@ import device_lock
 import background_launch
 import lease_build
 import simulator_lifecycle
-from sdk_outside_game import ROOT, capture_matching, installed, key, process, read_json, ready_window, run, wait_for, wake_display, window_process
+from sdk_outside_game import ROOT, capture_matching, installed, key, process, read_json, ready_window, run, wait_for, window_process
 from t2_writer_probe import package as rgba_to_png
 
 EVIDENCE = ROOT / ".evidence/GAME-SDK/WP26"
@@ -331,7 +331,7 @@ def mac_window(stack, state, log, folder, env, *args):
     (folder / "slots").mkdir()
     witness = folder / "pid.txt"
     recording = folder.with_suffix(".run")
-    child = stack.enter_context(window_process(log, ["/usr/bin/caffeinate", "-di", state["tool"], "run", *args,
+    child = stack.enter_context(window_process(log, [state["tool"], "run", *args,
         "--record", recording,
         "--proof-window", folder, "--slot-directory", folder / "slots", "--window-witness", witness],
         env.get("THRUM_GAME", state["game"]), env, witness))
@@ -469,7 +469,6 @@ def three_target_relay(state, output):
         served = services(stack, state, output)
         stack.enter_context(background_launch.native_entry())
         window_env = lease_build.guard(background_launch.with_lease(env), builds)
-        wake_display(output / "window.log")
         mac_folder = work / "mac-window"
         stack.callback(mac_timeline, mac_folder, output, "mac-window")
         mac = mac_window(stack, state, output / "mac-window.log", mac_folder, window_env)
@@ -620,7 +619,6 @@ def lobby_and_busy(state, output):
                           proxies="127.0.0.1/32", proxy_header="x-forwarded-for", request_ms=300000)
         stack.enter_context(background_launch.native_entry())
         window_env = lease_build.guard(background_launch.with_lease(env), builds)
-        wake_display(output / "window.log")
         host_folder = work / "mac-host"
         mac = mac_window(stack, state, output / "mac-host.log", host_folder, window_env)
         lobby_picture(host_folder, mac, output, "mac-fresh-lobby", "Host", "Join")

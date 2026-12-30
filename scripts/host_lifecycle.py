@@ -171,9 +171,8 @@ def main():
                 keep_awake.terminate()
                 keep_awake.wait()
         if 'chrome-webgpu' in args.target:
-            # Wake the display as well as holding it awake so Chrome can drive visible RAF.
             run(*device_lock.wrap('chrome', [
-                'caffeinate', '-d', '-i', '-u', sys.executable, __file__, 'run-target',
+                sys.executable, __file__, 'run-target',
                 '--target', 'chrome-webgpu', '--output', output / 'chrome']))
         if 'ios-sim' in args.target:
             holder, _ = simulator.admission()
