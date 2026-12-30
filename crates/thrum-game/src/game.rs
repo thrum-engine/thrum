@@ -65,8 +65,6 @@ mod event_tests;
 #[cfg(test)]
 mod wheel_tests;
 #[cfg(feature = "dev")]
-pub(crate) use dev::solid::{Does as SolidDoes, Shape as SolidShape, Thing as SolidThing};
-#[cfg(feature = "dev")]
 pub(crate) use dev::{
     hands::{Hand, Hands},
     stopped::Stopped,

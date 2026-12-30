@@ -186,7 +186,7 @@ impl Parameter {
 pub(crate) struct Signature(
     pub(crate) Vec<Parameter>,
     pub(crate) Vec<crate::input::command::CommandReader>,
-    pub(crate) Vec<crate::runtime::image::ValueReader>,
+    pub(crate) Vec<crate::data::image::ValueReader>,
 );
 
 impl Signature {

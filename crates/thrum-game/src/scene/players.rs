@@ -4,12 +4,12 @@ use crate::{
     Away, Error, PhaseType, Prefab, Result, Spawn,
     rule::{
         Invocation, ReadFunction, Rule, RuleNames, RuleOrigin, RuleOutput, RuleShape,
-        ScheduledFunction, access::Signature, params::ParameterList,
+        ScheduledFunction, params::ParameterList,
     },
     run::edits::Changes,
 };
 
-use super::{Definition, Landing, phase_index};
+use super::{Definition, Landing, SpawnCallback, phase_index};
 
 /// Describe the characters and control functions of a scene.
 ///
@@ -189,20 +189,6 @@ impl PlayerSpawn<()> for Prefab {
     }
 }
 
-/// Prepared character spawn, used by the scene schedule.
-#[doc(hidden)]
-///
-/// ```
-/// use thrum::__derive::{PlayerSpawn, SpawnCallback};
-/// let _spawn: SpawnCallback = (|| ()).prepare();
-/// ```
-pub struct SpawnCallback {
-    pub(super) name: &'static str,
-    pub(super) signature: Signature,
-    pub(super) invoke: Invocation<()>,
-    pub(super) prefab: Option<u128>,
-}
-
 impl SpawnCallback {
     fn new<O: Spawn>(function: Invocation<O>, prefab: Option<u128>) -> Self {
         let Invocation {
@@ -267,7 +253,7 @@ impl SpawnCallback {
         }
     }
 
-    pub(super) fn register(
+    pub(crate) fn register(
         &self,
         names: &mut RuleNames,
         origin: RuleOrigin,

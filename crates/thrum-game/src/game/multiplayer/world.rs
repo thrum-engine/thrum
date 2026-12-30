@@ -15,11 +15,25 @@ use crate::{
     save::params::ScreenSaveRole,
 };
 
+pub(super) fn wire_for(game: &TestGame) -> Wire {
+    let program = game.definition.program();
+    let content = std::sync::Arc::clone(&program.content);
+    Wire::registered(
+        &program.command_readers,
+        game.definition
+            .shared_settings()
+            .iter()
+            .map(|setting| setting.decode),
+        program.lobby_setup.map(|setup| setup.decode),
+        content,
+    )
+}
+
 pub(super) struct MatchWorld {
     pub(super) game: TestGame,
     pub(super) identity: RuleSetIdentity,
     pub(super) limit: usize,
-    pub(super) controller_rules: Option<std::sync::Arc<crate::scene::ControllerRules>>,
+    pub(super) controller_rules: Option<std::sync::Arc<super::prediction::ControllerRules>>,
     pub(super) local_stay: Option<crate::Player>,
     profile_send: Option<ProfileSend>,
     pub(super) guesses: super::ahead::Guesses,
@@ -102,10 +116,7 @@ impl MatchWorld {
     }
 
     pub(super) fn wire(&self) -> Wire {
-        Wire::registered(
-            self.game.definition.program(),
-            self.game.definition.shared_settings(),
-        )
+        wire_for(&self.game)
     }
 
     pub(super) fn new(game: TestGame, identity: RuleSetIdentity, limit: usize, role: Role) -> Self {
@@ -115,7 +126,7 @@ impl MatchWorld {
             .as_ref()
             .and_then(|rules| rules.waits().cloned());
         let controller_rules = controller_rules
-            .filter(crate::scene::ControllerRules::enabled)
+            .filter(super::prediction::ControllerRules::enabled)
             .map(std::sync::Arc::new);
         let mut world = Self {
             game,

@@ -8,6 +8,7 @@ use crate::game::definition::MatchPlan;
 use crate::game::definition::{Build, GameDefinition, ViewPlan, WorldPlan};
 #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
 use crate::game::dev_string;
+mod program;
 use crate::game::{Description, Game, Launch, RulesModule, definition, save};
 #[cfg(feature = "multiplayer")]
 use crate::game::{Multiplayer, multiplayer};

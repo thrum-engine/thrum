@@ -32,6 +32,220 @@ pub(crate) fn engine(name: &str) -> bool {
 /// as a game spells them. The type's schema has its own explicit origin.
 const MOVED: &[(&str, &str)] = &[
     (
+        "thrum::input::device::FirstLook",
+        "thrum::frame::input::FirstLook",
+    ),
+    (
+        "thrum::input::device::ViewTurn",
+        "thrum::frame::input::ViewTurn",
+    ),
+    (
+        "thrum::input::device::LiveLook",
+        "thrum::frame::aim::LiveLook",
+    ),
+    (
+        "thrum::frame::pad::state::PadState",
+        "thrum::frame::pad::PadState",
+    ),
+    (
+        "thrum::input::remap::LookSetting",
+        "thrum::frame::pad::LookSetting",
+    ),
+    ("thrum::input::remap::Remap", "thrum::frame::pad::Remap"),
+    ("thrum::input::pad::Pad", "thrum::frame::pad::Pad"),
+    ("thrum::input::pad::PadId", "thrum::frame::pad::PadId"),
+    (
+        "thrum::input::pad::PadReading",
+        "thrum::frame::pad::PadReading",
+    ),
+    ("thrum::input::pad::Binding", "thrum::frame::pad::Binding"),
+    (
+        "thrum::input::pad::PadIntent",
+        "thrum::frame::pad::PadIntent",
+    ),
+    (
+        "thrum::input::pad::RumblePulse",
+        "thrum::frame::pad::RumblePulse",
+    ),
+    ("thrum::input::keys::Key", "thrum::frame::input::Key"),
+    (
+        "thrum::definition::light::Light2d",
+        "thrum::frame::light::Light2d",
+    ),
+    (
+        "thrum::definition::light::Lighting2d",
+        "thrum::frame::light::Lighting2d",
+    ),
+    (
+        "thrum::definition::light::Light3d",
+        "thrum::frame::light3d::Light3d",
+    ),
+    (
+        "thrum::definition::monitor::View3d",
+        "thrum::frame::camera3d::View3d",
+    ),
+    (
+        "thrum::definition::camera::Camera2d",
+        "thrum::frame::camera::Camera2d",
+    ),
+    (
+        "thrum::definition::camera::Fit",
+        "thrum::frame::camera::Fit",
+    ),
+    (
+        "thrum::definition::camera::View",
+        "thrum::frame::camera::View",
+    ),
+    (
+        "thrum::definition::camera::Target",
+        "thrum::frame::camera::Target",
+    ),
+    ("thrum::definition::camera::Us", "thrum::frame::camera::Us"),
+    (
+        "thrum::definition::camera::Shake",
+        "thrum::frame::camera::Shake",
+    ),
+    (
+        "thrum::definition::camera::Followed",
+        "thrum::frame::camera::Followed",
+    ),
+    (
+        "thrum::definition::camera::RigSnapshot",
+        "thrum::frame::camera::RigSnapshot",
+    ),
+    (
+        "thrum::definition::camera::Ease",
+        "thrum::frame::camera::Ease",
+    ),
+    ("thrum::definition::lens::Lens", "thrum::frame::lens::Lens"),
+    (
+        "thrum::definition::lens::Flash",
+        "thrum::frame::lens::Flash",
+    ),
+    (
+        "thrum::definition::grade::Grade",
+        "thrum::frame::grade::Grade",
+    ),
+    (
+        "thrum::definition::grade::Ease",
+        "thrum::frame::grade::Ease",
+    ),
+    (
+        "thrum::definition::sky::Ground",
+        "thrum::frame::sky::Ground",
+    ),
+    (
+        "thrum::definition::sky::GroundShape",
+        "thrum::frame::sky::GroundShape",
+    ),
+    ("thrum::definition::sky::Sky", "thrum::frame::sky::Sky"),
+    ("thrum::definition::sky::Below", "thrum::frame::sky::Below"),
+    (
+        "thrum::definition::rendering::Look",
+        "thrum::frame::rendering::Look",
+    ),
+    (
+        "thrum::definition::rendering::Edges",
+        "thrum::frame::rendering::Edges",
+    ),
+    (
+        "thrum::definition::rendering::Contact",
+        "thrum::frame::rendering::Contact",
+    ),
+    (
+        "thrum::definition::rendering::WaterDetail",
+        "thrum::frame::rendering::WaterDetail",
+    ),
+    (
+        "thrum::definition::rendering::WeatherDetail",
+        "thrum::frame::rendering::WeatherDetail",
+    ),
+    (
+        "thrum::definition::rendering::GivesWay",
+        "thrum::frame::rendering::GivesWay",
+    ),
+    (
+        "thrum::level3d::asset::LevelAsset",
+        "thrum::level3d::file::LevelAsset",
+    ),
+    (
+        "thrum::input::bindings::ActionMap",
+        "thrum::frame::actions::ActionMap",
+    ),
+    (
+        "thrum::input::bindings::Device",
+        "thrum::frame::pad::Device",
+    ),
+    (
+        "thrum::input::bindings::FieldBinding",
+        "thrum::frame::pad::FieldBinding",
+    ),
+    (
+        "thrum::input::bindings::TouchBinding",
+        "thrum::frame::touch::TouchBinding",
+    ),
+    (
+        "thrum::input::bindings::InputContext",
+        "thrum::frame::input::InputContext",
+    ),
+    (
+        "thrum::input::device::DeviceInput",
+        "thrum::frame::input::DeviceInput",
+    ),
+    ("thrum::input::device::Field", "thrum::frame::input::Field"),
+    (
+        "thrum::input::device::ScreenActions",
+        "thrum::frame::input::ScreenActions",
+    ),
+    (
+        "thrum::input::device::BoundField",
+        "thrum::frame::input::BoundField",
+    ),
+    ("thrum::input::device::Look", "thrum::frame::input::Look"),
+    ("thrum::input::orders::PauseAsk", "thrum::runtime::PauseAsk"),
+    (
+        "thrum::input::orders::PauseRequest",
+        "thrum::runtime::PauseRequest",
+    ),
+    (
+        "thrum::input::orders::DevEdit",
+        "thrum::game::recording::DevEdit",
+    ),
+    (
+        "thrum::input::orders::RestorePiece",
+        "thrum::game::save::Piece",
+    ),
+    (
+        "thrum::input::profile::Input",
+        "thrum::game::save::profile::Input",
+    ),
+    (
+        "thrum::input::profile::Piece",
+        "thrum::game::save::profile::Piece",
+    ),
+    ("thrum::rule::Deal", "thrum::input::offer::Deal"),
+    ("thrum::rule::Deals", "thrum::input::offer::Deals"),
+    ("thrum::rule::input::Inputs", "thrum::input::Inputs"),
+    ("thrum::rule::input::InputRead", "thrum::input::InputRead"),
+    ("thrum::rule::input::BotInputs", "thrum::input::BotInputs"),
+    (
+        "thrum::rule::input::BotInputWrites",
+        "thrum::input::BotInputWrites",
+    ),
+    (
+        "thrum::input::packet::Admission",
+        "thrum::input::frame::Admission",
+    ),
+    (
+        "thrum::input::packet::Cursor",
+        "thrum::input::frame::Cursor",
+    ),
+    ("thrum::input::actions::Actions", "thrum::input::Actions"),
+    (
+        "thrum::input::actions::LocalActions",
+        "thrum::input::LocalActions",
+    ),
+    (
         "thrum::definition::model::Model",
         "thrum::frame::model::Model",
     ),
@@ -235,38 +449,65 @@ const MOVED: &[(&str, &str)] = &[
 
 /// Apply relocations at complete path boundaries. A move of Entity does
 /// not change EntityRef or an unrelated crate's path ending in thrum.
-pub(crate) fn presented(text: &str) -> Cow<'_, str> {
-    let mut shown = if text.contains(OWN) {
-        Cow::Owned(text.replace(OWN, REACHED))
-    } else {
-        Cow::Borrowed(text)
-    };
-    if !shown.contains(REACHED) {
-        return shown;
-    }
+fn presented_parts(text: &str, mut emit: impl FnMut(&str, &str)) -> &str {
     let ident = |letter: char| letter == '_' || letter.is_alphanumeric();
-    for &(current, original) in MOVED {
-        let mut next = String::new();
-        let mut from = 0;
-        for (start, _) in shown.match_indices(current) {
-            let end = start + current.len();
-            let before = &shown[..start];
-            let before = before.strip_suffix("::").unwrap_or(before);
-            if before.chars().next_back().is_some_and(ident)
-                || shown[end..].chars().next().is_some_and(ident)
-            {
-                continue;
+    let mut from = 0;
+    // Visit each crate prefix once. A large table should cost nothing for
+    // names from the game and only a prefix comparison for each possible move.
+    for (start, _) in text.match_indices("thrum") {
+        let source = &text[start..];
+        let (path, mut replacement) = if let Some(path) = source.strip_prefix(OWN) {
+            (path, Some((REACHED, start + OWN.len())))
+        } else if let Some(path) = source.strip_prefix(REACHED) {
+            (path, None)
+        } else {
+            continue;
+        };
+        let before = &text[..start];
+        let before = before.strip_suffix("::").unwrap_or(before);
+        if !before.chars().next_back().is_some_and(ident) {
+            for &(current, original) in MOVED {
+                let item = &current[REACHED.len()..];
+                if let Some(after) = path.strip_prefix(item)
+                    && !after.starts_with(ident)
+                {
+                    replacement = Some((original, text.len() - after.len()));
+                    break;
+                }
             }
-            next.push_str(&shown[from..start]);
-            next.push_str(original);
+        }
+        if let Some((name, end)) = replacement {
+            emit(&text[from..start], name);
             from = end;
         }
-        if from != 0 {
-            next.push_str(&shown[from..]);
-            shown = Cow::Owned(next);
-        }
     }
-    shown
+    &text[from..]
+}
+
+pub(crate) fn presented(text: &str) -> Cow<'_, str> {
+    let mut shown = String::new();
+    let tail = presented_parts(text, |prefix, name| {
+        if shown.is_empty() {
+            shown.reserve(text.len());
+        }
+        shown.push_str(prefix);
+        shown.push_str(name);
+    });
+    if shown.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    shown.push_str(tail);
+    Cow::Owned(shown)
+}
+
+/// Compare an action's compiler spelling with a saved key without making a temporary string.
+#[cfg(any(test, all(target_arch = "wasm32", thrum_ui)))]
+pub(crate) fn presented_as(text: &str, saved: &str) -> bool {
+    let mut left = Some(saved);
+    let tail = presented_parts(text, |prefix, name| {
+        left = left.and_then(|s| s.strip_prefix(prefix)?.strip_prefix(name));
+    });
+    left == Some(tail)
 }
 
 /// Text that may name the engine's own items, with the names a game gives them.
@@ -338,6 +579,51 @@ mod tests {
     }
 
     #[test]
+    fn input_views_and_recorded_orders_keep_their_nested_names() {
+        use crate::__derive::{Deal, DeviceInput, InputAdmission, InputCursor};
+        use crate::input::orders::RestorePiece;
+        #[cfg(feature = "multiplayer")]
+        use crate::input::profile::Piece;
+        type Sample = (
+            DeviceInput<'static>,
+            InputCursor<'static>,
+            InputAdmission,
+            crate::Device,
+            crate::InputContext,
+        );
+        assert_eq!(
+            type_name::<Sample>(),
+            "(thrum::frame::input::DeviceInput<'_>, thrum::input::frame::Cursor<'_>, thrum::input::frame::Admission, thrum::frame::pad::Device, thrum::frame::input::InputContext)"
+        );
+        assert_eq!(
+            type_name::<(Deal, RestorePiece)>(),
+            "(thrum::input::offer::Deal, thrum::game::save::Piece)"
+        );
+        #[cfg(feature = "multiplayer")]
+        assert_eq!(
+            type_name::<(Deal, RestorePiece, Piece)>(),
+            "(thrum::input::offer::Deal, thrum::game::save::Piece, thrum::game::save::profile::Piece)"
+        );
+    }
+
+    #[test]
+    fn each_move_points_directly_to_its_original_name() {
+        let mut paths = std::collections::BTreeSet::new();
+        for &(current, original) in super::MOVED {
+            assert!(current.starts_with(super::REACHED) && original.starts_with(super::REACHED));
+            assert!(paths.insert(current), "more than one origin for {current}");
+            assert_eq!(presented(current), original);
+            assert_eq!(presented(original), original);
+            let name = current.replacen(super::REACHED, super::OWN, 1);
+            let nested = format!("local::{current}, (<{name}>, {current}::new, {current}Ref)");
+            assert_eq!(
+                presented(&nested),
+                format!("local::{current}, (<{original}>, {original}::new, {current}Ref)")
+            );
+        }
+    }
+
+    #[test]
     fn original_paths_apply_to_whole_names_including_nested_arguments() {
         let path = "thrum::ids::entity::Entity";
         let old = "thrum::entity::Entity";
@@ -351,5 +637,15 @@ mod tests {
         );
         let other = format!("({path}Ref, {path}_x, {path}2, my{path}, local::{path})");
         assert!(matches!(presented(&other), std::borrow::Cow::Borrowed(text) if text == other));
+    }
+
+    #[cfg(not(thrum_flat))]
+    #[test]
+    fn recorded_level_assets_keep_their_qualified_spelling_inside_aggregates() {
+        type Village = (Option<crate::LevelAsset>, [crate::LevelAsset; 2]);
+        assert_eq!(
+            type_name::<Village>(),
+            "(core::option::Option<thrum::level3d::file::LevelAsset>, [thrum::level3d::file::LevelAsset; 2])"
+        );
     }
 }

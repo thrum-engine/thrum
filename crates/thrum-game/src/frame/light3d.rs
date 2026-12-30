@@ -14,7 +14,10 @@ use super::{
 use crate::Color;
 use crate::definition::model::Solid;
 use crate::{
-    Angle, Entity, Model, Num, Transform3d, data::Stored, ids::location::Made,
+    Entity, Light3d, Model, Num, Transform3d,
+    data::Stored,
+    definition::light::{rim, solid},
+    ids::location::Made,
     run::members::PublishedMembers,
 };
 
@@ -22,141 +25,11 @@ use crate::{
 const BARE_BULB: f32 = 0.1;
 /// The least and the most a lamp's body measures along any axis, in metres.
 const BODY: [f32; 2] = [0.002, 200.0];
-/// How far from the middle of a cone its light is whole, as a share of its half angle.
-const WHOLE_CONE: f32 = 0.6;
 /// How near the light of a carried lamp goes on growing, in metres: about as far as the lamp swings
 /// and sways in the hand, so that a wall it is held up to does not burn white.
 const HAND_SOFT: f32 = 0.7;
 /// How far a flame that wavers wholly moves about, in metres.
 const FLAME: f32 = 0.05;
-
-/// A lamp on an entity, at its `Transform3d`. It lights what is round it, or what is ahead of it
-/// for a [`cone`](Self::cone), and fades to nothing at its reach.
-///
-/// Its brightness is in lumens, as on a bulb's box: a candle gives 12, a household bulb 800 and a
-/// street lamp 5,000. On an entity that also shows a [`Model`], the light leaves the whole model, so
-/// the model does not shade it.
-///
-/// It is world state: a rule lights it, moves it and puts it out, the same on every machine, and
-/// saves keep it. A frame function dresses it for one picture through `Shown<Light3d>`, for a
-/// flicker. A 2D scene has [`Light2d`](crate::Light2d) instead.
-///
-/// ```
-/// use thrum::prelude::*;
-/// const WARM: Color = Color::rgb(1.0, 0.75, 0.45);
-/// fn street(mut entities: Entities) {
-///     // A lamp head that glows and lights the street below it.
-///     entities.spawn((
-///         Transform3d::at(0, 4, 0),
-///         Model::sphere(0.15).material(Material::glowing(WARM)),
-///         Light3d::glow(12).lumens(3000),
-///     ));
-/// }
-/// ```
-#[derive(crate::Component)]
-#[thrum_schema("thrum::Light3d", "frame::light3d")]
-pub struct Light3d {
-    /// `None` takes the colour of the entity's model.
-    pub(crate) color: Option<Color>,
-    /// How much light the lamp gives, in lumens. Zero is out.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn put_out(light: &mut Light3d) { light.lumens = num(0.0); }
-    /// ```
-    pub lumens: Num,
-    /// How far the lamp reaches, in metres. The light is gone there.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn widen(light: &mut Light3d) { light.reach += num(1.0); }
-    /// ```
-    pub reach: Num,
-    pub(crate) cone: Option<Angle>,
-}
-
-impl Light3d {
-    /// The most lamps one picture shows unless the game's [`Look`](crate::Look) says otherwise.
-    ///
-    /// ```
-    /// assert_eq!(thrum::Light3d::MOST, 64);
-    /// ```
-    pub const MOST: u32 = 64;
-
-    /// A lamp of a level file: as bright towards what it lights as it is there, in candela, and in a
-    /// cone of these half angles, if it is one.
-    pub(crate) fn from_file(
-        color: Color,
-        candela: f32,
-        reach: f32,
-        cone: Option<[f32; 2]>,
-    ) -> Self {
-        let wide = cone.map(|[_, outer]| outer * 2.0);
-        let angle = wide.map(|wide| Angle::degrees(crate::num(wide.to_degrees())));
-        let lumens = candela * solid(wide.map(rim));
-        Self::new(Some(color), crate::num(reach), angle).lumens(crate::num(lumens))
-    }
-
-    fn new(color: Option<Color>, reach: Num, cone: Option<Angle>) -> Self {
-        Self {
-            color,
-            lumens: Num::ratio(800, 1),
-            reach,
-            cone,
-        }
-    }
-
-    /// A lamp that shines all round, in a colour, as far as `reach` metres.
-    ///
-    /// ```
-    /// let _bulb = thrum::Light3d::point(thrum::Color::rgb(1.0, 0.8, 0.5), 8);
-    /// ```
-    pub fn point(color: Color, reach: impl Into<Num>) -> Self {
-        Self::new(Some(color), reach.into(), None)
-    }
-
-    /// A lamp that shines the way its entity faces, in a cone `angle` wide between its sides.
-    /// Turn it with [`Transform3d::facing`]. The same lumens in a narrower cone are brighter. An
-    /// [`Angle`] counts less than a whole turn, so 360 degrees is no cone at all: for light all
-    /// round use [`point`](Self::point).
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// let _torch = Light3d::cone(Color::WHITE, 20, Angle::degrees(40));
-    /// let _ceiling = (
-    ///     Transform3d::at(0, 3, 0).facing(vec3(0, -1, 0)),
-    ///     Light3d::cone(Color::WHITE, 6, Angle::degrees(100)),
-    /// );
-    /// ```
-    pub fn cone(color: Color, reach: impl Into<Num>, angle: Angle) -> Self {
-        Self::new(Some(color), reach.into(), Some(angle))
-    }
-
-    /// A lamp in the colour of the [`Model`] on the same entity. The two are one thing: a tint of
-    /// the model colours the light, and dimming or hiding the light dims the model's glow too.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn ember(mut entities: Entities) {
-    ///     let coal = Model::sphere(0.1).material(Material::glowing(Color::hex(0xff5a1f)));
-    ///     entities.spawn((Transform3d::at(1, 0, 0), coal, Light3d::glow(3).lumens(60)));
-    /// }
-    /// ```
-    pub fn glow(reach: impl Into<Num>) -> Self {
-        Self::new(None, reach.into(), None)
-    }
-
-    /// Set how much light the lamp gives, in lumens. It is 800, a household bulb, unless set.
-    ///
-    /// ```
-    /// let _candle = thrum::Light3d::point(thrum::Color::rgb(1.0, 0.6, 0.3), 3).lumens(12);
-    /// ```
-    #[must_use]
-    pub fn lumens(mut self, lumens: impl Into<Num>) -> Self {
-        self.lumens = lumens.into().max(Num::ZERO);
-        self
-    }
-}
 
 /// A frame function's dressing of one entity's light, for one picture.
 #[derive(Clone, Copy)]
@@ -349,22 +222,6 @@ impl LightLook3d {
     pub(crate) fn cone(&self) -> Option<[f32; 2]> {
         self.toward.map(|_| rim(self.angle))
     }
-}
-
-/// The half angles within which a cone as wide as `angle` is at its full strength, and lights.
-fn rim(angle: f32) -> [f32; 2] {
-    let outer = (angle / 2.0).clamp(0.02, std::f32::consts::PI);
-    [outer * WHOLE_CONE, outer]
-}
-
-/// The light a cone holds, or a lamp that shines all round, as a solid angle at its full strength:
-/// whole to its inner angle, then falling as the square of the cosine's share, whose integral over
-/// the rim is a third of the rim's solid angle.
-fn solid(cone: Option<[f32; 2]>) -> f32 {
-    cone.map_or(2.0, |[inner, outer]| {
-        let (inner, outer) = (inner.cos(), outer.cos());
-        (1.0 - inner) + (inner - outer) / 3.0
-    }) * std::f32::consts::TAU
 }
 
 /// The lamps of one screen: what frame functions dressed, and the picture's lights.

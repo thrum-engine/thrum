@@ -1,13 +1,18 @@
-use crate::frame::input::{DeviceInput, InputContext, ScreenInput};
+use super::{
+    bindings::{ActionMap, InputContext, TouchBinding},
+    device::{DeviceInput, DeviceSource},
+};
 
 use std::{
     any::{Any, TypeId},
     fmt,
 };
 
-use thrum_core::profile::{Digest, StateBytes, StateReader};
+use thrum_core::profile::{Digest, StateReader};
 
-use super::Actions;
+use super::actions::Actions;
+pub(crate) use super::packet::{ACTION_BYTES, OfferedFrame, RecordedFrame};
+use super::packet::{AXIS_BITS, Admission, Cursor, Frame};
 use crate::{
     Data, Error, Player, Players, Result,
     names::registered,
@@ -17,204 +22,6 @@ use crate::{
 pub(crate) mod carry;
 #[cfg(feature = "multiplayer")]
 pub(crate) mod session;
-
-const AXIS_BITS: usize = 3 * 16;
-pub(crate) const ACTION_BYTES: usize = 256;
-
-/// How a player's values were admitted to a tick.
-#[doc(hidden)]
-#[derive(Clone, Copy, Default)]
-///
-/// ```
-/// use thrum::__derive::InputAdmission;
-/// let _admission = InputAdmission::Sample;
-/// ```
-pub enum Admission {
-    #[default]
-    ///
-    /// ```
-    /// let _admission = thrum::__derive::InputAdmission::Sample;
-    /// ```
-    Sample,
-    ///
-    /// ```
-    /// let _admission = thrum::__derive::InputAdmission::Repeat;
-    /// ```
-    Repeat,
-    ///
-    /// ```
-    /// let _admission = thrum::__derive::InputAdmission::Neutral;
-    /// ```
-    Neutral,
-    ///
-    /// ```
-    /// let _admission = thrum::__derive::InputAdmission::Bot;
-    /// ```
-    Bot,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Frame {
-    axes: u64,
-    action: [u8; ACTION_BYTES],
-}
-
-impl Default for Frame {
-    fn default() -> Self {
-        Self {
-            axes: 0,
-            action: [0; ACTION_BYTES],
-        }
-    }
-}
-
-/// The cursor used by the generated action-map codecs.
-#[doc(hidden)]
-///
-/// ```
-/// use thrum::__derive::InputCursor;
-/// fn put(cursor: &mut InputCursor<'_>) { cursor.put_sent(&42_u32); }
-/// ```
-pub struct Cursor<'a> {
-    frame: &'a mut Frame,
-    axis: usize,
-    action: usize,
-}
-
-impl<'a> Cursor<'a> {
-    fn at(frame: &'a mut Frame, axis: usize, action: usize) -> Self {
-        Self {
-            frame,
-            axis,
-            action,
-        }
-    }
-
-    pub(crate) fn put_bits(&mut self, count: usize, value: u64) {
-        self.frame.axes |= value << self.axis;
-        self.axis += count;
-    }
-
-    pub(crate) fn take_bits(&mut self, count: usize) -> u64 {
-        let value = (self.frame.axes >> self.axis) & ((1 << count) - 1);
-        self.axis += count;
-        value
-    }
-
-    pub(crate) fn put_action<const N: usize>(&mut self, value: [u8; N]) {
-        self.frame.action[self.action..][..N].copy_from_slice(&value);
-        self.action += N;
-    }
-
-    pub(crate) fn take_action<const N: usize>(&mut self) -> [u8; N] {
-        let value = self.frame.action[self.action..][..N]
-            .try_into()
-            .expect("checked action layout");
-        self.action += N;
-        value
-    }
-
-    /// Write an authored sent field into its bounded position in the shared action.
-    ///
-    /// # Panics
-    /// A custom data codec exceeded the size it declared.
-    ///
-    /// ```
-    /// use thrum::__derive::InputCursor;
-    /// fn put(cursor: &mut InputCursor<'_>) { cursor.put_sent(&42_u32); }
-    /// ```
-    pub fn put_sent<T: Data>(&mut self, value: &T) {
-        let size = T::MAX_ENCODED_BYTES;
-        let mut output = StateBytes::new(size);
-        output.record(|digest| value.write(&mut crate::__derive::DataWriter::new(digest)));
-        let bytes = output.into_bytes().expect("declared bounded data encoding");
-        self.frame.action[self.action..][..bytes.len()].copy_from_slice(&bytes);
-        self.action += size;
-    }
-
-    /// Read an authored sent field from its bounded position.
-    ///
-    /// # Panics
-    /// The compiler-generated layout exceeds the fixed input frame.
-    ///
-    /// ```
-    /// use thrum::__derive::InputCursor;
-    /// fn take(cursor: &mut InputCursor<'_>) -> u32 { cursor.take_sent() }
-    /// ```
-    pub fn take_sent<T: Data + Default>(&mut self) -> T {
-        let size = T::MAX_ENCODED_BYTES;
-        let bytes = &self.frame.action[self.action..][..size];
-        self.action += size;
-        let mut reader = StateReader::new(bytes, ACTION_BYTES).expect("checked action layout");
-        T::read(&mut crate::__derive::DataReader::new(&mut reader)).unwrap_or_default()
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a frame stays inline in retained input so no tick needs a boxed payload"
-)]
-pub(crate) enum OfferedFrame {
-    Sample(Frame),
-    Repeat,
-    #[default]
-    Neutral,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) enum RecordedFrame {
-    Sample { axes: u64, action: Vec<u8> },
-    Repeat,
-    Neutral,
-}
-
-impl RecordedFrame {
-    pub(crate) fn into_frame(self) -> Result<OfferedFrame> {
-        Ok(match self {
-            Self::Repeat => OfferedFrame::Repeat,
-            Self::Neutral => OfferedFrame::Neutral,
-            Self::Sample { axes, action } => {
-                if action.len() > ACTION_BYTES {
-                    return Err(Error::invalid(
-                        "recorded input frame",
-                        "action exceeds the frame budget",
-                    ));
-                }
-                let mut frame = Frame {
-                    axes,
-                    ..Frame::default()
-                };
-                frame.action[..action.len()].copy_from_slice(&action);
-                OfferedFrame::Sample(frame)
-            }
-        })
-    }
-}
-
-impl OfferedFrame {
-    pub(crate) fn record(self) -> RecordedFrame {
-        match self {
-            Self::Neutral => RecordedFrame::Neutral,
-            Self::Repeat => RecordedFrame::Repeat,
-            Self::Sample(frame) => {
-                let end = frame
-                    .action
-                    .iter()
-                    .rposition(|&byte| byte != 0)
-                    .map_or(0, |i| i + 1);
-                RecordedFrame::Sample {
-                    axes: frame.axes,
-                    action: frame.action[..end].to_vec(),
-                }
-            }
-        }
-    }
-
-    pub(crate) const fn fresh(&self) -> bool {
-        matches!(self, Self::Sample(frame) if frame.axes & 1 != 0)
-    }
-}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Map {
@@ -227,11 +34,8 @@ pub(crate) struct Map {
     schema: u128,
     allocate: fn() -> Box<dyn MapValues>,
     capture: (Option<InputContext>, bool),
-    touch: (
-        Option<InputContext>,
-        &'static [crate::frame::touch::TouchBinding],
-    ),
-    actions: crate::frame::actions::ActionMap,
+    touch: (Option<InputContext>, &'static [TouchBinding]),
+    actions: ActionMap,
 }
 
 impl Map {
@@ -257,7 +61,7 @@ impl Map {
             allocate: || Box::new(Values::<A>::default()),
             capture: (A::CONTEXT, A::MOUSE_LOOK),
             touch: (A::CONTEXT, A::TOUCH_CONTROLS),
-            actions: crate::frame::actions::ActionMap::of::<A>(),
+            actions: ActionMap::of::<A>(),
         }
     }
 }
@@ -324,17 +128,18 @@ impl Maps {
     ))]
     pub(crate) fn trace_bindings(
         &self,
-        screen: &ScreenInput,
+        screen: &dyn DeviceSource,
         matches: impl Fn(&str) -> bool,
     ) -> Vec<serde_json::Value> {
         let mut rows = Vec::new();
         for (map, values) in &self.maps {
             values.bindings(screen, &mut |field, source| {
                 if matches(source) {
+                    let (active,enabled)=screen.sample_context(map.capture.0);
                     rows.push(
                         serde_json::json!({"map":crate::names::presented(map.name),"field":field,"source":source,
-                        "active":screen.context.0,"required":map.capture.0.map(|ctx|ctx.0),
-                        "enabled": screen.binding_epoch(map.capture.0).is_some()}),
+                        "active":active.0,"required":map.capture.0.map(|ctx|ctx.0),
+                        "enabled": enabled}),
                     );
                 }
             });
@@ -399,16 +204,11 @@ impl Maps {
 
     pub(crate) fn touch_bindings(
         &self,
-    ) -> impl Iterator<
-        Item = (
-            Option<InputContext>,
-            &'static [crate::frame::touch::TouchBinding],
-        ),
-    > {
+    ) -> impl Iterator<Item = (Option<InputContext>, &'static [TouchBinding])> {
         self.maps.iter().map(|(map, _)| map.touch)
     }
 
-    pub(crate) fn actions(&self) -> impl Iterator<Item = crate::frame::actions::ActionMap> {
+    pub(crate) fn actions(&self) -> impl Iterator<Item = ActionMap> {
         self.maps.iter().map(|(map, _)| map.actions)
     }
 
@@ -423,7 +223,12 @@ impl Maps {
 
     /// Sample this player's devices from the screen, then add a test's own controls for the
     /// player, which are one more device bound to every action.
-    pub(crate) fn poll_devices(&mut self, player: Player, input: &ScreenInput, controls: &Self) {
+    pub(crate) fn poll_devices(
+        &mut self,
+        player: Player,
+        input: &dyn DeviceSource,
+        controls: &Self,
+    ) {
         let seat = player.seat();
         if self.players[seat] != Some(player) {
             self.reset_seat(seat, Some(player));
@@ -521,10 +326,14 @@ impl Maps {
     pub(crate) fn dev_control(
         &mut self,
         player: Player,
-        action: &crate::dev::SeatAction,
-        edit: &crate::dev::ActionEdit,
-        sampled: Option<&ScreenInput>,
-    ) -> Result<(&'static str, Option<InputContext>, crate::dev::ActionEdit)> {
+        action: &crate::ids::action::SeatAction,
+        edit: &crate::ids::action::ActionEdit,
+        sampled: Option<&dyn DeviceSource>,
+    ) -> Result<(
+        &'static str,
+        Option<InputContext>,
+        crate::ids::action::ActionEdit,
+    )> {
         let seat = player.seat();
         if self.players[seat] != Some(player) {
             self.reset_seat(seat, Some(player));
@@ -533,7 +342,7 @@ impl Maps {
         let mut maps = self
             .maps
             .iter_mut()
-            .filter(|(map, _)| crate::dev::names_match(map.name, &action.map));
+            .filter(|(map, _)| crate::ids::value::names_match(map.name, &action.map));
         let (map, values) = maps
             .next()
             .ok_or_else(|| crate::error::unknown_name("action map", &action.map, names))?;
@@ -671,7 +480,7 @@ trait MapValues: Send + Sync {
         thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
-    fn bindings(&self, screen: &ScreenInput, visit: &mut dyn FnMut(&str, &str));
+    fn bindings(&self, screen: &dyn DeviceSource, visit: &mut dyn FnMut(&str, &str));
     #[cfg(feature = "dev")]
     fn fields(&self, seat: usize) -> serde_json::Value;
     #[cfg(feature = "dev")]
@@ -681,12 +490,17 @@ trait MapValues: Send + Sync {
         &mut self,
         seat: usize,
         field: &str,
-        edit: &crate::dev::ActionEdit,
-        sampled: Option<&ScreenInput>,
-    ) -> Result<crate::dev::ActionEdit>;
+        edit: &crate::ids::action::ActionEdit,
+        sampled: Option<&dyn DeviceSource>,
+    ) -> Result<crate::ids::action::ActionEdit>;
 
     fn look(&self, seat: usize, field: &str) -> Option<crate::Aim>;
-    fn poll_devices(&mut self, seat: usize, input: &ScreenInput, controls: Option<&dyn MapValues>);
+    fn poll_devices(
+        &mut self,
+        seat: usize,
+        input: &dyn DeviceSource,
+        controls: Option<&dyn MapValues>,
+    );
     fn any(&self) -> &dyn Any;
     fn any_mut(&mut self) -> &mut dyn Any;
     fn copy_from(&mut self, source: &dyn MapValues);
@@ -747,7 +561,7 @@ impl<A: Actions> MapValues for Values<A> {
         thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
-    fn bindings(&self, screen: &ScreenInput, visit: &mut dyn FnMut(&str, &str)) {
+    fn bindings(&self, screen: &dyn DeviceSource, visit: &mut dyn FnMut(&str, &str)) {
         let device = DeviceInput::tick::<A>(screen);
         for field in A::FIELDS {
             device.with_field::<A>(field.name, field.bindings, |effective| {
@@ -785,18 +599,18 @@ impl<A: Actions> MapValues for Values<A> {
         &mut self,
         seat: usize,
         field: &str,
-        edit: &crate::dev::ActionEdit,
-        sampled: Option<&ScreenInput>,
-    ) -> Result<crate::dev::ActionEdit> {
+        edit: &crate::ids::action::ActionEdit,
+        sampled: Option<&dyn DeviceSource>,
+    ) -> Result<crate::ids::action::ActionEdit> {
         let kinds = A::dev_kinds();
         let Some(&(_, kind)) = kinds.iter().find(|(name, _)| *name == field) else {
             let known = kinds.iter().map(|&(name, _)| name);
             return Err(crate::error::unknown_name("bound action", field, known));
         };
-        let steers = matches!(edit, crate::dev::ActionEdit::Steer { .. });
+        let steers = matches!(edit, crate::ids::action::ActionEdit::Steer { .. });
         let presses = matches!(
             edit,
-            crate::dev::ActionEdit::Press | crate::dev::ActionEdit::Hold { .. }
+            crate::ids::action::ActionEdit::Press | crate::ids::action::ActionEdit::Hold { .. }
         );
         if kind == "button" && steers || kind != "button" && presses {
             let use_instead = if steers {
@@ -818,7 +632,12 @@ impl<A: Actions> MapValues for Values<A> {
         self.admitted[seat].look(field)
     }
 
-    fn poll_devices(&mut self, seat: usize, input: &ScreenInput, controls: Option<&dyn MapValues>) {
+    fn poll_devices(
+        &mut self,
+        seat: usize,
+        input: &dyn DeviceSource,
+        controls: Option<&dyn MapValues>,
+    ) {
         self.uses(seat);
         self.admitted[seat].sample(&DeviceInput::tick::<A>(input));
         if let Some(controls) = controls.and_then(|controls| controls.any().downcast_ref::<Self>())
@@ -925,7 +744,7 @@ impl<A: Actions> MapValues for Values<A> {
     }
 
     fn encode(&self, digest: &mut Digest<'_>, wide: bool) {
-        let mut writer = crate::__derive::DataWriter::new(digest);
+        let mut writer = crate::data::DataWriter::new(digest);
         for held in [&self.admitted, &self.last, &self.bot_entry] {
             for value in &held[..seats(wide)] {
                 value.write(&mut writer);

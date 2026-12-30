@@ -265,3 +265,63 @@ fn a_shape_of_the_plane_on_a_turned_entity_is_where_a_ray_meets_it() -> Result {
     assert_eq!(told["in_sight"][0]["pixel"][1], -6.0, "{told}");
     Ok(())
 }
+
+#[test]
+fn the_picture_joins_stacked_walls_but_keeps_each_one_way_top_and_segment() {
+    use crate::space::planar;
+    use thrum_sim2d::Shape as Fixed;
+    let wall = |y: i32, one_way| {
+        (
+            WALLS,
+            Fixed::Box {
+                minimum: planar(vec2(0, y)),
+                maximum: planar(vec2(2, y + 1)),
+            },
+            one_way,
+        )
+    };
+    let edges = outlines(
+        [
+            wall(1, false),
+            wall(1, true),
+            wall(0, false),
+            wall(0, true),
+            (
+                WALLS,
+                Fixed::Capsule {
+                    start: planar(vec2(4, 2)),
+                    end: planar(vec2(8, 2)),
+                    radius: Num::ZERO.0,
+                },
+                false,
+            ),
+            (
+                WALLS,
+                Fixed::Circle {
+                    centre: planar(vec2(1, -2)),
+                    radius: num(0.75).0,
+                },
+                false,
+            ),
+        ]
+        .into_iter(),
+    );
+    assert_eq!(edges.len(), 5);
+    let flat = |index: usize| {
+        let thing = &edges[index];
+        let [
+            Shape::Flat {
+                at, half, round, ..
+            },
+        ] = thing.shapes.as_slice()
+        else {
+            panic!("a single outline")
+        };
+        (thing.does, *at, *half, *round)
+    };
+    assert_eq!(flat(0), (Does::Stands, [6.0, 2.0], [2.01, 0.01], 0.01));
+    assert_eq!(flat(1), (Does::Stands, [1.0, -2.0], [0.75; 2], 0.75));
+    assert_eq!(flat(2), (Does::Stands, [1.0, 1.0], [1.0; 2], 0.0));
+    assert_eq!(flat(3), (Does::OneWay, [1.0, 0.5], [1.0, 0.5], 0.0));
+    assert_eq!(flat(4), (Does::OneWay, [1.0, 1.5], [1.0, 0.5], 0.0));
+}

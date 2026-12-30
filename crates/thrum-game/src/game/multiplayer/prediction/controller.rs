@@ -2,7 +2,10 @@ use std::{any::TypeId, sync::Arc};
 
 use thrum_core::sim::Executor;
 
-use super::{Landing, Names, Program, Step};
+use crate::definition::{
+    program::{Program, Step},
+    scene::{Landing, Names},
+};
 use crate::game::multiplayer::prediction::Snapshot;
 use crate::{
     Result, Tick, TickNumber,
@@ -34,10 +37,10 @@ pub(crate) struct ControllerRules {
 
 impl Program {
     pub(crate) fn controller_rules(&self) -> ControllerRules {
-        let mut scenes = vec![Vec::new(); self.scenes.len()];
+        let mut scenes = vec![Vec::new(); self.plans().len()];
         let mut reads: Vec<_> = (0..scenes.len()).map(|_| Reads::default()).collect();
         let mut waits = None;
-        for (id, slot) in self.slots.iter().enumerate() {
+        for (id, slot) in self.slots().iter().enumerate() {
             let step = &slot.step;
             let Step::Main(scene, _, rule) = step.as_ref() else {
                 continue;
@@ -75,9 +78,9 @@ impl Program {
             scenes,
             reads,
             waits,
-            names: Arc::clone(&self.names),
+            names: Arc::clone(self.shared_names()),
             content: Arc::clone(&self.content),
-            rate: self.rate,
+            rate: self.rate(),
         }
     }
 }
@@ -166,7 +169,14 @@ impl ControllerRules {
                     .tick_number(snapshot.tick)
                     .saturating_sub(state.stage.scene_entered)
             };
-            if !rule.active(&self.names, state, elapsed, self.rate) {
+            if rule
+                .skipped_for(
+                    self.names.phase_at(state.stage.scene, state.stage.phase),
+                    elapsed,
+                    self.rate,
+                )
+                .is_some()
+            {
                 continue;
             }
 

@@ -4,7 +4,7 @@ use std::ops::{Deref, Mul};
 
 use super::{
     ActionField,
-    frame::{Admission, Cursor},
+    packet::{Admission, Cursor},
 };
 use crate::{Data, Num};
 
@@ -81,9 +81,9 @@ impl ActionField for Pull {
     #[cfg(feature = "dev")]
     fn dev_control(
         &mut self,
-        edit: &crate::dev::ActionEdit,
-    ) -> crate::Result<crate::dev::ActionEdit> {
-        use crate::dev::ActionEdit;
+        edit: &crate::ids::action::ActionEdit,
+    ) -> crate::Result<crate::ids::action::ActionEdit> {
+        use crate::ids::action::ActionEdit;
 
         *self = match edit {
             ActionEdit::Hold { .. } => Self(Num::ONE),

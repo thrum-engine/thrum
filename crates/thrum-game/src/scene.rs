@@ -4,7 +4,7 @@ use crate::{
     Error, PhaseType, Resource, Result, SceneType, Seconds,
     frame::{FrameCallback, NeedKind},
     names::registered,
-    rule::{Invocation, ReadFunction, Rule, RuleShape, Rules, Scheduling},
+    rule::{ReadFunction, Rule, RuleShape, Rules, Scheduling},
     runtime::ValueRef,
 };
 
@@ -13,15 +13,14 @@ pub(crate) mod check;
 mod hit_stop;
 mod phase;
 mod players;
-mod program;
+pub use crate::definition::scene::{Duration, SpawnCallback};
+pub(crate) use crate::definition::{
+    program::Program,
+    scene::{Landing, Names, SceneNames},
+};
 pub use hit_stop::{HitStop, StillRequests};
 pub use phase::{Phase, PhaseMut, PhaseRequests, SceneRequests, Scenes};
-pub use players::{PlayerLine, PlayerSpawn, SpawnCallback};
-#[cfg(feature = "multiplayer")]
-pub(crate) use program::ControllerRules;
-#[cfg(feature = "dev")]
-pub(crate) use program::trace::RuleTrace;
-pub(crate) use program::{Program, WorldBindings};
+pub use players::{PlayerLine, PlayerSpawn};
 
 macro_rules! example {
     ($description:literal, $($code:literal),+ $(,)?) => {
@@ -40,50 +39,6 @@ macro_rules! scene_example {
 }
 
 #[derive(Default)]
-pub(crate) struct Names(pub(crate) Vec<SceneNames>);
-
-pub(crate) struct SceneNames {
-    pub(crate) id: TypeId,
-    pub(crate) phase_values: Vec<ValueRef>,
-    pub(crate) authored: fn(&str) -> Result<ValueRef>,
-    pub(crate) fields: fn() -> Vec<authored::AuthoredField>,
-    pub(crate) schema: u128,
-    pub(crate) former_schema: u128,
-    #[cfg(feature = "dev")]
-    pub(crate) shape: fn() -> crate::dev::FieldValue,
-    pub(crate) saved: u128,
-    pub(crate) portable: PortableScene,
-    pub(crate) image: crate::runtime::image::ReadValue,
-}
-
-type PortableScene = crate::data::value::DecodeValue;
-
-impl Names {
-    pub(crate) fn scene<S: SceneType>(&self) -> Option<usize> {
-        self.0
-            .iter()
-            .position(|definition| definition.id == TypeId::of::<S>())
-    }
-
-    pub(crate) fn phase<P: PhaseType>(&self, scene: usize, value: &P) -> Option<usize> {
-        self.0
-            .get(scene)?
-            .phase_values
-            .iter()
-            .position(|known| known.any().downcast_ref() == Some(value))
-    }
-
-    pub(crate) fn phase_value<P: PhaseType>(&self, scene: usize, phase: usize) -> Option<&P> {
-        self.0
-            .get(scene)?
-            .phase_values
-            .get(phase)?
-            .any()
-            .downcast_ref()
-    }
-}
-
-#[derive(Default)]
 pub(crate) struct Definition {
     #[cfg(feature = "dev")]
     written_rules: usize,
@@ -94,7 +49,7 @@ pub(crate) struct Definition {
     pub(crate) level_limit: Option<usize>,
     /// The level files it brings in.
     #[cfg(not(thrum_flat))]
-    pub(crate) files: Vec<Arc<crate::level3d::Plan>>,
+    pub(crate) files: Vec<Arc<crate::level3d::file::Plan>>,
     pub(crate) phase_values: Vec<ValueRef>,
     pub(crate) first_phase: Option<usize>,
     pub(crate) known_phases: check::Phases,
@@ -122,7 +77,7 @@ pub(crate) struct Definition {
     pub(crate) ground: Option<crate::Ground>,
     pub(crate) acoustics: Option<crate::Acoustics>,
     /// The lens the scene starts with, and the text the display draws it with.
-    pub(crate) lens: Option<(crate::Lens, crate::frame::lens::Glass)>,
+    pub(crate) lens: Option<(crate::Lens, crate::definition::lens::Glass)>,
     /// The grade the scene starts with.
     pub(crate) grade: Option<crate::Grade>,
     pub(crate) music: Option<crate::MusicAsset>,
@@ -184,7 +139,7 @@ impl Definition {
         layer: crate::SolidLayer,
         made: crate::ids::location::Made,
     ) -> crate::LevelFile<'_> {
-        let plan = crate::level3d::Plan::new(level, layer, made);
+        let plan = crate::level3d::file::Plan::new(level, layer, made);
         self.files.push(Arc::new(plan));
         let plan = Arc::get_mut(self.files.last_mut().expect("just inserted"))
             .expect("file is still being described");
@@ -209,27 +164,30 @@ impl Definition {
     }
 
     #[cfg(not(thrum_flat))]
-    fn install_file(&mut self, at: usize, plan: Arc<crate::level3d::Plan>) {
+    fn install_file(&mut self, at: usize, plan: Arc<crate::level3d::file::Plan>) {
         use crate::{
-            Collider3d, Entities, Entity, Level3d, LevelMut3d, Light3d, Model, Query, level3d,
+            Collider3d, Entities, Entity, Level3d, LevelMut3d, Light3d, Model, Query,
+            level3d::file::{
+                Plan,
+                bring::{Standing, bring_in, stands},
+            },
         };
         let step = Arc::clone(&plan);
         let bring = move |mut level: LevelMut3d<'_>,
                           mut entities: Entities<'_>,
-                          standing: Query<'_, (Entity, &level3d::Standing)>,
+                          standing: Query<'_, (Entity, &Standing)>,
                           // What a file may give, for a game that names none of it.
                           _: Query<'_, (&Model, &Light3d, &Collider3d)>| {
-            level3d::bring_in(&step, &mut level, &mut entities, &standing);
+            bring_in(&step, &mut level, &mut entities, &standing);
         };
-        let changed = move |level: Level3d<'_>| !level3d::stands(&plan, &level);
+        let changed = move |level: Level3d<'_>| !stands(&plan, &level);
         let mut entering = self.authored_rules(bring.clone());
         let mut keeping = self.authored_rules(bring.when(changed));
         for rule in entering.iter_mut().chain(&mut keeping) {
-            rule.invoke
-                .is_own::<level3d::Plan>(crate::physics::BRING_NAME);
+            rule.invoke.is_own::<Plan>(crate::physics::BRING_NAME);
             for condition in &mut rule.conditions {
                 if let Some(condition) = Arc::get_mut(condition) {
-                    condition.is_own::<level3d::Plan>(crate::physics::BRING_NAME);
+                    condition.is_own::<Plan>(crate::physics::BRING_NAME);
                 }
             }
         }
@@ -388,47 +346,9 @@ impl PhaseDefinition {
     }
 }
 
-#[doc = example!("Prepared phase duration.", "use thrum::__derive::Duration;", "let _ = Duration::Fixed(seconds(2));")]
-#[doc(hidden)]
-pub enum Duration {
-    /// A fixed phase duration.
-    /// ```
-    /// let _ = thrum::__derive::Duration::Fixed(thrum::seconds(2));
-    /// ```
-    Fixed(
-        /// The fixed interval.
-        /// ```
-        /// let _ = thrum::__derive::Duration::Fixed(thrum::seconds(2));
-        /// ```
-        Seconds,
-    ),
-    /// A duration calculated from the world on phase entry.
-    /// ```
-    /// use thrum::{__derive::{Duration, RuleFunction}, seconds};
-    /// let _ = Duration::Read((|| seconds(2)).compile());
-    /// ```
-    Read(
-        /// The function prepared for entry.
-        /// ```
-        /// use thrum::{__derive::{Duration, RuleFunction}, seconds};
-        /// let _ = Duration::Read((|| seconds(2)).compile());
-        /// ```
-        Invocation<Seconds>,
-    ),
-}
-
 pub(crate) enum Expiry {
     Phase(usize),
     Run(Vec<Rule>),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Landing {
-    Rules,
-    LeavingScene,
-    LeavingPhase,
-    EnteringScene,
-    EnteringPhase,
 }
 
 use crate::definition::shader::ShaderAsset;
@@ -464,6 +384,13 @@ pub enum SceneCamera {
 impl From<crate::Camera2d> for SceneCamera {
     fn from(camera: crate::Camera2d) -> Self {
         Self::Flat(camera)
+    }
+}
+
+#[cfg(not(thrum_flat))]
+impl From<crate::LevelCamera> for SceneCamera {
+    fn from(camera: crate::LevelCamera) -> Self {
+        Self::Deep(camera.camera())
     }
 }
 
@@ -656,7 +583,7 @@ impl<S: SceneType> Scene<S> {
     /// scene.lens(thrum::Lens::clean().vignette(0.4).grain(0.4));
     /// ```
     pub fn lens(&mut self, lens: crate::Lens) {
-        self.definition.lens = Some((lens, crate::frame::lens::glass()));
+        self.definition.lens = Some((lens, crate::definition::lens::glass()));
     }
 
     /// Grade the finished pictures of this 3D scene: their warmth, saturation and contrast, and the colour of
@@ -964,7 +891,7 @@ impl<S: SceneType> Scene<S> {
             shape: S::dev_shape,
             saved: S::SAVED_ID,
             portable: crate::data::value::decode::<S>,
-            image: crate::runtime::image::read_value::<S>,
+            image: crate::data::image::read_value::<S>,
             phase_values: std::mem::take(&mut self.definition.phase_values),
             authored: |text| S::__authored(text).map(|value| -> ValueRef { Arc::new(value) }),
             fields: S::__fields,

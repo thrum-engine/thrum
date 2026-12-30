@@ -140,7 +140,8 @@ fn a_guest_pause_preserves_the_clock_and_reads_the_queued_command_once_after_res
             assert_eq!(pause.by.unwrap().index(), 1);
             guest_paused = true;
             let ready = Message::new(Player::FIRST, Ready).unwrap();
-            let action = Sample::command(&ready, guest.definition.program()).unwrap();
+            let action =
+                Sample::command(&ready, &guest.definition.program().command_readers).unwrap();
             client.command(&action).unwrap();
         }
         if tick == 110 {
@@ -248,7 +249,11 @@ fn a_marked_command_run_replays_solo_and_matches_live_play_after_empty_paused_ti
     let period = u64::from(settings.tick_us);
     let mut host = world(Role::Listen).host(settings, [31; 16], 0).unwrap();
     let message = Message::new(Player::FIRST, Adjust).unwrap();
-    let adjust = Sample::command(&message, host.world().game.definition.program()).unwrap();
+    let adjust = Sample::command(
+        &message,
+        &host.world().game.definition.program().command_readers,
+    )
+    .unwrap();
     host.start(0);
     for tick in 1..=8 {
         let action = match tick {

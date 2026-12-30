@@ -7,7 +7,7 @@ use thrum_land::Map;
 use super::{
     BOX, FEEL, FILE, FROM_FILE, Feel, Floor, FromFile, Held, Known, LAMP, MADE_TERRAIN, MODEL,
     PLANTS, Piece, Recipe, SOIL_TERRAIN, Soil, SoilAsset, Solid, TERRAIN, Terrain, WATER, Water,
-    file::Taken, plants::Plants,
+    asset::Taken, plants::Plants,
 };
 use crate::{
     Data, LevelPiece, Num,

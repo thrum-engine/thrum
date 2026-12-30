@@ -1,868 +1,27 @@
-use std::{any::TypeId, sync::Arc};
+//! Execute the registered rule for one candidate and its issuing world.
+#[cfg(feature = "dev")]
+mod profile;
+use std::sync::Arc;
 
-use thrum_core::sim::{
-    Access, AccessKey, AccessMode, ComponentKey, ComponentRegistry, EditWriter, Executor,
-    GameRuntime, RegisteredSystem, Stage, StructuralPermit, SystemId, SystemSpec, WorldRead,
-    WorldTxn,
-};
+use thrum_core::sim::{ComponentKey, EditWriter, Executor, SystemId, WorldRead, WorldTxn};
 
 use crate::{
-    Error, Result, Tick, TickNumber, Transform2d, Transform3d,
+    Error, Result, Tick, TickNumber,
     fault::{self, At},
-    prefab::{Catalog, Origin},
-    rule::{
-        Invocation, ReadContextParts, Rule, RuleNames, RuleOrigin,
-        access::{Bindings, Column, Signature},
-        params::Context,
-    },
-    run::edits::{Changes, contains_entities},
+    rule::{Invocation, ReadContextParts, Rule, access::Bindings, params::Context},
+    run::edits::Changes,
     runtime::{
         Authority, AuthorityState, Candidate, Operation, SceneValue, Transition, despawn_all,
     },
     time::PhaseTicks,
 };
 
-use super::{Definition, Duration, Expiry, Landing, Names, SpawnCallback};
-
-mod schedule;
-
-#[cfg(feature = "multiplayer")]
-mod prediction;
-#[cfg(feature = "dev")]
-pub(crate) mod trace;
-#[cfg(feature = "multiplayer")]
-pub(crate) use prediction::ControllerRules;
-
-const STRUCTURE: u64 = 1;
-
-pub(crate) struct Program {
-    pub(crate) epoch: crate::ids::Epoch,
-    names: Arc<Names>,
-    slots: Vec<Slot>,
-    scenes: Vec<ScenePlan>,
-    pub(crate) columns: Vec<Column>,
-    pub(crate) rule_names: RuleNames,
-    rate: u32,
-    pub(crate) prefabs: Arc<Catalog>,
-    #[cfg(feature = "dev")]
-    pub(crate) layers: crate::ids::layer::LayerNames,
-    pub(crate) content: Arc<crate::content::Catalog>,
-    pub(crate) save_decoders: Vec<crate::game::save::Decoder>,
-    #[cfg(feature = "multiplayer")]
-    pub(crate) continue_scene: Option<crate::game::multiplayer::lobby::Selector>,
-    #[cfg(feature = "multiplayer")]
-    pub(crate) lobby_setup: Option<crate::game::multiplayer::lobby::SetupWire>,
-    #[cfg(feature = "multiplayer")]
-    pub(crate) profiles: Vec<crate::game::save::profile::Spec>,
-    pub(crate) image_readers: crate::runtime::image::ValueReaders,
-    pub(crate) command_readers: Vec<crate::input::command::CommandReader>,
-    pub(crate) input: crate::input::frame::Maps,
-    #[cfg(all(
-        feature = "dev",
-        thrum_play,
-        any(target_os = "macos", target_arch = "wasm32")
-    ))]
-    pub(crate) library_set: usize,
-}
-
-struct ScenePlan {
-    space_cell: Option<crate::CellSize>,
-    /// A rule reads colliders in space or edits a 3D level.
-    space3d: bool,
-    #[cfg(not(thrum_flat))]
-    floor: crate::level3d::Floor,
-    tiles: Arc<crate::Tileset>,
-    level_limit: usize,
-    label: &'static str,
-    resources: Vec<crate::data::value::ValueRef>,
-    first_phase: Option<usize>,
-    signatures: Vec<(&'static str, Signature)>,
-    controls: Vec<(Option<usize>, &'static str, Signature)>,
-    away: crate::Away,
-    accepts: Vec<TypeId>,
-    deals: Arc<[(&'static str, TypeId)]>,
-    paused_command_readers: Vec<(Option<usize>, TypeId)>,
-    /// Every kind of command that some rule of the scene reads.
-    commands: Vec<TypeId>,
-    /// Whether the scene names the 2D step and the 3D one.
-    steps: [bool; 2],
-}
-
-struct Slot {
-    step: Arc<Step>,
-    columns: Vec<(Column, AccessMode)>,
-    writes_structure: bool,
-}
-
-/// A permit is good for exactly one runtime. Replacing a world rebinds
-/// these handles without editing the shared program or any other world.
-pub(crate) struct WorldBindings(Vec<BoundSlot>);
-
-struct BoundSlot {
-    bindings: Bindings,
-    permit: Option<StructuralPermit>,
-}
-
-#[derive(Clone, Copy)]
-enum SpawnAt {
-    AfterAdmission,
-    Tick,
-    Expiry(usize),
-    Exit(Option<usize>),
-    SceneEntry,
-    PhaseEntry(usize),
-}
-
-enum Step {
-    Manual,
-    Main(usize, Option<usize>, Rule),
-    Spawn(usize, usize, SpawnAt, Arc<SpawnCallback>),
-    Expire(usize, usize, Option<usize>),
-    ExpiryRule(usize, usize, Rule),
-    Choose,
-    Exit(usize, Option<usize>, Rule),
-    Install,
-    EnterScene(usize, Rule),
-    SelectPhase,
-    EnterPhase(usize, usize, Rule),
-    Length(usize, usize, Duration),
-    Deal(usize, crate::__derive::Deal),
-    FinishRules,
-}
-
-impl Step {
-    #[cfg(feature = "dev")]
-    fn profile_rule(&self) -> Option<(usize, Option<usize>, &Rule)> {
-        let (scene, phase, rule) = match self {
-            Self::Main(scene, phase, rule) | Self::Exit(scene, phase, rule) => {
-                (*scene, *phase, rule)
-            }
-            Self::EnterScene(scene, rule) => (*scene, None, rule),
-            Self::EnterPhase(scene, phase, rule) | Self::ExpiryRule(scene, phase, rule) => {
-                (*scene, Some(*phase), rule)
-            }
-            _ => return None,
-        };
-        Some((scene, phase, rule))
-    }
-
-    fn signatures(&self) -> impl Iterator<Item = (&'static str, &Signature)> {
-        let (rule, duration) = match self {
-            Self::Main(_, _, rule)
-            | Self::ExpiryRule(_, _, rule)
-            | Self::Exit(_, _, rule)
-            | Self::EnterScene(_, rule)
-            | Self::EnterPhase(_, _, rule) => (Some(rule), None),
-            Self::Length(_, _, Duration::Read(read)) => (None, Some((read.name, &read.signature))),
-            Self::Deal(_, deal) => (None, Some((deal.0.name, &deal.0.signature))),
-            Self::Spawn(_, _, _, spawn) => (None, Some((spawn.name, &spawn.signature))),
-            _ => (None, None),
-        };
-        let base = rule.map(|rule| (rule.invoke.name, &rule.invoke.signature));
-        let conditions = rule.into_iter().flat_map(|rule| {
-            rule.conditions
-                .iter()
-                .map(|condition| (condition.name, &condition.signature))
-        });
-        base.into_iter().chain(conditions).chain(duration)
-    }
-
-    fn register_names(
-        &self,
-        names: &mut RuleNames,
-        origin: RuleOrigin,
-        module: Option<crate::RulesModule>,
-    ) -> Result {
-        let (route, rule) = match self {
-            Self::Main(_, _, rule) if rule.control => ("control", rule),
-            Self::Main(_, _, rule) => ("rule", rule),
-            Self::ExpiryRule(_, _, rule) => ("then_run", rule),
-            Self::Exit(_, _, rule) => ("on_exit", rule),
-            Self::EnterScene(_, rule) | Self::EnterPhase(_, _, rule) => ("on_enter", rule),
-            Self::Length(_, _, Duration::Read(read)) => {
-                read.signature.validate_route(read.name, "lasts")?;
-                if let Some(module) = module {
-                    read.check_module(module, "lasts")?;
-                }
-                return names.register(read, origin);
-            }
-            Self::Deal(_, deal) => {
-                let read = &deal.0;
-                read.signature.validate_route(read.name, "deals")?;
-                if let Some(module) = module {
-                    read.check_module(module, "scene.deals")?;
-                }
-                return names.register(read, origin);
-            }
-            Self::Spawn(_, _, _, spawn) => return spawn.register(names, origin, module),
-            _ => return Ok(()),
-        };
-        rule.invoke
-            .signature
-            .validate_route(rule.invoke.name, route)?;
-        if let Some(module) = module {
-            rule.invoke.check_module(module, route)?;
-        }
-        names.register(&rule.invoke, origin)?;
-        for condition in &rule.conditions {
-            condition.register(names, origin, module)?;
-        }
-        Ok(())
-    }
-
-    fn scene(&self) -> Option<usize> {
-        match self {
-            Self::Main(scene, ..)
-            | Self::Spawn(scene, ..)
-            | Self::Expire(scene, ..)
-            | Self::ExpiryRule(scene, ..)
-            | Self::Exit(scene, ..)
-            | Self::EnterScene(scene, ..)
-            | Self::EnterPhase(scene, ..)
-            | Self::Length(scene, ..)
-            | Self::Deal(scene, ..) => Some(*scene),
-            _ => None,
-        }
-    }
-}
-
-impl Rule {
-    fn active(&self, names: &Names, state: &AuthorityState, elapsed: u64, rate: u32) -> bool {
-        (self.phases.is_empty()
-            || self.allows_phase(
-                state
-                    .stage
-                    .phase
-                    .map(|index| names.0[state.stage.scene].phase_values[index].any()),
-            ))
-            && self.cadence.is_none_or(|interval| {
-                elapsed != 0 && elapsed.is_multiple_of(interval.ticks(rate).max(1))
-            })
-    }
-}
-
+use super::bindings::BoundSlot;
+use crate::definition::{
+    program::{Program, SpawnAt, Step},
+    scene::{Duration, Landing},
+};
 impl Program {
-    fn register_scene_columns(
-        names: &Names,
-        scenes: &mut [ScenePlan],
-        main: &[Step],
-        columns: &mut Vec<Column>,
-        global: &[TypeId],
-    ) -> Result {
-        for step in main {
-            if let Some(scene) = step.scene() {
-                let mut providers = global.to_vec();
-                providers.extend(scenes[scene].resources.iter().map(|value| value.id()));
-                for (name, signature) in step.signatures() {
-                    signature.validate(name, &providers, Some(&names.0[scene]))?;
-                    let readers = signature.1.iter().map(|reader| reader.kind);
-                    scenes[scene].commands.extend(readers);
-                    let steps = &mut scenes[scene].steps;
-                    steps[0] |= name == crate::physics::STEP_NAME;
-                    steps[1] |= name == crate::physics::STEP3D_NAME;
-                    if signature.reads_space() {
-                        scenes[scene].space_cell.get_or_insert_default();
-                    }
-                    scenes[scene].space3d |= signature.uses_space3d();
-                    for (column, _) in signature.columns() {
-                        if !columns.iter().any(|known| known.key == column.key) {
-                            columns.push(column);
-                        }
-                    }
-                    if signature.checks_entity_overlap() {
-                        scenes[scene].signatures.push((name, signature.clone()));
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn schedule_players(
-        scene: usize,
-        label: &str,
-        spawn: Option<&Arc<SpawnCallback>>,
-        rules: Vec<(Option<usize>, Rule)>,
-        main: &mut Vec<Step>,
-    ) -> Result<Vec<(Option<usize>, &'static str, Signature)>> {
-        main.extend(Self::spawn_steps(scene, spawn, SpawnAt::AfterAdmission));
-        let mut controls: Vec<(Option<usize>, &'static str, Signature)> = Vec::new();
-        for (phase, rule) in rules {
-            if rule.control {
-                if let Some((_, earlier, _)) = controls
-                    .iter()
-                    .find(|(other, _, _)| other.is_none() || phase.is_none() || *other == phase)
-                {
-                    return Err(Error::refused(
-                        "T0239",
-                        label,
-                        format!(
-                            "control lines {earlier} and {} can run in the same phase",
-                            rule.invoke.name
-                        ),
-                        "Make one function of them, or move one to scene.rules and read its Inputs there. Control lines for different phases take during(..).",
-                    ));
-                }
-                controls.push((phase, rule.invoke.name, rule.invoke.signature.clone()));
-            }
-            let changes_players = rule.invoke.signature.mutates_roster();
-            main.push(Step::Main(scene, phase, rule));
-            if changes_players {
-                main.extend(Self::spawn_steps(scene, spawn, SpawnAt::Tick));
-            }
-        }
-        Ok(controls)
-    }
-
-    fn spawn_steps(
-        scene: usize,
-        spawn: Option<&Arc<SpawnCallback>>,
-        at: SpawnAt,
-    ) -> impl Iterator<Item = Step> + '_ {
-        spawn.into_iter().flat_map(move |spawn| {
-            (0..crate::player::SEAT_COUNT)
-                .map(move |seat| Step::Spawn(scene, seat, at, Arc::clone(spawn)))
-        })
-    }
-
-    fn schedule_landing_rules(
-        steps: &mut Vec<Step>,
-        rules: impl IntoIterator<Item = Rule>,
-        step: impl Fn(Rule) -> Step,
-        scene: usize,
-        spawn: Option<&Arc<SpawnCallback>>,
-        at: SpawnAt,
-    ) {
-        for rule in rules {
-            let changes_players = rule.invoke.signature.mutates_roster();
-            steps.push(step(rule));
-            if changes_players {
-                steps.extend(Self::spawn_steps(scene, spawn, at));
-            }
-        }
-    }
-
-    fn register_deals(
-        scene: usize,
-        label: &'static str,
-        declared: Vec<crate::__derive::Deal>,
-        deal_identities: &mut std::collections::HashMap<&'static str, (TypeId, &'static str)>,
-        deals: &mut Vec<Step>,
-    ) -> Result<Arc<[(&'static str, TypeId)]>> {
-        let mut deal_names = Vec::new();
-        for deal in declared {
-            let name = deal.0.name;
-            let identity = deal.0.identity.id().ok_or_else(|| {
-                Error::refused(
-                    "T0207",
-                    name,
-                    "scene.deals cannot name a closure or function pointer",
-                    "Write a named function and pass the name directly to scene.deals.",
-                )
-            })?;
-            if let Some(&(first, scene_name)) = deal_identities.get(name)
-                && first != identity
-            {
-                return Err(Error::refused(
-                    "T0206",
-                    name,
-                    format!(
-                        "two different functions have this full path in scene.deals: {scene_name} and {label}"
-                    ),
-                    "Give one of the functions another name.",
-                ));
-            }
-            deal_identities.insert(name, (identity, label));
-            if !deal_names.contains(&(name, identity)) {
-                deal_names.push((name, identity));
-                deals.push(Step::Deal(scene, deal));
-            }
-        }
-        Ok(deal_names.into())
-    }
-
-    fn validate_command_budgets(main: &[Step]) -> Result {
-        for (rule, signature) in main.iter().flat_map(Step::signatures) {
-            for &crate::input::command::CommandReader {
-                name,
-                max_bytes: size,
-                ..
-            } in &signature.1
-            {
-                let limit = crate::input::frame::ACTION_BYTES;
-                if size > limit {
-                    return Err(Error::refused(
-                        "T0231",
-                        rule,
-                        format!(
-                            "command {name} has encoded size {size} bytes, above the {limit}-byte limit"
-                        ),
-                        "Use smaller or more tightly bounded fields in the command.",
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "assemble the scene, phase, admission and landing steps in schedule order"
-    )]
-    pub(crate) fn compile(
-        mut names: Names,
-        definitions: Vec<Definition>,
-        epoch: crate::ids::Epoch,
-        mut columns: Vec<Column>,
-        global: &[TypeId],
-        rate: u32,
-        prefabs: Catalog,
-        content: Arc<crate::content::Catalog>,
-        rules_module: Option<crate::RulesModule>,
-        #[cfg(all(
-            feature = "dev",
-            thrum_play,
-            any(target_os = "macos", target_arch = "wasm32")
-        ))]
-        library_set: usize,
-    ) -> Result<(Self, ComponentRegistry, Vec<RegisteredSystem<Authority>>)> {
-        let mut scenes = Vec::new();
-        for name in &mut names.0 {
-            name.schema = epoch.choose(name.schema, name.former_schema);
-        }
-        let mut main = vec![Step::Manual];
-        let mut expiries = Vec::new();
-        let mut exits = Vec::new();
-        let mut enters = Vec::new();
-        let mut phases = Vec::new();
-        let mut deals = Vec::new();
-        let mut deal_identities = std::collections::HashMap::new();
-        for (scene, definition) in definitions.into_iter().enumerate() {
-            let level_limit = definition.level_limit();
-            for value in definition
-                .resources
-                .iter()
-                .chain(&names.0[scene].phase_values)
-            {
-                crate::data::value::check_value(value.as_ref())?;
-            }
-            let mut phase_exits = Vec::new();
-            let (spawn_after_enter, player_spawn) = definition
-                .player_spawn
-                .as_ref()
-                .map_or((0, None), |(position, spawn)| (*position, Some(spawn)));
-            let mut entry = definition.enter.into_iter();
-            enters.extend(
-                entry
-                    .by_ref()
-                    .take(spawn_after_enter)
-                    .map(|rule| Step::EnterScene(scene, rule)),
-            );
-            enters.extend(Self::spawn_steps(scene, player_spawn, SpawnAt::SceneEntry));
-            Self::schedule_landing_rules(
-                &mut enters,
-                entry,
-                |rule| Step::EnterScene(scene, rule),
-                scene,
-                player_spawn,
-                SpawnAt::SceneEntry,
-            );
-            let paused_command_readers = definition
-                .main
-                .iter()
-                .filter(|(_, rule)| rule.even_when_paused)
-                .flat_map(|(phase, rule)| {
-                    rule.invoke
-                        .signature
-                        .1
-                        .iter()
-                        .map(|reader| (*phase, reader.kind))
-                })
-                .collect();
-            let controls = Self::schedule_players(
-                scene,
-                definition.label,
-                player_spawn,
-                definition.main,
-                &mut main,
-            )?;
-            for (phase, definition) in definition.phases.into_iter().enumerate() {
-                let next = match &definition.expiry {
-                    Some(Expiry::Phase(next)) => Some(*next),
-                    _ => None,
-                };
-                if definition.duration.is_some() {
-                    expiries.push(Step::Expire(scene, phase, next));
-                }
-                if let Some(Expiry::Run(rules)) = definition.expiry {
-                    Self::schedule_landing_rules(
-                        &mut expiries,
-                        rules,
-                        |rule| Step::ExpiryRule(scene, phase, rule),
-                        scene,
-                        player_spawn,
-                        SpawnAt::Expiry(phase),
-                    );
-                }
-                Self::schedule_landing_rules(
-                    &mut phase_exits,
-                    definition.exit,
-                    |rule| Step::Exit(scene, Some(phase), rule),
-                    scene,
-                    player_spawn,
-                    SpawnAt::Exit(Some(phase)),
-                );
-                if let Some(length) = definition.duration {
-                    phases.push(Step::Length(scene, phase, length));
-                }
-                Self::schedule_landing_rules(
-                    &mut phases,
-                    definition.enter,
-                    |rule| Step::EnterPhase(scene, phase, rule),
-                    scene,
-                    player_spawn,
-                    SpawnAt::PhaseEntry(phase),
-                );
-            }
-            exits.extend(phase_exits);
-            Self::schedule_landing_rules(
-                &mut exits,
-                definition.exit,
-                |rule| Step::Exit(scene, None, rule),
-                scene,
-                player_spawn,
-                SpawnAt::Exit(None),
-            );
-            let space_cell = definition.space_cell;
-            if let Some(cell) = space_cell {
-                thrum_sim2d::CircleIndex::new(cell.0.0)
-                    .map_err(|error| Error::invalid("Space2d cell size", error.to_string()))?;
-            }
-            let deal_names = Self::register_deals(
-                scene,
-                definition.label,
-                definition.deals,
-                &mut deal_identities,
-                &mut deals,
-            )?;
-            scenes.push(ScenePlan {
-                space_cell,
-                space3d: false,
-                #[cfg(not(thrum_flat))]
-                floor: crate::level3d::Floor::of(definition.ground.as_ref())?,
-                tiles: definition.tiles,
-                level_limit,
-                label: definition.label,
-                resources: definition.resources,
-                first_phase: definition.first_phase,
-                signatures: Vec::new(),
-                commands: Vec::new(),
-                steps: [false; 2],
-                controls,
-                away: definition.away,
-                accepts: definition.accepts.into_keys().collect(),
-                deals: deal_names,
-                paused_command_readers,
-            });
-        }
-        main.extend(expiries);
-        main.push(Step::Choose);
-        main.extend(exits);
-        main.push(Step::Install);
-        main.extend(enters);
-        main.push(Step::SelectPhase);
-        main.extend(phases);
-        // Release unread holds after the last reader, before the next
-        // visible hand is dealt from the resulting front of each queue.
-        main.push(Step::FinishRules);
-        main.extend(deals);
-
-        Self::register_scene_columns(&names, &mut scenes, &main, &mut columns, global)?;
-        let mut glyph_maps = Vec::new();
-        for (index, scene) in scenes.iter_mut().enumerate() {
-            let mut providers = global.to_vec();
-            providers.extend(scene.resources.iter().map(|value| value.id()));
-            for callback in scene.tiles.callbacks() {
-                let callback = &callback.invoke;
-                let signature = &callback.signature;
-                signature.validate(callback.name, &providers, Some(&names.0[index]))?;
-                glyph_maps.extend(signature.action_maps());
-                if signature.reads_space() {
-                    scene.space_cell.get_or_insert_default();
-                }
-                scene.space3d |= signature.uses_space3d();
-                for (column, _) in signature.columns() {
-                    if !columns.iter().any(|known| known.key == column.key) {
-                        columns.push(column);
-                    }
-                }
-                if signature.checks_entity_overlap() {
-                    scene.signatures.push((callback.name, signature.clone()));
-                }
-            }
-        }
-        let input = crate::input::frame::Maps::layout(
-            main.iter()
-                .flat_map(Step::signatures)
-                .flat_map(|(_, signature)| signature.action_maps())
-                .chain(glyph_maps),
-        )?;
-        let mut add = |column: Column| {
-            if !columns.iter().any(|known| known.key == column.key) {
-                columns.push(column);
-            }
-        };
-        // The SDK's own structural columns are available to manual rules.
-        add(Column::of::<Transform2d>());
-        add(Column::of::<Transform3d>());
-        if main.iter().any(|step| {
-            matches!(step, Step::Spawn(..))
-                || step
-                    .signatures()
-                    .any(|(_, signature)| signature.mutates_roster())
-        }) {
-            add(Column::of::<crate::Player>());
-        }
-        if scenes.iter().any(|scene| scene.space_cell.is_some()) {
-            add(Column::of::<crate::Collider2d>());
-        }
-        #[cfg(not(thrum_flat))]
-        if scenes.iter().any(|scene| scene.space3d) {
-            add(Column::of::<crate::Collider3d>());
-        }
-        if !prefabs.is_empty() {
-            add(Column::of::<Origin>());
-        }
-        prefabs.columns(&mut add);
-        for scene in &scenes {
-            for &(name, ref signature) in &scene.signatures {
-                prefabs.check_access(name, signature)?;
-            }
-        }
-        let registry = Self::registry_for(&columns, &scenes, epoch)?;
-
-        Self::validate_command_budgets(&main)?;
-        let mut command_readers = Vec::<crate::input::command::CommandReader>::new();
-        for reader in main
-            .iter()
-            .flat_map(Step::signatures)
-            .flat_map(|(_, signature)| &signature.1)
-        {
-            if !command_readers
-                .iter()
-                .any(|known| known.name == reader.name)
-            {
-                command_readers.push(*reader);
-            }
-        }
-        let image_readers = main
-            .iter()
-            .flat_map(Step::signatures)
-            .flat_map(|(_, signature)| &signature.2)
-            .map(|reader| {
-                let (schema, name) = (reader.identity)(epoch);
-                ((reader.kind, schema), (reader.id, name, reader.read))
-            })
-            .collect();
-        let (slots, systems, rule_names) =
-            Self::bind_schedule(main, &columns, &scenes, rules_module)?;
-        Ok((
-            Self {
-                names: Arc::new(names),
-                epoch,
-                command_readers,
-                image_readers,
-                save_decoders: Vec::new(),
-                #[cfg(feature = "multiplayer")]
-                continue_scene: None,
-                #[cfg(feature = "multiplayer")]
-                lobby_setup: None,
-                #[cfg(feature = "multiplayer")]
-                profiles: Vec::new(),
-                slots,
-                scenes,
-                columns,
-                rule_names,
-                rate,
-                prefabs: Arc::new(prefabs),
-                #[cfg(feature = "dev")]
-                layers: content.layers.clone(),
-                content,
-                input,
-                #[cfg(all(
-                    feature = "dev",
-                    thrum_play,
-                    any(target_os = "macos", target_arch = "wasm32")
-                ))]
-                library_set,
-            },
-            registry,
-            systems,
-        ))
-    }
-
-    fn bind_schedule(
-        main: Vec<Step>,
-        columns: &[Column],
-        scenes: &[ScenePlan],
-        rules_module: Option<crate::RulesModule>,
-    ) -> Result<(Vec<Slot>, Vec<RegisteredSystem<Authority>>, RuleNames)> {
-        let mut slots = Vec::new();
-        let mut systems = Vec::new();
-        let mut rule_names = RuleNames::default();
-        for scene in scenes {
-            for (index, callback) in scene.tiles.callbacks().enumerate() {
-                callback.register(
-                    &mut rule_names,
-                    RuleOrigin::Scene(
-                        scene.label,
-                        u32::try_from(index).expect("one glyph per character"),
-                    ),
-                    rules_module,
-                )?;
-            }
-        }
-        for (index, step) in main.into_iter().enumerate() {
-            let id = u32::try_from(index).map_err(|_| Error::invalid("scene", "too many rules"))?;
-            if let Some(scene) = step.scene() {
-                step.register_names(
-                    &mut rule_names,
-                    RuleOrigin::Scene(scenes[scene].label, id),
-                    rules_module,
-                )?;
-            }
-            let writes_structure = matches!(step, Step::Manual | Step::Install)
-                || step.signatures().any(|(_, signature)| {
-                    contains_entities(signature)
-                        || crate::level::edits(signature)
-                        || signature.mutates_roster()
-                });
-            let mut accesses = Vec::new();
-            if writes_structure {
-                accesses.extend(
-                    columns
-                        .iter()
-                        .copied()
-                        .map(|column| (column, AccessMode::Write)),
-                );
-            } else {
-                let add_access =
-                    |accesses: &mut Vec<(Column, AccessMode)>, column: Column, mode: AccessMode| {
-                        if let Some((_, current)) = accesses
-                            .iter_mut()
-                            .find(|(known, _)| known.key == column.key)
-                        {
-                            if mode == AccessMode::Write {
-                                *current = mode;
-                            }
-                        } else {
-                            accesses.push((column, mode));
-                        }
-                    };
-                for (_, signature) in step.signatures() {
-                    for (column, mode) in signature.columns() {
-                        add_access(&mut accesses, column, mode);
-                    }
-                }
-                for hooks in crate::physics::bodies(columns) {
-                    let [body, collider, at] =
-                        [hooks.body, hooks.collider, hooks.transform].map(|column| column());
-                    let writes = [body, collider, at].map(|column| {
-                        accesses
-                            .iter()
-                            .any(|&(c, m)| c.key == column.key && m == AccessMode::Write)
-                    });
-                    let mut reach = |column: Column, mode| {
-                        if columns.iter().any(|known| known.key == column.key) {
-                            add_access(&mut accesses, column, mode);
-                        }
-                    };
-                    if writes[0] || writes[2] {
-                        reach(collider, AccessMode::Read);
-                    }
-                    if writes[1] || writes[2] {
-                        reach(body, AccessMode::Write);
-                    }
-                    if writes[0] || writes[1] {
-                        reach(at, AccessMode::Read);
-                    }
-                }
-            }
-            systems.push(Self::registered_system(id, &accesses, writes_structure));
-            slots.push(Slot {
-                step: Arc::new(step),
-                columns: accesses,
-                writes_structure,
-            });
-        }
-        Ok((slots, systems, rule_names))
-    }
-
-    fn registry_for(
-        columns: &[Column],
-        scenes: &[ScenePlan],
-        epoch: crate::ids::Epoch,
-    ) -> Result<ComponentRegistry> {
-        let mut registry = ComponentRegistry::default();
-        for &column in columns {
-            column.register(&mut registry, epoch)?;
-        }
-        if scenes.iter().any(|scene| scene.space_cell.is_some()) {
-            // The grid of each layer is corrected by what a tick writes.
-            for column in [
-                Column::of::<crate::Collider2d>(),
-                Column::of::<Transform2d>(),
-                Column::of::<Transform3d>(),
-            ] {
-                registry.follow(column.key);
-            }
-        }
-        #[cfg(not(thrum_flat))]
-        if scenes.iter().any(|scene| scene.space3d) {
-            registry.follow(Column::of::<crate::Collider3d>().key);
-            registry.follow(Column::of::<Transform3d>().key);
-        }
-        Ok(registry)
-    }
-
-    fn registered_system(
-        id: u32,
-        columns: &[(Column, AccessMode)],
-        writes_structure: bool,
-    ) -> RegisteredSystem<Authority> {
-        let mut accesses = Signature::accesses(columns);
-        if writes_structure {
-            accesses.push(Access {
-                key: AccessKey::External(STRUCTURE),
-                mode: AccessMode::Write,
-            });
-        }
-        RegisteredSystem::direct(
-            SystemSpec {
-                id: SystemId(id),
-                stage: Stage::Simulate,
-                accesses,
-                after: id.checked_sub(1).map(SystemId).into_iter().collect(),
-            },
-            dispatch,
-        )
-    }
-
-    pub(crate) fn bind(&self, runtime: &GameRuntime<Authority>) -> WorldBindings {
-        WorldBindings(
-            (0_u32..)
-                .zip(&self.slots)
-                .map(|(index, slot)| {
-                    let id = SystemId(index);
-                    BoundSlot {
-                        bindings: Bindings::new(runtime.permits(id), &slot.columns),
-                        permit: runtime.structural_permit(id, STRUCTURE).ok(),
-                    }
-                })
-                .collect(),
-        )
-    }
-
     pub(crate) fn prepare_manual<O>(
         &self,
         invocation: &Invocation<O>,
@@ -874,7 +33,7 @@ impl Program {
         signature.validate(
             rule,
             &state.resources.types(),
-            self.names.0.get(state.stage.scene),
+            self.names().0.get(state.stage.scene),
         )?;
         for (column, _) in signature.columns() {
             if !self.columns.iter().any(|known| known.key == column.key) {
@@ -893,77 +52,13 @@ impl Program {
         Option<crate::CellSize>,
         crate::Away,
     )> {
-        let plan = self.scenes.get(scene)?;
+        let plan = self.plans().get(scene)?;
         let mut layout = globals.clone();
         layout.remove_scene();
         for resource in &plan.resources {
             layout.install(resource.as_ref(), true);
         }
         Some((layout, plan.space_cell, plan.away))
-    }
-
-    /// Whether a scene's rules use 3D space, and its own ground.
-    #[cfg(not(thrum_flat))]
-    pub(crate) fn space3d(&self, scene: usize) -> (bool, crate::level3d::Floor) {
-        (self.scenes[scene].space3d, self.scenes[scene].floor.clone())
-    }
-
-    pub(crate) fn has_space3d(&self, scene: usize) -> bool {
-        self.scenes[scene].space3d
-    }
-
-    pub(crate) fn level(&self, scene: usize) -> (&Arc<crate::Tileset>, usize) {
-        (&self.scenes[scene].tiles, self.scenes[scene].level_limit)
-    }
-
-    pub(crate) fn paused_command_reader(
-        &self,
-        scene: usize,
-        phase: Option<usize>,
-        kind: TypeId,
-    ) -> bool {
-        self.scenes[scene]
-            .paused_command_readers
-            .iter()
-            .any(|&(reader_phase, reader_kind)| {
-                reader_kind == kind && (reader_phase.is_none() || reader_phase == phase)
-            })
-    }
-
-    /// Whether a rule of the scene reads commands of this kind, in whatever phase.
-    pub(crate) fn reads_command(&self, scene: usize, kind: TypeId) -> bool {
-        self.scenes[scene].commands.contains(&kind)
-    }
-
-    /// Whether the scene moves its 2D bodies, and its 3D ones.
-    pub(crate) fn steps(&self, scene: usize) -> [bool; 2] {
-        self.scenes[scene].steps
-    }
-
-    pub(crate) fn scene_label(&self, scene: usize) -> &'static str {
-        self.scenes.get(scene).map_or("unknown", |plan| plan.label)
-    }
-
-    pub(crate) fn scene_plans_count(&self) -> usize {
-        self.scenes.len()
-    }
-
-    pub(crate) fn scene_resources(&self, scene: usize) -> &[crate::data::value::ValueRef] {
-        self.scenes
-            .get(scene)
-            .map_or(&[], |plan| plan.resources.as_slice())
-    }
-
-    pub(crate) fn deals(&self, scene: usize) -> &Arc<[(&'static str, TypeId)]> {
-        &self.scenes[scene].deals
-    }
-
-    pub(crate) fn names(&self) -> &Names {
-        &self.names
-    }
-
-    pub(crate) fn rate(&self) -> u32 {
-        self.rate
     }
 
     fn invoke<O>(
@@ -1025,9 +120,9 @@ impl Program {
         }
         let tick = Tick {
             number: TickNumber(call.candidate.state.tick_number(call.tick)),
-            rate: self.rate,
+            rate: self.rate(),
             scene_entered: TickNumber(call.candidate.state.stage.scene_entered),
-            phase_time: call.candidate.state.stage.phase_clock.time(self.rate),
+            phase_time: call.candidate.state.stage.phase_clock.time(self.rate()),
         };
         let entities = Arc::clone(&call.candidate.entities);
         let mut scratch = call.candidate.execution.changes.take().unwrap_or_default();
@@ -1049,7 +144,7 @@ impl Program {
             stream: invocation.stream,
             run,
             stage,
-            names: &self.names,
+            names: self.shared_names(),
             player: call.player,
             read_answers: call.read_answers(),
         };
@@ -1272,7 +367,7 @@ impl Program {
                     let Some(occupant) = state.players.roster.get_mut(player) else {
                         continue;
                     };
-                    for (phase, function, signature) in &self.scenes[state.stage.scene].controls {
+                    for (phase, function, signature) in &self.plans()[state.stage.scene].controls {
                         if phase.is_none() || *phase == state.stage.phase {
                             signature
                                 .validate_character(
@@ -1315,20 +410,17 @@ impl Program {
         elapsed: u64,
         call: &mut Call<'_, '_, '_>,
     ) -> Result {
-        if !rule.active(&self.names, &call.candidate.state, elapsed, self.rate) {
+        let clock = &call.candidate.state.stage;
+        if let Some(reason) = rule.skipped_for(
+            self.names().phase_at(clock.scene, clock.phase),
+            elapsed,
+            self.rate(),
+        ) {
+            #[cfg(not(feature = "dev"))]
+            let _ = reason;
             #[cfg(feature = "dev")]
             if let Some(trace) = &mut call.candidate.trace {
-                trace.skip(
-                    if !rule.phases.is_empty()
-                        && !rule.allows_phase(call.candidate.state.stage.phase.map(|index| {
-                            self.names.0[call.candidate.state.stage.scene].phase_values[index].any()
-                        }))
-                    {
-                        "inactive_phase"
-                    } else {
-                        "cadence"
-                    },
-                );
+                trace.skip(reason);
             }
             return Ok(());
         }
@@ -1405,7 +497,7 @@ impl Program {
                 candidate.state.stage.scene = *index;
                 candidate.state.offers.leave();
                 candidate.deal_names.clone_from(self.deals(*index));
-                candidate.state.environment.space_cell = self.scenes[*index].space_cell;
+                candidate.state.environment.space_cell = self.plans()[*index].space_cell;
                 if candidate.state.environment.level.used() {
                     candidate
                         .derived
@@ -1423,7 +515,7 @@ impl Program {
                 let (tiles, limit) = self.level(*index);
                 candidate.tiles.clone_from(tiles);
                 candidate.level_limit = limit;
-                candidate.state.players.away = self.scenes[*index].away;
+                candidate.state.players.away = self.plans()[*index].away;
                 candidate.state.players.entry_characters.clear();
                 candidate.state.stage.scene_value = Some(SceneValue(Arc::clone(value)));
                 candidate.state.stage.scene_entry = candidate
@@ -1446,11 +538,11 @@ impl Program {
                 // A blow in the scene that is left does not hold this one.
                 candidate.requests.lock().expect("requests").still = 0;
                 candidate.state.resources.remove_scene();
-                for resource in &self.scenes[*index].resources {
+                for resource in &self.plans()[*index].resources {
                     candidate.state.resources.install(resource.as_ref(), true);
                 }
                 let state = &mut candidate.state;
-                crate::weather::enter(state, self.rate, candidate.restored.is_some());
+                crate::weather::enter(state, self.rate(), candidate.restored.is_some());
                 for player in crate::Players(&state.players.roster).iter() {
                     let entry = state
                         .players
@@ -1490,7 +582,7 @@ impl Program {
         if let WorldEdit::Resource(value, _) = edit {
             let state = &mut call.candidate.state;
             state.resources.update(value.as_ref())?;
-            crate::weather::enter(state, self.rate, false);
+            crate::weather::enter(state, self.rate(), false);
             return Ok(());
         }
         let world = call.world.read();
@@ -1527,150 +619,6 @@ impl Program {
         result
     }
 
-    #[cfg(feature = "dev")]
-    pub(crate) fn profile_rows(
-        &self,
-        scene: usize,
-        profile: &crate::dev::Profile,
-    ) -> Vec<crate::dev::RuleTime> {
-        let starting_scene = profile.starting_scene();
-        let mut rows: Vec<_> = self
-            .slots
-            .iter()
-            .enumerate()
-            .filter_map(|(index, slot)| {
-                let step = slot.step.as_ref();
-                let (at, phase, rule) = step.profile_rule()?;
-                (starting_scene == at || scene == at).then(|| {
-                    (
-                        (at != starting_scene, rule.written_order),
-                        crate::dev::RuleTime {
-                            scene: crate::names::presented(self.scenes[at].label),
-                            phase: self.profile_phase(at, phase, rule),
-                            rule: crate::names::presented(rule.invoke.name),
-                            nanos: profile.nanos(index),
-                        },
-                    )
-                })
-            })
-            .collect();
-        rows.sort_unstable_by_key(|row| row.0);
-        rows.into_iter().map(|(_, row)| row).collect()
-    }
-
-    /// The rules timed since the host last took them, in the order the scenes write them.
-    #[cfg(feature = "dev")]
-    pub(crate) fn call_costs(
-        &self,
-        ticks: u32,
-        timed: &[crate::dev::late::Ran],
-    ) -> crate::dev::costs::Call {
-        let mut rows: Vec<_> = timed
-            .iter()
-            .filter_map(|ran| {
-                let step = self.slots[ran.index].step.as_ref();
-                let (at, phase, rule) = step.profile_rule()?;
-                Some((
-                    (at, rule.written_order),
-                    crate::dev::costs::RuleCost {
-                        scene: crate::names::presented(self.scenes[at].label).into_owned(),
-                        phase: self.profile_phase(at, phase, rule),
-                        rule: crate::names::presented(rule.invoke.name).into_owned(),
-                        nanos: ran.nanos,
-                        runs: ran.runs,
-                    },
-                ))
-            })
-            .collect();
-        rows.sort_unstable_by_key(|row| row.0);
-        crate::dev::costs::Call {
-            ticks,
-            rules: rows.into_iter().map(|(_, row)| row).collect(),
-        }
-    }
-
-    /// The name of the rule in a slot of the profile.
-    #[cfg(all(feature = "dev", thrum_play))]
-    pub(crate) fn rule_name(&self, slot: usize) -> String {
-        let step = self.slots[slot].step.as_ref();
-        let rule = step.profile_rule();
-        rule.map_or_else(String::new, |(.., rule)| {
-            crate::names::presented(rule.invoke.name).into_owned()
-        })
-    }
-
-    #[cfg(feature = "dev")]
-    fn profile_phase(
-        &self,
-        scene: usize,
-        phase: Option<usize>,
-        rule: &Rule,
-    ) -> Option<crate::dev::FieldValue> {
-        let phases = &self.names.0[scene].phase_values;
-        if let Some(index) = phase {
-            return Some(phases[index].read_fields(&self.layers));
-        }
-        if rule.phases.is_empty() {
-            return None;
-        }
-        let mut selected = phases
-            .iter()
-            .filter(|phase| {
-                rule.phases
-                    .iter()
-                    .all(|selection| selection.has(phase.any()))
-            })
-            .map(|phase| phase.read_fields(&self.layers));
-        let first = selected.next()?;
-        if let Some(second) = selected.next() {
-            Some(serde_json::Value::Array(
-                [first, second].into_iter().chain(selected).collect(),
-            ))
-        } else {
-            Some(first)
-        }
-    }
-
-    #[cfg(feature = "dev")]
-    pub(crate) fn profile_slots(&self) -> usize {
-        self.slots.len()
-    }
-
-    /// Each scene's label, phases and entry fields, for the catalogue of a running game.
-    #[cfg(feature = "dev")]
-    pub(crate) fn dev_scenes(&self) -> serde_json::Value {
-        self.scenes
-            .iter()
-            .zip(&self.names.0)
-            .map(|(scene, names)| {
-                let phases: Vec<_> = names.phase_values.iter().map(|p| p.read_fields(&self.layers)).collect();
-                serde_json::json!({"name": crate::names::presented(scene.label), "phases": phases, "fields": (names.shape)()})
-            })
-            .collect()
-    }
-
-    /// The running scene's label and phase.
-    #[cfg(feature = "dev")]
-    pub(crate) fn dev_place(&self, scene: usize, phase: Option<usize>) -> serde_json::Value {
-        let phase =
-            phase.map(|phase| self.names.0[scene].phase_values[phase].read_fields(&self.layers));
-        serde_json::json!({"name": crate::names::presented(self.scenes[scene].label), "phase": phase})
-    }
-
-    pub(crate) fn read_scene(
-        &self,
-        name: &str,
-        bytes: &[u8],
-    ) -> Result<crate::data::value::ValueRef> {
-        let scene = self
-            .scenes
-            .iter()
-            .position(|scene| crate::names::presented(scene.label) == name)
-            .ok_or_else(|| Error::invalid(name, "recorded scene is not registered"))?;
-        (self.names.0[scene].portable)(bytes, self.content.as_ref())
-            .map_err(|why| Error::invalid(name, why))
-    }
-
     fn admit_restore(&self, authority: &Authority, call: &mut Call<'_, '_, '_>) -> Result {
         if authority.inputs.cancel_restore {
             call.candidate.state.restoring = None;
@@ -1705,7 +653,7 @@ impl Program {
                 };
                 let tick = Tick {
                     number: TickNumber(number),
-                    rate: self.rate,
+                    rate: self.rate(),
                     scene_entered: TickNumber(number),
                     phase_time: crate::Seconds::ZERO,
                 };
@@ -1838,7 +786,7 @@ impl Program {
         #[cfg(not(feature = "multiplayer"))]
         let continued: Option<crate::data::value::ValueRef> = None;
         if let Some(request) = continued.as_ref().or(authority.inputs.scene.as_ref()) {
-            let from = &self.scenes[call.candidate.state.stage.scene];
+            let from = &self.plans()[call.candidate.state.stage.scene];
             if !from.accepts.contains(&request.id()) {
                 return Err(Error::refused(
                     "T0305",
@@ -1851,7 +799,7 @@ impl Program {
                 ));
             }
             let target = self
-                .names
+                .names()
                 .0
                 .iter()
                 .position(|known| known.id == request.id())
@@ -2249,9 +1197,9 @@ impl Program {
                 if let Some((phase, clock)) = resume {
                     set_phase(call.candidate, Some(phase));
                     call.candidate.resumed = true;
-                    call.candidate.state.stage.phase_clock = clock.ticks(self.rate);
+                    call.candidate.state.stage.phase_clock = clock.ticks(self.rate());
                 } else {
-                    set_phase(call.candidate, self.scenes[scene].first_phase);
+                    set_phase(call.candidate, self.plans()[scene].first_phase);
                 }
             }
             Step::EnterPhase(when_scene, when_phase, rule)
@@ -2267,7 +1215,7 @@ impl Program {
                     Duration::Read(read) => self.invoke(read, Landing::EnteringPhase, call)?,
                 };
                 call.candidate.state.stage.phase_clock.remaining =
-                    Some(time.ticks(self.rate).max(1));
+                    Some(time.ticks(self.rate()).max(1));
             }
             Step::Deal(when_scene, deal) if *when_scene == scene => self.deal(&deal.0, call)?,
             Step::FinishRules => {
@@ -2377,7 +1325,7 @@ impl Program {
         tree: &crate::entity::family::Tree,
         tick: u64,
     ) -> Result {
-        let scene = &self.scenes[state.stage.scene];
+        let scene = &self.plans()[state.stage.scene];
         let signatures = &scene.signatures;
         for &entity in changed {
             if let Some(handle) = world.handle(entity.stable()) {
@@ -2437,7 +1385,7 @@ impl Program {
         present: impl Fn(ComponentKey) -> bool,
         tick: u64,
     ) -> Result {
-        let scene = &self.scenes[state.stage.scene];
+        let scene = &self.plans()[state.stage.scene];
         for (phase, name, signature) in &scene.controls {
             if phase.is_none() || *phase == state.stage.phase.or(scene.first_phase) {
                 signature
@@ -2475,7 +1423,7 @@ impl Call<'_, '_, '_> {
     }
 }
 
-fn dispatch(
+pub(crate) fn dispatch(
     authority: &Authority,
     world: &mut WorldTxn<'_>,
     executor: Executor,
@@ -2484,9 +1432,9 @@ fn dispatch(
     edits: &mut EditWriter<'_, Candidate>,
 ) -> Result {
     let index = world.system_id().0 as usize;
-    let plan = &authority.program.slots[index];
+    let plan = &authority.program.slots()[index];
     let step = plan.step.as_ref();
-    let slot = &authority.bound.0[index];
+    let slot = authority.bound.slot(index);
     candidate.made_by(world.system_id().0 as usize, None);
     #[cfg(feature = "dev")]
     if world.system_id().0 == 0
@@ -2542,10 +1490,10 @@ fn set_phase(candidate: &mut Candidate, phase: Option<usize>) {
 
 impl Authority {
     pub(crate) fn rule_bindings(&self, id: SystemId) -> &Bindings {
-        &self.bound.0[id.0 as usize].bindings
+        &self.bound.slot(id.0 as usize).bindings
     }
 
     pub(crate) fn bindings(&self) -> &Bindings {
-        &self.bound.0[0].bindings
+        &self.bound.slot(0).bindings
     }
 }

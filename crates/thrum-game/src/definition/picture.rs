@@ -523,3 +523,7 @@ impl Shape2d {
         self
     }
 }
+
+pub(crate) fn finite(value: f32, otherwise: f32) -> f32 {
+    if value.is_finite() { value } else { otherwise }
+}

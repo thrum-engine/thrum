@@ -1,14 +1,8 @@
-use std::{any::TypeId, marker::PhantomData, sync::Arc};
+use std::{any::TypeId, cell::RefCell, collections::VecDeque, marker::PhantomData, sync::Arc};
 
 use thrum_core::profile::{Digest, StateEncode};
 
-use crate::{
-    Data, Player, Result,
-    frame::{EventCursor, FrameArgument, FrameContext},
-    names::registered,
-    rule::params::{Context, Param, ParameterList, ReadContext},
-    runtime::ValueRef,
-};
+use crate::{Data, Player, data::value::ValueRef, names::registered};
 
 /// Portable data sent once by a screen and read by a rule.
 ///
@@ -49,7 +43,7 @@ pub(crate) struct Message {
 
 impl Message {
     pub(crate) fn new<T: Command>(player: Player, command: T) -> Option<Self> {
-        (T::MAX_ENCODED_BYTES <= super::frame::ACTION_BYTES
+        (T::MAX_ENCODED_BYTES <= super::packet::ACTION_BYTES
             && crate::data::value::check_value(&command).is_ok())
         .then(|| Self {
             player,
@@ -84,8 +78,7 @@ impl StateEncode for Message {
 
 impl Message {
     pub(crate) fn encode_at(&self, digest: &mut Digest<'_>, epoch: crate::ids::Epoch) {
-        self.player
-            .write(&mut crate::__derive::DataWriter::new(digest));
+        self.player.write(&mut crate::data::DataWriter::new(digest));
         epoch.schema(self.value.as_ref()).encode(digest);
         self.value.encode_value(digest);
     }
@@ -97,9 +90,21 @@ impl Message {
 /// #[derive(thrum::Command)] struct Buy(u16);
 /// fn send(mut outbox: thrum::Outbox) { let _ = outbox.send(Buy(12)); }
 /// ```
-pub struct Outbox<'a>(&'a FrameContext<'a>);
+pub struct Outbox<'a> {
+    player: Player,
+    closed: bool,
+    queue: &'a RefCell<VecDeque<Message>>,
+}
 
-impl Outbox<'_> {
+impl<'a> Outbox<'a> {
+    pub(crate) fn new(player: Player, closed: bool, queue: &'a RefCell<VecDeque<Message>>) -> Self {
+        Self {
+            player,
+            closed,
+            queue,
+        }
+    }
+
     /// Queue a value after this player's earlier commands.
     ///
     /// ```
@@ -107,27 +112,14 @@ impl Outbox<'_> {
     /// fn send(mut outbox: thrum::Outbox) { let _ = outbox.send(Buy(12)); }
     /// ```
     pub fn send<T: Command>(&mut self, command: T) -> Delivery {
-        if self.0.outbox_closed {
+        if self.closed {
             return Delivery::Closed;
         }
-        let Some(message) = Message::new(self.0.player, command) else {
+        let Some(message) = Message::new(self.player, command) else {
             return Delivery::Closed;
         };
-        self.0.outbox.borrow_mut().push_back(message);
+        self.queue.borrow_mut().push_back(message);
         Delivery::Queued
-    }
-}
-
-impl FrameArgument for Outbox<'_> {
-    type Scratch = ();
-    type Item<'a> = Outbox<'a>;
-
-    fn item<'a>(
-        (): &'a mut (),
-        context: &'a FrameContext<'_>,
-        _: &EventCursor,
-    ) -> Result<Outbox<'a>> {
-        Ok(Outbox(context))
     }
 }
 
@@ -198,57 +190,39 @@ pub(crate) struct CommandReader {
     pub(crate) schema: u128,
 }
 
-// SAFETY: Commands lend an owned copy of only this type and finish consumption at the rule boundary.
-#[expect(unsafe_code, reason = "trusted SDK command adapter")]
-unsafe impl<T: Command> Param for Commands<'_, T> {
-    type State = CommandRead<T>;
-    type Item<'a> = Commands<'a, T>;
-
-    fn describe(name: &str, list: &mut ParameterList) {
-        list.writer::<CommandRead<T>>(name);
-        list.0.2.push(crate::runtime::image::ValueReader::of::<T>(
-            crate::runtime::image::ValueKind::Command,
-        ));
-        list.0.1.push(CommandReader {
+impl CommandReader {
+    pub(crate) fn of<T: Command>() -> Self {
+        Self {
             kind: TypeId::of::<T>(),
             name: registered::<T>(),
             max_bytes: T::MAX_ENCODED_BYTES,
             decode: crate::data::value::decode::<T>,
             #[cfg(feature = "multiplayer")]
             schema: T::SCHEMA_ID,
-        });
+        }
     }
+}
 
-    fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        state.read = false;
-        state.messages.clear();
-        state.messages.extend(
-            context
-                .candidate
-                .state
-                .commands
+impl<T: Command> CommandRead<T> {
+    pub(crate) fn begin(&mut self, commands: &[Message]) -> bool {
+        self.read = false;
+        self.messages.clear();
+        self.messages.extend(
+            commands
                 .iter()
-                .filter(|message| message.value.id() == TypeId::of::<T>())
+                .filter(|message| message.kind() == TypeId::of::<T>())
                 .cloned(),
         );
-        if !state.messages.is_empty() {
-            context.candidate.hear_a_hand();
-        }
-        Ok(())
+        !self.messages.is_empty()
     }
 
-    fn item<'a>(state: &'a mut Self::State, _: &ReadContext<'_>) -> Self::Item<'a> {
-        Commands(state)
+    pub(crate) fn lend(&mut self) -> Commands<'_, T> {
+        Commands(self)
     }
 
-    fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        if state.read {
-            context
-                .candidate
-                .state
-                .commands
-                .retain(|message| message.value.id() != TypeId::of::<T>());
+    pub(crate) fn finish(&self, commands: &mut Vec<Message>) {
+        if self.read {
+            commands.retain(|message| message.kind() != TypeId::of::<T>());
         }
-        Ok(())
     }
 }

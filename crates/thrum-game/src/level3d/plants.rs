@@ -11,13 +11,14 @@ use std::sync::Arc;
 use thrum_core::profile::{StateDecodeError, StateEncode};
 use thrum_sim3d::{MeshPlacement, MeshSource, Piece, PieceBuilder, SourceError, Vector3};
 
-use super::{Feel, Flooded, GroundPoint, Level3d, LevelMut3d, Recipe, Solid, Terrain, shapes};
+use super::{flooded::Flooded, shapes, terrain::Terrain, water::GroundPoint};
 use crate::{
-    Angle, Data, Error, Layer, LevelPiece, Model, Num, Result, SolidLayer, Transform3d, Vec3,
+    Angle, Data, Error, Layer, Model, Num, Result, SolidLayer, Transform3d, Vec3,
     data::{DataReader, DataWriter, schema_hash, schema_id},
     definition::model,
     frame::particle::mix64,
     num,
+    space::material::Feel,
     space3d::point,
     vec3,
 };
@@ -42,7 +43,7 @@ const SIZES: [Num; 2] = [num(0.78), num(1.24)];
 /// Sides of a trunk that something can walk into.
 const SIDES: usize = 8;
 
-/// One plant to [scatter](LevelMut3d::plant) over a level's [`Terrain`]: a tree, a bush or a stone.
+/// One plant to [scatter](crate::LevelMut3d::plant) over a level's [`Terrain`]: a tree, a bush or a stone.
 ///
 /// They vary in size and in the way they face. They stay out of water and a metre from it, off slopes
 /// over 30 degrees, and off every solid piece that stands when they are planted. Those of a second
@@ -168,7 +169,7 @@ impl Plants {
     }
 
     /// Why these cannot be planted, naming the argument at fault, and what to do.
-    fn fault(&self) -> Option<(String, &'static str)> {
+    pub(super) fn fault(&self) -> Option<(String, &'static str)> {
         const SIZE: &str =
             "Use sizes over 0 m and places within 32,768 m of the origin on each axis.";
         let sized = |fault: String| (fault, SIZE);
@@ -224,14 +225,13 @@ impl Plants {
             .map(sized)
     }
 
-    /// These, keeping off what stands in a level now.
-    fn keeping_off(mut self, level: &Recipe) -> Self {
-        self.off = level
-            .pieces
-            .iter()
-            .filter_map(|piece| Footprint::of(&piece.solid))
-            .collect();
+    pub(super) fn keeping_off(mut self, obstacles: impl Iterator<Item = Footprint>) -> Self {
+        self.off = obstacles.collect();
         self
+    }
+
+    pub(super) fn take_feel(&mut self) -> Feel {
+        std::mem::take(&mut self.feel)
     }
 
     /// What the places come from, and not what they look like: another colour, another crown or a file
@@ -344,7 +344,7 @@ impl Plants {
 
 /// The ground under a solid piece, as a rectangle that is turned as the piece is.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Footprint {
+pub(super) struct Footprint {
     at: [Num; 2],
     /// Which way its first side runs.
     along: [Num; 2],
@@ -353,36 +353,34 @@ struct Footprint {
 }
 
 impl Footprint {
-    fn of(solid: &Solid) -> Option<Self> {
-        match solid {
-            Solid::Box(centre, size, _) => Some(Self {
-                at: [centre.x, centre.z],
-                along: [Num::ONE, Num::ZERO],
-                half: [size.x / 2, size.z / 2],
-            }),
-            Solid::Model(model, pose, Some(_)) => {
-                let (middle, sides) = shapes::Placed::new(model, *pose).reach();
-                // Along its longest level side.
-                let level = |side: Vec3| side.x * side.x + side.z * side.z;
-                let longest = sides
-                    .into_iter()
-                    .reduce(|a, b| if level(b) > level(a) { b } else { a })
-                    .unwrap_or(Vec3::X);
-                let along = vec3(longest.x, 0, longest.z).normalized_or_zero();
-                let along = if along == Vec3::ZERO { Vec3::X } else { along };
-                let half = |x: Num, z: Num| {
-                    sides
-                        .iter()
-                        .map(|side| (side.x * x + side.z * z).abs())
-                        .sum()
-                };
-                Some(Self {
-                    at: [middle.x, middle.z],
-                    along: [along.x, along.z],
-                    half: [half(along.x, along.z), half(-along.z, along.x)],
-                })
-            }
-            _ => None,
+    pub(super) fn block(centre: Vec3, size: Vec3) -> Self {
+        Self {
+            at: [centre.x, centre.z],
+            along: [Num::ONE, Num::ZERO],
+            half: [size.x / 2, size.z / 2],
+        }
+    }
+
+    pub(super) fn model(model: &Model, pose: Transform3d) -> Self {
+        let (middle, sides) = shapes::Placed::new(model, pose).reach();
+        // Along its longest level side.
+        let level = |side: Vec3| side.x * side.x + side.z * side.z;
+        let longest = sides
+            .into_iter()
+            .reduce(|a, b| if level(b) > level(a) { b } else { a })
+            .unwrap_or(Vec3::X);
+        let along = vec3(longest.x, 0, longest.z).normalized_or_zero();
+        let along = if along == Vec3::ZERO { Vec3::X } else { along };
+        let half = |x: Num, z: Num| {
+            sides
+                .iter()
+                .map(|side| (side.x * x + side.z * z).abs())
+                .sum()
+        };
+        Self {
+            at: [middle.x, middle.z],
+            along: [along.x, along.z],
+            half: [half(along.x, along.z), half(-along.z, along.x)],
         }
     }
 
@@ -497,7 +495,7 @@ fn share(hash: u64, part: u32) -> Num {
 
 impl Wood {
     /// Where plants stand on this ground, among those of the plantings before them.
-    fn of(
+    pub(super) fn of(
         plants: &Plants,
         ground: &Terrain,
         water: Option<&Flooded>,
@@ -847,7 +845,7 @@ fn keys(woods: &[(usize, Arc<Wood>)]) -> Vec<u128> {
     woods.iter().map(|(_, wood)| wood.key).collect()
 }
 
-fn no_ground() -> Error {
+pub(super) fn no_ground() -> Error {
     Error::refused(
         "T0622",
         "level plants",
@@ -858,20 +856,12 @@ fn no_ground() -> Error {
 
 /// The woods of a recipe on its ground, by the place of each planting in the recipe. Those that stand
 /// as they did are taken from an earlier build.
-pub(super) fn woods(
-    recipe: &Recipe,
+pub(super) fn woods<'a>(
+    plantings: impl Iterator<Item = (usize, &'a Plants)>,
     ground: Option<&Terrain>,
     water: Option<&Flooded>,
     earlier: &[(usize, Arc<Wood>)],
 ) -> Result<Vec<(usize, Arc<Wood>)>> {
-    let plantings = recipe
-        .pieces
-        .iter()
-        .enumerate()
-        .filter_map(|(entry, piece)| match &piece.solid {
-            Solid::Plants(plants) => Some((entry, plants)),
-            _ => None,
-        });
     let mut woods: Vec<(usize, Arc<Wood>)> = Vec::new();
     for (entry, plants) in plantings {
         let ground = ground.ok_or_else(no_ground)?;
@@ -885,69 +875,4 @@ pub(super) fn woods(
         woods.push((entry, wood));
     }
     Ok(woods)
-}
-
-impl Level3d<'_> {
-    /// Where such plants would stand if they were planted now, each turned and sized as it would be.
-    /// Nothing is planted: spawn a tree at each, and a rule can fell it.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// #[derive(Component)]
-    /// struct Tree { wood: u8 }
-    /// fn pine() -> Model { Model::cone(1.6, 7).standing().material(Color::hex(0x2f5d3a)) }
-    /// fn fellable(level: Level3d, mut entities: Entities) {
-    ///     for place in level.scatter(Plants::of(pine()).apart(12)) {
-    ///         entities.spawn((place, pine(), Tree { wood: 3 }));
-    ///     }
-    /// }
-    /// ```
-    pub fn scatter(&self, plants: Plants) -> impl Iterator<Item = Transform3d> + use<> {
-        let plants = plants.keeping_off(self.recipe);
-        let places = || {
-            if let Some((fault, fix)) = plants.fault() {
-                return Err(super::refused_with("plants", fault, fix));
-            }
-            let ground = self.built.ground(self.recipe).ok_or_else(no_ground)?;
-            Wood::of(
-                &plants,
-                ground,
-                self.built.flooded.as_deref(),
-                &self.built.woods,
-            )
-        };
-        let places = match places() {
-            Ok(wood) => wood.into_places(),
-            Err(error) => {
-                self.refuse(error);
-                Vec::new()
-            }
-        };
-        places.into_iter()
-    }
-}
-
-impl LevelMut3d<'_> {
-    /// Scatter plants over the terrain, all as one piece. They keep off every other solid piece that
-    /// stands by now, so plant after the cabin. Nothing added or removed later moves one, but water
-    /// poured over them takes them away. A level needs a [`Terrain`] for them to stand on.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// const GROUND: Layer = Layer::new("ground");
-    /// fn grow(mut level: LevelMut3d) {
-    ///     let pine = Model::cone(1.6, 7).standing().material(Color::hex(0x2f5d3a));
-    ///     level.plant(Plants::of(pine).apart(7).solid(0.3, GROUND));
-    /// }
-    /// ```
-    #[cfg_attr(feature = "dev", track_caller)]
-    pub fn plant(&mut self, plants: Plants) -> LevelPiece {
-        let mut plants = plants.keeping_off(self.recipe());
-        let feel = std::mem::take(&mut plants.feel);
-        if let Some((fault, fix)) = plants.fault() {
-            self.refuse(super::refused_with("plants", fault, fix));
-            return LevelPiece(0);
-        }
-        self.push(Solid::Plants(plants), feel)
-    }
 }

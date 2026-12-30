@@ -10,7 +10,9 @@ use std::{any::Any, collections::HashMap};
 use thrum_core::sim::{EntityWriter, RegisteredWorldError};
 use thrum_scenery::{Kind, Thing, Wish};
 
-use super::{asset, light, posed, print, print_of, stretched, unstretched};
+use super::source::{
+    BoundLevel, alike, asset, light, plain, posed, print, print_of, stretched, unstretched,
+};
 use crate::{
     Collider3d, Data, Light3d, Model, Part, Result, Transform3d,
     data::{DataWriter, Stored},
@@ -22,14 +24,14 @@ use crate::{
 };
 
 /// How a thing looks to a scene that spawns it: its model as the entity has it, and where it stands.
-pub(super) fn looks(thing: &Thing, level: super::BoundLevel<'_>) -> (Option<Model>, Transform3d) {
+pub(super) fn looks(thing: &Thing, level: BoundLevel<'_>) -> (Option<Model>, Transform3d) {
     let model = match &thing.kind {
         Kind::Model { model, .. } => level.models.get(*model as usize),
         _ => None,
     };
     // A copy that is larger on every side alike is a larger entity, with everything on it.
     let model = model.map(|model| stretched(asset(model, level.scenery), unstretched(thing.place)));
-    let pose = posed(thing.place, model.is_none() || super::alike(thing.place));
+    let pose = posed(thing.place, model.is_none() || alike(thing.place));
     (model, pose)
 }
 
@@ -47,7 +49,7 @@ pub(super) struct Held {
 }
 
 impl Held {
-    fn new(thing: &Thing, level: super::BoundLevel<'_>, above: Transform3d) -> Self {
+    fn new(thing: &Thing, level: BoundLevel<'_>, above: Transform3d) -> Self {
         let (model, world) = looks(thing, level);
         let light = match &thing.kind {
             Kind::Lamp(lamp) => Some(Stored(light(lamp))),
@@ -67,14 +69,12 @@ impl Held {
     /// Hang it here by the name that a rule finds it by: the object's, without the number that
     /// Blender gives a copy unless another has that name.
     fn hang(mut self, on: &mut Vec<Self>) -> usize {
-        let plain = Part::from_name(super::plain(&self.name));
-        let taken = on.iter().any(|other| other.part == plain);
-        let name = if taken {
-            &*self.name
+        let base = Part::from_name(plain(&self.name));
+        self.part = if on.iter().any(|other| other.part == base) {
+            Part::from_name(&self.name)
         } else {
-            super::plain(&self.name)
+            base
         };
-        self.part = Part::from_name(name);
         on.push(self);
         on.len() - 1
     }
@@ -170,7 +170,7 @@ impl<'l> Families<'l> {
     pub(super) fn hang(
         &mut self,
         thing: &'l Thing,
-        level: super::BoundLevel<'_>,
+        level: BoundLevel<'_>,
         mut above: Way,
         (root, held): (Transform3d, &mut Vec<Held>),
     ) {
@@ -191,7 +191,7 @@ pub(super) struct Solids(Vec<(Model, Transform3d)>);
 impl Solids {
     /// Take the shape of an object that is as solid as its file wishes. `root` is where the entity
     /// stands.
-    pub(super) fn take(&mut self, thing: &Thing, level: super::BoundLevel<'_>, root: Transform3d) {
+    pub(super) fn take(&mut self, thing: &Thing, level: BoundLevel<'_>, root: Transform3d) {
         let Kind::Model { solid, .. } = &thing.kind else {
             return;
         };

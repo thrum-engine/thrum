@@ -165,78 +165,7 @@ impl Resources {
 
 pub(crate) use crate::data::image::{read_count, read_data, read_index};
 
-pub(crate) fn text<'a>(reader: &mut StateReader<'a>) -> Result<&'a str, StateDecodeError> {
-    let count = read_index(reader)?;
-    std::str::from_utf8(reader.read_slice(count)?).map_err(|_| StateDecodeError::Invalid)
-}
-
-pub(crate) type ReadValue = fn(
-    &mut StateReader<'_>,
-    &crate::content::Catalog,
-    Option<String>,
-) -> Result<super::ValueRef, StateDecodeError>;
-
-pub(crate) fn read_value<T: Data>(
-    reader: &mut StateReader<'_>,
-    content: &crate::content::Catalog,
-    owner: Option<String>,
-) -> Result<super::ValueRef, StateDecodeError> {
-    reader.charge_allocation(size_of::<T>())?;
-    let value = T::read(&mut crate::data::DataReader::checking_for(
-        reader, content, owner,
-    ))
-    .map_err(|_| StateDecodeError::Invalid)?;
-    Ok(std::sync::Arc::new(value))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum ValueKind {
-    Command,
-    Offer,
-}
-
-/// One command or offer type registered by a rule before a world is built.
-#[derive(Clone, Copy)]
-pub(crate) struct ValueReader {
-    pub(crate) kind: ValueKind,
-    pub(crate) id: std::any::TypeId,
-    pub(crate) label: &'static str,
-    pub(crate) identity: fn(crate::ids::Epoch) -> (u128, &'static str),
-    pub(crate) read: ReadValue,
-}
-
-impl ValueReader {
-    pub(crate) fn of<T: Data>(kind: ValueKind) -> Self {
-        Self {
-            kind,
-            id: std::any::TypeId::of::<T>(),
-            label: T::SCHEMA,
-            identity: |epoch| {
-                epoch.choose(
-                    (T::SCHEMA_ID, T::SCHEMA),
-                    (T::FORMER_SCHEMA_ID, T::FORMER_SCHEMA),
-                )
-            },
-            read: read_value::<T>,
-        }
-    }
-}
-
-pub(crate) type ValueReaders =
-    std::collections::BTreeMap<(ValueKind, u128), (std::any::TypeId, &'static str, ReadValue)>;
-
-pub(crate) fn registered(
-    program: &crate::scene::Program,
-    kind: ValueKind,
-    schema: u128,
-    reader: &mut StateReader<'_>,
-) -> Result<super::ValueRef, StateDecodeError> {
-    let (_, name, read) = program
-        .image_readers
-        .get(&(kind, schema))
-        .ok_or(StateDecodeError::Invalid)?;
-    read(reader, &program.content, Some((*name).to_owned()))
-}
+use crate::data::image::{ValueKind, registered};
 
 impl Clone for super::ScenePhaseState {
     fn clone(&self) -> Self {
@@ -320,7 +249,7 @@ impl super::ScenePhaseState {
         let scene_label = program.scene_label(scene);
         let scene_value = Some(SceneValue((label.image)(
             reader,
-            &program.content,
+            program.content.as_ref(),
             Some(format!("scene {scene_label}")),
         )?));
         let scene_entered = u64::decode(reader)?;
@@ -824,7 +753,7 @@ impl super::AuthorityState {
                     index,
                     (names.get(index).ok_or(invalid)?.image)(
                         reader,
-                        &program.content,
+                        program.content.as_ref(),
                         Some(format!("scene {}", program.scene_label(index))),
                     )?,
                 ),
@@ -835,9 +764,17 @@ impl super::AuthorityState {
             None
         };
         let commands = read_commands(reader, program)?;
-        let offers =
-            crate::input::offer::OfferBook::read_image(reader, program, scene, stage.scene_entry)?
-                .into();
+        let offers = crate::input::offer::OfferBook::read_image(
+            reader,
+            &crate::input::offer::image::OfferImage {
+                readers: &program.image_readers,
+                content: program.content.as_ref(),
+                epoch: program.epoch,
+                deals: program.deals(scene),
+            },
+            stage.scene_entry,
+        )?
+        .into();
         let restoring = if bool::decode(reader)? {
             Some(std::sync::Arc::new(
                 crate::game::save::Assembly::read_image(reader, &program.save_decoders)?,
@@ -874,7 +811,13 @@ fn read_commands(
         .map(|_| {
             let player = read_data(reader)?;
             let schema = u128::decode(reader)?;
-            let value = registered(program, ValueKind::Command, schema, reader)?;
+            let value = registered(
+                &program.image_readers,
+                program.content.as_ref(),
+                ValueKind::Command,
+                schema,
+                reader,
+            )?;
             Ok(Message { player, value })
         })
         .collect()

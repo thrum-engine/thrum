@@ -2,16 +2,7 @@ use std::{any::TypeId, cell::RefCell, marker::PhantomData, sync::Arc};
 
 use thrum_core::profile::{Digest, StateEncode};
 
-use crate::{
-    Data, Error, Player, Players, Result, TickNumber,
-    frame::{EventCursor, FrameArgument, FrameContext},
-    names::registered,
-    rule::{
-        Invocation, ReadFunction, RuleIdentity,
-        params::{Context, Param, ParameterList, ReadContext, ReadOnly},
-    },
-    runtime::ValueRef,
-};
+use crate::{Data, Error, Player, Players, Result, TickNumber, data::value::ValueRef};
 
 /// An offer in one entry of a scene.
 ///
@@ -103,33 +94,6 @@ pub struct Asked {
     pub offer: OfferId,
 }
 
-// SAFETY: Copies the identity prepared by the deal step.
-#[expect(unsafe_code, reason = "trusted SDK offer adapter")]
-unsafe impl Param for Asked {
-    type State = ();
-    type Item<'a> = Self;
-    fn describe(_: &str, list: &mut ParameterList) {
-        #[cfg(not(feature = "multiplayer"))]
-        let _ = list;
-        #[cfg(feature = "multiplayer")]
-        list.confirmed_only("Asked");
-    }
-    fn read((): &mut (), context: &ReadContext<'_>) -> Result {
-        if context.candidate.asked.is_none() {
-            return Err(Error::invalid(
-                context.name,
-                "Asked is only available to a function in scene.deals.",
-            ));
-        }
-        Ok(())
-    }
-    fn item((): &mut (), context: &ReadContext<'_>) -> Self {
-        context.candidate.asked.expect("checked deal")
-    }
-}
-
-impl ReadOnly for Asked {}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Audience {
     One(Player),
@@ -154,7 +118,7 @@ impl Duration {
 #[derive(Clone, Copy)]
 struct DealName {
     name: &'static str,
-    identity: RuleIdentity,
+    identity: Option<TypeId>,
 }
 
 /// Define a question for one player, each player, or a vote.
@@ -218,29 +182,9 @@ impl<T: Data> Offer<T> {
         self
     }
 
-    /// Deal the choices by name when a player's hand reaches the front.
-    ///
-    /// ```
-    /// fn cards() -> [u32; 2] { [2, 1] }
-    /// let _ = thrum::Offer::to_each_player().choices_with(cards);
-    /// ```
-    #[must_use]
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "use the same function-item registration syntax as scene.deals"
-    )]
-    pub fn choices_with<M, I: IntoIterator<Item = T> + 'static>(
-        mut self,
-        callable: impl ReadFunction<M, I> + 'static,
-    ) -> Self {
-        fn name<F: 'static>(_: &F) -> DealName {
-            DealName {
-                name: registered::<F>(),
-                identity: RuleIdentity::of::<F>(),
-            }
-        }
+    pub(crate) fn dealt_by(mut self, name: &'static str, identity: Option<TypeId>) -> Self {
         self.choices.clear();
-        self.deal = Some(name(&callable));
+        self.deal = Some(DealName { name, identity });
         self
     }
 
@@ -365,10 +309,8 @@ impl StateEncode for Reply {
 
 impl Reply {
     pub(crate) fn encode_at(&self, digest: &mut Digest<'_>, epoch: crate::ids::Epoch) {
-        self.player
-            .write(&mut crate::__derive::DataWriter::new(digest));
-        self.offer
-            .write(&mut crate::__derive::DataWriter::new(digest));
+        self.player.write(&mut crate::data::DataWriter::new(digest));
+        self.offer.write(&mut crate::data::DataWriter::new(digest));
         epoch.schema(self.choice.as_ref()).encode(digest);
         self.choice.encode_value(digest);
     }
@@ -505,7 +447,7 @@ fn same_cards(cards: Option<&[ValueRef]>, other: Option<&[ValueRef]>) -> bool {
     }
 }
 
-mod image;
+pub(crate) mod image;
 
 impl OfferBook {
     pub(crate) fn encode_at(&self, digest: &mut Digest<'_>, epoch: crate::ids::Epoch) {
@@ -612,14 +554,12 @@ impl OfferBook {
         }
         (entries.len() as u64).encode(digest);
         for offer in entries {
-            offer
-                .id
-                .write(&mut crate::__derive::DataWriter::new(digest));
+            offer.id.write(&mut crate::data::DataWriter::new(digest));
             offer.schema.encode(digest);
             match offer.audience {
                 Audience::One(player) => {
                     0_u8.encode(digest);
-                    player.write(&mut crate::__derive::DataWriter::new(digest));
+                    player.write(&mut crate::data::DataWriter::new(digest));
                 }
                 Audience::Each => 1_u8.encode(digest),
                 Audience::All => 2_u8.encode(digest),
@@ -639,8 +579,7 @@ impl OfferBook {
             write_cards(offer.common.as_deref(), digest);
             (offer.hands.len() as u64).encode(digest);
             for hand in &offer.hands {
-                hand.player
-                    .write(&mut crate::__derive::DataWriter::new(digest));
+                hand.player.write(&mut crate::data::DataWriter::new(digest));
                 write_cards(hand.cards.as_deref(), digest);
                 hand.answer.is_some().encode(digest);
                 if let Some(reply) = &hand.answer {
@@ -1085,7 +1024,7 @@ impl<T: Data> Offers<'_, T> {
         let deal = offer.deal.and_then(|deal| {
             if matches!(offer.audience, Audience::All) {
                 self.0.error = Some(Error::invalid(deal.name, "a vote uses .choices(..), not .choices_with(..)"));
-            } else if deal.identity.id().is_some_and(|id| self.0.allowed.contains(&(deal.name, id))) {
+            } else if deal.identity.is_some_and(|id| self.0.allowed.contains(&(deal.name, id))) {
                 return Some(deal.name);
             } else {
                 self.0.error = Some(Error::refused(
@@ -1291,39 +1230,40 @@ impl<T: Data> Offers<'_, T> {
     }
 }
 
-// SAFETY: All offer access goes through invocation scratch and is published at the rule boundary.
-#[expect(unsafe_code, reason = "trusted SDK offer adapter")]
-unsafe impl<T: Data> Param for Offers<'_, T> {
-    type State = OfferScratch<T>;
-    type Item<'a> = Offers<'a, T>;
-    fn describe(name: &str, list: &mut ParameterList) {
-        list.writer::<OfferBook>(name);
-        list.0.2.push(crate::runtime::image::ValueReader::of::<T>(
-            crate::runtime::image::ValueKind::Offer,
-        ));
+/// The values available to one offer rule. The rule cannot reach a live world through this loan.
+pub(crate) struct OfferRead<'a> {
+    pub(crate) epoch: crate::ids::Epoch,
+    pub(crate) book: &'a Arc<OfferBook>,
+    pub(crate) read: ReadAnswers,
+    pub(crate) allowed: &'a Arc<[(&'static str, TypeId)]>,
+    pub(crate) roster: &'a crate::player::Roster,
+    pub(crate) away: crate::Away,
+    pub(crate) entry: u64,
+    pub(crate) tick: TickNumber,
+}
+
+impl<T> OfferScratch<T> {
+    pub(crate) fn begin(&mut self, input: &OfferRead<'_>) {
+        self.epoch = input.epoch;
+        self.book.clone_from(input.book);
+        self.read = input.read;
+        self.allowed.clone_from(input.allowed);
+        self.roster.clone_from(input.roster);
+        self.away = input.away;
+        self.entry = input.entry;
+        self.tick = input.tick;
+        self.error = None;
     }
-    fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        state.epoch = context.candidate.state.resources.epoch();
-        state.book.clone_from(&context.candidate.state.offers);
-        state.read = context.read_answers;
-        state.allowed.clone_from(&context.candidate.deal_names);
-        state
-            .roster
-            .clone_from(&context.candidate.state.players.roster);
-        state.away = context.candidate.state.players.away;
-        state.entry = context.candidate.state.stage.scene_entry;
-        state.tick = context.tick.number();
-        state.error = None;
-        Ok(())
+
+    pub(crate) fn lend(&mut self) -> Offers<'_, T> {
+        Offers(self)
     }
-    fn item<'a>(state: &'a mut Self::State, _: &ReadContext<'_>) -> Self::Item<'a> {
-        Offers(state)
-    }
-    fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        if let Some(error) = state.error.take() {
+
+    pub(crate) fn finish(&mut self, target: &mut Arc<OfferBook>) -> Result {
+        if let Some(error) = self.error.take() {
             return Err(error);
         }
-        std::mem::swap(&mut context.candidate.state.offers, &mut state.book);
+        std::mem::swap(target, &mut self.book);
         Ok(())
     }
 }
@@ -1438,96 +1378,28 @@ impl<T: Data> MyOffer<'_, T> {
     }
 }
 
-impl<T: Data> FrameArgument for MyOffer<'_, T> {
-    type Scratch = ();
-    type Item<'a> = MyOffer<'a, T>;
-    fn needs(needs: &mut Vec<crate::frame::Need>) {
-        needs.push(crate::frame::Need::of::<T>(crate::frame::NeedKind::Offer));
-    }
-
-    fn item<'a>(
-        (): &'a mut (),
-        context: &'a FrameContext<'_>,
-        _: &EventCursor,
-    ) -> Result<Self::Item<'a>> {
-        let mut offer = MyOffer {
-            book: &context.world.offers,
-            player: context.player,
-            replies: context.replies,
+impl<'a, T: Data> MyOffer<'a, T> {
+    pub(crate) fn for_viewers(
+        book: &'a OfferBook,
+        player: Player,
+        replies: &'a RefCell<Vec<Reply>>,
+        friends: impl Iterator<Item = Player>,
+    ) -> Self {
+        let mut offer = Self {
+            book,
+            player,
+            replies,
             kind: PhantomData,
         };
-        for friend in &context.input.friends {
+        for friend in friends {
             if offer.status() == OfferStatus::Waiting {
                 break;
             }
-            offer.player = friend.player;
+            offer.player = friend;
         }
         if offer.status() != OfferStatus::Waiting {
-            offer.player = context.player;
+            offer.player = player;
         }
-        Ok(offer)
+        offer
     }
 }
-
-/// A prepared named function from a scene's deals line.
-///
-/// ```
-/// fn hold(_: thrum::__derive::Deal) {}
-/// ```
-#[doc(hidden)]
-pub struct Deal(pub(crate) Invocation<Vec<ValueRef>>);
-
-/// A function or tuple of functions listed in a scene's deals line.
-///
-/// ```
-/// fn choices() -> [u32; 2] { [1, 2] }
-/// thrum::Scene::<()>::default().deals(choices);
-/// ```
-#[doc(hidden)]
-pub trait Deals<M> {
-    /// Prepare the functions without calling them.
-    ///
-    /// ```
-    /// use thrum::__derive::Deals;
-    /// fn cards() -> [u32; 1] { [2] }
-    /// let mut deals = Vec::new();
-    /// cards.collect(&mut deals);
-    /// assert_eq!(deals.len(), 1);
-    /// ```
-    fn collect(self, deals: &mut Vec<Deal>);
-}
-
-impl<F, M, T, I> Deals<crate::__derive::Function<(M, T, I)>> for F
-where
-    F: ReadFunction<M, I>,
-    T: Data,
-    I: IntoIterator<Item = T> + 'static,
-{
-    fn collect(self, deals: &mut Vec<Deal>) {
-        let source = self.schedule();
-        deals.push(Deal(Invocation {
-            name: source.name,
-            identity: source.identity,
-            signature: source.signature.clone(),
-            stream: source.stream,
-            invoke: Box::new(move |context, parts| {
-                Ok(source
-                    .call(context, parts)?
-                    .into_iter()
-                    .map(|value| -> ValueRef { Arc::new(value) })
-                    .collect())
-            }),
-        }));
-    }
-}
-
-macro_rules! tuples {
-    ($(($($item:ident $marker:ident $index:tt),+)),+ $(,)?) => {$(
-        impl<$($item, $marker),+> Deals<crate::__derive::Group<($($marker,)+)>> for ($($item,)+)
-        where $($item: Deals<$marker>,)+
-        {
-            fn collect(self, deals: &mut Vec<Deal>) { $(self.$index.collect(deals);)+ }
-        }
-    )+};
-}
-tuples!((A MA 0, B MB 1), (A MA 0, B MB 1, C MC 2), (A MA 0, B MB 1, C MC 2, D MD 3));

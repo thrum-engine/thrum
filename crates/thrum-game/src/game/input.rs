@@ -74,7 +74,12 @@ impl Sampler {
         sampled: Option<&frame_input::ScreenInput>,
     ) -> crate::Result {
         self.maps
-            .dev_control(player, action, &action.edit, sampled)
+            .dev_control(
+                player,
+                action,
+                &action.edit,
+                sampled.map(|screen| -> &dyn crate::input::device::DeviceSource { screen }),
+            )
             .map(drop)
     }
 
@@ -103,7 +108,7 @@ impl Sampler {
                 hold.player,
                 &hold.action,
                 &crate::dev::ActionEdit::Release,
-                sampled,
+                sampled.map(|screen| -> &dyn crate::input::device::DeviceSource { screen }),
             )
             .map(drop)
     }

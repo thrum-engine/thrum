@@ -4,16 +4,21 @@ use super::{
     Active, Audience, Duration, Hand, OfferBook, OfferId, Player, Reply, TickNumber, ValueRef,
     Waiting,
 };
-use crate::{
-    runtime::image::{ValueKind, read_count, read_data, registered, text},
-    scene::Program,
-};
+use crate::data::image::{ValueKind, ValueReaders, read_count, read_data, registered, text};
+
+/// The identities available to a restored offer in one scene.
+pub(crate) struct OfferImage<'a> {
+    pub(crate) readers: &'a ValueReaders,
+    pub(crate) content: &'a dyn crate::data::ImageSource,
+    pub(crate) epoch: crate::ids::Epoch,
+    pub(crate) deals: &'a [(&'static str, std::any::TypeId)],
+}
 
 impl OfferBook {
     pub(crate) fn read_image(
         reader: &mut StateReader<'_>,
-        program: &Program,
-        scene: usize,
+        layout: &OfferImage<'_>,
+
         entry: u64,
     ) -> Result<Self, StateDecodeError> {
         let next = u64::decode(reader)?;
@@ -21,7 +26,7 @@ impl OfferBook {
         let mut waiting = Vec::with_capacity(waiting_count);
         for _ in 0..waiting_count {
             waiting.push(Waiting {
-                reply: reply(reader, program)?,
+                reply: reply(reader, layout)?,
                 holds_hand: bool::decode(reader)?,
                 fresh: false,
             });
@@ -30,7 +35,7 @@ impl OfferBook {
         let mut entries = Vec::with_capacity(count);
         let mut previous = None;
         for _ in 0..count {
-            let item = offer(reader, program, scene)?;
+            let item = offer(reader, layout)?;
             if item.id.entry != entry
                 || item.id.ordinal >= next
                 || previous.is_some_and(|last| item.id.ordinal <= last)
@@ -71,11 +76,17 @@ impl OfferBook {
     }
 }
 
-fn reply(reader: &mut StateReader<'_>, program: &Program) -> Result<Reply, StateDecodeError> {
+fn reply(reader: &mut StateReader<'_>, layout: &OfferImage<'_>) -> Result<Reply, StateDecodeError> {
     let player = read_data(reader)?;
     let offer = read_data(reader)?;
     let schema = u128::decode(reader)?;
-    let choice = registered(program, ValueKind::Offer, schema, reader)?;
+    let choice = registered(
+        layout.readers,
+        layout.content,
+        ValueKind::Offer,
+        schema,
+        reader,
+    )?;
     Ok(Reply {
         player,
         offer,
@@ -85,24 +96,26 @@ fn reply(reader: &mut StateReader<'_>, program: &Program) -> Result<Reply, State
 
 fn offer(
     reader: &mut StateReader<'_>,
-    program: &Program,
-    scene: usize,
+    layout: &OfferImage<'_>,
 ) -> Result<Active, StateDecodeError> {
     let invalid = StateDecodeError::Invalid;
     let id: OfferId = read_data(reader)?;
     let schema = u128::decode(reader)?;
-    let &(kind, offer_type_name, _) = program
-        .image_readers
-        .get(&(ValueKind::Offer, schema))
-        .ok_or_else(|| {
-            if let Some(old_type) = crate::data::lookup_old_offer_type(reader, schema) {
-                crate::data::record_image_issue(
-                    reader,
-                    format!("open offer of type {old_type} is not registered in the rebuilt game"),
-                );
-            }
-            invalid
-        })?;
+    let &(kind, offer_type_name, _) =
+        layout
+            .readers
+            .get(&(ValueKind::Offer, schema))
+            .ok_or_else(|| {
+                if let Some(old_type) = crate::data::lookup_old_offer_type(reader, schema) {
+                    crate::data::record_image_issue(
+                        reader,
+                        format!(
+                            "open offer of type {old_type} is not registered in the rebuilt game"
+                        ),
+                    );
+                }
+                invalid
+            })?;
     let audience = match u8::decode(reader)? {
         0 => Audience::One(read_data(reader)?),
         1 => Audience::Each,
@@ -121,8 +134,8 @@ fn offer(
         None
     } else {
         Some(
-            program
-                .deals(scene)
+            layout
+                .deals
                 .iter()
                 .find(|&&(known, _)| known == name)
                 .ok_or_else(|| {
@@ -134,7 +147,7 @@ fn offer(
                 .0,
         )
     };
-    let common = cards(reader, program, schema)?;
+    let common = cards(reader, layout, schema)?;
     let count = read_count::<Hand>(reader, crate::player::SEAT_COUNT)?;
     let mut hands = Vec::with_capacity(count);
     let mut last = None;
@@ -144,12 +157,12 @@ fn offer(
             return Err(invalid);
         }
         last = Some(player.seat());
-        let cards = cards(reader, program, schema)?;
+        let cards = cards(reader, layout, schema)?;
         let answer = if bool::decode(reader)? {
-            let answer = reply(reader, program)?;
+            let answer = reply(reader, layout)?;
             if answer.player != player
                 || answer.offer != id
-                || program.epoch.schema(answer.choice.as_ref()) != schema
+                || layout.epoch.schema(answer.choice.as_ref()) != schema
             {
                 return Err(invalid);
             }
@@ -178,7 +191,7 @@ fn offer(
 
 fn cards(
     reader: &mut StateReader<'_>,
-    program: &Program,
+    layout: &OfferImage<'_>,
     schema: u128,
 ) -> Result<Option<Vec<ValueRef>>, StateDecodeError> {
     if !bool::decode(reader)? {
@@ -186,7 +199,15 @@ fn cards(
     }
     let count = read_count::<ValueRef>(reader, usize::MAX)?;
     (0..count)
-        .map(|_| registered(program, ValueKind::Offer, schema, reader))
+        .map(|_| {
+            registered(
+                layout.readers,
+                layout.content,
+                ValueKind::Offer,
+                schema,
+                reader,
+            )
+        })
         .collect::<Result<_, _>>()
         .map(Some)
 }
@@ -275,8 +296,14 @@ mod tests {
             bytes.record(|digest| book.encode_entries(digest, game.test_program().epoch));
             let bytes = bytes.into_bytes().unwrap();
             let mut reader = StateReader::new(&bytes, 4096).unwrap();
-            OfferBook::read_image(&mut reader, game.test_program(), 0, ENTRY)
-                .map(|read| read == *book)
+            let program = game.test_program();
+            let layout = super::OfferImage {
+                readers: &program.image_readers,
+                content: program.content.as_ref(),
+                epoch: program.epoch,
+                deals: program.deals(0),
+            };
+            OfferBook::read_image(&mut reader, &layout, ENTRY).map(|read| read == *book)
         };
         let book = |entries: Vec<Active>, replies: Vec<Reply>| OfferBook {
             next: 1,

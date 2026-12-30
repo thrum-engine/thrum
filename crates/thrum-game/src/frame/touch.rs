@@ -2,72 +2,7 @@
 
 use crate::InputContext;
 
-/// A touch control declared on an action map field via `#[bind(Touch::..)]`.
-///
-/// ```
-/// let stick = thrum::__derive::TouchBinding::Stick;
-/// assert_eq!(stick, thrum::__derive::TouchBinding::Stick);
-/// ```
-#[doc(hidden)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TouchBinding {
-    /// Two-axis virtual thumb stick on the left half of the screen.
-    ///
-    /// ```
-    /// let _ = thrum::__derive::TouchBinding::Stick;
-    /// ```
-    Stick,
-    /// Horizontal axis of the virtual thumb stick.
-    ///
-    /// ```
-    /// let _ = thrum::__derive::TouchBinding::StickX;
-    /// ```
-    StickX,
-    /// Horizontal drag anywhere on the screen.
-    ///
-    /// ```
-    /// let _ = thrum::__derive::TouchBinding::DragX;
-    /// ```
-    DragX,
-    /// A drawn touch button with a label.
-    ///
-    /// ```
-    /// let _ = thrum::__derive::TouchBinding::Button("Jump");
-    /// ```
-    Button(
-        /// The label shown on the touch button.
-        ///
-        /// ```
-        /// let thrum::__derive::TouchBinding::Button(label) = thrum::__derive::TouchBinding::Button("Jump") else { unreachable!() };
-        /// assert_eq!(label, "Jump");
-        /// ```
-        &'static str,
-    ),
-    /// A tap anywhere not consumed by a button or stick.
-    ///
-    /// ```
-    /// let _ = thrum::__derive::TouchBinding::Tap;
-    /// ```
-    Tap,
-    /// Horizontal look drag on the half of the screen with no stick.
-    ///
-    /// ```
-    /// let _ = thrum::__derive::TouchBinding::LookX;
-    /// ```
-    LookX,
-    /// Look drag in both directions on the half of the screen with no stick.
-    ///
-    /// ```
-    /// let _ = thrum::__derive::TouchBinding::Look;
-    /// ```
-    Look,
-    /// Two fingers moved apart or together, where neither is on a button or the stick.
-    ///
-    /// ```
-    /// let _ = thrum::__derive::TouchBinding::Pinch;
-    /// ```
-    Pinch,
-}
+pub use crate::input::bindings::TouchBinding;
 
 #[expect(
     clippy::struct_excessive_bools,
@@ -680,31 +615,4 @@ fn press_button(button: &mut TouchButtonState, epoch: u64, accepts_play_presses:
     button.held = true;
 }
 
-/// Extract the string label from a stringified `Touch::button("...")` binding.
-pub(crate) fn parse_button_label(binding: &str) -> Option<&str> {
-    let trimmed = binding.trim();
-    let rest = trimmed
-        .strip_prefix("Touch")?
-        .trim_start()
-        .strip_prefix("::")?
-        .trim_start()
-        .strip_prefix("button")?
-        .trim_start()
-        .strip_prefix('(')?
-        .trim()
-        .strip_suffix(')')?
-        .trim();
-    rest.strip_prefix('"')?.strip_suffix('"')
-}
-
-pub(crate) fn is_touch_call(binding: &str, method: &str) -> bool {
-    let Some(rest) = binding
-        .trim()
-        .strip_prefix("Touch")
-        .and_then(|s| s.trim_start().strip_prefix("::"))
-        .and_then(|s| s.trim_start().strip_prefix(method))
-    else {
-        return false;
-    };
-    rest.trim() == "()"
-}
+pub(crate) use crate::input::bindings::{is_touch_call, parse_button_label};

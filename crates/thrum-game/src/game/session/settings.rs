@@ -38,12 +38,14 @@ impl Request {
             .find(|value| value.id() == self.group.kind)
             .map_or(&[][..], std::slice::from_ref);
         let value = (self.group.edit)(world, prior, &self.field, self.value)?;
-        Sample::shared_setting(value.as_ref(), declared).ok_or_else(|| {
-            Error::invalid(
-                self.group.name,
-                "this shared setting cannot fit in a match action",
-            )
-        })
+        Sample::shared_setting(value.as_ref(), declared.iter().map(|entry| entry.name)).ok_or_else(
+            || {
+                Error::invalid(
+                    self.group.name,
+                    "this shared setting cannot fit in a match action",
+                )
+            },
+        )
     }
 }
 

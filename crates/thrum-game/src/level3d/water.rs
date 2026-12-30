@@ -7,13 +7,11 @@ use std::sync::Arc;
 
 use thrum_core::profile::{StateDecodeError, StateEncode};
 
-use super::{Level3d, LevelMut3d, Solid};
 use crate::{
-    Data, Error, LevelPiece, Num, Result, Vec3,
+    Data, Error, Num, Result, Vec3,
     content::{ContentField, ContentInput, ContentShape},
     data::{DataReader, DataWriter},
     num,
-    space::material::Feel,
 };
 
 /// The most points a river's course may have, and the most waters a level holds.
@@ -85,7 +83,7 @@ pub(super) enum Kind {
     },
 }
 
-/// A lake or a river to [`pour`](LevelMut3d::pour) into a level that has a
+/// A lake or a river to [`pour`](crate::LevelMut3d::pour) into a level that has a
 /// [`Terrain`](crate::Terrain).
 ///
 /// A content record holds one as `Lake(at: (0, 60))` or `River(along: [(6, -120), (0, 20)], width: 6)`.
@@ -230,7 +228,7 @@ impl Water {
     }
 
     /// Why this is no water, naming the argument at fault.
-    fn fault(&self) -> Option<String> {
+    pub(super) fn fault(&self) -> Option<String> {
         let places = match &self.kind {
             Kind::Lake { at, .. } => std::slice::from_ref(at),
             Kind::River { along, .. } => along,
@@ -405,7 +403,7 @@ impl ContentField for Water {
     }
 }
 
-/// The water at a place, from [`Level3d::water`].
+/// The water at a place, from [`Level3d::water`](crate::Level3d::water).
 ///
 /// ```
 /// use thrum::prelude::*;
@@ -434,66 +432,4 @@ pub struct WaterAt {
     /// fn carried(water: WaterAt, tick: Tick) -> Vec3 { water.flow * tick.dt() }
     /// ```
     pub flow: Vec3,
-}
-
-impl Level3d<'_> {
-    /// The water at a place, or nothing on dry land. What is above or under the surface makes no
-    /// difference.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn drift(level: Level3d, mut leaves: Query<&mut Transform3d, With<Player>>, tick: Tick) {
-    ///     for at in &mut leaves {
-    ///         if let Some(water) = level.water(at.position) {
-    ///             at.position += water.flow * tick.dt();
-    ///             at.position.y = water.height;
-    ///         }
-    ///     }
-    /// }
-    /// ```
-    pub fn water(&self, place: impl Into<GroundPoint>) -> Option<WaterAt> {
-        let place = place.into();
-        self.built
-            .flooded
-            .as_ref()?
-            .water_at([place.x, place.z], self.stages)
-    }
-}
-
-impl LevelMut3d<'_> {
-    /// Move a lake's still surface at the end of this rule. Use the piece returned by
-    /// [pour](Self::pour). Each of up to 64 lakes has its own height. A surface at or
-    /// below the bottom dries the lake. A missing lake, a river or a height at or
-    /// above the brim refuses the edit. The survey and terrain stay in place.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn lower(mut level: LevelMut3d, lake: LevelPiece) {
-    ///     level.set_height(lake, -1.5);
-    /// }
-    /// ```
-    pub fn set_height(&mut self, lake: LevelPiece, y: impl Into<Num>) {
-        self.edits.1.push((lake, y.into()));
-    }
-
-    /// Pour a lake or a river. The level needs a terrain for it to lie on, so
-    /// [`load`](Self::load) that first. The ground is cut to hold the water, and closes when the
-    /// piece is removed.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// const GROUND: Layer = Layer::new("ground");
-    /// fn build(mut level: LevelMut3d) {
-    ///     level.load(&Terrain::flat(128), GROUND);
-    ///     level.pour(Water::lake((0, 0)).dug(20, 3));
-    /// }
-    /// ```
-    #[cfg_attr(feature = "dev", track_caller)]
-    pub fn pour(&mut self, water: Water) -> LevelPiece {
-        if let Some(fault) = water.fault() {
-            self.refuse(water.refused(fault));
-            return LevelPiece(0);
-        }
-        self.push(Solid::Water(water), Feel::default())
-    }
 }

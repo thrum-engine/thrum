@@ -125,7 +125,7 @@ impl WorldShape {
         let offer_types = program
             .image_readers
             .iter()
-            .filter(|&(&(kind, _), _)| kind == crate::runtime::image::ValueKind::Offer)
+            .filter(|&(&(kind, _), _)| kind == crate::data::image::ValueKind::Offer)
             .map(|(&(_, schema), &(_, name, _))| {
                 (schema, crate::names::presented(name).into_owned())
             })

@@ -5,9 +5,9 @@
 //! rig. Nothing here touches the world.
 use crate::{
     Camera3d, Collider3d, Entity, Transform3d,
+    definition::camera::Target,
     frame::{
         ViewerScreen,
-        camera::Target,
         camera3d::{Followed, Room},
         held::Hand,
     },

@@ -210,7 +210,7 @@ pub struct Soil {
     patchy: Option<[Num; 2]>,
     painted: Option<Painted>,
     /// What was said of the grass on it, if anything was.
-    pub(super) grass: Option<Grass>,
+    grass: Option<Grass>,
 }
 
 /// A map that was read, or why it was not.
@@ -400,7 +400,9 @@ impl Soil {
         {
             return Some(format!("{soil} lies in patches of {} m", wide.float()));
         }
-        if let Some(fault) = self.grass_fault() {
+        if let Some(grass) = self.grass
+            && let Some(fault) = grass.fault(soil, soil == SoilAsset::GRASS)
+        {
             return Some(fault);
         }
         let map = self.painted.as_ref()?.map.as_ref();
@@ -553,4 +555,124 @@ pub(super) fn name(soils: &[Soil]) -> u64 {
         soil.write(&mut writer);
     }
     digest.finish()
+}
+
+impl Soil {
+    /// Let grass so many metres tall stand on it, or none with 0. [`SoilAsset::GRASS`] has 0.4 m
+    /// until it is told otherwise, and any other soil has none.
+    ///
+    /// Its blades are as green as the soil they stand on, or as meadow grass where that is not
+    /// green. The wind of the scene's [`Weather`](crate::Weather) bends them, and they part round
+    /// whatever walks through. No rule can feel them.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// let _hay = Soil::new(SoilAsset::GRASS).grass(0.9);
+    /// let _lawn = Soil::new(SoilAsset::GRASS).grass(0);
+    /// let _dune = Soil::new(SoilAsset::SAND).above(4, 9).grass(0.6).thick(0.2);
+    /// ```
+    #[must_use]
+    pub fn grass(mut self, height: impl Into<Num>) -> Self {
+        self.grass.get_or_insert_default().set_height(height.into());
+        self
+    }
+
+    /// Say how thick its grass stands, from 0 to 1 for a meadow as thick as there is. It is 1 until
+    /// then.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// let _heath = Soil::new(SoilAsset::GRASS).thick(0.3);
+    /// ```
+    #[must_use]
+    pub fn thick(mut self, share: impl Into<Num>) -> Self {
+        self.grass.get_or_insert_default().set_thick(share.into());
+        self
+    }
+
+    /// Say how much of its grass is dead straw, from 0 in spring to 1 at the end of a dry summer.
+    /// It is 0.2 until then.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// let _savanna = Soil::new(SoilAsset::GRASS).grass(0.8).dry(0.9);
+    /// ```
+    #[must_use]
+    pub fn dry(mut self, share: impl Into<Num>) -> Self {
+        self.grass.get_or_insert_default().set_dry(share.into());
+        self
+    }
+
+    /// Let flowers of a colour stand in its grass, so many on a square metre and up to 60.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// let _spring = Soil::new(SoilAsset::GRASS).flowers(Color::hex(0xf2c91d), 8);
+    /// ```
+    #[must_use]
+    pub fn flowers(mut self, colour: impl Into<Color>, on_a_square_metre: impl Into<Num>) -> Self {
+        self.grass
+            .get_or_insert_default()
+            .set_flowers(colour.into(), on_a_square_metre.into());
+        self
+    }
+
+    /// The grass that stands on this soil.
+    #[cfg(thrum_play)]
+    pub(crate) fn grown(&self) -> Option<super::grass::Grown> {
+        self.grass
+            .unwrap_or_default()
+            .grown(self.made_of == SoilAsset::GRASS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_soil_that_is_grass_grows_it_and_another_grows_what_it_is_told() {
+        let height = |soil: &Soil| {
+            soil.grass
+                .unwrap_or_default()
+                .height(soil.made_of == SoilAsset::GRASS)
+                .map(Num::float)
+        };
+        assert_eq!(height(&Soil::new(SoilAsset::GRASS)), Some(0.4));
+        assert_eq!(height(&Soil::new(SoilAsset::GRASS).dry(1)), Some(0.4));
+        assert_eq!(height(&Soil::new(SoilAsset::GRASS).grass(0)), None);
+        assert_eq!(height(&Soil::new(SoilAsset::SAND)), None);
+        assert_eq!(height(&Soil::new(Color::GREEN).grass(0.5)), Some(0.5));
+    }
+
+    #[test]
+    fn grass_that_cannot_be_names_the_number() {
+        let fault = |soil: Soil| soil.fault().unwrap_or_default();
+        assert_eq!(
+            fault(
+                Soil::new(SoilAsset::GRASS)
+                    .grass(2)
+                    .flowers(Color::WHITE, 6)
+            ),
+            ""
+        );
+        let tall = fault(Soil::new(SoilAsset::GRASS).grass(40));
+        assert!(tall.contains("grass(40), from 0 to 2.5"), "{tall}");
+        let thick = fault(Soil::new(SoilAsset::GRASS).thick(-1));
+        assert!(thick.contains("thick(-1), from 0 to 1"), "{thick}");
+        let bare = fault(Soil::new(SoilAsset::MUD).flowers(Color::WHITE, 6));
+        assert!(bare.contains("add .grass(0.4)"), "{bare}");
+        // One that is told to have none may keep the rest of its line.
+        assert_eq!(fault(Soil::new(SoilAsset::GRASS).grass(0).dry(1)), "");
+    }
+
+    #[test]
+    fn what_is_said_of_grass_reads_as_it_was_written() {
+        let soil = Soil::new(SoilAsset::GRASS).above(9, 12).grass(0.5).dry(1);
+        let written = format!("{soil:?}");
+        assert!(
+            written.ends_with("above(9, 12) grass(0.5) dry(1)"),
+            "{written}"
+        );
+    }
 }

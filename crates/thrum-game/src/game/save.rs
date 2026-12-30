@@ -1400,14 +1400,7 @@ impl TestGame {
     }
 }
 
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Piece {
-    pub(crate) name: String,
-    pub(crate) slot: String,
-    pub(crate) total: usize,
-    pub(crate) offset: usize,
-    pub(crate) bytes: Vec<u8>,
-}
+pub(crate) use crate::input::orders::RestorePiece as Piece;
 
 pub(super) struct Transfer {
     pub(super) from: Option<Player>,
@@ -1474,7 +1467,7 @@ impl Assembly {
         reader: &mut thrum_core::profile::StateReader<'_>,
         decoders: &[Decoder],
     ) -> std::result::Result<Self, thrum_core::profile::StateDecodeError> {
-        use crate::runtime::image::{read_count, read_index, text};
+        use crate::data::image::{read_count, read_index, text};
         use thrum_core::profile::StateDecodeError;
         let name = text(reader)?;
         let slot = text(reader)?;
@@ -1555,10 +1548,18 @@ impl TestGame {
                 .as_ref()
             {
                 let scene = &intent.target;
-                let action = Sample::scene_request(scene.as_ref(), self.definition.program())
-                    .ok_or_else(|| {
-                        Error::invalid(scene.label(), "scene does not fit a match action")
-                    })?;
+                let action = Sample::scene_request(
+                    scene.as_ref(),
+                    self.definition
+                        .program()
+                        .names()
+                        .0
+                        .iter()
+                        .map(|entry| entry.id),
+                )
+                .ok_or_else(|| {
+                    Error::invalid(scene.label(), "scene does not fit a match action")
+                })?;
                 if actions.len() < thrum_network::input_batch::MAX_ACTIONS
                     && action.wire_bytes() <= budget
                 {
@@ -1587,7 +1588,10 @@ impl TestGame {
             return Ok(());
         }
         let program = self.definition.program();
-        let Some(scene) = Sample::restore_scene(restore.scene.as_ref(), program) else {
+        let Some(scene) = Sample::restore_scene(
+            restore.scene.as_ref(),
+            program.names().0.iter().map(|entry| entry.id),
+        ) else {
             self.session.saves_mut().storage.fail(
                 name,
                 "destination scene does not fit an ordered match action",
@@ -1618,7 +1622,14 @@ impl TestGame {
             offset,
             bytes: restore.bytes.0[offset..end].to_vec(),
         };
-        let Some(action) = Sample::restore_piece(&piece, budget.saturating_sub(6), program) else {
+        let Some(action) = Sample::restore_piece(
+            &piece,
+            budget.saturating_sub(6),
+            program
+                .save_decoders
+                .iter()
+                .map(|decoder| (decoder.name, decoder.max)),
+        ) else {
             self.session
                 .saves_mut()
                 .storage

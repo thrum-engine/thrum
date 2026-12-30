@@ -4,15 +4,16 @@
 
 use thrum_scenery::{Kind, Level, Thing, Value, Wish};
 
-use super::{Plan, Says, Wished, fits, plain, ron};
+use super::{
+    PREFAB, Plan, Says, Wished, ron,
+    source::{fits, plain},
+};
 use crate::{
     Collider3d, Error, Result,
     data::Stored,
     prefab::{self, Field, Prepared},
 };
 
-/// The property that names an object's prefab.
-pub(super) const PREFAB: &str = "prefab";
 /// Properties that say how solid an object is.
 const SPOKEN_FOR: [&str; 1] = ["solid"];
 /// How far from the origin the rules can meet anything, in metres.

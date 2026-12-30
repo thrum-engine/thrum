@@ -631,8 +631,8 @@ impl<'t> Level2d<'t> {
     #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
     pub(crate) fn solids(&self) -> impl Iterator<Item = (Layer, Rect)> + 't {
         let point = |at: thrum_core::profile::Vector| vec2(Num(at.x), Num(at.y));
-        self.built.collision.solids().iter().map(move |fixed| {
-            let (low, high) = match fixed.shape {
+        self.solid_shapes().map(move |(layer, shape, _)| {
+            let (low, high) = match shape {
                 Shape::Circle { centre, radius } => {
                     let reach = vec2(Num(radius), Num(radius));
                     (point(centre) - reach, point(centre) + reach)
@@ -642,90 +642,18 @@ impl<'t> Level2d<'t> {
                     (min(point(start), point(end)), max(point(start), point(end)))
                 }
             };
-            (fixed.layer, Rect::new(low, high))
+            (layer, Rect::new(low, high))
         })
     }
 
-    /// What is solid here, for a picture of it. Tiles that make one block have one outline.
+    /// The fixed geometry, its layer and its direction of contact in build order.
     #[cfg(feature = "dev")]
-    pub(crate) fn outlines(&self) -> Vec<crate::game::SolidThing> {
-        use crate::game::{SolidDoes, SolidShape, SolidThing};
-        let side = |at: Num| at.float();
-        let mut boxes: BTreeMap<_, Vec<[f32; 2]>> = BTreeMap::new();
-        let mut things = Vec::new();
-        for fixed in self.built.collision.solids() {
-            let does = if fixed.one_way {
-                SolidDoes::OneWay
-            } else {
-                SolidDoes::Stands
-            };
-            let mut push = |at, turn, half, round| {
-                things.push(SolidThing {
-                    who: None,
-                    layer: fixed.layer,
-                    does,
-                    shapes: vec![SolidShape::Flat {
-                        at,
-                        turn,
-                        half,
-                        round,
-                    }],
-                    height: 0.0,
-                });
-            };
-            match fixed.shape {
-                Shape::Box { minimum, maximum } => {
-                    let [low, high] = [minimum, maximum].map(|at| vec2(Num(at.x), Num(at.y)));
-                    let across = [low.x, high.x].map(|x| side(x).to_bits());
-                    let column = boxes.entry((does, fixed.layer, across)).or_default();
-                    column.push([side(low.y), side(high.y)]);
-                }
-                Shape::Circle { centre, radius } => {
-                    let radius = side(Num(radius));
-                    let at = [side(Num(centre.x)), side(Num(centre.y))];
-                    push(at, 0.0, [radius; 2], radius);
-                }
-                Shape::Capsule { start, end, radius } => {
-                    let radius = side(Num(radius));
-                    let [from, to] = [start, end].map(|at| [Num(at.x), Num(at.y)].map(side));
-                    let way = [to[0] - from[0], to[1] - from[1]];
-                    let long = way[0].hypot(way[1]) / 2.0;
-                    let at = std::array::from_fn(|axis| f32::midpoint(from[axis], to[axis]));
-                    // A segment has no width of its own, and still shows.
-                    let round = radius.max(0.01);
-                    push(at, way[1].atan2(way[0]), [long + round, round], round);
-                }
-            }
-        }
-        for ((does, layer, across), mut spans) in boxes {
-            let across = across.map(f32::from_bits);
-            spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
-            let mut joined: Vec<[f32; 2]> = Vec::new();
-            for [low, high] in spans {
-                match joined.last_mut() {
-                    Some(last) if does == SolidDoes::Stands && low <= last[1] + 1.0e-3 => {
-                        last[1] = last[1].max(high);
-                    }
-                    _ => joined.push([low, high]),
-                }
-            }
-            things.extend(joined.into_iter().map(|[low, high]| SolidThing {
-                who: None,
-                layer,
-                does,
-                shapes: vec![SolidShape::Flat {
-                    at: [
-                        f32::midpoint(across[0], across[1]),
-                        f32::midpoint(low, high),
-                    ],
-                    turn: 0.0,
-                    half: [(across[1] - across[0]) / 2.0, (high - low) / 2.0],
-                    round: 0.0,
-                }],
-                height: 0.0,
-            }));
-        }
-        things
+    pub(crate) fn solid_shapes(&self) -> impl Iterator<Item = (Layer, Shape, bool)> + 't {
+        self.built
+            .collision
+            .solids()
+            .iter()
+            .map(|fixed| (fixed.layer, fixed.shape, fixed.one_way))
     }
 
     /// Every mark, with the name it was made with.

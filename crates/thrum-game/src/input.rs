@@ -3,14 +3,29 @@
 use std::marker::PhantomData;
 use std::ops::{Deref, Mul};
 
+use crate::num;
 use crate::{Angle, Data, Num, Vec2, Vec3, vec2};
-use frame::{Admission, Cursor};
+#[cfg(feature = "dev")]
+use crate::{Result, ids::action::ActionEdit};
+use aim::{Aim, AimLimits};
+use packet::{Admission, Cursor};
+use zoom::{Zoom, ZoomLimits};
 
+pub(crate) mod actions;
 pub(crate) mod aim;
+pub(crate) mod bindings;
 pub(crate) mod command;
+pub(crate) mod device;
 pub(crate) mod frame;
+pub(crate) mod keys;
 pub(crate) mod offer;
+pub(crate) mod orders;
+pub(crate) mod packet;
+pub(crate) mod pad;
+#[cfg(feature = "multiplayer")]
+pub(crate) mod profile;
 pub(crate) mod pull;
+pub(crate) mod remap;
 pub(crate) mod zoom;
 
 /// A digital action's state and edges in the current tick.
@@ -333,130 +348,6 @@ impl<A, T> Action<A, T> {
     }
 }
 
-/// A map of actions shared with deterministic rules.
-///
-/// ```
-/// use thrum::{Actions, Stick};
-/// #[derive(Actions)] struct Steer { #[bind(Keys::WASD)] walk: Stick }
-/// assert_eq!(Steer::default().walk, Stick::ZERO);
-/// ```
-#[diagnostic::on_unimplemented(
-    message = "T0230: action map `{Self}` is unavailable to rules",
-    note = "Use #[derive(Actions)] for shared input; read #[derive(LocalActions)] only from the screen."
-)]
-pub trait Actions: Data + crate::frame::input::ScreenActions + Default {
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// fn bits<A: ::thrum::Actions>() -> usize { A::AXIS_BITS }
-    /// ```
-    const AXIS_BITS: usize;
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// fn bytes<A: ::thrum::Actions>() -> usize { A::ACTION_BYTES }
-    /// ```
-    const ACTION_BYTES: usize;
-    /// Each shared field in the order a frame holds them: its name, the identity of its value, and
-    /// the axis bits and action bytes it takes.
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// fn fields<A: ::thrum::Actions>() -> usize { A::SLOTS.len() }
-    /// ```
-    const SLOTS: &'static [(&'static str, u128, usize, usize)];
-    /// Each bound field and what it is: `button`, `axis`, `stick` or `heading`.
-    #[cfg(feature = "dev")]
-    #[doc(hidden)]
-    fn dev_kinds() -> &'static [(&'static str, &'static str)] {
-        &[]
-    }
-    #[cfg(feature = "dev")]
-    #[doc(hidden)]
-    fn dev_control(
-        &mut self,
-        field: &str,
-        _: &crate::dev::ActionEdit,
-        _: Option<&crate::frame::input::DeviceInput<'_>>,
-    ) -> Result<crate::dev::ActionEdit> {
-        Err(crate::Error::invalid(field, "no input action by that name"))
-    }
-
-    /// Stable sampled wire layout, independent of local device bindings.
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// fn wire_schema<A: thrum::Actions>() -> u128 { A::WIRE_SCHEMA }
-    /// ```
-    const WIRE_SCHEMA: u128 = Self::SCHEMA_ID;
-
-    /// Write the sampled fields in declaration order.
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// fn write<A: ::thrum::Actions>(value: &A, cursor: &mut thrum::__derive::InputCursor<'_>) {
-    ///     value.pack(cursor);
-    /// }
-    /// ```
-    fn pack(&self, output: &mut Cursor<'_>);
-    /// Read the sampled fields in declaration order.
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// fn read<A: ::thrum::Actions>(value: &mut A, cursor: &mut thrum::__derive::InputCursor<'_>) {
-    ///     value.unpack(cursor);
-    /// }
-    /// ```
-    fn unpack(&mut self, input: &mut Cursor<'_>);
-    /// Derive this tick's fields from a complete, repeated or idle sample.
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// fn apply<A: ::thrum::Actions>(value: &mut A, sample: &A, last: &mut A) {
-    ///     value.admit(sample, last, thrum::__derive::InputAdmission::Sample);
-    /// }
-    /// ```
-    fn admit(&mut self, sample: &Self, last: &mut Self, admission: Admission);
-    /// Let go of the harness's one-tick presses.
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// fn release<A: ::thrum::Actions>(value: &mut A) { value.finish_sample(); }
-    /// ```
-    fn finish_sample(&mut self);
-    /// Continue sampling from a restored input baseline.
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// fn restore<A: ::thrum::Actions>(value: &mut A, admitted: &A, last: &A) { value.resume_sample(admitted, last); }
-    /// ```
-    fn resume_sample(&mut self, admitted: &Self, last: &Self);
-    /// Add a test's own controls to a sample of the screen's devices, as one more device bound to
-    /// each action.
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// fn add<A: ::thrum::Actions>(sample: &mut A, controls: &A) { sample.combine_controls(controls); }
-    /// ```
-    fn combine_controls(&mut self, controls: &Self);
-    /// Whether one of its buttons went down or up this tick.
-    #[doc(hidden)]
-    ///
-    /// ```
-    /// fn pressed<A: ::thrum::Actions>(value: &A) -> bool { value.changed_by_a_press() }
-    /// ```
-    fn changed_by_a_press(&self) -> bool;
-}
-
-/// A map of actions available to the local screen.
-///
-/// ```
-/// use thrum::{Button, LocalActions};
-/// #[derive(LocalActions)] struct Menu { #[bind(Key::Escape)] close: Button }
-/// assert!(!Menu::default().close.held);
-/// ```
-pub trait LocalActions: crate::frame::input::ScreenActions + Default {}
-
 #[doc(hidden)]
 ///
 /// ```
@@ -472,7 +363,7 @@ pub trait ActionField: Clone + Default {
     #[cfg(feature = "dev")]
     #[doc(hidden)]
     // Returns the typed edit for the queue. An idle axis or stick is a release.
-    fn dev_control(&mut self, _: &crate::dev::ActionEdit) -> Result<crate::dev::ActionEdit> {
+    fn dev_control(&mut self, _: &ActionEdit) -> Result<ActionEdit> {
         Err(crate::Error::invalid(
             "dev input",
             "that value is not a bound action",
@@ -516,14 +407,14 @@ pub trait ActionField: Clone + Default {
     /// use thrum::__derive::{ActionField, AimLimits};
     /// fn hold<A: ActionField>(value: &mut A) { value.limit(AimLimits::DEFAULT); }
     /// ```
-    fn limit(&mut self, _: aim::AimLimits) {}
+    fn limit(&mut self, _: AimLimits) {}
     /// Hold an admitted `Zoom` within its field's limits. Other actions have none.
     ///
     /// ```
     /// use thrum::__derive::{ActionField, ZoomLimits};
     /// fn hold<A: ActionField>(value: &mut A) { value.limit_zoom(ZoomLimits::DEFAULT); }
     /// ```
-    fn limit_zoom(&mut self, _: zoom::ZoomLimits) {}
+    fn limit_zoom(&mut self, _: ZoomLimits) {}
     ///
     /// ```
     /// fn release<A: ::thrum::__derive::ActionField>(value: &mut A) { value.finish_sample(); }
@@ -557,28 +448,28 @@ impl ActionField for Button {
     const DEV_KIND: &'static str = "button";
 
     #[cfg(feature = "dev")]
-    fn dev_control(&mut self, edit: &crate::dev::ActionEdit) -> Result<crate::dev::ActionEdit> {
+    fn dev_control(&mut self, edit: &ActionEdit) -> Result<ActionEdit> {
         match *edit {
-            crate::dev::ActionEdit::Hold { edge } => {
+            ActionEdit::Hold { edge } => {
                 self.held = true;
                 self.released = false;
                 if edge {
                     self.presses = self.presses.wrapping_add(1) & 3;
                 }
             }
-            crate::dev::ActionEdit::Release => {
+            ActionEdit::Release => {
                 self.held = false;
                 self.released = false;
             }
-            crate::dev::ActionEdit::Press => {
+            ActionEdit::Press => {
                 self.presses = self.presses.wrapping_add(1) & 3;
                 self.held = true;
                 self.released = true;
             }
-            crate::dev::ActionEdit::Steer { .. }
-            | crate::dev::ActionEdit::Heading { .. }
-            | crate::dev::ActionEdit::Aim { .. }
-            | crate::dev::ActionEdit::Zoom { .. } => {
+            ActionEdit::Steer { .. }
+            | ActionEdit::Heading { .. }
+            | ActionEdit::Aim { .. }
+            | ActionEdit::Zoom { .. } => {
                 return Err(crate::Error::invalid(
                     "dev input",
                     "a button cannot be steered",
@@ -665,14 +556,10 @@ impl ActionField for Axis {
     const DEV_KIND: &'static str = "axis";
 
     #[cfg(feature = "dev")]
-    fn dev_control(&mut self, edit: &crate::dev::ActionEdit) -> Result<crate::dev::ActionEdit> {
+    fn dev_control(&mut self, edit: &ActionEdit) -> Result<ActionEdit> {
         let (x, _) = edit.direction()?;
         *self = Self::of(x);
-        Ok(if x == 0.0 {
-            crate::dev::ActionEdit::Release
-        } else {
-            *edit
-        })
+        Ok(if x == 0.0 { ActionEdit::Release } else { *edit })
     }
 
     const AXIS_BITS: usize = 16;
@@ -700,11 +587,11 @@ impl ActionField for Stick {
     const DEV_KIND: &'static str = "stick";
 
     #[cfg(feature = "dev")]
-    fn dev_control(&mut self, edit: &crate::dev::ActionEdit) -> Result<crate::dev::ActionEdit> {
+    fn dev_control(&mut self, edit: &ActionEdit) -> Result<ActionEdit> {
         let (x, y) = edit.direction()?;
         *self = Self::toward(vec2(x, y));
         Ok(if x == 0.0 && y == 0.0 {
-            crate::dev::ActionEdit::Release
+            ActionEdit::Release
         } else {
             *edit
         })
@@ -738,9 +625,7 @@ impl ActionField for Heading {
     const DEV_KIND: &'static str = "heading";
 
     #[cfg(feature = "dev")]
-    fn dev_control(&mut self, edit: &crate::dev::ActionEdit) -> Result<crate::dev::ActionEdit> {
-        use crate::dev::ActionEdit;
-
+    fn dev_control(&mut self, edit: &ActionEdit) -> Result<ActionEdit> {
         let angle = match *edit {
             ActionEdit::Release => {
                 *self = Self::default();
@@ -776,265 +661,116 @@ impl ActionField for Heading {
     }
 }
 
-use crate::{
-    Player, Players, Result,
-    player::{Roster, SEAT_COUNT},
-    rule::{
-        access::Parameter,
-        params::{Context, Param, ParameterList, ReadContext, ReadOnly},
-    },
-};
-
-/// The action map each player supplied for the current tick.
-///
-/// ```
-/// use thrum::{Actions, Button, Inputs, Player};
-/// #[derive(Actions)] struct Controls { #[bind(Key::Space)] jump: Button }
-/// fn rule(input: Inputs<'_, Controls>) -> bool { input.of(Player::FIRST).jump.held }
-/// ```
-pub struct Inputs<'a, A: Actions> {
-    roster: &'a Roster,
-    values: &'a [A; SEAT_COUNT],
-    idle: &'a A,
+impl ActionField for Aim {
     #[cfg(feature = "dev")]
-    read: Option<&'a std::sync::atomic::AtomicU16>,
+    const DEV_KIND: &'static str = "aim";
+
+    #[cfg(feature = "dev")]
+    fn dev_control(&mut self, edit: &ActionEdit) -> Result<ActionEdit> {
+        let aim = match *edit {
+            ActionEdit::Release => {
+                *self = Self::default();
+                return Ok(ActionEdit::Release);
+            }
+            ActionEdit::Aim { aim } => aim,
+            _ => {
+                let (yaw, pitch) = edit.direction()?;
+                Self::of(Angle::turns(yaw), Angle::turns(pitch))
+            }
+        };
+        *self = aim;
+        // Like a heading, an aim is a position and not a held direction, even at zero.
+        Ok(ActionEdit::Aim { aim })
+    }
+
+    const AXIS_BITS: usize = 0;
+    const ACTION_BYTES: usize = 8;
+
+    fn pack(&self, cursor: &mut Cursor<'_>) {
+        cursor.put_action(self.yaw.input_bits().to_le_bytes());
+        cursor.put_action(self.pitch.input_bits().to_le_bytes());
+    }
+
+    fn unpack(&mut self, cursor: &mut Cursor<'_>) {
+        self.yaw = Angle::from_input_bits(u32::from_le_bytes(cursor.take_action()));
+        self.pitch = Angle::from_input_bits(u32::from_le_bytes(cursor.take_action()));
+    }
+
+    fn admit(&mut self, sample: &Self, _: &mut Self, admission: Admission) {
+        if matches!(admission, Admission::Sample | Admission::Bot) {
+            *self = *sample;
+        }
+    }
+
+    fn limit(&mut self, limits: AimLimits) {
+        *self = self.within(limits);
+    }
+
+    // As for a heading: an aim the test steered stands in for the screen's.
+    fn combine_controls(&mut self, controls: &Self) {
+        if *controls != Self::default() {
+            *self = *controls;
+        }
+    }
 }
 
-impl<A: Actions> Inputs<'_, A> {
-    /// Read this player's action fields. A player who has left reads as idle.
-    ///
-    /// ```
-    /// use thrum::{Actions, Button, Inputs, Player};
-    /// #[derive(Actions)] struct Controls { #[bind(Key::Space)] jump: Button }
-    /// fn held(input: Inputs<'_, Controls>) -> bool { input.of(Player::FIRST).jump.held }
-    /// ```
-    pub fn of(&self, player: Player) -> &A {
-        if self.roster.get(player).is_some() {
-            #[cfg(feature = "dev")]
-            if let Some(read) = self.read {
-                read.fetch_or(1 << player.seat(), std::sync::atomic::Ordering::Relaxed);
+impl ActionField for Zoom {
+    #[cfg(feature = "dev")]
+    const DEV_KIND: &'static str = "zoom";
+
+    /// Steer its `x` to so many times.
+    #[cfg(feature = "dev")]
+    fn dev_control(&mut self, edit: &ActionEdit) -> Result<ActionEdit> {
+        let times = match *edit {
+            ActionEdit::Release => {
+                *self = Self::default();
+                return Ok(ActionEdit::Release);
             }
-            &self.values[player.seat()]
+            ActionEdit::Zoom { times } => times,
+            _ => edit.direction()?.0,
+        };
+        if times <= 0.0 {
+            return Err(crate::Error::invalid(
+                "dev input",
+                "a zoom is steered to how many times larger things are drawn, which is more than 0",
+            ));
+        }
+        *self = Self::of(num(times));
+        // Like an aim, it is a place and not a held direction.
+        Ok(ActionEdit::Zoom { times })
+    }
+
+    const AXIS_BITS: usize = 0;
+    const ACTION_BYTES: usize = 4;
+
+    fn pack(&self, cursor: &mut Cursor<'_>) {
+        cursor.put_action(self.times().float().to_bits().to_le_bytes());
+    }
+
+    fn unpack(&mut self, cursor: &mut Cursor<'_>) {
+        let times = f32::from_bits(u32::from_le_bytes(cursor.take_action()));
+        // It comes over the wire, so it may be no number at all.
+        *self = if times.is_finite() {
+            Self::of(num(times))
         } else {
-            self.idle
+            Self::default()
+        };
+    }
+
+    fn admit(&mut self, sample: &Self, _: &mut Self, admission: Admission) {
+        if matches!(admission, Admission::Sample | Admission::Bot) {
+            *self = *sample;
         }
     }
 
-    /// Read the action maps in seat order.
-    ///
-    /// ```
-    /// use thrum::{Actions, Button, Inputs, Player};
-    /// #[derive(Actions)] struct Controls { #[bind(Key::Space)] jump: Button }
-    /// fn occupied(input: Inputs<'_, Controls>) -> usize { input.iter().count() }
-    /// ```
-    pub fn iter(&self) -> impl Iterator<Item = (Player, &A)> {
-        Players(self.roster)
-            .iter()
-            .map(|player| (player, self.of(player)))
+    fn limit_zoom(&mut self, limits: ZoomLimits) {
+        *self = self.within(limits);
     }
 
-    /// Check whether any current player satisfies this input predicate.
-    ///
-    /// ```
-    /// use thrum::{Actions, Button, Inputs, Player};
-    /// #[derive(Actions)] struct Controls { #[bind(Key::Space)] jump: Button }
-    /// fn jump(input: Inputs<'_, Controls>) -> bool { input.any(|map| map.jump.pressed) }
-    /// ```
-    pub fn any(&self, mut matches: impl FnMut(&A) -> bool) -> bool {
-        self.iter().any(|(_, actions)| matches(actions))
-    }
-}
-
-/// Scratch for the SDK's read-only input adapter.
-#[doc(hidden)]
-///
-/// ```
-/// use thrum::{Actions, Button, Inputs, Player};
-/// #[derive(Actions)] struct Controls { #[bind(Key::Space)] jump: Button }
-/// use thrum::__derive::Param;
-/// let _: <Inputs<'static, Controls> as Param>::State = Default::default();
-/// ```
-pub struct InputRead<A> {
-    #[cfg(feature = "dev")]
-    read: Option<std::sync::atomic::AtomicU16>,
-    values: [A; SEAT_COUNT],
-    idle: A,
-    roster: Roster,
-}
-
-impl<A: Default> Default for InputRead<A> {
-    fn default() -> Self {
-        Self {
-            values: std::array::from_fn(|_| A::default()),
-            idle: A::default(),
-            #[cfg(feature = "dev")]
-            read: None,
-            roster: Roster::default(),
+    // As for an aim: a zoom the test steered stands in for the screen's.
+    fn combine_controls(&mut self, controls: &Self) {
+        if *controls != Self::default() {
+            *self = *controls;
         }
-    }
-}
-
-// SAFETY: The borrowed map comes from the adapter's own typed scratch.
-#[expect(unsafe_code, reason = "trusted SDK input adapter")]
-unsafe impl<A: Actions> Param for Inputs<'_, A> {
-    type State = InputRead<A>;
-    type Item<'t> = Inputs<'t, A>;
-
-    fn describe(name: &str, list: &mut ParameterList) {
-        list.0.0.push(Parameter::Input(
-            name.to_owned(),
-            frame::Map::of::<A>(),
-            false,
-        ));
-    }
-
-    fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        #[cfg(feature = "dev")]
-        {
-            state.read = context
-                .candidate
-                .trace
-                .as_ref()
-                .filter(|_| !context.candidate.state.paused())
-                .map(|_| std::sync::atomic::AtomicU16::new(0));
-        }
-        state
-            .roster
-            .clone_from(&context.candidate.state.players.roster);
-        // Nobody reads a seat past the last that is taken.
-        let seated = state.roster.seated();
-        for (seat, value) in state.values[..seated].iter_mut().enumerate() {
-            if context.candidate.state.paused() {
-                value.clone_from(&state.idle);
-            } else if let Some(input) = context.candidate.state.players.input.read::<A>(seat) {
-                value.clone_from(input);
-                if input.changed_by_a_press() {
-                    context.candidate.hear_a_hand();
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> Inputs<'t, A> {
-        Inputs {
-            roster: &state.roster,
-            values: &state.values,
-            idle: &state.idle,
-            #[cfg(feature = "dev")]
-            read: state.read.as_ref(),
-        }
-    }
-
-    #[cfg(feature = "dev")]
-    fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        if let (Some(read), Some(trace)) = (state.read.take(), &mut context.candidate.trace) {
-            for seat in 0..SEAT_COUNT {
-                if read.load(std::sync::atomic::Ordering::Relaxed) & (1 << seat) != 0 {
-                    trace.read(crate::names::registered::<A>(), seat);
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-impl<A: Actions> ReadOnly for Inputs<'_, A> {}
-
-/// Set the action map of a player controlled by a rule.
-///
-/// ```
-/// use thrum::{Actions, Button, Inputs, Player};
-/// #[derive(Actions)] struct Controls { #[bind(Key::Space)] jump: Button }
-/// fn rule(input: thrum::BotInputs<'_, Controls>, p: Player) -> bool { input.is_bot(p) }
-/// ```
-pub struct BotInputs<'a, A: Actions>(&'a mut BotInputWrites<A>);
-
-impl<A: Actions> BotInputs<'_, A> {
-    /// Whether a rule is responsible for supplying this player's input.
-    ///
-    /// ```
-    /// use thrum::{Actions, Button, Inputs, Player};
-    /// #[derive(Actions)] struct Controls { #[bind(Key::Space)] jump: Button }
-    /// fn driven(input: thrum::BotInputs<'_, Controls>, p: Player) -> bool { input.is_bot(p) }
-    /// ```
-    pub fn is_bot(&self, player: Player) -> bool {
-        self.0.away.is_bot(Players(&self.0.roster).status(player))
-    }
-
-    /// Supply a bot's action map for this tick.
-    ///
-    /// ```
-    /// use thrum::{Actions, Button, Inputs, Player};
-    /// #[derive(Actions)] struct Controls { #[bind(Key::Space)] jump: Button }
-    /// fn jump(mut input: thrum::BotInputs<'_, Controls>, p: Player) {
-    ///     input.set(p, Controls { jump: Button::held(true) });
-    /// }
-    /// ```
-    pub fn set(&mut self, player: Player, input: A) {
-        if self.is_bot(player) {
-            self.0.values[player.seat()] = Some((player, input));
-        }
-    }
-}
-
-/// Scratch for the SDK's bot input adapter.
-#[doc(hidden)]
-///
-/// ```
-/// use thrum::{Actions, Button, Inputs, Player};
-/// #[derive(Actions)] struct Controls { #[bind(Key::Space)] jump: Button }
-/// use thrum::__derive::Param;
-/// let _: <thrum::BotInputs<'static, Controls> as Param>::State = Default::default();
-/// ```
-pub struct BotInputWrites<A> {
-    roster: Roster,
-    away: crate::Away,
-    values: [Option<(Player, A)>; SEAT_COUNT],
-}
-
-impl<A> Default for BotInputWrites<A> {
-    fn default() -> Self {
-        Self {
-            roster: Roster::default(),
-            away: crate::Away::default(),
-            values: std::array::from_fn(|_| None),
-        }
-    }
-}
-
-// SAFETY: The adapter lends only the pending bot writes belonging to this parameter.
-#[expect(unsafe_code, reason = "trusted SDK bot input adapter")]
-unsafe impl<A: Actions> Param for BotInputs<'_, A> {
-    type State = BotInputWrites<A>;
-    type Item<'a> = BotInputs<'a, A>;
-
-    fn describe(name: &str, list: &mut ParameterList) {
-        list.0.0.push(Parameter::Input(
-            name.to_owned(),
-            frame::Map::of::<A>(),
-            false,
-        ));
-        list.writer::<BotInputWrites<A>>(name);
-    }
-
-    fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        state
-            .roster
-            .clone_from(&context.candidate.state.players.roster);
-        state.away = context.candidate.state.players.away;
-        state.values.fill(None);
-        Ok(())
-    }
-
-    fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> BotInputs<'t, A> {
-        BotInputs(state)
-    }
-
-    fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        for (player, input) in state.values.iter_mut().filter_map(Option::take) {
-            context.candidate.state.players.input.bot(player, &input);
-        }
-        Ok(())
     }
 }

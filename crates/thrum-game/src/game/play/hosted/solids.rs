@@ -95,7 +95,7 @@ pub(super) struct Solids {
     /// Places for the lights that frame functions draw, which take none from the scene's lamps.
     drawn_lamps: usize,
     look: Look,
-    lens: Option<crate::frame::lens::Glass>,
+    lens: Option<crate::definition::lens::Glass>,
     reconstruction: Reconstruction,
     /// Whether the scene is prepared for a sky with weather.
     weather: bool,
@@ -1150,7 +1150,7 @@ fn elsewhere(looks: &Looks, showing: Showing<'_>, swinging: &[Entity]) -> Vec<En
 }
 
 /// What draws the lens of a game that has one in some scene.
-fn glass(game: crate::game::PublishedView<'_>) -> Option<crate::frame::lens::Glass> {
+fn glass(game: crate::game::PublishedView<'_>) -> Option<crate::definition::lens::Glass> {
     game.definition
         .views()
         .iter()

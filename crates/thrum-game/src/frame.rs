@@ -1,16 +1,15 @@
 pub(crate) mod actions;
 pub(crate) mod aim;
-pub(crate) mod camera;
 pub(crate) mod camera3d;
 pub(crate) mod cloth;
+mod commands;
+mod controls;
 pub(crate) mod draw3d;
 pub(crate) mod events;
 pub(crate) mod figure;
-pub(crate) mod grade;
 pub(crate) mod held;
 pub(crate) mod input;
 pub(crate) mod kick;
-pub(crate) mod lens;
 pub(crate) mod light;
 pub(crate) mod light3d;
 pub(crate) mod look;
@@ -20,14 +19,12 @@ pub(crate) mod outline;
 pub(crate) mod pad;
 pub(crate) mod particle;
 mod pose;
-pub(crate) mod rendering;
 #[cfg(feature = "multiplayer")]
 mod renumber;
 mod request;
 pub(crate) mod seats;
 pub(crate) mod shape;
 pub(crate) mod sight;
-pub(crate) mod sky;
 pub(crate) mod spot;
 pub(crate) mod standing;
 pub(crate) mod touch;
@@ -245,7 +242,7 @@ pub struct Screen<'t, T>(
 );
 
 #[cfg(feature = "dev")]
-type HandlerTrace = std::sync::Mutex<Vec<serde_json::Value>>;
+use input::HandlerTrace;
 
 impl<T> Deref for Screen<'_, T> {
     type Target = T;
@@ -1764,8 +1761,10 @@ impl ViewerScreen {
         let device = self.input.device;
         self.interface.get_mut().begin(frame.dt(), device);
         self.seats.own.set(false);
-        let (kind, initialize) = input::context_value();
-        self.values.entry(kind).or_insert_with(initialize);
+        let kind = std::any::TypeId::of::<InputContext>();
+        self.values
+            .entry(kind)
+            .or_insert_with(|| RefCell::new(Box::new(InputContext::PLAY)));
         let has_menu = callbacks.iter().any(|callback| callback.is_menu);
         self.call(callbacks.iter(), has_menu, picture)?;
         self.interface.get_mut().settle();

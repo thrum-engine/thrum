@@ -240,7 +240,7 @@ impl Grade {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn picture(&self) -> thrum_render::hook::GradePicture {
-        use super::camera3d::finite;
+        use super::picture::finite;
         let [_, _, _, a, b, c, d, e, f] = self.numbers().map(|number| finite(number, 1.0));
         thrum_render::hook::GradePicture {
             warmth: finite(self.warmth, 0.0).clamp(-1.0, 1.0),

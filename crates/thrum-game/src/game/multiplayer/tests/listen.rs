@@ -6,7 +6,7 @@ use thrum_network::session::{Host, RosterEvents, SLOTS, Settings, World};
 
 use crate::{
     TestGame,
-    input::frame::session::{Sample, Wire, controls},
+    input::frame::session::{Sample, controls},
     prelude::*,
 };
 
@@ -91,7 +91,7 @@ fn the_listen_barrier_admits_one_press_then_holds_without_repeating_it() {
         held_expiry: 2,
         ..Settings::default()
     };
-    let wire = Wire::registered(game.definition.program(), game.definition.shared_settings());
+    let wire = super::super::world::wire_for(&game);
     let mut host = Host::new(ListenWorld(game), wire, settings, [1; 16], 0, true, 0).unwrap();
     host.start(0);
     host.stage_local(1, initial.axes, initial.actions).unwrap();

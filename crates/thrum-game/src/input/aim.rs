@@ -1,8 +1,5 @@
 //! Where a player looks: a turn and a lift, kept by the player's own machine.
 
-use super::{ActionField, Admission, Cursor};
-#[cfg(feature = "dev")]
-use crate::Result;
 use crate::{Angle, Data, Rot3, Vec2, Vec3, num, vec3};
 
 /// How far an `Aim` and a view look up or down without limits of their own, in degrees: short of
@@ -186,60 +183,5 @@ impl AimLimits {
     /// Stop a device's pitch in degrees at the limits.
     pub(crate) fn hold_degrees(self, pitch: f64) -> f64 {
         pitch.clamp(f64::from(self.low), f64::from(self.high))
-    }
-}
-
-impl ActionField for Aim {
-    #[cfg(feature = "dev")]
-    const DEV_KIND: &'static str = "aim";
-
-    #[cfg(feature = "dev")]
-    fn dev_control(&mut self, edit: &crate::dev::ActionEdit) -> Result<crate::dev::ActionEdit> {
-        use crate::dev::ActionEdit;
-
-        let aim = match *edit {
-            ActionEdit::Release => {
-                *self = Self::default();
-                return Ok(ActionEdit::Release);
-            }
-            ActionEdit::Aim { aim } => aim,
-            _ => {
-                let (yaw, pitch) = edit.direction()?;
-                Self::of(Angle::turns(yaw), Angle::turns(pitch))
-            }
-        };
-        *self = aim;
-        // Like a heading, an aim is a position and not a held direction, even at zero.
-        Ok(ActionEdit::Aim { aim })
-    }
-
-    const AXIS_BITS: usize = 0;
-    const ACTION_BYTES: usize = 8;
-
-    fn pack(&self, cursor: &mut Cursor<'_>) {
-        cursor.put_action(self.yaw.input_bits().to_le_bytes());
-        cursor.put_action(self.pitch.input_bits().to_le_bytes());
-    }
-
-    fn unpack(&mut self, cursor: &mut Cursor<'_>) {
-        self.yaw = Angle::from_input_bits(u32::from_le_bytes(cursor.take_action()));
-        self.pitch = Angle::from_input_bits(u32::from_le_bytes(cursor.take_action()));
-    }
-
-    fn admit(&mut self, sample: &Self, _: &mut Self, admission: Admission) {
-        if matches!(admission, Admission::Sample | Admission::Bot) {
-            *self = *sample;
-        }
-    }
-
-    fn limit(&mut self, limits: AimLimits) {
-        *self = self.within(limits);
-    }
-
-    // As for a heading: an aim the test steered stands in for the screen's.
-    fn combine_controls(&mut self, controls: &Self) {
-        if *controls != Self::default() {
-            *self = *controls;
-        }
     }
 }

@@ -9,10 +9,8 @@
 //! a rule never reads a camera and the digest never depends on one.
 use crate::{
     Camera2d, Entity, Player, Rect, Transform2d,
-    frame::{
-        ViewerScreen,
-        camera::{Followed, RigSnapshot, Target},
-    },
+    definition::camera::{Followed, RigSnapshot, Target},
+    frame::ViewerScreen,
     player::PLACES,
     runtime::PublishedContext,
 };

@@ -273,9 +273,13 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
     }
     while orders.len() < max_orders && !game.session.controls().inputs.settings.is_empty() {
         let setting = game.session.controls_mut().inputs.settings.remove(0);
-        if let Some(sample) =
-            Sample::shared_setting(setting.as_ref(), game.definition.shared_settings())
-        {
+        if let Some(sample) = Sample::shared_setting(
+            setting.as_ref(),
+            game.definition
+                .shared_settings()
+                .iter()
+                .map(|entry| entry.name),
+        ) {
             orders.push(sample);
         }
     }
@@ -329,12 +333,14 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
         };
         for message in tested.into_iter().chain(screen) {
             orders.push(
-                Sample::command(&message, game.definition.program()).ok_or_else(|| {
-                    Error::invalid(
-                        message.name(),
-                        "the screen command is not registered or exceeds the action limit",
-                    )
-                })?,
+                Sample::command(&message, &game.definition.program().command_readers).ok_or_else(
+                    || {
+                        Error::invalid(
+                            message.name(),
+                            "the screen command is not registered or exceeds the action limit",
+                        )
+                    },
+                )?,
             );
         }
     }

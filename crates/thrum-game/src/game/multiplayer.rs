@@ -495,11 +495,7 @@ impl super::TestGame {
                         }
                     } else if action.is_restore() {
                         if windowed_host && seat == 0 {
-                            crate::input::frame::session::take_restore(
-                                &mut input,
-                                action,
-                                self.definition.program(),
-                            );
+                            self.take_restore(&mut input, action);
                         }
                     } else if let Some((offer, card)) = action.admitted_reply() {
                         if let Some(reply) =
@@ -514,8 +510,15 @@ impl super::TestGame {
                     } else if windowed_host
                         && seat == 0
                         && input.scene.is_none()
-                        && let Some(scene) =
-                            action.admitted_scene_request(self.definition.program())
+                        && let Some(scene) = action.admitted_scene_request(
+                            self.definition
+                                .program()
+                                .names()
+                                .0
+                                .iter()
+                                .map(|entry| entry.portable),
+                            self.definition.program().content.as_ref(),
+                        )
                     {
                         input.scene = Some(scene);
                     } else if let Some(setting) = action.admitted_shared_setting() {
@@ -645,6 +648,37 @@ impl super::TestGame {
                 self.session.services_mut().restart_warning = Some(error.to_string());
                 None
             }
+        }
+    }
+}
+
+impl crate::TestGame {
+    /// The host admits at most one part in this tick. A destination can only
+    /// follow the last part of the transfer in that same tick.
+    fn take_restore(
+        &self,
+        input: &mut crate::run::input::TickInputs,
+        action: &crate::input::frame::session::Sample,
+    ) {
+        let program = self.definition.program();
+        if input.restore.is_none() {
+            input.restore = action.admitted_restore_piece(
+                program
+                    .save_decoders
+                    .iter()
+                    .map(|decoder| (decoder.name, decoder.max)),
+            );
+        }
+        if input.scene.is_none()
+            && input
+                .restore
+                .as_ref()
+                .is_some_and(|piece| piece.offset + piece.bytes.len() == piece.total)
+        {
+            input.scene = action.admitted_restore_scene(
+                program.names().0.iter().map(|entry| entry.portable),
+                program.content.as_ref(),
+            );
         }
     }
 }

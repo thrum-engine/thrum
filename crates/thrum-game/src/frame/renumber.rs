@@ -6,9 +6,9 @@
 //! to the next is named here, or keeps it by [`called`](super::standing::Standing::called).
 use super::{
     ViewerScreen,
-    camera::Target,
     spot::{Spot, Spot3d},
 };
+use crate::definition::camera::Target;
 use crate::game::multiplayer::prediction::births::Renumbered;
 
 impl ViewerScreen {

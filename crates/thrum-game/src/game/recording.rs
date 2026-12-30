@@ -293,26 +293,7 @@ impl Portable {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub(crate) enum DevEdit {
-    Component {
-        entity: String,
-        name: String,
-        field: Vec<String>,
-        value: serde_json::Value,
-    },
-    Resource {
-        name: String,
-        field: Vec<String>,
-        value: serde_json::Value,
-    },
-    Spawn {
-        prefab: String,
-    },
-    Despawn {
-        entity: String,
-    },
-}
+pub(crate) use crate::input::orders::DevEdit;
 
 /// A recorded pause request: the switch, or the sender's modal hold.
 #[derive(Clone, Copy, Serialize, Deserialize)]

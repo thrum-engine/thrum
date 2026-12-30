@@ -11,7 +11,10 @@ use thrum_network::{
 };
 
 use super::{ACTION_BYTES, Frame, OfferedFrame};
-use crate::input::offer::CardAt;
+use crate::{
+    data::{ImageSource, value::DecodeValue},
+    input::{command::CommandReader, offer::CardAt},
+};
 
 const SAMPLE: u32 = 1;
 const PAUSE: u32 = 2;
@@ -19,6 +22,8 @@ const LOBBY_START: u32 = 3;
 const LOBBY_READY: u32 = 4;
 const LOBBY_CONTINUE: u32 = 5;
 const LOBBY_SETUP: u32 = 6;
+const RESTORE_PIECE: u32 = 7;
+const RESTORE_SCENE: u32 = 8;
 const PROFILE_PIECE: u32 = 9;
 const OFFER_REPLY: u32 = 10;
 const SCENE_REQUEST: u32 = 11;
@@ -26,8 +31,6 @@ const SHARED_SETTING: u32 = 12;
 #[cfg(feature = "dev")]
 const DEV_EDIT: u32 = 13;
 mod restore;
-pub(crate) use restore::take_restore;
-use restore::{RESTORE_PIECE, RESTORE_SCENE};
 
 const FIRST_COMMAND: u32 = 14;
 const RADIX: u64 = 65_535;
@@ -47,30 +50,26 @@ impl PartialEq for Sample {
     }
 }
 
+/// Decoders in their declared order and only the catalog lookups they may ask for.
 pub(crate) struct Wire {
-    commands: Vec<crate::data::value::DecodeValue>,
-    shared_settings: Vec<crate::data::value::DecodeValue>,
-    setup: Option<crate::game::multiplayer::lobby::SetupWire>,
-    content: Arc<crate::content::Catalog>,
+    commands: Vec<DecodeValue>,
+    shared_settings: Vec<DecodeValue>,
+    setup: Option<DecodeValue>,
+    content: Arc<dyn ImageSource>,
 }
 
 impl Wire {
     pub(crate) fn registered(
-        program: &crate::scene::Program,
-        shared_settings: &[crate::settings::Shared],
+        commands: &[CommandReader],
+        shared_settings: impl Iterator<Item = DecodeValue>,
+        setup: Option<DecodeValue>,
+        content: Arc<dyn ImageSource>,
     ) -> Self {
         Self {
-            commands: program
-                .command_readers
-                .iter()
-                .map(|reader| reader.decode)
-                .collect(),
-            shared_settings: shared_settings
-                .iter()
-                .map(|setting| setting.decode)
-                .collect(),
-            content: Arc::clone(&program.content),
-            setup: program.lobby_setup,
+            commands: commands.iter().map(|reader| reader.decode).collect(),
+            shared_settings: shared_settings.collect(),
+            setup,
+            content,
         }
     }
 }
@@ -105,12 +104,12 @@ impl ActionWire<Sample> for Wire {
             OFFER_REPLY if view.payload.len() == 24 => None,
             PROFILE_PIECE
                 if view.payload.len() > 8
-                    && view.payload.len() <= 8 + crate::game::save::profile::CHUNK =>
+                    && view.payload.len() <= 8 + crate::input::profile::CHUNK =>
             {
                 None
             }
             LOBBY_SETUP => {
-                let decoder = self.setup.ok_or(InputCodecError::InvalidAction)?.decode;
+                let decoder = self.setup.ok_or(InputCodecError::InvalidAction)?;
                 Some(
                     decoder(view.payload, self.content.as_ref())
                         .map_err(|_| InputCodecError::InvalidAction)?,
@@ -133,7 +132,7 @@ impl ActionWire<Sample> for Wire {
             }
             #[cfg(feature = "dev")]
             DEV_EDIT
-                if serde_json::from_slice::<crate::game::recording::DevEdit>(view.payload)
+                if serde_json::from_slice::<crate::input::orders::DevEdit>(view.payload)
                     .is_ok() =>
             {
                 None
@@ -193,15 +192,12 @@ impl Sample {
         }
     }
 
-    pub(crate) fn admitted_profile(
-        &self,
-        seat: usize,
-    ) -> Option<crate::game::save::profile::Piece> {
+    pub(crate) fn admitted_profile(&self, seat: usize) -> Option<crate::input::profile::Piece> {
         if self.schema != PROFILE_PIECE {
             return None;
         }
         let (header, bytes) = self.bytes.split_at_checked(8)?;
-        Some(crate::game::save::profile::Piece {
+        Some(crate::input::profile::Piece {
             seat: u8::try_from(seat).ok()?,
             total: u32::from_le_bytes(header[..4].try_into().ok()?),
             offset: u32::from_le_bytes(header[4..].try_into().ok()?),
@@ -215,8 +211,8 @@ impl Sample {
 
     /// A pause request on the wire: 0 and 1 work the switch, 2 and 3 are the
     /// sender's modal letting go and holding.
-    pub(crate) fn pause(ask: crate::runtime::PauseAsk) -> Self {
-        use crate::runtime::PauseAsk;
+    pub(crate) fn pause(ask: crate::input::orders::PauseAsk) -> Self {
+        use crate::input::orders::PauseAsk;
         let byte = match ask {
             PauseAsk::Switch(on) => u8::from(on),
             PauseAsk::Hold(held) => 2 + u8::from(held),
@@ -282,8 +278,8 @@ impl Sample {
         }
     }
 
-    pub(crate) fn admitted_pause(&self) -> Option<crate::runtime::PauseAsk> {
-        use crate::runtime::PauseAsk;
+    pub(crate) fn admitted_pause(&self) -> Option<crate::input::orders::PauseAsk> {
+        use crate::input::orders::PauseAsk;
         if self.schema != PAUSE {
             return None;
         }
@@ -298,10 +294,9 @@ impl Sample {
 
     pub(crate) fn command(
         message: &crate::input::command::Message,
-        program: &crate::scene::Program,
+        readers: &[CommandReader],
     ) -> Option<Self> {
-        let index = program
-            .command_readers
+        let index = readers
             .iter()
             .position(|reader| reader.name == message.name())?;
         let schema = u32::try_from(index).ok()?.checked_add(FIRST_COMMAND)?;
@@ -327,11 +322,9 @@ impl Sample {
 
     pub(crate) fn shared_setting(
         setting: &dyn crate::data::value::Value,
-        shared_settings: &[crate::settings::Shared],
+        mut names: impl Iterator<Item = &'static str>,
     ) -> Option<Self> {
-        let index = shared_settings
-            .iter()
-            .position(|entry| entry.name == setting.label())?;
+        let index = names.position(|name| name == setting.label())?;
         let index = u16::try_from(index).ok()?;
         let mut bytes = thrum_core::profile::StateBytes::new(ACTION_BYTES.saturating_sub(2));
         bytes.record(|digest| setting.encode_value(digest));
@@ -355,7 +348,7 @@ impl Sample {
     }
 
     #[cfg(feature = "dev")]
-    pub(crate) fn dev_edit(edit: &crate::game::recording::DevEdit) -> Option<Self> {
+    pub(crate) fn dev_edit(edit: &crate::input::orders::DevEdit) -> Option<Self> {
         let bytes = serde_json::to_vec(edit).ok()?;
         if bytes.len() > ACTION_BYTES {
             return None;
@@ -368,7 +361,7 @@ impl Sample {
     }
 
     #[cfg(feature = "dev")]
-    pub(crate) fn admitted_dev_edit(&self) -> Option<crate::game::recording::DevEdit> {
+    pub(crate) fn admitted_dev_edit(&self) -> Option<crate::input::orders::DevEdit> {
         if self.schema != DEV_EDIT {
             return None;
         }
@@ -456,7 +449,7 @@ mod tests {
             commands: Vec::new(),
             shared_settings: Vec::new(),
             setup: None,
-            content: Arc::default(),
+            content: Arc::new(crate::content::Catalog::default()),
         }
     }
 

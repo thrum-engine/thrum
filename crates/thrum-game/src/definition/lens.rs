@@ -1,7 +1,7 @@
 //! The lens a 3D scene is seen through, on this player's screen.
 use crate::Seconds;
 
-use super::camera3d::finite;
+use super::picture::finite;
 
 /// The text the display draws a lens with, which only a scene that has one brings along.
 #[cfg(all(

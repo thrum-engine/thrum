@@ -14,12 +14,16 @@ use crate::{
 use std::num::NonZeroUsize;
 use thrum_core::sim::{GameRuntime, RuntimeHistory};
 
+pub(crate) mod bindings;
+pub(crate) mod dispatch;
 pub(crate) mod edits;
 pub(crate) mod input;
 #[cfg(feature = "dev")]
 pub(crate) mod makers;
 pub(crate) mod members;
 mod roster;
+#[cfg(feature = "dev")]
+pub(crate) mod trace;
 
 /// One deterministic world. A history always belongs to the runtime and permissions that produced it.
 pub(crate) struct WorldRun {
@@ -263,7 +267,7 @@ impl WorldRun {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn trace_next_tick(&mut self) {
-        let mut trace = Box::<crate::scene::RuleTrace>::default();
+        let mut trace = Box::<trace::RuleTrace>::default();
         trace.previous = self.state().players.input.trace_fields();
         self.candidate.trace = Some(trace);
     }
@@ -271,7 +275,7 @@ impl WorldRun {
         thrum_ui,
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
-    pub(crate) fn take_trace(&mut self) -> Box<crate::scene::RuleTrace> {
+    pub(crate) fn take_trace(&mut self) -> Box<trace::RuleTrace> {
         self.candidate.trace.take().expect("rule observation")
     }
     pub(crate) fn stop_profiling(&mut self) {

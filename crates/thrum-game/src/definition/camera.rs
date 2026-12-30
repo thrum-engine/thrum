@@ -887,10 +887,10 @@ impl Camera2d {
 const DEFAULT_EXTENT: [f32; 2] = [1280.0, 720.0];
 
 /// The part of the view that keeps everybody: the rest is air between them and its edge.
-pub(super) const WELL_INSIDE: f32 = 0.8;
+pub(crate) const WELL_INSIDE: f32 = 0.8;
 /// The times a view takes to go most of the way out after people who part, and in again.
-pub(super) const WIDEN: f32 = 0.12;
-pub(super) const DRAW_IN: f32 = 0.6;
+pub(crate) const WIDEN: f32 = 0.12;
+pub(crate) const DRAW_IN: f32 = 0.6;
 
 /// How many times a second a shake changes direction.
 const TREMOR_RATE: f32 = 24.0;
@@ -926,7 +926,7 @@ fn rect_around(centre: [f32; 2], half: [f32; 2]) -> Rect {
 
 /// A smooth, irregular value in -1 to 1 that depends only on the screen's clock and the axis:
 /// value noise over hashed lattice points, so a replay at the same times shakes alike.
-pub(super) fn tremor(clock: f32, axis: u32) -> f32 {
+pub(crate) fn tremor(clock: f32, axis: u32) -> f32 {
     let at = f64::from(clock) * f64::from(TREMOR_RATE);
     let cell = at.floor();
     #[expect(

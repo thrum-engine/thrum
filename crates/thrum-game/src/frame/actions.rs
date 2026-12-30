@@ -2,39 +2,12 @@
 //! the next press is caught to bind it anew.
 
 use super::{
-    input::{InputContext, ScreenActions, ScreenInput, axis_keys, stick_keys},
-    pad::{AXES, Binding, Device, FieldBinding, Pad, field_key, source_device},
-    zoom::WHEEL,
+    input::{InputContext, ScreenInput, axis_keys, stick_keys},
+    pad::{AXES, Binding, Device, FieldBinding, Pad, source_device},
 };
-use crate::Key;
+use crate::{Key, input::bindings::WHEEL};
 
-/// One action map: its fields and the context they are read in.
-///
-/// ```
-/// fn count(maps: &[thrum::__derive::ActionMap]) -> usize { maps.len() }
-/// ```
-#[doc(hidden)]
-#[derive(Clone, Copy)]
-pub struct ActionMap {
-    pub(crate) name: &'static str,
-    pub(crate) context: Option<InputContext>,
-    pub(crate) fields: &'static [FieldBinding],
-}
-
-impl ActionMap {
-    pub(crate) fn of<A: ScreenActions>() -> Self {
-        Self {
-            name: crate::names::registered::<A>(),
-            context: A::CONTEXT,
-            fields: A::FIELDS,
-        }
-    }
-
-    /// The name of one of its fields in the player's bindings.
-    pub(crate) fn key(&self, field: &FieldBinding) -> String {
-        field_key(self.name, field.name)
-    }
-}
+pub use crate::input::bindings::ActionMap;
 
 /// One action of a game, with what it is bound to now.
 pub(crate) struct Row {

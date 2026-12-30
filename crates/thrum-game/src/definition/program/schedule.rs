@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 impl Program {
     pub(crate) fn rule_schedule(&self) -> Value {
-        Value::Array(self.slots.iter().enumerate().filter_map(|(index,slot)| {
+        Value::Array(self.schedule.slots.iter().enumerate().filter_map(|(index,slot)| {
             let step=slot.step.as_ref();
             let (stage,phase)=match step {
                 Step::Main(_,phase,_)=>("rule",*phase),

@@ -7,12 +7,14 @@ use smallvec::SmallVec;
 
 use crate::{
     Key, Player,
-    frame::{
-        input::{axis_keys, button_key, stick_keys},
+    input::{
+        keys::on_the_right,
         pad::{PadId, PadReading, button_bit},
     },
     player::PLACES,
 };
+
+pub(crate) use crate::input::keys::side;
 
 pub(super) mod hands;
 pub use hands::TestPad;
@@ -73,39 +75,6 @@ impl LocalPlayers {
         self.halves = true;
         self
     }
-}
-
-/// Whether a key is on the right half of the keyboard: right of T, G and B, with the arrows and Enter.
-pub(crate) const fn on_the_right(key: Key) -> bool {
-    matches!(
-        key,
-        Key::Left
-            | Key::Right
-            | Key::Up
-            | Key::Down
-            | Key::Enter
-            | Key::Y
-            | Key::U
-            | Key::I
-            | Key::O
-            | Key::P
-            | Key::H
-            | Key::J
-            | Key::K
-            | Key::L
-            | Key::N
-            | Key::M
-    )
-}
-
-/// The half of the keyboard a source is on, and whether that is the right. The mouse is the first
-/// player's.
-pub(crate) fn side(source: &str) -> Option<bool> {
-    let keys = axis_keys(source).map(|keys| keys[0]);
-    let keys = keys.or_else(|| stick_keys(source).map(|keys| keys[0]));
-    let head = source.split("::").next().unwrap_or_default().trim();
-    let key = keys.or_else(|| matches!(head, "Key" | "Mouse").then(|| button_key(source)))?;
-    Key::named(key).map(on_the_right)
 }
 
 /// The part of the keyboard somebody has.

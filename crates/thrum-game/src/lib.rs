@@ -88,21 +88,27 @@ mod weather;
 pub use choice::Choice;
 pub use content::{Content, ContentType, Id, test_id};
 pub use data::{Component, Data, Event, PhaseType, Resource, SceneType};
+pub use definition::camera::Camera2d;
 pub use definition::clip::{ModelAsset, ModelClip, Play};
+pub use definition::grade::Grade;
+pub use definition::lens::Lens;
+pub use definition::light::{Light2d, Light3d, Lighting2d};
 pub use definition::material::Material;
 pub use definition::model::Model;
+pub use definition::monitor::View3d;
 pub use definition::picture::{
     ClipAsset, Color, EffectAsset, Shape2d, Sprite, SpriteAsset, TileAsset, TilesAsset,
 };
+pub use definition::rendering::{Contact, Edges, GivesWay, Look, WaterDetail, WeatherDetail};
 pub use definition::shader::{ShaderAsset, ShaderInput, ShaderInputs, ShaderValue};
+pub use definition::sky::{Below, Ground, Sky};
 #[cfg(not(thrum_flat))]
 pub use doors3d::{Door3d, DoorUse, DoorUsed3d, Doors3d};
 pub use entity::Entity;
 pub use entity::family::Part;
 pub use error::{Diagnostic, Error, Result};
 pub use frame::SceneRequest;
-pub use frame::camera::Camera2d;
-pub use frame::camera3d::{Camera3d, Ray3d, View3d};
+pub use frame::camera3d::{Camera3d, Ray3d};
 pub use frame::cloth::{ClothLook, ClothPart};
 pub use frame::draw3d::{
     BurstDraw3d, DecalDraw, Draw3d, DrawnBurst3d, DrawnDecal, DrawnLine3d, DrawnLineKind3d,
@@ -111,21 +117,16 @@ pub use frame::draw3d::{
 pub use frame::figure::{
     Figure, FigureLook, FootLook, Footstep, Footsteps, LookTarget, Socket, Stance, Underfoot,
 };
-pub use frame::grade::Grade;
 pub use frame::held::HeldModel;
-pub use frame::input::Key;
 pub use frame::kick::{Kick, KickParts, Spring};
-pub use frame::lens::Lens;
-pub use frame::light::{Light2d, LightCone, LightDraw, LightLook, Lighting2d, ShownLight};
-pub use frame::light3d::{Light3d, LightLook3d, ShownLight3d};
+pub use frame::light::{LightCone, LightDraw, LightLook, ShownLight};
+pub use frame::light3d::{LightLook3d, ShownLight3d};
 pub use frame::look::{BurstDraw, Draw2d, DrawnSprite, Shown, ShownSprite, SpriteDraw, SpriteLook};
 pub use frame::model::{ModelLook, ShownModel};
 pub use frame::outline::Outlines;
 pub use frame::particle::deep::DrawnParticle3d;
 pub use frame::particle::{DrawnParticle, EmitDraw};
-pub use frame::rendering::{Contact, Edges, GivesWay, Look, WaterDetail, WeatherDetail};
 pub use frame::shape::{DrawnShape, DrawnShapeKind, LineDraw, RingDraw, ShapeDraw};
-pub use frame::sky::{Below, Ground, Sky};
 pub use frame::spot::Spot3d;
 pub use frame::{
     Accessibility, Binding, Bindings, ButtonView, ChoiceView, Device, Frame, Holding, InputContext,
@@ -147,22 +148,26 @@ pub use game::{
     StandardLobby, TestMatch, TestMatchSetup, TestService,
 };
 pub use ids::ViewName;
+pub use input::actions::{Actions, LocalActions};
 pub use input::aim::Aim;
 pub use input::command::{Command, Commands, Delivery, Outbox};
+pub use input::keys::Key;
 pub use input::offer::{
     Answer, Asked, MyOffer, Offer, OfferId, OfferStatus, Offers, Pending, Tally,
 };
 pub use input::pull::Pull;
 pub use input::zoom::Zoom;
-pub use input::{Action, Actions, Axis, BotInputs, Button, Heading, Inputs, LocalActions, Stick};
+pub use input::{Action, Axis, Button, Heading, Stick};
 pub use level::{
     Cell, FoundTiles, Level2d, LevelMut2d, LevelPiece, Mark, Placed, Tile, TileLoad, Tilemap,
     Tileset,
 };
 #[cfg(not(thrum_flat))]
 pub use level3d::{
-    Bounds3d, FoundPieces3d, GroundPoint, Level3d, LevelAsset, LevelCamera, LevelFile, LevelMut3d,
-    MapAsset, Noise, Plants, Soil, SoilAsset, Terrain, Touched3d, Water, WaterAt,
+    Bounds3d, FoundPieces3d, GroundPoint, Level3d, LevelMut3d, MapAsset, Noise, Plants, Soil,
+    SoilAsset, Terrain, Touched3d, Water, WaterAt,
+    asset::LevelAsset,
+    file::{LevelCamera, LevelFile},
 };
 pub use list::List;
 pub use number::{Num, Rect, Vec2, num, vec2};
@@ -178,6 +183,7 @@ pub use player::{
 };
 pub use prefab::Spawn;
 pub use prefab::{Bundle, Place, Pose, Prefab, PrefabDef, PrefabSpawn, SpawnEdits};
+pub use rule::input::{BotInputs, Inputs};
 pub use rule::params::{Emit, Events, Random, Res, ResMut};
 pub use rule::query::{
     Disabled, Filter, Iter, IterMut, Query, QueryData, Single, With, WithDisabled, Without,
@@ -522,13 +528,9 @@ pub mod __derive {
     #[cfg(not(thrum_flat))]
     pub use crate::ids::scenery::ScenerySource;
     pub use crate::input::aim::AimLimits;
-    pub use crate::input::frame::{Admission as InputAdmission, Cursor as InputCursor};
+    pub use crate::input::packet::{Admission as InputAdmission, Cursor as InputCursor};
     pub use crate::input::zoom::ZoomLimits;
-    pub use crate::input::{
-        ActionField,
-        command::CommandRead,
-        offer::{Deal, Deals, OfferScratch},
-    };
+    pub use crate::input::{ActionField, command::CommandRead, offer::OfferScratch};
     pub use crate::prefab::{MultipleInputs, SpawnInput};
     pub use crate::rule::access::Column;
     pub use crate::rule::params::{
@@ -536,7 +538,7 @@ pub mod __derive {
     };
     pub use crate::rule::query::Rows;
     pub use crate::rule::{
-        Function, Group, Invocation, ReadFunction, Rule, RuleFunction, RuleOutput,
+        Deal, Deals, Function, Group, Invocation, ReadFunction, Rule, RuleFunction, RuleOutput,
         ScheduledFunction,
     };
     pub use crate::run::edits::{Changes, family::FamilyRows};

@@ -1,179 +1,16 @@
 use std::ops::Deref;
 
-use crate::{Aim, Angle, Axis, Button, Heading, Num, Pull, Stick};
+pub(crate) use crate::input::keys::{axis_keys, button_key, stick_keys};
+use crate::{Aim, Angle, Axis, Button, Heading, Key, Num, Pull, Stick};
 
 use super::{
-    EventCursor, FrameArgument, FrameContext, MakeValue,
     actions::ActionMap,
     aim::{Aims, LookSource},
 };
 
+pub use crate::input::bindings::InputContext;
 #[cfg(not(thrum_flat))]
-pub(crate) struct ViewTurn {
-    pub(crate) map: &'static str,
-    pub(crate) field: &'static str,
-    pub(crate) chosen: Option<Aim>,
-    pub(crate) current: Option<Aim>,
-    pub(crate) replay: bool,
-}
-
-/// The action maps driven by a screen's devices.
-///
-/// ```
-/// const SHOP: thrum::InputContext = thrum::InputContext::new("shop");
-/// assert_ne!(SHOP, thrum::InputContext::PLAY);
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InputContext(pub(crate) &'static str);
-
-impl InputContext {
-    /// The initial context for a shared action map.
-    ///
-    /// ```
-    /// assert_eq!(thrum::InputContext::default(), thrum::InputContext::PLAY);
-    /// ```
-    pub const PLAY: Self = Self::new("play");
-
-    pub(crate) const MODAL: Self = Self::new("thrum:modal");
-
-    /// Name a context.
-    ///
-    /// ```
-    /// const DIALOGUE: thrum::InputContext = thrum::InputContext::new("dialogue");
-    /// ```
-    pub const fn new(name: &'static str) -> Self {
-        Self(name)
-    }
-}
-
-impl Default for InputContext {
-    fn default() -> Self {
-        Self::PLAY
-    }
-}
-
-macro_rules! keys {
-    ($($name:ident),+ $(,)?) => {
-        /// A physical key used by the local screen.
-        ///
-        /// ```
-        /// let pause = thrum::Key::Escape;
-        /// ```
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub enum Key {
-            $(
-                #[doc = concat!("The ", stringify!($name), " input.")]
-                #[doc = concat!("```\nlet input = thrum::Key::", stringify!($name), ";\n```")]
-                $name,
-            )+
-        }
-
-        impl Key {
-            pub(crate) const COUNT: usize = 0 $(+ { let _ = stringify!($name); 1 })+;
-            const ALL: [Self; Self::COUNT] = [$(Self::$name),+];
-
-            /// Its name, as a binding writes it after `Key::`.
-            pub(crate) const fn name(self) -> &'static str {
-                match self { $(Self::$name => stringify!($name),)+ }
-            }
-
-            #[cfg(all(thrum_play, target_os = "macos"))]
-            pub(crate) fn names() -> impl Iterator<Item = &'static str> {
-                [$(stringify!($name)),+].into_iter()
-            }
-
-            /// Whether it is a button of the mouse.
-            pub(crate) const fn is_mouse(self) -> bool {
-                matches!(self, Self::MouseLeft | Self::MouseRight | Self::MouseMiddle)
-            }
-
-            /// Whether it is a notch of the mouse's wheel, which is never held.
-            pub(crate) const fn is_wheel(self) -> bool {
-                matches!(self, Self::WheelUp | Self::WheelDown)
-            }
-
-            pub(crate) fn from_index(index: usize) -> Option<Self> {
-                Self::ALL.get(index).copied()
-            }
-
-            pub(crate) fn named(name: &str) -> Option<Self> {
-                match name {
-                    $(stringify!($name) => Some(Self::$name),)+
-                    "ArrowLeft" => Some(Self::Left),
-                    "ArrowRight" => Some(Self::Right),
-                    "ArrowUp" => Some(Self::Up),
-                    "ArrowDown" => Some(Self::Down),
-                    _ => None,
-                }
-            }
-        }
-    };
-}
-
-keys!(
-    A,
-    B,
-    C,
-    D,
-    E,
-    F,
-    G,
-    H,
-    I,
-    J,
-    K,
-    L,
-    M,
-    N,
-    O,
-    P,
-    Q,
-    R,
-    S,
-    T,
-    U,
-    V,
-    W,
-    X,
-    Y,
-    Z,
-    Left,
-    Right,
-    Up,
-    Down,
-    Escape,
-    Space,
-    Enter,
-    Tab,
-    MouseLeft,
-    MouseRight,
-    MouseMiddle,
-    WheelUp,
-    WheelDown,
-    F1,
-    F2,
-    F3,
-    F4,
-    F5,
-    F6,
-    F7,
-    F8,
-    F9,
-    F10,
-    F11,
-    F12,
-    Shift,
-    Digit1,
-    Digit2,
-    Digit3,
-    Digit4,
-    Digit5,
-    Digit6,
-    Digit7,
-    Digit8,
-    Digit9,
-    Digit0
-);
+pub(crate) use crate::input::device::ViewTurn;
 
 #[expect(
     clippy::struct_excessive_bools,
@@ -321,12 +158,7 @@ pub(crate) struct ScreenInput {
     pub(crate) friends: Vec<Friend>,
 }
 
-/// Where a scene has its players start to look: how far to the left and up, in degrees.
-#[derive(Clone, Copy)]
-pub(crate) struct FirstLook {
-    pub(crate) look: super::aim::LiveLook,
-    pub(crate) degrees: [f32; 2],
-}
+pub(crate) use crate::input::device::FirstLook;
 
 /// Somebody else who plays in this picture, with devices of their own.
 pub(crate) struct Friend {
@@ -570,16 +402,83 @@ impl ScreenInput {
                 &self.remap.borrow(),
             );
         }
-        self.hold_zooms(dt);
+        self.zooms
+            .hold(dt, self.context, &self.remap.borrow(), &self.pad, |key| {
+                let state = self.keys[key as usize];
+                state.held && state.epoch == self.epoch
+            });
         for friend in &mut self.friends {
             friend.input.turn_sticks(dt);
         }
     }
 
-    /// Whether a key is down, and was pressed in the context the screen is in now.
-    pub(super) fn holds(&self, key: Key) -> bool {
-        let state = self.keys[key as usize];
-        state.held && state.epoch == self.epoch
+    /// Whether the game reads the wheel where the player is now, to zoom or as a button.
+    #[cfg(any(test, all(target_arch = "wasm32", thrum_ui)))]
+    pub(crate) fn takes_wheel(&self) -> bool {
+        self.reads(&[
+            crate::input::bindings::WHEEL,
+            "Mouse::WHEEL_UP",
+            "Mouse::WHEEL_DOWN",
+        ])
+    }
+
+    /// Whether a pinch changes something of the game where the player is now, as [`Self::pinch`] does.
+    #[cfg(any(test, all(target_arch = "wasm32", thrum_ui)))]
+    pub(crate) fn takes_pinch(&self) -> bool {
+        self.reads(&super::zoom::PINCHED)
+    }
+
+    /// Whether an action that the player can use now is bound to one of these.
+    #[cfg(any(test, all(target_arch = "wasm32", thrum_ui)))]
+    fn reads(&self, any: &[&str]) -> bool {
+        let remap = self.remap.borrow();
+        self.maps.iter().any(|map| {
+            map.context.is_none_or(|own| own == self.context)
+                && map
+                    .fields
+                    .iter()
+                    .any(|field| match remap.binding_for(map.name, field.name) {
+                        Some(sources) => {
+                            sources.iter().any(|source| any.contains(&source.as_str()))
+                        }
+                        None => field.bindings.iter().any(|source| any.contains(source)),
+                    })
+        })
+    }
+
+    /// A full wheel notch is a press on this screen as well as a change of zoom.
+    pub(crate) fn wheel(&mut self, up: f64) {
+        if !up.is_finite() || up == 0.0 {
+            return;
+        }
+        self.physical = true;
+        self.device = super::pad::Device::Keys;
+        let button = self.zooms.wheel(self.context, &self.remap.borrow(), up);
+        if let Some(key) = button {
+            self.key(key, true);
+            self.key(key, false);
+        }
+    }
+
+    /// A trackpad pinch also applies to a zoom bound to the wheel.
+    pub(crate) fn pinch(&mut self, times: f64) {
+        self.physical = true;
+        self.device = super::pad::Device::Keys;
+        self.zooms.pinch(
+            self.context,
+            &self.remap.borrow(),
+            times,
+            &super::zoom::PINCHED,
+        );
+    }
+
+    fn pinch_fingers(&mut self, times: f64) {
+        self.zooms.pinch(
+            self.context,
+            &self.remap.borrow(),
+            times,
+            &[super::zoom::PINCH],
+        );
     }
 
     /// Whether an aim in the active context turns with the mouse, from its raw movement.
@@ -927,15 +826,7 @@ impl ScreenInput {
     }
 }
 
-fn num_or_zero(value: f32) -> Num {
-    if value.is_finite() {
-        crate::num(value)
-    } else {
-        Num::ZERO
-    }
-}
-
-type CaptureBinding = (Option<InputContext>, bool);
+pub(super) type CaptureBinding = (Option<InputContext>, bool);
 
 /// Record a key or pad button going down or up. Returns whether it went down.
 fn transition(entry: &mut KeyState, pressed: bool, epoch: u64, accepts_press: bool) -> bool {
@@ -987,43 +878,26 @@ fn look_degrees(look: &super::pad::LookSetting, raw: f64) -> f64 {
     base + (raw - anchor) * look.sensitivity * sign
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a heading is kept as an f32 turn; the unwrapped degrees only feed its fraction"
-)]
-pub(super) fn degrees_angle(degrees: f64) -> Angle {
-    Angle::degrees(num_or_zero(degrees.rem_euclid(360.0) as f32))
-}
+use crate::input::device::{degrees_angle, num_or_zero};
 
-/// Device input at one read of an action map.
-///
-/// ```
-/// fn record(_: &thrum::__derive::DeviceInput<'_>) {}
-/// ```
-#[doc(hidden)]
-pub struct DeviceInput<'a> {
+pub use crate::input::device::{BoundField, DeviceInput, Field, Look, ScreenActions};
+use crate::input::device::{DeviceSource, Reading};
+
+// Only the screen knows the keys, pads, touch state and other hands.
+struct Devices<'a> {
     screen: &'a ScreenInput,
     context: Option<InputContext>,
     at_tick: bool,
     local: bool,
 }
 
-impl<'a> DeviceInput<'a> {
-    pub(crate) fn frame<A: ScreenActions>(screen: &'a ScreenInput) -> Self {
+impl<'a> Devices<'a> {
+    fn new(screen: &'a ScreenInput, read: Reading) -> Self {
         Self {
             screen,
-            context: A::CONTEXT,
-            local: A::LOCAL,
-            at_tick: false,
-        }
-    }
-
-    pub(crate) fn tick<A: ScreenActions>(screen: &'a ScreenInput) -> Self {
-        Self {
-            screen,
-            context: A::CONTEXT,
-            local: false,
-            at_tick: true,
+            context: read.context,
+            at_tick: read.at_tick,
+            local: read.local,
         }
     }
 
@@ -1205,61 +1079,53 @@ impl<'a> DeviceInput<'a> {
         crate::vec2(num_or_zero(x), num_or_zero(y))
     }
 
-    /// The device this screen's player last used.
-    ///
-    /// ```
-    /// fn device(input: &thrum::__derive::DeviceInput<'_>) -> thrum::Device { input.device() }
-    /// ```
-    pub fn device(&self) -> super::pad::Device {
-        self.screen.device
+    /// Where the player has turned an aim to. It holds still while its context is not active.
+    fn aim(&self, field: &Field<'_>) -> Option<Aim> {
+        self.screen.aims.value(field.map, field.name)
     }
 
-    /// Sample one field from the player's bindings for it, or the map's own.
-    ///
-    /// ```
-    /// use thrum::{Button, LocalActions, __derive::DeviceInput};
-    /// #[derive(LocalActions)] struct Menu { #[bind(Key::Escape)] close: Button }
-    /// fn sample(menu: &mut Menu, input: &DeviceInput<'_>) {
-    ///     input.sample_field::<Menu, _>(&mut menu.close, "close", &["Key::Escape"]);
-    /// }
-    /// ```
-    pub fn sample_field<A: ScreenActions, F: BoundField>(
-        &self,
-        value: &mut F,
-        name: &'static str,
-        bindings: &[&str],
-    ) {
-        self.with_field::<A>(name, bindings, |field| value.sample(field, self));
+    fn heading(&self, field: &Field<'_>) -> Angle {
+        let turned = self.screen.turned_headings.iter();
+        let turned = turned.filter(|(map, name, _)| (*map, *name) == (field.map, field.name));
+        let turned: f64 = turned.map(|(_, _, right)| right).sum();
+        self.own_heading(field) + degrees_angle(turned)
     }
 
-    #[cfg(feature = "dev")]
-    #[doc(hidden)]
-    /// Restore a field's device state after a linked edit.
-    ///
-    /// ```
-    /// fn restore(_: &thrum::__derive::DeviceInput<'_>) {}
-    /// ```
-    pub fn restore_field<A: ScreenActions, F: BoundField>(
-        &self,
-        value: &mut F,
-        name: &'static str,
-        bindings: &[&str],
-    ) {
-        self.with_field::<A>(name, bindings, |field| value.restore_device(field, self));
-    }
-
-    pub(crate) fn with_field<A: ScreenActions>(
-        &self,
-        name: &'static str,
-        bindings: &[&str],
-        sample: impl FnOnce(&Field<'_>),
-    ) {
-        let map = crate::names::registered::<A>();
-        let once = self.screen.press_once
-            && A::FIELDS
-                .iter()
-                .any(|field| field.holds && field.name == name);
+    fn own_heading(&self, field: &Field<'_>) -> Angle {
+        let (mouse, axes) = look_sources(field.bindings);
         let remap = self.screen.remap.borrow();
+        let look = field.key.and_then(|key| remap.look(key));
+        match look {
+            None if axes == 0 => {
+                if mouse {
+                    self.screen.heading
+                } else {
+                    Angle::ZERO
+                }
+            }
+            None => degrees_angle(self.screen.raw_look(mouse, axes)),
+            Some(look) => degrees_angle(look_degrees(look, self.screen.raw_look(mouse, axes))),
+        }
+    }
+}
+
+impl DeviceSource for ScreenInput {
+    fn device(&self) -> super::pad::Device {
+        self.device
+    }
+    fn sample_context(&self, required: Option<InputContext>) -> (InputContext, bool) {
+        (self.context, self.binding_epoch(required).is_some())
+    }
+    fn bindings(
+        &self,
+        map: &'static str,
+        fields: &'static [super::pad::FieldBinding],
+        name: &'static str,
+        bindings: &[&str],
+        sample: &mut dyn FnMut(&Field<'_>),
+    ) {
+        let once = self.press_once && fields.iter().any(|field| field.holds && field.name == name);
+        let remap = self.remap.borrow();
         if remap.is_plain() {
             drop(remap);
             sample(&Field {
@@ -1295,229 +1161,8 @@ impl<'a> DeviceInput<'a> {
         }
     }
 
-    /// Where the player has turned an aim to. It holds still while its context is not active.
-    fn aim(&self, field: &Field<'_>) -> Option<Aim> {
-        self.screen.aims.value(field.map, field.name)
-    }
-
-    fn heading(&self, field: &Field<'_>) -> Angle {
-        let turned = self.screen.turned_headings.iter();
-        let turned = turned.filter(|(map, name, _)| (*map, *name) == (field.map, field.name));
-        let turned: f64 = turned.map(|(_, _, right)| right).sum();
-        self.own_heading(field) + degrees_angle(turned)
-    }
-
-    fn own_heading(&self, field: &Field<'_>) -> Angle {
-        let (mouse, axes) = look_sources(field.bindings);
-        let remap = self.screen.remap.borrow();
-        let look = field.key.and_then(|key| remap.look(key));
-        match look {
-            None if axes == 0 => {
-                if mouse {
-                    self.screen.heading
-                } else {
-                    Angle::ZERO
-                }
-            }
-            None => degrees_angle(self.screen.raw_look(mouse, axes)),
-            Some(look) => degrees_angle(look_degrees(look, self.screen.raw_look(mouse, axes))),
-        }
-    }
-}
-
-/// One field of an action map as a sample reads it: its name and the bindings that fill it.
-///
-/// ```
-/// fn bindings<'a>(field: &'a thrum::__derive::Field<'a>) -> &'a [&'a str] { field.bindings }
-/// ```
-#[doc(hidden)]
-pub struct Field<'a> {
-    map: &'static str,
-    key: Option<&'a str>,
-    /// The field's name in its map.
-    ///
-    /// ```
-    /// fn name<'a>(field: &'a thrum::__derive::Field<'a>) -> &'a str { field.name }
-    /// ```
-    pub name: &'a str,
-    /// The sources bound to the field.
-    ///
-    /// ```
-    /// fn bindings<'a>(field: &'a thrum::__derive::Field<'a>) -> &'a [&'a str] { field.bindings }
-    /// ```
-    pub bindings: &'a [&'a str],
-    /// Whether the player presses this button once to hold it and once more to let it go.
-    once: bool,
-}
-
-impl<'a> Field<'a> {
-    /// A field read with the given bindings and no player settings.
-    ///
-    /// ```
-    /// let _ = thrum::__derive::Field::new("jump", &["Key::Space"]);
-    /// ```
-    pub const fn new(name: &'a str, bindings: &'a [&'a str]) -> Self {
-        Self {
-            map: "",
-            key: None,
-            name,
-            bindings,
-            once: false,
-        }
-    }
-}
-
-/// An action map a screen can fill from its devices.
-///
-/// ```
-/// use thrum::{Button, LocalActions, __derive::ScreenActions};
-/// #[derive(LocalActions)] struct Keys { #[bind(Key::Escape)] close: Button }
-/// assert!(Keys::LOCAL);
-/// ```
-#[doc(hidden)]
-pub trait ScreenActions: Default + Send + 'static {
-    /// Restrict the device bindings to this context.
-    ///
-    /// ```
-    /// use thrum::{Button, Actions, InputContext, __derive::ScreenActions};
-    /// #[derive(Actions)] struct Controls { #[bind(Key::Space)] jump: Button }
-    /// assert_eq!(Controls::CONTEXT, Some(InputContext::PLAY));
-    /// ```
-    const CONTEXT: Option<InputContext>;
-
-    /// Whether the map is exclusive to the screen.
-    ///
-    /// ```
-    /// fn local<A: thrum::__derive::ScreenActions>() -> bool { A::LOCAL }
-    /// ```
-    const LOCAL: bool;
-
-    /// Whether these bindings acquire the mouse.
-    ///
-    /// ```
-    /// fn capture<A: thrum::__derive::ScreenActions>() -> bool { A::MOUSE_LOOK }
-    /// ```
-    const MOUSE_LOOK: bool;
-
-    /// Touch controls declared on this action map.
-    ///
-    /// ```
-    /// fn touch<A: thrum::__derive::ScreenActions>() -> &'static [thrum::__derive::TouchBinding] {
-    ///     A::TOUCH_CONTROLS
-    /// }
-    /// ```
-    const TOUCH_CONTROLS: &'static [super::touch::TouchBinding] = &[];
-
-    /// The map's bound fields, with their offsets and authored bindings.
-    ///
-    /// ```
-    /// fn names<A: thrum::__derive::ScreenActions>() -> usize { A::FIELDS.len() }
-    /// ```
-    const FIELDS: &'static [super::pad::FieldBinding] = &[];
-
-    /// Apply the sampled device bindings to the map.
-    ///
-    /// ```
-    /// fn sample<A: thrum::__derive::ScreenActions>(map: &mut A, input: &thrum::__derive::DeviceInput<'_>) {
-    ///     map.sample(input);
-    /// }
-    /// ```
-    fn sample(&mut self, input: &DeviceInput<'_>);
-
-    /// The map's `Heading` or `Aim` of this name, as an aim.
-    ///
-    /// ```
-    /// fn look<A: thrum::__derive::ScreenActions>(map: &A) -> Option<thrum::Aim> { map.look("look") }
-    /// ```
-    fn look(&self, _: &str) -> Option<Aim> {
-        None
-    }
-}
-
-/// Assign a typed action field from its authored bindings.
-///
-/// ```
-/// fn field<F: thrum::__derive::BoundField>() {}
-/// field::<thrum::Axis>();
-/// ```
-#[doc(hidden)]
-pub trait BoundField {
-    /// Which kind of action this is, as one bit: 1 a `Button`, 2 an `Axis`, 4 a `Stick`, 8 a `Heading`,
-    /// 16 an `Aim`, 32 a `Pull` and 64 a `Zoom`. The compiler checks it against what each source of a map fills.
-    ///
-    /// ```
-    /// use thrum::__derive::BoundField;
-    /// assert_ne!(<thrum::Button as BoundField>::KIND, <thrum::Stick as BoundField>::KIND);
-    /// ```
-    const KIND: u8;
-
-    /// Whether the action is a look that a device turns: a `Heading` or an `Aim`.
-    ///
-    /// ```
-    /// use thrum::__derive::BoundField;
-    /// assert!(<thrum::Heading as BoundField>::TURNS && !<thrum::Stick as BoundField>::TURNS);
-    /// ```
-    const TURNS: bool = false;
-
-    /// Whether the look also has a pitch.
-    ///
-    /// ```
-    /// use thrum::__derive::BoundField;
-    /// assert!(<thrum::Aim as BoundField>::AIMS && !<thrum::Heading as BoundField>::AIMS);
-    /// ```
-    const AIMS: bool = false;
-
-    /// This look as an aim, level for a `Heading`.
-    ///
-    /// ```
-    /// use thrum::__derive::BoundField;
-    /// assert_eq!(thrum::Heading::default().as_aim(), Some(thrum::Aim::default()));
-    /// ```
-    fn as_aim(&self) -> Option<Aim> {
-        None
-    }
-
-    /// Apply one field's combined bindings.
-    ///
-    /// ```
-    /// use thrum::{Axis, __derive::{BoundField, DeviceInput, Field}};
-    /// fn steer(axis: &mut Axis, input: &DeviceInput<'_>) {
-    ///     axis.sample(&Field::new("steer", &["Keys::A_D"]), input);
-    /// }
-    /// ```
-    fn sample(&mut self, field: &Field<'_>, input: &DeviceInput<'_>);
-
-    #[cfg(feature = "dev")]
-    #[doc(hidden)]
-    fn restore_device(&mut self, field: &Field<'_>, input: &DeviceInput<'_>) {
-        self.sample(field, input);
-    }
-}
-
-pub(crate) fn button_key(binding: &str) -> &str {
-    match binding {
-        "Mouse :: LEFT" | "Mouse::LEFT" => "MouseLeft",
-        "Mouse :: RIGHT" | "Mouse::RIGHT" => "MouseRight",
-        "Mouse :: MIDDLE" | "Mouse::MIDDLE" => "MouseMiddle",
-        "Mouse::WHEEL_UP" => "WheelUp",
-        "Mouse::WHEEL_DOWN" => "WheelDown",
-        key => key.rsplit_once("::").map_or("", |(_, key)| key.trim()),
-    }
-}
-
-impl BoundField for Button {
-    const KIND: u8 = 1;
-
-    #[cfg(feature = "dev")]
-    fn restore_device(&mut self, field: &Field<'_>, input: &DeviceInput<'_>) {
-        // Device edges were counted during polling. Keep those and any linked
-        // edges from this batch, restoring only the device's down state.
-        let presses = self.presses;
-        self.sample(field, input);
-        self.presses = presses;
-    }
-
-    fn sample(&mut self, field: &Field<'_>, input: &DeviceInput<'_>) {
+    fn read_button(&self, read: Reading, field: &Field<'_>, target: &mut Button) {
+        let input = Devices::new(self, read);
         let mut count = 0;
         let mut held = false;
         let mut released = false;
@@ -1539,22 +1184,18 @@ impl BoundField for Button {
                 released |= state.released;
             }
         }
-        self.held = held;
-        self.pressed = count != 0;
-        self.released = released && !held;
+        target.held = held;
+        target.pressed = count != 0;
+        target.released = released && !held;
         let count = u8::try_from(count & 3).unwrap_or_default();
-        self.presses = if input.at_tick {
-            self.presses.wrapping_add(count) & 3
+        target.presses = if input.at_tick {
+            target.presses.wrapping_add(count) & 3
         } else {
             count
         };
     }
-}
-
-impl BoundField for Pull {
-    const KIND: u8 = 32;
-
-    fn sample(&mut self, field: &Field<'_>, input: &DeviceInput<'_>) {
+    fn read_pull(&self, read: Reading, field: &Field<'_>, target: &mut Pull) {
+        let input = Devices::new(self, read);
         let mut value = Num::ZERO;
         for binding in field.bindings {
             let pad = super::pad::Pad::parse(binding);
@@ -1564,38 +1205,10 @@ impl BoundField for Pull {
                 _ => Num::ZERO,
             });
         }
-        *self = Self::of(value);
+        *target = Pull::of(value);
     }
-}
-
-/// The names of the keys that a player chose one by one, as `Keys::A+D`.
-fn chosen_keys<const N: usize>(binding: &str) -> Option<[&'static str; N]> {
-    let keys = binding.strip_prefix("Keys::")?.split('+');
-    let keys: Vec<_> = keys
-        .map(|key| Key::named(key).map(Key::name))
-        .collect::<Option<_>>()?;
-    keys.try_into().ok()
-}
-
-pub(crate) fn axis_keys(binding: &str) -> Option<[&'static str; 2]> {
-    if let Some(chosen) = chosen_keys(binding) {
-        return Some(chosen);
-    }
-    Some(
-        match binding.rsplit_once("::").map(|(_, name)| name.trim()) {
-            Some("A_D") => ["A", "D"],
-            Some("LEFT_RIGHT") => ["Left", "Right"],
-            Some("W_S") => ["S", "W"],
-            Some("UP_DOWN") => ["Down", "Up"],
-            _ => return None,
-        },
-    )
-}
-
-impl BoundField for Axis {
-    const KIND: u8 = 2;
-
-    fn sample(&mut self, field: &Field<'_>, input: &DeviceInput<'_>) {
+    fn read_axis(&self, read: Reading, field: &Field<'_>, target: &mut Axis) {
+        let input = Devices::new(self, read);
         let mut value = Num::ZERO;
         for binding in field.bindings {
             if super::touch::is_touch_call(binding, "stick_x") {
@@ -1615,27 +1228,10 @@ impl BoundField for Axis {
             };
             value += input.axis(pair[0], pair[1]);
         }
-        *self = Self::of(value);
+        *target = Axis::of(value);
     }
-}
-
-pub(crate) fn stick_keys(binding: &str) -> Option<[&'static str; 4]> {
-    if let Some(chosen) = chosen_keys(binding) {
-        return Some(chosen);
-    }
-    Some(
-        match binding.rsplit_once("::").map(|(_, name)| name.trim()) {
-            Some("WASD") => ["A", "D", "S", "W"],
-            Some("ARROWS") => ["Left", "Right", "Down", "Up"],
-            _ => return None,
-        },
-    )
-}
-
-impl BoundField for Stick {
-    const KIND: u8 = 4;
-
-    fn sample(&mut self, field: &Field<'_>, input: &DeviceInput<'_>) {
+    fn read_stick(&self, read: Reading, field: &Field<'_>, target: &mut Stick) {
+        let input = Devices::new(self, read);
         let mut value = crate::Vec2::ZERO;
         for binding in field.bindings {
             if super::touch::is_touch_call(binding, "stick") {
@@ -1651,69 +1247,32 @@ impl BoundField for Stick {
             };
             value += crate::vec2(input.axis(axes[0], axes[1]), input.axis(axes[2], axes[3]));
         }
-        *self = Self::toward(value);
+        *target = Stick::toward(value);
     }
-}
-
-/// A look the player turns, whose sensitivity and direction are theirs to set.
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` is not a look",
-    note = "Name a `Heading` or an `Aim` field of the action map."
-)]
-#[doc(hidden)]
-///
-/// ```
-/// fn look<T: thrum::__derive::Look>() {}
-/// look::<thrum::Aim>();
-/// ```
-pub trait Look: BoundField + Copy + 'static {}
-
-impl Look for Heading {}
-impl Look for Aim {}
-
-impl BoundField for Aim {
-    const KIND: u8 = 16;
-    const TURNS: bool = true;
-    const AIMS: bool = true;
-
-    fn as_aim(&self) -> Option<Aim> {
-        Some(*self)
-    }
-
-    fn sample(&mut self, field: &Field<'_>, input: &DeviceInput<'_>) {
+    fn read_aim(&self, read: Reading, field: &Field<'_>, target: &mut Aim) {
+        let input = Devices::new(self, read);
         if let Some(aim) = input.aim(field) {
-            *self = aim;
+            *target = aim;
         }
     }
-}
-
-impl BoundField for crate::Zoom {
-    const KIND: u8 = 64;
-
-    fn sample(&mut self, field: &Field<'_>, input: &DeviceInput<'_>) {
+    fn read_zoom(&self, read: Reading, field: &Field<'_>, target: &mut crate::Zoom) {
+        let input = Devices::new(self, read);
         if let Some(zoom) = input.screen.zooms.value(field.map, field.name) {
-            *self = zoom;
+            *target = zoom;
         }
     }
-}
-
-impl BoundField for Heading {
-    const KIND: u8 = 8;
-    const TURNS: bool = true;
-
-    fn as_aim(&self) -> Option<Aim> {
-        // A heading grows to the right, as a compass bearing does, and a yaw to the left.
-        Some(Aim::of(self.angle() * -1, Angle::ZERO))
-    }
-
-    fn sample(&mut self, field: &Field<'_>, input: &DeviceInput<'_>) {
-        *self = if input.active() {
-            Self::of(input.heading(field))
+    fn read_heading(&self, read: Reading, field: &Field<'_>, target: &mut Heading) {
+        let input = Devices::new(self, read);
+        *target = if input.active() {
+            Heading::of(input.heading(field))
         } else {
-            Self::default()
+            Heading::default()
         };
     }
 }
+
+#[cfg(feature = "dev")]
+pub(super) type HandlerTrace = std::sync::Mutex<Vec<serde_json::Value>>;
 
 /// The current screen's sampled shared or local action map.
 ///
@@ -1725,7 +1284,7 @@ impl BoundField for Heading {
 pub struct MyInput<'a, A>(
     &'a A,
     super::pad::Device,
-    #[cfg(feature = "dev")] Option<&'a super::HandlerTrace>,
+    #[cfg(feature = "dev")] Option<&'a HandlerTrace>,
 );
 
 impl<A> MyInput<'_, A> {
@@ -1756,60 +1315,18 @@ impl<A> Deref for MyInput<'_, A> {
     }
 }
 
-impl<A: ScreenActions> FrameArgument for MyInput<'_, A> {
-    type Scratch = A;
-    type Item<'a> = MyInput<'a, A>;
-
-    const CAPTURE: CaptureBinding = (A::CONTEXT, A::MOUSE_LOOK);
-
-    fn touch_bindings(
-        bindings: &mut Vec<(Option<InputContext>, &'static [super::touch::TouchBinding])>,
-    ) {
-        if !A::TOUCH_CONTROLS.is_empty() {
-            bindings.push((A::CONTEXT, A::TOUCH_CONTROLS));
-        }
-    }
-
-    fn actions(maps: &mut Vec<ActionMap>) {
-        maps.push(ActionMap::of::<A>());
-    }
-
-    fn needs(needs: &mut Vec<super::Need>) {
-        needs.push(super::Need::of::<A>(super::NeedKind::Actions(A::CONTEXT)));
-    }
-
-    fn item<'a>(
-        scratch: &'a mut Self::Scratch,
-        context: &'a FrameContext<'_>,
-        _: &EventCursor,
-    ) -> crate::Result<Self::Item<'a>> {
-        scratch.sample(&DeviceInput::frame::<A>(context.input));
-        Ok(MyInput(
-            scratch,
-            context.input.device,
+impl<'a, A> MyInput<'a, A> {
+    pub(super) fn from_sample(
+        sample: &'a A,
+        device: super::pad::Device,
+        #[cfg(feature = "dev")] trace: Option<&'a HandlerTrace>,
+    ) -> Self {
+        Self(
+            sample,
+            device,
             #[cfg(feature = "dev")]
-            context.trace,
-        ))
-    }
-}
-
-impl FrameArgument for Pointer {
-    type Scratch = ();
-    type Item<'a> = Self;
-
-    fn needs(needs: &mut Vec<super::Need>) {
-        needs.push(super::Need::of::<Self>(super::NeedKind::Pointer));
-    }
-
-    fn item<'a>(
-        (): &'a mut (),
-        context: &'a FrameContext<'_>,
-        _: &EventCursor,
-    ) -> crate::Result<Self> {
-        Ok(Self {
-            position: context.input.position,
-            captured: context.input.captured,
-        })
+            trace,
+        )
     }
 }
 
@@ -1825,6 +1342,13 @@ pub struct Pointer {
 }
 
 impl Pointer {
+    pub(super) fn from_input(input: &ScreenInput) -> Self {
+        Self {
+            position: input.position,
+            captured: input.captured,
+        }
+    }
+
     /// The last pointer position in output pixels.
     ///
     /// ```
@@ -1844,8 +1368,92 @@ impl Pointer {
     }
 }
 
-pub(super) fn context_value() -> MakeValue {
-    (std::any::TypeId::of::<InputContext>(), || {
-        std::cell::RefCell::new(Box::new(InputContext::PLAY))
-    })
+#[cfg(all(test, feature = "dev", not(target_arch = "wasm32")))]
+mod camera_controls {
+    use super::{ActionMap, DeviceInput, Key, ScreenActions, ScreenInput};
+    use crate::{Aim, LocalActions, Zoom};
+
+    #[derive(LocalActions)]
+    struct View {
+        #[bind(Mouse::wheel(), Touch::pinch(), Keys::UP_DOWN, Pad::RIGHT_STICK_Y)]
+        #[zoom(0.5..=3.0)]
+        zoom: Zoom,
+        #[bind(Mouse::look(), Pad::RIGHT_STICK, Touch::look())]
+        turn: Aim,
+    }
+
+    fn screen(remapped: bool) -> ScreenInput {
+        let map = ActionMap::of::<View>();
+        let mut screen = ScreenInput::default();
+        screen.maps.push(map);
+        screen.aims.watch(std::iter::once(map));
+        screen.zooms.watch(std::iter::once(map));
+        if remapped {
+            let field = map
+                .fields
+                .iter()
+                .find(|f| f.name == "zoom")
+                .expect("View declares zoom");
+            screen.remap.get_mut().bindings.push((
+                map.key(field),
+                vec![
+                    "Keys::Left+Right".into(),
+                    "Pad::DPAD_Y".into(),
+                    "Mouse::wheel()".into(),
+                    "Touch::pinch()".into(),
+                ],
+            ));
+        }
+        screen.captured(true, true);
+        screen.key(Key::Up, true);
+        screen.key(Key::Left, true);
+        screen.pad.reading.axes[2] = 0.5;
+        screen.pad.reading.axes[3] = -0.3;
+        screen
+    }
+
+    fn turn(screen: &mut ScreenInput, i: usize) {
+        let signed = if i % 14 < 6 { 1.0 } else { -1.0 };
+        screen.movement([1.5, -2.25]);
+        screen.turn_sticks(1.0 / 60.0);
+        screen.wheel(signed * 12.0);
+        screen.pinch(if i % 5 == 2 { 1.2 } else { 0.96 });
+        screen.pinch_fingers(if i % 6 == 1 { 0.8 } else { 1.04 });
+    }
+
+    #[test]
+    fn turning_zooming_and_checking_the_wheel_reuse_existing_bindings() {
+        for remapped in [false, true] {
+            let mut input = screen(remapped);
+            turn(&mut input, 0);
+            let ((), work) = thrum_test_support::allocations::count(|| {
+                for i in 0..1024 {
+                    turn(&mut input, i);
+                    assert!(input.takes_wheel());
+                    assert!(input.takes_pinch());
+                }
+            });
+            assert_eq!(work.count, 0, "remapped {remapped} {work:?}");
+        }
+    }
+
+    #[test]
+    fn an_explicitly_empty_remap_stops_all_sources_until_reset() {
+        let mut input = screen(true);
+        input.remap.get_mut().bindings[0].1.clear();
+        assert!(!input.takes_wheel());
+        assert!(!input.takes_pinch());
+        let zoom = |screen: &ScreenInput| {
+            let mut value = View::default();
+            value.sample(&DeviceInput::frame::<View>(screen));
+            value.zoom.times()
+        };
+        let initial = zoom(&input);
+        turn(&mut input, 1);
+        assert_eq!(zoom(&input), initial);
+        input.remap.get_mut().reset();
+        assert!(input.takes_wheel());
+        input.wheel(40.0);
+        assert!(zoom(&input) > initial);
+    }
 }

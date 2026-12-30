@@ -1,18 +1,22 @@
 //! Each `Aim` this screen's player turns, kept between ticks and ahead of them.
 
-use super::{
-    actions::ActionMap,
-    input::{InputContext, ScreenActions, ScreenInput, degrees_angle},
-    pad::{self, Remap},
+use crate::{
+    Aim, Angle,
+    input::{
+        aim::AimLimits,
+        bindings::{ActionMap, InputContext},
+        device::degrees_angle,
+        pad::STICK_LOOK_RATE,
+        remap::Remap,
+    },
 };
-use crate::{Action, Aim, Angle, input::aim::AimLimits};
 
 /// Degrees turned for each count of raw mouse movement. Raw counts carry no pointer acceleration,
 /// so a full turn takes the same distance of the hand at any speed.
 const MOUSE_DEGREES: f64 = 0.07;
 /// Degrees a second a fully pushed stick turns, and lifts: the view is wider than it is tall, so
 /// the same push lifts it less.
-const STICK_DEGREES: [f64; 2] = [pad::STICK_LOOK_RATE, 120.0];
+const STICK_DEGREES: [f64; 2] = [STICK_LOOK_RATE, 120.0];
 
 /// What turned a look.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -26,12 +30,17 @@ pub(super) enum LookSource {
 impl LookSource {
     fn parse(binding: &str) -> Option<Self> {
         let (device, control) = binding.split_once("::")?;
-        let control: String = control.chars().filter(|c| !c.is_whitespace()).collect();
-        Some(match (device.trim(), control.as_str()) {
-            ("Mouse", "look()") => Self::Mouse,
-            ("Touch", "look()") => Self::Touch,
-            ("Pad", "LEFT_STICK") => Self::LeftStick,
-            ("Pad", "RIGHT_STICK") => Self::RightStick,
+        let named = |name: &str| {
+            control
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .eq(name.chars())
+        };
+        Some(match device.trim() {
+            "Mouse" if named("look()") => Self::Mouse,
+            "Touch" if named("look()") => Self::Touch,
+            "Pad" if named("LEFT_STICK") => Self::LeftStick,
+            "Pad" if named("RIGHT_STICK") => Self::RightStick,
             _ => return None,
         })
     }
@@ -210,48 +219,4 @@ impl Aims {
     }
 }
 
-/// A `Heading` or `Aim` of one action map, named without its types so a camera can keep it.
-#[derive(Clone, Copy)]
-pub(crate) struct LiveLook {
-    pub(crate) map: &'static str,
-    pub(crate) field: &'static str,
-    pub(crate) limits: AimLimits,
-    context: Option<InputContext>,
-    device: fn(&ScreenInput, &str) -> Option<Aim>,
-}
-
-impl PartialEq for LiveLook {
-    fn eq(&self, other: &Self) -> bool {
-        (self.map, self.field) == (other.map, other.field)
-    }
-}
-
-impl LiveLook {
-    /// Name the look an action turns. A look whose value a rule or screen sends has no device.
-    pub(crate) fn of<A: ScreenActions, T: super::input::Look>(action: Action<A, T>) -> Self {
-        let field = pad::field_of(action);
-        Self {
-            map: crate::names::registered::<A>(),
-            field: field.map_or("", |field| field.name),
-            limits: field
-                .and_then(|field| field.aim)
-                .unwrap_or(AimLimits::DEFAULT),
-            context: A::CONTEXT,
-            device: |input, field| {
-                let mut map = A::default();
-                map.sample(&super::input::DeviceInput::frame::<A>(input));
-                map.look(field)
-            },
-        }
-    }
-
-    /// Whether the player's input goes to this look, and not to a menu over the game.
-    pub(crate) fn is_read(&self, input: &ScreenInput) -> bool {
-        input.binding_epoch(self.context).is_some()
-    }
-
-    /// Where this screen's own devices have turned the look to now.
-    pub(crate) fn on_device(&self, input: &ScreenInput) -> Aim {
-        (self.device)(input, self.field).unwrap_or_default()
-    }
-}
+pub(crate) use crate::input::device::LiveLook;

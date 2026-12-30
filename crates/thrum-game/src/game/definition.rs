@@ -297,7 +297,7 @@ pub(crate) struct SceneView {
     pub(super) setters: Vec<(std::any::TypeId, &'static str)>,
     pub(super) ground: Option<crate::Ground>,
     pub(super) acoustics: crate::Acoustics,
-    pub(super) lens: Option<(crate::Lens, crate::frame::lens::Glass)>,
+    pub(super) lens: Option<(crate::Lens, crate::definition::lens::Glass)>,
     pub(super) finish: Finish,
     pub(super) music: Option<crate::MusicAsset>,
     pub(super) background: crate::Color,

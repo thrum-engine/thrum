@@ -7,9 +7,10 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use super::{Given, Held, LevelAsset, Objects, Plan, Spawned};
+use super::super::asset::{Known, Taken};
+use super::{Given, Objects, Plan, Spawned, held::Held};
 use crate::{
-    Collider3d, Component, Entities, Entity, Level3d, LevelMut3d, LevelPiece, Light3d, Mark, Model,
+    Collider3d, Component, Entities, Entity, Level3d, LevelMut3d, LevelPiece, Light3d, Model,
     Query, Result, Transform3d,
     data::Stored,
     level3d::{Feel, Piece, Solid},
@@ -25,34 +26,6 @@ use thrum_core::sim::{EntityWriter, RegisteredWorldError};
 #[thrum_schema("thrum::__internal::level3d::Standing", "level3d::file::bring")]
 pub(crate) struct Standing {
     pub(crate) object: u64,
-}
-
-/// Which object of a level file a piece is, and one number for the piece.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FromFile {
-    pub(crate) object: u64,
-    pub(crate) print: u64,
-}
-
-/// An object as a world last took it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Taken {
-    pub(crate) object: u64,
-    /// Whether it was spawned, and is no piece.
-    pub(crate) spawned: bool,
-    pub(crate) place: u64,
-    pub(crate) rest: u64,
-}
-
-/// What a world last took from a level file.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Known {
-    pub(crate) level: LevelAsset,
-    /// One number for all of it.
-    pub(crate) print: u64,
-    pub(crate) marks: Vec<(Mark, Transform3d)>,
-    /// By their numbers, in order.
-    pub(crate) objects: Vec<Taken>,
 }
 
 impl Known {

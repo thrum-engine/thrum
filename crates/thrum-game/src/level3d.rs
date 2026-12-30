@@ -27,10 +27,13 @@ use crate::{
     vec3,
 };
 
-mod file;
+pub(crate) mod asset;
+pub(crate) mod file;
 mod flooded;
 mod grass;
 mod image;
+mod invalid;
+mod land;
 mod plants;
 mod shapes;
 mod shown;
@@ -41,12 +44,11 @@ mod survey;
 mod terrain;
 mod water;
 
-use file::FromFile;
-pub(crate) use file::{Known, Plan, Standing, bring_in, stands};
-pub use file::{LevelAsset, LevelCamera, LevelFile};
+use asset::{FromFile, Known};
 pub(crate) use flooded::Flooded;
 #[cfg(thrum_play)]
 pub(crate) use grass::Grown;
+use invalid::{refused, refused_with};
 pub use plants::Plants;
 pub(crate) use plants::Wood;
 pub(crate) use shapes::Placed;
@@ -573,8 +575,16 @@ impl Built {
             },
             ..Self::default()
         };
+        let plantings = recipe
+            .pieces
+            .iter()
+            .enumerate()
+            .filter_map(|(entry, piece)| match &piece.solid {
+                Solid::Plants(plants) => Some((entry, plants)),
+                _ => None,
+            });
         out.woods = plants::woods(
-            recipe,
+            plantings,
             out.ground(recipe),
             out.flooded.as_deref(),
             &earlier.woods,
@@ -724,18 +734,6 @@ const SHARED_HEIGHTS: usize = 1_000_000;
 
 /// The most heights of a terrain that water lies on: 1,024 cells a side.
 const WET_HEIGHTS: usize = 1_025 * 1_025;
-
-fn refused(object: &str, reason: String) -> Error {
-    refused_with(
-        object,
-        reason,
-        "Use finite shapes with a size, within 32,768 m of the origin on each axis.",
-    )
-}
-
-fn refused_with(object: &str, reason: String, fix: &'static str) -> Error {
-    Error::refused("T0609", format!("level collision, {object}"), reason, fix)
-}
 
 /// The ground of a level that has water, or none where nothing was poured.
 fn flooded(

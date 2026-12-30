@@ -8,6 +8,8 @@ use std::{
 use crate::{Error, Result, Seconds, names::type_name};
 
 pub(crate) mod access;
+mod deals;
+pub(crate) mod input;
 pub(crate) mod params;
 mod players;
 pub(crate) mod query;
@@ -165,6 +167,34 @@ impl<O> Invocation<O> {
     ) -> Result<O> {
         (self.invoke)(context, parts)
     }
+}
+
+/// A prepared named function from a scene's deals line.
+///
+/// ```
+/// fn hold(_: thrum::__derive::Deal) {}
+/// ```
+#[doc(hidden)]
+pub struct Deal(pub(crate) Invocation<Vec<crate::data::value::ValueRef>>);
+
+/// A function or tuple of functions listed in a scene's deals line.
+///
+/// ```
+/// fn choices() -> [u32; 2] { [1, 2] }
+/// thrum::Scene::<()>::default().deals(choices);
+/// ```
+#[doc(hidden)]
+pub trait Deals<M> {
+    /// Prepare the functions without calling them.
+    ///
+    /// ```
+    /// use thrum::__derive::Deals;
+    /// fn cards() -> [u32; 1] { [2] }
+    /// let mut deals = Vec::new();
+    /// cards.collect(&mut deals);
+    /// assert_eq!(deals.len(), 1);
+    /// ```
+    fn collect(self, deals: &mut Vec<Deal>);
 }
 
 /// Marker used to infer rule parameter types.
@@ -475,6 +505,24 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// Prediction and the authority both consult this decision before invoking conditions.
+    pub(crate) fn skipped_for(
+        &self,
+        phase: Option<&dyn Any>,
+        elapsed: u64,
+        rate: u32,
+    ) -> Option<&'static str> {
+        if !self.allows_phase(phase) {
+            Some("inactive_phase")
+        } else if self.cadence.is_some_and(|interval| {
+            elapsed == 0 || !elapsed.is_multiple_of(interval.ticks(rate).max(1))
+        }) {
+            Some("cadence")
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn allows_phase(&self, phase: Option<&dyn Any>) -> bool {
         self.phases.is_empty()
             || phase.is_some_and(|phase| self.phases.iter().all(|selection| selection.has(phase)))

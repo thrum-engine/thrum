@@ -9,6 +9,7 @@ use thrum_core::profile::{Number, StateEncode};
 use thrum_land::{Heights, Land, TILE_CELLS};
 use thrum_sim3d::{HeightTiles, Heightfield, SourceError};
 
+use super::invalid::refused;
 use super::soil::{Soil, SoilAsset, name};
 use crate::{
     Error, Ground, Material, Num, Result, SolidLayer, Vec3,
@@ -392,7 +393,7 @@ impl Terrain {
     /// Why no level can stand on this ground, naming the field at fault.
     pub(crate) fn check(&self) -> Result {
         match &self.grid.fault {
-            Some(Fault::Field(fault)) => return Err(super::refused("terrain", fault.clone())),
+            Some(Fault::Field(fault)) => return Err(refused("terrain", fault.clone())),
             Some(Fault::Size(size, nearest)) => {
                 return Err(Error::refused(
                     "T0631",
@@ -411,7 +412,7 @@ impl Terrain {
         }
         if self.soils.len() > SOILS {
             let soils = format!("{} soils, where {SOILS} fit", self.soils.len());
-            return Err(super::refused("terrain", soils));
+            return Err(refused("terrain", soils));
         }
         let pictured: HashSet<_> = self.soils.iter().filter_map(Soil::pictures).collect();
         if pictured.len() > PICTURED {
@@ -419,10 +420,10 @@ impl Terrain {
                 "{} soils with pictures of their own, where a device holds {PICTURED}",
                 pictured.len()
             );
-            return Err(super::refused("terrain", soils));
+            return Err(refused("terrain", soils));
         }
         match self.soils.iter().find_map(Soil::fault) {
-            Some(fault) => Err(super::refused("soil", fault)),
+            Some(fault) => Err(refused("soil", fault)),
             None => Ok(()),
         }
     }
@@ -444,7 +445,7 @@ impl Terrain {
                 "Use the function's arguments and constants alone: no counter, clock or other \
                  value that changes.",
             ),
-            thrum_land::Fault::Height { at, height } => super::refused(
+            thrum_land::Fault::Height { at, height } => refused(
                 "terrain",
                 format!(
                     "the height function gave {} at {}",

@@ -1,11 +1,16 @@
 //! Each `Zoom` this screen's player changes, kept between ticks and ahead of them.
 
-use super::{
-    actions::ActionMap,
-    input::{InputContext, ScreenInput, axis_keys},
-    pad::{Pad, Remap},
+use crate::{
+    Key, Zoom,
+    input::{
+        bindings::{ActionMap, InputContext, WHEEL},
+        keys::axis_keys,
+        pad::Pad,
+        remap::Remap,
+        zoom::ZoomLimits,
+    },
+    num,
 };
-use crate::{Key, Zoom, input::zoom::ZoomLimits, num};
 
 /// How far a wheel turns for one step in or out, in points of what it scrolls. A trackpad goes there by
 /// degrees, and a wheel in one notch or, in some browsers, two and a half.
@@ -15,14 +20,9 @@ const STEP: f64 = 1.1;
 /// How much larger a key or a stick held all the way over makes things in a second.
 const HELD: f64 = 2.0;
 
-pub(super) const WHEEL: &str = "Mouse::wheel()";
-const PINCH: &str = "Touch::pinch()";
+pub(super) const PINCH: &str = "Touch::pinch()";
 /// What a pinch on a trackpad changes. Whoever follows the wheel means this too, as a page does.
-const PINCHED: [&str; 2] = [WHEEL, PINCH];
-
-fn has(sources: &[String], source: &str) -> bool {
-    sources.iter().any(|own| own == source)
-}
+pub(super) const PINCHED: [&str; 2] = [WHEEL, PINCH];
 
 struct Zoomed {
     map: &'static str,
@@ -36,11 +36,18 @@ struct Zoomed {
 }
 
 impl Zoomed {
-    fn sources(&self, remap: &Remap) -> Vec<String> {
-        remap.binding(&self.key).map_or_else(
-            || self.bindings.iter().map(ToString::to_string).collect(),
-            <[String]>::to_vec,
-        )
+    /// A remap replaces the whole list, including when it is empty.
+    fn sources<'a>(&self, remap: &'a Remap) -> impl Iterator<Item = &'a str> {
+        let chosen = remap.binding(&self.key);
+        let declared = if chosen.is_some() {
+            &[][..]
+        } else {
+            self.bindings
+        };
+        declared
+            .iter()
+            .copied()
+            .chain(chosen.unwrap_or_default().iter().map(String::as_str))
     }
 }
 
@@ -116,126 +123,92 @@ impl Zooms {
     }
 
     /// Make every active zoom larger by what its sources say together, or smaller below 1.
-    fn change(&mut self, context: InputContext, remap: &Remap, by: impl Fn(&[String]) -> f64) {
+    fn change(&mut self, context: InputContext, by: impl Fn(&Zoomed) -> f64) {
         for zoom in &mut self.zooms {
             if zoom.context.is_none_or(|own| own == context) {
-                let by = by(&zoom.sources(remap));
+                let by = by(zoom);
                 if by.is_finite() && by > 0.0 {
                     zoom.times = zoom.limits.hold(zoom.times * by);
                 }
             }
         }
     }
-}
 
-impl ScreenInput {
-    /// Whether the game reads the wheel where the player is now, to zoom or as a button.
-    #[cfg(any(test, all(target_arch = "wasm32", thrum_ui)))]
-    pub(crate) fn takes_wheel(&self) -> bool {
-        self.reads(&[WHEEL, "Mouse::WHEEL_UP", "Mouse::WHEEL_DOWN"])
-    }
-
-    /// Whether a pinch changes something of the game where the player is now, as [`Self::pinch`] does.
-    #[cfg(any(test, all(target_arch = "wasm32", thrum_ui)))]
-    pub(crate) fn takes_pinch(&self) -> bool {
-        self.reads(&PINCHED)
-    }
-
-    /// Whether an action that the player can use now is bound to one of these.
-    #[cfg(any(test, all(target_arch = "wasm32", thrum_ui)))]
-    fn reads(&self, any: &[&str]) -> bool {
-        let remap = self.remap.borrow();
-        self.maps.iter().any(|map| {
-            map.context.is_none_or(|own| own == self.context)
-                && map
-                    .fields
-                    .iter()
-                    .any(|field| match remap.binding(&map.key(field)) {
-                        Some(sources) => any.iter().any(|source| has(sources, source)),
-                        None => field.bindings.iter().any(|source| any.contains(source)),
-                    })
+    /// The wheel also presses a button at each whole notch. A long event
+    /// presses once and changing direction drops the old partial notch.
+    pub(super) fn wheel(&mut self, context: InputContext, remap: &Remap, up: f64) -> Option<Key> {
+        let larger = STEP.powf(up / NOTCH);
+        self.change(context, |zoom| {
+            if zoom.sources(remap).any(|source| source == WHEEL) {
+                larger
+            } else {
+                1.0
+            }
+        });
+        self.towards = if self.towards * up < 0.0 {
+            up
+        } else {
+            self.towards + up
+        };
+        if self.towards.abs() < NOTCH {
+            return None;
+        }
+        self.towards = 0.0;
+        Some(if up > 0.0 {
+            Key::WheelUp
+        } else {
+            Key::WheelDown
         })
     }
 
-    /// The wheel turned, or two fingers moved over a trackpad, by so many points up. A notch of a
-    /// wheel is a press of its button too, and a trackpad makes one each time it has gone as far.
-    pub(crate) fn wheel(&mut self, up: f64) {
-        if !up.is_finite() || up == 0.0 {
-            return;
-        }
-        self.physical = true;
-        self.device = super::pad::Device::Keys;
-        let larger = STEP.powf(up / NOTCH);
-        self.zooms
-            .change(self.context, &self.remap.borrow(), |sources| {
-                if has(sources, WHEEL) { larger } else { 1.0 }
-            });
-        let towards = if self.zooms.towards * up < 0.0 {
-            up
-        } else {
-            self.zooms.towards + up
-        };
-        // However far one event goes, it is one press: some browsers turn a notch into two and a half.
-        self.zooms.towards = if towards.abs() < NOTCH {
-            towards
-        } else {
-            let key = if up > 0.0 {
-                Key::WheelUp
+    pub(super) fn pinch(
+        &mut self,
+        context: InputContext,
+        remap: &Remap,
+        times: f64,
+        accepted: &[&str],
+    ) {
+        self.change(context, |zoom| {
+            if zoom.sources(remap).any(|source| accepted.contains(&source)) {
+                times
             } else {
-                Key::WheelDown
-            };
-            self.key(key, true);
-            self.key(key, false);
-            0.0
-        };
+                1.0
+            }
+        });
     }
 
-    /// Two fingers on a trackpad moved apart to so many times as far, or together.
-    pub(crate) fn pinch(&mut self, times: f64) {
-        self.physical = true;
-        self.device = super::pad::Device::Keys;
-        self.zooms
-            .change(self.context, &self.remap.borrow(), |sources| {
-                if PINCHED.iter().any(|source| has(sources, source)) {
-                    times
-                } else {
-                    1.0
-                }
-            });
-    }
-
-    /// As [`Self::pinch`], on a touch screen.
-    pub(super) fn pinch_fingers(&mut self, times: f64) {
-        self.zooms
-            .change(self.context, &self.remap.borrow(), |sources| {
-                if has(sources, PINCH) { times } else { 1.0 }
-            });
-    }
-
-    /// Let the keys and sticks that are held change the zooms for the picture's elapsed time.
-    pub(super) fn hold_zooms(&mut self, dt: f32) {
-        if self.zooms.zooms.is_empty() || !dt.is_finite() || dt <= 0.0 {
+    /// Let the keys and sticks that are held change each zoom for the picture's elapsed time.
+    pub(super) fn hold(
+        &mut self,
+        dt: f32,
+        context: InputContext,
+        remap: &Remap,
+        pad: &super::pad::PadState,
+        held: impl Fn(Key) -> bool,
+    ) {
+        if self.zooms.is_empty() || !dt.is_finite() || dt <= 0.0 {
             return;
         }
-        let mut zooms = std::mem::take(&mut self.zooms);
-        zooms.change(self.context, &self.remap.borrow(), |sources| {
-            let pushed: f64 = sources.iter().map(|source| self.pushed(source)).sum();
+        self.change(context, |zoom| {
+            let pushed: f64 = zoom
+                .sources(remap)
+                .map(|source| Self::pushed(source, pad, &held))
+                .sum();
             HELD.powf(pushed.clamp(-1.0, 1.0) * f64::from(dt))
         });
-        self.zooms = zooms;
     }
 
     /// How far the pair of keys or the axis of a pad that a binding names is held over.
-    fn pushed(&self, binding: &str) -> f64 {
+    fn pushed(binding: &str, pad_state: &super::pad::PadState, held: &impl Fn(Key) -> bool) -> f64 {
         if let Some(pad) = Pad::parse(binding) {
             return f64::from(match pad.name() {
-                "DPAD_X" => self.pad.dpad()[0],
-                "DPAD_Y" => self.pad.dpad()[1],
-                _ => pad.axis().map_or(0.0, |axis| self.pad.axis(axis)),
+                "DPAD_X" => pad_state.dpad()[0],
+                "DPAD_Y" => pad_state.dpad()[1],
+                _ => pad.axis().map_or(0.0, |axis| pad_state.axis(axis)),
             });
         }
         axis_keys(binding).map_or(0.0, |[less, more]| {
-            let held = |name| Key::named(name).is_some_and(|key| self.holds(key));
+            let held = |name| Key::named(name).is_some_and(held);
             f64::from(u8::from(held(more))) - f64::from(u8::from(held(less)))
         })
     }

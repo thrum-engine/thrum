@@ -1,4 +1,6 @@
 pub(crate) mod births;
+mod controller;
+pub(in crate::game::multiplayer) use controller::ControllerRules;
 mod emissions;
 pub(crate) mod told;
 pub(crate) mod whole;
@@ -16,7 +18,6 @@ use crate::{
     Data, Entity, Player, PlayerStatus,
     input::frame::session::{Sample, Wire, admitted},
     runtime::{AuthorityState, Resources, ValueRef},
-    scene::ControllerRules,
 };
 
 #[derive(Clone, Default)]
