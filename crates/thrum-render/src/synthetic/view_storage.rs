@@ -182,8 +182,7 @@ impl PreparedSynthetic {
             history_source: None,
             light,
             still_light_groups: forward::cache::LightCache::new(),
-            last_lamps: Vec::new(),
-            lamps_jumped: [0.0; 4],
+            lamps: super::lamp_history::LampHistory::default(),
             screen_occlusion: self
                 .mounted
                 .screen_occlusion

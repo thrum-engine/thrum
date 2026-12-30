@@ -68,6 +68,7 @@ use variants::{ForwardObservationTarget, ScenePlan, TargetResources};
 mod frame_stats;
 mod history_gpu;
 pub mod laid;
+mod lamp_history;
 mod lamp_shadows;
 mod lamps;
 mod lighting;
@@ -613,10 +614,8 @@ pub struct ViewStorage {
     light: [wgpu::BindGroup; 2],
     /// The forward light groups of a scene that adds nothing to them but drawn lamp maps.
     still_light_groups: LightCache<[wgpu::BindGroup; 2]>,
-    /// The lamps of the last picture, and the part of this one that is reached by those which have jumped since,
-    /// as a lamp does when it is switched on.
-    last_lamps: Vec<SyntheticPointLight>,
-    lamps_jumped: [f32; 4],
+    /// Reconstruction compares each camera's light with its last submitted picture.
+    lamps: lamp_history::LampHistory,
     screen_occlusion: Option<screen_occlusion::ScreenOcclusion>,
     screen_reflection: Option<screen_reflection::ScreenReflection>,
     soft_sun: Option<raytrace::soft::SoftSun>,
@@ -1085,8 +1084,6 @@ impl PreparedSynthetic {
             return Err(RenderError::InstanceCountMismatch);
         }
         let (light_data, background, clamps) = pack_frame_lighting(lighting)?;
-        self.mounted.lamps_jumped =
-            cluster::jumped(&mut self.mounted.last_lamps, &scene.local_lights, &view);
         if self.cluster_compute.is_some() {
             self.clusters.repack_gpu(&scene.local_lights, &view)?;
         } else {
@@ -1141,7 +1138,14 @@ impl PreparedSynthetic {
         self.mounted
             .history
             .prepare_sample(queue, presentation_alpha, view.history_reset());
-        self.update_auxiliary_history(queue, target, &view, drawn, output, &light_data);
+        self.update_auxiliary_history(
+            queue,
+            target,
+            &view,
+            [drawn, output],
+            &light_data,
+            &scene.local_lights,
+        );
         let next_revision = self.mounted.frame_revision.wrapping_add(1);
         let mut record = view.view_record(
             &self.mounted.view_sample,

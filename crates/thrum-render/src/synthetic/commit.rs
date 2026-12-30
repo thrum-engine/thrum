@@ -11,9 +11,9 @@ impl PreparedSynthetic {
         queue: &wgpu::Queue,
         target: &OffscreenTarget,
         view: &SyntheticView,
-        drawn: [u32; 2],
-        output: [u32; 2],
+        [drawn, output]: [[u32; 2]; 2],
         light_data: &DirectionalLight,
+        lamps: &[super::SyntheticPointLight],
     ) {
         let history_valid = self
             .mounted
@@ -21,14 +21,17 @@ impl PreparedSynthetic {
             .candidate_identity(view.history_reset())[1]
             != 0;
         if let Some(taau) = &target.taau {
+            let jumped = self.mounted.lamps.prepare(lamps, view);
             taau.update(
                 queue,
                 [view, &self.mounted.view_sample],
                 history_valid,
-                self.mounted.lamps_jumped,
+                jumped,
                 drawn,
                 output,
             );
+        } else {
+            self.mounted.lamps.skip();
         }
         if let Some((soft, target)) = self.mounted.soft_sun.as_mut().zip(target.soft_sun.as_ref()) {
             soft.update(
@@ -144,6 +147,7 @@ impl PreparedSynthetic {
             }
             self.mounted.view_sample = view;
             self.mounted.jitter_phase = (self.phase_of(&view) + 1) % super::view::JITTER_FRAMES;
+            self.mounted.lamps.submitted();
             self.mounted.history.submitted();
             if let Some(soft) = self.mounted.soft_sun.as_mut() {
                 soft.submitted();

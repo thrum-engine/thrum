@@ -219,7 +219,7 @@ impl<'a> Draw<'a> {
     }
 
     /// Run `update_frame` and encode without submitting or calling `commit_frame` (discarded frame).
-    fn discard_frame(&mut self) {
+    pub(super) fn discard_frame(&mut self) {
         let generation = self.prepared.capabilities().generation();
         self.prepared
             .update_frame(

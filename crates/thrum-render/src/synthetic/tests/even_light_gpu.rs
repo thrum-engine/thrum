@@ -482,6 +482,7 @@ fn after_a_lamp_came_on(
     [eye, target]: [[f32; 3]; 2],
     [light, dark_one]: [(Vec3, Vec3); 2],
     [dark, lit]: [usize; 2],
+    discard: bool,
 ) -> Vec<f32> {
     let mut scene = base_scene(eye, target, false);
     // Turned a little, so that every edge crosses pixels.
@@ -515,6 +516,9 @@ fn after_a_lamp_came_on(
         room.frame(false);
     }
     room.scene.local_lights = vec![lamp(12.0)];
+    if discard {
+        room.discard_frame();
+    }
     let shown = (0..lit).map(|_| room.frame(true)).last().unwrap();
     let pixels = shown.as_chunks::<4>().0;
     pixels
@@ -540,6 +544,7 @@ fn a_lamp_that_comes_on_leaves_no_dark_line_round_a_pane_gpu() {
                 (Vec3::new(0.0, 0.0, -2.9), Vec3::new(0.6, 0.6, 0.05)),
             ],
             pictures,
+            false,
         )
     };
     let settled = edges([0, 48]);
@@ -575,28 +580,36 @@ fn a_lamp_that_comes_on_leaves_no_dots_along_the_foot_of_a_wall_gpu() {
     let Some(gpu) = portable_device("a lamp comes on over a crease") else {
         return;
     };
-    let shown = after_a_lamp_came_on(
-        &gpu,
-        [[0.0, 0.0, 2.0], [0.0, -0.8, -3.0]],
-        [
-            (Vec3::new(0.0, 1.0, -3.1), Vec3::new(4.0, 2.0, 0.1)),
-            (Vec3::new(0.0, -1.1, -1.0), Vec3::new(4.0, 0.1, 4.0)),
-        ],
-        [24, 1],
-    );
-    let side = EXTENT as usize;
-    let inside = (side..side * (side - 1)).filter(|at| (1..side - 1).contains(&(at % side)));
-    let wall = shown.iter().copied().fold(0.0, f32::max);
-    let (mut foot, mut dots) = (0, 0);
-    for at in inside {
-        foot += usize::from(shown[at] > 0.3 * wall && shown[at + side] < 0.15 * wall);
-        let brighter = [at - side, at - 1, at + 1, at + side]
-            .iter()
-            .filter(|&&beside| shown[beside] > 1.6 * shown[at] && shown[beside] > 0.3 * wall)
-            .count();
-        dots += usize::from(brighter >= 3);
+    // The first picture with the light on may be encoded and then discarded.
+    // The first one actually submitted must still forget the dark edge.
+    for discard in [false, true] {
+        let shown = after_a_lamp_came_on(
+            &gpu,
+            [[0.0, 0.0, 2.0], [0.0, -0.8, -3.0]],
+            [
+                (Vec3::new(0.0, 1.0, -3.1), Vec3::new(4.0, 2.0, 0.1)),
+                (Vec3::new(0.0, -1.1, -1.0), Vec3::new(4.0, 0.1, 4.0)),
+            ],
+            [24, 1],
+            discard,
+        );
+        let side = EXTENT as usize;
+        let inside = (side..side * (side - 1)).filter(|at| (1..side - 1).contains(&(at % side)));
+        let wall = shown.iter().copied().fold(0.0, f32::max);
+        let (mut foot, mut dots) = (0, 0);
+        for at in inside {
+            foot += usize::from(shown[at] > 0.3 * wall && shown[at + side] < 0.15 * wall);
+            let brighter = [at - side, at - 1, at + 1, at + side]
+                .iter()
+                .filter(|&&beside| shown[beside] > 1.6 * shown[at] && shown[beside] > 0.3 * wall)
+                .count();
+            dots += usize::from(brighter >= 3);
+        }
+        println!("{dots} dots along {foot} pixels of the wall's foot, after discard = {discard}");
+        assert!(foot > 60, "the wall stands on the floor: {foot} pixels");
+        assert_eq!(
+            dots, 0,
+            "dark dots along the foot of the wall, discard = {discard}"
+        );
     }
-    println!("{dots} dots along {foot} pixels of the wall's foot");
-    assert!(foot > 60, "the wall stands on the floor: {foot} pixels");
-    assert_eq!(dots, 0, "dark dots along the foot of the wall");
 }
