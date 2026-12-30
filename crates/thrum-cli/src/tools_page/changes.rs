@@ -451,7 +451,7 @@ impl Changes {
                 }
                 if answer.get("error").is_none() {
                     // Only the game knows its display conversion and slider step.
-                    let mut revision = None;
+                    let mut confirmation = None;
                     if let What::Setting(_) = taking.what {
                         let Ok(receipt) =
                             serde_json::from_value::<thrum_link::EditReceipt>(result.clone())
@@ -461,19 +461,25 @@ impl Changes {
                             answer["error_code"] = "missing-edit-receipt".into();
                             return None;
                         };
-                        taking.to = receipt.accepted;
-                        revision = Some(receipt.new_rev);
+                        taking.to = receipt.accepted.clone();
+                        confirmation = Some((taking.client.clone(), receipt));
                     }
                     // A scene says what it took of the value.
                     if let (What::Scene { .. }, Some(took)) = (&taking.what, result.get("value")) {
                         taking.to = took.clone();
                     }
                     let what = taking.what.clone();
-                    let changed = self.changed(taking);
-                    if let Some(rev) = revision
-                        && let Some(entry) = self.stand.iter_mut().find(|row| row.what == what)
-                    {
-                        entry.accepted_rev = Some(rev);
+                    let mut changed = self.changed(taking);
+                    if let Some((client, receipt)) = confirmation {
+                        if let Some(entry) = self.stand.iter_mut().find(|row| row.what == what) {
+                            entry.accepted_rev = Some(receipt.new_rev);
+                        }
+                        // Quantizing back to the same value still advances the next editor's
+                        // revision. Notify peers without inventing a step to undo.
+                        let (_, row) = changed.get_or_insert_with(|| (client, what.json()));
+                        row["to"] = receipt.accepted;
+                        row["new_rev"] = receipt.new_rev.into();
+                        row["applied_tick"] = receipt.applied_tick.into();
                     }
                     if self.unlisted.contains(&what) {
                         answer["unlisted"] = full().into();
@@ -489,10 +495,7 @@ impl Changes {
                     change.gone = now.is_none() && !matches!(change.what, What::Scene { .. });
                     change.now = now.filter(|now| !same(now, &change.last().to));
                 }
-                if let Some(list) = self.listing.iter_mut().find(|list| list.token == listing) {
-                    list.left -= 1;
-                }
-                self.list_when_read();
+                self.finish_read(listing);
             }
         }
         None
@@ -604,6 +607,23 @@ impl Changes {
         });
         self.list_when_read();
         reads
+    }
+
+    /// Only the requests sent to the former game lost their answers.
+    /// Queued edits still need their receipts from the next game.
+    pub(super) fn abandoned(&mut self, reading: Reading) {
+        match reading {
+            Reading::Set(token) => self.taking.retain(|entry| entry.token != token),
+            Reading::Now(listing, _) => self.finish_read(listing),
+            Reading::Before(_) | Reading::Made(_) | Reading::Nothing => {}
+        }
+    }
+
+    fn finish_read(&mut self, listing: u64) {
+        if let Some(list) = self.listing.iter_mut().find(|list| list.token == listing) {
+            list.left -= 1;
+        }
+        self.list_when_read();
     }
 
     fn list_when_read(&mut self) {

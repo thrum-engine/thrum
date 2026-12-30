@@ -36,6 +36,7 @@ use broker::Broker;
 
 const PAGE: &str = include_str!("../support/tools.html");
 const SCRIPT: &str = include_str!("../support/tools.js");
+const POLL: &str = include_str!("../support/tools_poll.mjs");
 const TIME: &str = include_str!("../support/time.js");
 const CHANGES: &str = include_str!("../support/changes.js");
 const STYLE: &str = include_str!("../support/tools.css");
@@ -750,6 +751,7 @@ fn respond(
     }
     let (mime, body) = match (&*method, &*path) {
         ("GET", "/tools.js") => ("text/javascript", SCRIPT),
+        ("GET", "/tools_poll.mjs") => ("text/javascript", POLL),
         ("GET", "/time.js") => ("text/javascript", TIME),
         ("GET", "/changes.js") => ("text/javascript", CHANGES),
         ("GET", "/tools.css") => ("text/css", STYLE),

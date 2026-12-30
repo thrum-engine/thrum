@@ -65,11 +65,14 @@ impl Scope {
             .filter_map(|path| cpu_tests::packages(graph, std::slice::from_ref(path)))
             .flatten()
             .collect();
-        // Some script guards run the Rust parser in xtask. Let the declared inputs
-        // select those suites without pulling in tests of unrelated engine packages.
+        // The script guards read xtask's parser. The tools poll test imports the
+        // CLI's page module. Keep these paths without pulling in unrelated packages.
         let script_inputs: Vec<String> = paths
             .iter()
-            .filter(|path| graph.owner(path).is_none_or(|owner| owner.name == "xtask"))
+            .filter(|path| {
+                graph.owner(path).is_none_or(|owner| owner.name == "xtask")
+                    || suites::TOOLS_POLL_INPUTS.contains(&path.as_str())
+            })
             .cloned()
             .collect();
         Self {

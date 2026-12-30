@@ -37,6 +37,7 @@ jobs:
           python3 scripts/test_web_closure.py
           node scripts/test_interface_input.mjs
           node scripts/test_shader_weights.mjs
+          node --test scripts/test_tools_poll.mjs
       - name: Read the documents, the links and the crates' boundaries
         # A checkout of a push already has origin/main at the new tip.
         env:

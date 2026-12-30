@@ -95,6 +95,20 @@ impl Broker {
     /// requests along as it went, and nobody will answer those.
     pub(super) fn joined(&mut self) {
         self.abandon(|route| route.sent);
+        if self.heard.is_some() {
+            // A reloaded game may be ready at the very next poll. The tools
+            // page must still release its old sliders, revisions and watches.
+            let page = |client: &str| {
+                client != "reload" && client != "mcp" && !client.starts_with("mcp-attach-")
+            };
+            self.routes
+                .retain(|_, route| !(route.sent && route.watch && page(&route.client)));
+            for (client, observer) in &mut self.clients {
+                if page(client) {
+                    observer.events.push_back(json!({"event": "disconnected"}));
+                }
+            }
+        }
     }
 
     /// Tell each agent about its requests that no game will answer now. One the game never had can
@@ -105,6 +119,9 @@ impl Broker {
             .extract_if(.., |_, route| !route.watch && lost(route))
             .collect();
         for (_, route) in gone {
+            if let Some(reading) = route.reading {
+                self.changes.abandoned(reading);
+            }
             let agent = route.client == "mcp" || route.client.starts_with("mcp-attach-");
             if agent && route.sent {
                 self.reject(
@@ -475,7 +492,12 @@ impl Broker {
                 return;
             }
             _ => self.changes.undo(change).map(|(what, request, to)| {
-                let (_, set) = self.changes.take(client, what, to, true);
+                // A stale revision can refuse undo while the setting still exists.
+                // Keep its before-read so that refusal cannot masquerade as removal.
+                let (before, set) = self.changes.take(client, what, to, true);
+                for (request, reading) in before {
+                    self.ask(request, reading);
+                }
                 self.send(client, id, false, request, Some(set));
             }),
         };
@@ -649,6 +671,13 @@ impl Broker {
         }
         self.routes.retain(|&key, route| {
             if route.client != client {
+                return true;
+            }
+            // The game still receives a queued edit. Its reply belongs to
+            // the shared changes list even after its author closes the page.
+            if matches!(route.reading, Some(Reading::Set(_))) {
+                route.client.clear();
+                route.id = 0;
                 return true;
             }
             if route.watch {

@@ -211,6 +211,97 @@ fn a_page_and_an_agent_see_the_same_changes_and_undo_them_step_by_step() {
 }
 
 #[test]
+fn a_slider_receipt_outlives_the_page_that_dragged_it() {
+    let mut table = Table::new();
+    table.set("mcp", "feel.jump", 9.0);
+    {
+        let mut broker = table.server.bridge.0.lock().unwrap();
+        let drag = json!({"id": 7, "request": "set_setting", "key": "feel.jump", "value": 10.0});
+        broker
+            .poll(&json!({"client":"page","requests":[drag]}), false)
+            .unwrap();
+        broker
+            .poll(&json!({"client":"page","requests":[],"close":true}), false)
+            .unwrap();
+    }
+    table.turn();
+    let row = table.list("mcp").remove(0);
+    assert_eq!(table.values["feel.jump"], 10.0);
+    assert_eq!(row["to"], 10.0);
+    assert_eq!(row["by"], "the tools page");
+    assert_eq!(row["steps"][1]["from"], 9.0);
+    let kept = table.ask(
+        "mcp",
+        json!({"request":"keep_change","change":row["change"]}),
+    );
+    assert_eq!(kept["result"]["kept"], "feel.jump");
+    assert_eq!(table.source(), RULES.replace("8.0", "10.0"));
+}
+
+#[test]
+fn a_new_game_retires_only_the_edits_sent_to_the_old_one() {
+    let mut table = Table::new();
+    table.set("mcp", "feel.jump", 9.0);
+    {
+        let mut broker = table.server.bridge.0.lock().unwrap();
+        let drag = |id, value| {
+            json!({"client":"page","requests":[{
+                "id":id, "request":"set_setting", "key":"feel.jump", "value":value
+            }]})
+        };
+        broker.poll(&drag(7, 10.0), false).unwrap();
+        assert_eq!(broker.outgoing().len(), 1);
+        broker.poll(&drag(8, 11.0), false).unwrap();
+        broker.joined();
+        assert_eq!(broker.changes.taking.len(), 1);
+        let events = broker.take_events("page").unwrap();
+        assert!(
+            events.iter().any(|e| e["event"] == "disconnected"),
+            "{events:?}"
+        );
+    }
+    table.turn();
+    let row = table.list("mcp").remove(0);
+    assert_eq!(row["to"], 11.0);
+    let kept = table.ask(
+        "mcp",
+        json!({"request":"keep_change","change":row["change"]}),
+    );
+    assert_eq!(kept["result"]["kept"], "feel.jump");
+    assert_eq!(table.source(), RULES.replace("8.0", "11.0"));
+}
+
+#[test]
+fn a_refused_undo_does_not_report_an_existing_setting_as_gone() {
+    let mut table = Table::new();
+    table.set("page", "feel.jump", 9.0);
+    let change = table.list("mcp").remove(0)["change"].clone();
+    {
+        let mut broker = table.server.bridge.0.lock().unwrap();
+        let undo = json!({"id":52, "request":"undo_change", "change":change});
+        broker
+            .poll(&json!({"client":"mcp","requests":[undo]}), true)
+            .unwrap();
+        // Another hand on the game panel has changed the setting before undo arrived.
+        for article in broker.outgoing() {
+            let request: Value = serde_json::from_str(&article).unwrap();
+            let id = &request["id"];
+            let answer = match request["request"].as_str().unwrap() {
+                "settings" => {
+                    json!({"id":id,"result":{"controls":[{"key":"feel.jump","value":10.0,"rev":2}]}})
+                }
+                "set_setting" => json!({"id":id,"error":"setting changed"}),
+                other => panic!("{other}"),
+            };
+            broker.deliver(answer);
+        }
+        let answer = broker.take_events("mcp").unwrap().pop_front().unwrap();
+        assert_eq!(answer["error"], "setting changed", "{answer}");
+    }
+    assert_eq!(table.list("page")[0]["change"], change);
+}
+
+#[test]
 fn a_change_is_kept_in_the_source_and_what_cannot_be_says_why() {
     let mut table = Table::new();
     table.set("page", "feel.jump", 9.5);
@@ -306,6 +397,23 @@ fn a_thing_that_is_gone_says_so_and_undo_takes_it_off_the_list() {
         "{undone}"
     );
     assert_eq!(table.list("page").len(), 0);
+}
+
+#[test]
+fn the_next_editor_receives_each_revision_even_when_the_value_rounds_back() {
+    let mut table = Table::new();
+    table.set("page", "feel.jump", 9.0);
+    for asked in [9.6, 9.5] {
+        table.set("mcp", "feel.jump", asked);
+        let mut broker = table.server.bridge.0.lock().unwrap();
+        let events = broker.take_events("page").unwrap();
+        let event = events.iter().find(|e| e["event"] == "changed").unwrap();
+        assert_eq!(event["result"]["to"], 9.5);
+        assert_eq!(event["result"]["new_rev"], table.serial);
+        assert_eq!(event["result"]["applied_tick"], 17);
+    }
+    let row = table.list("page").remove(0);
+    assert_eq!(row["steps"].as_array().unwrap().len(), 2);
 }
 
 #[test]

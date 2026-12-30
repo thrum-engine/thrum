@@ -1,5 +1,6 @@
 import { timeStrip } from "/time.js";
 import { changesStrip } from "/changes.js";
+import { toolsPoll } from "/tools_poll.mjs";
 
 const $ = id => document.getElementById(id);
 const el = (tag, text) => {
@@ -45,6 +46,14 @@ function receive(message) {
         reset();
         return;
     }
+    if (message.event === "changed") {
+        const {setting, to, new_rev} = message.result;
+        if (setting && new_rev !== undefined) {
+            settingsNodes.get(controlName({key: setting}))?.accept(to, new_rev);
+        }
+        changes.read();
+        return;
+    }
     if (message.event) {
         subscriptions.get(message.id)?.(message);
         return;
@@ -64,10 +73,13 @@ const time = timeStrip({ send, error });
 const changes = changesStrip({ send, done: () => { if (view === "settings") readSettings(); } });
 /** Set a value of the game. What is changed shows in the list at once. */
 function set(request, args, receive) {
-    return send(request, args, message => {
+    const id = send(request, args, message => {
+        polls.answered(message.id);
         receive(message);
         changes.read();
     });
+    polls.edit(id);
+    return id;
 }
 function reset() {
     time.gone();
@@ -83,6 +95,7 @@ function reset() {
     mindsPending = latePending = false;
     pointing(null);
     replies.clear();
+    polls.reset();
     subscriptions.clear();
     networkReplies.clear();
     outbox = [];
@@ -133,7 +146,7 @@ async function pump() {
         reset();
         error(failure.message);
     }
-    setTimeout(pump, connected ? 55 : 300);
+    return connected;
 }
 addEventListener("pagehide", () => {
     void fetch("/poll", {method: "POST", headers, keepalive: true,
@@ -683,15 +696,17 @@ function row(...values) {
     return tr;
 }
 
+function controlName(control) {
+    return `${control.scene ?? ""} ${control.key}`;
+}
 /** Show some controls in a place of their own, and keep the ones that are there under the hand. */
 function showControls(place, nodes, controls) {
-    const name = control => `${control.scene ?? ""} ${control.key}`;
-    if (JSON.stringify(controls.map(name)) !== JSON.stringify([...nodes.keys()])) {
+    if (JSON.stringify(controls.map(controlName)) !== JSON.stringify([...nodes.keys()])) {
         nodes.clear();
-        for (const control of controls) nodes.set(name(control), setting(control));
+        for (const control of controls) nodes.set(controlName(control), setting(control));
         place.replaceChildren(...[...nodes.values()].map(({ row }) => row));
     }
-    for (const control of controls) nodes.get(name(control)).update(control);
+    for (const control of controls) nodes.get(controlName(control)).update(control);
 }
 function readSettings() {
     send("settings", {}, message => {
@@ -745,12 +760,13 @@ function setting(control) {
         if (next.kind === "toggle") widget.checked = next.value;
         else if (widget.value !== String(next.value)) widget.value = next.value;
     };
+    const accept = (value, rev) => update({...current, value, text: undefined, rev});
     const request = control.owner === "scene" ? "set_scene_value" : "set_setting";
     const write = (value, done) => set(request, {
         key: control.key, value, scene: control.scene, base_rev: current.rev,
     }, message => {
         if (message?.result?.new_rev !== undefined) {
-            update({...current, value: message.result.accepted, text: undefined, rev: message.result.new_rev});
+            accept(message.result.accepted, message.result.new_rev);
         }
         if (message?.error) update(current);
         if (view === "settings") readSettings();
@@ -805,7 +821,7 @@ function setting(control) {
         };
     }
     row.append(label, widget || el("span"), value);
-    return { row, update };
+    return { row, update, accept };
 }
 function syncPair(rangeId, numberId) {
     const range = $(rangeId), number = $(numberId);
@@ -1365,4 +1381,4 @@ fetch("/review/beside").then(response => response.json()).then(state => {
 const opened = new URLSearchParams(location.hash.slice(1)).get("tab");
 if (["review", "log"].includes(opened)) switchView(opened);
 setInterval(() => { if (view === "review") readTakes(); }, 1500);
-pump();
+const polls = toolsPoll(pump);

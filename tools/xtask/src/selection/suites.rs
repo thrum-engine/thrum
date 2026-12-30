@@ -24,6 +24,15 @@ macro_rules! syntax_inputs {
     };
 }
 
+/// Package-owned files that also drive a browser-free script in quick checks.
+pub(crate) const TOOLS_POLL_INPUTS: &[&str] = &[
+    "crates/thrum-cli/support/tools_poll.mjs",
+    "crates/thrum-cli/support/tools.js",
+    "crates/thrum-cli/src/tools_page.rs",
+    "crates/thrum-cli/src/tools_page/broker.rs",
+    "crates/thrum-cli/src/tools_page/polls.rs",
+];
+
 /// Inputs outside scripts/ of suites whose repository reads are established. A folder ends in '/'.
 /// Workspace packages name their folders and their transitive workspace dependencies. A suite with
 /// no entry here runs in every check, so a new one needs none.
@@ -269,6 +278,13 @@ const DECLARED_INPUTS: &[(&str, Inputs)] = &[
         "test_t2_capture.py",
         Inputs {
             paths: &[],
+            packages: &[],
+        },
+    ),
+    (
+        "test_tools_poll.mjs",
+        Inputs {
+            paths: TOOLS_POLL_INPUTS,
             packages: &[],
         },
     ),
