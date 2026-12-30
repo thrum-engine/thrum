@@ -16,7 +16,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tomllib
 from typing import NamedTuple
 
 import device_tests
@@ -48,7 +47,7 @@ def manifests_in(root, paths, sources=None):
     found = {}
     for path in paths:
         if path == "Cargo.toml" or path.endswith("/Cargo.toml"):
-            manifest = tomllib.loads(sources.text(path))
+            manifest = sources.toml(path)
             if "package" in manifest:
                 found[Path(path).parent] = manifest
     return found
@@ -79,7 +78,7 @@ def inventory(root, only=None, known=None, sources=None):
     sources = sources or rust_imports.Sources(root)
 
     def configuration(path):
-        return tomllib.loads(sources.text(path)) if path in everything or (root / path).exists() else {}
+        return sources.toml(path, optional=path not in everything)
 
     registry = configuration(".config/architecture.toml")
     cargo = configuration("Cargo.toml")

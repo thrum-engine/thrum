@@ -3,35 +3,32 @@ import contextlib
 import io
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from shape_fixtures import FixtureHistory, scratch_git
+from shape_fixtures import FixtureHistory, fixtures
 import shape_rules as shapes
 
 
 def setUpModule():
-    unittest.enterModuleContext(scratch_git())
-    unittest.enterModuleContext(shapes.rust_imports.parser_session())
+    unittest.enterModuleContext(fixtures())
 
 
 class Ratchet(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        directory = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(directory.cleanup)
-        cls.initial = Path(directory.name) / "initial"
+        cls.initial = None
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name) / "repo"
         self.archive = FixtureHistory(self)
-        if self.initial.exists():
-            shutil.copytree(self.initial, self.root)
+        if self.initial:
+            for path, text in self.initial:
+                self.write(path, text)
             self.archive.tip = self.first
             return
         self.root.mkdir()
@@ -40,7 +37,7 @@ class Ratchet(unittest.TestCase):
         self.assertEqual(self.tighten(), [])
         self.commit()
         type(self).first = self.archive.tip
-        shutil.copytree(self.root, self.initial)
+        type(self).initial = tuple((path, (self.root / path).read_text()) for path in shapes.files_in(self.root))
 
     def checkout(self, revision, branch=None):
         target = Path(self.directory.name) / "other"
@@ -259,7 +256,8 @@ class Ratchet(unittest.TestCase):
         self.write("crates/engine/src/new.rs", 'pub fn second() -> Result<(), String> { todo!() }')
         self.commit()
         self.archive.name_branch("main")
-        self.use_checkout(builder, "builder")
+        # A second run of the suite can share the object store without reusing a checked-out branch.
+        self.use_checkout(builder, f"builder-{Path(self.directory.name).name}")
         self.git("rebase", "main")
         # A soft reset, tighten and commit change history and contents, never the source list.
         files = shapes.files_in(self.root)

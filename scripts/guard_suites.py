@@ -3,6 +3,8 @@
 import sys
 import unittest
 
+from shape_fixtures import fixtures
+
 
 def run(name):
     print(f"==> guard suite {name}", file=sys.stderr)
@@ -13,6 +15,7 @@ def run(name):
 if __name__ == "__main__":
     if not sys.argv[1:]:
         raise SystemExit("Pass the guard test modules to run.")
-    failed = [name for name in sys.argv[1:] if not run(name)]
+    with fixtures():
+        failed = [name for name in sys.argv[1:] if not run(name)]
     if failed:
         raise SystemExit("Failed suites include " + ", ".join(failed))

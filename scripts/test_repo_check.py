@@ -16,10 +16,11 @@ import cargo_sources
 import ledger
 import repo_check
 import sim2d_profile
+from shape_fixtures import fixtures
 
 
 def setUpModule():
-    unittest.enterModuleContext(repo_check.rust_imports.parser_session())
+    unittest.enterModuleContext(fixtures())
 
 
 class RetainedTraces(unittest.TestCase):

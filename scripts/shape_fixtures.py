@@ -1,5 +1,7 @@
 """Import small independent fixture trees into one real, temporary Git object store."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
+from functools import cached_property
 import json
 import os
 from pathlib import Path
@@ -20,23 +22,49 @@ def scratch_git():
         yield
 
 
+class Fixtures(ExitStack):
+    @cached_property
+    def store(self):
+        return Imports(self.callback)
+
+
+_current = ContextVar("guard_fixtures", default=None)
+
+
+@contextmanager
+def fixtures():
+    """Share the parser and Git object store for one command. Each test still owns its tree and refs."""
+    if _current.get() is not None:
+        yield
+        return
+    with scratch_git(), shapes.rust_imports.parser_session(), Fixtures() as batch:
+        token = _current.set(batch)
+        try:
+            yield
+        finally:
+            _current.reset(token)
+
+
 class Imports:
     """One Git process can write commits and read their exact historical blobs."""
 
-    def __init__(self, suite):
+    def __init__(self, cleanup):
         folder = tempfile.TemporaryDirectory()
-        suite.addClassCleanup(folder.cleanup)
+        cleanup(folder.cleanup)
         self.root = Path(folder.name)
         subprocess.run(["git", "init", "--template=", "-b", "fixture", "-q", str(self.root)], check=True)
+        # Keep each checkpoint packed. Rewriting it as loose objects starts a child per checkpoint.
         self.process = subprocess.Popen(
-            ["git", "-C", str(self.root), "-c", "maintenance.auto=false", "fast-import", "--quiet"],
+            ["git", "-C", str(self.root), "-c", "maintenance.auto=false",
+             "-c", "fastimport.unpackLimit=0", "fast-import", "--quiet"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         )
-        suite.addClassCleanup(self.close)
+        cleanup(self.close)
         self.count = 0
         self.marks = {}
         self.parents = {}
         self.changed = set()
+        self.blobs = {}
 
     def close(self):
         self.process.communicate(b"done\n")
@@ -96,6 +124,12 @@ class Imports:
         return folder
 
     def blob(self, revision, path):
+        key = revision, path
+        if key not in self.blobs:
+            self.blobs[key] = self.read_blob(revision, path)
+        return self.blobs[key]
+
+    def read_blob(self, revision, path):
         line = self.ask(f"ls {revision} {json.dumps(path, ensure_ascii=False)}")
         if line.startswith(b"missing "):
             return None
@@ -113,11 +147,7 @@ class FixtureHistory(shapes.History):
     """Use Git's import protocol for linear histories. Live checkout cases use the normal Git reader."""
 
     def __init__(self, test):
-        suite = type(test)
-        if not hasattr(suite, "imports"):
-            suite.imports = Imports(suite)
-            suite.addClassCleanup(delattr, suite, "imports")
-        self.store = suite.imports
+        self.store = _current.get().store
         super().__init__(self.store.root)
         self.tree = test.root
         self.tip = None

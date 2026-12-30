@@ -816,6 +816,7 @@ class Sources:
         self.links = {}
         self.test_only = set()
         self.parsed = {}
+        self.configuration = {}
         self.prefix = root.as_posix().rstrip("/") + "/"
 
     @cached_property
@@ -837,6 +838,17 @@ class Sources:
         """Share the exact source the parser saw, with the same newlines as Path.read_text()."""
         text = self.get(path)[1].decode(errors=errors)
         return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
+
+    def toml(self, path, *, optional=False):
+        """One read-only configuration for the callers selecting packages and Cargo targets."""
+        if path not in self.configuration:
+            try:
+                self.configuration[path] = tomllib.loads(self.text(path))
+            except FileNotFoundError:
+                if optional:
+                    return {}
+                raise
+        return self.configuration[path]
 
     def search_text(self, path):
         """Literal references in arbitrary files can include non-UTF-8 or missing inputs."""
@@ -978,8 +990,7 @@ def grouped(paths, only):
 
 def binaries(prefix, parsed, sources):
     """A Cargo binary owns its own crate:: namespace, even beside a library."""
-    _, raw = cargo_source(prefix, sources)
-    config = tomllib.loads(raw.decode())
+    config = sources.toml(manifest(prefix), optional=True)
     # An explicit executable need not have src/main.rs or anything under src/bin.
     names = {path.removeprefix("src/") for target in config.get("bin", ())
              if (path := posixpath.normpath(target.get("path", ""))).startswith("src/")}

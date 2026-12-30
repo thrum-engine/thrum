@@ -10,14 +10,13 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from shape_fixtures import FixtureHistory, scratch_git
+from shape_fixtures import FixtureHistory, fixtures
 import shape_matchers
 import shape_rules as shapes
 
 
 def setUpModule():
-    unittest.enterModuleContext(scratch_git())
-    unittest.enterModuleContext(shapes.rust_imports.parser_session())
+    unittest.enterModuleContext(fixtures())
 
 
 class Parser(unittest.TestCase):
@@ -133,6 +132,15 @@ def snippet_cache():
         yield
 
 
+class SnippetSources(shapes.rust_imports.Sources):
+    """The supplied bytes are the complete tree. Never fill gaps from a previous example."""
+
+    def get(self, path):
+        if path not in self.entries:
+            raise FileNotFoundError(path)
+        return self.entries[path]
+
+
 class Fixture(unittest.TestCase):
     inputs = None
 
@@ -159,7 +167,7 @@ class Fixture(unittest.TestCase):
 
     def snippets(self, *, warm=False):
         """Use source snapshots and the empty allowance for matcher-only examples."""
-        self.inputs = self.initial.copy()
+        self.inputs = {}
         self.root = self.runtime if warm else self.examples
         if warm:
             self.enterContext(snippet_cache())
@@ -177,7 +185,11 @@ class Fixture(unittest.TestCase):
 
     def write(self, path, text):
         if self.inputs is not None:
-            self.inputs[Path(path).as_posix()] = source_bytes(text)
+            name = Path(path).as_posix()
+            # A matcher exercising a different package doesn't need the empty library.
+            if name.startswith("crates/engine/") and "crates/engine/Cargo.toml" not in self.inputs:
+                self.inputs.update(self.initial)
+            self.inputs[name] = source_bytes(text)
         else:
             destination = self.root / path
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -186,7 +198,7 @@ class Fixture(unittest.TestCase):
     def snapshot(self):
         if self.inputs is None:
             return {}
-        sources = shapes.rust_imports.Sources(self.root)
+        sources = SnippetSources(self.root)
         sources.caching = self.root == self.runtime
         sources.entries[shapes.BASELINE] = self.baseline
         sources.entries.update(self.inputs)
@@ -1085,11 +1097,10 @@ test_role="fixtures"
         prefix = f"crates/thrum-{crate}/src/"
         entries = {prefix + name: source_bytes(source) for name, source in files.items()}
         changed = changed or next(reversed(files))
-        syntax = shapes.rust_imports
         with snippet_cache():
             for only in (None, [prefix + changed]):
                 with self.subTest(crate=crate, files=files, only=only):
-                    sources = syntax.Sources(self.runtime)
+                    sources = SnippetSources(self.runtime)
                     sources.caching = True
                     sources.entries.update(entries)
                     _, sites = shapes.inventory(self.runtime, only, sorted(entries), sources)
@@ -1439,13 +1450,19 @@ test_role="fixtures"
         (self.root / "target").mkdir()
         subprocess.run(["git", "init", "--template=", "-q", str(self.root)], check=True)
         self.assertFalse(self.found("module-cycle", parent))
+
+        def compare(changed, count):
+            # One fresh Git listing for both decisions on the same tree.
+            names = shapes.files_in(self.root)
+            errors = shapes.check_files(self.root, [changed], known=names)
+            self.assertEqual(sum(": module-cycle:" in line for line in errors), count)
+            self.assertEqual(len(self.inventory(known=names)[1]["module-cycle"]), count)
+
         self.write(child, "pub fn part() -> i32 { super::ID }")
-        self.assertTrue(self.found("module-cycle", parent))
-        self.assertEqual(len(self.sites("module-cycle")), 2)
+        compare(parent, 2)
         subprocess.run(["git", "-C", str(self.root), "add", child], check=True)
         (self.root / child).unlink()
-        self.assertFalse(self.found("module-cycle", child))
-        self.assertFalse(self.sites("module-cycle"))
+        compare(child, 0)
 
     def test_a_file_level_test_gate_applies_even_when_the_parent_sorts_after_the_child(self):
         self.runtime_case("game", {"lib.rs": "mod definition; mod host;",
