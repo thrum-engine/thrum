@@ -131,6 +131,9 @@ impl FeatureEntry for PipelineFault {
     };
     let mut control = None;
     for requested in [false, true] {
+        // Each arm must upload the large receiver from cold before testing
+        // its first submission after a visual replacement.
+        caps.pool().trim(0);
         let eye = camera([0.4, 1.7, 5.0], [0.0, 0.75, 0.0]);
         let mut scene = SyntheticScene::grid(1).expect("one entity slot");
         scene.instances[0].deactivate();
@@ -185,6 +188,7 @@ impl FeatureEntry for PipelineFault {
                 stats.swaps[0].uploaded_bytes,
             )
         };
+        eprintln!("receiver requested={requested}, uploaded {upload} B with budget {COPY_UNIT} B");
         assert!(
             upload > COPY_UNIT,
             "the receiver needed a second upload budget"

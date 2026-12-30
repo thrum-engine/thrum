@@ -918,6 +918,7 @@ struct Live {
     /// Newest staged set not yet taken by the render thread.
     mailbox: Arc<load::Mailbox>,
     resident_tx: Sender<Arc<load::ResidentSet>>,
+    programs: thrum_render::device::PipelineResidency,
     pipelines: Option<Solid<draw::Pipelines>>,
     secondary_views: Vec<thrum_render::contribution::SecondaryViewFrame>,
     animation: AnimationStats,
@@ -1205,6 +1206,7 @@ mod sampled_bytes;
 struct PreparedCooked {
     pool: thrum_render::device::DevicePool,
     target: material::Target,
+    programs: thrum_render::device::PipelineResidency,
     pipelines: Solid<draw::Pipelines>,
     readback: Option<Readback>,
     current: Option<(Arc<load::ResidentSet>, Solid<draw::Bound>)>,
@@ -1223,6 +1225,7 @@ struct PreparedCooked {
 /// Cooked products drawn in the scene. Attach with
 /// `RenderWorld::set_scene_contribution(Box::new(assets))`.
 pub struct CookedAssets {
+    slot: thrum_render::contribution::FeatureSlot,
     lease: ProductLease,
     #[cfg(feature = "draw-probe")]
     draw_probe: Option<draw_probe::Probe>,
@@ -1463,6 +1466,7 @@ impl CookedAssets {
             }
         }
         Ok(Self {
+            slot: thrum_render::contribution::FeatureSlot::Models,
             lease: ProductLease::default(),
             config,
             #[cfg(feature = "draw-probe")]
@@ -1474,6 +1478,18 @@ impl CookedAssets {
             drawn_restore: None,
             foliage_quality: foliage_quality(config_scale),
         })
+    }
+
+    /// Prepare a separate model set with its own material reloads. A scene can
+    /// contain several of these alongside the replaceable [Models](thrum_render::contribution::FeatureSlot::Models)
+    /// member created by [Self::new].
+    ///
+    /// # Errors
+    /// Refuses the same invalid configurations as [Self::new].
+    pub fn additional(config: CookedConfig) -> Result<Self, PlacementError> {
+        let mut assets = Self::new(config)?;
+        assets.slot = thrum_render::contribution::FeatureSlot::Additional;
+        Ok(assets)
     }
 
     /// Attach probe-only commands before the contribution is prepared.
@@ -1557,11 +1573,14 @@ impl CookedAssets {
         loader: load::Loader,
         generation: u64,
         pool: thrum_render::device::DevicePool,
-        draw: Option<PreparedCooked>,
+        mut draw: Option<PreparedCooked>,
     ) -> Live {
         if let Ok(mut stats) = self.stats.lock() {
             stats.profile_choice = Some(loader.choice.clone());
         }
+        let programs = draw
+            .as_mut()
+            .map_or_default(|draw| std::mem::take(&mut draw.programs));
         let (ray_queue, rays, pipelines, secondary_count, current, readback) =
             draw.map_or((None, RayDemand::Nothing, None, 0, None, None), |draw| {
                 (
@@ -1644,6 +1663,7 @@ impl CookedAssets {
             remote,
             mailbox,
             resident_tx,
+            programs,
             pipelines,
             secondary_views: Vec::with_capacity(secondary_count),
             secondary_count,
@@ -1671,19 +1691,31 @@ impl CookedAssets {
                 .skinned
                 .iter()
                 .any(|s| s.geometry.transmission > 0.0);
+        let planned_fallback = fallback.is_some();
+        let (device, programs) = surface.device.prepare_pipelines(surface.pool);
+        let mut staged = surface.clone();
+        staged.device = &device;
         let mut target = material::Target::new(
-            surface,
+            &staged,
             self.epoch + 1,
             self.config.meshes.iter().any(MeshPlacement::shades_detail),
             translucent,
         );
         let pipelines = draw::Pipelines::new(
-            surface,
+            &staged,
             &mut target,
             indexed_path,
             &self.config,
             &mut fallback,
         );
+        // Later material trials validate independently. A rejected mesh-stage
+        // attempt may have produced invalid handles inside a nested error scope.
+        target.device.clone_from(surface.device);
+        let programs = if !planned_fallback && fallback.is_some() {
+            thrum_render::device::PipelineResidency::default()
+        } else {
+            programs
+        };
         #[cfg(feature = "draw-probe")]
         let pipelines = {
             let mut pipelines = pipelines;
@@ -1721,6 +1753,7 @@ impl CookedAssets {
         PreparedCooked {
             pool: surface.pool.clone(),
             target,
+            programs,
             pipelines: Solid::new(pipelines),
             readback,
             current,
@@ -1821,6 +1854,7 @@ impl CookedAssets {
             // Same device: the scene shader or layouts may have changed; resources stay, history
             // restarts with the new bindings.
             live.readback = prepared.readback;
+            live.programs = prepared.programs;
             live.pipelines = Some(prepared.pipelines);
             live.current = prepared.current.map(|(set, bound)| (set, Some(bound)));
             live.secondary_views = Vec::with_capacity(secondary_count);
@@ -2011,10 +2045,10 @@ impl thrum_render::contribution::RenderFeature for CookedAssets {
     type ViewState = CookedView;
     fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
         use thrum_render::contribution::{
-            FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport,
+            FeatureCapabilities, LampShadow, ShadowCapability, ViewSupport,
         };
         FeatureCapabilities {
-            slot: FeatureSlot::Models,
+            slot: self.slot,
             shadows: ShadowCapability::Cast {
                 sun: true,
                 lamp: LampShadow::Draw,
@@ -2753,6 +2787,9 @@ impl FeatureEntry for CookedAssets {
         let Some(live) = self.live.as_mut() else {
             return;
         };
+        if live.tentative.is_some() && live.drawn().is_some() {
+            live.programs.submitted();
+        }
         let view_path = if live.secondary_views.is_empty() {
             None
         } else {
@@ -2960,6 +2997,31 @@ impl FeatureEntry for CookedAssets {
 #[cfg(test)]
 mod draw_path_tests {
     use super::CookedDrawPath;
+
+    #[test]
+    fn separate_material_sets_survive_replacement_of_the_named_models() {
+        use super::{CookedAssets, CookedConfig};
+        use std::{path::PathBuf, sync::Arc};
+        use thrum_render::contribution::{FeatureSlot, FeatureTable};
+
+        let config = || CookedConfig::new(PathBuf::from("unused"), Vec::new());
+        let main = CookedAssets::new(config()).unwrap();
+        let original = Arc::downgrade(&main.stats());
+        let mut table = FeatureTable::new(vec![Box::new(main)]);
+        let others = [(), ()].map(|()| {
+            let assets = CookedAssets::additional(config()).unwrap();
+            let held = Arc::downgrade(&assets.stats());
+            table.push(Box::new(assets));
+            held
+        });
+        assert!(original.upgrade().is_some());
+        assert_eq!(table.position(FeatureSlot::Models), Some(0));
+        table.push(Box::new(CookedAssets::new(config()).unwrap()));
+        assert!(original.upgrade().is_none());
+        assert!(others.iter().all(|held| held.upgrade().is_some()));
+        drop(table);
+        assert!(others.iter().all(|held| held.upgrade().is_none()));
+    }
 
     #[test]
     fn only_known_indirect_support_selects_indirect() {

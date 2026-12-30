@@ -561,11 +561,17 @@ impl LiveShaders {
         )
     }
 
+    /// Trial edits count real builds for their timing measurements.
+    pub(super) fn can_reuse(&self) -> bool {
+        !self.registry().trial
+    }
+
     /// Make a shader from its current text and keep it for later saves.
     pub(super) fn module(
         &self,
         site: &Compiler,
         desc: wgpu::ShaderModuleDescriptor<'_>,
+        compile: impl Fn(wgpu::ShaderModuleDescriptor<'_>) -> PipelineInput<wgpu::ShaderModule>,
     ) -> PipelineInput<wgpu::ShaderModule> {
         let mut registry = self.registry();
         let wgpu::ShaderSource::Wgsl(built) = &desc.source else {
@@ -579,14 +585,16 @@ impl LiveShaders {
         }
         if !registry.watching {
             drop(registry);
-            return site.create_module(desc);
+            return compile(desc);
         }
         let files = registry.built.joined_into(built);
         registry.tell_late(&files);
         let mut text = registry.current(built, &files).into_owned();
         loop {
             drop(registry);
-            let made = site.create_module(wgpu::ShaderModuleDescriptor {
+            // The description for a later scene must see the actual accepted
+            // source, including saves made since the program was built.
+            let made = compile(wgpu::ShaderModuleDescriptor {
                 label: desc.label,
                 source: wgpu::ShaderSource::Wgsl(text.as_str().into()),
             });
@@ -685,7 +693,9 @@ impl LiveShaders {
         desc: &wgpu::RenderPipelineDescriptor<'_>,
         made: wgpu::RenderPipeline,
     ) -> Live<wgpu::RenderPipeline> {
-        self.raster(site, made, |find| Recipe::render(desc, find))
+        self.raster(site, made, |find| {
+            Recipe::render(desc, find, desc.layout.cloned())
+        })
     }
 
     pub(super) fn mesh(
@@ -694,7 +704,9 @@ impl LiveShaders {
         desc: &wgpu::MeshPipelineDescriptor<'_>,
         made: wgpu::RenderPipeline,
     ) -> Live<wgpu::RenderPipeline> {
-        self.raster(site, made, |find| Recipe::mesh(desc, find))
+        self.raster(site, made, |find| {
+            Recipe::mesh(desc, find, desc.layout.cloned())
+        })
     }
 
     fn raster(
@@ -717,7 +729,9 @@ impl LiveShaders {
         made: wgpu::ComputePipeline,
     ) -> Live<wgpu::ComputePipeline> {
         let owner = |live: &Live<wgpu::ComputePipeline>| Owner::Compute(live.downgrade());
-        let recipe = |find: &dyn Fn(&wgpu::ShaderModule) -> Shader| Recipe::compute(desc, find);
+        let recipe = |find: &dyn Fn(&wgpu::ShaderModule) -> Shader| {
+            Recipe::compute(desc, find, desc.layout.cloned())
+        };
         self.pipeline(site, made, recipe, owner, |made| match made {
             Made::Compute(pipeline) => pipeline,
             Made::Render(_) => unreachable!("a compute recipe makes a compute pipeline"),

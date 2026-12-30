@@ -1,25 +1,21 @@
-//! Keep the inputs to a Metal stage key alive only as long as their creation handles.
+//! Keep descriptor identities alive only while their owners can lend the original handles.
 
-use std::ops::Deref;
+use std::{ops::Deref, sync::Arc};
 
-#[cfg(native_pinned_metal)]
 mod keys;
 #[cfg(native_pinned_metal)]
 pub(crate) use keys::InputKeys;
-#[cfg(native_pinned_metal)]
 use keys::KeyedInput;
-#[cfg(native_pinned_metal)]
-use std::sync::Arc;
+pub(super) use keys::{Descriptor, Descriptors, Layout};
 
-/// A shader or layout created by a device site. Clones share its optional Metal
-/// stage-key metadata. Borrow it as a wgpu handle when building descriptors.
+/// A shader or layout created by a device site. Clones share its optional
+/// descriptor metadata. Borrow it as a wgpu handle when building descriptors.
 #[derive(Clone, Debug)]
 pub struct PipelineInput<T>(Input<T>);
 
 #[derive(Clone, Debug)]
 enum Input<T> {
     Raw(T),
-    #[cfg(native_pinned_metal)]
     Keyed(Arc<KeyedInput<T>>),
 }
 
@@ -35,14 +31,27 @@ impl<T> PipelineInput<T> {
     }
 }
 
+impl<T> PipelineInput<T> {
+    pub(super) fn described(self, descriptors: &Descriptors, data: Descriptor) -> Self {
+        let mut input = match self.0 {
+            Input::Keyed(input) => input,
+            Input::Raw(handle) => Arc::new(KeyedInput::new(handle)),
+        };
+        // Sharing before the descriptor arrives loses the opportunity for reuse.
+        if let Some(unique) = Arc::get_mut(&mut input) {
+            descriptors.track(unique, data);
+        }
+        Self(Input::Keyed(input))
+    }
+}
+
 impl<T: Clone> PipelineInput<T> {
-    /// Use the handle outside pipeline preparation, without its stage-key metadata.
+    /// Use the handle outside pipeline preparation, without its descriptor metadata.
     #[inline]
     #[must_use]
     pub fn into_raw(self) -> T {
         match self.0 {
             Input::Raw(handle) => handle,
-            #[cfg(native_pinned_metal)]
             Input::Keyed(input) => input.handle.clone(),
         }
     }
@@ -55,7 +64,6 @@ impl<T> Deref for PipelineInput<T> {
     fn deref(&self) -> &T {
         match &self.0 {
             Input::Raw(handle) => handle,
-            #[cfg(native_pinned_metal)]
             Input::Keyed(input) => &input.handle,
         }
     }

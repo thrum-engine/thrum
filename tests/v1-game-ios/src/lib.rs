@@ -1,5 +1,9 @@
 //! V1's application entry and game-specific setup for the shared UIKit shell.
 
+// Checking that the native scene is Send descends through wgpu's
+// concrete render pipeline and shader validation types.
+#![recursion_limit = "256"]
+
 pub mod device;
 
 #[cfg(target_os = "ios")]

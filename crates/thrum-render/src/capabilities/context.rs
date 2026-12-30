@@ -299,6 +299,14 @@ impl DeviceContext {
         adapter: wgpu::AdapterInfo,
         downlevel: Option<wgpu::DownlevelFlags>,
     ) -> Self {
+        // Cache ownership only. An attached world holds leases independently.
+        let pool = crate::device::DevicePool::new(
+            if cfg!(any(target_arch = "wasm32", target_os = "ios")) {
+                64 << 20
+            } else {
+                256 << 20
+            },
+        );
         let device: &wgpu::Device = &site;
         Self {
             admitted: crate::device::DeviceCapabilities::capture(device, adapter, downlevel),
@@ -314,16 +322,9 @@ impl DeviceContext {
             timestamp_probe: None,
             ray_failure: Arc::default(),
             reconstructor: Reconstructor::Taau,
-            site,
+            site: site.for_pool(&pool),
             queries: crate::device::queries::QueryBudget::default(),
-            // Cache ownership only. An attached world holds leases independently.
-            pool: crate::device::DevicePool::new(
-                if cfg!(any(target_arch = "wasm32", target_os = "ios")) {
-                    64 << 20
-                } else {
-                    256 << 20
-                },
-            ),
+            pool,
             generation,
             hardware: Vec::new(),
             #[cfg(feature = "creation-counters")]

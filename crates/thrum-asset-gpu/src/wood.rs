@@ -43,7 +43,7 @@ use stand::{Eye, Lean, Stand};
 pub use stand::{Planted, WoodAir};
 
 /// Who a wood's passes and memory are counted under, and the system of a
-/// [`Thing::Piece`](thrum_render::pick::Thing::Piece) that is a plant. Its key is [`Planting::id`]
+/// [`Thing::Piece`] that is a plant. Its key is [`Planting::id`]
 /// and its part the plant's own number.
 pub const OWNER: &str = "wood";
 /// The control of how near a plant has to be to show as its model.

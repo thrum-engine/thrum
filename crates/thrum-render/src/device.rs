@@ -25,9 +25,12 @@ mod submission;
 pub(crate) use submission::Setup;
 pub use submission::SubmissionLease;
 mod preparation_inputs;
+mod program;
+mod reuse;
 pub use pipeline::{ComputePipeline, PipelineDevice, RenderPipeline};
 #[cfg(native_pinned_metal)]
 pub(crate) use preparation_inputs::InputKeys;
+pub use reuse::PipelineResidency;
 #[cfg(any(live_shaders, test))]
 #[cfg_attr(
     not(live_shaders),

@@ -86,7 +86,7 @@ const WRAPPER: &str = "cooked_hooked_material";
 pub struct MaterialHook {
     /// Shown in diagnostics as the hook's file.
     pub name: String,
-    /// WGSL defining `cooked_surface`; see the [module](self) documentation.
+    /// WGSL defining `fn cooked_surface(surface: CookedSurface, at: CookedSurfacePoint) -> CookedSurface`.
     pub source: String,
 }
 

@@ -1,6 +1,9 @@
 //! Pipelines as a device site returns them.
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    sync::{Arc, Weak},
+};
 
 use thrum_core::noted::{Notes, Work};
 
@@ -9,6 +12,9 @@ use super::live_shaders::LiveShaders;
 use super::{
     PipelineInput,
     creation::{Compiler, CreationRegion, Ledger},
+    pool::{DeviceGeneration, DevicePool},
+    preparation_inputs::{Descriptor, Descriptors},
+    reuse::{Description, PipelineResidency, Session},
 };
 
 /// The pipeline creation authority of one device generation. All clones share the
@@ -16,6 +22,9 @@ use super::{
 /// It dereferences to the device for other resources.
 #[derive(Clone)]
 pub struct PipelineDevice {
+    generation: Option<DeviceGeneration>,
+    descriptors: Descriptors,
+    recording: Weak<Session>,
     compiler: Compiler,
     setup: super::Setup,
     #[cfg(live_shaders)]
@@ -36,6 +45,9 @@ impl PipelineDevice {
 
     fn new(compiler: Compiler) -> Self {
         Self {
+            generation: None,
+            descriptors: Descriptors::default(),
+            recording: Weak::new(),
             compiler,
             setup: super::Setup::default(),
             #[cfg(live_shaders)]
@@ -74,6 +86,41 @@ impl PipelineDevice {
         commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
     ) -> Option<wgpu::SubmissionIndex> {
         self.setup.send(queue, commands, false)
+    }
+
+    pub(crate) fn for_pool(mut self, pool: &DevicePool) -> Self {
+        self.generation = Some(pool.generation().clone());
+        self
+    }
+
+    /// Prepare a scene's immutable pipelines against its device pool. Use the
+    /// returned site through the first draw. Drop the residency on any failure,
+    /// or call [submitted](PipelineResidency::submitted) on success.
+    /// A foreign pool or a site created outside a device context always takes
+    /// the ordinary build path.
+    #[must_use]
+    pub fn prepare_pipelines(&self, pool: &DevicePool) -> (Self, PipelineResidency) {
+        let mut site = self.clone();
+        site.recording = Weak::new();
+        if self.generation.as_ref() != Some(pool.generation()) {
+            return (site, PipelineResidency::default());
+        }
+        #[cfg(live_shaders)]
+        if !self.shaders.can_reuse() {
+            return (site, PipelineResidency::default());
+        }
+        let (residency, recording) = PipelineResidency::begin(pool);
+        site.recording = recording;
+        (site, residency)
+    }
+
+    fn session(&self) -> Option<Arc<Session>> {
+        let session = self.recording.upgrade()?;
+        #[cfg(live_shaders)]
+        if !self.shaders.can_reuse() {
+            return None;
+        }
+        Some(session)
     }
 
     /// Shader saves, trial edits and reloads for this host.
@@ -172,7 +219,18 @@ impl PipelineDevice {
     /// Create a render pipeline, and record it where this build counts creations.
     #[inline]
     pub fn render(&self, desc: &wgpu::RenderPipelineDescriptor<'_>) -> RenderPipeline {
-        let pipeline = self.build(desc.label, || self.compiler.create_render(desc));
+        let build = || self.build(desc.label, || self.compiler.create_render(desc));
+        let pipeline = if let Some(session) = self.session() {
+            let key = Description::render(
+                desc,
+                |shader| self.descriptors.shader(shader),
+                desc.layout
+                    .and_then(|layout| self.descriptors.pipeline(layout)),
+            );
+            session.raster(key, build)
+        } else {
+            build()
+        };
         #[cfg(live_shaders)]
         let pipeline = self.shaders.render(&self.compiler, desc, pipeline);
         pipeline
@@ -181,7 +239,18 @@ impl PipelineDevice {
     /// Create a compute pipeline, and record it where this build counts creations.
     #[inline]
     pub fn compute(&self, desc: &wgpu::ComputePipelineDescriptor<'_>) -> ComputePipeline {
-        let pipeline = self.build(desc.label, || self.compiler.create_compute(desc));
+        let build = || self.build(desc.label, || self.compiler.create_compute(desc));
+        let pipeline = if let Some(session) = self.session() {
+            let key = Description::compute(
+                desc,
+                |shader| self.descriptors.shader(shader),
+                desc.layout
+                    .and_then(|layout| self.descriptors.pipeline(layout)),
+            );
+            session.compute(key, build)
+        } else {
+            build()
+        };
         #[cfg(live_shaders)]
         let pipeline = self.shaders.compute(&self.compiler, desc, pipeline);
         pipeline
@@ -190,7 +259,18 @@ impl PipelineDevice {
     /// Create a mesh pipeline, and record it where this build counts creations.
     #[inline]
     pub fn mesh(&self, desc: &wgpu::MeshPipelineDescriptor<'_>) -> RenderPipeline {
-        let pipeline = self.build(desc.label, || self.compiler.create_mesh(desc));
+        let build = || self.build(desc.label, || self.compiler.create_mesh(desc));
+        let pipeline = if let Some(session) = self.session() {
+            let key = Description::mesh(
+                desc,
+                |shader| self.descriptors.shader(shader),
+                desc.layout
+                    .and_then(|layout| self.descriptors.pipeline(layout)),
+            );
+            session.raster(key, build)
+        } else {
+            build()
+        };
         #[cfg(live_shaders)]
         let pipeline = self.shaders.mesh(&self.compiler, desc, pipeline);
         pipeline
@@ -204,9 +284,30 @@ impl PipelineDevice {
         desc: wgpu::ShaderModuleDescriptor<'_>,
     ) -> PipelineInput<wgpu::ShaderModule> {
         #[cfg(live_shaders)]
-        return self.shaders.module(&self.compiler, desc);
+        return self
+            .shaders
+            .module(&self.compiler, desc, |desc| self.described_module(desc));
         #[cfg(not(live_shaders))]
-        self.compiler.create_module(desc)
+        self.described_module(desc)
+    }
+
+    fn described_module(
+        &self,
+        desc: wgpu::ShaderModuleDescriptor<'_>,
+    ) -> PipelineInput<wgpu::ShaderModule> {
+        let source = if self.recording.strong_count() != 0
+            && let wgpu::ShaderSource::Wgsl(source) = &desc.source
+        {
+            Some(Arc::from(source.as_ref()))
+        } else {
+            None
+        };
+        let module = self.compiler.create_module(desc);
+        if let Some(source) = source {
+            module.described(&self.descriptors, Descriptor::Shader(source))
+        } else {
+            module
+        }
     }
 }
 
@@ -218,10 +319,21 @@ impl PipelineDevice {
     ) -> PipelineInput<wgpu::BindGroupLayout> {
         let layout = wgpu::Device::create_bind_group_layout(self, desc);
         #[cfg(native_pinned_metal)]
-        if let Some(preparation) = self.metal_preparation() {
-            return preparation.bindings(layout, desc.entries);
+        let input = if let Some(preparation) = self.metal_preparation() {
+            preparation.bindings(layout, desc.entries)
+        } else {
+            PipelineInput::raw(layout)
+        };
+        #[cfg(not(native_pinned_metal))]
+        let input = PipelineInput::raw(layout);
+        if self.generation.is_some() {
+            input.described(
+                &self.descriptors,
+                Descriptor::Bindings(Arc::from(desc.entries)),
+            )
+        } else {
+            input
         }
-        PipelineInput::raw(layout)
     }
 
     /// Create a pipeline layout. Each explicit group must carry its descriptor
@@ -232,9 +344,19 @@ impl PipelineDevice {
     ) -> PipelineInput<wgpu::PipelineLayout> {
         let layout = wgpu::Device::create_pipeline_layout(self, desc);
         #[cfg(native_pinned_metal)]
-        if let Some(preparation) = self.metal_preparation() {
-            return preparation.layout(layout, desc);
+        let input = if let Some(preparation) = self.metal_preparation() {
+            preparation.layout(layout, desc)
+        } else {
+            PipelineInput::raw(layout)
+        };
+        #[cfg(not(native_pinned_metal))]
+        let input = PipelineInput::raw(layout);
+        if self.recording.strong_count() != 0
+            && let Some(data) = self.descriptors.layout(desc)
+        {
+            input.described(&self.descriptors, Descriptor::Pipeline(Arc::new(data)))
+        } else {
+            input
         }
-        PipelineInput::raw(layout)
     }
 }

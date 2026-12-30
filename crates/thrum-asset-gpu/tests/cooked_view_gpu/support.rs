@@ -143,6 +143,8 @@ pub(super) struct Observation {
     pub(super) path: CookedDrawPath,
     pub(super) secondary: Vec<(usize, CookedDrawPath)>,
     pub(super) attachment_pipelines: Option<u64>,
+    /// Includes the model finishes compiled after the first mesh becomes resident.
+    pub(super) first_draw_pipelines: Option<u64>,
     /// Foliage work and the coverage replay witness of the observed frame.
     pub(super) foliage: Option<FoliageDraws>,
     pub(super) coverage: Option<FoliageCoverage>,
@@ -346,6 +348,10 @@ impl Stage<'_> {
             main_culls: stats.main_meshlet_cull_dispatches,
             path: stats.draw_path.expect("path"),
             secondary: stats.secondary_draw_paths.clone(),
+            first_draw_pipelines: host
+                .pipeline_creation_count()
+                .zip(before)
+                .map(|(count, before)| count - before),
             attachment_pipelines,
             foliage: stats.foliage_draws.clone(),
             coverage: stats.foliage_coverage,

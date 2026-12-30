@@ -136,8 +136,8 @@ impl FoliageDetailBand {
 
     /// True if an instance with `proj_px` should be active, applying hysteresis when `was_active`.
     ///
-    /// An infinite size (a pivot within [`NEAR_RADIUS_M`] of the eye) is admitted only by a band
-    /// without a finite ceiling, such as Full; `NaN` is admitted by none.
+    /// A pivot within 5 cm of the eye gives an infinite size. Only a band without a finite
+    /// ceiling, such as Full, admits it. No band admits `NaN`.
     #[must_use]
     pub fn admits(self, proj_px: f32, was_active: bool) -> bool {
         let lo = if was_active {
@@ -287,7 +287,7 @@ pub(crate) fn foliage_cull_volume(
 /// Projected screen-space height in pixels of a crown for any perspective view matrix
 /// (including reflected mirror cameras), from the 3D radial distance between the pivot and the
 /// eye the matrix implies. Returns `f32::INFINITY`, which only a band without a finite ceiling
-/// admits, for a pivot within [`NEAR_RADIUS_M`] of the eye, and `NaN`, which no band admits,
+/// admits, for a pivot within 5 cm of the eye, and `NaN`, which no band admits,
 /// for non-finite or non-positive inputs.
 #[must_use]
 pub fn projected_height_px(

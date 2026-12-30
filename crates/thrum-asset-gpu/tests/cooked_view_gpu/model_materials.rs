@@ -202,6 +202,7 @@ fn cook(scratch: &Scratch) -> std::path::PathBuf {
 }
 
 pub(super) struct Models {
+    before_attach: Option<u64>,
     host: RenderWorld<World, Lit>,
     shot: Arc<Mutex<Shot>>,
     pub(super) stats: Arc<Mutex<thrum_asset_gpu::CookedStats>>,
@@ -268,10 +269,24 @@ impl Models {
         .expect("host");
         let assets = CookedAssets::new(config).expect("cooked");
         let stats = assets.stats();
+        let before_attach = host.pipeline_creation_count();
         host.set_scene_contribution(Box::new(assets))
             .expect("attach models");
         await_drawn(&mut host, &stats, Drawn::Any).expect("resident models");
-        Self { host, shot, stats }
+        Self {
+            before_attach,
+            host,
+            shot,
+            stats,
+        }
+    }
+
+    /// All attachments and finishes, including any learned after the first resident draw.
+    pub(super) fn pipeline_creations(&self) -> Option<u64> {
+        self.host
+            .pipeline_creation_count()
+            .zip(self.before_attach)
+            .map(|(now, then)| now - then)
     }
 
     /// Observe the borrowed models before installation, after retirement and after the

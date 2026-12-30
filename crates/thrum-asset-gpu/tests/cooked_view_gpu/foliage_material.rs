@@ -851,7 +851,7 @@ fn run_still_arms(
         };
         let mut config = CookedConfig::new(store.to_path_buf(), placements);
         config.draw_path = CookedDrawPath::Direct;
-        let cooked = CookedAssets::new(config).expect("cooked");
+        let cooked = CookedAssets::additional(config).expect("cooked");
         arms.push((cooked.stats(), cooked.material()));
         members.push(Box::new(cooked));
     }
@@ -1207,7 +1207,7 @@ pub(super) fn a_hooked_windy_cutout_keeps_its_holes_and_restarts_motion(
     let [rigid, plant] = [rigid, plant].map(|placements| {
         let mut config = CookedConfig::new(store.clone(), placements);
         config.draw_path = CookedDrawPath::Direct;
-        let cooked = CookedAssets::new(config).expect("cooked");
+        let cooked = CookedAssets::additional(config).expect("cooked");
         let handles = (cooked.stats(), cooked.material());
         members.push(Box::new(cooked));
         handles

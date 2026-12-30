@@ -263,6 +263,8 @@ fn apple_and_portable_share_one_detail_image_and_absence_costs_no_detail_upload(
         let (resident, staged) = detail_cost(&texture);
         let mut uploads = Vec::new();
         for detail in [false, true] {
+            // Compare two cold uploads so both include the common mesh and base image.
+            device.capabilities.pool().trim(0);
             let (mut host, stats) =
                 configured_host(&device, config(store.root().to_path_buf(), profile, detail));
             await_drawn(
@@ -288,6 +290,7 @@ fn apple_and_portable_share_one_detail_image_and_absence_costs_no_detail_upload(
             );
             uploads.push(stats.swaps[0].uploaded_bytes);
         }
+        eprintln!("{profile:?} without and with detail {uploads:?}, expected increase {staged}");
         assert_eq!(
             uploads[1] - uploads[0],
             staged,

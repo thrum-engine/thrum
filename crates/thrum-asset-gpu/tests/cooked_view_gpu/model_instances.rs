@@ -638,17 +638,18 @@ fn returning_to_a_scene_reuses_only_submitted_models_on_this_device() {
         let picture = scene.picture([0.0; 3], 14.0);
         assert_eq!(hue(&picture, SHUT), "red");
         assert_eq!(models.clips(0).len(), 2);
-        scene
+        let bytes = scene
             .stats
             .lock()
             .expect("stats")
             .swaps
             .last()
             .expect("swap")
-            .uploaded_bytes
+            .uploaded_bytes;
+        (bytes, scene.pipeline_creations())
     };
-    let cold = visit(&queue, &capabilities);
-    let warm = visit(&queue, &capabilities);
+    let (cold, built) = visit(&queue, &capabilities);
+    let (warm, reused) = visit(&queue, &capabilities);
     let (_device, other, next) = gpu
         .fresh_adapter()
         .device_with_hardware(
@@ -658,8 +659,14 @@ fn returning_to_a_scene_reuses_only_submitted_models_on_this_device() {
             &[],
         )
         .expect("independent device");
-    let replaced = visit(&other, &next);
+    let (replaced, rebuilt) = visit(&other, &next);
     eprintln!("scene uploads in bytes: cold {cold}, warm {warm}, new device {replaced}");
+    eprintln!("scene pipelines on cold, warm, new device {built:?}, {reused:?}, {rebuilt:?}");
+    if cfg!(feature = "draw-probe") {
+        assert!(built.is_some_and(|count| count > 0));
+        assert_eq!(reused, Some(0));
+        assert_eq!(rebuilt, built);
+    }
     assert!(cold > 0);
     assert_eq!(warm, 0);
     assert_eq!(replaced, cold);

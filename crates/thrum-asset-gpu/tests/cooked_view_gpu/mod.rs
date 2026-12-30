@@ -1,6 +1,7 @@
 //! Actual resident cooked meshlets in a requested slot and an ordinary main view.
 mod foliage_casters;
 mod foliage_material;
+mod hot;
 mod material_occlusion;
 mod material_reload;
 mod model_instances;
@@ -120,6 +121,8 @@ fn prove_path(
         too_small.pixels.iter().all(|pixel| pixel[4] == 0.0),
         path == CookedDrawPath::Indirect
     );
+    // Keep the cold creation count independent of the preceding scene visits.
+    caps.pool().trim(0);
     let no_slot = fixture.draw(&camera, 32, Witness::Main);
     let idle = fixture.draw(&camera, 32, Witness::Idle);
     assert_eq!(no_slot.pixels, idle.pixels);

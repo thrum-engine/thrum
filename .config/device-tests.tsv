@@ -17,6 +17,7 @@ thrum-asset-gpu::it	cooked_view_gpu::a_cooked_view_matches_the_ordinary_camera_d
 thrum-asset-gpu::it	cooked_view_gpu::a_cooked_view_matches_the_ordinary_camera_drawn_indirectly	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
 thrum-asset-gpu::it	cooked_view_gpu::foliage_casters::wind_expanded_selection_keeps_off_screen_shadows_and_edge_tips	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
 thrum-asset-gpu::it	cooked_view_gpu::foliage_keeps_both_faces_lit_through_edge_on	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
+thrum-asset-gpu::it	cooked_view_gpu::hot::the_same_cooked_draw_reuses_its_pipelines_across_scenes	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
 thrum-asset-gpu::it	cooked_view_gpu::maps_fallback::first_submission_keeps_the_ordered_members_resident_maps_receiver	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
 thrum-asset-gpu::it	cooked_view_gpu::material_reload::a_burst_during_a_compile_draws_the_newest_hook_direct	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
 thrum-asset-gpu::it	cooked_view_gpu::material_reload::a_burst_during_a_compile_draws_the_newest_hook_indirect	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
@@ -206,6 +207,7 @@ thrum-render	atmosphere::tests::portable_lut_graph_renders_live_sun_and_rejects_
 thrum-render	binding::tests::a_device_accepts_a_layout_of_every_portable_kind	feature:thrum-render:creation-counters, workspace
 thrum-render	contribution::list::tests::every_hook_reaches_a_member_behind_the_list	feature:thrum-render:creation-counters, workspace
 thrum-render	contribution::list::tests::new_generation_rebuilds_every_member_even_after_a_post	feature:thrum-render:creation-counters, workspace
+thrum-render	device::reuse::tests::gpu_only_identical_submitted_programs_survive_scene_changes	feature:thrum-render:creation-counters, workspace
 thrum-render	features::metalfx::tests::same_sized_player_views_must_not_share_a_temporal_scaler	workspace
 thrum-render	runtime::tests::changing_mapping_at_a_fixed_world_source_reextracts_and_uploads_the_new_rows	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::a_missing_surface_binding_has_one_drop_and_one_scene_commit_on_both_routes	feature:thrum-render:creation-counters, workspace
