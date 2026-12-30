@@ -125,7 +125,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 self.active.slots.clear();
                 self.active.retired_slots.clear();
                 self.discard_split();
-                self.making_up.by = None;
+                self.making_up.discard();
                 Some(inputs)
             }
         };
@@ -226,7 +226,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.presenter = next.presenter;
         self.presenter_generation += 1;
         self.surface_output_policy = next.surface_output_policy;
-        self.making_up.by = None;
+        self.making_up.discard();
         self.scene = next.scene;
         self.source = next.source;
         self.extractor = next.extractor;

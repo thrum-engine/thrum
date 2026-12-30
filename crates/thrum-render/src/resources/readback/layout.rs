@@ -1,6 +1,9 @@
 //! Copy format, row pitch and storage shared by every colour and depth capture.
 
-use crate::{error::RenderError, records::EXPOSURE_SAMPLE_BYTES};
+use crate::{
+    error::{RenderError, frame::FrameError},
+    records::EXPOSURE_SAMPLE_BYTES,
+};
 
 /// Prepared engine texture copied by the submitted-image tap.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -104,5 +107,50 @@ impl CaptureLayout {
     pub(crate) fn staging_bytes(self) -> u64 {
         // The aligned pitch is a u32. Even the largest pitch and height leave room for the sample.
         u64::from(self.row_bytes) * u64::from(self.extent[1]) + EXPOSURE_SAMPLE_BYTES
+    }
+}
+
+/// Operational capture working-set policy, validated before allocation.
+#[derive(Clone, Copy, Debug)]
+pub struct CaptureLimits {
+    /// Concurrent generation-bound GPU readbacks across the session.
+    pub staging_slots: usize,
+    /// Reusable tightly packed CPU image leases, including the writer queue.
+    pub cpu_buffers: usize,
+    /// Maximum combined staging and CPU pixel bytes for this session.
+    pub byte_allowance: u64,
+}
+
+impl Default for CaptureLimits {
+    fn default() -> Self {
+        Self {
+            staging_slots: 3,
+            cpu_buffers: 8,
+            // The default ring also fits a 1080p RGBA16Float drawable.
+            byte_allowance: 256 * 1024 * 1024,
+        }
+    }
+}
+
+impl CaptureLimits {
+    pub(crate) fn validate(
+        self,
+        extent: [u32; 2],
+        source: CaptureSource,
+    ) -> Result<(), FrameError> {
+        let (staging_bytes, cpu_bytes) = source.buffer_bytes(extent);
+        let bytes = staging_bytes
+            .checked_mul(self.staging_slots as u64)
+            .zip(cpu_bytes.checked_mul(self.cpu_buffers as u64))
+            .and_then(|(a, b)| a.checked_add(b));
+        if self.staging_slots == 0
+            || self.cpu_buffers == 0
+            || bytes.is_none_or(|bytes| bytes > self.byte_allowance)
+        {
+            return Err(FrameError::InvalidState(
+                "capture pixel-byte allowance exhausted",
+            ));
+        }
+        Ok(())
     }
 }

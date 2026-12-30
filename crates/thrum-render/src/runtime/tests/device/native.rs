@@ -113,14 +113,14 @@ async fn sequence(
                 .skip();
         }
         if tick == 4 {
-            let flushes = super::super::super::tokens::staging_flush::attempts();
+            let flushes = super::super::super::submission::staging_flush::attempts();
             host.advance(Duration::ZERO)
                 .expect("background advance")
                 .encode_scene()
                 .expect("native background recording")
                 .cancel_background();
             assert_eq!(
-                super::super::super::tokens::staging_flush::attempts(),
+                super::super::super::submission::staging_flush::attempts(),
                 flushes,
                 "no background queue flush"
             );
@@ -249,14 +249,14 @@ async fn assert_native_recording_refused(test_gpu: &thrum_test_support::Gpu) {
             .as_ref()
             .unwrap(),
     );
-    let flushes = super::super::super::tokens::staging_flush::attempts();
+    let flushes = super::super::super::submission::staging_flush::attempts();
     let lost0 = host0.device.clone();
     let advanced0 = host0.advance(Duration::ZERO).unwrap();
     lost0.destroy();
     let encoded0 = advanced0.encode_scene().unwrap();
     encoded0.abandon_lost_device();
     assert_eq!(
-        super::super::super::tokens::staging_flush::attempts(),
+        super::super::super::submission::staging_flush::attempts(),
         flushes,
         "lost-device abandon must not flush staging"
     );
@@ -336,14 +336,14 @@ async fn assert_native_recording_refused(test_gpu: &thrum_test_support::Gpu) {
         "healthy submission must validate history"
     );
 
-    let flushes = super::super::super::tokens::staging_flush::attempts();
+    let flushes = super::super::super::submission::staging_flush::attempts();
     let lost1 = host1.device.clone();
     let advanced1 = host1.advance(Duration::ZERO).unwrap();
     lost1.destroy();
     let encoded1 = advanced1.encode_scene().unwrap();
     encoded1.abandon_lost_device();
     assert_eq!(
-        super::super::super::tokens::staging_flush::attempts(),
+        super::super::super::submission::staging_flush::attempts(),
         flushes
     );
     assert_eq!(
@@ -488,7 +488,7 @@ fn metal_native_submission_failure_loss_native_recording_refused_and_extent_repl
             prior
         );
         assert_eq!(owner.native_witness_report().unwrap().discarded, 1);
-        let flushes = super::super::super::tokens::staging_flush::attempts();
+        let flushes = super::super::super::submission::staging_flush::attempts();
         let inputs = owner.device_prepare_inputs().unwrap();
         let lost_device = owner.device.clone();
         let encoded = owner
@@ -499,7 +499,7 @@ fn metal_native_submission_failure_loss_native_recording_refused_and_extent_repl
         lost_device.destroy();
         encoded.abandon_lost_device();
         assert_eq!(
-            super::super::super::tokens::staging_flush::attempts(),
+            super::super::super::submission::staging_flush::attempts(),
             flushes
         );
         assert_eq!(owner.native_witness_report().unwrap().discarded, 2);

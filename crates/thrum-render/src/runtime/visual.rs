@@ -3,7 +3,10 @@
 use super::{
     FrameError,
     creation::{CreationPhase, Detached},
-    preparation::{self, PreparedScene, prepare_scene},
+};
+use crate::runtime_host::{
+    prepare::{self, PreparedScene, prepare_scene},
+    targets,
 };
 use crate::{
     capabilities::DeviceContext,
@@ -23,7 +26,7 @@ pub struct VisualPrepareInputs {
     pub(super) capabilities: DeviceContext,
     pub(super) scene: SyntheticScene,
     pub(super) retained_ray_meshes: Option<RetainedRayMeshes>,
-    pub(super) destination: preparation::Destination,
+    pub(super) destination: targets::Destination,
     pub(super) contribution_passes: ContributionPasses,
     pub(super) contribution_owners: crate::timing::ContributionOwners,
     pub(super) effect_graph: crate::contribution::EffectGraph,
@@ -70,16 +73,15 @@ impl VisualPrepareInputs {
         let region = self
             .creations
             .region(CreationPhase::Transition, "prepare-visual");
-        let admission = preparation::contribution_admission(
+        let admission = prepare::contribution_admission(
             self.scene.ray_admission(&self.capabilities),
             self.refuses_rays,
         );
         let failed = |error: &FrameError| self.capabilities.rays_failed(error);
         let (scene, presenter) =
-            preparation::prepare_3d_transition(admission, failed, async |selection| {
-                preparation::validate_attempt(&self.capabilities, selection, async || {
-                    let (passes, owners, graph) = if preparation::is_candidate_transition(selection)
-                    {
+            prepare::prepare_3d_transition(admission, failed, async |selection| {
+                prepare::validate_attempt(&self.capabilities, selection, async || {
+                    let (passes, owners, graph) = if prepare::is_candidate_transition(selection) {
                         (
                             ContributionPasses::default(),
                             crate::timing::ContributionOwners::default(),
@@ -100,7 +102,7 @@ impl VisualPrepareInputs {
                         exposure,
                         self.render_extent,
                         if surface_profile.is_some() {
-                            preparation::Destination::surface(true)
+                            targets::Destination::surface(true)
                         } else {
                             self.destination
                         },

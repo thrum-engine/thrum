@@ -136,12 +136,12 @@ mod view_uniform;
 pub use crate::render_config::display::MetalFxProbe;
 pub use crate::render_config::display::{DisplayOverlay, Reconstruction, SdrToneMap};
 pub(crate) use crate::resources::native::NativeFrame;
+pub use crate::resources::native::witness::{NativeWitness, NativeWitnessReport};
 use crate::resources::native::{NativeBinding, NativeProvider};
 pub use crate::resources::native::{
     NativeOutcome, NativeProviderReport, NativeSegment, NativeTwinSelection, TwinReason,
 };
 pub use crate::resources::readback::{CaptureSource, DepthPlane, PixelReadback, SurfacePoint};
-pub use native_witness::{NativeWitness, NativeWitnessReport};
 pub use temporal::TEMPORAL_WITNESS_JSON;
 pub use view::JITTER_FRAMES;
 

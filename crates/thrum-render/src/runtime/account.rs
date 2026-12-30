@@ -221,9 +221,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     #[must_use]
     pub fn memory(&self) -> Vec<crate::memory::MemoryHeld> {
         let mut targets = self.target_tally(false);
-        if let Some(between) = &self.making_up.by {
-            between.tally(&mut targets);
-        }
+        self.making_up.tally(&mut targets);
         // MetalFX keeps its history inside the framework.
         let scene = self.prepared.three_d();
         let hidden = scene
@@ -395,5 +393,19 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     #[cfg(feature = "creation-counters")]
     pub fn retired_creation_report(&self) -> Option<&CreationReport> {
         self.retired_creations.as_ref()
+    }
+}
+
+impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
+    /// Whether the running scene draws `part`, or why it does not.
+    ///
+    /// # Errors
+    /// Returns the reason in words.
+    pub fn draws_part(&self, part: super::PicturePart) -> Result<(), &'static str> {
+        let renderer = self
+            .prepared
+            .three_d()
+            .ok_or("a 2D scene has no such part")?;
+        part.drawn(&self.scene, renderer)
     }
 }

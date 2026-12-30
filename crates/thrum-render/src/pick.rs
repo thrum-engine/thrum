@@ -15,6 +15,7 @@ use std::sync::Arc;
 /// The most things in front of one another that a pick draws alone, the nearest first.
 pub const MOST_LAYERS: usize = 64;
 
+pub(crate) mod desk;
 pub(crate) mod probe;
 pub(crate) mod taken;
 

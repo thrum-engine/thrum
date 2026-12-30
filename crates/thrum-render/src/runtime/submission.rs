@@ -53,6 +53,14 @@ impl SubmissionGate {
         self.permitted().then(|| queue.submit(work))
     }
 
+    /// Queue writes still need a submission after an abandoned recording, as long as
+    /// the device still holds permission to submit.
+    pub(super) fn flush_staging(&self, queue: &wgpu::Queue) {
+        if self.permitted() {
+            staging_flush::flush(queue);
+        }
+    }
+
     pub(super) fn capture(
         &self,
         queue: &wgpu::Queue,
@@ -158,5 +166,31 @@ mod probes {
         pub(in crate::runtime) fn release(&mut self, completed: Vec<Arc<AtomicBool>>) {
             self.outstanding = completed;
         }
+    }
+}
+
+#[cfg(not(test))]
+pub(super) mod staging_flush {
+    pub(super) fn flush(queue: &wgpu::Queue) {
+        queue.submit([]);
+    }
+}
+
+#[cfg(test)]
+pub(super) mod staging_flush {
+    use std::cell::Cell;
+
+    thread_local! {
+        static ATTEMPTS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(in crate::runtime) fn attempts() -> u64 {
+        ATTEMPTS.get()
+    }
+
+    pub(super) fn flush(queue: &wgpu::Queue) {
+        // Count the attempt before wgpu can silently discard a lost-device submit.
+        ATTEMPTS.set(ATTEMPTS.get() + 1);
+        queue.submit([]);
     }
 }

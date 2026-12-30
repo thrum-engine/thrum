@@ -309,7 +309,7 @@ fn metal_native_rejection_is_exact_twin_and_completion_error_requires_rebuild() 
         }
         .encode_scene()
         .unwrap();
-        let flushes = crate::runtime::tokens::staging_flush::attempts();
+        let flushes = crate::runtime::submission::staging_flush::attempts();
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,
@@ -318,7 +318,7 @@ fn metal_native_rejection_is_exact_twin_and_completion_error_requires_rebuild() 
             .unwrap();
         held.skip();
         assert_eq!(
-            crate::runtime::tokens::staging_flush::attempts(),
+            crate::runtime::submission::staging_flush::attempts(),
             flushes,
             "a candidate discarded after a prior native error must abandon staging without an empty submit"
         );

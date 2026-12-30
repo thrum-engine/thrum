@@ -3,8 +3,8 @@
 use super::{
     DriveReport, FrameError, FrameSample, FrameTarget, FrameWorld, Instant, PreparedRenderer,
     PreparedSample, RenderWorld, SceneSource, SubmitFrame, SurfacePresenter, duration_ns_u32,
-    preparation,
 };
+use crate::runtime_host::{prepare, targets};
 use crate::{
     capabilities::{ShadowSelection, culling::CullMode},
     contribution::{EffectTime, FeatureEntry, SpriteContributionSurface},
@@ -33,9 +33,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let _region = self
             .creations
             .region(super::creation::CreationPhase::Recovery, "scene-replace");
-        let prepared_interface =
-            super::prepare_interface(&capabilities, &self.queue, interface.as_ref()).await?;
-        let mut gpu = preparation::prepare_sprites(
+        let prepared_interface = crate::sprite::interface::PreparedInterface::prepare_optional(
+            &capabilities,
+            &self.queue,
+            interface.as_ref(),
+        )
+        .await?;
+        let mut gpu = prepare::prepare_sprites(
             &capabilities,
             &self.queue,
             sprites,
@@ -46,7 +50,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 .map(crate::sprite::interface::PreparedInterface::inputs),
         )
         .await?;
-        preparation::bind_presenter(&gpu.prepared, &mut gpu.slots, self.presenter.as_ref())?;
+        targets::bind_presenter(&gpu.prepared, &mut gpu.slots, self.presenter.as_ref())?;
         self.active
             .retired_slots
             .extend(std::mem::replace(&mut self.active.slots, gpu.slots));
@@ -101,7 +105,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             std::mem::replace(&mut prepared.contribution_passes, contribution.passes()),
             std::mem::replace(&mut prepared.contribution_owners, owners),
         );
-        let slots = preparation::prepare_capture_slots(
+        let slots = targets::prepare_capture_slots(
             &self.prepared,
             &self.queue,
             self.active.render_extent,
@@ -109,7 +113,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             self.active.slots[0].target.capture_source(),
         )
         .and_then(|mut slots| {
-            preparation::bind_presenter(&self.prepared, &mut slots, self.presenter.as_ref())?;
+            targets::bind_presenter(&self.prepared, &mut slots, self.presenter.as_ref())?;
             Ok(slots)
         });
         match slots {

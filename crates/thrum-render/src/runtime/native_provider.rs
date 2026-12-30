@@ -1,8 +1,8 @@
 //! Coordinator admission and reporting for the optional native provider.
 use super::{FrameError, FrameSlot, FrameWorld, RenderWorld, SceneSource};
 use crate::{
+    resources::native::witness::NativeWitnessReport,
     resources::native::{NativeFrame, NativeOutcome, NativeProviderReport},
-    synthetic::NativeWitnessReport,
 };
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {

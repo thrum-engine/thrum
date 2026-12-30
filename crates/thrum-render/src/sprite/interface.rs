@@ -12,7 +12,8 @@ use super::{
 use crate::{
     capabilities::DeviceContext,
     command_recording::Instant,
-    error::RenderError,
+    device::creation::CreationPhase,
+    error::{RenderError, frame::FrameError},
     graph::{
         Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, PassBody, PassScope,
         PipelineKey, ResourceDescriptor, ResourceId, ResourceScope,
@@ -140,6 +141,25 @@ pub(crate) struct PreparedInterface {
 }
 
 impl PreparedInterface {
+    pub(crate) async fn prepare_optional(
+        capabilities: &DeviceContext,
+        queue: &wgpu::Queue,
+        config: Option<&InterfaceConfig>,
+    ) -> Result<Option<Box<Self>>, FrameError> {
+        let Some(config) = config else {
+            return Ok(None);
+        };
+        let _region = capabilities
+            .site()
+            .ledger()
+            .region(CreationPhase::Build, "interface");
+        Self::prepare(capabilities, queue, config)
+            .await
+            .map(Box::new)
+            .map(Some)
+            .map_err(|error| FrameError::gpu("interface preparation", error))
+    }
+
     pub(crate) async fn prepare(
         capabilities: &DeviceContext,
         queue: &wgpu::Queue,

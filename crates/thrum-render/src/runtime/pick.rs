@@ -5,38 +5,20 @@ use crate::{
     contribution::FeatureEntry,
     error::RenderError,
     extract::SourceTick,
-    pick::{
-        PickAsk, Picked, Thing, across,
-        probe::{Probes, Scratch},
-        taken::Taken,
-    },
+    pick::{PickAsk, Picked, Thing, across, taken::Taken},
 };
-
-/// Pictures that a pick's private textures outlive the last question by.
-const KEEP: u32 = 120;
-
-/// Where questions wait, are recorded and come back. It is empty until somebody asks.
-#[derive(Default)]
-pub(super) struct Desk {
-    pub(super) asked: Option<PickAsk>,
-    pub(super) flying: Option<Box<Taken>>,
-    landed: Option<Result<Picked, RenderError>>,
-    pub(super) scratch: Vec<Scratch>,
-    generation: u64,
-    idle: u32,
-}
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Ask what draws a pixel of the next picture. A later question replaces one that no picture
     /// has answered yet.
     pub fn ask_pick(&mut self, ask: PickAsk) {
-        self.active.pick.asked = Some(ask);
+        self.active.pick.ask(ask);
     }
 
     /// The answer to the last question, once it is back from the GPU.
     pub fn take_pick(&mut self) -> Option<Result<Picked, RenderError>> {
         self.land_pick();
-        self.active.pick.landed.take()
+        self.active.pick.take()
     }
 
     /// The box in pixels that a thing fills on the last picture of its size, if it was drawn.
@@ -65,36 +47,23 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     /// Give a finished pick to whoever asked.
     pub(super) fn land_pick(&mut self) {
-        let Some(taken) = &mut self.active.pick.flying else {
+        let Some(landed) = self.active.pick.collect() else {
             return;
         };
-        let Some(bytes) = taken.landing.take() else {
-            return;
-        };
-        let taken = self
-            .active
-            .pick
-            .flying
-            .take()
-            .expect("a pick is on its way");
-        let answer = bytes
-            .map_err(|()| RenderError::Readback)
-            .map(|bytes| taken.answer(&bytes))
-            .map(|mut picked| {
-                self.box_solids(&mut picked, taken.view_proj);
-                picked.hold_pixel();
-                picked
-            });
-        if let Some(answer) = self.source.picked(taken.ask.id, answer) {
-            self.active.pick.landed = Some(answer);
+        let answer = landed.result.map(|mut picked| {
+            if landed.solids {
+                self.box_solids(&mut picked);
+            }
+            picked.hold_pixel();
+            picked
+        });
+        if let Some(answer) = self.source.picked(landed.id, answer) {
+            self.active.pick.deliver(answer);
         }
     }
 
     /// The solid thing of a 3D picture is only known now, so its box is found last.
-    fn box_solids(&self, picked: &mut Picked, view_proj: Option<[[f32; 4]; 4]>) {
-        if view_proj.is_none() {
-            return;
-        }
+    fn box_solids(&self, picked: &mut Picked) {
         for index in 0..picked.things.len() {
             if picked.things[index].bounds.is_none() {
                 let found = self.thing_box(&picked.things[index].thing, picked.extent);
@@ -106,30 +75,21 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Record a pick over the frame that was just submitted, when somebody asked for one.
     pub(super) fn record_pick(&mut self, slot: usize, source: SourceTick, submission: u64) {
         self.land_pick();
-        if self.active.pick.flying.is_some() || !self.gate.permitted() {
+        if self.active.pick.busy() || !self.gate.permitted() {
             return;
         }
         let Some(ask) = self
-            .source
-            .pick_asked()
-            .or_else(|| self.active.pick.asked.take())
+            .active
+            .pick
+            .next(self.source.pick_asked(), self.generation)
         else {
-            self.active.pick.idle = self.active.pick.idle.saturating_add(1);
-            if self.active.pick.idle > KEEP {
-                self.active.pick.scratch = Vec::new();
-            }
             return;
         };
-        self.active.pick.idle = 0;
-        if self.active.pick.generation != self.generation {
-            self.active.pick.generation = self.generation;
-            self.active.pick.scratch = Vec::new();
-        }
         match self.record_ask(slot, ask, source, submission) {
-            Ok(taken) => self.active.pick.flying = Some(Box::new(taken)),
+            Ok(taken) => self.active.pick.submitted(taken),
             Err(error) => {
                 if let Some(answer) = self.source.picked(ask.id, Err(error)) {
-                    self.active.pick.landed = Some(answer);
+                    self.active.pick.deliver(answer);
                 }
             }
         }
@@ -161,7 +121,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("pick"),
             });
-        let mut probes = Probes::new(&self.device, &mut encoder, &mut self.active.pick.scratch);
+        let mut probes = self.active.pick.probes(&self.device, &mut encoder);
         let mut cut = false;
         if let Some(interface) = &self.active.interface
             && let Some(over) = interface.drawn_extent()

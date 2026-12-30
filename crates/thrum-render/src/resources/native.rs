@@ -6,6 +6,7 @@ use crate::{
 use std::sync::Arc;
 
 mod segment;
+pub(crate) mod witness;
 pub(crate) use segment::{
     NativeBinding, NativeFrame, NativeFrameValues, NativePolicy, NativePreparation, NativeState,
     PreparedProvider,

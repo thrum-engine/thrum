@@ -14,7 +14,7 @@ atmosphere sky view
   buffer 16 bytes, imported, to atmosphere aerial perspective
   texture 192x108 Rgba16Float, persistent undefined on entry (retained/imported/history), to synthetic forward opaque
 atmosphere diffuse irradiance
-  buffer 160 bytes, imported, to synthetic forward opaque
+  buffer 320 bytes, imported, to synthetic forward opaque
 atmosphere aerial perspective
   texture 32x32 34 layers Rgba16Float, persistent undefined on entry (transient descriptor requires one layer and mip), to synthetic forward opaque
   texture 32x32 34 layers Rgba16Float, persistent undefined on entry (transient descriptor requires one layer and mip), to synthetic forward opaque
@@ -77,7 +77,7 @@ synthetic Sun horizon heights
   buffer 112 bytes, imported, here only
 synthetic Sun air shadow heights
   buffer 64 bytes, imported, to synthetic forward opaque
-  buffer 1168 bytes, imported, here only
+  buffer 1008 bytes, imported, here only
   texture 512x512 Rg32Float, persistent (retained/imported/history), to synthetic forward opaque
 camera visibility
   buffer 240 bytes, imported, to synthetic forward opaque
@@ -93,7 +93,7 @@ synthetic forward opaque
   buffer 80 bytes, history, here only
   buffer 144 bytes, imported, here only
   buffer 208 bytes, imported, here only
-  buffer 1168 bytes, imported, here only
+  buffer 1008 bytes, imported, here only
   buffer 64 bytes, imported, here only
   buffer 8 bytes, imported, here only
   buffer 4 bytes, imported, here only

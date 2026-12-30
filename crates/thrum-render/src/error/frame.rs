@@ -110,6 +110,14 @@ impl std::error::Error for FrameError {
 }
 
 impl FrameError {
+    pub(crate) fn contribution_diagnostic(&self) -> String {
+        match self {
+            Self::Scene(message) | Self::ContributionDeviceLimit(message) => message.clone(),
+            Self::Gpu { operation, error } => format!("{operation}: {error}"),
+            _ => self.to_string(),
+        }
+    }
+
     /// A GPU-facing operation failed with a typed source.
     pub fn gpu(operation: &'static str, error: impl Into<crate::error::FrameGpuError>) -> Self {
         Self::Gpu {

@@ -1,6 +1,8 @@
 //! The parts of a 3D picture that a tool can ask about one at a time.
 
-use super::{FrameWorld, RenderWorld, SceneSource};
+use crate::synthetic::{PreparedSynthetic, SyntheticScene};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod changes;
 use crate::capabilities::{AmbientOcclusionRequest, GlobalIlluminationRequest, ReflectionsRequest};
 
 /// A part of a 3D picture that can be left out of a running scene.
@@ -45,34 +47,31 @@ impl PicturePart {
     }
 }
 
-impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
-    /// Whether the running scene draws `part`, or why it does not.
-    ///
-    /// # Errors
-    /// Returns the reason in words.
-    pub fn draws_part(&self, part: PicturePart) -> Result<(), &'static str> {
-        if self.prepared.three_d().is_none() {
-            return Err("a 2D scene has no such part");
-        }
-        let (asked, drawn) = match part {
-            PicturePart::SunShadows => (self.scene.sun_shadows, true),
+impl PicturePart {
+    pub(crate) fn drawn(
+        self,
+        recipe: &SyntheticScene,
+        renderer: &PreparedSynthetic,
+    ) -> Result<(), &'static str> {
+        let (asked, drawn) = match self {
+            PicturePart::SunShadows => (recipe.sun_shadows, true),
             PicturePart::ContactShading => (
-                self.scene.ambient_occlusion != AmbientOcclusionRequest::Off,
-                self.ambient_occlusion_selection().method.is_some(),
+                recipe.ambient_occlusion != AmbientOcclusionRequest::Off,
+                renderer.ambient_occlusion_selection().method.is_some(),
             ),
             PicturePart::BouncedLight => (
-                self.scene.global_illumination != GlobalIlluminationRequest::Off,
-                self.global_illumination_selection().method.is_some(),
+                recipe.global_illumination != GlobalIlluminationRequest::Off,
+                renderer.global_illumination_selection().method.is_some(),
             ),
             PicturePart::Reflections => (
-                self.scene.reflections != ReflectionsRequest::Off,
-                self.reflections_selection().method.is_some(),
+                recipe.reflections != ReflectionsRequest::Off,
+                renderer.reflections_selection().method.is_some(),
             ),
             PicturePart::LampShadows => (
-                self.scene.lamp_shadows,
-                self.shadow_selection().lamps.is_some(),
+                recipe.lamp_shadows,
+                renderer.shadow_selection().lamps.is_some(),
             ),
-            PicturePart::Bloom => (self.camera_chain_selection().bloom, true),
+            PicturePart::Bloom => (renderer.camera_chain_selection().bloom, true),
         };
         match (asked, drawn) {
             (true, true) => Ok(()),

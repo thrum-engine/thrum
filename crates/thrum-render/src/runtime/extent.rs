@@ -1,166 +1,19 @@
-//! Coherent target-ring and surface transitions on the render owner.
+//! Validate, configure and install a generation between completed frames.
+//! The builder receives snapshots, and cannot enter the running scheduler.
 
 use super::{
     FrameError, FrameOutput, FrameWorld, RenderWorld, SceneSource, creation::CreationPhase,
-    preparation,
 };
-use crate::resources::presentation::SurfacePresenter;
+use crate::{resources::presentation::SurfacePresenter, runtime_host::targets};
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
+pub(super) mod detached;
+#[cfg(not(target_arch = "wasm32"))]
 use {
-    super::{
-        FrameSlot,
-        creation::Ledger,
-        submitted_capture::{Tap, TapSpec},
-    },
-    crate::{
-        contribution::{ExtentResizeJob, SecondaryResize, SecondaryViewSlot},
-        resources::presentation::PresenterInputs,
-        resources::readback::CaptureSource,
-        synthetic::secondary::SecondarySet,
-    },
-    std::sync::atomic::{AtomicBool, Ordering},
+    self::detached::{ExtentPrepareInputs, PreparedExtent},
+    super::FrameSlot,
+    crate::runtime_host::prepare,
 };
-
-/// Detached preparation for a new render and output extent. The inputs
-/// retain handles to the current device's pipelines and extent-independent
-/// resources, and own no world, queue submission state or surface.
-#[cfg(not(target_arch = "wasm32"))]
-pub struct ExtentPrepareInputs {
-    extent: [u32; 2],
-    output: Option<FrameOutput>,
-    format: wgpu::TextureFormat,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    creations: Ledger,
-    targets: preparation::TargetPreparation,
-    presenter: PresenterInputs,
-    owner: Arc<()>,
-    generation: u64,
-    source: CaptureSource,
-    capture: Option<TapSpec>,
-    capture_owner: Option<Arc<()>>,
-    contribution: Option<(Option<Vec<[u32; 2]>>, ExtentResizeJob)>,
-}
-
-/// A fully bound generation that can be taken after the surface configures.
-#[cfg(not(target_arch = "wasm32"))]
-pub struct PreparedExtent {
-    capture: Option<Tap>,
-    capture_owner: Option<Arc<()>>,
-    contribution: Option<(Option<SecondarySet>, SecondaryResize)>,
-    extent: [u32; 2],
-    output: Option<FrameOutput>,
-    slots: Vec<FrameSlot>,
-    presenter: SurfacePresenter,
-    owner: Arc<()>,
-    generation: u64,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl ExtentPrepareInputs {
-    /// Build entirely on the preparation thread. Cancellation discards the
-    /// detached resources there while the host may keep presenting.
-    /// # Errors
-    /// Returns a preparation, allocation or validation fault for this request.
-    pub fn build(mut self, cancel: &AtomicBool) -> Result<Option<PreparedExtent>, FrameError> {
-        if cancel.load(Ordering::Acquire) {
-            return Ok(None);
-        }
-        let _region = self
-            .creations
-            .region(CreationPhase::GenerationBuild, "prepare scene extent");
-        let allocation = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let result = (|| {
-            let contribution = self
-                .contribution
-                .map(|(extents, job)| self.targets.resize_contribution(extents.as_deref(), job))
-                .transpose()?;
-            let presenter = self
-                .presenter
-                .prepare_format(self.extent, self.extent, self.format)
-                .map_err(|error| FrameError::gpu("scene presenter extent", error))?
-                .with_whole(self.output.is_some_and(|output| output.always_whole()));
-            self.targets = self.targets.shown_on((&presenter).into());
-            let mut slots = self.targets.prepare_slots(
-                &self.queue,
-                self.extent,
-                self.source,
-                Some(cancel),
-                None,
-            )?;
-            if cancel.load(Ordering::Acquire) {
-                return Ok(None);
-            }
-            self.targets.bind_presenter(&mut slots, &presenter)?;
-            let capture = self
-                .capture
-                .map(|spec| {
-                    let source = spec.source_for_format(Some(self.format));
-                    let extent = super::submitted_capture::capture_extent(
-                        source,
-                        &slots[0].target,
-                        Some(&presenter),
-                        None,
-                    );
-                    Tap::prepare_extent(spec, self.format, self.generation, extent)
-                })
-                .transpose()?;
-            Ok(Some(PreparedExtent {
-                capture,
-                capture_owner: self.capture_owner,
-                contribution,
-                extent: self.extent,
-                output: self.output,
-                slots,
-                presenter,
-                owner: self.owner,
-                generation: self.generation,
-            }))
-        })();
-        let validation_error = pollster::block_on(validation.pop());
-        let allocation_error = pollster::block_on(allocation.pop());
-        if cancel.load(Ordering::Acquire) {
-            return Ok(None);
-        }
-        if let Some(error) = validation_error.or(allocation_error) {
-            return Err(FrameError::gpu("extent preparation", error));
-        }
-        result
-    }
-}
-
-/// Resource and camera state of one encoded frame, without GPU readback.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct FrameExtent {
-    /// Depth, scene, motion and output resource dimensions.
-    pub attachments: [[u32; 2]; 4],
-    /// Unique graph textures per slot, including fixed-size shadow maps.
-    pub target_textures: u32,
-    /// Unpadded texture bytes per slot, excluding driver padding and buffers.
-    pub target_bytes: u64,
-    /// Matrix packed for the scene's vertex shader, column major.
-    pub view_projection: [[f32; 4]; 4],
-    /// Previous unjittered matrix, from the same submitted state used for packing.
-    pub previous_view_projection: [[f32; 4]; 4],
-    /// Presenter source grid.
-    pub source: [u32; 2],
-    /// Presenter destination grid.
-    pub destination: [u32; 2],
-    /// Viewport actually selected by the presentation recorder.
-    pub viewport: [u32; 4],
-    /// Forward-pass viewport and scissor, which share the same pixel rectangle.
-    pub forward_rect: [u32; 4],
-    /// The reconstruction provider's actual output texture, if enabled.
-    pub reconstruction: Option<[u32; 2]>,
-    /// Output grid in the prepared history validity key.
-    pub history: Option<[u32; 2]>,
-    /// Submission that this encoded token will receive on success.
-    pub submission: u64,
-    /// Presenter/target transition identity, stable between resizes.
-    pub revision: u64,
-}
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Resolved output policy for the installed generation.
@@ -247,37 +100,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 "incompatible display mode transition",
             ));
         }
-        let mut replacement = None;
-        if let (Some(scene), Some(contribution)) = (self.prepared.three_d(), &self.contribution) {
-            let slots = contribution.secondary_view_slots();
-            SecondaryViewSlot::validate(&slots, extent, self.prepared.capabilities().limits())
-                .map_err(FrameError::SecondaryView)?;
-            let extents: Vec<_> = slots.iter().map(|slot| slot.extent(extent)).collect();
-            let resize_secondary = extents.iter().copied().ne(scene.secondary_extents());
-            if contribution.needs_render_capacity(extent) {
-                let job = contribution
-                    .extent_resize_job(extent, resize_secondary)?
-                    .ok_or(FrameError::InvalidState(
-                        "missing contribution extent resize job",
-                    ))?;
-                replacement = Some((resize_secondary.then_some(extents), job));
-            } else if resize_secondary {
-                // A secondary-only resize keeps the original admission rules,
-                // including a list whose members have no private replacements.
-                let secondary =
-                    contribution
-                        .secondary_resize_job()?
-                        .ok_or(FrameError::InvalidState(
-                            "missing secondary view resize job",
-                        ))?;
-                let job: ExtentResizeJob = Box::new(move |views| {
-                    secondary(
-                        views.ok_or(FrameError::InvalidState("missing resized secondary views"))?,
-                    )
-                });
-                replacement = Some((Some(extents), job));
-            }
-        }
+        let replacement = targets::ContributionResize::for_scene(
+            &self.prepared,
+            self.contribution.as_deref(),
+            extent,
+        )?;
         Ok(ExtentPrepareInputs {
             extent,
             output: None,
@@ -285,7 +112,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             device: self.device.clone(),
             queue: self.queue.clone(),
             creations: self.creations.clone(),
-            targets: preparation::TargetPreparation::new(&self.prepared),
+            targets: targets::TargetPreparation::new(&self.prepared),
             presenter: presenter.inputs(),
             owner: Arc::clone(&self.visual_owner),
             generation: self.generation,
@@ -357,18 +184,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .extend(previous.into_iter().filter(FrameSlot::is_pending));
         self.presenter = Some(candidate.presenter);
         self.surface_output_policy = candidate.output;
-        if let (Some((views, replacement)), Some(prepared), Some(contribution)) = (
+        if let (Some(replacement), Some(prepared), Some(contribution)) = (
             candidate.contribution,
             self.prepared.three_d_mut(),
             self.contribution.as_deref_mut(),
         ) {
-            if let Some(views) = views {
-                prepared.publish_secondary_extent(views);
-            }
-            let graph = replacement.publish(contribution);
-            let owners = crate::timing::ContributionOwners::of(contribution, &graph);
-            prepared.set_contribution_owners(owners);
-            prepared.set_effect_graph(graph);
+            replacement.publish(prepared, contribution);
         }
         self.switch_capture_extent(candidate.capture);
         self.active.render_extent = candidate.extent;
@@ -430,7 +251,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             let staged = self.stage_attached_3d_transition(
                 crate::capabilities::RayStructureSelection::Enabled,
                 None,
-                preparation::TransitionInputs {
+                prepare::TransitionInputs {
                     capabilities: &capabilities,
                     queue: &queue,
                     extent,
@@ -439,7 +260,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                     exposure: scene.fallback_exposure(),
                 },
             )?;
-            let contribution_prepared = staged.contribution.is_some();
+            let contribution_prepared = staged.includes_contribution();
             if !self.commit_3d_transition(staged, current) {
                 return Ok(false);
             }
@@ -478,7 +299,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .map_err(|error| FrameError::gpu("scene presenter resize", error))?;
         let profile = presenter.profile();
         let mut slots = if self.scene_kind() == super::SceneKind::TwoD && self.is_edr() {
-            preparation::prepare_capture_slots(
+            targets::prepare_capture_slots(
                 &self.prepared,
                 &self.queue,
                 extent,
@@ -486,9 +307,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 self.sprite_capture_source_for_format(profile.format),
             )?
         } else {
-            preparation::prepare_slots(&self.prepared, &self.queue, extent, (&presenter).into())?
+            targets::prepare_slots(&self.prepared, &self.queue, extent, (&presenter).into())?
         };
-        preparation::bind_presenter(&self.prepared, &mut slots, Some(&presenter))?;
+        targets::bind_presenter(&self.prepared, &mut slots, Some(&presenter))?;
         if !current() {
             return Ok(false);
         }

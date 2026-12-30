@@ -3,7 +3,7 @@
 //! With these on, a picture is drawn beside the drawable. MetalFX makes up what lay between it and the one
 //! before, and that is shown first. The drawn one follows a refresh later, so whatever a player does is seen
 //! that much later too. The interface is laid over both and never made up.
-use super::{FrameError, FrameWorld, RenderWorld, SceneSource, SurfaceOutput};
+use crate::resources::presentation::output::SurfaceOutput;
 #[cfg(target_os = "macos")]
 mod interpolate;
 use crate::history::Drawn;
@@ -20,7 +20,7 @@ impl Between {
     pub(super) fn ready(
         _between: &mut Option<Self>,
         _device: (
-            &super::PipelineDevice,
+            &crate::device::PipelineDevice,
             &wgpu::Queue,
             &super::submission::SubmissionGate,
         ),
@@ -55,69 +55,64 @@ impl Between {
 /// Whether the player has pictures made up between those that are drawn, and what makes them.
 #[derive(Default)]
 pub(super) struct FrameInterpolator {
-    pub(super) on: bool,
-    pub(super) by: Option<Between>,
+    on: bool,
+    by: Option<Between>,
 }
 
 impl FrameInterpolator {
+    #[cfg(target_os = "macos")]
+    pub(super) fn supported(device: &wgpu::Device) -> bool {
+        interpolate::Interpolator::supported(device)
+    }
+
+    pub(super) fn enabled(&self) -> bool {
+        self.on
+    }
+
+    pub(super) fn set_enabled(&mut self, enabled: bool) {
+        self.on = enabled;
+        self.discard();
+    }
+
+    pub(super) fn discard(&mut self) {
+        self.by = None;
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        site: &crate::device::PipelineDevice,
+        queue: &wgpu::Queue,
+        gate: &super::submission::SubmissionGate,
+        surface: Option<&SurfaceOutput<'_>>,
+    ) {
+        Between::ready(&mut self.by, (site, queue, gate), surface);
+    }
+
+    pub(super) fn canvas(&self) -> Option<SurfaceOutput<'_>> {
+        self.by.as_ref().map(Between::canvas)
+    }
+
+    pub(super) fn presenter(&mut self) -> Option<&mut Between> {
+        self.by.as_mut()
+    }
+
+    pub(super) fn took(&self) -> std::time::Duration {
+        self.by
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, Between::took)
+    }
+
+    pub(super) fn tally(&self, targets: &mut crate::memory::MemoryTally) {
+        if let Some(between) = &self.by {
+            between.tally(targets);
+        }
+    }
+
     pub(super) fn in_flight_presents(&self) -> usize {
         #[cfg(target_os = "macos")]
         return usize::from(self.by.as_ref().is_some_and(Between::waits));
         #[cfg(not(target_os = "macos"))]
         usize::from(self.by.is_some())
-    }
-}
-
-impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
-    /// Whether this chip can make up a picture between two of this scene's.
-    #[cfg_attr(
-        not(target_os = "macos"),
-        expect(clippy::unused_self, reason = "only MetalFX makes a picture up")
-    )]
-    #[must_use]
-    pub fn can_make_up(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        return matches!(self.prepared, super::PreparedRenderer::ThreeD(_))
-            && interpolate::Interpolator::supported(&self.device);
-        #[cfg(not(target_os = "macos"))]
-        false
-    }
-
-    /// Whether to make up a picture between each two from now on, where the surface has more brightness than
-    /// white, as a fast display of a Mac does. A frame whose report says
-    /// [`made_up`](super::DriveReport::made_up) has put that one on its surface, and is itself still to be shown,
-    /// by [`show_drawn`](Self::show_drawn).
-    pub fn make_up(&mut self, on: bool) {
-        if on != self.making_up.on {
-            self.making_up = FrameInterpolator {
-                on: on && self.can_make_up(),
-                by: None,
-            };
-        }
-    }
-
-    /// Put the picture that the last frame drew on the surface for the refresh after the one made up.
-    /// # Errors
-    /// Refuses when no picture waits, or for a surface of another size.
-    #[cfg_attr(
-        not(target_os = "macos"),
-        expect(clippy::unused_self, reason = "only MetalFX makes a picture up")
-    )]
-    pub fn show_drawn(&mut self, surface: &SurfaceOutput<'_>) -> Result<(), FrameError> {
-        #[cfg(target_os = "macos")]
-        if let Some(between) = &mut self.making_up.by {
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            if between.show_drawn(&mut encoder, surface, self.active.interface.as_deref()) {
-                self.gate
-                    .capture(&self.queue, encoder)
-                    .map_err(FrameError::InvalidState)?;
-                return Ok(());
-            }
-        }
-        let _ = surface;
-        Err(FrameError::InvalidState("no drawn picture waits"))
     }
 }
 

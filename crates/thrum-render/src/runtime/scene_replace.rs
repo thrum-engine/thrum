@@ -2,9 +2,9 @@
 
 use super::{
     CreationPhase, ExtractReport, FrameError, FrameWorld, PreparedRenderer, RenderExtractor,
-    RenderWorld, SceneApplyReport, SceneSource, SyntheticScene, ViewDiscontinuity, preparation,
-    prepare_interface,
+    RenderWorld, SceneApplyReport, SceneSource, SyntheticScene, ViewDiscontinuity,
 };
+use crate::runtime_host::prepare;
 use std::sync::Arc;
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
@@ -32,18 +32,22 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let _region = self
             .creations
             .region(CreationPhase::Recovery, "scene-replace");
-        let prepared_interface =
-            prepare_interface(&capabilities, &self.queue, interface.as_ref()).await?;
+        let prepared_interface = crate::sprite::interface::PreparedInterface::prepare_optional(
+            &capabilities,
+            &self.queue,
+            interface.as_ref(),
+        )
+        .await?;
         let frame = self.replacement_frame(self.active.render_extent, self.visual_lighting)?;
         scene.view = frame.view;
         let extent = self.active.render_extent;
         let queue = self.queue.clone();
-        let mut gpu = preparation::prepare_3d_transition(
+        let mut gpu = prepare::prepare_3d_transition(
             scene.ray_admission(&capabilities),
             |error| capabilities.rays_failed(error),
             async |selection| {
-                preparation::validate_attempt(&capabilities, selection, async || {
-                    preparation::prepare_scene(
+                prepare::validate_attempt(&capabilities, selection, async || {
+                    prepare::prepare_scene(
                         &capabilities,
                         &queue,
                         &scene,

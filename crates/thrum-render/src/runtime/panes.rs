@@ -5,9 +5,10 @@ use super::{CaptureSource, IdleReadiness, PixelReadback, RenderViewId, SourceTic
 use super::{
     DriveReport, FrameError, FrameTarget, FrameWorld, ParkedView, PreparedRenderer, PreparedSample,
     RenderView, RenderWorld, SceneSource, SplitViews, SubmitFrame, TemporalMode, ViewDiscontinuity,
-    ViewPane, preparation,
+    ViewPane,
 };
 use crate::resources::readback::CaptureLayout;
+use crate::runtime_host::targets;
 use std::mem::swap;
 
 impl RenderView {
@@ -142,8 +143,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         if self.numbered_frame_timing
             || self.captures.accepting()
             || self.monitors.as_ref().is_some_and(|bank| bank.visible)
-            || view.pick.asked.is_some()
-            || view.pick.flying.is_some()
+            || view.pick.pending()
             || view.last_submitted_frame_id.is_none()
             || view.history_reset_pending != ViewDiscontinuity::None
             || self.upload_reset_pending
@@ -275,7 +275,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             }
             _ => Ok(crate::contribution::FeatureView::default()),
         };
-        let inputs = preparation::TargetPreparation::new(&self.prepared)
+        let inputs = targets::TargetPreparation::new(&self.prepared)
             .shown_on(self.destination().pane(extent));
         if let (Some(scene), Some(state)) = (self.prepared.three_d_mut(), camera.as_mut()) {
             scene.exchange_view(state).map_err(FrameError::Render)?;
@@ -298,7 +298,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 interface: None,
                 slots: targets,
                 retired_slots: Vec::new(),
-                pick: super::pick::Desk::default(),
+                pick: crate::pick::desk::Desk::default(),
             },
             scene: camera,
             features: features?,
@@ -321,7 +321,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         };
         let primary = pane(0)?;
         let mut ring = crate::graph::ViewGraphSlot::ring(self.prepared.capabilities().key());
-        let mut slots = preparation::TargetPreparation::new(&self.prepared)
+        let mut slots = targets::TargetPreparation::new(&self.prepared)
             .shown_on(self.destination().pane(primary.extent))
             .prepare_view(
                 &self.queue,
@@ -332,7 +332,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 &mut ring,
             )?;
         if count == 1 {
-            preparation::bind_presenter(&self.prepared, &mut slots, self.presenter.as_ref())?;
+            targets::bind_presenter(&self.prepared, &mut slots, self.presenter.as_ref())?;
             self.discard_split();
         } else {
             let mut others = Vec::with_capacity(usize::from(count - 1));

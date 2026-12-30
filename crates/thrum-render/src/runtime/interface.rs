@@ -1,26 +1,7 @@
 //! Post-display paint preparation and per-frame sampling on the render owner.
 
-use super::{CreationPhase, FrameError, FrameTarget, FrameWorld, RenderWorld, SceneSource};
-use crate::{capabilities::DeviceContext, resources::presentation::SurfacePresenter};
-
-pub(super) async fn prepare_interface(
-    capabilities: &DeviceContext,
-    queue: &wgpu::Queue,
-    config: Option<&crate::sprite::InterfaceConfig>,
-) -> Result<Option<Box<crate::sprite::interface::PreparedInterface>>, FrameError> {
-    let Some(config) = config else {
-        return Ok(None);
-    };
-    let _region = capabilities
-        .site()
-        .ledger()
-        .region(CreationPhase::Build, "interface");
-    crate::sprite::interface::PreparedInterface::prepare(capabilities, queue, config)
-        .await
-        .map(Box::new)
-        .map(Some)
-        .map_err(|error| FrameError::gpu("interface preparation", error))
-}
+use super::{FrameError, FrameTarget, FrameWorld, RenderWorld, SceneSource};
+use crate::resources::presentation::SurfacePresenter;
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     #[cfg(not(target_arch = "wasm32"))]

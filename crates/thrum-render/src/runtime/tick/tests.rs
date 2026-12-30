@@ -777,7 +777,7 @@ fn foreground_revocation_blocks_a_recorded_frame_and_keeps_history_usable() {
         crate::timestamp_permit::hold();
         f.host.set_timing_requested(true);
         for refusing in [Decision::RefuseConfirmation, Decision::AfterEncoding] {
-            let flushes = crate::runtime::tokens::staging_flush::attempts();
+            let flushes = crate::runtime::submission::staging_flush::attempts();
             let output = SurfaceOutput {
                 view: &f.drawable,
                 extent: PROFILE.extent,
@@ -795,7 +795,10 @@ fn foreground_revocation_blocks_a_recorded_frame_and_keeps_history_usable() {
             assert!(report.dropped_view && !report.submitted && !report.surface_presented);
             assert_eq!(f.host.next_submission_order, before);
             assert_eq!(f.host.pending_frames(), 0);
-            assert_eq!(crate::runtime::tokens::staging_flush::attempts(), flushes);
+            assert_eq!(
+                crate::runtime::submission::staging_flush::attempts(),
+                flushes
+            );
             assert_eq!(
                 f.host.render_view().history_reset_pending,
                 crate::runtime::ViewDiscontinuity::CameraCut
@@ -805,7 +808,7 @@ fn foreground_revocation_blocks_a_recorded_frame_and_keeps_history_usable() {
             f.finish_view();
             assert_eq!(f.host.next_submission_order, before + 1);
         }
-        let flushes = crate::runtime::tokens::staging_flush::attempts();
+        let flushes = crate::runtime::submission::staging_flush::attempts();
         let held = f
             .host
             .advance(Duration::ZERO)
@@ -814,6 +817,9 @@ fn foreground_revocation_blocks_a_recorded_frame_and_keeps_history_usable() {
             .unwrap();
         *decision.lock().unwrap() = Decision::RefuseEntry;
         drop(held);
-        assert_eq!(crate::runtime::tokens::staging_flush::attempts(), flushes);
+        assert_eq!(
+            crate::runtime::submission::staging_flush::attempts(),
+            flushes
+        );
     });
 }

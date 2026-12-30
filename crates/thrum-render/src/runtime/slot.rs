@@ -9,6 +9,7 @@ use super::{
     sample::FrameSample,
 };
 use crate::{
+    error::frame::FrameError,
     features::frame_timing::{SceneTimingLayout, validate_pass_timings},
     graph::IN_FLIGHT,
     resources::presentation::PresentationBinding,
@@ -30,7 +31,7 @@ enum SlotState {
     Resolving(FrameSample),
 }
 
-pub(super) struct FrameSlot {
+pub(crate) struct FrameSlot {
     pub(super) target: FrameTarget,
     pub(super) presentation: Option<PresentationBinding>,
     timing: FrameTimingBatch,
@@ -74,7 +75,15 @@ pub(super) struct Encoding<'a> {
 }
 
 impl FrameSlot {
-    pub(super) fn new(
+    pub(crate) fn bind(
+        &mut self,
+        bind: impl FnOnce(&mut FrameTarget) -> Result<Option<PresentationBinding>, FrameError>,
+    ) -> Result<(), FrameError> {
+        self.presentation = bind(&mut self.target)?;
+        Ok(())
+    }
+
+    pub(crate) fn new(
         target: FrameTarget,
         timing_layout: Option<SceneTimingLayout>,
         timings: GpuTimings,

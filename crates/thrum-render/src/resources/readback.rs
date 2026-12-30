@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use crate::{error::RenderError, records::EXPOSURE_SAMPLE_BYTES};
 mod layout;
 pub(crate) use layout::CaptureLayout;
-pub use layout::CaptureSource;
+pub use layout::{CaptureLimits, CaptureSource};
 mod depth_plane;
 use depth_plane::DepthReadback;
 pub(crate) use depth_plane::RasterCamera;

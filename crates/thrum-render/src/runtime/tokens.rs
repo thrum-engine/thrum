@@ -1,20 +1,9 @@
 //! Exclusive tokens for late drawable acquisition and cancellation.
 
 use super::{
-    DriveReport, FrameError, FrameWorld, Instant, RecordedScene, RenderWorld, SceneSource,
-    SurfaceOutput,
+    AdvancedFrame, DriveReport, EncodedFrame, FrameError, FrameWorld, Instant, ReadyFrame,
+    RenderWorld, SceneSource, SurfaceOutput,
 };
-use std::time::Duration;
-
-/// One admitted simulation callback awaiting optional presentation. Consuming
-/// it once keeps a delayed surface acquisition tied to the exact world step.
-pub struct AdvancedFrame<'a, W: FrameWorld, V: SceneSource<W::Page>> {
-    pub(super) host: Option<&'a mut RenderWorld<W, V>>,
-    pub(super) report: Option<DriveReport>,
-    pub(super) tick_cpu: Duration,
-    pub(super) wall_start: Instant,
-    pub(super) recovered_publication: bool,
-}
 
 impl<'a, W: FrameWorld, V: SceneSource<W::Page>> AdvancedFrame<'a, W, V> {
     /// Numbered capacity after this request's GPU poll and world advance.
@@ -201,22 +190,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> Drop for AdvancedFrame<'_, W, V> {
     fn drop(&mut self) {
         self.skip_view();
     }
-}
-
-/// The result of attempting to encode before drawable acquisition.
-/// Dropping a ready frame discards its unsubmitted encoder and timing reservations.
-pub struct EncodedFrame<'a, W: FrameWorld, V: SceneSource<W::Page>> {
-    ready: Option<ReadyFrame<'a, W, V>>,
-    report: DriveReport,
-    wall_start: Instant,
-    /// When the scene was encoded. What passes until it is submitted is the platform's wait for
-    /// the display to hand over a drawable.
-    encoded_at: Instant,
-}
-
-struct ReadyFrame<'a, W: FrameWorld, V: SceneSource<W::Page>> {
-    host: &'a mut RenderWorld<W, V>,
-    recorded: RecordedScene,
 }
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> EncodedFrame<'_, W, V> {
@@ -480,31 +453,5 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> Drop for EncodedFrame<'_, W, V> {
             // the platform's next report/tap poll, without flushing its queue.
             drop(host.flush_staged_uploads());
         }
-    }
-}
-
-#[cfg(not(test))]
-pub(super) mod staging_flush {
-    pub(in crate::runtime) fn flush(queue: &wgpu::Queue) {
-        queue.submit([]);
-    }
-}
-
-#[cfg(test)]
-pub(super) mod staging_flush {
-    use std::cell::Cell;
-
-    thread_local! {
-        static ATTEMPTS: Cell<u64> = const { Cell::new(0) };
-    }
-
-    pub(in crate::runtime) fn attempts() -> u64 {
-        ATTEMPTS.get()
-    }
-
-    pub(in crate::runtime) fn flush(queue: &wgpu::Queue) {
-        // Count the attempt before wgpu can silently discard a lost-device submit.
-        ATTEMPTS.set(ATTEMPTS.get() + 1);
-        queue.submit([]);
     }
 }

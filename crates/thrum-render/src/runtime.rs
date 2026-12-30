@@ -1,6 +1,7 @@
 //! Bounded committed-world presentation using the prepared V1 renderer.
 
 use crate::command_recording::Instant;
+use crate::runtime_host::{prepare, targets};
 use std::{sync::Arc, time::Duration};
 
 #[cfg(target_os = "macos")]
@@ -46,7 +47,7 @@ mod extent;
 #[cfg(not(target_arch = "wasm32"))]
 mod extent_transition;
 mod frame_timing;
-mod slot;
+pub(crate) mod slot;
 use slot::FrameSlot;
 mod monitors;
 mod panes;
@@ -59,7 +60,6 @@ mod interface;
 #[cfg(not(target_arch = "wasm32"))]
 mod leave_out;
 mod pick;
-mod picture_part;
 pub use crate::device::PipelineInput;
 pub use crate::error::frame::{DriveReport, FrameError, SurfaceFault};
 pub use crate::monitor::TemporalMode;
@@ -67,9 +67,9 @@ pub use crate::resources::materials::MaterialRows;
 pub use crate::resources::presentation::output::{FrameConfig, SceneKind, SurfaceOutput, ViewPane};
 mod sample;
 pub use crate::runtime_host::input::{SceneFrame, SceneSource, SpriteSceneRequests};
-use interface::prepare_interface;
-pub use picture_part::PicturePart;
-pub use sample::{FrameOutput, FrameSample, GovernorFrame, SubmittedFrameClock};
+
+pub use crate::runtime_host::picture::PicturePart;
+pub use sample::{FrameExtent, FrameOutput, FrameSample, GovernorFrame, SubmittedFrameClock};
 mod capture;
 mod native_provider;
 mod preparation;
@@ -91,6 +91,7 @@ mod visual;
 mod world;
 pub use crate::command_recording::PICTURE_ENCODERS;
 pub use crate::device::{ComputePipeline, PipelineDevice, RenderPipeline};
+pub use crate::resources::readback::CaptureLimits;
 #[cfg(not(feature = "creation-counters"))]
 use creation::CreationPhase;
 pub use creation::CreationRegion;
@@ -100,19 +101,18 @@ pub use creation::{
     NativeCreationRow, NativeSites, PipelineKind, PipelineRow,
 };
 pub use device::{DevicePrepareInputs, PreparedDevice};
-pub use extent::FrameExtent;
+
 #[cfg(not(target_arch = "wasm32"))]
-pub use extent::{ExtentPrepareInputs, PreparedExtent};
+pub use extent::detached::{ExtentPrepareInputs, PreparedExtent};
 #[cfg(not(target_arch = "wasm32"))]
 pub use extent_transition::{ExtentRequest, ExtentTransition};
 pub use submission::SubmissionLease;
 pub use submission::TickSubmissionStats;
-pub use submitted_capture::{CaptureLimits, SubmittedExposure, SubmittedImage};
+pub use submitted_capture::{SubmittedExposure, SubmittedImage};
 #[cfg(target_os = "macos")]
 pub use surface_switch::SurfaceLease;
 pub use surface_switch::{SurfaceSwitch, SurfaceSwitchOutcome, SurfaceSwitchRecord};
 pub use together::{CompileTogether, compile_together};
-pub use tokens::{AdvancedFrame, EncodedFrame};
 #[cfg(not(target_arch = "wasm32"))]
 pub use visual::{PreparedVisual, VisualPrepareInputs};
 pub use world::{FrameWorld, IdleReadiness, PresentationActivity};
@@ -147,16 +147,6 @@ impl PendingCapture {
     #[must_use]
     pub fn extent(&self) -> [u32; 2] {
         self.extent
-    }
-}
-
-impl FrameError {
-    fn contribution_diagnostic(&self) -> String {
-        match self {
-            Self::Scene(message) | Self::ContributionDeviceLimit(message) => message.clone(),
-            Self::Gpu { operation, error } => format!("{operation}: {error}"),
-            _ => self.to_string(),
-        }
     }
 }
 
@@ -206,6 +196,34 @@ struct RecordedScene {
     surface_wait: Duration,
 }
 
+// A frame in either state borrows this scheduler exclusively. Keep the token
+// fields private here with the recording and the world they can consume.
+/// One admitted simulation callback awaiting optional presentation. Consuming
+/// it once keeps a delayed surface acquisition tied to the exact world step.
+pub struct AdvancedFrame<'a, W: FrameWorld, V: SceneSource<W::Page>> {
+    host: Option<&'a mut RenderWorld<W, V>>,
+    report: Option<DriveReport>,
+    tick_cpu: Duration,
+    wall_start: Instant,
+    recovered_publication: bool,
+}
+
+/// The result of attempting to encode before drawable acquisition.
+/// Dropping a ready frame discards its unsubmitted encoder and timing reservations.
+pub struct EncodedFrame<'a, W: FrameWorld, V: SceneSource<W::Page>> {
+    ready: Option<ReadyFrame<'a, W, V>>,
+    report: DriveReport,
+    wall_start: Instant,
+    /// When the scene was encoded. What passes until it is submitted is the platform's wait for
+    /// the display to hand over a drawable.
+    encoded_at: Instant,
+}
+
+struct ReadyFrame<'a, W: FrameWorld, V: SceneSource<W::Page>> {
+    host: &'a mut RenderWorld<W, V>,
+    recorded: RecordedScene,
+}
+
 /// Camera-local controls, interface, pick readbacks and the in-flight target ring. The scene
 /// and its world tick remain with the shared renderer when the active camera changes.
 pub struct RenderView {
@@ -223,7 +241,7 @@ pub struct RenderView {
     interface: Option<Box<crate::sprite::interface::PreparedInterface>>,
     slots: Vec<FrameSlot>,
     retired_slots: Vec<FrameSlot>,
-    pick: pick::Desk,
+    pick: crate::pick::desk::Desk,
 }
 
 /// History belongs to the eye. A failed encoder cannot make it settle.
@@ -325,7 +343,7 @@ pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     pending_receiver: Option<governor::PendingReceiver>,
     repreparation: governor::Repreparation,
     #[cfg(not(target_arch = "wasm32"))]
-    left_out: Option<leave_out::LeftOut>,
+    left_out: Option<crate::runtime_host::picture::changes::LeftOut>,
     creations: creation::Ledger,
 
     initial_preparation: InitialPreparation,
@@ -457,7 +475,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                     self.scene.ray_hit_radiance = previous_ray_hit_radiance;
                 });
         }
-        let slots = preparation::rebuild_3d_contribution(
+        let slots = prepare::rebuild_3d_contribution(
             &mut self.prepared,
             contribution.as_mut(),
             &self.queue,
@@ -519,7 +537,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let Some(mut contribution) = self.contribution.take() else {
             return;
         };
-        let result = preparation::rebuild_3d_contribution(
+        let result = prepare::rebuild_3d_contribution(
             &mut self.prepared,
             contribution.as_mut(),
             &self.queue,
@@ -780,25 +798,29 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         }
         let creations = capabilities.device().ledger();
         let build = creations.region(CreationPhase::Build, "host");
-        let interface =
-            prepare_interface(capabilities, queue, source.interface_config().as_ref()).await?;
+        let interface = crate::sprite::interface::PreparedInterface::prepare_optional(
+            capabilities,
+            queue,
+            source.interface_config().as_ref(),
+        )
+        .await?;
         let mut changed_slots = Vec::with_capacity(capacity);
         let initial_scene_apply = scene.apply_render_columns(extractor.frame(), &mut changed_slots);
         let initial_frame = source.scene_view(world.source(), 0.0, config.render_extent, None)?;
         scene.view = initial_frame.view;
-        let (gpu, presenter) = preparation::prepare_3d_transition(
+        let (gpu, presenter) = prepare::prepare_3d_transition(
             scene.ray_admission(capabilities),
             |error| capabilities.rays_failed(error),
             async |selection| {
-                preparation::validate_attempt(capabilities, selection, async || {
-                    let mut gpu = preparation::prepare_scene(
+                prepare::validate_attempt(capabilities, selection, async || {
+                    let mut gpu = prepare::prepare_scene(
                         capabilities,
                         queue,
                         &scene,
                         initial_frame.lighting,
                         exposure,
                         config.render_extent,
-                        preparation::Destination::surface(config.surface.is_some()),
+                        targets::Destination::surface(config.surface.is_some()),
                         ContributionPasses::default(),
                         crate::timing::ContributionOwners::default(),
                         crate::contribution::EffectGraph::default(),
@@ -919,9 +941,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .map_err(FrameError::Render)?;
         let creations = capabilities.site().ledger();
         let build = creations.region(CreationPhase::Build, "host");
-        let interface =
-            prepare_interface(capabilities, queue, source.interface_config().as_ref()).await?;
-        let mut gpu = preparation::prepare_sprites(
+        let interface = crate::sprite::interface::PreparedInterface::prepare_optional(
+            capabilities,
+            queue,
+            source.interface_config().as_ref(),
+        )
+        .await?;
+        let mut gpu = prepare::prepare_sprites(
             capabilities,
             queue,
             sprites,
@@ -987,7 +1013,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         initial_extracted: ExtractReport,
         initial_scene_apply: SceneApplyReport,
         changed_slots: Vec<u32>,
-        gpu: preparation::PreparedScene,
+        gpu: prepare::PreparedScene,
         presenter: Option<SurfacePresenter>,
         interface: Option<Box<crate::sprite::interface::PreparedInterface>>,
     ) -> Self {
@@ -1009,7 +1035,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 interface,
                 slots: gpu.slots,
                 retired_slots: Vec::with_capacity(IN_FLIGHT),
-                pick: pick::Desk::default(),
+                pick: crate::pick::desk::Desk::default(),
             },
             device: wgpu::Device::clone(capabilities.device()),
             queue: queue.clone(),
@@ -1187,7 +1213,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .as_ref()
             .map_or(self.active.render_extent, |(extent, _)| *extent);
         let frame = self.replacement_frame(extent, Some(candidate.lighting))?;
-        let publication = if preparation::is_candidate_transition(selection) {
+        let publication = if prepare::is_candidate_transition(selection) {
             let detached = candidate.scene.take().ok_or(FrameError::InvalidState(
                 "visual candidate already published",
             ))?;
@@ -1198,7 +1224,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             let staged = self.stage_attached_3d_transition(
                 selection,
                 Some(detached),
-                preparation::TransitionInputs {
+                prepare::TransitionInputs {
                     capabilities: &capabilities,
                     queue: &queue,
                     extent,
@@ -1208,7 +1234,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 },
             );
             self.presenter = presenter;
-            preparation::ScenePublication::Candidate(staged?)
+            prepare::ScenePublication::Candidate(staged?)
         } else {
             let scene = candidate.scene.as_mut().ok_or(FrameError::InvalidState(
                 "visual candidate already published",
@@ -1223,7 +1249,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                     .require_3d_mut()?
                     .commit_mesh_rows(self.prepared.require_3d_mut()?);
             }
-            preparation::ScenePublication::Legacy(
+            prepare::ScenePublication::Legacy(
                 candidate.scene.take().ok_or(FrameError::InvalidState(
                     "visual candidate already published",
                 ))?,
@@ -1267,7 +1293,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     fn refresh_replacement(
         &mut self,
-        replacement: &mut preparation::PreparedScene,
+        replacement: &mut prepare::PreparedScene,
         queue: &wgpu::Queue,
         frame: &SceneFrame,
     ) -> Result<(SyntheticView, bool), FrameError> {
@@ -1335,7 +1361,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 PresentError::Extent => FrameError::InvalidState("invalid surface extent"),
                 error => FrameError::gpu("surface resize", error),
             })?;
-        preparation::bind_presenter(
+        targets::bind_presenter(
             &self.prepared,
             &mut self.active.slots,
             self.presenter.as_ref(),
@@ -1920,7 +1946,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let observed = sample.command_recording.is_some();
         let output_clock = Clock::start(observed);
         let admission = self.check_native_completion().and_then(|()| admit());
-        let makes_up = self.making_up.on && self.is_edr();
+        let makes_up = self.making_up.enabled() && self.is_edr();
         let slot = &mut self.active.slots[slot_index];
         if let Err(error) = admission {
             drop(encoder);
@@ -1935,13 +1961,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         slot.target.draws().take();
         if makes_up {
             let site = self.prepared.capabilities().site();
-            between::Between::ready(
-                &mut self.making_up.by,
-                (site, &self.queue, &self.gate),
-                surface,
-            );
+            self.making_up
+                .prepare(site, &self.queue, &self.gate, surface);
         }
-        let canvas = self.making_up.by.as_ref().map(between::Between::canvas);
+        let canvas = self.making_up.canvas();
         let (surface_presented, surface_error) =
             slot.encoding(sample.timing_requested).encode_surface_pass(
                 &self.prepared,
@@ -1957,7 +1980,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 report,
             );
         if surface_presented
-            && let (Some(between), Some(surface)) = (&mut self.making_up.by, surface)
+            && let (Some(between), Some(surface)) = (self.making_up.presenter(), surface)
             && let (PreparedRenderer::ThreeD(scene), FrameTarget::ThreeD(target)) =
                 (&self.prepared, &slot.target)
             && let Some(view) = scene.pending_view()
@@ -2298,9 +2321,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     fn flush_staged_uploads(&mut self) -> Result<(), FrameError> {
         self.check_native_completion()?;
-        if self.gate.permitted() {
-            tokens::staging_flush::flush(&self.queue);
-        }
+        self.gate.flush_staging(&self.queue);
         Ok(())
     }
 }

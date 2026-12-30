@@ -4,35 +4,13 @@ use super::sample::FrameSample;
 use crate::extract::SourceTick;
 use crate::resources::presentation::SurfacePresenter;
 use crate::resources::readback::{
-    CaptureLayout, CaptureSource, CopyTiming, DepthPlane, PixelReadback,
+    CaptureLayout, CaptureLimits, CaptureSource, CopyTiming, DepthPlane, PixelReadback,
 };
 use crate::{
     command_recording::Instant, error::frame::FrameError,
     resources::presentation::output::SurfaceOutput, runtime_host::renderer::FrameTarget,
 };
 use std::collections::VecDeque;
-
-/// Operational capture working-set policy, validated before allocation.
-#[derive(Clone, Copy, Debug)]
-pub struct CaptureLimits {
-    /// Concurrent generation-bound GPU readbacks across the session.
-    pub staging_slots: usize,
-    /// Reusable tightly packed CPU image leases, including the writer queue.
-    pub cpu_buffers: usize,
-    /// Maximum combined staging and CPU pixel bytes for this session.
-    pub byte_allowance: u64,
-}
-
-impl Default for CaptureLimits {
-    fn default() -> Self {
-        Self {
-            staging_slots: 3,
-            cpu_buffers: 8,
-            // The default ring also fits a 1080p RGBA16Float drawable.
-            byte_allowance: 256 * 1024 * 1024,
-        }
-    }
-}
 
 /// Pixels from one ordinary submission, with its immutable render-time identity.
 pub struct SubmittedImage {
@@ -570,7 +548,7 @@ impl Tap {
         extent: [u32; 2],
     ) -> Result<Self, FrameError> {
         let source = spec.source_for_format(Some(format));
-        let budget = validate_capture_budget(extent, source, spec.limits);
+        let budget = spec.limits.validate(extent, source);
         if budget.is_err() && spec.source.is_some() {
             budget?;
         }
@@ -585,7 +563,7 @@ impl Tap {
     ) -> Self {
         let mut limits = spec.limits;
         // Leave presentation eligible even when the new grid cannot fit the tap.
-        if validate_capture_budget(extent, source, limits).is_err() {
+        if limits.validate(extent, source).is_err() {
             limits.staging_slots = 0;
             limits.cpu_buffers = 0;
         }
@@ -759,27 +737,6 @@ pub(super) fn capture_extent(
         return presenter.extent();
     }
     window.unwrap_or_else(|| target.capture_extent())
-}
-
-pub(super) fn validate_capture_budget(
-    extent: [u32; 2],
-    source: CaptureSource,
-    limits: CaptureLimits,
-) -> Result<(), FrameError> {
-    let (staging_bytes, cpu_bytes) = source.buffer_bytes(extent);
-    let bytes = staging_bytes
-        .checked_mul(limits.staging_slots as u64)
-        .zip(cpu_bytes.checked_mul(limits.cpu_buffers as u64))
-        .and_then(|(a, b)| a.checked_add(b));
-    if limits.staging_slots == 0
-        || limits.cpu_buffers == 0
-        || bytes.is_none_or(|bytes| bytes > limits.byte_allowance)
-    {
-        return Err(FrameError::InvalidState(
-            "capture pixel-byte allowance exhausted",
-        ));
-    }
-    Ok(())
 }
 
 impl Tap {

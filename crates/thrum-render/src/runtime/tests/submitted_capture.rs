@@ -860,14 +860,14 @@ fn abandoned_unsubmitted_capture_releases_its_slot_without_lost_queue_work() {
         let (mut host, output) =
             Box::pin(host_and_output(&test_gpu, wgpu::TextureFormat::Rgba8Unorm)).await;
         host.enable_submitted_capture(1).unwrap();
-        let before = super::super::tokens::staging_flush::attempts();
+        let before = super::super::submission::staging_flush::attempts();
         let encoded = host
             .advance(Duration::ZERO)
             .unwrap()
             .encode_scene()
             .unwrap();
         encoded.abandon_lost_device();
-        assert_eq!(super::super::tokens::staging_flush::attempts(), before);
+        assert_eq!(super::super::submission::staging_flush::attempts(), before);
         assert_eq!(host.submitted_capture_usage(), Some((0, 0)));
         assert_eq!(host.submitted_capture_omissions(), 1);
         submit(&mut host, &output);

@@ -416,7 +416,7 @@ fn a_missing_surface_binding_has_one_drop_and_one_scene_commit_on_both_routes() 
 
 #[test]
 fn lost_encoded_frame_abandons_staging_without_a_queue_submit() {
-    use crate::runtime::tokens::staging_flush::attempts;
+    use crate::runtime::submission::staging_flush::attempts;
     use std::{sync::atomic::AtomicBool, time::Instant};
 
     pollster::block_on(async {

@@ -3,8 +3,10 @@
 use super::{
     FrameError, FrameWorld, PreparedRenderer, RenderWorld, SceneSource,
     creation::{CreationPhase, Ledger},
-    preparation::{self, PreparedScene, prepare_scene, prepare_sprites},
-    prepare_interface,
+};
+use crate::runtime_host::{
+    prepare::{self, PreparedScene, prepare_scene, prepare_sprites},
+    targets,
 };
 use crate::{
     capabilities::DeviceContext,
@@ -105,8 +107,8 @@ impl PreparedDevice {
             .refit(extent, extent)
             .map_err(|error| FrameError::gpu("replacement scene resize", error))?;
         let mut slots =
-            preparation::prepare_slots(&scene.prepared, &self.queue, extent, (&presenter).into())?;
-        preparation::bind_presenter(&scene.prepared, &mut slots, Some(&presenter))?;
+            targets::prepare_slots(&scene.prepared, &self.queue, extent, (&presenter).into())?;
+        targets::bind_presenter(&scene.prepared, &mut slots, Some(&presenter))?;
         scene.slots = slots;
         self.presenter = Some(presenter);
         self.render_extent = extent;
@@ -129,13 +131,13 @@ impl DevicePrepareInputs {
         if host.source.local_views() > 1 {
             host.prepare_grid()?;
         } else {
-            let mut slots = preparation::prepare_slots(
+            let mut slots = targets::prepare_slots(
                 &host.prepared,
                 &host.queue,
                 self.render_extent,
                 host.destination(),
             )?;
-            preparation::bind_presenter(&host.prepared, &mut slots, host.presenter.as_ref())?;
+            targets::bind_presenter(&host.prepared, &mut slots, host.presenter.as_ref())?;
             host.active.slots = slots;
         }
         host.reset_replacement_history();
@@ -164,15 +166,17 @@ impl DevicePrepareInputs {
         }
         let creations = capabilities.device().ledger();
         let build = creations.region(CreationPhase::Recovery, "device");
-        let interface = prepare_interface(capabilities, queue, self.interface.as_ref()).await?;
+        let interface =
+            PreparedInterface::prepare_optional(capabilities, queue, self.interface.as_ref())
+                .await?;
         let (scene, presenter, render_extent) = match self.scene {
             RetainedScene::ThreeD(inputs) => {
                 let extent = self.render_extent;
                 let selection = inputs.scene.ray_admission(capabilities);
                 let failed = |error: &FrameError| capabilities.rays_failed(error);
                 let (scene, presenter) =
-                    preparation::prepare_3d_transition(selection, failed, async |selection| {
-                        preparation::validate_attempt(capabilities, selection, async || {
+                    prepare::prepare_3d_transition(selection, failed, async |selection| {
+                        prepare::validate_attempt(capabilities, selection, async || {
                             let mut scene = prepare_scene(
                                 capabilities,
                                 queue,
@@ -180,7 +184,7 @@ impl DevicePrepareInputs {
                                 inputs.lighting,
                                 inputs.exposure,
                                 extent,
-                                preparation::Destination::surface(surface.is_some()),
+                                targets::Destination::surface(surface.is_some()),
                                 inputs.contribution_passes,
                                 crate::timing::ContributionOwners::default(),
                                 crate::contribution::EffectGraph::default(),
@@ -331,12 +335,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             #[cfg(not(target_arch = "wasm32"))]
             let staged = {
                 let selection = replacement.ray_structure_selection();
-                if preparation::is_candidate_transition(selection) {
+                if prepare::is_candidate_transition(selection) {
                     let exposure = replacement.fallback_exposure();
                     Some(self.stage_attached_3d_transition(
                         selection,
                         candidate.scene.take(),
-                        preparation::TransitionInputs {
+                        prepare::TransitionInputs {
                             capabilities: &candidate.capabilities,
                             queue: &candidate.queue,
                             extent: candidate.render_extent,
@@ -351,13 +355,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             };
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(staged) = staged {
-                preparation::ScenePublication::Candidate(staged)
+                prepare::ScenePublication::Candidate(staged)
             } else {
                 let scene = candidate.scene.as_mut().ok_or(FrameError::InvalidState(
                     "device replacement already published",
                 ))?;
                 let view = self.refresh_replacement(scene, &candidate.queue, &frame)?.0;
-                preparation::ScenePublication::Legacy(
+                prepare::ScenePublication::Legacy(
                     candidate.scene.take().ok_or(FrameError::InvalidState(
                         "device replacement already published",
                     ))?,
@@ -367,7 +371,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             #[cfg(target_arch = "wasm32")]
             {
                 let view = self.refresh_replacement(scene, &candidate.queue, &frame)?.0;
-                preparation::ScenePublication::Legacy(
+                prepare::ScenePublication::Legacy(
                     candidate.scene.take().ok_or(FrameError::InvalidState(
                         "device replacement already published",
                     ))?,
@@ -383,7 +387,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 )?
                 .clip_scale(candidate.render_extent)
                 .map_err(FrameError::Render)?;
-            preparation::ScenePublication::Legacy(
+            prepare::ScenePublication::Legacy(
                 candidate.scene.take().ok_or(FrameError::InvalidState(
                     "device replacement already published",
                 ))?,
@@ -408,7 +412,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.submitted_clock = None;
         self.native_failed_generation = None;
         self.active.render_extent = candidate.render_extent;
-        if let (preparation::ScenePublication::Legacy(scene, _), PreparedRenderer::TwoD(current)) =
+        if let (prepare::ScenePublication::Legacy(scene, _), PreparedRenderer::TwoD(current)) =
             (&mut publication, &mut self.prepared)
             && let PreparedRenderer::TwoD(next) = &mut scene.prepared
         {

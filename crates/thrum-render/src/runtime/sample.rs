@@ -227,3 +227,34 @@ pub struct SubmittedFrameClock {
     /// Whether the submission wrote to the platform surface.
     pub surface_presented: bool,
 }
+
+/// Resource and camera state of one encoded frame, without GPU readback.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameExtent {
+    /// Depth, scene, motion and output resource dimensions.
+    pub attachments: [[u32; 2]; 4],
+    /// Unique graph textures per slot, including fixed-size shadow maps.
+    pub target_textures: u32,
+    /// Unpadded texture bytes per slot, excluding driver padding and buffers.
+    pub target_bytes: u64,
+    /// Matrix packed for the scene's vertex shader, column major.
+    pub view_projection: [[f32; 4]; 4],
+    /// Previous unjittered matrix, from the same submitted state used for packing.
+    pub previous_view_projection: [[f32; 4]; 4],
+    /// Presenter source grid.
+    pub source: [u32; 2],
+    /// Presenter destination grid.
+    pub destination: [u32; 2],
+    /// Viewport actually selected by the presentation recorder.
+    pub viewport: [u32; 4],
+    /// Forward-pass viewport and scissor, which share the same pixel rectangle.
+    pub forward_rect: [u32; 4],
+    /// The reconstruction provider's actual output texture, if enabled.
+    pub reconstruction: Option<[u32; 2]>,
+    /// Output grid in the prepared history validity key.
+    pub history: Option<[u32; 2]>,
+    /// Submission that this encoded token will receive on success.
+    pub submission: u64,
+    /// Presenter/target transition identity, stable between resizes.
+    pub revision: u64,
+}

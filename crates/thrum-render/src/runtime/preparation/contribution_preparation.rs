@@ -4,7 +4,8 @@ use super::*;
 use crate::contribution::FeatureDraw as _;
 use crate::contribution::FeatureEffects as _;
 use crate::contribution::{
-    ContributionFrame, EffectCadence, EffectGraph, EffectPass, FeatureTable, SceneSurface,
+    ContributionCandidate, ContributionFrame, EffectCadence, EffectGraph, EffectPass, FeatureTable,
+    SceneSurface,
 };
 use std::sync::{Arc, Mutex};
 
@@ -303,16 +304,16 @@ fn scene_and_list_commit_only_after_the_complete_attempt() {
                 .map_err(FrameError::EffectGraph)?;
             Ok((
                 attempt,
-                SceneTransition {
-                    scene: PreparedScene {
+                SceneTransition::new(
+                    PreparedScene {
                         prepared: 10,
                         slots: 20,
                     },
-                    view: 30,
-                    contribution: Some(Box::new(candidate)),
-                    inherit_rows: true,
-                    refusal: None,
-                },
+                    30,
+                    Some(candidate),
+                    true,
+                    None,
+                ),
             ))
         }));
         assert_eq!((prepared, slots, view), (9, 19, 29));
@@ -424,16 +425,16 @@ fn empty_list_and_standalone_member_admit_and_prepare() {
         assert_eq!(selection, RayStructureSelection::Enabled);
         let (mut prepared, mut slots, mut view) = (false, false, false);
         assert!(
-            SceneTransition {
-                scene: PreparedScene {
+            SceneTransition::new(
+                PreparedScene {
                     prepared: true,
                     slots: true
                 },
-                view: true,
-                contribution: Some(Box::new(candidate)),
-                inherit_rows: false,
-                refusal: None,
-            }
+                true,
+                Some(candidate),
+                false,
+                None
+            )
             .commit(
                 ScenePublicationTarget {
                     prepared: &mut prepared,

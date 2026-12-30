@@ -3,13 +3,13 @@
 
 use super::{
     CreationPhase, FrameTarget, FrameWorld, PreparedRenderer, RenderWorld, SceneSource,
-    preparation,
-    submitted_capture::{
-        CaptureLimits, Captures, SubmittedImage, Tap, capture_extent, default_source,
-        validate_capture_budget,
-    },
+    submitted_capture::{Captures, SubmittedImage, Tap, capture_extent, default_source},
 };
-use crate::{error::frame::FrameError, resources::readback::CaptureSource};
+use crate::runtime_host::targets;
+use crate::{
+    error::frame::FrameError,
+    resources::readback::{CaptureLimits, CaptureSource},
+};
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Enable a three-slot submitted-image tap that follows the output mode.
@@ -106,7 +106,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 self.presenter.as_ref(),
                 self.panes.as_ref().map(|grid| grid.window),
             );
-            validate_capture_budget(extent, source, limits)?;
+            limits.validate(extent, source)?;
             None
         } else {
             if self.pending_frames() != 0 {
@@ -114,7 +114,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                     "capture stage change requires retired frames",
                 ));
             }
-            let mut slots = preparation::TargetPreparation::new(&self.prepared)
+            let mut slots = targets::TargetPreparation::new(&self.prepared)
                 .with_depth_copy(depth)
                 .shown_on(self.destination())
                 .prepare_slots(
@@ -124,7 +124,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                     None,
                     Some(limits),
                 )?;
-            preparation::bind_presenter(&self.prepared, &mut slots, self.presenter.as_ref())?;
+            targets::bind_presenter(&self.prepared, &mut slots, self.presenter.as_ref())?;
             if let Some(prepared) = self.prepared.three_d() {
                 let inputs = prepared.target_inputs();
                 let active = self.active.slots[0].target.require_3d()?;

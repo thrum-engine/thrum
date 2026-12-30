@@ -1,64 +1,7 @@
-//! Leave one part of the picture out, so that a tool can see what it adds.
+//! Publish an omission or restore the complete picture between frames.
 
-use super::{FrameError, FrameWorld, PicturePart, RenderWorld, SceneSource, SyntheticScene};
-use crate::capabilities::{AmbientOcclusionRequest, GlobalIlluminationRequest, ReflectionsRequest};
-
-/// What a scene asked for before a part was left out.
-#[derive(Clone, Copy, PartialEq)]
-struct Requests {
-    sun_shadows: bool,
-    lamp_shadows: bool,
-    ambient_occlusion: AmbientOcclusionRequest,
-    global_illumination: GlobalIlluminationRequest,
-    reflections: ReflectionsRequest,
-}
-
-impl Requests {
-    fn of(scene: &SyntheticScene) -> Self {
-        Self {
-            sun_shadows: scene.sun_shadows,
-            lamp_shadows: scene.lamp_shadows,
-            ambient_occlusion: scene.ambient_occlusion,
-            global_illumination: scene.global_illumination,
-            reflections: scene.reflections,
-        }
-    }
-
-    fn put(self, scene: &mut SyntheticScene) {
-        scene.sun_shadows = self.sun_shadows;
-        scene.lamp_shadows = self.lamp_shadows;
-        scene.ambient_occlusion = self.ambient_occlusion;
-        scene.global_illumination = self.global_illumination;
-        scene.reflections = self.reflections;
-    }
-
-    const fn without(mut self, part: PicturePart) -> Self {
-        match part {
-            PicturePart::SunShadows => self.sun_shadows = false,
-            PicturePart::ContactShading => self.ambient_occlusion = AmbientOcclusionRequest::Off,
-            PicturePart::BouncedLight => self.global_illumination = GlobalIlluminationRequest::Off,
-            PicturePart::Reflections => self.reflections = ReflectionsRequest::Off,
-            PicturePart::LampShadows => self.lamp_shadows = false,
-            // The view carries it, so nothing is prepared again.
-            PicturePart::Bloom => {}
-        }
-        self
-    }
-}
-
-/// The part now missing, and the requests to put back.
-#[derive(Clone, Copy)]
-pub(super) struct LeftOut {
-    part: PicturePart,
-    requests: Requests,
-}
-
-impl LeftOut {
-    /// Whether the view carries the missing part, so no preparation left it out.
-    pub(super) fn is_bloom(self) -> bool {
-        self.part == PicturePart::Bloom
-    }
-}
+use super::{FrameError, FrameWorld, PicturePart, RenderWorld, SceneSource};
+use crate::runtime_host::picture::changes::Change;
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Draw the scene without `part` from the next frame, or whole again with `None`. The world,
@@ -81,23 +24,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 "a part is left out between frames; let the submitted ones complete",
             ));
         }
-        let whole = self
-            .left_out
-            .map_or_else(|| Requests::of(&self.scene), |left| left.requests);
-        let current = Requests::of(&self.scene);
-        let next = part.map_or(whole, |part| whole.without(part));
-        next.put(&mut self.scene);
-        // Bloom alone changes no request, and neither does putting it back.
-        if current != next
+        let change = Change::apply(&mut self.scene, self.left_out, part);
+        if change.needs_preparation()
             && let Err(error) = self.prepare_without_part()
         {
-            current.put(&mut self.scene);
+            change.restore(&mut self.scene);
             return Err(error);
         }
-        self.left_out = part.map(|part| LeftOut {
-            part,
-            requests: whole,
-        });
+        self.left_out = change.commit();
         Ok(())
     }
 
@@ -105,7 +39,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let _region = self
             .creations
             .region(super::CreationPhase::Transition, "leave-out");
-        let admission = super::preparation::contribution_admission(
+        let admission = crate::runtime_host::prepare::contribution_admission(
             self.scene.ray_admission(self.prepared.capabilities()),
             self.refuses_rays(),
         );
