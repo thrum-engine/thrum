@@ -751,11 +751,17 @@ def syntax_record(line):
     raise ValueError("malformed Rust syntax reply")
 
 
-def stream(session, exe, version, payload):
+def request_line(source):
+    return (json.dumps(source.decode(), ensure_ascii=False) + "\n").encode()
+
+
+def stream(session, exe, version, sources):
     """Read one reply per request. An empty line flushes through a record boundary."""
     requests = session.requests
     key = exe, version
     if key not in requests:
+        if not exe.is_file():
+            return None
         process = subprocess.Popen([exe, "shape-syntax"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, cwd=ROOT)
         process.stdin.write(b"\n")
@@ -766,36 +772,41 @@ def stream(session, exe, version, payload):
         session.children.enter_context(process)
 
         @lru_cache(maxsize=512)
-        def request(line):
-            process.stdin.write(line + b"\n")
+        def request(source):
+            process.stdin.write(request_line(source) + b"\n")
             process.stdin.flush()
             return process.stdout.readline()
 
         requests[key] = request
-    return [syntax_record(requests[key](line)) for line in payload.splitlines(keepends=True)]
+    return [syntax_record(requests[key](source)) for source in sources]
+
+
+@lru_cache(maxsize=4)
+def parser_path(root, destination, windows):
+    return root / destination / "debug" / ("xtask.exe" if windows else "xtask")
 
 
 def parse(sources, version):
     """Use the same parser as ./dev quick, building it only for a cold standalone Python run."""
-    payload = b"".join((json.dumps(text.decode(), ensure_ascii=False) + "\n").encode() for text in sources)
+    session = _session.get()
+    if not session:
+        payload = b"".join(map(request_line, sources))
     windows = os.name == "nt"
-    target = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
-    exe = ROOT / target / "debug" / ("xtask.exe" if windows else "xtask")
+    exe = parser_path(ROOT, os.environ.get("CARGO_TARGET_DIR", "target"), windows)
     for attempt in range(2):
-        if exe.is_file():
-            if session := _session.get():
-                rows = stream(session, exe, version, payload)
-                if rows is not None:
-                    return rows
-            else:
-                run = subprocess.run([exe, "shape-syntax"], input=payload, capture_output=True, cwd=ROOT)
-                stamp, _, records = run.stdout.partition(b"\n")
-                if stamp == version.encode():
-                    run.check_returncode()
-                    rows = [syntax_record(row) for row in records.splitlines()]
-                    if len(rows) != payload.count(b"\n"):
-                        raise ValueError("wrong number of Rust syntax replies")
-                    return rows
+        if session:
+            rows = stream(session, exe, version, sources)
+            if rows is not None:
+                return rows
+        elif exe.is_file():
+            run = subprocess.run([exe, "shape-syntax"], input=payload, capture_output=True, cwd=ROOT)
+            stamp, _, records = run.stdout.partition(b"\n")
+            if stamp == version.encode():
+                run.check_returncode()
+                rows = [syntax_record(row) for row in records.splitlines()]
+                if len(rows) != payload.count(b"\n"):
+                    raise ValueError("wrong number of Rust syntax replies")
+                return rows
         if not attempt:
             dev = ["pwsh", "-File", "./dev.ps1"] if windows else ["./dev"]
             subprocess.run([*dev, "cargo", "build", "--quiet", "--offline", "--locked", "--no-default-features",
@@ -873,6 +884,9 @@ class Sources:
                     return {}
                 raise
         return self.configuration[path]
+
+    def symlink(self, path):
+        return os.path.islink(os.path.join(self.prefix, path))
 
     def search_text(self, path):
         """Literal references in arbitrary files can include non-UTF-8 or missing inputs."""

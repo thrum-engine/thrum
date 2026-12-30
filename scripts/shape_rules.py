@@ -41,6 +41,17 @@ WAKES = re.compile(
 )
 
 
+@lru_cache(maxsize=2048)
+def local_path(relative):
+    """Only share lexical components, never a resolution or stat from an earlier scan."""
+    return Path(relative)
+
+
+@lru_cache(maxsize=256)
+def ancestors(relative):
+    return tuple(local_path(relative).parents)
+
+
 def manifests_in(root, paths, sources=None):
     """Each package's manifest, by its folder."""
     sources = sources or rust_imports.Sources(root)
@@ -49,7 +60,7 @@ def manifests_in(root, paths, sources=None):
         if path == "Cargo.toml" or path.endswith("/Cargo.toml"):
             manifest = sources.toml(path)
             if "package" in manifest:
-                found[Path(path).parent] = manifest
+                found[local_path(path).parent] = manifest
     return found
 
 
@@ -64,7 +75,7 @@ def manifest_paths(paths, only, registry):
     manifests = [p for p in paths if p.endswith("/Cargo.toml")]
     if not manifests:
         return []
-    parents = {folder.as_posix() for p in only for folder in Path(p).parents}
+    parents = {folder.as_posix() for p in only for folder in ancestors(p)}
     prefixes = tuple(p[:-len("Cargo.toml")] for p in manifests if p.rpartition("/")[0] in parents)
     boundary = registry.get("boundaries", {})
     proving = registry.get("packages", {}).get(boundary.get("proving_ground"), {})
@@ -103,7 +114,7 @@ def inventory(root, only=None, known=None, sources=None):
     if only is not None:
         only = set(only)
         if manifests:
-            owners = {parent for name in only if name.endswith((".rs", "Cargo.toml")) for parent in Path(name).parents}
+            owners = {parent for name in only if name.endswith((".rs", "Cargo.toml")) for parent in ancestors(name)}
             affected = {folder: manifest for folder, manifest in manifests.items() if folder in owners}
         paths = [path for path in paths if path in only]
     refusals += [(path, line, "test-flags", why) for path, line, why in test_flags(everything, affected, sources)]
@@ -114,7 +125,7 @@ def inventory(root, only=None, known=None, sources=None):
     refusals += [(path, line, device_tests.RULE, why)
                  for path, line, why in device_tests.guard(root, everything, manifests, changed, sources)]
     for relative in paths:
-        path = Path(relative)
+        path = local_path(relative)
         if not path.parts or path.parts[0] not in {"crates", "examples", "tests", "tools", "scripts"} \
                 or path.parts[:2] == ("tests", "fixtures"):
             continue
@@ -123,7 +134,7 @@ def inventory(root, only=None, known=None, sources=None):
                 sites["game-names"].append((relative, line))
                 refusals.append((relative, line, "game-names", f"game name {name!r}"))
         # A link is judged where its file is.
-        if path.suffix == ".rs" and not (root / path).is_symlink():
+        if path.suffix == ".rs" and not sources.symlink(relative):
             testing = relative in test_only if rust_imports.RUNTIME.match(relative) else None
             matches = rust_sites(local, relative, manifests, registry, testing)
             for rule, line in local.locations(relative, matches):

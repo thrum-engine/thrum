@@ -20,9 +20,10 @@ def files_in(root):
         prefix = os.fspath(root) + os.sep
         return sorted({p for p in result.stdout.split("\0") if p and os.path.isfile(prefix + p)})
     paths = []
+    start = len(os.path.join(root, ""))
     for folder, dirs, names in os.walk(root):
         dirs[:] = [n for n in dirs if n not in {".git", "target", "target.noindex", "tmp", "__pycache__"}]
-        prefix = os.path.relpath(folder, root)
-        prefix = "" if prefix == "." else prefix.replace(os.sep, "/") + "/"
+        relative = folder[start:]
+        prefix = relative.replace(os.sep, "/") + "/" if relative else ""
         paths.extend(prefix + n for n in names)
     return sorted(paths)

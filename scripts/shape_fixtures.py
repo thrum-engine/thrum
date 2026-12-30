@@ -19,6 +19,8 @@ def scratch_git():
         for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
                      "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"):
             os.environ.pop(name, None)
+        # No user hooks or commit settings should affect these scratch repositories.
+        os.environ.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         yield
 
 
@@ -144,13 +146,16 @@ class Imports:
 
 
 class FixtureHistory(shapes.History):
-    """Use Git's import protocol for linear histories. Live checkout cases use the normal Git reader."""
+    """Reuse Git's blob reader. Linked checkouts still ask Git for HEAD and first-parent history."""
 
     def __init__(self, test):
         self.store = _current.get().store
         super().__init__(self.store.root)
         self.tree = test.root
+        self.linked = False
         self.tip = None
+        self.served = {}
+        test.addCleanup(self.verify_linked)
         test.enterContext(patch.object(shapes, "history", self.reader))
 
     def reader(self, root):
@@ -168,22 +173,45 @@ class FixtureHistory(shapes.History):
         mark = self.store.marks[self.tip]
         self.store.process.stdin.write(f"reset refs/heads/{name}\nfrom :{mark}\n\n".encode())
 
+    def follow(self, checkout):
+        self.linked = True
+        self.root = self.tree = checkout
+
     def head(self):
-        return shapes.Tip(False, self.tip)
+        return super().head() if self.linked else shapes.Tip(False, self.tip)
 
     def revisions(self, revision):
+        if self.linked:
+            yield from super().revisions(revision)
+            return
         while revision:
             if revision in self.store.changed:
                 yield revision
             revision = next(iter(self.store.parents[revision]), None)
 
+    def verify_linked(self):
+        # Exercise the ordinary batch reader in the same live checkout, before teardown.
+        if self.linked:
+            actual = dict(super().baselines(self.served))
+            expected = {rev: data for rev, data in self.served.items() if data is not None}
+            if actual != expected:
+                raise AssertionError("linked baselines differ from Git's batch reader")
+
+    def read(self, revision, path):
+        data = self.store.blob(revision, path)
+        if self.linked and path == shapes.BASELINE:
+            self.served[revision] = data
+        return data
+
     def baselines(self, revisions):
         for revision in revisions:
-            data = self.store.blob(revision, shapes.BASELINE)
+            data = self.read(revision, shapes.BASELINE)
             if data is not None:
                 yield revision, data
 
     def contents(self, revision, path):
-        data = self.store.blob(revision, path)
+        if self.linked:
+            return super().contents(revision, path)
+        data = self.read(revision, path)
         if data is not None:
             return data.decode()

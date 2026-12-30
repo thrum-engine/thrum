@@ -1,6 +1,6 @@
 """Violating and corrected fixtures for every shape rule."""
 import contextlib
-from functools import cached_property
+from functools import cached_property, lru_cache
 import io
 import json
 import os
@@ -109,6 +109,7 @@ class Parser(unittest.TestCase):
                 syntax.parse([b"", b""], "current")
 
 
+@lru_cache(maxsize=128)
 def source_bytes(text):
     return shapes.rust_imports.Sources.entry(text.encode())
 
@@ -139,6 +140,15 @@ class SnippetSources(shapes.rust_imports.Sources):
         if path not in self.entries:
             raise FileNotFoundError(path)
         return self.entries[path]
+
+    def toml(self, path, *, optional=False):
+        if optional and path not in self.entries:
+            return {}
+        return super().toml(path, optional=optional)
+
+    def symlink(self, path):
+        # The in-memory snippets only contain regular files. Link tests use the filesystem.
+        return False
 
 
 class Fixture(unittest.TestCase):
@@ -1096,6 +1106,7 @@ test_role="fixtures"
         """One crate's guard decisions on both paths, including a warm unchanged reader."""
         prefix = f"crates/thrum-{crate}/src/"
         entries = {prefix + name: source_bytes(source) for name, source in files.items()}
+        known = sorted(entries)
         changed = changed or next(reversed(files))
         with snippet_cache():
             for only in (None, [prefix + changed]):
@@ -1103,7 +1114,7 @@ test_role="fixtures"
                     sources = SnippetSources(self.runtime)
                     sources.caching = True
                     sources.entries.update(entries)
-                    _, sites = shapes.inventory(self.runtime, only, sorted(entries), sources)
+                    _, sites = shapes.inventory(self.runtime, only, known, sources)
                     found = {rule for rule, hits in sites.items() if hits}
                     self.assertEqual(found, set(expected), sites)
 

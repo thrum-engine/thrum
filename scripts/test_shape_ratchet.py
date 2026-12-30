@@ -45,7 +45,7 @@ class Ratchet(unittest.TestCase):
 
     def use_checkout(self, revision, branch=None):
         self.root = self.checkout(revision, branch)
-        self.archive = None
+        self.archive.follow(self.root)
 
     def git(self, *args):
         command = ["git", "-C", str(self.root), "-c", "maintenance.auto=false",
@@ -58,7 +58,7 @@ class Ratchet(unittest.TestCase):
         path.write_text(text)
 
     def commit(self):
-        if self.archive:
+        if not self.archive.linked:
             self.archive.commit()
         else:
             self.git("add", ".")
@@ -213,10 +213,18 @@ class Ratchet(unittest.TestCase):
         shapes.historical_lows.cache_clear()
         with patch.object(shapes, "baseline_blobs", side_effect=AssertionError("warm cache missed")):
             self.assertEqual(shapes.check_files(self.root, [path], known=files), [])
-        files = self.inflate()
-        self.assertIn("exceeds historical low", "\n".join(shapes.check_files(self.root, [path], known=files)))
-        self.commit()
-        self.assertIn("exceeds historical low", "\n".join(shapes.check_files(self.root, [path], known=files)))
+        # Keep the original site on line one. The diagnostic must single out the added line
+        # on either side of the commit, even in a linked worktree with a warm history.
+        first = (self.root / path).read_text()
+        self.write(path, first + '\npub fn second() -> Result<(), String> { todo!() }')
+        shapes.save_baseline(self.root / shapes.BASELINE, shapes.inventory(self.root, known=files)[0])
+        for committed in (False, True):
+            if committed:
+                self.commit()
+            errors = "\n".join(shapes.check_files(self.root, [path], known=files))
+            self.assertIn("exceeds historical low", errors)
+            self.assertIn(f"{path}:2: string-errors:", errors)
+            self.assertNotIn(f"{path}:1: string-errors:", errors)
         (self.root / "target/shape-history.json").write_text("interrupted write")
         shapes.historical_lows.cache_clear()
         self.assertTrue(self.check(known=files))
