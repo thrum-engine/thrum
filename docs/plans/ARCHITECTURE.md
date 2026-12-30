@@ -8,7 +8,13 @@ owns the rules shared between crates, and `.config/architecture.toml` says which
 
 The [crate policy](../../.config/architecture.toml) lists the dependencies each crate can use in
 production, during a build and in tests. A build script has its own dependency budget. A test fixture
-cannot introduce a shipping dependency.
+cannot introduce a shipping dependency. The union of normal and build dependencies must have a
+topological order across targets and features.
+
+Inside each engine crate, the [Rust check](../../scripts/rust_imports.py) follows imports to their declarations
+and checks both source files and modules for cycles. A companion binary has its own root even when it
+shares a file with the library. Game and renderer modules also have an allowed direction between layers.
+When reviewing calls through `self`, follow the implementation as well as the import.
 
 | Tier | Responsibility | Start here |
 |---|---|---|

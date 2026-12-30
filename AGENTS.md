@@ -62,7 +62,8 @@ disagree. Add a case that checks the expected value as well as their agreement.
 - `LiveHost` connects the game to `thrum-app`. `DeviceContext` owns the device generation, `RenderWorld`
   shares scene resources and `RenderView` keeps camera history. A failed submission cannot advance it.
 - Protect the dependency order in [the architecture map](docs/plans/ARCHITECTURE.md#dependency-order).
-  Keep owner fields private in their own modules. Classify new modules in [the import check](scripts/rust_imports.py).
+  Keep owner fields private and source imports acyclic in every engine crate. Classify new game
+  and renderer modules in [the import check](scripts/rust_imports.py).
   Use `python3 scripts/shape_rules.py tighten` to record a reduction. Keep production, test and build
   edges separate in [the crate policy](.config/architecture.toml).
 

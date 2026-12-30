@@ -929,6 +929,157 @@ test_role="fixtures"
         self.write(a, "use crate::run::b::Thing;")
         self.assertTrue(self.found("module-cycle", a))
 
+    def test_module_cycles_outside_the_ranked_layers_check_both_graphs(self):
+        # The two modules share one file. Only the logical graph has a cycle.
+        left = "mod a { pub struct A; fn read(_: crate::b::B) {} }"
+        for arg in ("a::A", "b::B"):
+            right = "mod b { pub struct B; fn read(_: crate::" + arg + ") {} }"
+            self.runtime_case("schema", {"lib.rs": left + right}, {"module-cycle"} if arg == "a::A" else set())
+
+        # a::read -> b::B and b::read -> a::A have no common logical node.
+        # The physical files still depend on each other.
+        for arg in ("a::A", "b::B"):
+            files = {
+                "lib.rs": "mod a; mod b;",
+                "a.rs": "pub struct A; mod read { use crate::b::B; }",
+                "b.rs": "pub struct B; mod read { use crate::" + arg + "; }",
+            }
+            self.runtime_case("core", files, {"module-cycle"} if arg == "a::A" else set(), "lib.rs")
+
+        # Unranked tools can still use their own platform services and re-export APIs.
+        self.runtime_case("cli", {
+            "lib.rs": "mod jobs; pub use jobs::*; #[cfg(test)] mod probe; thread_local! { static T: u8 = 0; }",
+            "jobs.rs": "#[cfg(test)] use crate::probe::Inspect; pub struct Job;",
+            "probe.rs": "pub struct Inspect; use crate::jobs::Job;",
+            "main.rs": "mod jobs; use jobs::Job; fn main() {}",
+        }, set())
+
+    def test_the_crate_root_is_a_provider_for_libraries_and_standalone_binaries(self):
+        for name, root in (("derive", "lib.rs"), ("start", "main.rs")):
+            files = {root: "pub struct Input; mod work; fn main() { work::run(); }",
+                     "work.rs": "pub fn run() { let _ = crate::Input; }"}
+            self.runtime_case(name, files, {"module-cycle"}, root)
+            files["work.rs"] = "pub fn run() {}"
+            self.runtime_case(name, files, set(), "work.rs")
+
+    def test_quick_resolves_unchanged_cycle_members_in_the_affected_crate_only(self):
+        self.snippets(warm=True)
+        for package in ("audio", "cli", "new"):
+            base = f"crates/thrum-{package}/src/"
+            root, parent, provider = base + "lib.rs", base + "jobs.rs", base + "jobs/export.rs"
+            left, right = base + "jobs/left.rs", base + "jobs/right.rs"
+            self.write(root, "mod jobs;")
+            self.write(parent, "mod left; mod right; mod export; mod safe { pub struct Row; }")
+            self.write(left, "pub struct Row; fn f(_: super::right::Answer) {}")
+            self.write(right, "pub struct Answer; fn f(_: super::export::Row) {}")
+            self.write(provider, "pub use super::safe::Row;")
+            self.assertFalse(self.found("module-cycle", provider))
+            self.write(provider, "pub use super::left::Row;")
+            # Neither cyclic site is in the edited file. The previously clean readers now form a cycle.
+            expected = [(left, 1), (right, 1)]
+            for changed in (provider, root, parent, left, right):
+                self.assertEqual(sorted(self.inventory([changed])[1]["module-cycle"]), expected)
+            self.assertEqual(sorted(self.sites("module-cycle")), expected)
+            self.write(root, "#[cfg(test)] mod jobs;")
+            self.assertFalse(self.found("module-cycle", root))
+            self.write(root, "#[cfg(windows)] mod jobs;")
+            self.assertEqual(sorted(self.inventory([root])[1]["module-cycle"]), expected)
+            self.assertFalse(self.found("module-cycle", "crates/thrum-render/src/graph.rs"))
+            self.write(provider, "pub use super::safe::Row;")
+            self.assertFalse(self.found("module-cycle", provider))
+            self.write(provider, "pub use super::left::Row;")
+            self.assertTrue(self.found("module-cycle", provider))
+            del self.inputs[right]
+            self.assertFalse(self.found("module-cycle", right))
+
+    def test_tighten_cannot_grant_a_cycle_budget_to_an_unranked_crate(self):
+        root = "crates/thrum-cook/src/lib.rs"
+        self.write(root, "mod a { use crate::b; } mod b { use crate::a; }")
+        self.assertTrue(self.found("module-cycle", root))
+        path = self.root / shapes.BASELINE
+        before = path.read_bytes()
+        errors = shapes.check(self.root, tighten=True)
+        self.assertIn(f"{root}:1: module-cycle:", "\n".join(errors))
+        self.assertEqual(path.read_bytes(), before)
+        self.write(root, "mod a { use crate::b; } mod b {}")
+        self.assertEqual(shapes.check(self.root, tighten=True), [])
+
+    def test_macro_visibility_is_not_a_reference_to_the_granting_module(self):
+        for visibility in ("pub(super)", "pub(in crate::jobs)"):
+            for value, expected in (("9", set()), ("super::LIMIT", {"module-cycle"})):
+                self.runtime_case("derive", {
+                    "lib.rs": "mod jobs;",
+                    "jobs.rs": "mod commands; const LIMIT: u8 = 8; fn read() -> u8 { commands::COUNT }",
+                    "jobs/commands.rs": "use sdk::*; declare! { " + visibility + " const COUNT: u8 = " + value + "; }",
+                }, expected)
+
+        # A macro may accept a parenthesized expression following a pub token.
+        # The provider-only edit must still catch the child's read in that expression.
+        for value in ("pub (super::LIMIT)", "nested! { pub(super) const N: u8 = super::LIMIT; }"):
+            self.runtime_case("derive", {
+                "lib.rs": "mod jobs;",
+                "jobs.rs": "mod commands; const LIMIT: u8 = 8; fn read() -> u8 { commands::COUNT }",
+                "jobs/commands.rs": "declare! { " + value + " }",
+            }, {"module-cycle"}, "jobs.rs")
+
+    def test_explicit_cargo_root_need_not_be_named_main_or_be_under_bin(self):
+        self.snippets(warm=True)
+        base = "crates/thrum-cli/"
+        manifest, entry, child = (base + p for p in ("Cargo.toml", "src/show.rs", "src/viewer.rs"))
+        self.write(base + "src/lib.rs", "pub struct Asset;")
+        self.write(entry, "mod viewer; struct Frame; fn main() { viewer::draw(Frame); }")
+        config = '[package]\nname="thrum-cli"\nversion="0.1.0"\nautobins=false\n'
+        for path in ("src/show.rs", "./src/show.rs"):
+            self.write(child, "pub fn draw(_: crate::Frame) {}")
+            self.write(manifest, config)
+            self.assertFalse(self.found("module-cycle", manifest))
+            # The only edit is enabling the target. No Rust file has changed.
+            self.write(manifest, config + f'[[bin]]\nname="preview"\npath="{path}"\n')
+            for only in ([manifest], [entry], [child], None):
+                hits = self.inventory(only)[1]["module-cycle"]
+                self.assertEqual(sorted(hits), sorted([(entry, 1), (child, 1)]))
+            self.write(child, "pub fn draw<T>(_: T) {}")
+            self.assertFalse(self.found("module-cycle", child))
+
+    def test_companion_binaries_resolve_their_own_roots_and_shared_modules(self):
+        self.snippets(warm=True)
+        base = "crates/thrum-game/src/"
+        manifest = "crates/thrum-game/Cargo.toml"
+        self.write(manifest, '[package]\nname="thrum-game"\nautobins=false\n'
+                   '[[bin]]\nname="first"\npath="src/bin/link/first.rs"\n'
+                   '[[bin]]\nname="second"\npath="src/bin/link/second.rs"\n')
+        self.write(base + "lib.rs", "pub struct Row;")
+        first, second, child = (base + "bin/link/" + name + ".rs" for name in ("first", "second", "fixture"))
+        self.write(first, "use std::marker::PhantomPinned as Row; mod fixture; fn main() { fixture::read(); }")
+        # Only the second launcher owns Row. Combining the two launchers
+        # would give the first one an edge back to its root.
+        self.write(second, "mod fixture; struct Row; fn main() {}")
+        self.write(child, "pub fn read() { let _ = crate::Row; }")
+        self.assertFalse(self.found("module-cycle", child))
+        self.write(second, "mod fixture; struct Row; fn main() { fixture::read(); }")
+        for changed in (second, child, manifest):
+            self.assertEqual(sorted(self.inventory([changed])[1]["module-cycle"]), sorted([(child, 1), (second, 1)]))
+        self.write(child, "pub fn read() {}")
+        self.assertFalse(self.sites("module-cycle"))
+
+    def test_companion_main_and_nested_libraries_do_not_share_a_cache(self):
+        self.snippets(warm=True)
+        library = "crates/thrum-cli/src/lib.rs"
+        companion = "crates/thrum-cli/src/main.rs"
+        self.write(library, "pub struct Row;")
+        cycle = "struct Row; mod view { pub fn read() { let _ = crate::Row; } } fn main() { view::read(); }"
+        self.write(companion, cycle)
+        for folder, suffix in (("named", "src/lib.rs"), ("web", "lib.rs")):
+            prefix = "crates/thrum-cli/" + folder + "/"
+            manifest = prefix + "Cargo.toml"
+            self.write(manifest, f'[package]\nname="{folder}"\n[lib]\npath="{suffix}"\n')
+            self.write(prefix + suffix, cycle)
+            self.assertEqual(self.inventory([prefix + suffix])[1]["module-cycle"], [(prefix + suffix, 1)] * 2)
+            self.assertEqual(self.inventory([library])[1]["module-cycle"], [(companion, 1)] * 2)
+            self.write(prefix + suffix, "pub struct Row;")
+            self.assertFalse(self.found("module-cycle", prefix + suffix))
+            self.assertEqual(self.sites("module-cycle"), [(companion, 1)] * 2)
+
     def runtime_case(self, crate, files, expected, changed=None):
         """One crate's guard decisions on both paths, including a warm unchanged reader."""
         prefix = f"crates/thrum-{crate}/src/"
@@ -1194,6 +1345,7 @@ test_role="fixtures"
         self.write(base + "data.rs", "pub struct View;")
         self.write(base + "host.rs", "pub struct View;")
         self.write(changed, "fn read() {}")
+        self.assertFalse(self.sites("module-direction"))  # Prime the unrelated fixture crate too.
         self.assertFalse(self.found("module-direction", changed))
         with patch.object(shapes.rust_imports.Crate, "facts", side_effect=AssertionError("full rebuild")):
             for body, refused in (("let value = 2;", False), ("let value = crate::host::View;", True), ("", False)):

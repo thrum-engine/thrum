@@ -92,8 +92,9 @@ flight. Check the values on the host, guest and replay. Matching digests alone c
 [The contributor guide](.agents/skills/thrum-engineering/SKILL.md) leads to each owner.
 [The examples](.agents/skills/thrum-engineering/references/patterns.md#runtime-ownership) show which
 borrows cross the boundary. Keep game code in the one public SDK crate. Follow its internal dependency
-order and the renderer's [module map](scripts/rust_imports.py). A module with a parent that changed
-participates in the check even if its own file did not change.
+order and the renderer's [module map](scripts/rust_imports.py). Every engine crate checks imports
+for cycles across files and modules. A parent change can expose an unchanged child to the check.
+After moving a declaration, check the destination alone and follow the paths of its existing readers.
 
 | When you change | Run | Check |
 |---|---|---|

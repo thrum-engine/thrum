@@ -50,7 +50,8 @@ fixtures and generated includes in the owning crate. Expose data another crate n
    old owner. Use an extra world, a second eye, a withheld reply or a discarded frame to expose stale state.
 2. Keep the game dependency order from identity and definitions through simulation, session, presentation
    and host. In the renderer, capabilities and graph contracts precede resources, lighting, features and
-   the runtime. Check [the actual module map](../../../scripts/rust_imports.py) for each import.
+   the runtime. Every engine crate checks for cycles. Follow an import through its re-exports to
+   the declaration in [the module map](../../../scripts/rust_imports.py).
 3. Run `./dev quick`. It checks unchanged neighbours and the affected isolated feature cases. After removing
    findings run `python3 scripts/shape_rules.py tighten` and review the paths. Keep module cycles, reverse
    imports, runtime registries and live-world reads by presenters at zero.

@@ -184,7 +184,7 @@ load a test waits many seconds for it. Never write or copy an executable for a t
 Rule: `library-env` refuses `std::env::var`, `var_os` and `vars` in a library's non-test source.
 
 A host parses its settings once, at startup, into a typed struct and passes the values down. The variable's name is a
-public constant, as [`REPORT_VARIABLE`](../../../../crates/thrum-app/src/app.rs) in `thrum-app`. A setting read deep
+public constant, as [`REPORT_VARIABLE`](../../../../crates/thrum-app/src/app/background.rs) in `thrum-app`. A setting read deep
 in a library can't be found, typed or tested.
 
 ## Crossing crate boundaries
@@ -216,9 +216,14 @@ lives with the queries. Neither reader has to call the request dispatcher for it
 Use named re-exports (`module-reexport`). Keep test fixtures behind
 `#[cfg(test)]` at their declaration. A filename ending in `_tests.rs` can still ship in a player.
 Run `python3 scripts/rust_imports.py game` or `python3 scripts/rust_imports.py render` to see refused edges.
-Add `--all` to see legal dependencies too. The historical minimum applies separately to each crate and to the total.
-Review the paths that
-`python3 scripts/shape_rules.py tighten` reports after a move.
+For a smaller example, run `python3 scripts/rust_imports.py network --all`. The
+[replica](../../../../crates/thrum-network/src/session/client/replica.rs) needs the roster in
+[protocol](../../../../crates/thrum-network/src/session/protocol.rs). The protocol needs no connection.
+Check the reverse direction by asking whether changing the roster now requires a client.
+
+`module-cycle` checks production source files and modules across engine crates. A binary beside the library
+has its own root. After a move, review the paths that `python3 scripts/shape_rules.py tighten` reports.
+The historical minimum applies separately to each crate and to the total.
 
 [RunSession](../../../../crates/thrum-game/src/game/session.rs) checks the tick's input and supplies the output
 buffers. [WorldRun](../../../../crates/thrum-game/src/run.rs) advances only admitted input. Follow that cut when

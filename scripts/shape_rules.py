@@ -74,7 +74,7 @@ def manifest_paths(paths, only, registry):
 
 
 def inventory(root, only=None, known=None, sources=None):
-    """Count each rule's sites. Even a narrow changed-file run checks both complete module DAGs."""
+    """Check both ranked crates and every changed crate, including their unchanged readers."""
     paths = everything = files_in(root) if known is None else known
     sources = sources or rust_imports.Sources(root)
 
@@ -450,6 +450,10 @@ def check(root, rule=None, tighten=False, *, known=None, sources=None):
     # Refusals are reported beside every count error, and tighten records nothing while any stands.
     if tighten:
         errors += refused
+        # Only the two ranked crates ever had module allowances. A new
+        # crate cannot acquire one, even in a checkout without Git history.
+        errors += [f"{path}:{line}: module-cycle: {guidance('module-cycle')}"
+                   for path, line in sites["module-cycle"] if not path.startswith(tuple(rust_imports.ROOTS))]
         if not errors:
             review_module_moves(root, current, tip)
             save_baseline(path, current)

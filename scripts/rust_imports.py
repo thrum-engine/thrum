@@ -1,7 +1,8 @@
 """Resolve production module dependencies from xtask's Rust syntax records.
 
-Each rank can import its own rank and the ones above it in the table. Every production root must
-have a rank, including inline modules. Files and modules must both form directed acyclic graphs.
+Every engine crate must form directed acyclic graphs of both files and modules. In the two
+layered crates every production root, including inline roots, also needs a rank. Each rank
+can import its own rank and the ones above it in the table.
 """
 from collections import defaultdict
 from contextlib import ExitStack, contextmanager
@@ -18,6 +19,7 @@ import posixpath
 import re
 import subprocess
 import tempfile
+import tomllib
 
 
 TIER_2A = frozenset({"thrum-core", "thrum-sim2d", "thrum-sim3d", "thrum-dynamics3d",
@@ -69,6 +71,7 @@ RENDER = (
     "runtime_host runtime present frame governor contribution extract apple_tile registry_audit cloud_sea drawn3d rain",
 )
 ROOTS = {"crates/thrum-game/src/": GAME, "crates/thrum-render/src/": RENDER}
+SOURCE = re.compile(r"crates/[^/]+/src/")
 RUNTIME = re.compile(r"crates/thrum-(?:game|core|render|app|animation|asset(?:-gpu)?|audio(?:-format)?|nav(?:-overlay)?|"
                      r"npc|land(?:-gpu)?|sim[23]d|dynamics3d|water(?:-model)?|clouds|cloud-model|controls|deformables|"
                      r"hearing|link|network|rain-model|river-model|scenery|sea(?:-model)?|transport|ui)/src/")
@@ -124,9 +127,12 @@ def tree(text):
         yield branch, alias
 
 
-def module(path):
-    parts = tuple(str(path).replace(os.sep, "/").removesuffix(".rs").split("/"))
-    return parts[:-1] if parts == ("lib",) or parts[-1] == "mod" else parts
+def module(path, entry="lib.rs"):
+    name = str(path).replace(os.sep, "/")
+    if name == entry:
+        return ()
+    parts = tuple(name.removesuffix(".rs").split("/"))
+    return parts[:-1] if parts[-1] == "mod" else parts
 
 
 def layer_root(rows, path):
@@ -179,11 +185,19 @@ def cycles(edges):
             yield from visit(node)
 
 
-def production(parsed):
+def production(parsed, entry=""):
     """Interpret test-only declarations across files and inline scopes before checking any site."""
     children, external, scopes, blocked, inline = {}, {}, [], set(), set()
+    # Standalone tools have a binary crate root. Keep its actual filename in diagnostics.
+    entry = entry or ("lib.rs" if "lib.rs" in parsed else "main.rs")
+    relative, _, root_file = entry.rpartition("/")
+    directory = relative + "/" if relative else ""
+
+    def physical(path):
+        return module(path.removeprefix(directory), root_file)
+
     for path, modules in parsed.items():
-        owner = module(path)
+        owner = physical(path)
         if not modules:
             blocked.add(owner)
         for info in modules:
@@ -201,7 +215,7 @@ def production(parsed):
     blocked.update(name for name, enabled in children.items() if not enabled)
 
     def ordinary(owner, path):
-        return external.get(module(path)) is not False and not any(
+        return external.get(physical(path)) is not False and not any(
             owner[:i] in blocked for i in range(len(owner) + 1))
 
     # A single physical file can implement a platform module and be compiled
@@ -209,8 +223,8 @@ def production(parsed):
     alternatives = defaultdict(set)
     for owner, path, info in scopes:
         for name, literal, live in info.get("path_modules", ()):
-            directory = "/".join(owner) if info["scope"] else posixpath.dirname(path)
-            destination = posixpath.normpath(posixpath.join(directory, literal))
+            parent = directory + "/".join(owner) if info["scope"] else posixpath.dirname(path)
+            destination = posixpath.normpath(posixpath.join(parent, literal))
             targets = alternatives[destination]
             if live and ordinary(owner, path):
                 targets.add(owner + (name,))
@@ -219,10 +233,10 @@ def production(parsed):
             if ordinary(owner, path):
                 yield owner, path, info
             continue
-        physical = module(path)
+        default = physical(path)
         targets = alternatives[path].copy()
-        if external.get(physical) and ordinary(owner, path):
-            targets.add(physical)
+        if external.get(default) and ordinary(owner, path):
+            targets.add(default)
         for target in sorted(targets):
             yield target + tuple(info["scope"]), path, info
 
@@ -233,16 +247,17 @@ class Crate:
     A name may have several providers (native, web, feature-on, feature-off). Keep all of them.
     An import of a re-export consumes the original item at the provider's rank. The re-export
     itself is an edge too. Private glob imports bring their supplying module and the items
-    actually read from it. Exported globs are refused even if nothing reads them today.
+    actually read from it. Layered crates refuse exported globs even without a reader.
     """
 
-    def __init__(self, prefix, parsed, *, lexical=False):
+    def __init__(self, prefix, parsed, *, lexical=False, entry=""):
         self.prefix = prefix
+        self.entry = entry
         self.simulation = prefix.startswith(SIMULATION_ROOTS)
-        self.rows = ROOTS.get(prefix)
+        self.rows = ROOTS.get(prefix + entry)
         self.rank = layers(self.rows) if self.rows else None
         self.modules_in = parsed
-        self.scopes = list(production(parsed))
+        self.scopes = list(production(parsed, entry))
         self.files = defaultdict(list)
         for owner, path, _ in self.scopes:
             self.files[owner].append(path)
@@ -453,6 +468,8 @@ class Crate:
         ids, roots, globs, edges = {}, [], [], []
         for owner, path, data in self.scopes:
             index = ids.setdefault((owner, path), len(ids))
+            if not self.rows:
+                continue
             root = layer_root(self.rows, owner)
             if owner and (owner == root or (root not in self.files and self.rank(owner) is None)):
                 roots.append((index, data["line"]))
@@ -517,7 +534,7 @@ class Crate:
     def owners(self, reused=()):
         simulation = self
         if self.simulation and any(data.get("lexical") for _, _, data in self.scopes):
-            simulation = Crate(self.prefix, self.modules_in, lexical=True)
+            simulation = Crate(self.prefix, self.modules_in, lexical=True, entry=self.entry)
         named = set()
         writes = self.captures()
         for owner, path, data in self.scopes:
@@ -592,7 +609,7 @@ class Crate:
         facts = {
             "prefix": self.prefix,
             "test_only": sorted(self.test_only),
-            "owners": list(self.owners()),
+            "owners": list(self.owners()) if RUNTIME.match(self.prefix) else [],
         }
         if self.rows:
             # Resolution depends on this ordered set of providers, declarations and
@@ -610,15 +627,18 @@ class Crate:
             if reused:
                 self.observed.update(previous["observed"])
             facts["observed"] = sorted(self.observed)
+        else:
+            # Smaller crates reuse unchanged answers and syntax. Resolve the whole
+            # affected graph when its syntax changes, including every provider.
+            facts["graph"] = [site[:3] for site in self.graph()]
         return facts
 
 
 def check_graph(rows, bindings):
     """Check direction and strongly connected components of both graphs."""
     locations, roots, globs, references = bindings
-    rank = layers(rows)
     modules = [tuple(owner) for owner, _ in locations]
-    ranks = [rank(owner) for owner in modules]
+    ranks = list(map(layers(rows), modules)) if rows else [None] * len(modules)
     edges, files = defaultdict(dict), defaultdict(dict)
     seen = set()
     for source, line in roots:
@@ -879,10 +899,27 @@ def parse_files(paths, sources):
         sources.parsed[path] = [facts, stamp]
 
 
+def cache_name(prefix):
+    """Nested Cargo packages must not replace their enclosing package's cache."""
+    return prefix.removeprefix("crates/").removesuffix("/src/").rstrip("/").replace("/", ".")
+
+
+def manifest(prefix):
+    return prefix.removesuffix("/src/").rstrip("/") + "/Cargo.toml"
+
+
+def cargo_source(prefix, sources):
+    """Use the same manifest snapshot for target choice and cache identity."""
+    try:
+        return sources.get(manifest(prefix))
+    except FileNotFoundError:
+        return "", b""  # A syntax fixture need not be a Cargo package.
+
+
 def syntax(root, prefix, paths, sources):
     """Parse only changed source files, including untracked additions."""
     version = parser_version()
-    cache = root / "target" / (prefix.split("/")[1] + "-syntax.json")
+    cache = root / "target" / (cache_name(prefix) + "-syntax.json")
     previous = read_cache(cache, version) if sources.caching else {}
     current, changed = {}, []
     for path in paths:
@@ -903,24 +940,88 @@ def syntax(root, prefix, paths, sources):
 
 
 def grouped(paths, only):
-    affected = None if only is None else set(ROOTS) | {
-        m[0] for p in only if p.endswith(".rs") and (m := RUNTIME.match(p))}
+    """Always inspect both layered DAGs, plus every target of the changed crates."""
+    # Also recognise nested packages with src/lib.rs or a sibling Cargo.toml and lib.rs.
+    def nested():
+        known = set(paths)
+        return tuple(prefix for path in paths if path.startswith("crates/") and path.endswith("/lib.rs")
+                     and not SOURCE.match(path) and manifest(prefix := path.removesuffix("lib.rs")) in known)
+
+    extra = ()
+    if only is None:
+        extra = nested()
+        selected = ("crates/",)
+    else:
+        affected = set(ROOTS)
+        for path in only:
+            if not path.startswith("crates/") or not path.endswith((".rs", "/Cargo.toml")):
+                continue
+            if match := SOURCE.match(path):
+                affected.add(match[0])
+            else:
+                extra = extra or nested()
+                affected.update(prefix for prefix in extra if path.startswith(prefix))
+                if path.endswith("/Cargo.toml"):
+                    affected.add(path.removesuffix("Cargo.toml") + "src/")
+        selected = tuple(affected)
     by_prefix = defaultdict(list)
     for path in paths:
-        if path.endswith(".rs") and (m := RUNTIME.match(path)) and (affected is None or m[0] in affected):
-            by_prefix[m[0]].append(path)
+        if path.endswith(".rs") and path.startswith(selected):
+            if match := SOURCE.match(path):
+                by_prefix[match[0]].append(path)
+            else:
+                for prefix in extra:
+                    if path.startswith(prefix):
+                        by_prefix[prefix].append(path)
     return by_prefix.items()
+
+
+def binaries(prefix, parsed, sources):
+    """A Cargo binary owns its own crate:: namespace, even beside a library."""
+    _, raw = cargo_source(prefix, sources)
+    config = tomllib.loads(raw.decode())
+    # An explicit executable need not have src/main.rs or anything under src/bin.
+    names = {path.removeprefix("src/") for target in config.get("bin", ())
+             if (path := posixpath.normpath(target.get("path", ""))).startswith("src/")}
+    if config.get("package", {}).get("autobins", True):
+        names.update(path for path in parsed if path == "main.rs" or
+                     (path.startswith("bin/") and (path.count("/") == 1 or path.endswith("/main.rs"))))
+    if "lib.rs" not in parsed:
+        names.discard("main.rs")
+    return names.intersection(parsed)
+
+
+def target_sources(entry, prefix, parsed, sources):
+    """Follow syn's file links in all configurations. Each executable can share children."""
+    pending = [(entry, posixpath.dirname(entry))]
+    seen = set()
+    while pending:
+        path, own = pending.pop()
+        if path not in parsed or path in seen:
+            continue
+        seen.add(path)
+        for _, kind, part in sources.links[prefix + path]:
+            if kind == "module":
+                child = posixpath.join(own, part)
+                pending.extend(((child + ".rs", child), (child + "/mod.rs", child)))
+            else:
+                parent = own if kind == "inline" else posixpath.dirname(path)
+                child = posixpath.normpath(posixpath.join(parent, part))
+                pending.append((child, posixpath.dirname(child)))
+    return seen
 
 
 def crates(root, prefix, selected, sources):
     parsed = syntax(root, prefix, selected, sources)
-    # src/bin/* belongs to distinct Cargo targets unless the library actually declares mod bin.
-    # Apply the runtime rules to those targets too, independently of the library's module ranks.
-    if not any("bin" in info["children"] for info in parsed.get("lib.rs", ()) if not info["scope"]):
-        bins = {name: parsed.pop(name) for name in list(parsed) if name.startswith("bin/")}
-        if bins:
-            yield Crate(prefix + "bin/", {name[4:]: facts for name, facts in bins.items()})
-    yield Crate(prefix, parsed)
+    bins = {path: target_sources(path, prefix, parsed, sources) for path in sorted(binaries(prefix, parsed, sources))}
+    if not bins:
+        yield Crate(prefix, parsed)
+        return
+    entry = "lib.rs" if "lib.rs" in parsed else "main.rs"
+    exclusive = set().union(*bins.values()) - target_sources(entry, prefix, parsed, sources)
+    yield Crate(prefix, {path: scopes for path, scopes in parsed.items() if path not in exclusive})
+    for path, files in bins.items():
+        yield Crate(prefix, {file: parsed[file] for file in sorted(files)}, entry=path)
 
 
 def same_routes(before, after):
@@ -944,7 +1045,7 @@ def same_routes(before, after):
 
 def compact(facts, previous_clean=None):
     """Keep enough for the unchanged path, without decoding every dependency edge."""
-    graph = []
+    graph = facts.get("graph", [])
     if "bindings" in facts and not (previous_clean and same_routes(previous_clean, facts["bindings"])):
         graph = [r[:3] for r in check_graph(ROOTS[facts["prefix"]], facts["bindings"])]
     return {"prefix": facts["prefix"], "test_only": facts["test_only"],
@@ -1103,7 +1204,7 @@ def binding_version(policy, syntax):
 def snapshot(root, prefix, selected, sources, policy):
     """Read each source once, collecting the changed inputs to parse in one Rust invocation."""
     folder = root / "target"
-    package = prefix.split("/")[1]
+    package = cache_name(prefix)
     answer = folder / (package + "-resolved.json")
     prior = read_cache(answer, policy) if sources.caching else {}
     current = {path: sources.get(path)[0] for path in selected}
@@ -1122,16 +1223,17 @@ def answers(root, prefix, selected, sources, policy, snapshot):
             write_cache(answer, policy, prior)
         sources.links.update(prior["links"])
         return prior["targets"]
-    folder, package = answer.parent, prefix.split("/")[1]
+    folder, package = answer.parent, cache_name(prefix)
     cache = folder / (package + "-bindings.json")
     providers = folder / (package + "-providers.json")
-    stored = read_cache(cache, binding_version(policy, prior["syntax"])) if prior else {}
+    stored = read_cache(cache, binding_version(policy, prior["syntax"])) if prior and prefix in ROOTS else {}
     before = stored.get("facts", {}).get(prefix, {}).get("bindings")
     clean = {}
-    if before and changed and prefix in ROOTS and rebind(prefix, changed, sources, stored, providers):
+    if (before and changed and set(changed).isdisjoint(stored.get("companions", ()))
+            and rebind(prefix, changed, sources, stored, providers)):
         # The binding cache is keyed by the full prior syntax. Never carry a
         # diagnostic forward: even a shifted line needs a fresh report.
-        if any(t["prefix"] == prefix and not t["graph"] for t in prior["targets"]):
+        if all(not t["graph"] for t in prior["targets"]):
             clean[prefix] = before
         syntax = prior["syntax"]
         sources.links.update(prior["links"])
@@ -1141,18 +1243,27 @@ def answers(root, prefix, selected, sources, policy, snapshot):
     else:
         previous = stored.get("facts", {})
         stored = {"facts": {}}
+        live = set()
         for crate in crates(root, prefix, selected, sources):
-            stored["facts"][crate.prefix] = crate.facts(sources, previous.get(crate.prefix, {}))
+            key = prefix + crate.entry
+            stored["facts"][key] = crate.facts(sources, previous.get(key, {}))
+            live.update(crate.modules_in.keys() - crate.test_only)
+            if crate.entry:
+                stored.setdefault("companions", []).extend(prefix + path for path in crate.modules_in)
             if sources.caching and crate.rows:
                 # The provider table is immutable across a sequence of body-only edits.
                 definitions = {p: declarations(info) for p, info in crate.modules_in.items()}
                 stored["providers"] = binding_version(policy, current)
                 write_cache(providers, stored["providers"], definitions)
+        # Any production use wins over a test-only declaration in a sibling target.
+        for facts in stored["facts"].values():
+            facts["test_only"] = sorted(set(facts["test_only"]) - live)
         syntax = {path: sources.parsed[path][1] for path in selected}
     targets = [compact(row, clean.get(row["prefix"])) for row in stored["facts"].values()]
     if sources.caching:
         links = {path: sources.links[path] for path in selected}
-        write_cache(cache, binding_version(policy, syntax), stored)
+        if prefix in ROOTS:
+            write_cache(cache, binding_version(policy, syntax), stored)
         write_cache(answer, policy, {"inputs": current, "syntax": syntax, "targets": targets, "links": links})
     return targets
 
@@ -1176,12 +1287,13 @@ def scan(root, paths, only, test_only=None, sources=None):
         return
     sources = sources or Sources(root)
     policy = parser_version(__file__)
+    versions = {prefix: policy + cargo_source(prefix, sources)[0] for prefix, _ in groups}
     changed = None if only is None else set(only)
-    snapshots = {prefix: snapshot(root, prefix, selected, sources, policy) for prefix, selected in groups}
+    snapshots = {prefix: snapshot(root, prefix, selected, sources, versions[prefix]) for prefix, selected in groups}
     parse_files([path for _, _, _, changed in snapshots.values() for path in changed or ()], sources)
     for prefix, selected in groups:
         with resolving():
-            targets = answers(root, prefix, selected, sources, policy, snapshots[prefix])
+            targets = answers(root, prefix, selected, sources, versions[prefix], snapshots[prefix])
         for facts in targets:
             base = facts["prefix"]
             excluded = {base + file for file in facts["test_only"]}
@@ -1200,17 +1312,17 @@ def main():
     """Name both ends of each dependency for the contributor moving a shared decision."""
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("crate", choices=["game", "render"])
+    root = Path.cwd()
+    parser.add_argument("crate", choices=sorted(p.parent.name.removeprefix("thrum-")
+                                               for p in (root / "crates").glob("thrum-*/src")))
     parser.add_argument("--all", action="store_true", help="show legal dependencies too")
     args = parser.parse_args()
-    root = Path.cwd()
     prefix = f"crates/thrum-{args.crate}/src/"
     paths = sorted(p.relative_to(root).as_posix() for p in (root / prefix).rglob("*.rs"))
     if not paths:
         parser.error("run from a Thrum checkout")
-    for crate in crates(root, prefix, paths, Sources(root)):
-        if not crate.rows:
-            continue
+    sources = Sources(root)
+    for crate in crates(root, prefix, paths, sources):
         if args.all:
             rows = (("dependency", file, line, source, target, text)
                     for source, target, file, line, text in crate.references())

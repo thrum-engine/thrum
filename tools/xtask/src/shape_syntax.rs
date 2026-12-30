@@ -355,6 +355,18 @@ impl Module {
         let tokens: Vec<_> = stream.into_iter().collect();
         let mut i = 0;
         while let Some(t) = tokens.get(i) {
+            // As in visit_visibility, a restriction grants access without
+            // reading an item. Only skip the two tokens syn recognizes.
+            if let [TokenTree::Ident(word), TokenTree::Group(_), ..] = &tokens[i..]
+                && word == "pub"
+                && matches!(
+                    syn::parse2(tokens[i..i + 2].iter().cloned().collect()),
+                    Ok(Visibility::Restricted(_))
+                )
+            {
+                i += 2;
+                continue;
+            }
             if let TokenTree::Group(group) = t {
                 initializes_cell |= self.tokens(group.stream());
             }
