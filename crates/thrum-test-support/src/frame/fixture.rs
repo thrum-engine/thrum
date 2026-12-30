@@ -137,6 +137,34 @@ impl SceneSource<SourceTick> for Source {
 /// Small render target used by the shared tests.
 pub const QUERY_EXTENT: [u32; 2] = [96, 64];
 
+/// Check the real layouts that a portable scene creates, including unused
+/// entries and the combined counts of all groups. No commands run on a GPU.
+///
+/// # Panics
+/// Fails if the fixture requests different ceilings or wgpu refuses the setup.
+#[cfg(feature = "no-gpu")]
+pub fn check_portable_layouts(prepare: impl FnOnce(&wgpu::Device, &wgpu::Queue, &DeviceContext)) {
+    let (device, queue) = crate::device_without_gpu();
+    let limits = device.limits();
+    assert_eq!(
+        [
+            limits.max_uniform_buffers_per_shader_stage,
+            limits.max_sampled_textures_per_shader_stage,
+            limits.max_storage_buffers_per_shader_stage,
+            limits.max_samplers_per_shader_stage,
+        ],
+        [12, 16, 8, 16]
+    );
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let caps = DeviceContext::capture_device(&device, 1);
+    prepare(&device, &queue, &caps);
+    let error = pollster::block_on(validation.pop());
+    assert!(
+        error.is_none(),
+        "portable layout validation failed: {error:?}"
+    );
+}
+
 /// Prepare a single grid with the default sky.
 pub fn query_host(
     device: &wgpu::Device,

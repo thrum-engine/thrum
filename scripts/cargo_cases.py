@@ -106,6 +106,11 @@ STAGE_INPUTS = (RENDER + "binding.rs", RENDER + "capabilities/device.rs", RENDER
 LIGHT_INPUTS = STAGE_INPUTS + (RENDER + "features/programs.rs", RENDER + "shaders.rs", RENDER + "shaders/",
                                RENDER + "abi/light.rs", RENDER + "atmosphere/", RENDER + "synthetic/",
                                RENDER + "light_group.rs", RENDER + "sun_path.rs", RENDER + "wetness.rs")
+LAYOUT_INPUTS = ("crates/thrum-test-support/src/no_gpu.rs", "crates/thrum-test-support/src/frame/fixture.rs")
+SCENE_LAYOUT_INPUTS = LIGHT_INPUTS + LAYOUT_INPUTS + tuple(RENDER + path for path in (
+    "features/", "contribution/", "render_config.rs", "device/pipeline.rs", "rain/", "rain.rs",
+    "visibility/", "visibility.rs", "visibility.wgsl", "resources/presentation.rs",
+))
 HOOK_INPUTS = (CHECKER + "reserved.rs", CHECKER + "picture.rs", CHECKER + "sprite.rs", CHECKER + "check.rs",
                RENDER + "shaders/display.rs", RENDER + "sprite.rs", RENDER + "sprite/")
 WATER_INPUTS = STAGE_INPUTS + (WATER, RENDER + "synthetic/forward/")
@@ -117,6 +122,12 @@ ENVIRONMENT_INPUTS = RECORD_INPUTS + (RENDER + "abi/light.rs", RENDER + "environ
 
 
 STAGE_BUDGETS = (
+    Case("thrum-clouds", "", "portable_limits_gpu::ground_fog_and_placed_shapes_share_a_portable_sky_with_woods",
+         integration="it", inputs=SCENE_LAYOUT_INPUTS + ("crates/thrum-clouds/src/", "crates/thrum-clouds/tests/placed_fixture.rs",
+                                                       "crates/thrum-asset-gpu/src/wood/", "crates/thrum-asset-gpu/src/wood.rs",
+                                                       "crates/thrum-asset-gpu/src/draw/model.rs", "crates/thrum-asset-gpu/src/draw/model/")),
+    Case("thrum-asset-gpu", "", "draw::foliage::impostor::tests::foliage_materials_fit_the_forward_reservation",
+         inputs=LIGHT_INPUTS + ("crates/thrum-asset-gpu/src/draw/foliage/", "crates/thrum-asset-gpu/src/draw/foliage.rs")),
     Case("thrum-clouds", "", "layer::tests::each_cloud_program_is_valid_and_has_one_entry_point",
          inputs=("crates/thrum-clouds/src/",)),
     Case("thrum-shader-check", "", "weight::tests::a_function_counts_once_for_every_place_it_is_called_from",
@@ -129,6 +140,10 @@ STAGE_BUDGETS = (
              "features/programs.rs", "shader_constants.rs", "records/view.wgsl", "records/instance.wgsl",
              "records/serials.wgsl", "records/presented_instance.wgsl", "records/shadow_view.wgsl",
              "contribution/views/record.wgsl"))),
+    Case("thrum-render", "", "binding::tests::portable_layout_validation_rejects_one_more_binding_in_a_second_group",
+         inputs=STAGE_INPUTS + LAYOUT_INPUTS),
+    Case("thrum-land-gpu", "", "beside::grass_and_ground_layouts_fit_the_main_and_secondary_views",
+         integration="it", inputs=SCENE_LAYOUT_INPUTS + ("crates/thrum-land-gpu/src/",)),
     Case("thrum-render", "", "binding::tests::the_four_webgpu_ceilings_apply_per_stage_across_groups_and_arrays",
          inputs=STAGE_INPUTS),
     Case("thrum-render", "", "abi::light::tests::the_sky_and_weather_have_disjoint_lanes_in_one_binding",
@@ -140,12 +155,17 @@ STAGE_BUDGETS = (
          inputs=ENVIRONMENT_INPUTS + (RENDER + "synthetic/shadow/rained.rs", RENDER + "synthetic/rain.rs")),
     Case("thrum-render", "", "contracts::abi_encodes_semantic_offsets_and_rejects_wrong_references",
          integration="it", inputs=MATERIAL_INPUTS + (RENDER + "records/instance.wgsl",)),
+    Case("thrum-asset-gpu", "", "cooked_view_gpu::tier_dissolve::cooked_models_skins_and_plants_fit_both_portable_views",
+         integration="it", inputs=SCENE_LAYOUT_INPUTS + ("crates/thrum-asset-gpu/src/",
+                                                       "crates/thrum-asset-gpu/tests/cooked_view_gpu/support.rs")),
     Case("thrum-asset-gpu", "", "draw::model::tests::"
          "cooked_materials_fill_the_shader_fields_for_placements_and_model_copies",
          inputs=MATERIAL_INPUTS + ("crates/thrum-asset-gpu/src/records.rs", "crates/thrum-asset-gpu/src/placement.rs",
                                    "crates/thrum-asset/src/material.rs")),
     Case("thrum-render", "", "graph::tests::environment_reads_require_every_byte_and_only_the_producers_they_use",
          inputs=(RENDER + "graph/", RENDER + "graph_record.rs", RENDER + "graph_record/")),
+    Case("thrum-render", "", "sprite::graph::tests::sprite_hooks_fit_the_lit_and_unlit_portable_passes",
+         inputs=HOOK_INPUTS + LAYOUT_INPUTS + (RENDER + "shaders/", RENDER + "binding.rs", RENDER + "device/pipeline.rs")),
     Case("thrum-render", "", "hook::tests::the_checker_reserves_the_display_and_sprite_globals",
          inputs=HOOK_INPUTS),
     Case("thrum-render", "", "hook::tests::the_native_checker_and_the_composed_fragment_use_the_same_interface",
@@ -179,6 +199,14 @@ STAGE_BUDGETS = (
          inputs=LIGHT_INPUTS),
     Case("thrum-water", "", "prepare::budget_tests::the_assembled_river_stays_under_the_first_picture_limit",
          inputs=WATER_INPUTS + LIGHT_INPUTS + WEIGHT_INPUTS + ("crates/thrum-test-support/src/frame/fixture.rs",)),
+    Case("thrum-water", "", "underwater::lens_admission::rain_flow_and_wind_share_portable_wave_layouts",
+         inputs=LAYOUT_INPUTS + ("crates/thrum-sea/src/", "crates/thrum-sea/Cargo.toml",
+                                 RENDER + "device/pipeline.rs", RENDER + "binding.rs")),
+    Case("thrum-water", "", "prepared_in_place_gpu::liquid_navigation_and_drawn_effects_fit_the_portable_late_passes",
+         integration="it", inputs=SCENE_LAYOUT_INPUTS + (WATER + "liquid.rs", WATER + "liquid/",
+                                                       "crates/thrum-nav-overlay/src/", "crates/thrum-nav-overlay/Cargo.toml",
+                                                       RENDER + "drawn3d.rs", RENDER + "drawn3d/",
+                                                       RENDER + "cloud_sea.rs", RENDER + "cloud_sea/")),
     Case("thrum-water", "", WATER_TESTS + "cloud_lit_shore_fits_the_fragment_budget_even_without_a_mirror",
          inputs=WATER_INPUTS),
     Case("thrum-water", "", WATER_TESTS + "wet_front_surface_and_film_share_the_portable_limits",
@@ -200,9 +228,13 @@ WORK_BUDGETS = (
     Case("thrum-game", "dev", "game::event_tests::frame_columns_resolved_depend_on_the_signature_not_the_population"),
     Case("thrum-game", "dev", "game::host::playtest::worker::tests::trial_without_a_reader_retains_no_unread_event_bytes"),
     Case("thrum-game", "dev", "game::host::playtest::worker::tests::a_thousand_seeds_share_one_program_and_schedule_across_workers"),
+    Case("thrum-game", "dev", "game::session_tests::scaling_unattached_pictures_only_settles_the_body"),
+    Case("thrum-game", "dev", "save::kept::rows::tests::saved_materials_fit_before_and_after_the_row_gains_shader_fields"),
+    Case("thrum-game", "dev", "save::kept::rows::tests::surface_rows_keep_the_old_element_stride_and_the_largest_variant"),
     Case("thrum-game", "dev", "save::kept::tests::only_a_respawnable_family_can_replace_an_openable_slot"),
     Case("thrum-game", "dev", "save::tests::record_ids::nested_record_ids_keep_the_save_layout_and_retain_distinct_runtime_schemas"),
     Case("thrum-game", "dev", "save::tests::record_ids::a_content_id_reads_an_older_slot_then_moves_without_losing_the_record"),
+    Case("thrum-game", "default", "save_compat::old_checkpoint_respawns_the_same_kept_entity", integration="it"),
     Case("thrum-game", "default", "water3d::fifty_leaves_ride_from_the_source_to_the_lake", integration="it"),
     Case("thrum-water", "", "map_gpu::moving_either_lake_writes_no_survey_texels", integration="it"),
 )

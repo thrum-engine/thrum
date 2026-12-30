@@ -221,3 +221,58 @@ fn the_four_webgpu_ceilings_apply_per_stage_across_groups_and_arrays() {
         }
     }
 }
+
+/// Check the validator used by the real scene fixtures. Each group fits alone.
+/// Only the combined pipeline can exceed the ceiling.
+#[test]
+fn portable_layout_validation_rejects_one_more_binding_in_a_second_group() {
+    use wgpu::ShaderStages as Stages;
+
+    thrum_test_support::frame::fixture::check_portable_layouts(|device, _, _| {
+        let group = |entries: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("portable ceiling"),
+                entries,
+            })
+        };
+        let pipeline = |groups: &[Option<&wgpu::BindGroupLayout>]| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("combined portable ceiling"),
+                bind_group_layouts: groups,
+                immediate_size: 0,
+            })
+        };
+        for stage in [Stages::VERTEX, Stages::FRAGMENT, Stages::COMPUTE] {
+            for (single, limit) in [
+                (uniform(0, stage, 16), 12),
+                (
+                    texture(
+                        0,
+                        stage,
+                        wgpu::TextureSampleType::Depth,
+                        wgpu::TextureViewDimension::D2,
+                    ),
+                    16,
+                ),
+                (storage(0, stage, true, 16), 8),
+                (sampler(0, stage, wgpu::SamplerBindingType::Filtering), 16),
+            ] {
+                let entries: Vec<_> = (0..limit)
+                    .map(|binding| wgpu::BindGroupLayoutEntry { binding, ..single })
+                    .collect();
+                let full = group(&entries);
+                let extra = group(&[single]);
+                let _fits = pipeline(&[Some(&full)]);
+                assert!(StageBindings::portable(&[&entries]));
+                assert!(!StageBindings::portable(&[&entries, &[single]]));
+                let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                let _refused = pipeline(&[Some(&full), Some(&extra)]);
+                let error = pollster::block_on(scope.pop());
+                assert!(
+                    error.is_some(),
+                    "accepted an extra {single:?} after {limit}"
+                );
+            }
+        }
+    });
+}

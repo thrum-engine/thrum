@@ -1,4 +1,5 @@
-//! Both cloud products on Metal with WebGPU's default limits.
+//! The same full sky on the layout validator and on Metal at WebGPU limits.
+#[cfg(target_os = "macos")]
 use crate::support;
 
 #[test]
@@ -20,10 +21,6 @@ fn sun_path_is_continuous_with_default_limits() {
 // pipeline layout with a validation error, as main did after WP46.
 #[cfg(target_os = "macos")]
 fn sky_trace_with_placed_volumes_and_ground_fog() {
-    use crate::placed_fixture::Fixture;
-    use std::sync::Arc;
-    use thrum_cloud_model::{Affinity, Fog, Ground, GroundProfile, Surface, SurfacePoint};
-
     let Some(gpu) = thrum_test_support::open(
         "cloud trace at portable limits",
         Some(wgpu::Backend::Metal),
@@ -37,6 +34,58 @@ fn sky_trace_with_placed_volumes_and_ground_fog() {
         wgpu::Limits::default().max_storage_buffers_per_shader_stage,
         "the portable device keeps WebGPU's storage-buffer limit"
     );
+    let fixture = sky_with_fog();
+    let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let sun = [0.5_f32.cos(), 0.5_f32.sin(), 0.0];
+    let (_host, input) = pollster::block_on(fixture.submit(&gpu, [25.0, 40.0], true, true, sun));
+    let error = pollster::block_on(scope.pop());
+    assert!(error.is_none(), "cloud trace at portable limits: {error:?}");
+    let sky = input.sky_products().expect("the sky trace ran");
+    assert!(
+        sky.rejected_blocks.is_some(),
+        "and land keeps its stops between refreshes, though the ground takes bindings"
+    );
+    assert!(input.ground_product().is_some(), "the ground fog ran");
+}
+
+/// The shape library, sky trace and ground fog are all present at preparation.
+/// Texture uploads and a submitted observation are covered by the Metal test.
+#[test]
+fn ground_fog_and_placed_shapes_share_a_portable_sky_with_woods() {
+    use thrum_asset_gpu::{
+        ProductLease,
+        wood::{Wood, WoodFeed},
+    };
+    use thrum_render::contribution::FeatureTable;
+    use thrum_test_support::frame::fixture::{Clock, check_portable_layouts, query_host_with};
+
+    let fixture = sky_with_fog();
+    let shade = fixture.shade(ProductLease::default(), [25.0, 40.0], true);
+    check_portable_layouts(|device, queue, caps| {
+        let (mut host, _target) = query_host_with(
+            device,
+            queue,
+            caps,
+            Clock::new(false),
+            crate::placed_fixture::RENDER,
+            |scene, sky| {
+                scene.sun_shadows = true;
+                scene.sun_optical_depth = Some(shade.provider().expect("ground band target"));
+                sky.with_view_volume_medium(1)
+            },
+        );
+        let wood = Wood::new(WoodFeed::default());
+        let both = FeatureTable::new(vec![Box::new(shade), Box::new(wood)]);
+        host.set_scene_contribution(Box::new(both))
+            .expect("weather and wood");
+    });
+}
+
+fn sky_with_fog() -> crate::placed_fixture::Fixture {
+    use crate::placed_fixture::Fixture;
+    use std::sync::Arc;
+    use thrum_cloud_model::{Affinity, Fog, Ground, GroundProfile, Surface, SurfacePoint};
+
     let nodes = vec![
         SurfacePoint {
             ground: 0.0,
@@ -81,15 +130,5 @@ fn sky_trace_with_placed_volumes_and_ground_fog() {
         surface: Arc::new(surface),
         fog: Arc::new(fog),
     });
-    let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let sun = [0.5_f32.cos(), 0.5_f32.sin(), 0.0];
-    let (_host, input) = pollster::block_on(fixture.submit(&gpu, [25.0, 40.0], true, true, sun));
-    let error = pollster::block_on(scope.pop());
-    assert!(error.is_none(), "cloud trace at portable limits: {error:?}");
-    let sky = input.sky_products().expect("the sky trace ran");
-    assert!(
-        sky.rejected_blocks.is_some(),
-        "and land keeps its stops between refreshes, though the ground takes bindings"
-    );
-    assert!(input.ground_product().is_some(), "the ground fog ran");
+    fixture
 }

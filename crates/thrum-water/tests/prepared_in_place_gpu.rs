@@ -1,6 +1,46 @@
 //! An effect that can only be prepared in place, as a liquid and the navigation overlay are, leaves
 //! a scene its rays, the light they bounce and the shadows of its lamps.
 
+fn liquid(scene_paths: bool) -> Box<dyn thrum_render::contribution::FeatureEntry> {
+    use thrum_water::liquid::{Liquid, Vertex};
+
+    let empty = |_: &_, _, vertices: &mut Vec<Vertex>| vertices.clear();
+    Box::new(Liquid::new(1, empty).with_scene_paths(scene_paths))
+}
+
+/// The liquid, navigation and particle programs each add their own groups
+/// to the view and lighting groups supplied by the sky.
+#[test]
+fn liquid_navigation_and_drawn_effects_fit_the_portable_late_passes() {
+    use crate::frame_fixture::{Clock, QUERY_EXTENT, check_portable_layouts, query_host_with};
+    use thrum_nav_overlay::{NavOverlay, OverlayStyle};
+
+    check_portable_layouts(|device, queue, caps| {
+        let (mut host, _target) = query_host_with(
+            device,
+            queue,
+            caps,
+            Clock::new(false),
+            QUERY_EXTENT,
+            |scene, sky| {
+                scene.sun_shadows = true;
+                sky.with_view_volume()
+            },
+        );
+        let (_writer, particles) = thrum_render::drawn3d::pair(8, 8);
+        for effect in [
+            liquid(false),
+            liquid(true),
+            Box::new(NavOverlay::new(OverlayStyle::default())),
+            thrum_render::cloud_sea::Bank::default().drawer(),
+            particles,
+        ] {
+            host.attach_scene_contribution(effect)
+                .expect("portable scene contribution");
+        }
+    });
+}
+
 thrum_test_support::macos_gpu_test! {
 fn effects_prepared_in_place_leave_a_scene_its_rays_and_bounced_light() {
     use crate::frame_fixture::{Clock, Source};
@@ -9,13 +49,11 @@ fn effects_prepared_in_place_leave_a_scene_its_rays_and_bounced_light() {
     use thrum_render::{
         atmosphere::AtmosphereFrame,
         capabilities::{GlobalIlluminationMethod, GlobalIlluminationRequest, HardwareRequest},
-        contribution::FeatureEntry,
         present::SurfaceProfile,
         runtime::{FrameConfig, RenderWorld, SurfaceOutput},
         synthetic::{FrameLighting, OUTPUT_FORMAT, SyntheticScene, SyntheticView},
     };
     use thrum_test_support::{Profile, Restriction, wait};
-    use thrum_water::liquid::{Liquid, Vertex};
 
     const TEST: &str = "effects prepared in place beside rays";
     let Some(gpu) = thrum_test_support::gpu(TEST, Some(wgpu::Backend::Metal)) else {
@@ -50,10 +88,6 @@ fn effects_prepared_in_place_leave_a_scene_its_rays_and_bounced_light() {
         view_formats: &[],
     });
     let output = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let liquid = |scene_paths| -> Box<dyn FeatureEntry> {
-        let empty = |_: &_, _, vertices: &mut Vec<Vertex>| vertices.clear();
-        Box::new(Liquid::new(1, empty).with_scene_paths(scene_paths))
-    };
     for effect in [
         liquid(false),
         liquid(true),

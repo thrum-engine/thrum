@@ -33,7 +33,7 @@ thrum-core = { path = "../thrum-core" }
 thrum-render = { path = "../thrum-render", features = ["creation-counters"] }
 pollster = "1.0.1"
 thrum-shader-check = { path = "../thrum-shader-check" }
-thrum-test-support = { path = "../thrum-test-support", features = ["render"] }
+thrum-test-support = { path = "../thrum-test-support", features = ["no-gpu", "render"] }
 
 # The package's one test program. Each file of `tests/` is a module of `it.rs`.
 [[test]]

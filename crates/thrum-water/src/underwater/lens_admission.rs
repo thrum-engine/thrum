@@ -124,6 +124,37 @@ fn shower(tick: i64) -> RainBands {
     RainBands::new(p, Arc::clone(table), history, Arc::new(OpenSky)).expect("rain")
 }
 
+/// The same wind array carries the river's flow and its rain impacts.
+/// Build all four sea compute layouts at the browser's stage limits.
+#[test]
+fn rain_flow_and_wind_share_portable_wave_layouts() {
+    use thrum_render::runtime::PipelineDevice;
+    use thrum_sea::{Ambient, rain::Bands};
+
+    thrum_test_support::frame::fixture::check_portable_layouts(|device, queue, _| {
+        let site = PipelineDevice::untracked(device.clone());
+        let river = map(Site::River);
+        let ambient = Ambient::with_flow_bands(
+            &site,
+            queue,
+            thrum_sea::Profile::default(),
+            true,
+            river.flow_bands().expect("river flow"),
+        )
+        .expect("shared wind and flow");
+        assert_eq!(
+            ambient.flow_first_layer(),
+            Some(thrum_sea::rain::SHARED_LAYERS)
+        );
+        Bands::in_cascades(
+            &site,
+            &shower(200),
+            ambient.filtered_texture(0).expect("wind array"),
+        )
+        .expect("rain in the shared array");
+    });
+}
+
 fn wind() -> (Field, Underwater) {
     let spectrum = Spectrum {
         long: vec![Component {

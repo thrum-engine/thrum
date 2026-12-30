@@ -560,6 +560,53 @@ fn complementary_pair(fixture: &Fixture<'_>) {
     }
 }
 
+/// Exercise the production pipeline builders before the store publishes.
+/// Shadow casters and the forward layouts for both cameras share this scene.
+#[test]
+fn cooked_models_skins_and_plants_fit_both_portable_views() {
+    use thrum_asset_gpu::{
+        CookedDrawPath, InstancedModel, ModelInstances, SkinnedPlacement, SkinningRequest,
+    };
+    use thrum_test_support::{Scratch, frame::fixture::check_portable_layouts};
+
+    let scratch = Scratch::new("cooked-layouts");
+    let leaves = MeshPlacement::new("meshes/rock", "textures/white")
+        .foliage(plants(true))
+        .foliage_detail(band(0.0, f32::INFINITY));
+    let bark = ground().detail_normal("textures/detail");
+    let mut config = CookedConfig::new(
+        scratch.join("store"),
+        vec![bark, leaves, MeshPlacement::model("oak")],
+    );
+    config.draw_path = CookedDrawPath::Direct;
+    config
+        .crown_impostors
+        .push(crown_impostor(true, (2.0, 4.0)));
+    config.skinning = SkinningRequest::Vertex;
+    let skin = MeshPlacement::model("walker").transmission(0.2, [1.0; 3]);
+    config
+        .skinned
+        .push(SkinnedPlacement::new(skin, "walker/skeleton", "walker/clip").with_view_tiers());
+    config.instances = Some(ModelInstances::new(vec![InstancedModel {
+        name: "fern".into(),
+        clips: Vec::new(),
+        walks: false,
+        cloths: Vec::new(),
+    }]));
+
+    check_portable_layouts(|device, queue, caps| {
+        let fixture = Fixture {
+            caps,
+            device,
+            queue,
+        };
+        let view = camera(EYE, TARGET)
+            .with_sun_shadow_profile(2, 12.0)
+            .expect("Sun layers");
+        fixture.stage(&view, SIDE, LIGHT).prepare_both_views(config);
+    });
+}
+
 fn crown_impostor(casts: bool, transition: (f32, f32)) -> CrownImpostorBatch {
     let table = CrownViewTable::new(
         [0.0, PIVOT_M, 0.0],

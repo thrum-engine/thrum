@@ -303,6 +303,25 @@ pub(super) struct Stage<'a> {
 }
 
 impl Stage<'_> {
+    /// Prepare a primary and a secondary camera before a first product arrives.
+    /// This stops before any readback or submission on the CPU validator.
+    pub(super) fn prepare_both_views(&mut self, config: CookedConfig) {
+        let path = config.draw_path;
+        let cooked = CookedAssets::new(config).expect("cooked configuration");
+        let stats = cooked.stats();
+        let probe = Probe {
+            size: self.side,
+            witness: Witness::Idle,
+            output: Arc::default(),
+            prepared: None,
+        };
+        let table = FeatureTable::new(vec![Box::new(cooked), Box::new(probe)]);
+        self.host
+            .set_scene_contribution(Box::new(table))
+            .expect("cooked layouts and camera");
+        assert_eq!(stats.lock().expect("statistics").draw_path, Some(path));
+    }
+
     /// Attach `scene`'s placements in place of the last scene's, and observe the witness.
     pub(super) fn observe(&mut self, witness: Witness, scene_in: Scene<'_>) -> Observation {
         let Self {

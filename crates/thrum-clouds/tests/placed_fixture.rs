@@ -19,7 +19,7 @@ use thrum_test_support::{Opened, Scratch};
 use crate::scene_fixture;
 
 pub(super) const GROUND: u32 = 32;
-const RENDER: [u32; 2] = [66, 66];
+pub(super) const RENDER: [u32; 2] = [66, 66];
 pub(super) const TRACE_FOV: f32 = 1.76;
 const SIDE: usize = 8;
 const SPACING: f64 = 20.0;

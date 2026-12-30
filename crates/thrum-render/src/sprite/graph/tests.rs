@@ -3,6 +3,39 @@ use std::time::Duration;
 use super::{CaptureSource, EffectTime, PreparedSprites, SpriteTarget};
 use crate::sprite::{EmbeddedSheet, SpriteFrame, SpriteRect, SpriteRow, SpriteScene, SpriteView};
 
+const COLORS: [[u8; 4]; 2] = [[240, 60, 72, 255], [46, 208, 141, 255]];
+
+fn two_frames() -> SpriteScene {
+    SpriteScene::new(
+        EmbeddedSheet {
+            extent: [2, 1],
+            rgba: COLORS.concat().into(),
+            frames: [0, 1]
+                .map(|x| SpriteRect {
+                    origin: [x, 0],
+                    size: [1; 2],
+                })
+                .into(),
+            texels_per_unit: 1.0,
+        },
+        1,
+    )
+}
+
+/// The built-in, clock, input and combined hook programs must each fit
+/// with or without the light texture and the optional second group.
+#[test]
+fn sprite_hooks_fit_the_lit_and_unlit_portable_passes() {
+    thrum_test_support::frame::fixture::check_portable_layouts(|device, queue, _| {
+        let caps = crate::capabilities::DeviceContext::capture_device(device, 1);
+        for light in [None, Some(crate::sprite::SpriteLighting::default())] {
+            let mut scene = two_frames();
+            scene.set_lighting(light);
+            crate::sprite::pass::tests::verify_shader_uploads(&caps, queue, scene);
+        }
+    });
+}
+
 #[test]
 fn two_sprite_passes_record_independent_targets_in_one_submission() {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -20,21 +53,7 @@ fn two_sprite_passes_record_independent_targets_in_one_submission() {
         crate::capabilities::DeviceRecipe::default().open_admitted(&instance, &gpu.adapter),
     )
     .expect("open the admitted Metal sprite device");
-    let colors = [[240, 60, 72, 255], [46, 208, 141, 255]];
-    let scene = SpriteScene::new(
-        EmbeddedSheet {
-            extent: [2, 1],
-            rgba: colors.concat().into(),
-            frames: [0, 1]
-                .map(|x| SpriteRect {
-                    origin: [x, 0],
-                    size: [1; 2],
-                })
-                .into(),
-            texels_per_unit: 1.0,
-        },
-        1,
-    );
+    let scene = two_frames();
     crate::sprite::pass::tests::verify_shader_uploads(&capabilities, &queue, scene.clone());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let mut reads = Vec::new();
@@ -90,7 +109,7 @@ fn two_sprite_passes_record_independent_targets_in_one_submission() {
             timeout: Some(Duration::from_secs(10)),
         })
         .expect("both sprite passes retire");
-    for (([width, height], mut pixels), color) in reads.into_iter().zip(colors) {
+    for (([width, height], mut pixels), color) in reads.into_iter().zip(COLORS) {
         let rgba = pixels
             .try_collect(capabilities.generation())
             .expect("valid pixels")

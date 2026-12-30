@@ -158,3 +158,53 @@ impl FeatureEntry for Beside {
         }
     }
 }
+
+/// Rebuilding the ground creates the five grass compute pipelines, the soil
+/// and paint programs and the draw layouts for both cameras before any upload.
+#[test]
+fn grass_and_ground_layouts_fit_the_main_and_secondary_views() {
+    use thrum_land_gpu::{Feed, Ground};
+    use thrum_render::{
+        atmosphere::SunOpticalDepth,
+        capabilities::{AmbientOcclusionMethod, AmbientOcclusionRequest},
+        contribution::FeatureTable,
+        synthetic::Rain,
+    };
+    use thrum_test_support::frame::fixture::{
+        Clock, QUERY_EXTENT, check_portable_layouts, query_host_with,
+    };
+
+    check_portable_layouts(|device, queue, caps| {
+        let (mut host, _target) = query_host_with(
+            device,
+            queue,
+            caps,
+            Clock::new(false),
+            QUERY_EXTENT,
+            |scene, sky| {
+                scene.sun_shadows = true;
+                scene.sun_optical_depth =
+                    Some(SunOpticalDepth::gpu_target([64; 2], 1).expect("clouds"));
+                scene.ambient_occlusion = AmbientOcclusionRequest::Radius {
+                    metres: 1.0,
+                    preferred: AmbientOcclusionMethod::ScreenSpace,
+                };
+                scene.sky_overlay = true;
+                scene.rain = Some([0..1, 1..1]);
+                scene.view = scene
+                    .view
+                    .with_rain(Some(Rain {
+                        wet: 1.0,
+                        falling: 0.6,
+                        ..Rain::default()
+                    }))
+                    .expect("rain on the grass");
+                sky.with_view_volume()
+            },
+        );
+        let ground = Ground::new(Feed::default());
+        let both = FeatureTable::new(vec![Box::new(ground), Box::new(Beside::default())]);
+        host.set_scene_contribution(Box::new(both))
+            .expect("ground and its mirror");
+    });
+}
