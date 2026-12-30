@@ -1,6 +1,7 @@
 //! One admission and promotion path for an explicitly reloaded MCP game
 //! and the automatic watcher in thrum run.
 mod replay;
+mod save;
 
 use super::{AgentGame, GameCommand, Mode, Program, Result, changes, mac_reload, native_two_part};
 use crate::{
@@ -133,34 +134,18 @@ impl Live {
             path: self.path.clone(),
             engine: self.engine.clone(),
         };
-        self.changes.retarget(&project)?;
-        let keep_records = self.accepted.records.is_some();
-        let mut next = self.changes.read(keep_records)?;
-        let mut plan = next.since(&self.accepted);
-        // A late reply can leave the host on a different program even
-        // when a revert exactly matches the last confirmed source.
-        plan.code |= host.code_unconfirmed;
-        let scenery = self.base.join(catalog::SCENERY);
-        let held = plan.world.then(|| crate::fs::read(&scenery).ok()).flatten();
-        let assets = if plan.code || plan.world {
-            let _gate = watch.admission();
-            let assets = self.assets.refresh(&self.base, true)?;
-            // A generated catalog may have gained its own includes.
-            self.changes.retarget(&project)?;
-            next = self.changes.read(keep_records)?;
-            if !plan.code {
-                // Placements use the data path. Model hulls and standalone
-                // cameras are values in generated code, even on a worker.
-                let current = crate::fs::read(&scenery).unwrap_or_default();
-                plan.code = !thrum_cook::same_scenery_constants(
-                    held.as_deref().unwrap_or_default(),
-                    &current,
-                );
-            }
-            Some(assets)
-        } else {
-            None
-        };
+        let save::Prepared {
+            next,
+            plan,
+            held,
+            assets,
+        } = save::prepare(
+            &project,
+            &mut self.changes,
+            &self.accepted,
+            host.code_unconfirmed,
+            || watch.admission(),
+        )?;
         let cargo = Cargo {
             assets: assets.as_ref().unwrap_or(&self.assets),
             ..project
@@ -195,7 +180,7 @@ impl Live {
             );
             if let (Err(_), Some(held)) = (&promoted, &held) {
                 // The game goes on with what it had, and so does a replay beside it.
-                crate::fs::write(&scenery, held)?;
+                crate::fs::write(self.base.join(catalog::SCENERY), held)?;
             }
             promoted?
         };
