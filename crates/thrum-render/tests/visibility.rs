@@ -502,25 +502,30 @@ fn occlusion_matches_direct_draw_through_cuts_recycled_rows_and_a_dropped_frame(
         .await;
         assert_eq!(occluded.prepared.camera_culling(), CullMode::Occlusion);
         let mut covered = Vec::new();
+        let mut frame = base.clone();
         for (index, camera) in views.into_iter().enumerate() {
-            let mut frame = base.clone();
             frame.view = camera;
             if index == 5 {
                 // Recycled rows: other objects in previously visible slots,
                 // and newly hidden and shown rows.
-                for slot in (0..frame.instances.len()).step_by(5) {
-                    let other = frame.instances[(slot + 2_500) % frame.instances.len()];
-                    frame.instances[slot] = other;
+                let mut slots = Vec::new();
+                for index in (0..frame.instances.len()).step_by(5) {
+                    let slot = u32::try_from(index).expect("slot");
+                    let mut other = base.instances[(index + 2_500) % base.instances.len()];
+                    other.set_logical_slot(slot);
+                    if other.is_active() {
+                        other.set_generation(2);
+                    }
+                    frame.instances[index] = other;
+                    slots.push(slot);
                 }
-                let slots: Vec<u32> = (0..frame.instances.len())
-                    .step_by(5)
-                    .map(|slot| u32::try_from(slot).expect("slot"))
-                    .collect();
                 for sequence in [&mut direct, &mut occluded] {
-                    sequence
+                    let report = sequence
                         .prepared
                         .upload_instances(&queue, &frame.instances, &slots)
                         .expect("upload");
+                    assert_eq!(report.dropped_invalid, 0);
+                    assert_eq!(report.changed_rows, slots.len());
                 }
             }
             if index == 3 {
