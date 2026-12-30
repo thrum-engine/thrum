@@ -30,7 +30,7 @@ def main():
         print(f'Captured {args.mode} submitted sources at {output}; package outside the GPU lock')
         return
     record = json.loads((output / f'{args.mode}.json').read_text())
-    record['tap'] = 'FrameHost submitted SDR output; fixed synthetic clock or actual monotonic elapsed driver, no desktop capture'
+    record['tap'] = 'The render world submitted the SDR image on a fixed clock or a monotonic clock. The capture reads the submitted image directly.'
     width, height = record['extent']
     files = []
     if args.mode == 'fixed':

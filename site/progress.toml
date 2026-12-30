@@ -21,6 +21,7 @@ name = "A Rust SDK that is good to write"
 after = "What a game is written with should read well. A small game takes a few clear lines, and a large one grows out of it without being written again."
 see = [
   ["The first 3D game, from its first line", "book/first3d.md"],
+  ["Give each player a view", "book/together.md#give-each-player-a-view"],
   ["All chapters of the book", "book/README.md"],
   ["What is not built, and what to use instead", "book/not-built.md"],
 ]
@@ -95,12 +96,12 @@ see = [
 [[next]]
 item = "A designer and an agent at one running game"
 title = "You and an agent at one running game."
-words = "A number that you save shows in a tenth of a second. Today it takes about a second, as any line of Rust in a 3D game does."
+words = "You can tune a setting in a running game. Next we want a number changed in the Rust source to show in a tenth of a second too."
 
 [[next]]
 item = "What an ambitious 3D game misses"
 title = "What an ambitious 3D game still misses."
-words = "Boats and crates that float, glass and reflections that follow a moving surface. A game can already shade the surface and the finished picture."
+words = "A rule can raise a lake. Next we want it to lift a boat, and we want to see the boat through a pane of glass."
 
 [[next]]
 item = "The full rate, for a game somebody makes"

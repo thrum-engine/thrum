@@ -6,8 +6,8 @@ Sweep **Route time** from 0 to 12 seconds to walk a low orbit around the grove, 
 from 0 to 1 to raise and swing the Sun. The open soil leaves every contact visible: where a
 boulder meets the ground, where a root dips under it, and in the creases between rocks.
 
-The scene is a witness for ambient occlusion on a `SkyGame` and material occlusion on cooked
-surfaces. Ambient occlusion darkens only indirect light near contacts. Material occlusion scales the
+The grove uses the scene kit’s [`FixtureScene`](../scene-kit/src/sky.rs) to compare ambient occlusion
+with material occlusion on cooked surfaces. Ambient occlusion darkens only indirect light near contacts. Material occlusion scales the
 cooked surface's indirect light by the boulders' occlusion map and factor, so sunlit faces keep
 their colour. The albedo control darkens base colour by the same map, which also dims direct
 sunlight: the paint ring that grounding should avoid.

@@ -18,9 +18,12 @@ check against today's code. One change may settle more than one report.
 
 ## Light and sky
 
-- On an M3 Max, `./dev pictures doorway gunsmoke template-first-person clearing` differs from six references
-  at `fbb78c0`. The room in `doorway` is much darker on both recipes, by 43 of 255 on average.
-  The other four differences are smaller. Measured.
+- On corrugated wet surfaces a narrow stream can move when the lighting pass decodes a face direction.
+  On the M3 Max, 5,780 of 65,536 pixels changed by at least eight levels in the stress scene at rain detail 1.
+  [The precision comparison](../design/decisions/LIGHTING-AND-CAMERA.md#what-a-custom-surface-keeps)
+  includes a near-identical rain setting, a puddle and a dry control. Measured.
+- Making a pipeline for a new custom material can interrupt play. None of 36 first attempts on a busy M3 Max
+  finished inside 10 ms. Separate module creation from the full pipeline when measuring a change. Measured.
 - Two atmosphere reference pictures differ on the M2 Pro with macOS 27.2.1, also at `8d79207`.
   `above_ground_bytes_preserved` reads 9119 where the fixture has 9117 at h3 pitch0 (4,10,1).
   `light_modes_match_the_pre_split_pixels` first differs at byte 2245. Measured.
@@ -89,8 +92,6 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 
 - A button that is being hammered as a menu opens can choose something the player has not seen: the menu takes presses at
   once, though the router can wait (`router.open` in `game/play/hosted/interface.rs`). Read.
-- With more lamps than a scene's limit, one beside the player can stay dark while lamps far off the screen are lit: the limit
-  is spent in the order of the entities, before anything asks what is in view (`frame/light.rs`). Read.
 - Sprites of a crowd at nearly the same height can swap places from tick to tick. `SpriteScene::order_band` stops that, and
   games never get it (`game/play/hosted/shapes.rs`, with `allow_picture_transform` in `extraction.rs`). Read.
 - A large circle or triangle on an entity shows steps, as it is a picture of 16 by 16. `Draw2d::circle` is smooth
@@ -126,11 +127,6 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 - A guest who joined with a pasted ticket and quits keeps their seat for the whole grace, though they cannot come back. Older.
 
 ## Tools
-
-- Export can delete a maker's own files. `Staging::new` accepts a folder with an export marker without
-  checking its owner or contents. `Staging::publish` removes the folder even if a file arrived during
-  the build (`crates/thrum-cli/src/export.rs`). Check both cases in a disposable folder and preserve the
-  old export until the replacement succeeds. Read.
 
 - `thrum shot` says nothing when the game's `main` does nothing. Seen.
 - While a save is taken over, an agent that asked for a picture waits up to 8 s and is not told why
@@ -171,11 +167,6 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 
 ## The tests and the build
 
-- In the same `thrum-game` test process, run `a_game_goes_on_without_what_will_not_come` followed by
-  `a_slot_the_game_cannot_read_is_kept_beside_the_new_one` on one test thread. Both pass alone. Together
-  the second fails with T0210 because `game/play/hosted/loading.rs` registers `BOULDER` for later games
-  as well as its own. Isolate that declaration in the fixture. Seen.
-
 - These can fail on a busy Mac and pass alone: `a_long_play_forgets_its_beginning_and_no_more_than_that` and
   `live_buffer_forgets_its_beginning_and_exports_from_an_image`. Seen.
 - These came near their limit of 30 s on a busy Mac: `two_traces_started_together…`, `a_layer_comes_in…`,
@@ -188,7 +179,8 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
   `crates/thrum-transport/src/link.rs`). In Chrome a match would then hang. Read.
 - `shadow_parity` in `tests/v1-game/tests/mesh_stage_gpu/valley.rs` saves pictures of two ways of drawing and never compares
   them. Read.
-- `every_hook_reaches_a_member_behind_the_list` tries about ten of some 65 hooks, so a new one that a list of effects
-  forgets passes (`crates/thrum-render/src/contribution/list.rs`). Read.
+- A new rendering hook can be present in the feature table yet skip a member. The `feature-forwarding` check
+  catches a missing method. Extend `every_hook_reaches_a_member_behind_the_list` in
+  `crates/thrum-render/src/contribution/list.rs` with a member that can show whether the call arrived. Read.
 - `tests/v1-game/web/build.sh` without `--proving` did not compile: `weather` was not found
   in `tests/v1-game/src/browser.rs`. Older.

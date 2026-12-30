@@ -491,6 +491,14 @@ class RepositoryChecks(unittest.TestCase):
             page.parent.mkdir()
             page.write_text("# Views\n[FrameHost](#views)\n```rust\nlet _: DeviceSite;\n```\n"
                             "SkyGame with SceneContributions.\nUse thrum_app::sky::run or Game::supports_edr.")
+            for path in ["README.md", "tests/grove/README.md", "book/rendering.md"]:
+                guide = root / path
+                guide.parent.mkdir(parents=True, exist_ok=True)
+                guide.write_text("Use SkyGame.")
+                self.assertEqual(repo_check.check_links(root, [guide]),
+                                 ([f"{path}:1: example uses retired engine type SkyGame"], 0))
+                guide.write_text("Use FixtureScene.")
+                self.assertEqual(repo_check.check_links(root, [guide]), ([], 0))
             history = root / "history.md"
             history.write_text("FrameHost")
             for files in ([page], [history, page]):

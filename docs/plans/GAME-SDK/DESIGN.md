@@ -476,10 +476,10 @@ root, and a question that no row speaks for is held against the public items. A 
 `partly` and names them, and rows that only share words are `nearest` and answer nothing.
 
 The tests in `reach/` fail when a row names something the SDK lacks, a member of the wrong type included, and when it calls
-something missing that has a public item, a command or a flag. A word that an item only shares, as `Weather::rain` is a
-number that nothing draws, is excused for that item by name (`SHARED`). So whoever builds split screen moves its row. The
-tests compare names: what is built under an unrelated name still needs somebody to read the page. What each capability has proved is [another page](../../design/MATURITY.md), for the engine's
-own people.
+something missing that has a public item, a command or a flag. The same word can mean two things. Record such an exception against
+the item by name in `SHARED`. For example, split screen has a public `Split` declaration and a chapter, while a
+recursive mirror still points to a monitor as the nearest alternative. Test the words a maker would actually ask.
+[The maturity ledger](../../design/MATURITY.md) records the evidence for the engine team.
 
 **A client reads `tools/list` into every conversation,** so it is kept short: the tools used most, without what the server
 checks anyway, and with an example in place of a deep shape (`CommandTable::listed_tools`). The tool `more` names the rest
@@ -562,16 +562,18 @@ with gzip. A shader that 2D scenes come to need is named in `Shader::draws_2d`, 
 
 ## Known limits
 
-- **A comment can change a world's layout.** The `Data` derive writes a field's doc comments, attributes and visibility
-  into `SCHEMA_ID`, which names a world's columns, so editing one makes a reload enter the scene again and refuses a
-  recording that starts from a world image. Saves and a recording's inputs use `SAVED_ID`, which leaves them out.
+- **A change of data layout can need a migration.** The world's digest uses the canonical `Data::SCHEMA`
+  identity. A field's documentation and visibility leave that identity alone. Keep the saved spelling and the
+  older recording reader when moving an engine type. Test both a prior image and a newly written recording.
 - **A binding's kind is not checked.** `#[bind(..)]` refuses a name that does not exist, but `Keys::WASD` on a `Button`
   compiles and never fires.
-- **The world steps on the frame thread** (`World::is_threaded` is false), so a heavy tick also costs a picture.
+- **A heavy tick can still delay a picture.** [The native host](../../../crates/thrum-game/src/game/play/hosted/rules.rs)
+  measures solo ticks before lending the world. The worker can finish one admitted tick while the host draws
+  from published state. This does not promise a frame rate on a busy machine.
 - **A level with too many tiles shows holes.** Drawn tiles share a pool of the entity capacity plus 2,048 and the
   particle capacity (`TileRows` in `extraction.rs`). The game counts the ones it leaves out and says so once.
-- **A ray, sweep or `move_shape` tests every body on its layers.** Only area questions and
-  `nearest` with a radius use the grid.
+- **Dense movement stays expensive.** The spatial index can skip distant shapes. Sweeps in a crowd can still
+  need every nearby path, including a bend between the two published positions.
 - **In a crowd, prediction covers one character.** Its shots, its contact with other players and its rigid body wait for
   the host there.
 - **An iPhone** cannot host a match and writes no recording to a file.

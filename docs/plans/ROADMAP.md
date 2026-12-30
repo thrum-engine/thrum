@@ -11,8 +11,15 @@ the history, so nothing here is a log.
 
 ## Where it stands
 
-*On 26 December 2026, the day Thrum became public. [The README](../../README.md#where-it-stands) holds the nine ambitions
-against it in one table, and the website shows the same.*
+*On 30 December 2026. [The README](../../README.md#where-it-stands) and the website show how far each of the
+nine ambitions has come.*
+
+- **One set of rules serves every way of playing.** Compile a game once and give each run its own world and session.
+  Rules run in written order with `Num`. A picture reads the published pair and uses `f32`. The host can lend a
+  heavy solo tick to a worker while the players look around. [Where each decision lives](ARCHITECTURE.md).
+- **Two to four people can [split the window](../../book/together.md).** They play in the
+  same world. Each has a camera, menu and listener. A [camera in the world](../../book/scenes3d.md)
+  can supply several monitors in the scene.
 
 - **2D games are in good shape.** The public crate `thrum` covers rules, levels, bodies, lights, sound, saves, online play,
   replay and live reload, and four outside games use it. A save the game cannot read is kept beside the new one, and a match
@@ -35,7 +42,10 @@ against it in one table, and the website shows the same.*
   device, Chrome too, lamps stop at walls and light bounces: a wall lights who stands before it, a closed room is dark,
   and one lamp in the player's hand lights a dark house. It holds an even rate by itself, and says which part of the
   picture gave way.
-- **A 3D game has full dynamic weather, weather-driven lighting, lakes and rivers.** Two calls pour lakes and rivers that cut their own beds in the scene's hills, and `scene.weather(..)` drives smooth transitions across clear skies, overcast decks, wind/dust/sandstorms, volumetric ground fog with grain-free half-resolution sun shafts and shelter-occluded lamp cones, slanted rain with shelter cutoffs, puddles, ripples and sloped runoff rivulets, daytime and pitch-dark nocturnal thunderstorms with branching fractal lightning bolts, hardware ray-traced soft-penumbra lightning shafts through windows, transient flash dark-adaptation hold and balanced night lamp cones, golden-hour sunbreaks with depth-integrated sunshower mist and backlit rain streaks, snowfall with pillowed snowpack, wind-aligned drifts, spindrift, local cloud-gated snow wrap/sparkles and snow-albedo bounce lifting indoor ceilings, indoor moving-cloud GI/exposure convergence, and below-zero water freezing/thawing with shore-first 3-layer parallax lake ice and frozen puddles ([weather, lakes and rivers](../../book/outdoors.md)). `Look::weather(WeatherDetail)` and `Look` quality presets scale cleanly with matched exposure and tone across device tiers (84–161 FPS p50 / 102–207 FPS min on `Performance`, 66–130 FPS p50 on `Balanced`, 39–74 FPS p50 on `Standard High` at 1280×720 on Mac Metal; `examples/storm` at 62 FPS p50), proved by `examples/weather-battery` (Modes `0–13` including a windowed observatory cabin audited against real-world photographs) and `examples/storm` with zero immersion-breaking visual defects (Chrome films and rising lake levels remain open).
+- **A storm changes the light, the ground and the water.** Rain falls through open sky and stops at shelter.
+  Wind drives snow and runoff. Ice forms at the shore. A rule can [raise or lower a lake](../../book/outdoors.md)
+  and the next rule sees the new shore. A guest joining later gets the same levels. Try `examples/weather-battery`
+  for a cabin, a snow bank and a storm at night. A game can ship weather and water independently.
 - **The [water battery](../CAPTURE.md#visual-battery) follows 40 journeys on Metal and in Chrome.** A boat pitches as it
   crosses another boat's wake. A solid opens a cavity, throws a return jet and leaves bubbles rising below. A spill takes
   time to reach the next basin. A breaking crest traps air and throws spray where it lands. Close a waterfall at
@@ -135,7 +145,7 @@ designer, and as a player's machine. Their findings set this order.
 
 | Slice | What they get | Known by |
 |---|---|---|
-| Number | A save that changed only a number shows in a tenth of a second with no compile. It takes about a second now | `scripts/iteration_bench.py`, before and after, on the Mac and in Chrome |
+| Number | A source save changing a number shows in a tenth of a second, even outside a declared live setting. Time from the save to the first picture that shows the change | `scripts/iteration_bench.py`, before and after, on the Mac and in Chrome |
 
 ### 2. What an ambitious 3D game misses
 
@@ -143,13 +153,13 @@ designer, and as a player's machine. Their findings set this order.
 
 | Slice | What a game maker gets | Known by |
 |---|---|---|
-| Outdoors | Rain that respects shelter, then boats and crates that float ([design](next/world.md)), beside the [woods](../../book/worlds.md#plant-a-wood) that are there | A shed in a storm: dry floor, wet yard; a boat on a lake that climbs two metres |
+| Outdoors | Boats and crates that float ([design](next/world.md)) | Raise a lake two metres. The boat rises and a crate under a roof stays dry in a storm |
 | Surfaces | Glass seen through shaded surfaces, including their reflections | A dissolve, an outline and a window at dusk, each in under thirty lines |
 
 River Gun, which patches the engine today, then builds without its patches.
 
-A design in `docs/plans/next/` is settled and not built. Its first part is the book page, which moves to `book/` as its
-slices land, and then the design goes.
+The designs under `docs/plans/next/` give the open questions and the proof for the next slice.
+Move each working example to the book as it lands.
 
 ### 3. The full rate, for a game somebody makes
 
@@ -249,7 +259,7 @@ In rough order, by what each does for the vision. Take one when the item before 
   [seven requests](next/faces.md#what-each-issue-asks-and-what-it-gets),
   and not at once. First a face that speaks and blinks from one
   file, whose vertices its own checks can now [read in numbers](../../book/view.md#read-a-pose-in-numbers). Then shapes that
-  follow a joint, eyes, skin and hair, and pictures from cameras of one's own. Clothes in layers come
+  follow a joint, eyes, skin and hair. Clothes in layers come
   [with the cloth](next/cloth.md#slices).
 - **What meets what,** and shapes from models: layers that pass through each other, hulls for moving bodies, and in 2D the
   joints, sensors and compound shapes that 3D has.
@@ -272,17 +282,14 @@ In rough order, by what each does for the vision. Take one when the item before 
 - **Characters with a mind** ([design](next/minds.md)): a herd that weighs what it wants, cover and ladders, in 2D
   too. In 3D hundreds already [find their own way](../../book/minds.md), open [doors](../../book/doors.md), and guards look,
   listen, remember and search.
-- **The one sky, further.** `Weather` gives every game heaps with flat bases, banks, decks, high ice and a thunderhead that a
-  rule calls up. Still wanted, some of it from the water scene's storm line: relief in an overcast deck, a storm's rain seen
-  falling, crisp edges on the clouds overhead, moonlight on them, and the 2 to 3 ms that a sunset seen while turning costs
-  over the old sky at 960 × 540.
-- **Water and wet ground worth travelling for:** breaking waves, falls, rain that falls. What a look review of River
-  Bend and the starter asks for comes first.
+- **The one sky, further.** Keep sharp edges on the clouds overhead, light them by moonlight and recover
+  the 2 to 3 ms that turning at sunset costs over the old sky at 960 × 540.
+- **Water and wet ground worth travelling for.** Check breaking waves, falls and sloping wet ground in motion.
+  Use the faults a viewer can see in River Bend and the starter to choose what to improve first.
 - **More cloth, and soft bodies** ([design](next/cloth.md)): anybody's skirt, hair and straps, many wearers at once, then flags,
   nets and things that squash.
-- **Split screen** ([design](next/views.md)): a part of the window for each player, with a camera of its own. People at one Mac
-  [share one picture](../../book/together.md) today, and an agent [plays two versions side by
-  side](../../book/compare.md#play-two-versions-side-by-side). A person's window with both versions is to come.
+- **More than one local player in an online match** ([design](next/views.md)). Let a second player join from
+  the same machine and leave without taking the first player out. Measure four views on a busy scene in Chrome.
 - **Hosted matches** ([design](MATCH-HOSTING/DESIGN.md)): a match service that keeps itself running, proved on this Mac. A rented
   server is a cost to approve first.
 - **Streamed worlds** ([design](next/worlds.md)) for places larger than one valley: kilometres, roads, places that wake and

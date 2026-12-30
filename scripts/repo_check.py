@@ -95,7 +95,8 @@ def check_links(root, files, known=None):
         if path.is_relative_to(root / "vendor"):
             continue  # the page of somebody's release, whose links lead into their own repository
         source = path.read_text(encoding="utf-8")
-        if path.is_relative_to(root / "docs") or path in (root / "AGENTS.md", root / "CONTRIBUTING.md"):
+        if (path.name == "README.md" or path.is_relative_to(root / "docs") or path.is_relative_to(root / "book")
+                or path in (root / "AGENTS.md", root / "CONTRIBUTING.md")):
             errors.extend(retired_examples(path.relative_to(root), source))
         for match in LINK.finditer(prose(source)):
             value = match[1].strip()
