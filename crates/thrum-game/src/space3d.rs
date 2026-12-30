@@ -32,6 +32,7 @@ mod hull;
 mod movement;
 mod query;
 mod standing;
+mod sweeps;
 
 pub use collider::Collider3d;
 pub(crate) use collider::{MAX_PARTS, Part, Solid};
@@ -502,6 +503,7 @@ fn collider_error(entity: Entity, reason: String) -> Error {
 /// let _scratch = <Space3d as Param>::State::default();
 /// ```
 pub struct Space3dLoan {
+    sweeps: sweeps::Sweeps,
     current: Arc<Snapshot>,
     motion: Arc<MotionRows>,
     paths: Arc<path::Paths<Vec3>>,
@@ -597,6 +599,7 @@ static EMPTY_SNAPSHOT: LazyLock<Arc<Snapshot>> = LazyLock::new(Arc::default);
 impl Default for Space3dLoan {
     fn default() -> Self {
         Self {
+            sweeps: sweeps::Sweeps::default(),
             current: Arc::clone(&EMPTY_SNAPSHOT),
             motion: Arc::clone(&EMPTY_MOTION),
             paths: Arc::clone(&EMPTY_PATHS),

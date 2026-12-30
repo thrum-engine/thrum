@@ -933,8 +933,19 @@ impl<'t> Swept3d<'t> {
         let Some(space) = self.source.space else {
             return Ok(());
         };
-        let travel = length(path);
-        for body in &space.rows().bodies {
+        let mut travel = None;
+        let rows = space.rows();
+        let candidates = space.view.sweeps.candidates(
+            space.at_start,
+            rows.bodies.len(),
+            rows.fault.is_none().then_some((path, reach)),
+            |row| {
+                let body = &rows.bodies[row];
+                (space.path_of(body), body.reach)
+            },
+        );
+        for index in candidates {
+            let body = &rows.bodies[index];
             if body.entity == entity
                 || self.filter.except == Some(body.entity)
                 || !self.filter.includes_layer(body.layer)
@@ -942,6 +953,7 @@ impl<'t> Swept3d<'t> {
                 continue;
             }
             let other = space.path_of(body);
+            let travel = *travel.get_or_insert_with(|| length(path));
             let room = travel + length(&other) + reach + body.reach + 1;
             if (path.start - other.start).length_squared() > room * room {
                 continue;
