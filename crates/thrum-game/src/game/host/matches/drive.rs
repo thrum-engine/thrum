@@ -13,7 +13,7 @@ pub(super) fn stage(host: &mut Host<MatchWorld, Wire>, tick: u64) -> Result {
     let world = host.world_mut();
     #[cfg(feature = "dev")]
     world.game.__dev_pump();
-    let mut sample = local_controls(world, Some(0));
+    let (mut sample, finish) = local_controls(world, Some(0))?;
     let reserve_scene = usize::from(
         world
             .game
@@ -35,12 +35,7 @@ pub(super) fn stage(host: &mut Host<MatchWorld, Wire>, tick: u64) -> Result {
     }
     host.stage_local(tick, sample.axes, sample.actions)
         .map_err(link_error)?;
-    host.world_mut()
-        .game
-        .session
-        .controls_mut()
-        .sampler
-        .finish();
+    finish(host.world_mut());
     Ok(())
 }
 
@@ -93,19 +88,15 @@ pub(super) fn advance_replica(
     send_orders(replica, ordered)?;
     let slot = replica.slot();
     let playing = slot.filter(|_| replica.world().game.my_player().is_ok());
-    let sample = local_controls(replica.world_mut(), playing);
     let mut corrected = false;
     let mut authored = None;
     replica
-        .advance_with_prediction_events(
+        .advance_with_local_frames(
             now,
             budget,
-            |tick| {
+            |world, tick| {
                 authored = Some(tick);
-                Controls {
-                    axes: sample.axes,
-                    actions: sample.actions.clone(),
-                }
+                local_controls(world, playing).map_err(|_| SessionError::Input)
             },
             |event| {
                 corrected |= matches!(
@@ -243,9 +234,6 @@ pub(super) fn advance_replica(
             .prediction
             .update(view.map(super::prediction::project), corrected);
     }
-    if authored.is_some() {
-        world.game.session.controls_mut().sampler.finish();
-    }
     let player = world.bind_local(slot.filter(|_| seated));
     world.game.screens.active_mut().primary_mut().player = player;
     world.game.session.network_mut().match_screen = Some(
@@ -340,31 +328,58 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
     Ok(orders)
 }
 
-fn local_controls(world: &mut MatchWorld, seat: Option<usize>) -> Controls<Sample> {
-    let game = &mut world.game;
-    let Some(seat) = seat else {
-        return Controls::axes([0.0; 3]);
-    };
-    #[cfg(feature = "dev")]
-    drop(game.sample_dev_actions(false));
-    if game.screens.active().primary().input.speaks()
-        && let Ok(player) = game.my_player()
-    {
-        if !game.session.world().state().paused() {
-            game.session
-                .controls_mut()
-                .sampler
-                .poll_devices(player, &game.screens.active().primary().input);
-        }
-        game.screens.active_mut().primary_mut().input.finish_tick();
-    }
-    #[cfg(feature = "dev")]
-    game.count_dev_action_tick();
-    controls(
-        &game
-            .session
-            .controls()
-            .sampler
-            .frames(&game.session.world().state().players.roster)[seat],
+/// Keep the same duration and edge rules for the local host and guests.
+/// Advance them only after the network has accepted the sampled frame.
+#[cfg_attr(
+    not(feature = "dev"),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "only a linked input can refuse a local sample"
     )
+)]
+fn local_controls(
+    world: &mut MatchWorld,
+    seat: Option<usize>,
+) -> Result<(Controls<Sample>, impl FnOnce(&mut MatchWorld) + use<>)> {
+    let game = &mut world.game;
+    #[cfg(feature = "dev")]
+    let actions = if seat.is_some() {
+        game.sample_dev_actions(false)?
+    } else {
+        None
+    };
+    let player = seat.and_then(|_| game.my_player().ok());
+    let devices = player.is_some() && game.screens.active().primary().input.speaks();
+    if let Some(player) = player
+        && devices
+        && !game.session.world().state().paused()
+    {
+        game.session
+            .controls_mut()
+            .sampler
+            .poll_devices(player, &game.screens.active().primary().input);
+    }
+    let frame = seat.map_or_else(
+        || Controls::axes([0.0; 3]),
+        |seat| {
+            controls(
+                &game
+                    .session
+                    .controls()
+                    .sampler
+                    .frame(&game.session.world().state().players.roster, seat),
+            )
+        },
+    );
+    Ok((frame, move |world: &mut MatchWorld| {
+        let game = &mut world.game;
+        if devices {
+            game.screens.active_mut().primary_mut().input.finish_tick();
+        }
+        #[cfg(feature = "dev")]
+        if let Some(sample) = actions {
+            sample.commit(game);
+        }
+        game.session.controls_mut().sampler.finish();
+    }))
 }

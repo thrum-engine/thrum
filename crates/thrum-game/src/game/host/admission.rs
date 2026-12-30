@@ -26,7 +26,7 @@ pub(in crate::game) struct Admission {
     poll: bool,
     screen: Option<ScreenAdmission>,
     #[cfg(feature = "dev")]
-    samples_dev_actions: bool,
+    sampled_actions: Option<crate::game::dev::SampledActions>,
     #[cfg(all(feature = "dev", thrum_play))]
     tool_stepped: bool,
 }
@@ -200,13 +200,6 @@ impl TestGame {
         let tool_stepped = self.session.controls().inputs.time_step;
         #[cfg(feature = "dev")]
         let carried = self.admit_carried()?;
-        #[cfg(feature = "dev")]
-        let samples_dev_actions = self.session.controls().inputs.time_step
-            || !self
-                .session
-                .world()
-                .state()
-                .paused_after(&self.session.controls().inputs.pause);
         let played = self
             .screens
             .get()
@@ -224,9 +217,11 @@ impl TestGame {
             self.poll_devices();
         }
         #[cfg(feature = "dev")]
-        if self.screens.get().is_some() {
-            self.sample_dev_actions(poll)?;
-        }
+        let sampled_actions = if self.screens.get().is_some() {
+            self.sample_dev_actions(poll)?
+        } else {
+            None
+        };
         let screen = self.admit_controls();
         let recording = self.session.record().recording.is_some();
         let recorded_attempt = if recording {
@@ -246,7 +241,7 @@ impl TestGame {
             poll,
             screen,
             #[cfg(feature = "dev")]
-            samples_dev_actions,
+            sampled_actions,
             #[cfg(all(feature = "dev", thrum_play))]
             tool_stepped,
         })
@@ -263,7 +258,7 @@ impl TestGame {
             poll,
             screen,
             #[cfg(feature = "dev")]
-            samples_dev_actions,
+            sampled_actions,
             #[cfg(all(feature = "dev", thrum_play))]
             tool_stepped,
         } = admission;
@@ -314,8 +309,10 @@ impl TestGame {
             self.worked();
         }
         #[cfg(feature = "dev")]
-        if self.screens.get().is_some() && samples_dev_actions {
-            self.count_dev_action_tick();
+        if let Some(actions) = sampled_actions
+            && self.screens.get().is_some()
+        {
+            actions.commit(self);
             #[cfg(thrum_play)]
             if let Some(link) = self.tools.link_mut()
                 && (link.has_no_display()

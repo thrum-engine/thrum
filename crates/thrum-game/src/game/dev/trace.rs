@@ -595,8 +595,11 @@ impl Screen {
                 .controls_mut()
                 .sampler
                 .poll_devices(first, &game.screens.active().primary().input);
-            input.frames[first.seat()] =
-                game.session.controls().sampler.frames(&game.input_roster())[first.seat()];
+            input.frames[first.seat()] = game
+                .session
+                .controls()
+                .sampler
+                .frame(&game.input_roster(), first.seat());
         }
         let mut roster = game.session.world().state().players.roster.clone();
         for change in &input.roster {

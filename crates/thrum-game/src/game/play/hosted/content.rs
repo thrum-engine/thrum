@@ -126,8 +126,6 @@ pub(super) fn handoff(
     next.__walk_on_from(current);
     next.session.diagnostics().often();
     next.set_link(current.tools.link_mut().take());
-    // It still knows what it holds.
-    next.session.services_mut().held_before.clear();
     // The maker's hand is still on what it tuned.
     *next.screens.active_mut().tuned_mut() =
         std::mem::take(current.screens.active_mut().tuned_mut());

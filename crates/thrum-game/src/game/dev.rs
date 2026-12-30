@@ -1,3 +1,5 @@
+mod actions;
+pub(super) use actions::SampledActions;
 mod catalog;
 pub(crate) mod hands;
 #[cfg(test)]
@@ -35,13 +37,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::{Value, json};
 use thrum_core::{Handle, sim::WorldRead};
 
-use crate::__derive::BoundField as _;
 use crate::TestGame;
 use crate::{
     Entity, Error, Result,
-    dev::{
-        self, ActionEdit, Address, Connection, EntityWatch, Envelope, Group, LinkedAction, Request,
-    },
+    dev::{self, Address, Connection, EntityWatch, Envelope, Group, Request},
     prefab::Origin,
     rule::access::Column,
     runtime::{WorldEdit, collect_entities},
@@ -97,7 +96,6 @@ fn a_lost_shader_worker_is_distinct_from_a_completed_no_change() -> Result {
     Ok(())
 }
 
-const MAX_PENDING_ACTIONS: usize = 1024;
 /// The most ticks one request runs.
 const MOST_TICKS: u32 = 120;
 
@@ -110,14 +108,11 @@ enum Reply {
     Defer,
 }
 
-impl LinkedAction {
-    fn eligible(&self, screen: &crate::frame::input::ScreenInput) -> bool {
-        self.epoch.is_some() && self.epoch == screen.binding_epoch(self.context)
-    }
-}
-
 impl TestGame {
-    pub(super) fn set_link(&mut self, link: Option<Box<Connection>>) {
+    pub(super) fn set_link(&mut self, mut link: Option<Box<Connection>>) {
+        if let Some(link) = link.as_deref_mut() {
+            self.restore_tool_controls(link);
+        }
         *self.tools.link_mut() = link;
         #[cfg(any(target_os = "ios", target_arch = "wasm32"))]
         if let Some(link) = self.tools.link_mut() {
@@ -589,216 +584,6 @@ impl TestGame {
             link.send(&message);
         }
         link.flush();
-    }
-
-    pub(super) fn sample_dev_actions(&mut self, poll: bool) -> Result {
-        self.hold_again();
-        let Some(link) = self.tools.link_mut().as_deref_mut() else {
-            if poll {
-                self.poll_devices();
-            }
-            return Ok(());
-        };
-        let (world, controls) = self.session.tool_controls();
-        let first = self.screens.active().primary().seats.seating.people()[0].player;
-        let screen = &self.screens.active().primary().input;
-        let roster = &world.state().players.roster;
-        link.actions.retain_mut(|hold| {
-            if roster.get(hold.player).is_none() {
-                return false;
-            }
-            // Sample idle when a context goes away, even without physical
-            // device polling. Keys and axes need a release to re-arm.
-            if hold.epoch.is_some() && !hold.eligible(screen) && !hold.action.edit.holds_still() {
-                controls
-                    .sampler
-                    .neutralize_dev_control(hold, None)
-                    .expect("validated dev action");
-                hold.epoch = None;
-            }
-            true
-        });
-        if poll {
-            if screen.speaks() {
-                controls.sampler.poll_devices(first, screen);
-            }
-            for friend in &screen.friends {
-                if friend.input.speaks() {
-                    controls.sampler.poll_devices(friend.player, &friend.input);
-                }
-            }
-        }
-        if world.state().paused_after(&controls.inputs.pause) && !controls.inputs.time_step {
-            return Ok(());
-        }
-        let sampled = |player| {
-            let hands = screen.hands_of(first, player);
-            hands
-                .filter(|hands| poll && hands.speaks())
-                .map(|device| -> &dyn crate::input::device::DeviceSource { device })
-        };
-        for index in (0..link.actions.len()).rev() {
-            if link.actions[index].action.ticks == Some(0) {
-                let hold = link.actions.swap_remove(index);
-                if hold.eligible(screen) || hold.action.edit.holds_still() {
-                    controls
-                        .sampler
-                        .neutralize_dev_control(&hold, sampled(hold.player))?;
-                }
-            }
-        }
-        for hold in &mut link.actions {
-            if hold.action.edit.places_look() {
-                // Like the captured mouse, retain the last angle but only
-                // offer it when the screen can sample this context again.
-                hold.epoch = screen.binding_epoch(hold.context);
-            }
-            if hold.eligible(screen) || hold.action.edit.holds_still() {
-                controls
-                    .sampler
-                    .dev_control(hold.player, &hold.action, None)?;
-            }
-        }
-        for mut pending in link.pending_actions.drain(..) {
-            if roster.get(pending.player).is_none() {
-                continue;
-            }
-            let previous = link.actions.iter().position(|hold| {
-                hold.player == pending.player && pending.action.same_control(&hold.action)
-            });
-            let eligible = pending.eligible(screen);
-            if matches!(pending.action.edit, ActionEdit::Release) {
-                if let Some(index) = previous {
-                    let hold = link.actions.swap_remove(index);
-                    if hold.eligible(screen) || hold.action.edit.holds_still() {
-                        controls
-                            .sampler
-                            .neutralize_dev_control(&hold, sampled(hold.player))?;
-                    }
-                } else if eligible {
-                    // A release can follow a one-sample press in the same
-                    // batch without a persistent hold. Keep its edge, not its down.
-                    let sampled = sampled(pending.player);
-                    controls
-                        .sampler
-                        .dev_control(pending.player, &pending.action, sampled)?;
-                }
-                continue;
-            }
-            match pending.action.edit {
-                ActionEdit::Press => {
-                    let blocked =
-                        previous.is_some_and(|index| !link.actions[index].eligible(screen));
-                    if eligible && !blocked {
-                        controls
-                            .sampler
-                            .dev_control(pending.player, &pending.action, None)?;
-                    }
-                    continue;
-                }
-                ActionEdit::Hold { .. } if previous.is_some() => {
-                    let hold = &mut link.actions[previous.expect("existing hold")];
-                    if eligible && hold.eligible(screen) && pending.action.ticks.is_some() {
-                        hold.action.ticks = pending.action.ticks;
-                    }
-                    continue;
-                }
-                ActionEdit::Hold { .. } if eligible => {
-                    pending.action.edit = ActionEdit::Hold { edge: true };
-                    controls
-                        .sampler
-                        .dev_control(pending.player, &pending.action, None)?;
-                    pending.action.edit = ActionEdit::Hold { edge: false };
-                }
-                ActionEdit::Heading { .. } | ActionEdit::Aim { .. } | ActionEdit::Zoom { .. } => {
-                    if pending.epoch.is_none() {
-                        continue;
-                    }
-                    // A turn made in context updates the device angle even
-                    // if the next sample is in a different context.
-                    pending.epoch = screen.binding_epoch(pending.context);
-                    if pending.epoch.is_some() {
-                        controls
-                            .sampler
-                            .dev_control(pending.player, &pending.action, None)?;
-                    }
-                    if let Some(index) = previous {
-                        link.actions[index] = pending;
-                    } else {
-                        link.actions.push(pending);
-                    }
-                    continue;
-                }
-                ActionEdit::Steer { .. } => {
-                    if let Some(index) = previous {
-                        let hold = &mut link.actions[index];
-                        if !hold.eligible(screen) {
-                            continue;
-                        }
-                        if hold.action.edit == pending.action.edit {
-                            if eligible && pending.action.ticks.is_some() {
-                                hold.action.ticks = pending.action.ticks;
-                            }
-                            continue;
-                        }
-                        if !eligible {
-                            controls
-                                .sampler
-                                .neutralize_dev_control(hold, sampled(hold.player))?;
-                        }
-                        link.actions.swap_remove(index);
-                    }
-                    if eligible {
-                        controls
-                            .sampler
-                            .dev_control(pending.player, &pending.action, None)?;
-                    }
-                }
-                ActionEdit::Hold { .. } => {}
-                ActionEdit::Release => unreachable!("neutral action already handled"),
-            }
-            if !eligible {
-                pending.epoch = None;
-            }
-            link.actions.push(pending);
-        }
-        Ok(())
-    }
-
-    /// Where a linked tool steered a player's look, if it did.
-    pub(super) fn linked_look(
-        &self,
-        player: crate::Player,
-        map: &str,
-        field: &str,
-    ) -> Option<crate::Aim> {
-        let link = self.tools.link()?;
-        let map = crate::names::presented(map);
-        link.actions
-            .iter()
-            .filter(|hold| {
-                hold.player == player
-                    && (hold.eligible(&self.screens.active().primary().input)
-                        || hold.action.edit.holds_still())
-            })
-            .find(|hold| hold.action.map == map && hold.action.field == field)
-            .and_then(|hold| match hold.action.edit {
-                ActionEdit::Heading { angle } => crate::Heading::of(angle).as_aim(),
-                ActionEdit::Aim { aim } => Some(aim),
-                _ => None,
-            })
-    }
-
-    pub(super) fn count_dev_action_tick(&mut self) {
-        if let Some(link) = self.tools.link_mut() {
-            for action in &mut link.actions {
-                if action.eligible(&self.screens.active().primary().input)
-                    && let Some(left) = &mut action.action.ticks
-                {
-                    *left = left.saturating_sub(1);
-                }
-            }
-        }
     }
 
     #[cfg(feature = "multiplayer")]
@@ -1713,87 +1498,6 @@ impl TestGame {
             .content
             .check_value(next.as_ref(), || name.to_owned())?;
         Ok(WorldEdit::Resource(next.into(), names.layers))
-    }
-
-    fn queue_dev_action(&mut self, mut action: dev::SeatAction) -> Result<Value> {
-        #[cfg(feature = "multiplayer")]
-        if !matches!(self.session.dev_access(), Access::Solo) {
-            let local_seat = self.my_player().map(crate::Player::seat).map_err(|_| {
-                Error::invalid("dev input", "this screen has no player seat in the match")
-            })?;
-            if action.seat != local_seat {
-                return Err(Error::invalid(
-                    "dev input",
-                    "in a match, dev input can only steer this machine's own seat",
-                ));
-            }
-        }
-        if action.seat >= crate::player::SEAT_COUNT {
-            return Err(Error::invalid("dev input", "seat is out of range"));
-        }
-        let player = self
-            .session
-            .world()
-            .state()
-            .players
-            .roster
-            .occupant(action.seat)
-            .ok_or_else(|| Error::invalid("dev input", "no player in that seat"))?
-            .player;
-        let (name, context, edit) = self
-            .session
-            .controls()
-            .sampler
-            .validate_dev_control(player, &action)?;
-        crate::names::presented(name)
-            .as_ref()
-            .clone_into(&mut action.map);
-        action.edit = edit;
-        if let Some(ticks) = action.ticks
-            && (!(1..=120).contains(&ticks)
-                || matches!(edit, ActionEdit::Release)
-                || (matches!(edit, ActionEdit::Press) && ticks != 1))
-        {
-            return Err(Error::invalid(
-                "dev input",
-                "hold or steer for 1 to 120 ticks, press for 1, or release without a duration",
-            ));
-        }
-        // A key that goes down during a pause is never read as play. Without a duration this edit
-        // would do nothing, and a hold would block the next one until its release.
-        if !(matches!(edit, ActionEdit::Release) || edit.places_look())
-            && action.ticks.is_none()
-            && self
-                .session
-                .world()
-                .state()
-                .paused_after(&self.session.controls().inputs.pause)
-        {
-            return Err(Error::invalid(
-                "dev input",
-                "the game is paused, so give `ticks`: how many stepped ticks a hold or steer lasts, or 1 for a press. Without `ticks`, resume the game first",
-            ));
-        }
-        let pending = &mut self
-            .tools
-            .link_mut()
-            .as_mut()
-            .expect("attached tool")
-            .pending_actions;
-        if pending.len() >= MAX_PENDING_ACTIONS {
-            return Err(Error::invalid(
-                "dev input",
-                "too many events before the next sample",
-            ));
-        }
-        let epoch = self.screens.active().primary().input.binding_epoch(context);
-        pending.push(LinkedAction {
-            action,
-            player,
-            context,
-            epoch,
-        });
-        Ok(Value::Null)
     }
 
     pub(super) fn prepare_recorded_edit(&self, edit: &DevEdit) -> Result<WorldEdit> {

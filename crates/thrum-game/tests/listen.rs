@@ -363,6 +363,12 @@ fn one_sound_is_heard_by_itself_with_what_takes_from_it() -> Result {
     let why = wrong["error"].to_string();
     assert!(why.contains("sounds/bell"), "{wrong}");
     link.request(serde_json::json!({"request": "listen_to", "sound": "sounds/bell"}));
+    // Refusing a malformed request cannot cancel an accepted sound selection.
+    let refused = link.request(serde_json::json!({"request": "listen", "seconds": 0.0}));
+    assert!(
+        refused["error"].to_string().contains("seconds"),
+        "{refused}"
+    );
     link.request(serde_json::json!({"request": "step", "ticks": 60}));
     let heard = link.game.heard();
     let told = heard.to_string();

@@ -128,6 +128,15 @@ fn value(tool: &str, schema: &Value, given: &Value, path: &str) -> Result<(), Re
 }
 
 fn range(tool: &str, schema: &Value, number: f64, path: &str) -> Result<(), Refusal> {
+    if let Some(bound) = schema["exclusiveMinimum"].as_f64()
+        && number <= bound
+    {
+        let allowed = format!("more than {bound}");
+        return Err(
+            refuse(tool, path, format!("must be {allowed}, received {number}"))
+                .with("allowed", allowed),
+        );
+    }
     let (least, most) = (schema["minimum"].as_f64(), schema["maximum"].as_f64());
     if least.is_none_or(|least| number >= least) && most.is_none_or(|most| number <= most) {
         return Ok(());
@@ -258,6 +267,24 @@ mod tests {
         let table = crate::command_table::CommandTable::default_table().unwrap();
         let refusal = check(tool, table.find_mcp(tool).unwrap(), given).unwrap_err();
         crate::refusal::document(&refusal)
+    }
+
+    #[test]
+    fn listen_checks_duration_before_soloing_a_sound_or_stepping() {
+        let table = crate::command_table::CommandTable::default_table().unwrap();
+        let entry = table.find_mcp("listen").unwrap();
+        for seconds in [-1.0, -0.0, 0.0] {
+            let input = json!({"ticks":300, "only":"bell", "seconds": seconds});
+            let error = refused("listen", &input);
+            assert_eq!(error["field"], "seconds");
+            assert_eq!(error["error_code"], "invalid-arguments");
+        }
+        for input in [
+            json!({"ticks":300}),
+            json!({"ticks":300, "seconds":0.25, "only":"bell"}),
+        ] {
+            check("listen", entry, &input).unwrap();
+        }
     }
 
     #[test]

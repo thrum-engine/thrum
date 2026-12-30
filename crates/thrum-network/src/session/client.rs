@@ -526,7 +526,14 @@ impl<W: World, Codec: ActionWire<W::Action>, P: PredictedController<W>> Client<W
         sample: impl FnMut(u64) -> Controls<W::Action>,
         observe: impl FnMut(PredictionEvent<P::State>),
     ) -> Result<(), SessionError> {
-        self.poll(now, display_at.max(now), budget, sample, observe)
+        let mut sample = sample;
+        self.poll(
+            now,
+            display_at.max(now),
+            budget,
+            |_, tick| Ok((sample(tick), |_: &mut W| {})),
+            observe,
+        )
     }
 
     /// Advance as usual and report each bit comparison and correction
@@ -541,15 +548,31 @@ impl<W: World, Codec: ActionWire<W::Action>, P: PredictedController<W>> Client<W
         sample: impl FnMut(u64) -> Controls<W::Action>,
         observe: impl FnMut(PredictionEvent<P::State>),
     ) -> Result<(), SessionError> {
+        self.advance_for_display(now, now, budget, sample, observe)
+    }
+
+    /// Take one set of local controls per due target. The returned function
+    /// runs once after that frame fits and enters the send queue, before
+    /// sampling the next target. An idle poll leaves local inputs untouched.
+    ///
+    /// # Errors
+    /// A local sample failed or its controls do not fit a single timed frame.
+    pub fn advance_with_local_frames<Finish: FnOnce(&mut W)>(
+        &mut self,
+        now: u64,
+        budget: u8,
+        sample: impl FnMut(&mut W, u64) -> Result<(Controls<W::Action>, Finish), SessionError>,
+        observe: impl FnMut(PredictionEvent<P::State>),
+    ) -> Result<(), SessionError> {
         self.poll(now, now, budget, sample, observe)
     }
 
-    fn poll(
+    fn poll<Finish: FnOnce(&mut W)>(
         &mut self,
         now: u64,
         display_at: u64,
         budget: u8,
-        mut sample: impl FnMut(u64) -> Controls<W::Action>,
+        mut sample: impl FnMut(&mut W, u64) -> Result<(Controls<W::Action>, Finish), SessionError>,
         mut observe: impl FnMut(PredictionEvent<P::State>),
     ) -> Result<(), SessionError> {
         if !self.active() {
@@ -638,12 +661,12 @@ impl<W: World, Codec: ActionWire<W::Action>, P: PredictedController<W>> Client<W
         Ok(())
     }
 
-    fn author_and_report(
+    fn author_and_report<Finish: FnOnce(&mut W)>(
         &mut self,
         now: u64,
         send_time: u64,
         settings: Settings,
-        sample: &mut impl FnMut(u64) -> Controls<W::Action>,
+        sample: &mut impl FnMut(&mut W, u64) -> Result<(Controls<W::Action>, Finish), SessionError>,
     ) -> Result<(), SessionError> {
         let mut authored = false;
         if self.ending.is_none() {
@@ -662,7 +685,9 @@ impl<W: World, Codec: ActionWire<W::Action>, P: PredictedController<W>> Client<W
                 if authored {
                     self.send_report(send_time);
                 }
-                self.author(now, target, sample(target), settings)?;
+                let (controls, finish) = sample(self.world_mut(), target)?;
+                self.author(now, target, controls, settings)?;
+                finish(self.world_mut());
                 authored = true;
             }
         }

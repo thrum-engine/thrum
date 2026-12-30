@@ -213,6 +213,38 @@ impl Table {
     }
 }
 
+#[test]
+fn a_guest_finishes_only_the_frames_accepted_during_catch_up() {
+    use std::cell::Cell;
+    use thrum_network::{input_batch::MAX_ACTIONS, session::SessionError};
+
+    let mut table = Table::new(1, Conditioner::default(), None);
+    table.run(1_000_000, |_, _| 0.0);
+    let guest = &mut table.guests[0];
+    let before = guest.last_frame().1;
+    let now = table.now + 4 * u64::from(Settings::default().tick_us);
+    let settled = Cell::new(0);
+    let mut samples = 0;
+    let result = guest.advance_with_local_frames(
+        now,
+        1,
+        |_, _| {
+            assert_eq!(settled.get(), samples);
+            samples += 1;
+            let mut frame = Controls::axes([0.0; 3]);
+            if samples == 2 {
+                frame.actions.resize(MAX_ACTIONS + 1, 0);
+            }
+            Ok((frame, |_: &mut Lanes| settled.set(settled.get() + 1)))
+        },
+        |_| {},
+    );
+    assert_eq!(result, Err(SessionError::Input));
+    assert_eq!(samples, 2);
+    assert_eq!(settled.get(), 1);
+    assert_eq!(guest.last_frame().1, before + 1);
+}
+
 /// 100 ms there and back, shaken by 30 ms, with one datagram in twenty lost.
 fn rough() -> Conditioner {
     Conditioner {

@@ -52,6 +52,28 @@ fn a_held_game_draws_no_screen_time_but_that_of_the_ticks_it_is_stepped() {
     assert_eq!(seen(), [DISPLAY]);
 }
 
+#[cfg(feature = "sound")]
+#[test]
+fn refused_listening_leaves_the_stepped_frame_for_the_display() {
+    let (mut game, _tool, mut seen) = attached();
+    display(&mut game);
+    game.dev_pause().unwrap();
+    game.dev_step(1).unwrap();
+    let tick = 1.0 / game.definition.program().rate() as f32;
+    seen();
+    for seconds in [0.0, -0.5] {
+        let refusal = game.dev_listen(Some(seconds), 0, false).unwrap_err();
+        assert!(refusal.to_string().contains("seconds"));
+        assert!(
+            seen().is_empty(),
+            "a refused request drew the pending frame"
+        );
+    }
+    display(&mut game);
+    display(&mut game);
+    assert_eq!(seen(), [tick, 0.0]);
+}
+
 #[test]
 fn the_players_own_pause_leaves_the_screen_running() {
     let (mut game, _tool, mut seen) = attached();

@@ -161,17 +161,17 @@ impl TestGame {
         ticks: u32,
         only: bool,
     ) -> Result<serde_json::Value> {
-        if !only {
-            self.hear_only(None)?;
-        }
-        // The last tick's sounds are played by the picture after it.
-        self.finish_unseen_tick()?;
         let stepped = f64::from(ticks) / f64::from(self.definition.program().rate());
         let stepped = if ticks == 0 { 10.0 } else { stepped };
         let seconds = seconds.unwrap_or(stepped);
         if seconds.is_nan() || seconds <= 0.0 {
             return Err(Error::invalid("listen", "`seconds` has to be more than 0"));
         }
+        if !only {
+            self.hear_only(None)?;
+        }
+        // The last tick's sounds are played by the picture after it.
+        self.finish_unseen_tick()?;
         let heard = self.hear_last(seconds).ok_or_else(|| {
             Error::invalid(
                 "listen",

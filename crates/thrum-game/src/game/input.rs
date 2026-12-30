@@ -1,11 +1,14 @@
 //! Test controls and sampled input, independent of how each seat reads its device.
 use crate::{
-    Action, Actions, Aim, Angle, Axis, Button, Heading, Num, Player, Players, Pull, Stick, Vec2,
+    Action, Actions, Aim, Angle, Axis, Button, Heading, Num, Player, Pull, Stick, Vec2,
     input::device::DeviceSource,
     input::frame::{Maps, OfferedFrame},
     player::{Roster, SEAT_COUNT},
     vec2,
 };
+
+#[cfg(test)]
+mod tests;
 
 pub(super) struct Sampler {
     maps: Maps,
@@ -36,19 +39,24 @@ impl Sampler {
     }
 
     pub(super) fn frames(&self, roster: &Roster) -> [OfferedFrame; SEAT_COUNT] {
-        let mut frames = [OfferedFrame::Neutral; SEAT_COUNT];
-        for player in Players(roster).iter() {
-            let seat = player.seat();
-            let loss = self.losses[seat];
-            frames[seat] = if loss.player != Some(player) || loss.remaining == 0 {
-                OfferedFrame::Sample(self.maps.capture(player))
-            } else if loss.repeated {
-                OfferedFrame::Neutral
-            } else {
-                OfferedFrame::Repeat
-            };
+        std::array::from_fn(|seat| self.frame(roster, seat))
+    }
+
+    /// A peer authors just its own seat. A replacement in the same seat
+    /// starts with fresh input, even during a simulated loss.
+    pub(super) fn frame(&self, roster: &Roster, seat: usize) -> OfferedFrame {
+        let Some(occupant) = roster.occupant(seat) else {
+            return OfferedFrame::Neutral;
+        };
+        let player = occupant.player;
+        let loss = self.losses[seat];
+        if loss.player != Some(player) || loss.remaining == 0 {
+            OfferedFrame::Sample(self.maps.capture(player))
+        } else if loss.repeated {
+            OfferedFrame::Neutral
+        } else {
+            OfferedFrame::Repeat
         }
-        frames
     }
 
     /// Sample one player's devices.
