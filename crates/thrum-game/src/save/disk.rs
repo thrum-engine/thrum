@@ -28,6 +28,19 @@ struct Shared {
     idle: Condvar,
 }
 
+/// One outcome per file. A newer request supersedes the notification, but
+/// the last successful rename remains the fallback until its owner polls.
+#[derive(Default)]
+struct Receipt {
+    published: Option<Arc<[u8]>>,
+    outcome: Option<std::io::Result<()>>,
+}
+
+pub(super) struct Failure {
+    pub(super) error: std::io::Error,
+    pub(super) published: Option<Arc<[u8]>>,
+}
+
 #[derive(Default)]
 struct State {
     waiting: BTreeMap<PathBuf, Arc<[u8]>>,
@@ -36,7 +49,7 @@ struct State {
     aside: BTreeMap<PathBuf, PathBuf>,
     /// Reserved by the generation the writer took. The next request must get a new name.
     reserved: Option<PathBuf>,
-    completed: Vec<(PathBuf, std::io::Result<()>)>,
+    receipts: BTreeMap<PathBuf, Receipt>,
     running: bool,
 }
 
@@ -78,8 +91,9 @@ impl Disk {
     /// Write these bytes in place of any still waiting for the same file.
     pub(crate) fn write(&self, path: PathBuf, bytes: impl Into<Arc<[u8]>>) {
         let mut state = self.state();
-        // What became of the bytes before these no longer matters.
-        state.completed.retain(|(written, _)| *written != path);
+        if let Some(receipt) = state.receipts.get_mut(&path) {
+            receipt.outcome = None;
+        }
         state.waiting.insert(path, bytes.into());
         if state.running {
             return;
@@ -109,8 +123,20 @@ impl Disk {
     }
 
     /// The writes that ended since this was last asked. One replaced by later bytes is not among them.
-    pub(crate) fn completed(&self) -> Vec<(PathBuf, std::io::Result<()>)> {
-        std::mem::take(&mut self.state().completed)
+    pub(super) fn completed(&self) -> Vec<(PathBuf, Result<(), Failure>)> {
+        let mut completed = Vec::new();
+        self.state().receipts.retain(|path, receipt| {
+            let Some(result) = receipt.outcome.take() else {
+                return true;
+            };
+            let result = result.map_err(|error| Failure {
+                error,
+                published: receipt.published.take(),
+            });
+            completed.push((path.clone(), result));
+            false
+        });
+        completed
     }
 
     /// Wait until nothing is left to write.
@@ -159,9 +185,12 @@ impl Shared {
             {
                 state.aside.entry(path.clone()).or_insert(request);
             }
-            if !state.waiting.contains_key(&path) {
-                state.completed.push((path, result));
+            let latest = !state.waiting.contains_key(&path);
+            let receipt = state.receipts.entry(path).or_default();
+            if result.is_ok() {
+                receipt.published = Some(bytes);
             }
+            receipt.outcome = latest.then_some(result);
         }
         state.running = false;
         drop(state);

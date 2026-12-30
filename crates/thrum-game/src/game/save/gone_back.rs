@@ -43,7 +43,7 @@ impl Storage {
             let written = self.slots.status.iter().filter_map(|(slot, status)| {
                 let tick = match status {
                     SaveStatus::Written { at } => Some(at),
-                    _ => self.write_ticks.get(slot),
+                    _ => self.writing.get(slot).map(|pending| &pending.tick),
                 };
                 tick.filter(|tick| **tick > over).map(|_| slot.clone())
             });

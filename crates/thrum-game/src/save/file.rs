@@ -111,7 +111,7 @@ impl KeptFile {
                 .completed()
                 .into_iter()
                 .find_map(|(_, result)| result.err())
-                .map(|why| format!("{}: {why}", path.display())),
+                .map(|failure| format!("{}: {}", path.display(), failure.error)),
             _ => None,
         }
     }

@@ -490,6 +490,12 @@ impl Aside {
     }
 }
 
+/// A failed write may follow a successful publication the game has not observed yet.
+pub(crate) struct WriteFailure {
+    pub(crate) reason: String,
+    pub(crate) published: Option<SlotBytes>,
+}
+
 #[derive(Clone, Default)]
 pub(crate) enum Backend {
     #[default]
@@ -588,7 +594,7 @@ impl Backend {
     }
 
     /// The writes that ended since this was last asked, by slot name.
-    pub(crate) fn completed(&self) -> Vec<(String, std::result::Result<(), String>)> {
+    pub(crate) fn completed(&self) -> Vec<(String, std::result::Result<(), WriteFailure>)> {
         match self {
             Self::Memory | Self::Replay => Vec::new(),
             #[cfg(all(thrum_play, target_arch = "wasm32"))]
@@ -599,7 +605,10 @@ impl Backend {
                 .into_iter()
                 .map(|(path, result)| {
                     let slot = path.file_stem().unwrap_or_default().to_string_lossy();
-                    let result = result.map_err(|why| format!("{}: {why}", path.display()));
+                    let result = result.map_err(|failure| WriteFailure {
+                        reason: format!("{}: {}", path.display(), failure.error),
+                        published: failure.published.map(|bytes| SlotBytes(bytes.to_vec())),
+                    });
                     (slot.into_owned(), result)
                 })
                 .collect(),

@@ -304,8 +304,7 @@ pub(crate) struct Storage {
     content: Arc<crate::content::Catalog>,
     backend: Backend,
     slots: Arc<Slots>,
-    /// Retain the last durable publication until async acknowledgement.
-    writing: BTreeMap<String, Option<Arc<SlotBytes>>>,
+    writing: BTreeMap<String, PendingWrite>,
     /// The value each progress slot was last given.
     observed: Vec<Option<Box<dyn Value>>>,
     /// Progress slots the next confirmed tick writes even when their value has not changed.
@@ -314,13 +313,19 @@ pub(crate) struct Storage {
     /// Input values from before any of the first scene's entry rules.
     pub(super) starting: StartingValues,
     undo: Vec<Undo>,
-    write_ticks: BTreeMap<String, u64>,
     /// Slots already looked at for contents this game cannot read.
     looked_at: BTreeSet<&'static str>,
     /// What to say, each once, of player files that could not be read or written.
     notices: Vec<String>,
     #[cfg(feature = "dev")]
     gone_back: gone_back::GoneBack,
+}
+
+/// New requests replace the tick but carry the last observed contents forward.
+/// A backend can report a newer durable value when the write finishes.
+struct PendingWrite {
+    tick: u64,
+    before: Option<Arc<SlotBytes>>,
 }
 
 struct Undo {
@@ -512,9 +517,11 @@ impl Storage {
         for (slot, status) in std::mem::take(&mut Arc::make_mut(&mut from.slots).status) {
             slots.status.entry(slot).or_insert(status);
         }
-        self.writing.append(&mut from.writing);
-        for (slot, tick) in std::mem::take(&mut from.write_ticks) {
-            self.write_ticks.entry(slot).or_insert(tick);
+        for (slot, mut pending) in std::mem::take(&mut from.writing) {
+            if let Some(newer) = self.writing.get(&slot) {
+                pending.tick = newer.tick;
+            }
+            self.writing.insert(slot, pending);
         }
         self.notices.append(&mut from.notices);
         self.gone_back.follow(&mut from.gone_back);
@@ -603,8 +610,10 @@ impl Storage {
                     });
                     (SaveStatus::Written { at: tick }, true)
                 } else if self.backend.asynchronous() {
-                    self.writing.entry(slot.name().into()).or_insert(before);
-                    self.write_ticks.insert(slot.name().into(), tick);
+                    self.writing
+                        .entry(slot.name().into())
+                        .and_modify(|pending| pending.tick = tick)
+                        .or_insert(PendingWrite { tick, before });
                     (SaveStatus::Writing, true)
                 } else {
                     (SaveStatus::Written { at: tick }, true)
@@ -621,13 +630,15 @@ impl Storage {
     /// Take the results of the writes that ended.
     fn poll(&mut self) {
         for (slot, result) in self.backend.completed() {
-            let tick = self.write_ticks.remove(&slot).unwrap_or_default();
-            let previous = self.writing.remove(&slot);
+            let pending = self.writing.remove(&slot);
             let status = match result {
-                Ok(()) => SaveStatus::Written { at: tick },
-                Err(why) => {
-                    if let Some(previous) = previous {
-                        Arc::make_mut(&mut self.slots).revert(&slot, previous);
+                Ok(()) => SaveStatus::Written {
+                    at: pending.map_or(0, |write| write.tick),
+                },
+                Err(failure) => {
+                    if let Some(write) = pending {
+                        let durable = failure.published.map(Arc::new).or(write.before);
+                        Arc::make_mut(&mut self.slots).revert(&slot, durable);
                     }
                     // The next confirmed tick writes it again.
                     if let Some(index) = self
@@ -637,7 +648,7 @@ impl Storage {
                     {
                         self.again.insert(index);
                     }
-                    SaveStatus::Failed(why)
+                    SaveStatus::Failed(failure.reason)
                 }
             };
             Arc::make_mut(&mut self.slots).status.insert(slot, status);

@@ -206,8 +206,19 @@ impl Browser {
         spawn_local(async move { browser.drain().await });
     }
 
-    pub(crate) fn completed(&self) -> Vec<(String, Result<(), String>)> {
-        std::mem::take(&mut self.state.lock().expect("browser slots").completed)
+    pub(super) fn completed(&self) -> Vec<(String, Result<(), super::WriteFailure>)> {
+        let mut state = self.state.lock().expect("browser slots");
+        std::mem::take(&mut state.completed)
+            .into_iter()
+            .map(|(slot, result)| {
+                // The browser cache changes only after the transaction commits.
+                let result = result.map_err(|reason| super::WriteFailure {
+                    reason,
+                    published: state.slots.get(&slot).cloned().flatten(),
+                });
+                (slot, result)
+            })
+            .collect()
     }
 
     async fn drain(self) {

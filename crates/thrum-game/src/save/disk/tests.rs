@@ -183,3 +183,33 @@ fn a_failed_write_leaves_its_backup_pending() {
     assert_eq!(text(&slot), "new");
     assert_eq!(text(&kept), "safe");
 }
+
+#[test]
+fn superseded_success_is_retained_until_a_failure_is_acknowledged() {
+    let folder = Scratch::new("durable-during-write");
+    let path = folder.join("current.save");
+    let disk = Disk::default();
+    disk.state().running = true;
+    super::in_flight::begin();
+    disk.write(path.clone(), b"one".as_slice());
+    disk.0.drain_with(|name, bytes, aside| {
+        if bytes == b"one" {
+            disk.write(name.to_owned(), b"two".as_slice());
+            return replace(name, bytes, aside);
+        }
+        assert!(
+            disk.completed().is_empty(),
+            "a replacement is still pending"
+        );
+        Err(std::io::Error::other("refused"))
+    });
+    let completed = disk.completed();
+    assert_eq!(completed.len(), 1);
+    let (written, result) = completed.into_iter().next().unwrap();
+    assert_eq!(written, path);
+    let failure = result.expect_err("the latest write failed");
+    assert_eq!(failure.published.as_deref(), Some(b"one".as_slice()));
+    assert_eq!(text(&path), "one");
+    assert!(disk.completed().is_empty());
+    assert!(disk.state().receipts.is_empty());
+}

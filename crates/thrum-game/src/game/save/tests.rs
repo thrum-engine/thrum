@@ -302,3 +302,54 @@ fn the_picture_and_the_next_picture_read_the_published_slot_without_opening_it()
     );
     Ok(())
 }
+
+#[test]
+fn failed_successor_keeps_the_last_durable_checkpoint_even_before_poll() {
+    use crate::save::SlotBytes;
+
+    let folder = Scratch::new("durable-before-poll");
+    let mut game = game(folder.path());
+    let store = &mut game.session.saves_mut().storage;
+    let wait = |storage: &super::Storage| {
+        let Backend::Native(_, disk) = &storage.backend else {
+            unreachable!()
+        };
+        disk.wait();
+    };
+    let path = folder.path().join("run.save");
+    let tmp = folder
+        .path()
+        .join(format!(".run.save-{}.tmp", std::process::id()));
+    let write = |storage: &mut super::Storage, wave: u32| {
+        assert!(storage.write(
+            RUN,
+            SlotBytes::encode(&Checkpoint { wave }),
+            u64::from(wave)
+        ));
+        wait(storage);
+    };
+    write(store, 1);
+    store.poll();
+    write(store, 2);
+    // Disk finished, but the game has not yet polled this success.
+    let durable = bytes(&Checkpoint { wave: 2 });
+    assert_eq!(std::fs::read(&path).unwrap(), durable);
+    std::fs::create_dir(&tmp).unwrap();
+    write(store, 3);
+    store.poll();
+    assert!(matches!(store.status(RUN), SaveStatus::Failed(_)));
+    assert_eq!(std::fs::read(&path).unwrap(), durable);
+    assert_eq!(
+        store.slot_bytes(RUN).unwrap().unwrap().0,
+        durable,
+        "memory must agree with reopening the save"
+    );
+    std::fs::remove_dir(&tmp).unwrap();
+    write(store, 4);
+    store.poll();
+    assert!(matches!(store.status(RUN), SaveStatus::Written { at: 4 }));
+    assert_eq!(
+        store.slot_bytes(RUN).unwrap().unwrap().0,
+        bytes(&Checkpoint { wave: 4 })
+    );
+}
