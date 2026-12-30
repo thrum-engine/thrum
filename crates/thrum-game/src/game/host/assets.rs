@@ -125,7 +125,10 @@ impl Assets {
         for (_, wood) in game.state().environment.level3d.woods() {
             self.model(wood.model(), || "the level".into())?;
         }
-        self.verify_store()
+        self.verify_store(
+            #[cfg(not(target_arch = "wasm32"))]
+            game.presentation.asset_cache(),
+        )
     }
 
     fn prefab(&self, prefab: &Prepared) -> Result {

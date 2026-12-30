@@ -12,6 +12,9 @@ use crate::{
     runtime::{Resources, ValueRef},
 };
 
+#[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+mod trial;
+
 /// A shared game resource with authored defaults.
 ///
 /// ```

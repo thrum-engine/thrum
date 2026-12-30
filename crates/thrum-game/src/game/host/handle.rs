@@ -6,7 +6,7 @@ use crate::{
     Component, Data, Entities, Entity, Error, Event, Filter, PhaseType, ResMut, Resource, Result,
     SceneType, Seconds, Spawn,
     execution::program::Program,
-    execution::{Invocation, ReadContextParts, RuleFunction, params::Context},
+    execution::{Immediate, Invocation, ReadContextParts, RuleFunction, params::Context},
     frame::events::Keep,
     game::{
         definition, save,
@@ -698,11 +698,7 @@ impl TestGame {
         self.session.controls_mut().pending_commands.clear();
         self.session.controls_mut().inputs = TickInputs::default();
         self.session.record_mut().screen_events.clear();
-        let screen = self.screens.active_mut().primary_mut();
-        screen.submission.outbox.get_mut().clear();
-        screen.submission.replies.get_mut().clear();
-        screen.submission.asked_options.get_mut().clear();
-        screen.submission.requested_pause.set(None);
+        self.screens.active_mut().discard_branch_requests();
         let (live, storage) = self.session.checkpoint();
         storage.rewind(live.state(), tick)?;
         self.session.saves_mut().cancel();
@@ -727,13 +723,6 @@ impl TestGame {
                 }
             }
         }
-        *self
-            .screens
-            .active_mut()
-            .primary_mut()
-            .submission
-            .requested_scene
-            .get_mut() = None;
         self.session.resume_controls();
         self.settle_seats();
         self.sync_input_state();
@@ -1048,7 +1037,7 @@ impl TestGame {
 
     pub(in crate::game) fn run_invocation<O: Send + 'static>(
         &mut self,
-        mut invocation: Invocation<O>,
+        mut invocation: Invocation<O, Immediate>,
     ) -> Result<O> {
         crate::simulation::steps::name(&mut invocation);
         let random_identity = invocation.random_identity()?;
@@ -1071,15 +1060,16 @@ impl TestGame {
         let signature = invocation.signature.clone();
         let identity = invocation.identity;
         let stream = invocation.stream;
-        let invoke = move |context: &mut Context<'_, '_>, parts: &ReadContextParts<'_>| {
-            let mut value = invocation.call(context, parts)?;
-            let outcome: &mut dyn Any = &mut value;
-            if let Some(outcome) = outcome.downcast_mut::<Result>() {
-                std::mem::replace(outcome, Ok(()))?;
-            }
-            *result.lock().expect("manual result") = Some(value);
-            Ok(())
-        };
+        let invoke =
+            move |context: &mut Context<'_, '_>, parts: &ReadContextParts<'_>, Immediate| {
+                let mut value = invocation.call(context, parts)?;
+                let outcome: &mut dyn Any = &mut value;
+                if let Some(outcome) = outcome.downcast_mut::<Result>() {
+                    std::mem::replace(outcome, Ok(()))?;
+                }
+                *result.lock().expect("manual result") = Some(value);
+                Ok(())
+            };
         self.edit(Operation::Manual(Invocation {
             name,
             signature,
@@ -1132,7 +1122,6 @@ impl TestGame {
         self.session.inbox().collect(&mut edit.fresh_emissions);
         self.session.outputs().recycle(edit);
         if changed {
-            self.session.world_mut().rebaseline();
             self.sync_input_state();
             // The ring can be fully leased by readers. In that case the
             // next draw seals the same baseline when a page becomes free.

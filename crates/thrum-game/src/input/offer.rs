@@ -760,7 +760,7 @@ impl OfferBook {
             .and_then(|hand| hand.cards.as_ref())
             .and_then(|cards| {
                 cards.iter().find(|card| {
-                    [card.saved(), card.schema(), card.former_schema()].contains(&schema)
+                    card.recorded_as(schema)
                         && crate::data::value::encode(card.as_ref()).as_deref() == Some(bytes)
                 })
             })

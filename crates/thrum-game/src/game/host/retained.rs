@@ -188,26 +188,6 @@ impl TestGame {
             link.actions.clear();
             link.pending_actions.clear();
         }
-        self.screens
-            .active_mut()
-            .primary_mut()
-            .submission
-            .outbox
-            .get_mut()
-            .clear();
-        self.screens
-            .active_mut()
-            .primary_mut()
-            .submission
-            .replies
-            .get_mut()
-            .clear();
-        self.screens
-            .active()
-            .primary()
-            .submission
-            .requested_pause
-            .set(None);
         let record = self.session.record_mut();
         record.screen_events.clone_from(&mark.pending);
         self.screens.active_mut().replace_mark(Some(mark));

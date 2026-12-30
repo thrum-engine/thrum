@@ -49,6 +49,28 @@ fn one_program_serves_two_worlds_with_opposite_conditions_and_private_loans() {
         .start(other, 2, super::DEFAULT_HISTORY, &entry)
         .unwrap();
     assert!(Arc::ptr_eq(&open.definition, &shut.definition));
+    // A second host of the same program can observe a different publication.
+    // Its manifest change must not evict the first host's still-current rigs.
+    let first = thrum_asset::Head {
+        epoch: 7,
+        generation: 1,
+        manifest: thrum_asset::ContentHash::of(b"first"),
+    };
+    let other = thrum_asset::Head {
+        epoch: 7,
+        generation: 2,
+        manifest: thrum_asset::ContentHash::of(b"other"),
+    };
+    let opening = open.screens.active().asset_cache().publication(first);
+    let switching = shut.screens.active().asset_cache().publication(other);
+    assert!(Arc::ptr_eq(
+        &opening,
+        &open.screens.active().asset_cache().publication(first)
+    ));
+    assert!(Arc::ptr_eq(
+        &switching,
+        &shut.screens.active().asset_cache().publication(other)
+    ));
     for run in [&open, &shut] {
         assert!(Arc::ptr_eq(
             run.definition.program(),

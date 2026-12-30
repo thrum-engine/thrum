@@ -41,6 +41,15 @@ pub trait ContentType: ContentField {
     /// ```
     const SCHEMA: u128;
 
+    /// A record kind in a save survives a move to another module.
+    /// ```
+    /// use thrum::prelude::*;
+    /// #[derive(Content)] struct Enemy;
+    /// assert_ne!(<Enemy as thrum::ContentType>::SAVED_KIND, 0);
+    /// ```
+    #[doc(hidden)]
+    const SAVED_KIND: u128 = Self::SCHEMA;
+
     #[doc(hidden)]
     ///
     /// ```
@@ -144,6 +153,8 @@ impl<T> std::fmt::Debug for Id<T> {
 impl<T: ContentType> Data for Id<T> {
     const SCHEMA: &'static str = "thrum::Id";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[T::SCHEMA]);
+    const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[T::SAVED_KIND]);
+    const SAVED_WITH_CONTENT_PATHS: u128 = Self::SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = 16;
 
     fn same_encoding(&self, other: &Self) -> bool {

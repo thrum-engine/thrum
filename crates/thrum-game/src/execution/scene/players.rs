@@ -213,9 +213,9 @@ impl SpawnCallback {
             signature: signature.clone(),
             stream,
             identity,
-            invoke: Box::new(move |context, parts| {
+            invoke: Box::new(move |context, parts, mode| {
                 let (player, old) = parts.player.expect("scheduled spawn player");
-                let spawn = invoke(context, parts)?;
+                let spawn = invoke(context, parts, mode)?;
                 context.changes.prepare_player_edits(
                     context.candidate,
                     parts.entities,

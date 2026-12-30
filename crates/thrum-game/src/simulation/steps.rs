@@ -4,7 +4,7 @@ use std::any::TypeId;
 
 use crate::{definition::steps, execution::Invocation};
 
-pub(crate) fn name<O>(rule: &mut Invocation<O>) {
+pub(crate) fn name<O, Mode>(rule: &mut Invocation<O, Mode>) {
     bind(rule, crate::physics::step, steps::STEP_NAME);
     #[cfg(not(thrum_flat))]
     {
@@ -14,7 +14,7 @@ pub(crate) fn name<O>(rule: &mut Invocation<O>) {
     }
 }
 
-fn bind<O, T: 'static>(rule: &mut Invocation<O>, _: T, name: &'static str) {
+fn bind<O, Mode, T: 'static>(rule: &mut Invocation<O, Mode>, _: T, name: &'static str) {
     if rule.identity.id() == Some(TypeId::of::<T>()) {
         rule.is_own::<T>(name);
     }

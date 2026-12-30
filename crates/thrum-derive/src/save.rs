@@ -55,7 +55,7 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         },
     );
     let validate = validate.map_or_else(|| quote!(Ok(())), |f| quote!(#f(self)));
-    let (data, [layout, former], write, read, check, columns, kept) = codec(input)?;
+    let (data, [layout, with_paths, former], write, read, check, columns, kept) = codec(input)?;
     Ok(quote! {
         #data
         const _: () = { #previous };
@@ -63,6 +63,7 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             const VERSION: u32 = #version;
             const MAX_BYTES: usize = #max;
             const LAYOUT: u128 = #layout;
+            const LAYOUT_WITH_CONTENT_PATHS: u128 = #with_paths;
             const FORMER_LAYOUT: u128 = #former;
             fn __validate(&self) -> ::thrum::Result { #validate }
 
@@ -90,7 +91,7 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
 
 type Codec = (
     TokenStream,
-    [TokenStream; 2],
+    [TokenStream; 3],
     TokenStream,
     TokenStream,
     TokenStream,
@@ -109,6 +110,7 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
         let fields = &value.fields;
         let members = super::members(fields);
         let mut schemas = Vec::new();
+        let mut with_paths = Vec::new();
         let mut former = Vec::new();
         let mut write = TokenStream::new();
         let mut read = Vec::new();
@@ -120,6 +122,7 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
             let ty = &field.ty;
             if is_kept(ty) {
                 schemas.push(quote!(<#ty>::__LAYOUT));
+                with_paths.push(quote!(<#ty>::__LAYOUT_WITH_CONTENT_PATHS));
                 former.push(quote!(<#ty>::__FORMER_LAYOUT));
                 write.extend(quote!(self.#member.__write(stringify!(#member), writer)?;));
                 read.push(quote!(<#ty>::__read(stringify!(#member), reader)?));
@@ -129,6 +132,7 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
                 kept.extend(quote!(self.#member.__prepare(stringify!(#member), out)?;));
             } else {
                 schemas.push(quote!(<#ty as ::thrum::Data>::SAVED_ID));
+                with_paths.push(quote!(<#ty as ::thrum::Data>::SAVED_WITH_CONTENT_PATHS));
                 former.push(quote!(<#ty as ::thrum::Data>::FORMER_SCHEMA_ID));
                 write.extend(quote!(::thrum::Data::write(&self.#member, writer);));
                 read.push(
@@ -144,6 +148,7 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
             traits,
             [
                 quote!(::thrum::__derive::schema_id(#shape, &[#(#schemas),*])),
+                quote!(::thrum::__derive::schema_id(#shape, &[#(#with_paths),*])),
                 quote!(::thrum::__derive::schema_id(concat!(module_path!(), "::", stringify!(#name), stringify!(#fields)), &[#(#former),*])),
             ],
             quote!({ #write Ok(()) }),
@@ -162,6 +167,7 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
             super::expand_data(input, Some("Resource"))?,
             [
                 quote!(::thrum::__derive::schema_id(#shape, &[#(<#types as ::thrum::Data>::SAVED_ID),*])),
+                quote!(::thrum::__derive::schema_id(#shape, &[#(<#types as ::thrum::Data>::SAVED_WITH_CONTENT_PATHS),*])),
                 quote!(<Self as ::thrum::Data>::FORMER_SCHEMA_ID),
             ],
             quote!({

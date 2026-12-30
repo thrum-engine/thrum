@@ -34,6 +34,8 @@ impl<T: Data> Data for Seated<T> {
     const SPATIAL: bool = T::SPATIAL;
     const FORMER_SCHEMA_ID: u128 = <[Option<T>; FIRST_SEATS] as Data>::FORMER_SCHEMA_ID;
     const SAVED_ID: u128 = <[Option<T>; FIRST_SEATS] as Data>::SAVED_ID;
+    const SAVED_WITH_CONTENT_PATHS: u128 =
+        <[Option<T>; FIRST_SEATS] as Data>::SAVED_WITH_CONTENT_PATHS;
     const MAX_ENCODED_BYTES: usize = <[Option<T>; SEAT_COUNT] as Data>::MAX_ENCODED_BYTES;
 
     fn same_encoding(&self, other: &Self) -> bool {

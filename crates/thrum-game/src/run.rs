@@ -249,7 +249,12 @@ impl WorldRun {
         );
         self.authority.operation = Operation::Tick;
         self.candidate.reserved_seats.fill(false);
-        result.map_err(operation_result)
+        let changed = result.map_err(operation_result)?;
+        if changed {
+            // The next tick must start from the edited state, even without a host.
+            self.rebaseline();
+        }
+        Ok(changed)
     }
 
     pub(crate) fn rewind(&mut self, ticks: usize) -> Result {
@@ -263,7 +268,7 @@ impl WorldRun {
             .publish_current_if_available(&mut self.authority, &mut self.candidate)
     }
 
-    pub(crate) fn rebaseline(&mut self) {
+    fn rebaseline(&mut self) {
         self.history = RuntimeHistory::new(&self.runtime, &self.authority, self.history_ticks);
     }
 }

@@ -77,6 +77,10 @@ pub(crate) struct Presentation {
     test_picture_discarded: bool,
     frames_events: Option<EventRing>,
     viewers: Vec<ViewerScreen>,
+    /// All viewers use the same CPU publication. A headless test with a
+    /// screen owns it here until a platform host takes its own lease.
+    #[cfg(not(thrum_flat))]
+    products: Arc<thrum_animation::AssetCache>,
     local_settings: Vec<crate::settings::Local>,
     /// Where everything stood a tick before the one a world played ahead is on its way back to.
     #[cfg(feature = "multiplayer")]
@@ -323,9 +327,33 @@ impl Presentation {
             test_picture_discarded: false,
             frames_events: events,
             viewers: vec![ViewerScreen::default()],
+            #[cfg(not(thrum_flat))]
+            products: Arc::default(),
             local_settings,
             #[cfg(feature = "multiplayer")]
             passed: None,
+        }
+    }
+
+    #[cfg(not(thrum_flat))]
+    pub(crate) fn asset_cache(&self) -> &Arc<thrum_animation::AssetCache> {
+        &self.products
+    }
+    #[cfg(all(
+        feature = "dev",
+        thrum_play,
+        not(thrum_flat),
+        any(target_os = "macos", target_arch = "wasm32")
+    ))]
+    pub(crate) fn use_products(&mut self, current: &Self) {
+        self.products.clone_from(&current.products);
+    }
+    /// Each viewer keeps its modal. Its last request belonged to the old clock.
+    /// The next submitted picture must be able to request the hold immediately.
+    pub(crate) fn discard_branch_requests(&mut self) {
+        for screen in &mut self.viewers {
+            screen.interface.get_mut().asked_hold = None;
+            screen.submission.discard_requests();
         }
     }
 

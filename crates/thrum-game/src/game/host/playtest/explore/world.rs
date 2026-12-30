@@ -46,13 +46,7 @@ impl TestGame {
         self.session.saves_mut().cancel();
         self.session.record_mut().recording = None;
         self.session.record_mut().recorded_file = None;
-        self.screens
-            .active_mut()
-            .primary_mut()
-            .submission
-            .outbox
-            .get_mut()
-            .clear();
+        self.screens.active_mut().discard_branch_requests();
         self.screens.active_mut().primary_mut().reset_pose_cuts();
         self.screens.active_mut().primary_mut().drop_kicks();
         self.session.inbox().clear();
@@ -63,13 +57,6 @@ impl TestGame {
         self.session.controls_mut().inputs.pause.clear();
         self.session.controls_mut().inputs.scene = None;
         self.session.controls_mut().inputs.settings.clear();
-        *self
-            .screens
-            .active_mut()
-            .primary_mut()
-            .submission
-            .requested_scene
-            .get_mut() = None;
         // The next scene may have the number of the last, and its screen starts anew.
         self.session.controls_mut().input_scene = None;
         self.hold_on();

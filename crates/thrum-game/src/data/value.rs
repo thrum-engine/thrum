@@ -35,6 +35,8 @@ pub(crate) trait Value: Any + Send + Sync {
     fn schema(&self) -> u128;
     /// The identity a recording gives the value, which outlives an edited comment.
     fn saved(&self) -> u128;
+    /// Accept the layouts actually written by each generation of recordings.
+    fn recorded_as(&self, schema: u128) -> bool;
     /// Stable declaration used by the world digest and schema order.
     fn name(&self) -> &'static str;
     /// Diagnostic spelling retained for tools and game messages.
@@ -98,6 +100,15 @@ impl<T: Data> Value for T {
     }
     fn saved(&self) -> u128 {
         T::SAVED_ID
+    }
+    fn recorded_as(&self, schema: u128) -> bool {
+        [
+            T::SAVED_ID,
+            T::SAVED_WITH_CONTENT_PATHS,
+            T::SCHEMA_ID,
+            T::FORMER_SCHEMA_ID,
+        ]
+        .contains(&schema)
     }
     fn name(&self) -> &'static str {
         T::SCHEMA

@@ -299,40 +299,7 @@ impl TestGame {
         self.session.controls_mut().inputs = TickInputs::default();
         self.session.saves_mut().cancel();
         self.session.controls_mut().pending_commands.clear();
-        self.screens
-            .active_mut()
-            .primary_mut()
-            .submission
-            .outbox
-            .get_mut()
-            .clear();
-        self.screens
-            .active_mut()
-            .primary_mut()
-            .submission
-            .replies
-            .get_mut()
-            .clear();
-        self.screens
-            .active()
-            .primary()
-            .submission
-            .requested_pause
-            .take();
-        // A hold asked for and lost with the inputs is asked for again at once.
-        self.screens
-            .active_mut()
-            .primary_mut()
-            .interface
-            .get_mut()
-            .asked_hold = None;
-        self.screens
-            .active_mut()
-            .primary_mut()
-            .submission
-            .requested_scene
-            .get_mut()
-            .take();
+        self.screens.active_mut().discard_branch_requests();
         self.screens.active_mut().primary_mut().last_page = None;
         self.screens.active_mut().primary_mut().reset_pose_cuts();
         self.screens.active_mut().primary_mut().prediction =

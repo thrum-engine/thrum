@@ -160,6 +160,7 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
 
         impl ::thrum::ContentType for #name {
             const SCHEMA: u128 = ::thrum::__derive::schema_id(concat!(module_path!(), "::", stringify!(#name)), &[]);
+            const SAVED_KIND: u128 = ::thrum::__derive::schema_id(stringify!(#name), &[]);
             #validate
         }
     })

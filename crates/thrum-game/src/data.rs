@@ -81,6 +81,15 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     #[doc(hidden)]
     const SAVED_ID: u128 = Self::SCHEMA_ID;
 
+    /// Layout used when an `Id<T>` in a save or recording still included
+    /// the module of its record type. Plain fields have the same identity.
+    /// ```
+    /// use thrum::Data;
+    /// assert_eq!(u32::SAVED_WITH_CONTENT_PATHS, u32::SAVED_ID);
+    /// ```
+    #[doc(hidden)]
+    const SAVED_WITH_CONTENT_PATHS: u128 = Self::SAVED_ID;
+
     /// Maximum bytes in the portable representation, if bounded.
     /// ```
     /// use thrum::Data;
@@ -699,6 +708,7 @@ impl<T: Data> Data for Option<T> {
     const TRACKS_PLAYERS: bool = T::TRACKS_PLAYERS;
     const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[T::FORMER_SCHEMA_ID]);
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[T::SAVED_ID]);
+    const SAVED_WITH_CONTENT_PATHS: u128 = schema_id(Self::SCHEMA, &[T::SAVED_WITH_CONTENT_PATHS]);
     const MAX_ENCODED_BYTES: usize = 1_usize.saturating_add(T::MAX_ENCODED_BYTES);
 
     fn same_encoding(&self, other: &Self) -> bool {
@@ -802,6 +812,8 @@ impl<T: Data, const N: usize> Data for [T; N] {
     const TRACKS_PLAYERS: bool = T::TRACKS_PLAYERS;
     const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[N as u128, T::FORMER_SCHEMA_ID]);
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[N as u128, T::SAVED_ID]);
+    const SAVED_WITH_CONTENT_PATHS: u128 =
+        schema_id(Self::SCHEMA, &[N as u128, T::SAVED_WITH_CONTENT_PATHS]);
     const MAX_ENCODED_BYTES: usize = N.saturating_mul(T::MAX_ENCODED_BYTES);
 
     fn same_encoding(&self, other: &Self) -> bool {
@@ -904,6 +916,7 @@ macro_rules! tuple_data {
             const TRACKS_PLAYERS: bool = false $(|| $ty::TRACKS_PLAYERS)+;
             const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::FORMER_SCHEMA_ID,)+]);
             const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::SAVED_ID,)+]);
+            const SAVED_WITH_CONTENT_PATHS: u128 = schema_id(Self::SCHEMA, &[$($ty::SAVED_WITH_CONTENT_PATHS,)+]);
 
             fn same_encoding(&self, other: &Self) -> bool {
                 true $(&& self.$index.same_encoding(&other.$index))+

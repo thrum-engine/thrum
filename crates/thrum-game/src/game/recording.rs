@@ -269,7 +269,7 @@ impl Portable {
 
     fn check(&self, value: ValueRef) -> Result<ValueRef> {
         // Recordings once named the whole declaration, comments and all.
-        if ![value.saved(), value.schema(), value.former_schema()].contains(&self.schema) {
+        if !value.recorded_as(self.schema) {
             return Err(Error::invalid(&self.name, "recorded input layout changed"));
         }
         Ok(value)

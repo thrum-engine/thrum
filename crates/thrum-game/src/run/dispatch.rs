@@ -7,7 +7,7 @@ use thrum_core::sim::{ComponentKey, EditWriter, Executor, SystemId, WorldRead, W
 
 use crate::{
     Error, Result, Tick, TickNumber,
-    execution::{Invocation, ReadContextParts, Rule, params::Context},
+    execution::{Immediate, Invocation, ReadContextParts, Rule, params::Context},
     fault::{self, At},
     rule::access::Bindings,
     run::edits::Changes,
@@ -26,7 +26,7 @@ use crate::execution::{
 impl Program {
     pub(crate) fn prepare_manual<O>(
         &self,
-        invocation: &Invocation<O>,
+        invocation: &Invocation<O, Immediate>,
         state: &AuthorityState,
     ) -> Result {
         let signature = &invocation.signature;
@@ -63,9 +63,9 @@ impl Program {
         Some((layout, plan.space_cell, plan.away))
     }
 
-    fn invoke<O>(
+    fn invoke<O, Mode: Default>(
         &self,
-        invocation: &Invocation<O>,
+        invocation: &Invocation<O, Mode>,
         stage: Landing,
         call: &mut Call<'_, '_, '_>,
     ) -> Result<O> {

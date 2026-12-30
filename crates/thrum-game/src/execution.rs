@@ -33,23 +33,31 @@ pub(crate) mod workers;
 use access::Signature;
 use params::{Context, Param, ParameterList, ReadContext, ReadOnly};
 
-type Invoke<O> = dyn Fn(&mut Context<'_, '_>, &ReadContextParts<'_>) -> Result<O> + Send + Sync;
+// A manual rule may hold a mutable capture. Include its call mode in the
+// function signature itself so it cannot enter a shared schedule, even if a
+// caller takes the boxed function apart from its declaration.
+type Invoke<O, Mode> =
+    dyn Fn(&mut Context<'_, '_>, &ReadContextParts<'_>, Mode) -> Result<O> + Send + Sync;
+
+#[doc(hidden)]
+#[derive(Default)]
+pub struct Immediate;
 
 /// A compiled callback prepared from a Rust rule.
 /// ```
-/// use thrum::__derive::{Invocation, RuleFunction};
-/// let _: Invocation<u32> = (|| 7_u32).compile();
+/// use thrum::__derive::{Invocation, ScheduledFunction};
+/// let _: Invocation<u32> = (|| 7_u32).schedule();
 /// ```
 #[doc(hidden)]
-pub struct Invocation<O> {
+pub struct Invocation<O, Mode = ()> {
     pub(crate) name: &'static str,
     pub(crate) signature: Signature,
     pub(crate) stream: u64,
     pub(crate) identity: RuleIdentity,
-    pub(crate) invoke: Box<Invoke<O>>,
+    pub(crate) invoke: Box<Invoke<O, Mode>>,
 }
 
-impl<O> Invocation<O> {
+impl<O, Mode> Invocation<O, Mode> {
     /// Name a rule that the SDK makes for a scene, which `T` stands for.
     pub(crate) fn is_own<T: 'static>(&mut self, name: &'static str) {
         self.name = name;
@@ -90,7 +98,9 @@ impl<O> Invocation<O> {
         }
         Ok(())
     }
+}
 
+impl<O, Mode> Invocation<O, Mode> {
     pub(crate) fn random_identity(&self) -> Result<Option<TypeId>> {
         let Some(parameter) = self.signature.random_parameter() else {
             return Ok(None);
@@ -109,8 +119,11 @@ impl<O> Invocation<O> {
         &self,
         context: &mut Context<'_, '_>,
         parts: &ReadContextParts<'_>,
-    ) -> Result<O> {
-        (self.invoke)(context, parts)
+    ) -> Result<O>
+    where
+        Mode: Default,
+    {
+        (self.invoke)(context, parts, Mode::default())
     }
 }
 
@@ -150,13 +163,13 @@ pub trait Deals<M> {
 /// ```
 #[doc(hidden)]
 pub trait RuleFunction<M, O>: RuleShape<M, O> {
-    /// Compile the function's parameter adapters.
+    /// Compile the function for a single call to [`crate::TestGame::run`].
     /// ```
     /// use thrum::{Tick, __derive::RuleFunction};
     /// fn tick_number(tick: Tick) -> thrum::TickNumber { tick.number() }
     /// let _compiled = tick_number.compile();
     /// ```
-    fn compile(self) -> Invocation<O>;
+    fn compile(self) -> Invocation<O, Immediate>;
 }
 
 /// A function whose parameters permit reads alone.
@@ -195,14 +208,14 @@ impl<F, O: 'static> RuleFunction<(), O> for F
 where
     F: FnMut() -> O + Send + 'static,
 {
-    fn compile(self) -> Invocation<O> {
+    fn compile(self) -> Invocation<O, Immediate> {
         let function = Mutex::new(self);
         Invocation {
             name: crate::names::registered::<F>(),
             identity: RuleIdentity::of::<F>(),
             stream: 0,
             signature: Signature::default(),
-            invoke: Box::new(move |_, _| {
+            invoke: Box::new(move |_, _, Immediate| {
                 crate::fault::caught(&mut *function.lock().expect("immediate callback"))
             }),
         }
@@ -216,7 +229,7 @@ impl<F: Fn() -> O + Send + Sync + 'static, O: 'static> ScheduledFunction<(), O> 
             identity: RuleIdentity::of::<F>(),
             stream: 0,
             signature: Signature::default(),
-            invoke: Box::new(move |_, _| crate::fault::caught(&self)),
+            invoke: Box::new(move |_, _, ()| crate::fault::caught(&self)),
         }
     }
 }
@@ -261,7 +274,7 @@ macro_rules! compile_rule {
             identity: RuleIdentity::of::<$f>(),
             stream,
             signature: list.0,
-            invoke: Box::new(move |context, parts| {
+            invoke: Box::new(move |context, parts, _mode| {
                 let mut arguments = context.candidate.execution.take_arguments();
                 let (loans, state) = arguments.get::<($f, $($parameter,)*), ($($parameter::State,)*)>(family);
                 let result = (|| {
@@ -324,7 +337,7 @@ macro_rules! functions {
             F: FnMut($($parameter),*) -> O + for<'t> FnMut($($parameter::Item<'t>),*) -> O + Send + 'static,
             $($parameter: Param + 'static,)*
         {
-            fn compile(self) -> Invocation<O> {
+            fn compile(self) -> Invocation<O, Immediate> {
                 compile_rule!(immediate, F, self, $($parameter $value $index),*)
             }
         }
@@ -454,7 +467,7 @@ impl Rule {
                 signature,
                 stream,
                 identity,
-                invoke: Box::new(move |ctx, parts| invoke(ctx, parts)?.result()),
+                invoke: Box::new(move |ctx, parts, mode| invoke(ctx, parts, mode)?.result()),
             },
             #[cfg(feature = "dev")]
             written_order: 0,

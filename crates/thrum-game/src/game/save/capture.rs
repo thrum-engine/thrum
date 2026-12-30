@@ -60,8 +60,8 @@ impl Capture {
                 signature,
                 stream,
                 identity,
-                invoke: Box::new(move |context, parts| {
-                    let value = captured(context, parts)?;
+                invoke: Box::new(move |context, parts, mode| {
+                    let value = captured(context, parts, mode)?;
                     Ok(Captured {
                         value: Arc::new(value),
                         encode: |value, content, prefabs, tick| {

@@ -1010,6 +1010,40 @@ pub(crate) struct FrameSubmission {
     pub(crate) save_requests: RefCell<Vec<crate::definition::restore::SaveRequest>>,
 }
 
+impl FrameSubmission {
+    /// Discard work requested on a displaced branch. Admission and save permissions
+    /// belong to the viewer's session and continue to limit the next submission.
+    pub(crate) fn discard_requests(&mut self) {
+        let Self {
+            #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
+            pending_hold,
+            #[cfg(feature = "multiplayer")]
+            lobby,
+            requested_pause,
+            replies,
+            outbox,
+            outbox_closed: _,
+            asked_options,
+            requested_scene,
+            #[cfg(feature = "multiplayer")]
+                match_saves: _,
+            save_requests,
+        } = self;
+        #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
+        {
+            *pending_hold = None;
+        }
+        #[cfg(feature = "multiplayer")]
+        lobby.discard_requests();
+        requested_pause.set(None);
+        replies.get_mut().clear();
+        outbox.get_mut().clear();
+        asked_options.get_mut().clear();
+        *requested_scene.get_mut() = None;
+        save_requests.get_mut().clear();
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct FrameActivity {
     #[cfg(all(

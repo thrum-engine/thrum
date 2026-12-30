@@ -22,14 +22,30 @@ pub enum Duration {
     ),
     /// A duration calculated from the world on phase entry.
     /// ```
-    /// use thrum::{__derive::{Duration, RuleFunction}, seconds};
-    /// let _ = Duration::Read((|| seconds(2)).compile());
+    /// use thrum::{__derive::{Duration, ScheduledFunction}, seconds};
+    /// let _ = Duration::Read((|| seconds(2)).schedule());
+    /// ```
+    ///
+    /// A callback compiled for one immediate call cannot set a phase duration.
+    /// ```compile_fail,E0308
+    /// use thrum::{prelude::*, __derive::{Duration, PhaseDuration, RuleFunction}};
+    /// #[derive(Phase)] enum Round { Ready, Running }
+    /// struct Counter;
+    /// impl PhaseDuration<()> for Counter {
+    ///     fn duration(self) -> Duration {
+    ///         let mut calls = 0;
+    ///         Duration::Read((move || { calls += 1; seconds(calls) }).compile())
+    ///     }
+    /// }
+    /// let mut scene = Scene::<()>::default();
+    /// scene.phases(Round::Ready);
+    /// scene.phase(Round::Ready).lasts(Counter).then(Round::Running);
     /// ```
     Read(
         /// The function prepared for entry.
         /// ```
-        /// use thrum::{__derive::{Duration, RuleFunction}, seconds};
-        /// let _ = Duration::Read((|| seconds(2)).compile());
+        /// use thrum::{__derive::{Duration, ScheduledFunction}, seconds};
+        /// let _ = Duration::Read((|| seconds(2)).schedule());
         /// ```
         Invocation<Seconds>,
     ),

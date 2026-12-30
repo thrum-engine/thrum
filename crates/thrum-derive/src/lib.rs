@@ -973,6 +973,9 @@ fn expand_data(input: &DeriveInput, marker: Option<&str>) -> syn::Result<Tokens>
             const SAVED_ID: u128 = ::thrum::__derive::schema_id(
                 #shape, &[#(<#saved_types as ::thrum::Data>::SAVED_ID),*],
             );
+            const SAVED_WITH_CONTENT_PATHS: u128 = ::thrum::__derive::schema_id(
+                #shape, &[#(<#saved_types as ::thrum::Data>::SAVED_WITH_CONTENT_PATHS),*],
+            );
             const MAX_ENCODED_BYTES: usize = {
                 let mut largest = 0_usize;
                 #(let size = #variant_sizes; if size > largest { largest = size; })*

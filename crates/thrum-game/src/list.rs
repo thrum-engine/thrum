@@ -283,6 +283,8 @@ impl<T: Data, const N: usize> Data for List<T, N> {
     const TRACKS_PLAYERS: bool = T::TRACKS_PLAYERS;
     const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[T::FORMER_SCHEMA_ID, N as u128]);
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[T::SAVED_ID, N as u128]);
+    const SAVED_WITH_CONTENT_PATHS: u128 =
+        schema_id(Self::SCHEMA, &[T::SAVED_WITH_CONTENT_PATHS, N as u128]);
     const MAX_ENCODED_BYTES: usize = 8_usize.saturating_add(T::MAX_ENCODED_BYTES.saturating_mul(N));
 
     fn same_encoding(&self, other: &Self) -> bool {

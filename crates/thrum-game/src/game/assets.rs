@@ -33,9 +33,6 @@ pub(super) struct Assets {
     pub(super) clips: BTreeMap<u128, Clip>,
     pub(super) tiles: BTreeMap<String, BTreeMap<String, Tile>>,
     pub(super) store: Option<PathBuf>,
-    /// CPU products survive renderer and view replacements.
-    #[cfg(not(thrum_flat))]
-    pub(super) cache: std::sync::Arc<thrum_animation::AssetCache>,
     /// The catalog's models, in the order the renderer is given them.
     pub(super) models: Models,
     /// The catalog's cooked sounds, by name.
@@ -540,20 +537,23 @@ impl Assets {
         !(self.sheets.is_empty() && self.models.is_empty())
     }
 
-    pub(super) fn verify_store(&self) -> Result {
+    pub(super) fn verify_store(
+        &self,
+        #[cfg(not(target_arch = "wasm32"))] cache: &thrum_animation::AssetCache,
+    ) -> Result {
         let cooked = !self.sheets.is_empty() || !self.models.is_empty();
         if cooked && !available(self.store.as_ref()) {
             return Err(missing_store());
         }
         #[cfg(not(target_arch = "wasm32"))]
-        self.verify_music()?;
+        self.verify_music(cache)?;
         Ok(())
     }
 
     /// A store cooked with other layers than the game was built with would route a layer's
     /// volume to the wrong recording, so the game does not start.
     #[cfg(not(target_arch = "wasm32"))]
-    fn verify_music(&self) -> Result {
+    fn verify_music(&self, cache: &thrum_animation::AssetCache) -> Result {
         if let Some(path) = &self.store
             && !self.tracks.is_empty()
         {
@@ -564,7 +564,7 @@ impl Assets {
                 .read_head()
                 .ok()
                 .flatten()
-                .and_then(|head| self.cache.publication(head).manifest(&store).ok())
+                .and_then(|head| cache.publication(head).manifest(&store).ok())
             else {
                 return Ok(());
             };
@@ -678,7 +678,8 @@ fn missing_store() -> Error {
 #[doc(hidden)]
 #[cfg(not(target_arch = "wasm32"))]
 pub fn __verify_cooked_music(catalog: &str, store: &std::path::Path) -> Result {
-    Assets::read(catalog, Some(store.to_path_buf()))?.verify_music()
+    Assets::read(catalog, Some(store.to_path_buf()))?
+        .verify_music(&thrum_animation::AssetCache::default())
 }
 
 /// T0615: the cooked store's track has other layers than the catalog the game was built with.

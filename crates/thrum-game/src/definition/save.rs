@@ -91,6 +91,13 @@ pub trait SaveType: Clone + std::fmt::Debug + PartialEq + Send + Sync + 'static 
     /// fn former<T: thrum::SaveType>() -> u128 { T::FORMER_LAYOUT }
     /// ```
     const FORMER_LAYOUT: u128;
+
+    /// The durable layout before content kinds stopped including their module.
+    /// ```
+    /// fn previous<T: thrum::SaveType>() -> u128 { T::LAYOUT_WITH_CONTENT_PATHS }
+    /// ```
+    #[doc(hidden)]
+    const LAYOUT_WITH_CONTENT_PATHS: u128 = Self::LAYOUT;
     #[doc(hidden)]
     /// Encode this version’s payload.
     /// ```
@@ -208,8 +215,14 @@ pub(crate) struct SlotBytes(pub(crate) Vec<u8>);
 impl SlotBytes {
     /// Whether the slot names the version this build writes by the layout older builds gave it.
     pub(crate) fn is_former<T: SaveType>(&self) -> bool {
-        let of = |layout: u128| [&T::VERSION.to_le_bytes()[..], &layout.to_le_bytes()].concat();
-        T::FORMER_LAYOUT != T::LAYOUT && self.0.get(8..28) == Some(&of(T::FORMER_LAYOUT))
+        let Some(header) = self.0.get(8..28) else {
+            return false;
+        };
+        let (version, stored) = header.split_at(4);
+        version == T::VERSION.to_le_bytes()
+            && [T::LAYOUT_WITH_CONTENT_PATHS, T::FORMER_LAYOUT]
+                .into_iter()
+                .any(|layout| layout != T::LAYOUT && stored == layout.to_le_bytes())
     }
 
     pub(crate) fn read<T: SaveType>(&self, content: &crate::content::Catalog) -> Loaded<T> {
@@ -331,7 +344,9 @@ pub fn read_saved<T: SaveType>(
     read: impl FnOnce(&mut DataReader<'_, '_>) -> Result<T>,
 ) -> Result<T> {
     let invalid = |why| Error::invalid(crate::names::type_name::<T>(), why);
-    if ![T::LAYOUT, T::FORMER_LAYOUT].contains(&header.schema) || bytes.len() > T::MAX_BYTES {
+    if ![T::LAYOUT, T::LAYOUT_WITH_CONTENT_PATHS, T::FORMER_LAYOUT].contains(&header.schema)
+        || bytes.len() > T::MAX_BYTES
+    {
         return Err(invalid("save layout or limit does not match its version"));
     }
     let value = read(reader)?;

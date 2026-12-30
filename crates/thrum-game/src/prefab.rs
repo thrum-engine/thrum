@@ -124,6 +124,7 @@ impl<N: Data> Data for Prefab<N> {
     const SPATIAL: bool = N::SPATIAL;
     const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[N::FORMER_SCHEMA_ID]);
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[N::SAVED_ID]);
+    const SAVED_WITH_CONTENT_PATHS: u128 = schema_id(Self::SCHEMA, &[N::SAVED_WITH_CONTENT_PATHS]);
 
     fn same_encoding(&self, other: &Self) -> bool {
         self == other

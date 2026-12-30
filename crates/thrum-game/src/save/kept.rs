@@ -198,6 +198,14 @@ impl<N: Data + Fields> Kept<N> {
     pub const __LAYOUT: u128 = crate::__derive::schema_id("thrum::Kept v1", &[N::SAVED_ID]);
 
     #[doc(hidden)]
+    /// The kept layout from saves that still included content modules.
+    /// ```
+    /// assert_ne!(thrum::Kept::<thrum::Transform2d>::__LAYOUT_WITH_CONTENT_PATHS, 0);
+    /// ```
+    pub const __LAYOUT_WITH_CONTENT_PATHS: u128 =
+        crate::__derive::schema_id("thrum::Kept v1", &[N::SAVED_WITH_CONTENT_PATHS]);
+
+    #[doc(hidden)]
     /// The layout written before a save's identity left out how its fields are declared.
     /// ```
     /// assert_ne!(thrum::Kept::<thrum::Transform2d>::__FORMER_LAYOUT, 0);

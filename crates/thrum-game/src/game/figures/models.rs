@@ -18,8 +18,6 @@ pub(super) struct Models {
     pub(super) own: BTreeMap<u128, BTreeSet<u128>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) store: Option<std::path::PathBuf>,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) cache: std::sync::Arc<thrum_animation::AssetCache>,
 }
 
 impl Models {
@@ -58,8 +56,6 @@ impl Models {
                 .collect(),
             #[cfg(not(target_arch = "wasm32"))]
             store: assets.store.clone(),
-            #[cfg(not(target_arch = "wasm32"))]
-            cache: std::sync::Arc::clone(&assets.cache),
         }
     }
 }

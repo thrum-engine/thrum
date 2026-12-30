@@ -57,9 +57,11 @@ impl Restart {
             .enumerate()
             .find(|(index, _)| crate::names::presented(program.scene_label(*index)) == self.scene)
             .ok_or("its name is gone")?;
-        let known =
-            [names.saved, names.schema, names.former_schema].map(|schema| format!("{schema:032x}"));
-        if !known.contains(&self.schema) {
+        let [saved, with_paths] = names.saved;
+        if ![saved, with_paths, names.schema, names.former_schema]
+            .into_iter()
+            .any(|schema| self.schema == format!("{schema:032x}"))
+        {
             return Err("its fields changed".into());
         }
         (names.portable)(&self.bytes, program.content.as_ref())

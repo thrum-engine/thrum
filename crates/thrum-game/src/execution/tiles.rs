@@ -261,8 +261,8 @@ impl GlyphSpawn {
             signature,
             stream,
             identity,
-            invoke: Box::new(move |context, parts| {
-                let spawn = invoke(context, parts)?;
+            invoke: Box::new(move |context, parts, mode| {
+                let spawn = invoke(context, parts, mode)?;
                 context.changes.spawn(spawn);
                 Ok(())
             }),

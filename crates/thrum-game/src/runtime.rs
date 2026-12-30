@@ -77,7 +77,7 @@ pub(crate) enum Operation {
     Tick,
     Start(usize, ValueRef),
     Transition(Transition),
-    Manual(crate::execution::Invocation<()>),
+    Manual(crate::execution::Invocation<(), crate::execution::Immediate>),
     #[cfg(feature = "dev")]
     Edit(WorldEdit),
     /// Build the level that entering the running scene makes, and refuse the rest: the world stays

@@ -601,7 +601,7 @@ impl<S: SceneType> Scene<S> {
             former_schema: S::FORMER_SCHEMA_ID,
             #[cfg(feature = "dev")]
             shape: S::dev_shape,
-            saved: S::SAVED_ID,
+            saved: [S::SAVED_ID, S::SAVED_WITH_CONTENT_PATHS],
             portable: crate::data::value::decode::<S>,
             image: crate::data::image::read_value::<S>,
             phase_values: std::mem::take(&mut self.definition.plan.phase_values),

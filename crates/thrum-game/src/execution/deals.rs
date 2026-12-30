@@ -42,7 +42,7 @@ where
             identity: source.identity,
             signature: source.signature.clone(),
             stream: source.stream,
-            invoke: Box::new(move |context, parts| {
+            invoke: Box::new(move |context, parts, ()| {
                 Ok(source
                     .call(context, parts)?
                     .into_iter()

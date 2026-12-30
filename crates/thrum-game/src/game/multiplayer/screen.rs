@@ -75,6 +75,10 @@ pub(crate) struct PendingRequests {
 }
 
 impl SessionRequests {
+    pub(crate) fn discard_requests(&mut self) {
+        *self = Self::default();
+    }
+
     pub(crate) fn begin_requests(&mut self) -> PendingRequests {
         PendingRequests {
             intent: self.intent.get_mut().clone(),

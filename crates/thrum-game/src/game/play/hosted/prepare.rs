@@ -1,6 +1,6 @@
 //! A game made ready to draw: its world, its pictures and the renderer over them.
 
-#[cfg(feature = "dev")]
+#[cfg(any(feature = "dev", not(thrum_flat)))]
 use std::sync::Arc;
 use std::{
     cell::{Cell, RefCell},
@@ -118,6 +118,8 @@ pub(super) struct FrameStart {
 /// A single-use request. Launch and reassembly supply the same device
 /// inputs. Neither rendering nor a candidate scene needs the shell.
 pub(super) struct Request {
+    #[cfg(not(thrum_flat))]
+    pub(super) products: Arc<thrum_animation::AssetCache>,
     pub(super) assembly: SceneAssembly,
     pub(super) frame: FrameStart,
     #[cfg(target_os = "macos")]
@@ -351,6 +353,7 @@ impl Request {
             let game = game.borrow_mut();
             AssetReader::prepare(
                 assets,
+                self.products,
                 cooked,
                 &mut scene,
                 game.published_view(),

@@ -188,6 +188,7 @@ pub(super) fn install_checked(
     let source = host.source();
     let (offscreen, still) = source.draw_policy;
     let candidate = Request {
+        products: std::sync::Arc::clone(source.game.borrow_mut().screens.active().asset_cache()),
         assembly,
         frame,
         offscreen,

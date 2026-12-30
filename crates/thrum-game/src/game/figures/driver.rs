@@ -163,7 +163,11 @@ impl crate::presentation::driver::FrameDriver<'_> {
         // The renderer lends its gaits from its second picture on. Until then, and in a test, they
         // come from the store.
         #[cfg(not(target_arch = "wasm32"))]
-        host.read_gaits(&self.screen().figures.models, !self.hosted());
+        host.read_gaits(
+            &self.screen().figures.models,
+            self.asset_cache(),
+            !self.hosted(),
+        );
         let mut turning = std::mem::take(&mut self.screen_mut().looks.get_mut().poses.turning);
         let seen = self.screen().view3d.zip(viewport.map(|[_, height]| height));
         let picture = Picture {

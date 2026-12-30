@@ -1,3 +1,5 @@
+mod record_ids;
+
 use super::{SaveType, SlotBytes};
 use crate::definition::save::check_bytes;
 use crate::{Loaded, content::Catalog, prelude::*};

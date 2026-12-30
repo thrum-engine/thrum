@@ -10,9 +10,12 @@ use {
     crate::game::host::recording::Hands,
     crate::game::{restart, save},
     crate::runtime::Resources,
-    crate::settings::{self, Owner, Panel, SettingValue},
-    crate::{Error, Game, Result, TestGame},
+    crate::settings::Panel,
+    crate::{Game, Result, TestGame},
 };
+
+#[cfg(test)]
+mod tests;
 
 impl Game {
     /// The game's shared resources with these settings set, and the controls that hold them.
@@ -24,7 +27,7 @@ impl Game {
         for resource in &self.description.resources {
             world.install(resource.as_ref(), false);
         }
-        shared_panel(world, &self.description.shared_settings, asked)
+        Panel::for_trial(world, &self.description.shared_settings, asked)
     }
 
     pub(super) fn trials(mut self, epoch: crate::ids::Epoch) -> Result<Trials> {
@@ -38,42 +41,6 @@ impl Game {
             setup: launch.setup,
         })
     }
-}
-
-fn shared_panel(
-    mut world: Resources,
-    shared_settings: &[settings::Shared],
-    asked: &Settings,
-) -> Result<(Vec<crate::data::value::ValueRef>, Panel)> {
-    let mut panel = Panel::default();
-    let shared = || shared_settings.iter().copied();
-    for setting in shared() {
-        panel.register(Owner::Shared(setting), |panel| {
-            setting.declare(&world, &[], panel)
-        })?;
-    }
-    let mut changed = Vec::new();
-    for (key, value) in asked {
-        let (_, field) = settings::split(key)?;
-        let held = settings::edit_value(&mut panel, key, value)?;
-        if let (SettingValue::Number(held), Some(asked)) = (held, value.as_f64()) {
-            #[expect(clippy::cast_possible_truncation, reason = "a setting is an f32")]
-            let away = (held - asked as f32).abs();
-            if away > 0.001 * held.abs().max(1.0) {
-                let why = format!(
-                    "{asked} is outside its range or between its steps. The nearest is {held}"
-                );
-                return Err(Error::invalid(key, why));
-            }
-        }
-        let Some(Owner::Shared(setting)) = panel.owner(key) else {
-            return Err(Error::invalid(key, "not a shared setting"));
-        };
-        let next = (setting.edit)(&world, &[], field, held)?;
-        world.install(next.as_ref(), false);
-        changed.push(next);
-    }
-    Ok((changed, panel))
 }
 
 /// A search shares this immutable value across all its threads. Only the scenario
@@ -125,7 +92,7 @@ impl Trials {
         let overrides = if settings.is_empty() {
             Vec::new()
         } else {
-            shared_panel(
+            Panel::for_trial(
                 definition.defaults(),
                 definition.shared_settings(),
                 settings,

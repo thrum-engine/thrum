@@ -272,7 +272,7 @@ impl TestGame {
             signature: callback.signature.clone(),
             stream: callback.stream,
             identity: callback.identity,
-            invoke: Box::new(move |context, parts| callback.call(context, parts)),
+            invoke: Box::new(move |context, parts, _mode| callback.call(context, parts)),
         })
     }
 

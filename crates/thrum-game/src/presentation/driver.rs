@@ -48,6 +48,10 @@ impl FrameDriver<'_> {
     pub(crate) fn screen_mut(&mut self) -> &mut crate::frame::ViewerScreen {
         &mut self.presentation.viewers_mut()[self.viewer]
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn asset_cache(&self) -> &thrum_animation::AssetCache {
+        self.presentation.asset_cache()
+    }
     pub(crate) fn hosted(&self) -> bool {
         self.hosted
     }

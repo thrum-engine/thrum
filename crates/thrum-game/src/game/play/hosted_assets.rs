@@ -54,6 +54,7 @@ impl AssetReader {
     #[cfg(not(thrum_flat))]
     pub(super) fn prepare(
         catalog: Assets,
+        products: std::sync::Arc<thrum_animation::AssetCache>,
         source: Option<CookedSource>,
         scene: &mut SpriteScene,
         game: PublishedView<'_>,
@@ -70,7 +71,7 @@ impl AssetReader {
         let assets = if let Some(source) = source {
             let mut config = CookedConfig::new(source, Vec::new());
             config.notes.clone_from(&game.presentation.primary().notes);
-            config.use_cache(std::sync::Arc::clone(&catalog.cache));
+            config.use_cache(products);
             config.instances = props.as_deref().map(Props::list);
             for name in &catalog.sheets {
                 config.lease_sheet(name);

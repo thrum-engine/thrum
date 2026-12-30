@@ -4,7 +4,7 @@
 //! the shell or the worker that owns a tick in flight.
 #[cfg(target_arch = "wasm32")]
 use std::cell::Cell;
-#[cfg(any(feature = "dev", all(thrum_ui, target_os = "macos")))]
+#[cfg(any(feature = "dev", not(thrum_flat)))]
 use std::sync::Arc;
 #[cfg(thrum_ui)]
 use std::time::Duration;
@@ -62,6 +62,9 @@ pub(in crate::game::play) struct LiveHost {
     #[cfg(all(feature = "dev", target_os = "macos"))]
     shader_trial: Option<thrum_render::live_shaders::LiveShaders>,
     assembly: Option<prepare::SceneAssembly>,
+    /// Kept through scene replacement and loss of all GPU objects.
+    #[cfg(not(thrum_flat))]
+    products: Arc<thrum_animation::AssetCache>,
     /// Optional hardware a 3D game's look draws with, asked for when its device opens.
     app: thrum_app::HostApp,
     /// Draw at the picture's own size whatever it costs, where nobody plays to feel the rate.
@@ -242,6 +245,8 @@ impl LiveHost {
             dev_front: None,
             #[cfg(feature = "dev")]
             dev_frames: game.tools.link().is_some().then(Arc::default),
+            #[cfg(not(thrum_flat))]
+            products: Arc::clone(game.screens.active().asset_cache()),
             assembly: Some(assembly),
             input: SharedInput::default(),
             panel,
@@ -386,6 +391,8 @@ impl LiveHost {
         frame.pad = self.pad.take();
 
         Ok(prepare::Request {
+            #[cfg(not(thrum_flat))]
+            products: Arc::clone(&self.products),
             assembly,
             frame,
             #[cfg(target_os = "macos")]
@@ -964,6 +971,16 @@ mod tests {
         let mut first = launched()?;
         let mut other = launched()?;
         let request = first.request().unwrap();
+        #[cfg(not(thrum_flat))]
+        {
+            use std::sync::Arc;
+            assert!(Arc::ptr_eq(&first.products, &request.products));
+            assert!(Arc::ptr_eq(
+                &first.products,
+                request.assembly.game.screens.active().asset_cache()
+            ));
+            assert!(!Arc::ptr_eq(&first.products, &other.products));
+        }
         assert!(
             matches!(first.request(), Err(GameError::Rejected(message)) if message == "game was already prepared")
         );

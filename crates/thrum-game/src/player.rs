@@ -766,6 +766,8 @@ impl<T: Data + Default> Data for PerPlayer<T> {
     const FORMER_SCHEMA_ID: u128 =
         crate::__derive::schema_id(Self::SCHEMA, &[T::FORMER_SCHEMA_ID, 2]);
     const SAVED_ID: u128 = crate::__derive::schema_id(Self::SCHEMA, &[T::SAVED_ID, 2]);
+    const SAVED_WITH_CONTENT_PATHS: u128 =
+        crate::__derive::schema_id(Self::SCHEMA, &[T::SAVED_WITH_CONTENT_PATHS, 2]);
 
     fn same_encoding(&self, other: &Self) -> bool {
         let alike = |left: &(Option<Player>, T), right: &(Option<Player>, T)| {

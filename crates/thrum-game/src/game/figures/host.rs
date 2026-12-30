@@ -94,7 +94,7 @@ pub(super) trait Host: Send {
     fn gaits(&mut self, model: u128, cooked: Cooked);
     /// Read the gaits that nobody lent from the cooked store, once. `tell` says what cannot be.
     #[cfg(not(target_arch = "wasm32"))]
-    fn read_gaits(&mut self, models: &Models, tell: bool);
+    fn read_gaits(&mut self, models: &Models, cache: &thrum_animation::AssetCache, tell: bool);
     /// The model whose gaits a figure still waits for.
     #[cfg_attr(
         not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")),
@@ -1393,14 +1393,14 @@ impl Host for People {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn read_gaits(&mut self, models: &Models, tell: bool) {
+    fn read_gaits(&mut self, models: &Models, cache: &thrum_animation::AssetCache, tell: bool) {
         if std::mem::replace(&mut self.read, true) {
             return;
         }
         let Some(path) = &models.store else {
             return;
         };
-        self.read_batch(models, tell, || Batch::read(path, &models.cache));
+        self.read_batch(models, tell, || Batch::read(path, cache));
     }
 
     fn drawn(&self, entity: Entity) -> Option<Drawn<'_>> {

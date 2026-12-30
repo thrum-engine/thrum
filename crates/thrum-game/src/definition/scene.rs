@@ -14,7 +14,7 @@ pub(crate) struct SceneNames {
     pub(crate) former_schema: u128,
     #[cfg(feature = "dev")]
     pub(crate) shape: fn() -> crate::ids::FieldValue,
-    pub(crate) saved: u128,
+    pub(crate) saved: [u128; 2],
     pub(crate) portable: PortableScene,
     pub(crate) image: crate::data::image::ReadValue,
 }

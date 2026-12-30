@@ -87,6 +87,74 @@ fn a_departed_sender_cannot_block_a_live_sender() -> Result {
 }
 
 #[test]
+fn the_same_pausing_modal_stops_the_restored_branch_at_once() -> Result {
+    let arena = || {
+        Game::new("Break")
+            .scene(|scene: &mut Scene| {
+                scene.each_frame(|mut ui: Ui<'_>, pause: Pause<'_>| {
+                    ui.modal("Pause", |ui| {
+                        ui.text(if pause.is_on() { "Stopped" } else { "Running" });
+                    })
+                    .pausing();
+                });
+            })
+            .test()
+    };
+    let stopped = |game: &mut crate::TestGame| -> Result<bool> {
+        game.screen().picture(true)?;
+        game.step()?;
+        Ok(game
+            .screen()
+            .texts()
+            .iter()
+            .any(|label| label.text == "Stopped"))
+    };
+    let mut branch = arena()?;
+    branch.step_ticks(6)?;
+    branch.screen().picture(true)?;
+    branch.step()?;
+    // Inspecting the interface here would acknowledge the old hold before the rewind.
+    branch.rewind(5)?;
+    let mut fresh = arena()?;
+    fresh.step_ticks(branch.committed_tick())?;
+    assert!(stopped(&mut fresh)?);
+    assert!(stopped(&mut branch)?);
+    Ok(())
+}
+
+#[test]
+fn branch_change_discards_every_viewers_requests_but_keeps_permissions() -> Result {
+    let mut game = arena().test()?;
+    let screens = game.screens.active_mut();
+    screens.add_viewer(crate::frame::ViewerScreen::default());
+    for screen in screens.viewers_mut() {
+        let interface = screen.interface.get_mut();
+        interface.owns_pause = true;
+        interface.asked_hold = Some((true, 6));
+        let submission = &mut screen.submission;
+        submission.outbox.get_mut().push_back(mark(Player::FIRST));
+        submission.outbox_closed = true;
+        submission.requested_pause.set(Some(true));
+        #[cfg(feature = "multiplayer")]
+        {
+            submission.match_saves.role = crate::save::params::ScreenSaveRole::Guest;
+        }
+    }
+    screens.discard_branch_requests();
+    assert_eq!(screens.viewers().len(), 2);
+    for screen in screens.viewers() {
+        assert!(screen.interface.borrow().owns_pause);
+        assert!(screen.interface.borrow().asked_hold.is_none());
+        assert!(screen.submission.outbox.borrow().is_empty());
+        assert!(screen.submission.requested_pause.get().is_none());
+        assert!(screen.submission.outbox_closed);
+        #[cfg(feature = "multiplayer")]
+        assert!(screen.submission.match_saves.denied());
+    }
+    Ok(())
+}
+
+#[test]
 fn rewind_disposes_of_uncommitted_requests() -> Result {
     let mut game = arena().test()?;
     game.step_ticks(2)?;
@@ -606,5 +674,82 @@ fn the_schedule_names_the_same_slot_and_permissions_as_the_tick_witness() -> Res
             "{marked}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_direct_world_edit_keeps_history_in_step_without_a_host_callback() -> Result {
+    use crate::{
+        execution::RuleFunction,
+        run::input::AdmittedInput,
+        runtime::{CommitPolicy, Operation, TripOutputs},
+    };
+
+    let mut game = Game::new("Edit baseline")
+        .max_entities(1)
+        .resource(Score(0))
+        .scene(|scene: &mut Scene| {
+            scene.rules(|mut score: ResMut<'_, Score>| score.0 += 1);
+        })
+        .test()?;
+    let item = game.spawn((Transform2d::at(1, 2),))?;
+    game.step()?;
+    let input = game.session.controls().inputs.clone();
+    let world = game.session.world_mut();
+    let slot = world.read().handle(item.stable()).unwrap().slot;
+    let timeline = world.runtime().timeline();
+    let edit = || Operation::Manual((|mut score: ResMut<'_, Score>| score.0 = 41).compile());
+    assert!(world.apply_edit(edit(), &input)?);
+    assert_eq!(world.runtime().timeline(), timeline + 1);
+    assert!(!world.apply_edit(edit(), &input)?);
+    assert_eq!(world.runtime().timeline(), timeline + 1);
+    assert!(world.publish_current());
+    let page = world.runtime().latest().unwrap();
+    assert_eq!(page.timeline(), timeline + 1);
+    assert!(page.previous_id().is_none());
+    assert!(!page.pair_valid(slot));
+    drop(page);
+
+    let mut out = TripOutputs::default();
+    let endpoint = world.advance(
+        AdmittedInput::check(&input)?,
+        true,
+        CommitPolicy {
+            checkpoints: false,
+            digest: true,
+        },
+        &mut out,
+    )?;
+    assert_eq!(world.state().resources.get::<Score>().unwrap().0, 42);
+    let fail = Operation::Manual(
+        (|mut score: ResMut<'_, Score>, mut entities: Entities<'_>| {
+            score.0 = 99;
+            entities.spawn(());
+        })
+        .compile(),
+    );
+    assert!(world.apply_edit(fail, &input).is_err());
+    assert_eq!(world.runtime().endpoint(), endpoint);
+    assert_eq!(world.state().resources.get::<Score>().unwrap().0, 42);
+    assert_eq!(out.pending(), 1);
+    let committed = out.take();
+    assert_eq!(committed.endpoint, endpoint);
+    let digest = committed.digest;
+    out.recycle(committed);
+
+    world.rewind(1)?;
+    assert_eq!(world.state().resources.get::<Score>().unwrap().0, 41);
+    assert!(world.rewind(1).is_err());
+    assert!(world.replay_next(&mut out)?);
+    assert_eq!(world.state().resources.get::<Score>().unwrap().0, 42);
+    assert_eq!(
+        Some(
+            world
+                .runtime()
+                .world_digest(world.state(), |_, _| {})
+                .unwrap()
+        ),
+        digest
+    );
     Ok(())
 }

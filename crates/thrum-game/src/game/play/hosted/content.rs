@@ -24,6 +24,11 @@ pub(super) fn ready(
     prior: &TestGame,
     assets: &crate::game::assets::Assets,
 ) -> crate::Result<()> {
+    // A replacement in this host continues to read the same published rigs.
+    #[cfg(not(thrum_flat))]
+    game.screens
+        .active_mut()
+        .use_products(prior.screens.active());
     assets.verify(game)?;
     // First, so that the recording that begins here knows of it.
     game.screens.active_mut().primary_mut().tool_hold = prior.screens.active().primary().tool_hold;

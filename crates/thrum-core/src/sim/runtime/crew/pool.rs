@@ -45,7 +45,7 @@ pub(super) struct Loan {
     done: Alone<AtomicU32>,
     /// Written by the thread whose crew this is while every share is done, and read by who has taken
     /// a share and not yet done it.
-    work: UnsafeCell<Work>,
+    work: UnsafeCell<Option<Work>>,
     /// Whether a share panicked, and the first such panic.
     failed: AtomicBool,
     panics: Mutex<Vec<Panic>>,
@@ -78,19 +78,7 @@ struct Calls {
 unsafe impl Sync for Loan {}
 
 static POOL: Pool = Pool {
-    loans: [const {
-        Loan {
-            shares: Alone(AtomicU64::new(0)),
-            done: Alone(AtomicU32::new(0)),
-            work: UnsafeCell::new(Work {
-                lent: NonNull::dangling(),
-                run: |_, _| {},
-            }),
-            failed: AtomicBool::new(false),
-            panics: Mutex::new(Vec::new()),
-            open: Alone(AtomicU64::new(0)),
-        }
-    }; 2],
+    loans: [const { Loan::idle() }; 2],
     calls: Mutex::new(Calls {
         count: 0,
         active: [None; 2],
@@ -214,6 +202,17 @@ impl Pool {
 }
 
 impl Loan {
+    const fn idle() -> Self {
+        Self {
+            shares: Alone(AtomicU64::new(0)),
+            done: Alone(AtomicU32::new(0)),
+            work: UnsafeCell::new(None),
+            failed: AtomicBool::new(false),
+            panics: Mutex::new(Vec::new()),
+            open: Alone(AtomicU64::new(0)),
+        }
+    }
+
     /// Take a share that nobody has taken.
     fn take(&self, hand: usize) -> Option<usize> {
         let mut shares = self.shares.0.load(Ordering::Relaxed);
@@ -243,7 +242,7 @@ impl Loan {
         // SAFETY: the thread that lent the work writes it only when every share is done, and this one
         // is not. Taking it came after the write.
         #[expect(unsafe_code, reason = "read the work a taken share is of")]
-        let work = unsafe { *self.work.get() };
+        let work = unsafe { *self.work.get() }.expect("a taken share has work");
         let ran = catch_unwind(AssertUnwindSafe(|| (work.run)(work.lent, share)));
         if let Err(panic) = ran {
             // Even dropping a second panic payload may unwind. Keep every
@@ -283,7 +282,7 @@ impl Loan {
         // SAFETY: only this thread lends work, and all it lent before is done, so nobody reads.
         #[expect(unsafe_code, reason = "lend work to the helpers")]
         unsafe {
-            *self.work.get() = work;
+            *self.work.get() = Some(work);
         }
         self.done.0.store(0, Ordering::Relaxed);
         self.shares.0.store(offer, Ordering::Release);
@@ -295,6 +294,13 @@ impl Loan {
         let mut looks = 0;
         while self.done.0.load(Ordering::Acquire) < count - own {
             wait(&mut looks);
+        }
+        // SAFETY: every share was taken. The caller has returned from its shares and
+        // the acquire above joined each helper. Only the caller can offer the next work.
+        // Release the borrow before handing a possible panic back to the caller.
+        #[expect(unsafe_code, reason = "clear the joined loan before unwinding")]
+        unsafe {
+            *self.work.get() = None;
         }
         if self.failed.swap(false, Ordering::Relaxed) {
             let mut panics = std::mem::take(&mut *lock(&self.panics)).into_iter();
@@ -314,3 +320,6 @@ impl Loan {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
