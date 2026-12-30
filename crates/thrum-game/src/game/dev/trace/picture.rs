@@ -125,6 +125,7 @@ impl Screen {
 
     fn drawn_world(&self, game: &TestGame, projection: &Projection, items: &mut Value) {
         let state = game.session.world().state();
+        let inspection = game.inspect_entities();
         let world = game.session.world().read();
         let mut entities = Vec::new();
         crate::runtime::collect_entities(&world, &mut entities);
@@ -147,7 +148,7 @@ impl Screen {
                 continue;
             }
             let pose = stood.pose;
-            let prefab = super::solids::prefab(game, &world, handle);
+            let prefab = inspection.prefab_name(handle);
             let id = format!("{:032x}", entity.0);
             if let Ok(shape) = game.get::<Shape2d>(entity) {
                 let size = [shape.size.x.float(), shape.size.y.float()];

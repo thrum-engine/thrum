@@ -534,7 +534,7 @@ fn kind_of(
         }
     }
     Kind {
-        prefab: game.dev_origin(world, handle),
+        prefab: game.inspect_entities().origin(handle),
         components,
     }
 }
@@ -678,10 +678,8 @@ impl TestGame {
         let (entity, handle) = *entities
             .iter()
             .find(|(entity, _)| self.stands_at(*entity).is_some_and(&like))?;
-        let prefab = self.dev_origin(&world, handle);
-        let mut names = self.definition.program().prefabs.keys_and_names();
-        let name = names.find(|(key, _)| Some(*key) == prefab);
-        Some(name.map_or_else(|| format!("{entity:?}"), |(_, name)| name.to_owned()))
+        let name = self.inspect_entities().prefab_name(handle);
+        Some(name.map_or_else(|| format!("{entity:?}"), str::to_owned))
     }
 
     pub(super) fn kind_name(&self, kind: Kind, eyes: &Eyes) -> String {

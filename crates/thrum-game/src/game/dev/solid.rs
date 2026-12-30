@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::{Value, json};
 use thrum_core::sim::PublicationPage;
 
-use super::{TestGame, lives};
+use super::{TestGame, entities::lives};
 use crate::{
     Body2d, Body3d, Collider2d, Collider3d, Entity, Layer, Num, Transform2d, Transform3d,
     dev::seen::{Asked, From, Left, Listens, Reach, Sketch},
@@ -388,7 +388,7 @@ impl TestGame {
         middle: [f32; 2],
         pixel: impl Fn(Place, f32) -> Option<[f32; 2]>,
     ) -> Value {
-        let names = self.dev_names(&self.session.world().read());
+        let names = self.dev_names();
         let whole = |at: [f32; 2]| at.map(f32::round);
         let mut near: Vec<_> = solid
             .things

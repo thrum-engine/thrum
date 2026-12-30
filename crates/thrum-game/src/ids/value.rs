@@ -78,7 +78,10 @@ pub(crate) fn scalar<T: serde::de::DeserializeOwned>(field: &[String], value: &V
 }
 
 pub(crate) fn names_match(full: &str, name: &str) -> bool {
-    full == name || full.rsplit("::").next() == Some(name) || crate::names::presented(full) == name
+    full == name
+        || crate::names::short(full) == name
+        || crate::names::presented(full) == name
+        || (name.contains('<') && short_type(full) == name)
 }
 
 /// A type's name without lifetimes or the modules its parts live in, as in `PerPlayer<Score>`.

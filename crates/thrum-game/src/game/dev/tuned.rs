@@ -332,7 +332,8 @@ impl TestGame {
                 "sky": line(lines.sky), "camera": line(lines.camera), "look": line(self.definition.look_made()),
             }));
         };
-        let (entity, handle) = self.dev_entity(id)?;
+        let inspection = self.inspect_entities();
+        let (entity, handle) = inspection.find(id)?;
         let world = self.session.world().read();
         let mut live = Vec::new();
         collect_entities(&world, &mut live);
@@ -343,10 +344,10 @@ impl TestGame {
         let of_line = live
             .iter()
             .filter(|(other, _)| makers.of(*other).and_then(Origin::line) == source);
-        let prefab = self.dev_origin(&world, handle);
+        let prefab = inspection.origin(handle);
         let of_prefab = live
             .iter()
-            .filter(|(_, other)| prefab.is_some() && self.dev_origin(&world, *other) == prefab);
+            .filter(|(_, other)| prefab.is_some() && inspection.origin(*other) == prefab);
         let mut keys = self.definition.program().prefabs.keys_and_names();
         let name = keys
             .find(|(key, _)| Some(*key) == prefab)

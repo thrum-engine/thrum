@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::TestGame;
-use crate::{Result, runtime::collect_entities};
+use crate::Result;
 
 /// The most entities one reply describes. A bigger world is a longer read than a picture takes.
 const MOST_ENTITIES: usize = 512;
@@ -23,29 +23,12 @@ impl TestGame {
                 ))
             })
             .collect::<Result<_>>()?;
-        let world = self.session.world().read();
-        let mut live = Vec::new();
-        collect_entities(&world, &mut live);
-        let columns = self.dev_entity_columns(&[])?;
-        let prefabs: BTreeMap<_, _> = self.definition.program().prefabs.keys_and_names().collect();
-        let entities: BTreeMap<_, _> = live
-            .iter()
-            .take(MOST_ENTITIES)
-            .map(|&(id, handle)| {
-                let mut row = self.dev_row(&world, handle, id, &columns);
-                let made = self.dev_origin(&world, handle);
-                let made = made.and_then(|key| prefabs.get(&key));
-                (
-                    format!("{:032x}", id.0),
-                    json!({"prefab": made, "components": row["components"].take()}),
-                )
-            })
-            .collect();
+        let (entities, unread) = self.inspect_entities().snapshot(MOST_ENTITIES)?;
         Ok(json!({
             "digest": format!("{:016x}", self.digest()),
             "resources": resources,
             "entities": entities,
-            "unread": live.len().saturating_sub(MOST_ENTITIES),
+            "unread": unread,
         }))
     }
 }

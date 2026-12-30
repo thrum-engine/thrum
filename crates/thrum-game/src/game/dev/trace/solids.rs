@@ -38,6 +38,7 @@ impl super::Screen {
         let extent = self.extent.map(|axis| axis as f32);
         let looks = game.screens.active().primary().looks.borrow();
         let showing = game.committed().showing(1.0, Some(&looks.poses));
+        let inspection = game.inspect_entities();
         let world = game.session.world().read();
         let mut entities = Vec::new();
         crate::runtime::collect_entities(&world, &mut entities);
@@ -53,7 +54,7 @@ impl super::Screen {
             let look = looks.poses.models.get(entity).copied().unwrap_or_default();
             items[format!("model/{id}")] = json!({
                 "entity": id,
-                "prefab": prefab(game, &world, handle),
+                "prefab": inspection.prefab_name(handle),
                 "position": shown.pose.position,
                 "rotation": shown.pose.rotation.dev_read(),
                 "scale": shown.scale,
@@ -107,17 +108,4 @@ fn drawn(game: &TestGame, view: View, extent: [f32; 2], items: &mut Value) {
     items["lines"] = json!({"drawn": drawn.ribbons.len(), "newest": lines.collect::<Vec<_>>()});
     items["decals"] =
         json!({"drawn": drawn.shown_decals.len(), "newest": decals.collect::<Vec<_>>()});
-}
-
-/// The prefab an entity was made from.
-pub(super) fn prefab<'a>(
-    game: &'a TestGame,
-    world: &thrum_core::sim::WorldRead<'_>,
-    handle: thrum_core::Handle,
-) -> Option<&'a str> {
-    let id = game.dev_origin(world, handle)?;
-    let prefabs = &game.definition.program().prefabs;
-    prefabs
-        .keys_and_names()
-        .find_map(|(key, name)| (key == id).then_some(name))
 }

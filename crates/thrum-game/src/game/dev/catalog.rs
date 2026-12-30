@@ -14,7 +14,7 @@ impl TestGame {
         let world = self.session.world().read();
         let mut entities = Vec::new();
         collect_entities(&world, &mut entities);
-        let (counts, unassigned) = self.dev_prefab_counts(None);
+        let (counts, unassigned) = self.inspect_entities().prefab_counts(None);
         let prefabs: Vec<_> = program
             .prefabs
             .entries()

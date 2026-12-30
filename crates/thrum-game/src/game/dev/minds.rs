@@ -6,9 +6,8 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use thrum_core::sim::WorldRead;
 
-use super::{TestGame, lives};
+use super::{TestGame, entities::lives};
 use crate::{
     Collider3d, Entity, Error, Player, Result, Senses3d, Transform3d, Walker3d,
     walkers3d::words::{Around, Stage, Thing},
@@ -20,7 +19,9 @@ const MOST: usize = 200;
 impl TestGame {
     /// What one walker, or everybody who walks or has senses, has in mind.
     pub(super) fn dev_minds(&self, entity: Option<&str>) -> Result<Value> {
-        let one = entity.map(|id| self.dev_entity(id)).transpose()?;
+        let one = entity
+            .map(|id| self.inspect_entities().find(id))
+            .transpose()?;
         let around = Around::new(
             self.dev_things(true),
             &self.session.world().state().hierarchy.tree,
@@ -70,7 +71,7 @@ impl TestGame {
     pub(in crate::game) fn dev_things(&self, named: bool) -> Vec<Thing> {
         let world = self.session.world().read();
         let names = if named {
-            self.dev_names(&world)
+            self.dev_names()
         } else {
             HashMap::new()
         };
@@ -96,13 +97,14 @@ impl TestGame {
     /// The names that everybody has now.
     #[cfg(feature = "sound")]
     pub(in crate::game) fn dev_names_now(&self) -> HashMap<Entity, String> {
-        self.dev_names(&self.session.world().read())
+        self.dev_names()
     }
 
     /// A short name for everybody: his prefab's, or else that of the component of the game's own that
     /// fewest others have, first of all one without fields, which says what he is. Where several share
     /// it they have numbers.
-    pub(super) fn dev_names(&self, world: &WorldRead<'_>) -> HashMap<Entity, String> {
+    pub(super) fn dev_names(&self) -> HashMap<Entity, String> {
+        let world = self.session.world().read();
         let program = self.definition.program();
         let prefabs: HashMap<_, _> = program.prefabs.keys_and_names().collect();
         let own = program.columns.iter().filter(|column| {
@@ -112,14 +114,15 @@ impl TestGame {
         let marks = own.iter().map(|column| (column.shape)());
         let marks: Vec<bool> = marks.map(|shape| shape == json!({})).collect();
         let mut counts = vec![0_usize; own.len()];
-        let mut everybody: Vec<(Entity, Vec<usize>, Option<&str>)> = lives(world)
+        let inspection = self.inspect_entities();
+        let mut everybody: Vec<(Entity, Vec<usize>, Option<&str>)> = lives(&world)
             .map(|(who, handle)| {
                 let has = |&index: &usize| world.has_component(handle, own[index].key);
                 let has: Vec<usize> = (0..own.len()).filter(has).collect();
                 for &index in &has {
                     counts[index] += 1;
                 }
-                let prefab = self.dev_origin(world, handle);
+                let prefab = inspection.origin(handle);
                 (who, has, prefab.and_then(|key| prefabs.get(&key).copied()))
             })
             .collect();
@@ -131,8 +134,8 @@ impl TestGame {
                 .min_by_key(|&index| (counts[index], !marks[index], index));
             let name = prefab.or_else(|| rarest.map(|index| own[index].name));
             let name = name.unwrap_or("entity");
-            let last = name.rsplit("::").next().unwrap_or(name);
-            shared.entry(last.to_lowercase()).or_default().push(who);
+            let short = crate::dev::short_type(name);
+            shared.entry(short.to_lowercase()).or_default().push(who);
         }
         let mut names = HashMap::new();
         for (name, who) in shared {

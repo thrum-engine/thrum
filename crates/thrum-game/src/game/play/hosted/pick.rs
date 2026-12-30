@@ -591,12 +591,8 @@ pub(in crate::game) fn entity_told(game: &TestGame, entity: Entity) -> Value {
         told["gone"] = true.into();
         return told;
     };
-    if let Some(prefab) = game.dev_origin(&world, handle) {
-        let prefabs = &game.definition.program().prefabs;
-        let name = prefabs.keys_and_names().find(|(key, _)| *key == prefab);
-        if let Some((_, name)) = name {
-            told["prefab"] = name.into();
-        }
+    if let Some(name) = game.inspect_entities().prefab_name(handle) {
+        told["prefab"] = name.into();
     }
     // A part of a prefab was made with the whole.
     let pool = game.session.world().candidate().edit_pool.lock();

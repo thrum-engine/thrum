@@ -93,7 +93,7 @@ impl TestGame {
     }
 
     fn show_entity(&mut self, name: &str, show: bool) -> Result<Value> {
-        let (entity, _) = self.dev_entity(name)?;
+        let (entity, _) = self.inspect_entities().find(name)?;
         let told = entity_told(self, entity);
         let mark = show.then(|| Mark {
             things: Vec::new(),

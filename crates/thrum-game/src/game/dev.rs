@@ -1,6 +1,7 @@
 mod actions;
 pub(super) use actions::SampledActions;
 mod catalog;
+mod entities;
 pub(crate) mod hands;
 #[cfg(test)]
 #[cfg(thrum_play)]
@@ -32,18 +33,16 @@ pub(crate) mod tuned;
 mod world;
 
 use super::recording::DevEdit;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
-use thrum_core::{Handle, sim::WorldRead};
 
 use crate::TestGame;
 use crate::{
-    Entity, Error, Result,
-    dev::{self, Address, Connection, EntityWatch, Envelope, Group, Request},
+    Error, Result,
+    dev::{self, Address, Connection, Envelope, Request},
     prefab::Origin,
-    rule::access::Column,
-    runtime::{WorldEdit, collect_entities},
+    runtime::WorldEdit,
     settings::Owner,
 };
 
@@ -550,11 +549,9 @@ impl TestGame {
             return;
         }
         let tick = self.session.world().tick();
-        let world = self.session.world().read();
+        let inspection = self.inspect_entities();
         let mut messages: Vec<_> = link.watches.iter().map(|(id, watch)| {
-            let result = world.handle(watch.entity.stable()).map_or(Ok(Value::Null), |handle| {
-                self.dev_entity_read(&world, handle, watch.entity, &watch.components, &watch.field)
-            });
+            let result = inspection.watched(watch);
             match result {
                 Ok(result) => json!({"id": id, "event": "entity", "tick": tick, "result": result}),
                 Err(error) => json!({"id": id, "event": "entity", "tick": tick, "error": error.to_string(), "error_code": error.code()}),
@@ -570,7 +567,7 @@ impl TestGame {
                 .as_ref()
                 .expect("active profile");
             let program = self.definition.program();
-            let (prefabs, _) = self.dev_prefab_counts(Some(profile));
+            let (prefabs, _) = inspection.prefab_counts(Some(profile));
             let rules = program.profile_rows(self.session.world().state().stage.scene, profile);
             let result = json!({"rules": rules, "prefabs": prefabs});
             messages.extend(
@@ -817,14 +814,16 @@ impl TestGame {
                 components,
                 limit,
             } => self
-                .dev_entities(group, has.as_deref(), &components, limit)
+                .inspect_entities()
+                .matching(group, has.as_deref(), &components, limit)
                 .map(Reply::Now),
             Request::Entity {
                 entity,
                 components,
                 field,
             } => self
-                .dev_named_entity(&entity, &components, &field)
+                .inspect_entities()
+                .named(&entity, &components, &field)
                 .map(Reply::Now),
             Request::Minds { entity } => self.dev_minds(entity.as_deref()).map(Reply::Now),
             Request::Figure { entity, worst } => {
@@ -848,7 +847,7 @@ impl TestGame {
                 .read_field(&field, &self.session.world().authority().layers)
                 .map(Reply::Now),
             Request::Census => {
-                let (prefabs, unassigned) = self.dev_prefab_counts(None);
+                let (prefabs, unassigned) = self.inspect_entities().prefab_counts(None);
                 Ok(Reply::Now(
                     json!({"prefabs": prefabs, "unassigned": unassigned}),
                 ))
@@ -926,6 +925,10 @@ impl TestGame {
         }
     }
 
+    pub(in crate::game) fn inspect_entities(&self) -> entities::EntityInspection<'_> {
+        entities::EntityInspection::new(self.session.world())
+    }
+
     fn watch_entity(
         &mut self,
         id: u64,
@@ -933,42 +936,10 @@ impl TestGame {
         components: Vec<String>,
         field: Vec<String>,
     ) -> Result<Reply> {
-        let (entity, handle) = self.dev_entity(entity)?;
-        if field.is_empty() {
-            self.dev_entity_columns(&components)?;
-        } else {
-            self.dev_entity_read(
-                &self.session.world().read(),
-                handle,
-                entity,
-                &components,
-                &field,
-            )?;
-        }
-        let watch = EntityWatch {
-            entity,
-            components,
-            field,
-        };
+        let watch = self.inspect_entities().watch(entity, components, field)?;
         let link = self.tools.link_mut().as_mut().expect("attached tool");
         link.watches.insert(id, watch);
         Ok(Reply::Now(Value::Null))
-    }
-
-    /// One entity's values, and what else it has when no field was named.
-    fn dev_named_entity(
-        &self,
-        entity: &str,
-        components: &[String],
-        field: &[String],
-    ) -> Result<Value> {
-        let (entity, handle) = self.dev_entity(entity)?;
-        let world = self.session.world().read();
-        let mut read = self.dev_entity_read(&world, handle, entity, components, field)?;
-        if field.is_empty() {
-            read["has"] = self.dev_components(&world, handle);
-        }
-        Ok(read)
     }
 
     fn dev_pause(&mut self) -> Result {
@@ -1506,10 +1477,11 @@ impl TestGame {
                 field,
                 value,
             } => {
-                let (entity, handle) = self.dev_entity(entity)?;
+                let inspection = self.inspect_entities();
+                let (entity, handle) = inspection.find(entity)?;
                 let program = self.definition.program();
                 let mut names = crate::ids::layer::EditNames::new(&program.content.prefabs);
-                let column = self.dev_column(name)?;
+                let column = inspection.column(name)?;
                 if column.type_id == std::any::TypeId::of::<crate::Player>()
                     || column.type_id == std::any::TypeId::of::<Origin>()
                 {
@@ -1535,7 +1507,9 @@ impl TestGame {
             DevEdit::Spawn { prefab } => Ok(WorldEdit::Spawn(
                 self.definition.program().prefabs.spawn_named(prefab)?,
             )),
-            DevEdit::Despawn { entity } => Ok(WorldEdit::Despawn(self.dev_entity(entity)?.0)),
+            DevEdit::Despawn { entity } => {
+                Ok(WorldEdit::Despawn(self.inspect_entities().find(entity)?.0))
+            }
         }
     }
 
@@ -1570,232 +1544,10 @@ impl TestGame {
         }
         self.commit_change()
     }
-
-    fn dev_column(&self, name: &str) -> Result<Column> {
-        let columns = &self.definition.program().columns;
-        let mut found = columns
-            .iter()
-            .copied()
-            .filter(|column| dev::names_match(column.name, name));
-        let column = found.next().ok_or_else(|| {
-            let known = columns.iter().map(|column| column.name);
-            crate::error::unknown_name("component", name, known)
-        })?;
-        if found.next().is_some() {
-            return Err(Error::invalid(
-                name,
-                "ambiguous component, use its full name",
-            ));
-        }
-        Ok(column)
-    }
-
-    fn dev_columns<'a>(&self, names: &'a [String]) -> Result<Vec<(&'a str, Column)>> {
-        names
-            .iter()
-            .map(|name| Ok((name.as_str(), self.dev_column(name)?)))
-            .collect()
-    }
-
-    fn dev_entity_columns<'a>(&self, names: &'a [String]) -> Result<Vec<(&'a str, Column)>> {
-        if names.is_empty() {
-            Ok(self
-                .definition
-                .program()
-                .columns
-                .iter()
-                .map(|&column| (column.name, column))
-                .collect())
-        } else {
-            self.dev_columns(names)
-        }
-    }
-
-    fn dev_entity(&self, id: &str) -> Result<(Entity, Handle)> {
-        let entity = u128::from_str_radix(id, 16)
-            .map(Entity)
-            .map_err(|_| Error::invalid(id, "expected a hexadecimal entity identity"))?;
-        let handle = self
-            .session
-            .world()
-            .runtime()
-            .handle(entity.stable())
-            .ok_or_else(|| Error::invalid(id, "entity is no longer alive"))?;
-        Ok((entity, handle))
-    }
-
-    fn dev_entities(
-        &self,
-        group: Group,
-        has: Option<&str>,
-        components: &[String],
-        limit: usize,
-    ) -> Result<Value> {
-        enum Selection {
-            Prefab(u128),
-            Unassigned,
-            Component(thrum_core::sim::ComponentKey),
-        }
-        let world = self.session.world().read();
-        let columns = self.dev_columns(components)?;
-        let selection = match group {
-            Group::Prefab { name } => {
-                Selection::Prefab(self.definition.program().prefabs.named(&name)?.dev_key())
-            }
-            Group::Unassigned => Selection::Unassigned,
-            Group::Component { name } => Selection::Component(self.dev_column(&name)?.key),
-        };
-        let has = has
-            .map(|name| self.dev_column(name).map(|column| column.key))
-            .transpose()?;
-        let mut ordered = Vec::new();
-        if limit != 0 {
-            collect_entities(&world, &mut ordered);
-        }
-        let rows = ordered
-            .into_iter()
-            .filter(|&(_, handle)| match selection {
-                Selection::Prefab(key) => self.dev_origin(&world, handle) == Some(key),
-                Selection::Unassigned => self.dev_origin(&world, handle).is_none(),
-                Selection::Component(key) => world.has_component(handle, key),
-            })
-            .filter(|&(_, handle)| has.is_none_or(|key| world.has_component(handle, key)))
-            .take(limit)
-            .map(|(id, handle)| {
-                let mut row = self.dev_row(&world, handle, id, &columns);
-                row["has"] = self.dev_components(&world, handle);
-                row
-            })
-            .collect();
-        Ok(Value::Array(rows))
-    }
-
-    /// The components an entity has, each by the shortest name a request accepts.
-    fn dev_components(&self, world: &WorldRead<'_>, handle: Handle) -> Value {
-        let columns = &self.definition.program().columns;
-        columns
-            .iter()
-            .filter(|column| world.has_component(handle, column.key))
-            .map(|column| {
-                let last = column.name.rsplit("::").next().unwrap_or(column.name);
-                let shared = columns
-                    .iter()
-                    .filter(|other| dev::names_match(other.name, last))
-                    .count();
-                crate::names::presented(if shared == 1 { last } else { column.name }).into_owned()
-            })
-            .collect()
-    }
-
-    fn dev_entity_read(
-        &self,
-        world: &WorldRead<'_>,
-        handle: Handle,
-        entity: Entity,
-        components: &[String],
-        field: &[String],
-    ) -> Result<Value> {
-        if field.is_empty() {
-            return Ok(self.dev_row(world, handle, entity, &self.dev_entity_columns(components)?));
-        }
-        // A field path applies to one requested component, just as a
-        // resource field path applies to one named resource.
-        let [name] = components else {
-            return Err(Error::invalid(
-                "dev entity",
-                "select exactly one component with a field path",
-            ));
-        };
-        let column = self.dev_column(name)?;
-        (column.inspect)(
-            self.session.world().authority().bindings(),
-            world,
-            handle,
-            field,
-            &self.session.world().authority().layers,
-        )
-        .ok_or_else(|| Error::invalid(name, "entity does not have that component"))?
-    }
-
-    fn dev_row(
-        &self,
-        world: &WorldRead<'_>,
-        handle: Handle,
-        id: Entity,
-        selected: &[(&str, Column)],
-    ) -> Value {
-        let bindings = self.session.world().authority().bindings();
-        let fields: BTreeMap<_, _> = selected
-            .iter()
-            .filter_map(|(name, column)| {
-                (column.inspect)(
-                    bindings,
-                    world,
-                    handle,
-                    &[],
-                    &self.session.world().authority().layers,
-                )
-                .map(|fields| {
-                    (
-                        crate::names::presented(name),
-                        fields.expect("an empty path reads the whole component"),
-                    )
-                })
-            })
-            .collect();
-        json!({"entity": format!("{:032x}", id.0), "components": fields})
-    }
-
-    fn dev_prefab_counts(
-        &self,
-        profile: Option<&dev::Profile>,
-    ) -> (BTreeMap<&'static str, usize>, usize) {
-        let program = self.definition.program();
-        let mut counts: HashMap<_, _> = program
-            .prefabs
-            .keys_and_names()
-            .map(|(key, name)| {
-                if let Some(profile) = profile {
-                    profile.count_prefab();
-                }
-                (key, (name, 0_usize))
-            })
-            .collect();
-        let world = self.session.world().read();
-        let mut unassigned = 0;
-        for (_, handle) in lives(&world) {
-            if let Some(key) = self.dev_origin(&world, handle)
-                && let Some((_, count)) = counts.get_mut(&key)
-            {
-                *count += 1;
-            } else {
-                unassigned += 1;
-            }
-        }
-        (counts.into_values().collect(), unassigned)
-    }
-
-    pub(super) fn dev_origin(&self, world: &WorldRead<'_>, handle: Handle) -> Option<u128> {
-        let program = self.definition.program();
-        if program.prefabs.is_empty() {
-            return None;
-        }
-        world
-            .with(
-                self.session.world().authority().bindings().read::<Origin>(),
-                handle,
-                |stored| stored.0.prefab,
-            )
-            .ok()
-    }
 }
 
-fn lives<'a>(world: &'a WorldRead<'_>) -> impl Iterator<Item = (Entity, Handle)> + 'a {
-    (0..world.capacity()).filter_map(|slot| {
-        let slot = world.live_at_slot(u32::try_from(slot).expect("checked capacity"))?;
-        Some((Entity(slot.stable_id().0), slot.handle()))
-    })
-}
+#[cfg(test)]
+mod entity_tests;
 
 #[cfg(test)]
 mod layer_tests;

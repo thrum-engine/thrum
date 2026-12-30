@@ -11,7 +11,9 @@ const MOST: usize = 50;
 impl TestGame {
     /// One figure or every figure as the last picture had it, and the `worst` steps of late.
     pub(super) fn dev_figure(&self, entity: Option<&str>, worst: usize) -> Result<Value> {
-        let one = entity.map(|id| self.dev_entity(id)).transpose()?;
+        let one = entity
+            .map(|id| self.inspect_entities().find(id))
+            .transpose()?;
         let one = one.map(|(who, _)| who);
         if let (Some(id), Some(who)) = (entity, one)
             && self.get::<Figure>(who).is_err()
@@ -21,7 +23,7 @@ impl TestGame {
                 "it has no Figure. Leave `entity` out for everybody who has",
             ));
         }
-        let names = self.dev_names(&self.session.world().read());
+        let names = self.dev_names();
         let name = |who: Entity| names.get(&who).cloned().unwrap_or_default();
         let everybody = names
             .keys()
