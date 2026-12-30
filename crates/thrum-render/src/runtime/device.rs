@@ -107,6 +107,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .shaders()
             .retire(&self.device);
         let creations = accepted.finish(|resources| {
+            // A same-size replacement still needs new MetalFX images and
+            // cannot show a drawn picture left on the previous queue.
+            self.making_up.discard();
             self.device = resources.device;
             self.queue = resources.queue;
             self.active.interface = resources.interface;

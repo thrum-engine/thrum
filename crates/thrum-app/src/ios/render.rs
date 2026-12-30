@@ -487,6 +487,13 @@ impl<G: MobileGame> Owner<G> {
             .unwrap_or(Some(PREFERRED_SDR_FORMAT))
             .ok_or("no supported iOS surface format")?;
         let extent = [extent[0].max(1), extent[1].max(1)];
+        if let Some(request) = &scene {
+            request
+                .footprint
+                .at(extent)
+                .admit_first(&capabilities)
+                .map_err(|error| error.to_string())?;
+        }
         let prepared = pollster::block_on(self.game.prepare(
             PrepareGpu {
                 device: &device,

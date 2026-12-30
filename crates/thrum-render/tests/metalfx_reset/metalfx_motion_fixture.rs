@@ -1,7 +1,13 @@
 //! Translate a known high-contrast object diagonally on a fixed camera. The
 //! reference supersamples the same current endpoint at four times the extent.
 use crate::support;
-use std::io::Write;
+use std::{
+    io::Write,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use std::time::Duration;
 use thrum_core::sim::WorldAdvance;
@@ -11,7 +17,7 @@ use thrum_render::{
     present::SurfaceProfile,
     runtime::{
         CaptureLimits, FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource,
-        SurfaceOutput,
+        SubmissionLease, SurfaceOutput,
     },
     synthetic::{
         CaptureSource, FrameLighting, MetalFxProbe, Reconstruction, SyntheticLight, SyntheticScene,
@@ -546,12 +552,190 @@ pub(super) fn a_made_up_picture_lies_between_two_that_are_drawn() {
         }
         last = Some(drawn);
     }
-    let held = |host: &RenderWorld<_, _>| {
-        let accounts = host.memory();
-        let mut parts = accounts.iter().flat_map(|account| &account.parts);
-        parts.any(|(part, _)| part == "made-up pictures")
-    };
-    assert!(held(&host), "memory says what they take");
+    assert!(holds_pictures(&host), "memory says what they take");
+    let last = host
+        .drive(Duration::from_millis(13), Some(&surface(0)))
+        .expect("one more picture");
+    assert!(last.made_up, "the drawn picture still waits");
+    recover_at_the_same_size(
+        &mut host,
+        &opened.gpu,
+        SurfaceProfile {
+            format: FORMAT,
+            extent: EXTENT,
+        },
+    );
     host.make_up(false);
-    assert!(!held(&host), "nothing stays once the player turns them off");
+    assert!(
+        !holds_pictures(&host),
+        "nothing stays once the player turns them off"
+    );
+}
+
+fn holds_pictures(host: &RenderWorld<World, Source>) -> bool {
+    let accounts = host.memory();
+    let mut parts = accounts.iter().flat_map(|account| &account.parts);
+    parts.any(|(part, _)| part == "made-up pictures")
+}
+
+fn recover_at_the_same_size(
+    host: &mut RenderWorld<World, Source>,
+    gpu: &thrum_test_support::Gpu,
+    profile: SurfaceProfile,
+) {
+    let (device, queue, caps) = gpu
+        .fresh_adapter()
+        .device_with_hardware(
+            thrum_test_support::Profile::Native,
+            &thrum_test_support::Restriction::default(),
+            2,
+            &[],
+        )
+        .expect("replacement device");
+    let caps = caps
+        .with_recipe_override("apple-tile")
+        .expect("replacement recipe");
+    let inputs = host.device_prepare_inputs().expect("current scene");
+    let mut next = pollster::block_on(Box::pin(inputs.prepare(&caps, &queue, Some(profile))))
+        .expect("same-size replacement");
+    assert!(
+        holds_pictures(host),
+        "preparation leaves the old device alone"
+    );
+    host.publish_device(&mut next).expect("publish replacement");
+    assert!(
+        !holds_pictures(host),
+        "the previous device's images have retired"
+    );
+    let target = support::drawable(&device, profile.format, profile.extent);
+    let surface = SurfaceOutput {
+        view: &target,
+        extent: profile.extent,
+    };
+    assert!(host.show_drawn(&surface).is_err(), "no old picture waits");
+    for tick in 14..=15 {
+        let report = host
+            .drive(Duration::from_millis(tick), Some(&surface))
+            .expect("replacement picture");
+        assert!(report.surface_presented);
+        assert!(
+            holds_pictures(host),
+            "the player still requested interpolation"
+        );
+        assert_eq!(report.made_up, tick == 15);
+        if report.made_up {
+            host.show_drawn(&surface)
+                .expect("the replacement's drawn picture");
+        }
+        finish_picture(host);
+    }
+    interrupt_interpolation(host, &surface);
+}
+
+fn finish_picture(host: &mut RenderWorld<World, Source>) {
+    thrum_test_support::wait::until(
+        "a finished replacement frame",
+        Duration::from_secs(10),
+        || host.poll_completed().expect("completed replacement"),
+    );
+}
+
+/// Grant entry to EncodedFrame::submit, then veto its final queue submission.
+struct Revoke(Arc<AtomicUsize>);
+
+impl SubmissionLease for Revoke {
+    fn permits_frame(&self) -> bool {
+        self.0.fetch_add(1, Ordering::Relaxed) != 1
+    }
+    fn with_entry(&self, record: &mut dyn FnMut(&dyn Fn() -> bool)) {
+        record(&|| self.permits_frame());
+    }
+}
+
+fn interrupt_interpolation(host: &mut RenderWorld<World, Source>, surface: &SurfaceOutput<'_>) {
+    let absent = host
+        .advance(Duration::from_millis(16))
+        .expect("advance without a drawable")
+        .encode_scene()
+        .expect("encode before acquisition")
+        .submit(None)
+        .expect("no drawable");
+    assert!(absent.dropped_view && !absent.surface_presented && !absent.made_up);
+    if absent.submitted {
+        finish_picture(host);
+    }
+    let retry = host
+        .drive(Duration::from_millis(17), Some(surface))
+        .expect("drawable returns");
+    assert!(retry.surface_presented && !retry.made_up);
+    finish_picture(host);
+
+    let checks = Arc::new(AtomicUsize::new(2));
+    host.set_submission_lease(Box::new(Revoke(Arc::clone(&checks))));
+    let recorded = host
+        .advance(Duration::from_millis(18))
+        .expect("advance before refusal")
+        .encode_scene()
+        .expect("record before refusal");
+    checks.store(0, Ordering::Relaxed);
+    let refused = recorded
+        .submit(Some(surface))
+        .expect("permission revoked at submission");
+    assert_eq!(checks.load(Ordering::Relaxed), 2);
+    assert!(refused.dropped_view && !refused.submitted && !refused.made_up);
+    assert!(
+        host.show_drawn(surface).is_err(),
+        "no unsubmitted picture waits"
+    );
+    let retry = host
+        .drive(Duration::from_millis(19), Some(surface))
+        .expect("permission restored");
+    assert!(retry.surface_presented && !retry.made_up);
+    finish_picture(host);
+    second_refresh(host, surface, &checks);
+}
+
+fn second_refresh(
+    host: &mut RenderWorld<World, Source>,
+    surface: &SurfaceOutput<'_>,
+    checks: &AtomicUsize,
+) {
+    let pair = host
+        .drive(Duration::from_millis(20), Some(surface))
+        .expect("accepted pair");
+    assert!(pair.made_up);
+    let resized = SurfaceOutput {
+        view: surface.view,
+        extent: [surface.extent[0] + 1, surface.extent[1]],
+    };
+    assert!(host.show_drawn(&resized).is_err());
+    checks.store(1, Ordering::Relaxed);
+    assert!(host.show_drawn(surface).is_err(), "lease denied");
+    assert_eq!(
+        checks.load(Ordering::Relaxed),
+        2,
+        "the copy reached the queue check"
+    );
+    host.show_drawn(surface)
+        .expect("retry the accepted picture");
+    assert!(host.show_drawn(surface).is_err(), "shown only once");
+    finish_picture(host);
+
+    for tick in 21..=23 {
+        let report = host
+            .drive(Duration::from_millis(tick), Some(surface))
+            .expect("interrupted pair");
+        assert!(report.surface_presented);
+        assert_eq!(report.made_up, tick != 22);
+        if tick == 21 {
+            host.skip_drawn();
+            assert!(
+                host.show_drawn(surface).is_err(),
+                "the skipped picture is gone"
+            );
+        } else if report.made_up {
+            host.show_drawn(surface).expect("interpolation resumed");
+        }
+        finish_picture(host);
+    }
 }

@@ -50,7 +50,6 @@ pub(super) struct SceneAssembly {
     assets: super::Assets,
     cooked: Option<super::CookedSource>,
     pub(super) requirements: SceneRequirements,
-    #[cfg(not(thrum_flat))]
     opening: bool,
 }
 
@@ -64,6 +63,17 @@ pub(super) enum Start {
 }
 
 impl SceneAssembly {
+    fn admit(&self, gpu: &Gpu<'_>) -> Result<(), GameError> {
+        // A replacement has already charged the outgoing host and, if needed,
+        // parked its targets. Only a cold entry has the whole device allowance.
+        if self.opening {
+            self.requirements
+                .budget(&self.game, gpu.surface.extent)
+                .admit_first(gpu.capabilities)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn new(
         game: super::RunningGame,
         mut assets: super::Assets,
@@ -72,7 +82,6 @@ impl SceneAssembly {
     ) -> crate::Result<(Self, Panel)> {
         assets.verify_shaders(&game)?;
         assets.keep_shaders(&game);
-        #[cfg(not(thrum_flat))]
         let opening = matches!(start, Start::Launch);
         let requirements = match start {
             Start::Launch => SceneRequirements::of(&game, &assets)?,
@@ -92,7 +101,6 @@ impl SceneAssembly {
             assets,
             cooked,
             requirements,
-            #[cfg(not(thrum_flat))]
             opening,
         };
         Ok((assembly, panel))
@@ -187,7 +195,6 @@ impl SceneRequirements {
         })
     }
 
-    #[cfg(all(feature = "dev", target_os = "macos"))]
     pub(super) fn budget(
         &self,
         game: &super::TestGame,
@@ -196,14 +203,13 @@ impl SceneRequirements {
         // Count full-size attachments before dynamic resolution. The two
         // flights share an eye's scratch sequentially across panes. Leave
         // room for the resolve, display and temporal histories as well.
-        let pixels = u64::from(extent[0]) * u64::from(extent[1]);
         let eyes = u64::try_from(game.screens.active().count_for(game.definition.recipe()))
             .unwrap_or(4)
             .max(1);
         let rows = u64::from(self.frame_capacity) + u64::from(self.world_capacity);
         let deep = game.is_3d();
-        let targets = pixels.saturating_mul(if deep { 112 } else { 24 });
-        let mut estimated = targets.saturating_add(rows * 128);
+        let mut per_pixel = if deep { 112 } else { 24 };
+        let mut estimated = rows * 128;
         if deep {
             // Fixed shadow and probe working sets, plus per-eye exposure
             // and culling. Existing device leases retain immutable products.
@@ -212,14 +218,11 @@ impl SceneRequirements {
             estimated =
                 estimated.saturating_add((48 + 4 * eyes) * 1024 * 1024 + instances * (2 + eyes));
             if game.definition.weather() {
-                estimated = estimated
-                    .saturating_add(pixels.saturating_mul(8).saturating_add(32 * 1024 * 1024));
+                per_pixel += 8;
+                estimated = estimated.saturating_add(32 * 1024 * 1024);
             }
         }
-        thrum_render::runtime::staging::SceneBudget {
-            estimated,
-            allowance: None,
-        }
+        thrum_render::runtime::staging::SceneFootprint::new(estimated, per_pixel).at(extent)
     }
 }
 
@@ -307,6 +310,7 @@ impl Request {
     }
 
     pub(super) async fn prepare(self, gpu: Gpu<'_>) -> Result<Prepared<World, Source>, GameError> {
+        self.assembly.admit(&gpu)?;
         #[cfg(thrum_ui)]
         let interface = self.display()?;
         let SceneAssembly {
@@ -318,6 +322,8 @@ impl Request {
             requirements,
             #[cfg(not(thrum_flat))]
             opening,
+            #[cfg(thrum_flat)]
+                opening: _,
         } = self.assembly;
         let SceneRequirements {
             capacity,

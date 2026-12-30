@@ -5,7 +5,7 @@ use std::{
     time::Instant,
 };
 
-use thrum_render::present::SurfaceProfile;
+use thrum_render::{present::SurfaceProfile, runtime::staging::PreparedScene};
 
 use super::{
     ForegroundLease, InlineLifecycle, MobileGame, Owner, PrepareGpu, SceneReady, SceneRequest,
@@ -48,40 +48,53 @@ impl<G: MobileGame> Owner<G> {
                 request_epoch: Arc::clone(&gpu.request_epoch),
                 background: Arc::clone(&self.signals.background),
             });
-        let candidate = pollster::block_on(self.game.prepare(
-            PrepareGpu {
-                device: &gpu.device,
-                queue: &gpu.queue,
-                capabilities: &capabilities,
-                surface: SurfaceProfile {
-                    format: gpu.format,
-                    extent,
-                },
+        let candidate = pollster::block_on(gpu.host.prepare_replacement::<crate::GameError, _>(
+            request.footprint.at(extent),
+            async |site| {
+                let prepared = self
+                    .game
+                    .prepare(
+                        PrepareGpu {
+                            device: site.device,
+                            queue: site.queue,
+                            capabilities: &capabilities,
+                            surface: SurfaceProfile {
+                                format: gpu.format,
+                                extent,
+                            },
+                        },
+                        origin,
+                        crate::ios::notify_world,
+                        Some(request.clone()),
+                        self.diagnostics,
+                    )
+                    .await?;
+                let (host, presentation, ready) = SceneReady::split(prepared, origin);
+                Ok((host, (presentation, ready)))
             },
-            origin,
-            crate::ios::notify_world,
-            Some(request.clone()),
-            self.diagnostics,
         ));
         if background() || gpu.watch.is_lost() || !self.lease.is_current(epoch) {
+            if let Ok(proposal) = candidate {
+                proposal.cancel().map_err(|error| error.to_string())?;
+            }
             return Ok(None);
         }
-        let (candidate, presentation, ready) =
-            SceneReady::split(candidate.map_err(|error| error.to_string())?, origin);
-        // Publish at a live lease without holding it across preparation or
-        // stopping the old world lane.
-        let mut candidate = Some(candidate);
-        let previous = self.lease.section(epoch, |_| {
+        // Only publication holds the lease. A refused or interrupted preparation
+        // drops its resources before the previous scene's targets are restored.
+        let mut candidate = Some(candidate.map_err(|error| error.to_string())?);
+        let installed = self.lease.section(epoch, |_| {
             if background() || gpu.watch.is_lost() {
                 return None;
             }
-            candidate
-                .take()
-                .map(|host| std::mem::replace(&mut gpu.host, host))
+            candidate.take().map(PreparedScene::install)
         });
-        let Some(Some(mut previous)) = previous else {
+        let Some(Some((mut previous, (presentation, ready)))) = installed else {
+            if let Some(proposal) = candidate {
+                proposal.cancel().map_err(|error| error.to_string())?;
+            }
             return Ok(None);
         };
+        drop(candidate);
         gpu.host_extent = extent;
         gpu.presentation = presentation;
         gpu.inline_lifecycle = InlineLifecycle::default();

@@ -508,6 +508,26 @@ pub(super) fn rejected_assembly() -> Outcome {
         ))
     }
     let opened = device()?;
+    // Even before the first display, a scene larger than any device allowance
+    // must return a frame error without asking the GPU for the texture.
+    let mut cold = LiveHost::new(program(false).test()?, Assets::default(), None)?.offscreen();
+    let gpu = thrum_app::Gpu {
+        device: &opened.device,
+        queue: &opened.queue,
+        capabilities: &opened.capabilities,
+        surface: thrum_render::present::SurfaceProfile {
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            extent: [u32::MAX; 2],
+        },
+    };
+    assert!(matches!(
+        pollster::block_on(thrum_app::Game::prepare(&mut cold, gpu, Box::new(|| {}))),
+        Err(thrum_app::GameError::Frame(
+            thrum_render::runtime::FrameError::InvalidState(
+                "scene exceeds the available device memory"
+            )
+        ))
+    ));
     let mut stage = Stage::new(&opened, program(false))?;
     let old_picture = stage.picture(2)?;
     let host = stage.host.host_mut();
@@ -526,8 +546,17 @@ pub(super) fn rejected_assembly() -> Outcome {
         )
     };
     next.session.services_mut().hosted = true;
-    let refused =
-        super::super::reload::install_checked(host, next, Assets::default(), false, |candidate| {
+    // Admit the new scene only after parking the old targets. Force a late
+    // rejection, then compare the old recording, session and actual pixels.
+    let budget = super::super::prepare::SceneRequirements::of(&next, &Assets::default())?
+        .budget(&next, host.scene_extent());
+    let refused = super::super::reload::install_checked(
+        host,
+        next,
+        Assets::default(),
+        false,
+        Some(budget.estimated - 1),
+        |candidate| {
             assert!(!std::sync::Arc::ptr_eq(
                 &candidate.source().game.borrow_mut().definition,
                 &definition
@@ -535,7 +564,8 @@ pub(super) fn rejected_assembly() -> Outcome {
             Err(super::super::rejected(
                 "a pipeline was rejected after preparing the candidate",
             ))
-        });
+        },
+    );
     assert!(
         refused
             .expect_err("fault-injected pipeline")

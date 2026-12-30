@@ -338,6 +338,30 @@ fn a_tight_scene_refusal_restores_parked_slots_and_the_old_scene_draws() {
             allowance: Some(0),
         };
         let before = live.memory();
+        assert!(budget.admit_first(&capabilities).is_err());
+        assert!(
+            SceneBudget {
+                estimated: 0,
+                allowance: Some(0)
+            }
+            .admit_first(&capabilities)
+            .is_ok()
+        );
+        // A whole mobile host may be vetoed even after all its pipelines
+        // succeeded. Its controls and drawable must retire with the candidate.
+        let candidate = live
+            .prepare_replacement::<FrameError, _>(budget, async |site| {
+                Ok((
+                    host(site.capabilities, site.queue, Policy::default()).await,
+                    42,
+                ))
+            })
+            .await
+            .expect("park old targets");
+        candidate.cancel().expect("restore after foreground veto");
+        assert!(Arc::ptr_eq(&owner, &live.visual_owner));
+        assert_eq!(live.memory(), before);
+        verify(&mut live, extent);
         let failure = live
             .reassemble::<FrameError>(
                 budget,
@@ -406,6 +430,19 @@ fn a_tight_scene_refusal_restores_parked_slots_and_the_old_scene_draws() {
         .expect("retry");
         assert!(!Arc::ptr_eq(&owner, &live.visual_owner));
         assert_eq!(live.last_submission(), last);
+        verify(&mut live, extent);
+        let accepted = live
+            .prepare_replacement::<FrameError, _>(budget, async |site| {
+                Ok((
+                    host(site.capabilities, site.queue, Policy::default()).await,
+                    42,
+                ))
+            })
+            .await
+            .expect("retry whole host");
+        let (retired, controls) = accepted.install();
+        assert_eq!(controls, 42);
+        assert!(!Arc::ptr_eq(&retired.visual_owner, &live.visual_owner));
         verify(&mut live, extent);
     });
 }

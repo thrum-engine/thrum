@@ -477,17 +477,30 @@ mod native {
             self.waits
         }
 
+        // An encoded copy may still lose submission permission.
         pub(in crate::runtime) fn show_drawn(
-            &mut self,
+            &self,
             encoder: &mut wgpu::CommandEncoder,
             surface: &SurfaceOutput<'_>,
             interface: Option<&PreparedInterface>,
         ) -> bool {
-            if !std::mem::take(&mut self.waits) || surface.extent != self.extent {
+            if !self.waits || surface.extent != self.extent {
                 return false;
             }
             self.show(encoder, surface, 1 - self.next, interface);
             true
+        }
+
+        pub(in crate::runtime) fn submitted_drawn(&mut self) {
+            self.waits = false;
+        }
+
+        pub(in crate::runtime) fn skip_drawn(&mut self) {
+            if std::mem::take(&mut self.waits) {
+                // The last full picture never reached the player. Keep its
+                // allocation but start the next pair from a visible picture.
+                self.last = None;
+            }
         }
 
         fn show(

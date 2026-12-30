@@ -1540,7 +1540,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         surface: Option<&SurfaceOutput<'_>>,
         wall_start: Instant,
     ) -> Result<(), FrameError> {
-        self.finish_encoded_with(recorded, report, surface, wall_start, || Ok(()))
+        let result = self.finish_encoded_with(recorded, report, surface, wall_start, || Ok(()));
+        // MetalFX records before the final queue check. A rejected picture
+        // cannot be the next predecessor or wait for a second refresh.
+        if !report.surface_presented {
+            self.making_up.discard();
+        }
+        result
     }
 
     // A platform/queue admission fault must be observed before committing history.
@@ -1590,10 +1596,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
         let edr_capture = self.captures.source() == Some(CaptureSource::Edr);
         slot.target.draws().take();
-        if makes_up {
+        // An intermediate canvas is never a substitute for acquisition.
+        if makes_up && surface.is_some() {
             let site = self.prepared.capabilities().site();
             self.making_up
                 .prepare(site, &self.queue, &self.gate, surface);
+        } else {
+            self.making_up.discard();
         }
         let canvas = self.making_up.canvas();
         let (surface_presented, surface_error) =

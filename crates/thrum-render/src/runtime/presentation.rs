@@ -70,7 +70,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     /// Put the picture that the last frame drew on the surface for the refresh after the one made up.
     /// # Errors
-    /// Refuses when no picture waits, or for a surface of another size.
+    /// Refuses when no picture waits, the extent differs or submission permission
+    /// expires. A waiting picture survives refusal for retry on the same display.
     #[cfg_attr(
         not(target_os = "macos"),
         expect(clippy::unused_self, reason = "only MetalFX makes a picture up")
@@ -85,10 +86,20 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 self.gate
                     .capture(&self.queue, encoder)
                     .map_err(FrameError::InvalidState)?;
+                between.submitted_drawn();
                 return Ok(());
             }
         }
         let _ = surface;
         Err(FrameError::InvalidState("no drawn picture waits"))
+    }
+
+    /// Abandon a second refresh that will not be retried. The next frame shows
+    /// its own picture before interpolation resumes. No effect if none waits.
+    #[cfg(target_os = "macos")]
+    pub fn skip_drawn(&mut self) {
+        if let Some(between) = self.making_up.presenter() {
+            between.skip_drawn();
+        }
     }
 }

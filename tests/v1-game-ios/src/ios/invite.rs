@@ -6,6 +6,9 @@ use std::{
 };
 
 use thrum_app::ios::{SceneRequest, request_scene};
+use thrum_render::runtime::staging::SceneFootprint;
+
+pub(super) const ROWS: u32 = 10_000;
 
 #[expect(
     unsafe_code,
@@ -24,6 +27,8 @@ extern "C" fn thrum_v1_open_invite(bytes: *const u8, len: usize, font_store: *co
         request_scene(SceneRequest {
             payload: payload.to_owned(),
             content: PathBuf::from(content),
+            // Two sprite flights and full-size 2D color, resolve and display targets.
+            footprint: SceneFootprint::new(2 * u64::from(ROWS) * 128, 24),
         });
     }
 }

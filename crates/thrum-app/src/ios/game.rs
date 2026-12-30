@@ -32,6 +32,8 @@ pub struct SceneRequest {
     pub payload: String,
     /// Game-selected content location for this request.
     pub content: PathBuf,
+    /// Expected allocation before the shell knows the drawable size.
+    pub footprint: thrum_render::runtime::staging::SceneFootprint,
 }
 
 /// Main-thread handles for a resident world and its analog input.

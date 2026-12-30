@@ -870,15 +870,41 @@ impl<G: Game> Actor<G> {
     /// Show the picture that was drawn a refresh after the one that was made up before it. The layer shows
     /// what it is given one refresh after another.
     fn present_drawn(&mut self) -> Result<(), FrameError> {
-        let SurfaceAction::Draw { frame, .. } =
-            surface_action(self.recipe.surface.get_current_texture())
-        else {
+        // A second drawable may miss the same window generation even when
+        // the first was accepted. This actor does not retry a missed refresh.
+        self.surface_lease
+            .observe(self.surface_generation.load(Ordering::Acquire));
+        if self.surface_lease.pending() {
+            self.host.skip_drawn();
             return Ok(());
+        }
+        let acquired = surface_action(self.recipe.surface.get_current_texture());
+        ensure_device(&self.gpu.watch).inspect_err(|_| self.host.skip_drawn())?;
+        self.surface_lease
+            .observe(self.surface_generation.load(Ordering::Acquire));
+        let extent = [self.gpu.config.width, self.gpu.config.height];
+        let frame = match acquired {
+            SurfaceAction::Draw { frame, reconfigure }
+                if !self.surface_lease.pending()
+                    && [frame.texture.width(), frame.texture.height()] == extent =>
+            {
+                if reconfigure {
+                    self.surface_lease.invalidate();
+                }
+                frame
+            }
+            other => {
+                if !matches!(other, SurfaceAction::Skip { .. }) {
+                    self.surface_lease.invalidate();
+                }
+                self.host.skip_drawn();
+                return Ok(());
+            }
         };
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
         self.host.show_drawn(&SurfaceOutput {
             view: &view,
-            extent: [self.gpu.config.width, self.gpu.config.height],
+            extent,
         })?;
         self.gpu.queue.present(frame);
         Ok(())

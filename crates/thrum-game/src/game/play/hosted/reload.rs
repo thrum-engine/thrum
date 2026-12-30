@@ -115,7 +115,7 @@ pub(super) fn install_program(
     new_assets: Assets,
     kept_world: bool,
 ) -> Result<(), GameError> {
-    install_checked(host, new_test_game, new_assets, kept_world, |scene| {
+    install_checked(host, new_test_game, new_assets, kept_world, None, |scene| {
         if let Some(error) = scene.contribution_error() {
             return Err(rejected(error));
         }
@@ -128,6 +128,7 @@ pub(super) fn install_checked(
     new_test_game: TestGame,
     new_assets: Assets,
     kept_world: bool,
+    allowance: Option<u64>,
     validate: impl FnOnce(&RenderWorld<World, Source>) -> Result<(), GameError>,
 ) -> Result<(), GameError> {
     let new_clock = clock_of(&new_test_game)?;
@@ -177,9 +178,10 @@ pub(super) fn install_checked(
         Start::Replacement(requirements),
     )
     .map_err(rejected)?;
-    let budget = assembly
+    let mut budget = assembly
         .requirements
         .budget(&assembly.game, host.scene_extent());
+    budget.allowance = allowance;
     // The existing shell owns its input, controls and worker throughout.
     // Preparation has no consumer for that pending stream. The temporary
     // world goes away after transferring only the validated scene.

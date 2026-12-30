@@ -8,6 +8,34 @@ use crate::{
     resources::presentation::{SurfacePresenter, SurfaceProfile},
 };
 
+/// Scene resources sized before the surface owner starts preparing GPU objects.
+/// The game knows the resident products and the shell knows the current extent.
+#[derive(Clone, Copy, Debug)]
+pub struct SceneFootprint {
+    fixed: u64,
+    per_pixel: u64,
+}
+
+impl SceneFootprint {
+    /// Count bytes independent of the output and bytes for each output pixel.
+    #[must_use]
+    pub const fn new(fixed: u64, per_pixel: u64) -> Self {
+        Self { fixed, per_pixel }
+    }
+
+    /// Use the whole drawable before dynamic resolution reduces the picture.
+    #[must_use]
+    pub fn at(self, extent: [u32; 2]) -> SceneBudget {
+        let pixels = u64::from(extent[0]) * u64::from(extent[1]);
+        SceneBudget {
+            estimated: self
+                .fixed
+                .saturating_add(pixels.saturating_mul(self.per_pixel)),
+            allowance: None,
+        }
+    }
+}
+
 /// Predicted extra allocation. A shell can impose a smaller allowance than the
 /// platform currently reports, e.g. when another window has reserved memory.
 #[derive(Clone, Copy, Debug)]
@@ -26,6 +54,20 @@ enum Placement {
 }
 
 impl SceneBudget {
+    /// Check a cold scene. There are no previous targets to release.
+    ///
+    /// # Errors
+    /// Refuses to start if the device or the shell has too little space.
+    pub fn admit_first(self, device: &DeviceContext) -> Result<(), FrameError> {
+        if self.placement(device.scene_headroom(0), 0) == Placement::Alongside {
+            Ok(())
+        } else {
+            Err(FrameError::InvalidState(
+                "scene exceeds the available device memory",
+            ))
+        }
+    }
+
     fn placement(self, headroom: u64, transient: u64) -> Placement {
         let available = self.allowance.map_or(headroom, |limit| limit.min(headroom));
         if self.estimated <= available {
@@ -74,6 +116,44 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> Drop for Transition<'_, W, V> {
     }
 }
 
+/// A complete host waiting on the platform's final foreground check.
+/// Dropping the proposal first releases its resources and then refits the live host.
+#[must_use]
+pub struct PreparedScene<'a, W: FrameWorld, V: SceneSource<W::Page>, T> {
+    next: RenderWorld<W, V>,
+    accompanying: T,
+    turn: Transition<'a, W, V>,
+}
+
+impl<W: FrameWorld, V: SceneSource<W::Page>, T> PreparedScene<'_, W, V, T> {
+    /// Publish under the current surface lease. The caller retires the old host
+    /// and its outstanding capture handles outside the lease.
+    pub fn install(self) -> (RenderWorld<W, V>, T) {
+        let Self {
+            mut next,
+            accompanying,
+            mut turn,
+        } = self;
+        next.reset_replacement_history();
+        turn.parked = None;
+        (std::mem::replace(turn.world, next), accompanying)
+    }
+
+    /// Withdraw the proposal before publishing any shell state.
+    ///
+    /// # Errors
+    /// Reports an allocation failure while restoring the previous frame targets.
+    pub fn cancel(self) -> Result<(), FrameError> {
+        let Self {
+            next,
+            accompanying,
+            mut turn,
+        } = self;
+        drop((next, accompanying));
+        turn.restore()
+    }
+}
+
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Size a scene for the actual output, before any render-scale reduction.
     #[must_use]
@@ -96,6 +176,62 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         prepare: impl AsyncFnOnce(SceneDevice<'_>, &W, &V) -> Result<Self, E>,
         transfer: impl FnOnce(&mut W, &mut V, &mut W, &mut V),
     ) -> Result<(), E> {
+        let PreparedScene {
+            mut next,
+            accompanying: (),
+            mut turn,
+        } = self
+            .stage_scene::<E, ()>(budget, async move |site, world, source| {
+                Ok((prepare(site, world, source).await?, ()))
+            })
+            .await?;
+        // The existing game and controls survive this path. A whole-host
+        // replacement instead brings its own world, input and controls.
+        if turn.world.scene_kind() != next.scene_kind() {
+            drop(next);
+            turn.restore()?;
+            return Err(FrameError::InvalidState(
+                "the prepared scene no longer matches this device and its surface",
+            )
+            .into());
+        }
+        let current = &mut *turn.world;
+        transfer(
+            &mut current.world,
+            &mut current.source,
+            &mut next.world,
+            &mut next.source,
+        );
+        turn.parked = None;
+        turn.world.commit_scene(next);
+        Ok(())
+    }
+
+    /// Prepare a whole replacement host and its controls, retaining the running
+    /// host until the surface owner either installs or cancels the proposal.
+    ///
+    /// # Errors
+    /// Refuses outstanding packets, insufficient memory, an incompatible surface
+    /// or device, a withdrawn lease or any preparation or GPU validation failure.
+    pub async fn prepare_replacement<E: From<FrameError>, T>(
+        &mut self,
+        budget: SceneBudget,
+        prepare: impl AsyncFnOnce(SceneDevice<'_>) -> Result<(Self, T), E>,
+    ) -> Result<PreparedScene<'_, W, V, T>, E> {
+        if self.pending_frames() != 0 || self.making_up.in_flight_presents() != 0 {
+            return Err(
+                FrameError::InvalidState("outstanding frames prevent host replacement").into(),
+            );
+        }
+        self.stage_scene(budget, async move |site, _, _| prepare(site).await)
+            .await
+    }
+
+    async fn stage_scene<E: From<FrameError>, T>(
+        &mut self,
+        budget: SceneBudget,
+        prepare: impl AsyncFnOnce(SceneDevice<'_>, &W, &V) -> Result<(Self, T), E>,
+    ) -> Result<PreparedScene<'_, W, V, T>, E> {
         self.require_ready()?;
         if !self.gate.permitted() {
             return Err(FrameError::InvalidState("scene lost submission permission").into());
@@ -151,11 +287,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         .map(|filter| running.device.push_error_scope(filter));
         let candidate = prepare(device, &running.world, &running.source)
             .await
-            .and_then(|mut prepared| {
+            .and_then(|(mut prepared, accompanying)| {
                 if prepared.source.local_views() > 1 {
                     prepared.prepare_grid()?;
                 }
-                Ok(prepared)
+                Ok((prepared, accompanying))
             });
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -168,7 +304,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 return Err(FrameError::gpu("assembling the replacement scene", error).into());
             }
         }
-        let mut next = match candidate {
+        let (next, accompanying) = match candidate {
             Ok(next) => next,
             Err(error) => {
                 turn.restore()?;
@@ -176,27 +312,21 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             }
         };
         if let Err(error) = turn.world.check_candidate(&next) {
-            drop(next);
+            drop((next, accompanying));
             turn.restore()?;
             return Err(error.into());
         }
-        let current = &mut *turn.world;
-        transfer(
-            &mut current.world,
-            &mut current.source,
-            &mut next.world,
-            &mut next.source,
-        );
-        turn.parked = None;
-        turn.world.commit_scene(next);
-        Ok(())
+        Ok(PreparedScene {
+            next,
+            accompanying,
+            turn,
+        })
     }
 
     fn check_candidate(&self, next: &Self) -> Result<(), FrameError> {
         next.require_ready()?;
         if !self.gate.permitted()
             || self.device_capabilities().key() != next.device_capabilities().key()
-            || self.scene_kind() != next.scene_kind()
             || self.presenter.as_ref().map(SurfacePresenter::profile)
                 != next.presenter.as_ref().map(SurfacePresenter::profile)
             || next.pending_frames() != 0
@@ -246,7 +376,18 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Placement, SceneBudget};
+    use super::{Placement, SceneBudget, SceneFootprint};
+
+    #[test]
+    fn charge_the_actual_drawable_and_saturate_outsize_requests() {
+        let scene = SceneFootprint::new(2048, 24);
+        assert_eq!(scene.at([20, 15]).estimated, 9248);
+        assert_eq!(scene.at([u32::MAX; 2]).estimated, u64::MAX);
+        assert_eq!(
+            SceneFootprint::new(u64::MAX, 1).at([1; 2]).estimated,
+            u64::MAX
+        );
+    }
 
     #[test]
     fn only_releasable_memory_can_cover_the_shortfall() {

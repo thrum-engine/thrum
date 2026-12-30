@@ -295,7 +295,7 @@ async fn prepare_scene(
         let setup = GameSetup {
             interface_text: Some(InterfaceText::Menu),
             sprite_scale: Some(2),
-            sprite_rows: Some(10_000),
+            sprite_rows: Some(invite::ROWS),
             ..GameSetup::default()
         };
         let host = setup
