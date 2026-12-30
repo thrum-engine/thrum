@@ -8,7 +8,9 @@ mod seated;
 pub(crate) use seated::Seated;
 
 mod capacity;
+mod departures;
 pub(crate) use capacity::{FIRST_SEATS, PLACES, SEAT_COUNT};
+use departures::Departures;
 
 /// The seat shown on this machine while a match is open.
 #[cfg(feature = "multiplayer")]
@@ -726,7 +728,7 @@ impl Players<'_> {
 pub struct PerPlayer<T: Data> {
     /// Who sits in each seat and their value: the first four seats, and as many more as have been needed.
     seats: Vec<(Option<Player>, T)>,
-    departed: Vec<(Player, T)>,
+    departed: Departures<T>,
 }
 
 /// Set on the count of departed values when further seats than the first four follow it.
@@ -751,7 +753,7 @@ impl<T: Data + Default> Default for PerPlayer<T> {
     fn default() -> Self {
         Self {
             seats: (0..FIRST_SEATS).map(|_| (None, T::default())).collect(),
-            departed: Vec::new(),
+            departed: Departures::Live(Vec::new()),
         }
     }
 }
@@ -780,7 +782,7 @@ impl<T: Data + Default> Data for PerPlayer<T> {
         self.seats.len() == other.seats.len()
             && std::iter::zip(&self.seats, &other.seats).all(|(left, right)| alike(left, right))
             && self.departed.len() == other.departed.len()
-            && std::iter::zip(&self.departed, &other.departed)
+            && std::iter::zip(self.departed.values(), other.departed.values())
                 .all(|(left, right)| left.same_encoding(right))
     }
 
@@ -803,9 +805,7 @@ impl<T: Data + Default> Data for PerPlayer<T> {
                 value.write(writer);
             }
         }
-        for departure in &self.departed {
-            departure.write(writer);
-        }
+        self.departed.write(writer);
     }
 
     fn read(
@@ -832,14 +832,7 @@ impl<T: Data + Default> Data for PerPlayer<T> {
             }
         }
         let count = usize::try_from(count & !FURTHER).map_err(|_| InvalidData)?;
-        let bytes = count
-            .checked_mul(size_of::<(Player, T)>())
-            .ok_or(InvalidData)?;
-        reader.0.charge_allocation(bytes).map_err(|_| InvalidData)?;
-        let mut departed = Vec::with_capacity(count);
-        for _ in 0..count {
-            departed.push(<(Player, T)>::read(reader)?);
-        }
+        let departed = Departures::read(reader, count)?;
         Ok(Self { seats, departed })
     }
 
@@ -863,6 +856,7 @@ impl<T: Data + Default> Data for PerPlayer<T> {
             "departed".to_owned(),
             serde_json::Value::Array(
                 self.departed
+                    .values()
                     .iter()
                     .map(|(player, value)| player_value(*player, value, layers))
                     .collect(),
@@ -884,6 +878,7 @@ impl<T: Data + Default> Data for PerPlayer<T> {
             let Some((index, path)) = rest.split_first() else {
                 return Ok(serde_json::Value::Array(
                     self.departed
+                        .values()
                         .iter()
                         .map(|(player, value)| player_value(*player, value, layers))
                         .collect(),
@@ -892,7 +887,7 @@ impl<T: Data + Default> Data for PerPlayer<T> {
             let (player, value) = index
                 .parse::<usize>()
                 .ok()
-                .and_then(|index| self.departed.get(index))
+                .and_then(|index| self.departed.values().get(index))
                 .ok_or_else(|| crate::dev::field_missing(field))?;
             (*player, value, path)
         } else {
@@ -1004,6 +999,7 @@ impl<T: Data> PerPlayer<T> {
     /// ```
     pub fn departed(&self, player: Player) -> Option<&T> {
         self.departed
+            .values()
             .iter()
             .find_map(|(leaver, value)| (*leaver == player).then_some(value))
     }

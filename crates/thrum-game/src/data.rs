@@ -2,6 +2,7 @@ use std::fmt::Debug;
 
 use thrum_core::profile::{Digest, StateDecode, StateDecodeError, StateEncode, StateReader};
 
+pub(crate) mod archive;
 #[cfg(test)]
 mod identity;
 pub(crate) mod image;
