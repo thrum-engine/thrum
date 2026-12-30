@@ -10,7 +10,7 @@ use thrum_app::{
 };
 use thrum_render::capabilities::OpenedDevice;
 
-use super::{Game, hosted::live::LiveHost};
+use super::hosted::live::LiveHost;
 
 mod capture;
 mod costs;
@@ -23,7 +23,7 @@ mod output;
 use output::{at_density, write_picture};
 pub(super) use output::{settle, wait_frames};
 mod pad;
-use crate::{Error, Result};
+use crate::{Error, Game, Result};
 use launch_arguments::{ARGUMENTS, TOOL, left_out, wrong_value};
 
 pub(super) fn measure(
@@ -33,7 +33,7 @@ pub(super) fn measure(
     keys: impl Fn(u32) -> Option<(crate::Key, crate::Key)>,
     measure: impl FnOnce(&str, &mut dyn FnMut() -> Result) -> Result,
 ) -> Result {
-    use super::hosted::DeviceEvent;
+    use super::hosted::input::DeviceEvent;
 
     let invalid =
         |error: &dyn std::fmt::Display| Error::invalid("offscreen measurement", error.to_string());

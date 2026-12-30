@@ -1,12 +1,20 @@
 use std::ops::Deref;
 
 pub(crate) use crate::input::keys::{axis_keys, button_key, stick_keys};
-use crate::{Aim, Angle, Axis, Button, Heading, Key, Num, Pull, Stick};
+use crate::{
+    Aim, Angle, Axis, Button, Heading, Key, Num, Pull, Stick,
+    input::{
+        bindings::{ActionMap, Device, FieldBinding, field_key},
+        device::field_of,
+        pad::{self, Binding, Pad, PadIntent, PadReading},
+        remap::{LookSetting, Remap},
+    },
+};
 
 use super::{
-    actions::ActionMap,
     aim::{Aims, LookSource},
     button::{ButtonSample, ButtonState},
+    pad::state::PadState,
 };
 
 pub use crate::input::bindings::InputContext;
@@ -57,8 +65,8 @@ impl ScreenReads {
     }
 
     /// A pad control read as a button, an axis or a stick.
-    fn note_pad(&self, pad: super::pad::Pad) {
-        for (bit, button) in super::pad::BUTTONS.into_iter().enumerate() {
+    fn note_pad(&self, pad: Pad) {
+        for (bit, button) in pad::BUTTONS.into_iter().enumerate() {
             let part = match pad.name() {
                 "DPAD" => button.name().starts_with("DPAD"),
                 "DPAD_X" => matches!(button.name(), "DPAD_LEFT" | "DPAD_RIGHT"),
@@ -89,10 +97,10 @@ impl ScreenReads {
 )]
 pub(crate) struct ScreenInput {
     keys: [ButtonState; Key::COUNT],
-    pad_buttons: [ButtonState; super::pad::BUTTONS.len()],
-    pub(crate) pad: super::pad::PadState,
-    pub(crate) device: super::pad::Device,
-    pub(crate) remap: std::cell::RefCell<super::pad::Remap>,
+    pad_buttons: [ButtonState; pad::BUTTONS.len()],
+    pub(crate) pad: PadState,
+    pub(crate) device: Device,
+    pub(crate) remap: std::cell::RefCell<Remap>,
     /// Mouse and touch look in degrees, unwrapped, for headings with their own settings.
     look_raw: f64,
     pub(crate) aims: Aims,
@@ -150,7 +158,7 @@ pub(crate) struct Friend {
 /// The buttons of one person with what went down or up since the last picture.
 pub(crate) struct Pressed {
     keys: [ButtonState; Key::COUNT],
-    pad_buttons: [ButtonState; super::pad::BUTTONS.len()],
+    pad_buttons: [ButtonState; pad::BUTTONS.len()],
     touch: (Vec<super::touch::TouchButtonState>, ButtonState),
     let_go: bool,
 }
@@ -159,12 +167,12 @@ impl Default for ScreenInput {
     fn default() -> Self {
         Self {
             keys: [ButtonState::default(); Key::COUNT],
-            pad_buttons: [ButtonState::default(); super::pad::BUTTONS.len()],
-            pad: super::pad::PadState::default(),
+            pad_buttons: [ButtonState::default(); pad::BUTTONS.len()],
+            pad: PadState::default(),
             device: if cfg!(target_os = "ios") {
-                super::pad::Device::Touch
+                Device::Touch
             } else {
-                super::pad::Device::Keys
+                Device::Keys
             },
             remap: std::cell::RefCell::default(),
             look_raw: 0.0,
@@ -322,7 +330,7 @@ impl ScreenInput {
     pub(crate) fn key(&mut self, key: Key, pressed: bool) -> bool {
         self.physical = true;
         if pressed {
-            self.device = super::pad::Device::Keys;
+            self.device = Device::Keys;
             // The click that takes the pointer back is not also a shot. A browser frees and takes
             // the pointer itself.
             if self.freed && key.is_mouse() {
@@ -341,8 +349,8 @@ impl ScreenInput {
     /// Take a shell's reading of the pad. Returns the menu intents its new presses and releases make.
     pub(crate) fn pad(
         &mut self,
-        reading: super::pad::PadReading,
-    ) -> smallvec::SmallVec<[(super::pad::PadIntent, bool); 4]> {
+        reading: PadReading,
+    ) -> smallvec::SmallVec<[(PadIntent, bool); 4]> {
         self.pad.raw = reading;
         let reading = reading.conditioned();
         let before = self.pad.reading;
@@ -356,7 +364,7 @@ impl ScreenInput {
                 self.physical = true;
                 let down = entry.transition(held, self.epoch, accepts_press);
                 pressed |= down;
-                if let Some(intent) = super::pad::button_intent(button) {
+                if let Some(intent) = pad::button_intent(button) {
                     intents.push((intent, held));
                 }
             }
@@ -374,7 +382,7 @@ impl ScreenInput {
             self.physical = true;
         }
         if pressed || (self.pad.pushed() && reading != before) {
-            self.device = super::pad::Device::Pad;
+            self.device = Device::Pad;
         }
         intents
     }
@@ -439,7 +447,7 @@ impl ScreenInput {
             return;
         }
         self.physical = true;
-        self.device = super::pad::Device::Keys;
+        self.device = Device::Keys;
         let button = self.zooms.wheel(self.context, &self.remap.borrow(), up);
         if let Some(key) = button {
             self.key(key, true);
@@ -450,7 +458,7 @@ impl ScreenInput {
     /// A trackpad pinch also applies to a zoom bound to the wheel.
     pub(crate) fn pinch(&mut self, times: f64) {
         self.physical = true;
-        self.device = super::pad::Device::Keys;
+        self.device = Device::Keys;
         self.zooms.pinch(
             self.context,
             &self.remap.borrow(),
@@ -483,7 +491,7 @@ impl ScreenInput {
     }
 
     /// As [`Self::went_down`], for a button of the pad.
-    pub(crate) fn pad_went_down(&self, pad: super::pad::Pad) -> bool {
+    pub(crate) fn pad_went_down(&self, pad: Pad) -> bool {
         #[cfg(feature = "dev")]
         self.reads.note_pad(pad);
         pad.button().is_some_and(|button| {
@@ -493,25 +501,25 @@ impl ScreenInput {
     }
 
     /// The key or pad button that anybody at this screen newly pressed in this frame.
-    pub(crate) fn pressed_this_frame(&self) -> Option<super::pad::Binding> {
+    pub(crate) fn pressed_this_frame(&self) -> Option<Binding> {
         self.everybody().find_map(Self::own_press)
     }
 
-    fn own_press(&self) -> Option<super::pad::Binding> {
+    fn own_press(&self) -> Option<Binding> {
         let pad = self
             .pad_buttons
             .iter()
             .position(|state| state.physical().frames != 0)
-            .map(|button| super::pad::Binding::Pad(super::pad::BUTTONS[button]));
+            .map(|button| Binding::Pad(pad::BUTTONS[button]));
         let key = || {
             self.keys
                 .iter()
                 .position(|state| state.physical().frames != 0)
                 .and_then(Key::from_index)
-                .map(super::pad::Binding::Key)
+                .map(Binding::Key)
         };
         match self.device {
-            super::pad::Device::Pad => pad.or_else(key),
+            Device::Pad => pad.or_else(key),
             _ => key().or(pad),
         }
     }
@@ -520,12 +528,12 @@ impl ScreenInput {
     pub(crate) fn prompt_glyph<A: ScreenActions, T>(
         &self,
         action: crate::Action<A, T>,
-    ) -> (String, super::pad::Device, Option<super::pad::Pad>) {
+    ) -> (String, Device, Option<Pad>) {
         let device = self.device;
-        let Some(field) = super::pad::field_of(action) else {
+        let Some(field) = field_of(action) else {
             return (String::new(), device, None);
         };
-        let key = super::pad::field_key(crate::names::registered::<A>(), field.name);
+        let key = field_key(crate::names::registered::<A>(), field.name);
         let remap = self.remap.borrow();
         let owned: Vec<&str>;
         let sources: &[&str] = if let Some(sources) = remap.binding(&key) {
@@ -536,16 +544,16 @@ impl ScreenInput {
         };
         let source = sources
             .iter()
-            .find(|source| super::pad::source_device(source) == Some(device))
+            .find(|source| pad::source_device(source) == Some(device))
             .or_else(|| sources.first());
         let Some(source) = source else {
             return (String::new(), device, None);
         };
-        let shown = super::pad::source_device(source).unwrap_or(device);
+        let shown = pad::source_device(source).unwrap_or(device);
         (
-            super::pad::source_label(source).unwrap_or_default(),
+            pad::source_label(source).unwrap_or_default(),
             shown,
-            super::pad::Pad::parse(source),
+            Pad::parse(source),
         )
     }
 
@@ -553,7 +561,7 @@ impl ScreenInput {
     pub(crate) fn prompt<A: ScreenActions, T>(
         &self,
         action: crate::Action<A, T>,
-    ) -> (String, super::pad::Device) {
+    ) -> (String, Device) {
         let (label, device, _) = self.prompt_glyph(action);
         (label, device)
     }
@@ -714,13 +722,13 @@ impl ScreenInput {
     pub(crate) fn show_touch(&mut self) {
         if !self.touch.visible {
             self.touch.visible = true;
-            self.device = super::pad::Device::Touch;
+            self.device = Device::Touch;
         }
     }
 
     pub(crate) fn touch_down(&mut self, id: u64, pos: [f32; 2]) {
         self.physical = true;
-        self.device = super::pad::Device::Touch;
+        self.device = Device::Touch;
         let accepts = self.accepts_play_presses();
         self.touch.down(id, pos, self.epoch, accepts);
     }
@@ -776,7 +784,7 @@ impl ScreenInput {
             if dx.is_finite() {
                 self.look_raw += f64::from(dx * 0.15);
                 if dx != 0.0 || (dy != 0.0 && self.aim_holds_mouse()) {
-                    self.device = super::pad::Device::Keys;
+                    self.device = Device::Keys;
                 }
             }
         }
@@ -814,7 +822,7 @@ fn look_sources(bindings: &[&str]) -> (bool, u8) {
     let mut mouse = false;
     let mut axes = 0_u8;
     for binding in bindings {
-        if let Some(pad) = super::pad::Pad::parse(binding) {
+        if let Some(pad) = Pad::parse(binding) {
             let axis = match pad.name() {
                 "LEFT_STICK" => Some(0),
                 "RIGHT_STICK" => Some(2),
@@ -824,8 +832,8 @@ fn look_sources(bindings: &[&str]) -> (bool, u8) {
                 axes |= 1 << axis;
             }
         } else if matches!(
-            super::pad::source_device(binding),
-            Some(super::pad::Device::Keys | super::pad::Device::Touch)
+            pad::source_device(binding),
+            Some(Device::Keys | Device::Touch)
         ) {
             mouse = true;
         }
@@ -833,7 +841,7 @@ fn look_sources(bindings: &[&str]) -> (bool, u8) {
     (mouse, axes)
 }
 
-fn look_degrees(look: &super::pad::LookSetting, raw: f64) -> f64 {
+fn look_degrees(look: &LookSetting, raw: f64) -> f64 {
     let (base, anchor) = look.base.unwrap_or((0.0, 0.0));
     let sign = if look.invert_x { -1.0 } else { 1.0 };
     base + (raw - anchor) * look.sensitivity * sign
@@ -883,14 +891,14 @@ impl<'a> Devices<'a> {
             self.touch_button(label)
         } else if super::touch::is_touch_call(binding, "tap") {
             self.touch_tap()
-        } else if let Some(pad) = super::pad::Pad::parse(binding) {
+        } else if let Some(pad) = Pad::parse(binding) {
             self.pad_button(pad)
         } else {
             self.key(button_key(binding))
         }
     }
 
-    fn pad_button(&self, pad: super::pad::Pad) -> ButtonSample {
+    fn pad_button(&self, pad: Pad) -> ButtonSample {
         #[cfg(feature = "dev")]
         self.note_pad(pad);
         pad.button().map_or_else(ButtonSample::default, |button| {
@@ -899,7 +907,7 @@ impl<'a> Devices<'a> {
     }
 
     #[cfg(feature = "dev")]
-    fn note_pad(&self, pad: super::pad::Pad) {
+    fn note_pad(&self, pad: Pad) {
         if self.local && self.active() {
             self.screen.reads.note_pad(pad);
         }
@@ -964,7 +972,7 @@ impl<'a> Devices<'a> {
     }
 
     /// A pad control read as one axis: a stick's axis, a trigger's travel or the D-pad's direction.
-    fn pad_axis(&self, pad: super::pad::Pad) -> Num {
+    fn pad_axis(&self, pad: Pad) -> Num {
         if !self.active() {
             return Num::ZERO;
         }
@@ -979,7 +987,7 @@ impl<'a> Devices<'a> {
     }
 
     /// A pad control read as a stick.
-    fn pad_stick(&self, pad: super::pad::Pad) -> crate::Vec2 {
+    fn pad_stick(&self, pad: Pad) -> crate::Vec2 {
         if !self.active() {
             return crate::Vec2::ZERO;
         }
@@ -1029,7 +1037,7 @@ impl<'a> Devices<'a> {
 }
 
 impl DeviceSource for ScreenInput {
-    fn device(&self) -> super::pad::Device {
+    fn device(&self) -> Device {
         self.device
     }
     fn sample_context(&self, required: Option<InputContext>) -> (InputContext, bool) {
@@ -1038,7 +1046,7 @@ impl DeviceSource for ScreenInput {
     fn bindings(
         &self,
         map: &'static str,
-        fields: &'static [super::pad::FieldBinding],
+        fields: &'static [FieldBinding],
         name: &'static str,
         bindings: &[&str],
         sample: &mut dyn FnMut(&Field<'_>),
@@ -1056,7 +1064,7 @@ impl DeviceSource for ScreenInput {
             });
             return;
         }
-        let key = super::pad::field_key(map, name);
+        let key = field_key(map, name);
         if let Some(sources) = remap.binding(&key) {
             let sources: Vec<String> = sources.to_vec();
             drop(remap);
@@ -1117,7 +1125,7 @@ impl DeviceSource for ScreenInput {
         let input = Devices::new(self, read);
         let mut value = Num::ZERO;
         for binding in field.bindings {
-            let pad = super::pad::Pad::parse(binding);
+            let pad = Pad::parse(binding);
             value = value.max(match pad {
                 Some(pad) if pad.axis().is_some() => input.pad_axis(pad),
                 _ if input.button(binding).held => Num::ONE,
@@ -1138,7 +1146,7 @@ impl DeviceSource for ScreenInput {
                 value += input.touch_drag_x();
                 continue;
             }
-            if let Some(pad) = super::pad::Pad::parse(binding) {
+            if let Some(pad) = Pad::parse(binding) {
                 value += input.pad_axis(pad);
                 continue;
             }
@@ -1157,7 +1165,7 @@ impl DeviceSource for ScreenInput {
                 value += input.touch_stick();
                 continue;
             }
-            if let Some(pad) = super::pad::Pad::parse(binding) {
+            if let Some(pad) = Pad::parse(binding) {
                 value += input.pad_stick(pad);
                 continue;
             }
@@ -1202,7 +1210,7 @@ pub(super) type HandlerTrace = std::sync::Mutex<Vec<serde_json::Value>>;
 /// ```
 pub struct MyInput<'a, A>(
     &'a A,
-    super::pad::Device,
+    Device,
     #[cfg(feature = "dev")] Option<&'a HandlerTrace>,
 );
 
@@ -1214,7 +1222,7 @@ impl<A> MyInput<'_, A> {
     /// #[derive(LocalActions)] struct Menu { #[bind(Key::Escape)] close: Button }
     /// fn on_pad(menu: MyInput<Menu>) -> bool { menu.device() == Device::Pad }
     /// ```
-    pub fn device(&self) -> super::pad::Device {
+    pub fn device(&self) -> Device {
         self.1
     }
 }
@@ -1237,7 +1245,7 @@ impl<A> Deref for MyInput<'_, A> {
 impl<'a, A> MyInput<'a, A> {
     pub(super) fn from_sample(
         sample: &'a A,
-        device: super::pad::Device,
+        device: Device,
         #[cfg(feature = "dev")] trace: Option<&'a HandlerTrace>,
     ) -> Self {
         Self(

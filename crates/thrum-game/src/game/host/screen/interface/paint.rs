@@ -5,7 +5,7 @@ use std::sync::Arc;
 use thrum_ui::{Mark, PaintClip, PaintList, Plate, SpriteRow};
 
 #[cfg(feature = "dev")]
-use super::Identity;
+use super::nodes::Identity;
 use super::{
     art::{Art, PAGE},
     layout::{Clip, Draw, Item, Shown},

@@ -338,7 +338,7 @@ fn sampling(
 
 use crate::{
     __derive::PadReading,
-    frame::pad::{BUTTONS, PadIntent, button_intent},
+    input::pad::{BUTTONS, PadIntent, button_intent},
 };
 
 /// A shell reports the entire pad at once. Attribute only changed controls,

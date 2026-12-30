@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use super::{Error, MOST_TICKS, Result, TestGame};
 use crate::{
-    __derive::PadReading,
     Key, Pad,
     frame::{
         pad::{Device, PadId, PadIntent},
@@ -20,6 +19,7 @@ use crate::{
         observation::{Contact, ScreenEvent as Raw},
         seating::{At, Person, Told},
     },
+    input::pad::PadReading,
 };
 
 /// The most pictures an act may wait for the game to take in what it asked for.
@@ -130,7 +130,7 @@ fn key(name: &str) -> Result<Key> {
 }
 
 fn button(name: &str) -> Result<Pad> {
-    let buttons = crate::frame::pad::BUTTONS;
+    let buttons = crate::input::pad::BUTTONS;
     let asked = name.trim().replace([' ', '-'], "_");
     let found = buttons
         .into_iter()

@@ -12,7 +12,7 @@ use thrum_core::{
     sim::{RuleBarrier, WorldRead, WorldTxn},
 };
 
-use super::{Body2d, motion::Rigid};
+use super::{body::Body2d, motion::Rigid};
 use crate::{
     Collider2d, Data, Entity, Error, Result,
     data::Stored,

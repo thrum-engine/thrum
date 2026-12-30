@@ -10,7 +10,7 @@ use crate::presentation::driver::finish_sound;
 use crate::run::events::at_the_end;
 use crate::{
     Frame,
-    frame::{FrameCallback, Picture, menu::Offered},
+    frame::{FrameCallback, Picture, menu::offer::Offered},
 };
 
 impl Presentation {

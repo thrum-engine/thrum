@@ -2,8 +2,7 @@
 
 use thrum_render::runtime::FrameError;
 
-use super::TestGame;
-use crate::Error;
+use crate::{Error, TestGame};
 
 /// Go on without what failed. A game that its maker's tools are attached to waits at its last tick
 /// for a correction. Any other ends, and says why.

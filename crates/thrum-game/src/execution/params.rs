@@ -3,13 +3,13 @@ use std::any::TypeId;
 use thrum_core::sim::{Executor, WorldRead, WorldTxn};
 
 use crate::{
-    Data, Entity, Error, Event, Num, Result, Tick,
-    names::type_name,
-    runtime::{Candidate, LiveDirectory},
-    space::path::Writer,
+    Data, Entity, Error, Event, Num, Result, Tick, ids::LiveDirectory, names::type_name,
+    runtime::attempt::Candidate, space::path::Writer,
 };
 
-use super::access::{Bindings, Exclusive, Kind, Loans, Parameter, Signature, character_only};
+use crate::rule::access::{
+    Bindings, Column, Exclusive, Kind, Loans, Parameter, Signature, character_only,
+};
 
 /// The parameter declarations collected by the SDK for a rule.
 /// ```
@@ -25,7 +25,7 @@ impl ParameterList {
     pub(crate) fn character<T: Data>(&mut self, name: &str, write: bool) {
         self.0.0.push(Parameter::Character(
             name.to_owned(),
-            super::access::Column::of::<T>(),
+            Column::of::<T>(),
             write,
         ));
     }
@@ -130,8 +130,8 @@ pub struct ReadContext<'a> {
     #[cfg(feature = "multiplayer")]
     pub(crate) controller: Option<&'a crate::definition::column::controller::Columns>,
     #[cfg(feature = "multiplayer")]
-    pub(crate) controller_resources: Option<&'a crate::runtime::Resources>,
-    pub(crate) columns: &'a [super::access::Column],
+    pub(crate) controller_resources: Option<&'a crate::definition::resources::Resources>,
+    pub(crate) columns: &'a [Column],
     pub(crate) bindings: &'a Bindings,
     pub(crate) entities: &'a LiveDirectory,
     pub(crate) executor: Executor,
@@ -217,10 +217,10 @@ pub struct Context<'a, 'w> {
     #[cfg(feature = "multiplayer")]
     pub(crate) controller: Option<&'a mut crate::definition::column::controller::Columns>,
     #[cfg(feature = "multiplayer")]
-    pub(crate) controller_resources: Option<&'a crate::runtime::Resources>,
+    pub(crate) controller_resources: Option<&'a crate::definition::resources::Resources>,
     pub(crate) bindings: &'a Bindings,
     pub(crate) candidate: &'a mut Candidate,
-    pub(crate) columns: &'a [super::access::Column],
+    pub(crate) columns: &'a [Column],
     pub(crate) changes: &'a mut crate::run::edits::Changes,
     pub(crate) name: &'a str,
 }
@@ -681,7 +681,7 @@ fn resource_now<T: Data>(context: &ReadContext<'_>) -> Option<std::sync::Arc<T>>
     let value = value.or_else(|| {
         context
             .controller_resources
-            .and_then(crate::runtime::Resources::shared::<T>)
+            .and_then(crate::definition::resources::Resources::shared::<T>)
     });
     value
 }

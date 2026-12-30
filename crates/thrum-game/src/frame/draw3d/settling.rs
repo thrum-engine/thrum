@@ -4,8 +4,8 @@ use super::roof;
 use crate::{
     Seconds, Spot3d,
     frame::{
-        EventRing,
         camera3d::View,
+        events::EventRing,
         particle::EffectSpec,
         sight::{Shapes, Sight},
         spot::{Spot, Spotted},

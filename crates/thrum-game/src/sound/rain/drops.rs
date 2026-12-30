@@ -8,7 +8,8 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use thrum_audio::{SAMPLE_RATE, sound_header};
 
-use super::{super::output::Product, RainOn};
+use super::super::output::Product;
+use crate::definition::rain::RainOn;
 
 const RATE: f32 = SAMPLE_RATE as f32;
 /// The seconds a loop lasts, and those in which its end passes into its beginning.

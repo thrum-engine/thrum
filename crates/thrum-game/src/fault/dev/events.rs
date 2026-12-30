@@ -128,6 +128,10 @@ pub(in crate::fault) struct Record {
     pub(super) watch: PageWatch,
 }
 
+pub(crate) fn here() -> (Option<At>, u64) {
+    current(|event| event.here)
+}
+
 /// Make a copy of the facts needed for an event before any formatting,
 /// code of the game, OS operation or second diagnostic can run.
 pub(in crate::fault) fn current<T: Default>(read: impl FnOnce(&mut Record) -> T) -> T {

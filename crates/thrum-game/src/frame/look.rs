@@ -1,5 +1,3 @@
-pub(crate) use crate::ids::hash::IdentityHasher;
-
 use super::dressing::Flashes;
 
 use crate::{Entity, Vec2, ids::location::Made};

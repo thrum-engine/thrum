@@ -1,5 +1,5 @@
 //! One controller's prediction history. Its samples never keep the match alive.
-use super::{ScreenEmissions, emissions};
+use super::emissions::{self, ScreenEmissions};
 use crate::{
     Entity, Player,
     definition::column::controller::Columns,

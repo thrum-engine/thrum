@@ -3,6 +3,7 @@
 //! Every question is a pixel of the next picture. The renderer answers it a few pictures later, and
 //! the host then says what the things there are to the game. Nothing here moves until somebody asks.
 
+use crate::observation::profile::Instant;
 use std::collections::VecDeque;
 
 use serde_json::{Value, json};
@@ -87,7 +88,7 @@ pub(crate) struct Pointing<T> {
     /// The subscription for which the person's pointer picks things and does not play.
     on: Option<u64>,
     /// When the words of a tool came up.
-    said: Option<super::Instant>,
+    said: Option<Instant>,
     pointer: Option<[u32; 2]>,
     pressed: bool,
     /// Pictures since the person's pointer was last asked about.
@@ -252,7 +253,7 @@ impl<T: PartialEq> Pointing<T> {
             // Words have no thing to wait for.
             placed: true,
         });
-        self.said = Some(super::Instant::now());
+        self.said = Some(Instant::now());
     }
 
     /// Take away words that have been read by now.

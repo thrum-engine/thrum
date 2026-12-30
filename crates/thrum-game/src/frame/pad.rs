@@ -3,24 +3,23 @@
 use super::input::{Look, ScreenActions, ScreenInput};
 use crate::{Action, Aim};
 
-mod state;
+pub(super) mod state;
 #[cfg(all(
     feature = "dev",
     thrum_ui,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 pub(crate) use crate::input::remap::clear_pulses;
-pub(crate) use crate::input::remap::{LookSetting, Remap, take_rumble};
+pub(crate) use crate::input::remap::{LookSetting, take_rumble};
 pub(crate) use crate::input::{
     bindings::field_key,
     device::field_of,
-    pad::{AXES, BUTTONS, PadIntent, button_intent, source_device, source_label},
+    pad::{AXES, PadIntent, source_device, source_label},
 };
 pub use crate::input::{
     bindings::{Device, FieldBinding},
     pad::{Binding, Pad, PadId, PadReading, RumblePulse},
 };
-pub(crate) use state::PadState;
 
 /// A player's bindings on this screen: what remaps an action, what a prompt shows, and how a look turns.
 ///

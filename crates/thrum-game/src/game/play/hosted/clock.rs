@@ -9,6 +9,11 @@ use thrum_core::{
 };
 use thrum_render::{extract::SourceTick, runtime::FrameError};
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(super) use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+pub(super) use web_time::Instant;
+
 pub(super) struct Clock {
     ticks: TickClock,
     host_paused: bool,

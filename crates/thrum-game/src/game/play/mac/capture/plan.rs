@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use thrum_app::PointerEvent;
 
-use super::super::super::hosted::DeviceEvent;
+use super::super::super::hosted::input::DeviceEvent;
 use crate::Key;
 
 /// How long a key or a button is down when a script doesn't say.

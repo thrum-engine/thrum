@@ -1,5 +1,11 @@
-use super::{Error, Raw, Result};
-use crate::{Key, Pad, game::observation::Contact};
+use crate::{
+    Error, Key, Pad, Result, TestGame,
+    game::{
+        observation::{Contact, Observation, ScreenEvent as Raw},
+        recording::trace::incompatible,
+    },
+    run::input::TickInputs,
+};
 
 pub(super) fn bad() -> Error {
     Error::refused(
@@ -12,7 +18,7 @@ pub(super) fn bad() -> Error {
 
 pub(super) fn select<'a>(
     probe: &'a [Raw],
-    recorded: &'a [super::Observation],
+    recorded: &'a [Observation],
     mut held: u16,
 ) -> Option<&'a Raw> {
     if let Raw::Pad { buttons, .. } = &probe[0] {
@@ -123,9 +129,9 @@ pub(super) fn same_contact(first: &Raw, next: &Raw) -> bool {
 // Keep direct TestGame commands, edits and earlier screen input. Solo input
 // admission appends the first fresh outbox message after direct commands.
 pub(super) fn replace_outputs(
-    game: &mut super::TestGame,
-    input: &mut super::TickInputs,
-    events: &[super::Observation],
+    game: &mut TestGame,
+    input: &mut TickInputs,
+    events: &[Observation],
 ) -> Result<usize> {
     let mut queued = game
         .screens
@@ -167,17 +173,13 @@ pub(super) fn replace_outputs(
         // the end first. A recording can come from an untrusted file.
         if !replies.is_empty() {
             if replies.end > input.replies.len() {
-                return Err(super::incompatible());
+                return Err(incompatible());
             }
             input.replies.drain(replies.clone());
         }
     }
     if let Some(seat) = queued
-        && input
-            .frames
-            .get(seat)
-            .ok_or_else(super::incompatible)?
-            .fresh()
+        && input.frames.get(seat).ok_or_else(incompatible)?.fresh()
         && input
             .commands
             .last()

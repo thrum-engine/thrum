@@ -1,5 +1,8 @@
 //! Whoever watches a play that was sent takes the game over where it ends.
-use super::{DeviceEvent, FrameError, PointerEvent, TestGame};
+use super::input::DeviceEvent;
+use crate::TestGame;
+use thrum_app::PointerEvent;
+use thrum_render::runtime::FrameError;
 
 pub(super) const ENDS: &str =
     "The play that was sent ends here. Press any key, button or finger to play on from it.";

@@ -93,7 +93,7 @@ mod geometry {
             high: [f32; 3],
         ) -> Self {
             let mut asset = Self::new(name, low, high);
-            asset.name = Name::linked(super::schema_id(name, &[]), source);
+            asset.name = Name::linked(crate::data::schema_id(name, &[]), source);
             asset
         }
 

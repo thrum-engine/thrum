@@ -4,12 +4,13 @@ use thrum_network::session::{ClientState, Host, PlayerToken, Refusal, Settings, 
 use thrum_transport::memory::{Conditioner, Memory};
 
 use super::{
-    Game, Result, drive,
+    drive,
     guesses::Cost,
     world::{MatchWorld, Role},
 };
 use crate::{
-    ContentType, Error, Num, Resource, SaveType, SceneType, Seconds, Slot, TestGame, TestSetup,
+    ContentType, Error, Game, Num, Resource, Result, SaveType, SceneType, Seconds, Slot, TestGame,
+    TestSetup,
     input::frame::session::{Sample, Wire},
     runtime::ValueRef,
 };

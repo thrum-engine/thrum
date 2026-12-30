@@ -183,7 +183,7 @@ impl Zooms {
         dt: f32,
         context: InputContext,
         remap: &Remap,
-        pad: &super::pad::PadState,
+        pad: &super::pad::state::PadState,
         held: impl Fn(Key) -> bool,
     ) {
         if self.zooms.is_empty() || !dt.is_finite() || dt <= 0.0 {
@@ -199,7 +199,11 @@ impl Zooms {
     }
 
     /// How far the pair of keys or the axis of a pad that a binding names is held over.
-    fn pushed(binding: &str, pad_state: &super::pad::PadState, held: &impl Fn(Key) -> bool) -> f64 {
+    fn pushed(
+        binding: &str,
+        pad_state: &super::pad::state::PadState,
+        held: &impl Fn(Key) -> bool,
+    ) -> f64 {
         if let Some(pad) = Pad::parse(binding) {
             return f64::from(match pad.name() {
                 "DPAD_X" => pad_state.dpad()[0],

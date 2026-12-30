@@ -6,7 +6,8 @@ use std::{
 use thrum_app::offscreen::{Offscreen, open_device};
 use thrum_render::capabilities::{DeviceContext, OpenedDevice};
 
-use super::{LiveHost, output::at_density};
+use super::super::hosted::live::LiveHost;
+use super::output::at_density;
 
 /// Frames in which a still picture settles.
 const REFINED: u32 = 96;

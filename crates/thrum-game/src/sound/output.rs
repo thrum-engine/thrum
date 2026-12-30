@@ -260,7 +260,7 @@ impl Output {
     }
 
     /// Whether a sound can start in this picture.
-    pub(super) fn has(&self, sound: super::SoundAsset) -> bool {
+    pub(super) fn has(&self, sound: crate::definition::picture::SoundAsset) -> bool {
         self.sounds.contains_key(&sound.id)
     }
 

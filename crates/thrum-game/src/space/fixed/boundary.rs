@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use thrum_sim2d::{FixedCollision, QueryError, Shape};
 
-use crate::{Num, Vec2, space::planar, vec2};
+use crate::{Num, Vec2, space::coordinates::planar, vec2};
 
 use super::geometry::{Fixed, rect_of};
 

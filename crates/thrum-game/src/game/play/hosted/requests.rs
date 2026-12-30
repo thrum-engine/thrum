@@ -1,6 +1,7 @@
 //! Answer tool requests against the current frame. The draw takes place
 //! only when its assets and overlay are ready.
-use super::{DevFrames, SceneState, TestGame, loading::Loading, overlay::Overlay};
+use super::{loading::Loading, overlay::Overlay, report::DevFrames, scene_state::SceneState};
+use crate::TestGame;
 use thrum_render::runtime::FrameError;
 
 /// Send the picture that is ready, answer what can be answered now, and note the picture that is

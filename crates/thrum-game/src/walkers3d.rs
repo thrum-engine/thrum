@@ -20,7 +20,7 @@ use crate::{
 };
 
 mod actor;
-mod ground;
+pub(crate) mod ground;
 mod held;
 mod notice;
 mod rows;
@@ -38,7 +38,6 @@ pub use crate::execution::workers::Workers;
 pub(crate) use actor::unstepped;
 pub use actor::{Going, Walker3d};
 pub use ground::WalkersGround3d;
-pub(crate) use ground::{GroundWork, NavCache};
 pub use senses::Senses3d;
 pub use target::{Goal3d, Noticed3d};
 pub use walkable::{Walkable3d, WalkableLoan};

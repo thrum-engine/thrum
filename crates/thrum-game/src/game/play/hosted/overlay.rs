@@ -15,7 +15,7 @@ use thrum_nav::OverlayPolygon;
 use thrum_nav_overlay::{NavOverlay, OverlayFeed, OverlayLayers, OverlaySolid, OverlayStyle};
 use thrum_render::{contribution::FeatureEntry, extract::SourceTick};
 
-use super::DevFrames;
+use super::report::DevFrames;
 use crate::{
     TestGame,
     dev::{Connection, Layers},

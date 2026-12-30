@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::SoundAsset;
+use crate::definition::picture::SoundAsset;
 
 /// Why a sound that was played was not heard.
 ///

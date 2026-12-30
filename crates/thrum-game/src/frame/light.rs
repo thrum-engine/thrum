@@ -19,8 +19,8 @@ use std::{
 
 use thrum_core::{Handle, sim::PublicationPage};
 
-use super::look::IdentityHasher;
 use crate::Color;
+use crate::ids::hash::IdentityHasher;
 use crate::{
     Entity, Light2d, Lighting2d, Num, Vec2, ids::location::Made, run::members::PublishedMembers,
 };

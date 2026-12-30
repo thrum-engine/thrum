@@ -11,7 +11,7 @@ use crate::{
         observation::{Observation, ScreenEvent as Raw},
         recording::{
             Playback,
-            trace::{Ready, Session, Stopped, changes, incompatible, invalid_tick},
+            trace::{Ready, Session, Stopped, changes, invalid_tick},
         },
     },
     run::input::TickInputs,

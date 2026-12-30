@@ -3,8 +3,9 @@ use std::collections::HashMap;
 
 use glam::Vec3 as Point;
 
-use super::{camera3d::View, particle::EffectSprite};
+use super::camera3d::View;
 use crate::data::schema_id;
+use thrum_schema::effect::EffectSprite;
 
 /// How tall the frames and clips of a game's sheets are, by the names that code gives them. The size of
 /// a sprite in a 3D picture is its width alone, and what is not known here is drawn square.

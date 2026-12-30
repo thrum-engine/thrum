@@ -18,15 +18,15 @@ use crate::{Error, error::Diagnostic, ids::location::Made};
 #[cfg(feature = "dev")]
 pub(crate) use dev::events::Diagnostics;
 #[cfg(all(feature = "dev", any(test, all(thrum_play, target_arch = "wasm32"))))]
-pub(crate) use dev::here;
+pub(crate) use dev::events::here;
 #[cfg(feature = "dev")]
-pub(crate) use dev::{Hand, hand, refused};
+pub(crate) use dev::{Hand, hand};
 
 #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
 pub(crate) use dev::{attempt, watch::Hang};
 
 #[cfg(feature = "dev")]
-mod dev;
+pub(crate) mod dev;
 #[cfg(feature = "dev")]
 pub(crate) mod said;
 #[cfg(feature = "dev")]

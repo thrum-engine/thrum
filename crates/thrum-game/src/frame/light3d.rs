@@ -6,9 +6,10 @@ use std::{collections::HashMap, hash::BuildHasherDefault};
 
 use thrum_core::{Handle, sim::PublicationPage};
 
-use super::{look::IdentityHasher, standing::Stood};
+use super::standing::Stood;
 use crate::Color;
 use crate::definition::model::Solid;
+use crate::ids::hash::IdentityHasher;
 use crate::{
     Entity, Light3d, Model, Num, Transform3d,
     data::Stored,

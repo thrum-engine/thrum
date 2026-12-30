@@ -10,7 +10,7 @@ use std::{collections::VecDeque, time::Duration};
 use serde_json::{Value, json};
 use thrum_core::noted::{self, Noted, Work};
 
-use super::Instant;
+use crate::observation::profile::Instant;
 
 /// How far back the pictures go, in milliseconds.
 const KEPT: u32 = 300_000;

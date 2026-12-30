@@ -1,6 +1,7 @@
 //! Who sits at this machine, as a frame function sees it, and the card that asks.
-mod choices;
-pub(crate) use choices::{Seats, Wish};
+pub(super) mod choices;
+use choices::Seats;
+pub(crate) use choices::Wish;
 
 use crate::{Pad, Player, Result, Ui, game::seating::At};
 

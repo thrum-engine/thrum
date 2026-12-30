@@ -9,8 +9,8 @@ use thrum_render::products::CookedSource;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::HtmlCanvasElement;
 
-use super::{Game, hosted::live::LiveHost};
-use crate::{Error, Result, save::browser_keys::Preference};
+use super::hosted::live::LiveHost;
+use crate::{Error, Game, Result, save::browser_keys::Preference};
 
 #[cfg(all(thrum_ui, feature = "multiplayer"))]
 pub(super) mod clipboard;
@@ -531,7 +531,7 @@ fn publish(window: &web_sys::Window, canvas: &HtmlCanvasElement, page: PageGame<
             .borrow()
             .game
             .input()
-            .push(super::hosted::DeviceEvent::Rewind(ticks as usize));
+            .push(super::hosted::input::DeviceEvent::Rewind(ticks as usize));
     });
     set(&api, "rewind", &rewind.into_js_value());
     let state = Rc::clone(&page);
@@ -819,8 +819,8 @@ fn number(value: &JsValue, key: &str) -> f32 {
         .unwrap_or_default() as f32
 }
 
-fn read_gamepad(pad: &JsValue) -> crate::__derive::PadReading {
-    let mut reading = crate::__derive::PadReading {
+fn read_gamepad(pad: &JsValue) -> crate::input::pad::PadReading {
+    let mut reading = crate::input::pad::PadReading {
         connected: true,
         ..Default::default()
     };
@@ -849,8 +849,8 @@ fn read_gamepad(pad: &JsValue) -> crate::__derive::PadReading {
     reading
 }
 
-impl super::hosted::PadRoute for WebPad {
-    fn read(&mut self) -> Vec<(crate::PadId, crate::__derive::PadReading)> {
+impl super::hosted::input::PadRoute for WebPad {
+    fn read(&mut self) -> Vec<(crate::PadId, crate::input::pad::PadReading)> {
         let list = gamepads().unwrap_or_default();
         let here: Vec<_> = (0..list.length())
             .map(|index| (index, list.get(index)))

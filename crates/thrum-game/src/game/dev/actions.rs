@@ -2,8 +2,8 @@
 use serde_json::Value;
 
 #[cfg(feature = "multiplayer")]
-use super::Access;
-use crate::__derive::BoundField as _;
+use crate::game::session::network::Access;
+use crate::input::device::BoundField as _;
 use crate::{
     Error, InputContext, Player, Result, TestGame,
     dev::{self, ActionEdit, LinkedAction},

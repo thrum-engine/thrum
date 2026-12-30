@@ -284,7 +284,7 @@ impl FrameDriver<'_> {
                     &self.definition.program().content,
                     &self.definition.program().prefabs,
                 ),
-                offered: crate::frame::menu::Offered {
+                offered: crate::frame::menu::offer::Offered {
                     local: inputs.local_settings(),
                     shared: self.definition.shared_settings(),
                     world_is_theirs,

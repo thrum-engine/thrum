@@ -39,7 +39,7 @@ pub(crate) mod window;
 pub(crate) mod zoom;
 pub use crate::definition::pose::{Pose2d, Pose3d};
 pub use input::{InputContext, MyInput, Pointer, PointerCapture};
-pub use menu::{Accessibility, Holding, TextSize};
+pub use menu::comfort::{Accessibility, Holding, TextSize};
 pub use pad::{Binding, Bindings, Device, Pad, PadId, Rumble, RumblePulse};
 pub use ui::{
     Align, ButtonView, Modal, Panel, PromptView, ShownText, Size, Skin, Style, TextView, Theme, Ui,
@@ -363,7 +363,7 @@ pub struct FrameContext<'a> {
     #[cfg(feature = "multiplayer")]
     pub(crate) requests: &'a crate::game::multiplayer::screen::SessionRequests,
     interface: &'a RefCell<ui::Interface>,
-    offered: menu::Offered<'a>,
+    offered: menu::offer::Offered<'a>,
     /// Whether the scene has a [`PauseMenu`](crate::PauseMenu).
     has_menu: bool,
     asked_options: &'a RefCell<Vec<crate::data::value::ValueRef>>,
@@ -376,7 +376,7 @@ pub struct FrameContext<'a> {
     #[cfg(feature = "multiplayer")]
     pub(crate) match_saves: &'a crate::save::params::ScreenSaveAccess,
     pub(crate) input: &'a input::ScreenInput,
-    seats: &'a seats::Seats,
+    seats: &'a seats::choices::Seats,
     pub(crate) looks: &'a RefCell<look::Looks>,
     pub(crate) speaker: &'a RefCell<crate::sound::Speaker>,
 }
@@ -402,7 +402,7 @@ pub(crate) struct Picture<'a> {
         &'a crate::content::Catalog,
         &'a crate::prefab::Catalog,
     ),
-    pub(crate) offered: menu::Offered<'a>,
+    pub(crate) offered: menu::offer::Offered<'a>,
 }
 
 #[doc(hidden)]
@@ -1088,7 +1088,7 @@ pub(crate) struct ViewerScreen {
     values: Values,
     pub(crate) input: input::ScreenInput,
     /// Who sits at this machine, and the devices each has.
-    pub(crate) seats: seats::Seats,
+    pub(crate) seats: seats::choices::Seats,
     pub(crate) looks: RefCell<look::Looks>,
     places: standing::Kept,
     pub(crate) speaker: RefCell<crate::sound::Speaker>,

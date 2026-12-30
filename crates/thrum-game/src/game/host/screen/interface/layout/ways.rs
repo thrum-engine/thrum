@@ -1,5 +1,5 @@
 //! Remove scrolling from a layout before choosing its focus.
-use super::Band;
+use super::boxes::Band;
 
 use crate::game::host::screen::focus::Stand;
 

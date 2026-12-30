@@ -20,7 +20,7 @@ use thrum_render::{
     synthetic::{NativeOutcome, RenderScale},
 };
 
-use super::LiveHost;
+use super::super::hosted::live::LiveHost;
 
 type Failure = Box<dyn std::error::Error>;
 

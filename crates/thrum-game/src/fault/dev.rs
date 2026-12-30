@@ -8,7 +8,7 @@ use std::{
 };
 
 pub(super) mod events;
-use events::{Diagnostics, Panic, Scope, current};
+use events::{Diagnostics, Panic, Scope, current, here};
 
 use thrum_link::pulse;
 
@@ -39,10 +39,6 @@ fn hook() {
 pub(super) fn invocation(owner: &Diagnostics, at: At) -> Scope {
     hook();
     owner.invocation(at)
-}
-
-pub(crate) fn here() -> (Option<At>, u64) {
-    current(|event| event.here)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

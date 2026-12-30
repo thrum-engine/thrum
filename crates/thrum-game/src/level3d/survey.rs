@@ -6,7 +6,7 @@
 use std::{cmp::Reverse, collections::BinaryHeap};
 
 use super::{
-    Terrain,
+    terrain::Terrain,
     water::{GroundPoint, Kind, Water},
 };
 use crate::{Error, Num};

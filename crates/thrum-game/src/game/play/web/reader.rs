@@ -1,6 +1,6 @@
 //! What the screen says, as elements of the page: for a reader, and for the system's own keyboard.
 
-use std::time::Duration;
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use js_sys::Function;
 use serde_json::json;
@@ -8,8 +8,8 @@ use thrum_ui::{Ask, Event, Spoken, SpokenRole};
 use wasm_bindgen::{JsCast as _, closure::Closure, prelude::wasm_bindgen};
 use web_sys::HtmlCanvasElement;
 
-use super::{LiveHost, PageGame, Rc, RefCell};
-use thrum_app::Game as _;
+use super::super::hosted::live::LiveHost;
+use thrum_app::{Game as _, web::PageGame};
 
 #[wasm_bindgen(module = "/src/game/play/web/reader.js")]
 extern "C" {

@@ -4,7 +4,7 @@ use thrum_render::sprite::{EmbeddedSheet, SpriteRect, SpriteRow, SpriteScene};
 
 use crate::{Camera2d, Shape2d, Transform2d, definition::picture::Shape};
 
-use super::sprite_pose;
+use super::super::hosted_assets::{AssetReader, sprite_pose};
 
 pub(super) fn shape_row(shape: Shape2d, at: Transform2d) -> SpriteRow {
     let pose = sprite_pose(at);
@@ -135,7 +135,7 @@ fn shape_sheet() -> EmbeddedSheet {
 }
 
 pub(super) fn push_particles(
-    assets: &super::AssetReader,
+    assets: &AssetReader,
     looks: &crate::frame::look::Looks,
     rows: &mut Vec<SpriteRow>,
 ) {

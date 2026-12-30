@@ -5,9 +5,12 @@ use thrum_core::{
 };
 use thrum_network::session::{Host, RosterEvents, SLOTS, Settings, World};
 
-use super::Result;
 use crate::{
-    Error, TestGame,
+    Error, Result, TestGame,
+    game::multiplayer::{
+        Multiplayer,
+        prediction::{ControllerRules, Presentation},
+    },
     input::frame::session::{HostOrders, Sample, Wire},
     runtime::AuthorityState,
 };
@@ -27,7 +30,7 @@ pub(super) struct MatchWorld {
     pub(super) game: TestGame,
     pub(super) identity: RuleSetIdentity,
     pub(super) limit: usize,
-    pub(super) controller_rules: Option<std::sync::Arc<super::prediction::ControllerRules>>,
+    pub(super) controller_rules: Option<std::sync::Arc<ControllerRules>>,
     pub(super) host_orders: HostOrders,
     profile_send: Option<ProfileSend>,
     pub(super) guesses: super::guesses::Guesses,
@@ -82,7 +85,7 @@ impl MatchWorld {
             .game
             .definition
             .multiplayer()
-            .map_or(1, super::Multiplayer::seat_limit);
+            .map_or(1, Multiplayer::seat_limit);
         settings.tick_us = own.tick_us;
         settings.grace = own.grace;
         let seed = self.game.session.world().state().random.seed;
@@ -112,7 +115,7 @@ impl MatchWorld {
             .as_ref()
             .and_then(|rules| rules.waits().cloned());
         let controller_rules = controller_rules
-            .filter(super::prediction::ControllerRules::enabled)
+            .filter(ControllerRules::enabled)
             .map(std::sync::Arc::new);
         let mut world = Self {
             game,
@@ -250,8 +253,7 @@ impl TestGame {
         self.screens.active_mut().discard_branch_requests();
         self.screens.active_mut().primary_mut().last_page = None;
         self.screens.active_mut().primary_mut().reset_pose_cuts();
-        self.screens.active_mut().primary_mut().prediction =
-            super::prediction::Presentation::default();
+        self.screens.active_mut().primary_mut().prediction = Presentation::default();
         self.screens
             .active_mut()
             .primary_mut()

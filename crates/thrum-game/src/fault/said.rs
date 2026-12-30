@@ -91,7 +91,7 @@ pub(crate) fn once(of: Entity, text: fmt::Arguments<'_>) {
 }
 
 /// A call ended. Say how much of what it said was left out.
-pub(super) fn ended(at: super::At) {
+pub(super) fn ended(at: super::report::At) {
     let counted = events::current(|event| {
         if !event.counts.spoke.swap(false, Ordering::AcqRel) {
             return None;

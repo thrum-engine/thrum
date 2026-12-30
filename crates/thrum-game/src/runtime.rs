@@ -13,12 +13,14 @@ use thrum_core::{
     },
 };
 
+pub(crate) mod attempt;
 mod candidate;
 mod publication;
 mod state;
+pub(crate) use attempt::Candidate;
 #[cfg(feature = "multiplayer")]
 pub(crate) use candidate::EmissionRange;
-pub(crate) use candidate::{Candidate, collect_entities};
+pub(crate) use candidate::collect_entities;
 use publication::ContextPool;
 pub(crate) use publication::{PublishedContext, PublishedWorld};
 pub(crate) use state::{

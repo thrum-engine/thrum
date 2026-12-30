@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use super::Instant;
+use super::clock::Instant;
 use serde_json::{Value, json};
 use thrum_core::sim::PublicationPage;
 use thrum_render::{

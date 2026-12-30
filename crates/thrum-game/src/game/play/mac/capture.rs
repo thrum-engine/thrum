@@ -12,11 +12,12 @@ use thrum_render::capabilities::OpenedDevice;
 
 use crate::Key;
 
-use super::super::hosted::{DeviceEvent, ScreenEdits};
-use super::{
-    LiveHost,
-    output::{settle, wait_frames},
+use super::super::hosted::{
+    ScreenEdits,
+    input::{DeviceEvent, SharedInput},
+    live::LiveHost,
 };
+use super::output::{settle, wait_frames};
 use plan::{CapturePlan, Cue};
 
 #[cfg(all(test, feature = "dev", feature = "sound"))]
@@ -30,7 +31,7 @@ impl CapturePlan {
         &mut self,
         frame: u32,
         span: [Duration; 2],
-        arm: &super::super::hosted::SharedInput,
+        arm: &SharedInput,
         inputs: &mut Vec<serde_json::Value>,
     ) -> Result<bool, Failure> {
         let mut discard = false;

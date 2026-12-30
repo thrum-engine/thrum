@@ -6,8 +6,8 @@ use std::{collections::HashMap, time::Duration};
 use thrum_ui::{Contact, Direction, Event, Intent, NodeId, Router};
 
 use super::{
-    UiKey,
     layout::{Band, BandKey, Part, Placed},
+    nodes::UiKey,
 };
 use crate::frame::{
     pad::PadIntent,

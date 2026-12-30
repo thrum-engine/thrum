@@ -7,7 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Entity, runtime::AuthorityState};
+use crate::Entity;
 
 /// How many entities that have gone are still known, for a rewind that brings them back.
 const GONE: usize = 4096;
@@ -86,7 +86,8 @@ impl Carried {
 
     /// Note what made everything that stands in a world.
     pub(crate) fn of<'w>(
-        state: &'w AuthorityState,
+        level: &'w crate::level::Recipe,
+        level3d: &'w crate::level3d::Recipe,
         makers: &'w Makers,
         lives: impl Fn(Entity) -> bool,
     ) -> Self {
@@ -109,17 +110,22 @@ impl Carried {
         for (entity, made) in entities {
             note(made, &|of| of.entities.push(entity.0));
         }
-        for (piece, made) in state.environment.level.made_by() {
+        for (piece, made) in level.made_by() {
             note(made, &|of| of.pieces.push(piece));
         }
-        for (piece, made) in state.environment.level3d.recipe.made_by() {
+        for (piece, made) in level3d.made_by() {
             note(made, &|of| of.pieces3d.push(piece));
         }
         Self(lines.into_values().collect())
     }
 
     /// Give the lines to a world that was read from their image.
-    pub(crate) fn give(&self, state: &mut AuthorityState, makers: &mut Makers) {
+    pub(crate) fn give(
+        &self,
+        level: &mut Arc<crate::level::Recipe>,
+        level3d: &mut Arc<crate::level3d::Recipe>,
+        makers: &mut Makers,
+    ) {
         if self.is_empty() {
             return;
         }
@@ -141,10 +147,10 @@ impl Carried {
             deep.extend(of.pieces3d.iter().map(|piece| (*piece, made.clone())));
         }
         if !flat.is_empty() {
-            Arc::make_mut(&mut state.environment.level).give_makers(&flat);
+            Arc::make_mut(level).give_makers(&flat);
         }
         if !deep.is_empty() {
-            Arc::make_mut(&mut state.environment.level3d.recipe).give_makers(&deep);
+            Arc::make_mut(level3d).give_makers(&deep);
         }
     }
 }
@@ -183,7 +189,7 @@ mod tests {
 
     #[test]
     fn only_a_world_or_a_retained_origin_keeps_an_imported_file_alive() {
-        use super::{Arc, AuthorityState, Carried, Of, Origin};
+        use super::{Arc, Carried, Of, Origin};
         let lines = || {
             Carried(vec![
                 Of {
@@ -201,9 +207,10 @@ mod tests {
                 },
             ])
         };
-        let mut state = AuthorityState::default();
+        let mut level = Arc::default();
+        let mut level3d = Arc::default();
         let mut makers = Makers::default();
-        lines().give(&mut state, &mut makers);
+        lines().give(&mut level, &mut level3d, &mut makers);
         let origin = makers.of(Entity(1)).unwrap().clone();
         let Origin::Imported { file: first, .. } = &origin else {
             panic!("imported")
@@ -219,9 +226,9 @@ mod tests {
         );
         #[cfg(not(thrum_flat))]
         assert_eq!(origin.code().written(), None);
-        let handoff = Carried::of(&state, &makers, |_| true);
+        let handoff = Carried::of(&level, &level3d, &makers, |_| true);
         let mut fresh = Makers::default();
-        handoff.give(&mut state, &mut fresh);
+        handoff.give(&mut level, &mut level3d, &mut fresh);
         let imported = fresh.of(Entity(1)).unwrap();
         assert_eq!(origin.json(), imported.json());
         let Origin::Imported { file: other, .. } = imported else {

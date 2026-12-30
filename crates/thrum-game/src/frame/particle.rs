@@ -29,8 +29,8 @@ mod spec;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use spec::load_effects_from_dir;
+pub(crate) use thrum_schema::effect::EffectSpec;
 use thrum_schema::effect::EmitFrom;
-pub(crate) use thrum_schema::effect::{EffectSpec, EffectSprite};
 
 /// Default maximum number of live particles in a scene.
 pub(crate) const DEFAULT_MAX_PARTICLES: usize = 4_096;

@@ -8,9 +8,11 @@
 use crate::Level3d;
 use std::collections::BTreeMap;
 
+#[cfg(not(thrum_flat))]
+use super::acoustics::Place;
 use super::voice::EntityVoice;
 #[cfg(not(thrum_flat))]
-use super::{SoundAsset, acoustics::Place};
+use crate::definition::picture::SoundAsset;
 use crate::definition::rain::RainOn;
 #[cfg(not(thrum_flat))]
 use crate::{Weather, num, vec3};

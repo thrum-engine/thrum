@@ -5,7 +5,7 @@ use glam::Quat;
 use crate::{Pose3d, Transform3d, vec3};
 
 use super::{
-    EventRing,
+    events::EventRing,
     held::Shrink,
     standing::{Placed, Showing},
 };

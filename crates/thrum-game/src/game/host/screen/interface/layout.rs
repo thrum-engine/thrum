@@ -22,7 +22,7 @@ use crate::{
     },
 };
 
-use super::{Identity, art::Art};
+use super::{art::Art, nodes::Identity};
 use crate::game::host::screen::focus;
 
 mod boxes;

@@ -3,7 +3,7 @@
 //! per-shader inputs. Keep its validated bytes with the catalog and clock used
 //! to read them, and expand only one row at a time for a consumer.
 use crate::data::archive::SavedRows;
-use crate::save::read_save_data;
+use crate::definition::save::read_save_data;
 use crate::{Data, Error, Result, Transform2d, Transform3d, data::DataReader};
 use std::fmt;
 

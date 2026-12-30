@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use thrum_core::noted::{self, Work};
 
-use super::{DevFrames, Instant};
+use super::{clock::Instant, report::DevFrames};
 use crate::{TestGame, dev::late::Late};
 
 fn late(game: &mut TestGame) -> Option<&mut Late> {

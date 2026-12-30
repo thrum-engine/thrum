@@ -8,7 +8,7 @@ use thrum_app::PointerEvent;
 /// A shell's gamepad route: what every pad says each frame, and the sink for rumble.
 pub(in crate::game::play) trait PadRoute: Send {
     /// Every pad that is plugged in, as it reads now.
-    fn read(&mut self) -> Vec<(crate::PadId, crate::__derive::PadReading)>;
+    fn read(&mut self) -> Vec<(crate::PadId, crate::input::pad::PadReading)>;
     /// Play a rumble pulse the game asked for on one pad.
     fn rumble(&mut self, pad: crate::PadId, pulse: crate::frame::RumblePulse);
 }

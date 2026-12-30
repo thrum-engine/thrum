@@ -25,33 +25,31 @@ use thrum_render::{
 
 use super::{
     super::assets::Assets,
-    hosted_assets::{AssetReader, rejected, sprite_pose},
+    hosted_assets::{AssetReader, rejected},
 };
 
-use crate::{
-    Camera2d, Color, Entity, Player, Shape2d, Sprite, TestGame, Transform2d, data::Stored,
-};
+use crate::{Camera2d, Color, Entity, Player, Shape2d, TestGame, Transform2d, data::Stored};
 
 #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
 use thrum_render::runtime::RenderWorld;
 
 mod bindings;
 mod clock;
-use clock::{Clock, published_source};
+use clock::{Clock, Instant, published_source};
 #[cfg(not(thrum_flat))]
 mod cloud_sea;
 #[cfg(not(thrum_flat))]
 mod drawn3d;
 mod faults;
 mod flat;
-mod input;
+pub(super) mod input;
 pub(super) mod live;
 #[cfg(not(thrum_flat))]
 pub(in crate::game) mod presenter;
 use crate::game::screen::keys;
 pub(super) use bindings::ScreenEdits;
 
-pub(super) use input::{DeviceEvent, PadRoute, SharedInput};
+use input::{DeviceEvent, PadRoute, SharedInput};
 #[cfg(not(thrum_flat))]
 mod lands;
 #[cfg(not(thrum_flat))]
@@ -116,12 +114,7 @@ use flat::{camera_view, picture_lights, push_drawn_sprites, rectangle, scene_lig
 use keys::key_code;
 use keys::{key, mouse_key};
 use scene_state::SceneState;
-use shapes::{push_drawn_shapes, push_particles, shape_row, shape_sprite_scene};
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-use std::time::Instant;
-#[cfg(target_arch = "wasm32")]
-use web_time::Instant;
+use shapes::{push_drawn_shapes, push_particles, shape_sprite_scene};
 
 #[cfg(feature = "multiplayer")]
 use super::super::host::matches::live::RunningGame;

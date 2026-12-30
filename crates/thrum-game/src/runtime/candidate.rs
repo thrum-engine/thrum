@@ -1,10 +1,8 @@
 //! One attempt at the next state and the scratch reused between attempts.
 //! The schedule supplies its inputs. This value never holds the schedule.
 use super::state::AuthorityState;
-#[cfg(not(thrum_flat))]
-use crate::definition::resources::Resources;
 use crate::{
-    Entity, Event,
+    Entity,
     definition::restore::SaveRequest,
     ids::LiveDirectory,
     player::SEAT_COUNT,
@@ -12,6 +10,11 @@ use crate::{
         events::{Answer, EventBuffers},
         requests::{Requests, SceneValues, Transition},
     },
+};
+#[cfg(not(thrum_flat))]
+use crate::{
+    definition::resources::Resources,
+    walkers3d::ground::{GroundWork, NavCache, WalkersGround3d},
 };
 use std::{
     any::TypeId,
@@ -31,7 +34,7 @@ pub(crate) struct DerivedCaches {
     pub(crate) level3d_cache: crate::level3d::Cache,
     pub(crate) hierarchy_rows: crate::entity::family::rows::HierarchyRows,
     #[cfg(not(thrum_flat))]
-    pub(crate) navigation: crate::walkers3d::NavCache,
+    pub(crate) navigation: NavCache,
 }
 
 #[cfg(not(thrum_flat))]
@@ -42,7 +45,7 @@ impl DerivedCaches {
         before: &crate::Level3d<'_>,
         after: &crate::Level3d<'_>,
     ) {
-        if let Some(source) = resources.get::<crate::walkers3d::WalkersGround3d>() {
+        if let Some(source) = resources.get::<WalkersGround3d>() {
             let mut work = self.navigation.take(source);
             work.level_changed(before, after);
             resources.replace(self.navigation.finish(work));
@@ -53,8 +56,8 @@ impl DerivedCaches {
         &self,
         resources: &Resources,
         level: &crate::Level3d<'_>,
-    ) -> Option<crate::walkers3d::GroundWork> {
-        let source = resources.get::<crate::walkers3d::WalkersGround3d>()?;
+    ) -> Option<GroundWork> {
+        let source = resources.get::<WalkersGround3d>()?;
         Some(self.navigation.snapshot(source, level))
     }
 }
@@ -166,26 +169,6 @@ impl Candidate {
             .end_motion();
     }
 
-    /// A read-only query can refuse a tick without borrowing other requests.
-    /// The loan shares the candidate's existing allocation.
-    pub(crate) fn refusals(&self) -> Arc<dyn crate::space::requests::Refuse> {
-        Arc::<Mutex<Requests>>::clone(&self.requests)
-    }
-
-    /// Lend only the row stores that can record cuts and bends. A
-    /// transform can also need a cut for a picture with no spatial rules.
-    pub(crate) const fn path_writer(&self) -> crate::space::path::Writer<'_> {
-        let tracking = self.state.environment.space_cell.is_some()
-            || self.state.environment.space3d
-            || self.state.presentation;
-        crate::space::path::Writer::new(
-            tracking,
-            &self.derived.space,
-            #[cfg(not(thrum_flat))]
-            &self.derived.space3d,
-        )
-    }
-
     /// Forget the built levels of ticks the game can no longer go back to.
     pub(crate) fn discard_levels_before(&mut self, oldest: u64) {
         self.derived.level_cache.discard_before(oldest);
@@ -207,27 +190,6 @@ impl Candidate {
         if let Some(newborns) = &mut self.newborns {
             newborns.maker = crate::run::births::Maker { rule, player };
         }
-    }
-
-    /// A rule reads what a player did in this tick: what it sends is an answer that a hand waits for.
-    pub(crate) fn hear_a_hand(&self) {
-        self.answers
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// Whether the calls since the last question read what a player did.
-    pub(crate) fn heard_a_hand(&mut self) -> bool {
-        std::mem::take(self.answers.get_mut())
-    }
-
-    /// Keep what a rule sent, and that it answers a hand if it does.
-    pub(crate) fn send_events<E: Event>(&mut self, events: &mut Vec<E>) {
-        if *self.answers.get_mut() && !events.is_empty() {
-            let from = self.events.read::<E>().len();
-            let answer = (TypeId::of::<E>(), from..from + events.len());
-            self.answered.push(answer);
-        }
-        self.events.extend(events.drain(..));
     }
 
     pub(super) fn recycle_edits(&mut self) {
@@ -295,6 +257,10 @@ impl Candidate {
         made: &crate::run::makers::Carried,
     ) {
         let mut pool = self.edit_pool.lock().expect("structural edit pool");
-        made.give(state, &mut pool.makers);
+        made.give(
+            &mut state.environment.level,
+            &mut state.environment.level3d.recipe,
+            &mut pool.makers,
+        );
     }
 }

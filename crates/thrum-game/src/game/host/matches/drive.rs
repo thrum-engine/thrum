@@ -1,11 +1,11 @@
 use std::collections::VecDeque;
 
-use super::closing::CloseReason;
 use thrum_network::session::{ClientState, Controls, Host, PredictionEvent, SessionError};
 
-use super::{Result, SessionState, world::MatchWorld};
+use super::world::MatchWorld;
 use crate::{
-    Error, TestGame,
+    Error, Result, TestGame,
+    game::multiplayer::{SessionState, closing::CloseReason},
     input::frame::session::{Sample, Wire, controls},
 };
 

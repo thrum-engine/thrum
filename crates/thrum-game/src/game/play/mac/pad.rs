@@ -10,7 +10,9 @@
 
 use std::{fs::File, io::Write as _, path::PathBuf};
 
-use crate::{__derive::PadReading, Pad, PadId, frame::RumblePulse, game::play::hosted::PadRoute};
+use crate::{
+    Pad, PadId, frame::RumblePulse, game::play::hosted::input::PadRoute, input::pad::PadReading,
+};
 
 #[derive(serde::Deserialize)]
 struct Step {
@@ -200,7 +202,7 @@ fn row(frame: u64, pad: PadId, reading: PadReading) -> serde_json::Value {
         "frame": frame,
         "pad": pad.number(),
         "connected": reading.connected,
-        "buttons": crate::frame::pad::BUTTONS
+        "buttons": crate::input::pad::BUTTONS
             .iter()
             .enumerate()
             .filter(|(index, _)| reading.held(*index))

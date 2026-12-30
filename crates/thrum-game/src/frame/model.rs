@@ -7,7 +7,6 @@ use super::{
     dressing::Flash,
     held::{Hand, Hold, Shrink},
     kick::{Kicks, Moved},
-    look::IdentityHasher,
 };
 
 use crate::{
@@ -16,6 +15,7 @@ use crate::{
         clip::{PlayedPose, Playing},
         material::Shade,
     },
+    ids::hash::IdentityHasher,
 };
 /// What one screen changes about one entity's model.
 #[derive(Clone, Copy)]

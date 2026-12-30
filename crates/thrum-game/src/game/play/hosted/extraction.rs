@@ -3,14 +3,17 @@ use std::{
     sync::Arc,
 };
 
-use thrum_core::sim::SnapshotId;
-
-use super::{
-    AssetReader, Entity, PublicationPage, Shape2d, SourceTick, Sprite, SpritePose, SpriteRow,
-    SpriteSink, Stored, Transform2d, shape_row, sprite_pose,
+use thrum_core::sim::{PublicationPage, SnapshotId};
+use thrum_render::{
+    extract::SourceTick,
+    sprite::{SpritePose, SpriteRow, SpriteSink},
 };
+
+use super::super::hosted_assets::{AssetReader, sprite_pose};
+use super::shapes::shape_row;
 use crate::{
-    ClipAsset, LevelPiece,
+    ClipAsset, Entity, LevelPiece, Shape2d, Sprite, Transform2d,
+    data::Stored,
     entity::family::{Climb, Tree},
     frame::{
         dressing::Dressing,

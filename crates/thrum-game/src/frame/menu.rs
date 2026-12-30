@@ -14,7 +14,7 @@ use super::{
     actions::{self, Catch, Caught},
     input::ScreenInput,
     pad::{Device, LookSetting, Pad, source_device, source_label},
-    seats::Seats,
+    seats::choices::Seats,
     ui::{Align, Glyph, Interface, Prompt, Size, Style, Ui, Works},
     window::Window,
 };
@@ -24,14 +24,15 @@ use crate::{
     settings::{For, Local, Owner, Panel, SettingFields, SettingValue, split},
 };
 
-mod offer;
+pub(super) mod comfort;
+pub(crate) mod offer;
 pub(crate) mod pause;
 mod player;
-pub(crate) use offer::Offered;
+use offer::Offered;
+use player::Accessibility;
 #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
 pub(crate) use player::Pace;
 pub(crate) use player::PictureOptions;
-pub use player::{Accessibility, Holding, TextSize};
 
 /// A part of the options a finished game offers, for [`PauseMenu::without`](crate::PauseMenu::without).
 ///

@@ -13,7 +13,7 @@ use std::{
 
 use thrum_asset_gpu::{CookedStats, ModelInstances};
 
-use super::Instant;
+use super::clock::Instant;
 use {
     crate::data::Stored,
     crate::definition::model::Solid,

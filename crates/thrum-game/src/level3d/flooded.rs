@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use super::{
-    Terrain,
     survey::Survey,
+    terrain::Terrain,
     water::{Water, WaterAt},
 };
 use thrum_land::Map;

@@ -9,8 +9,8 @@ use serde_json::Value;
 use serde_json::json;
 use thrum_link::Link;
 
-use super::SeatAction;
 use crate::game::observation::hands::{Hand, Hands};
+use crate::{ids::action::SeatAction, input::linked::LinkedAction};
 
 pub(crate) use thrum_link::VERSION;
 
@@ -545,7 +545,7 @@ pub(crate) struct Connection {
     ))]
     pub(crate) pictured: Option<u64>,
     /// Frame costs of pictured submissions, while an agent asks for them.
-    pub(crate) costs: super::costs::Recorder,
+    pub(crate) costs: thrum_link::costs::Recorder,
     #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     pub(crate) pending_content: Option<u64>,
     /// The request to stand at another tick, and the tick.
@@ -567,12 +567,12 @@ pub(crate) struct Connection {
     pub(crate) pending_code_reload: Option<PendingCodeReload>,
     pub(crate) watches: BTreeMap<u64, EntityWatch>,
     pub(crate) profiles: BTreeSet<u64>,
-    pub(crate) actions: Vec<super::LinkedAction>,
-    pub(crate) pending_actions: Vec<super::LinkedAction>,
+    pub(crate) actions: Vec<LinkedAction>,
+    pub(crate) pending_actions: Vec<LinkedAction>,
     /// The screen request that is on its way through the pictures.
     pub(crate) hands: Option<Box<Hands>>,
     /// The pad a tool holds. It stays connected until a real one is.
-    pub(crate) pad: Option<crate::__derive::PadReading>,
+    pub(crate) pad: Option<crate::input::pad::PadReading>,
 }
 
 impl Connection {
@@ -664,7 +664,7 @@ impl Connection {
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             pictured: None,
-            costs: super::costs::Recorder::default(),
+            costs: thrum_link::costs::Recorder::default(),
             #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
             pending_content: None,
             #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]

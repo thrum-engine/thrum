@@ -314,7 +314,7 @@ impl TestGame {
     }
 
     /// Take a reading of this screen's pad, and work a modal with its new presses.
-    pub(crate) fn screen_pad(&mut self, reading: crate::__derive::PadReading) {
+    pub(crate) fn screen_pad(&mut self, reading: crate::input::pad::PadReading) {
         self.observe_pad(0, reading);
         for (intent, down) in self.screens.active_mut().primary_mut().input.pad(reading) {
             if down {

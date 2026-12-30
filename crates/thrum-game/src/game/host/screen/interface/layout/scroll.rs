@@ -7,7 +7,8 @@ use thrum_ui::Plate;
 
 use crate::frame::ui::{Element, Group, Place, Works};
 
-use super::{Band, BandKey, Block, Clip, Draw, Grip, Identity, Item, Line, Part};
+use super::super::nodes::Identity;
+use super::boxes::{Band, BandKey, Block, Clip, Draw, Grip, Item, Line, Part};
 
 /// A column that is to be held to a height.
 pub(super) struct Hold {

@@ -9,11 +9,12 @@ use thrum_app::{
     ios::{MobileControls, MobileGame, MobileHost, MobileOptions, MobilePrepared, SceneRequest},
 };
 
-use super::{
-    Game,
-    hosted::{DeviceEvent, SharedInput, Source, World, live::LiveHost},
+use super::hosted::{
+    Source, World,
+    input::{DeviceEvent, SharedInput},
+    live::LiveHost,
 };
-use crate::{Error, Result};
+use crate::{Error, Game, Result};
 
 #[derive(Default)]
 struct IosLaunchOptions {

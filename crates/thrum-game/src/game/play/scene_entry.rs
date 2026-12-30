@@ -50,8 +50,8 @@ pub(super) fn write(path: &std::path::Path, value: &str) {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn input(folder: &std::path::Path, events: &super::hosted::SharedInput) {
-    use super::hosted::DeviceEvent;
+pub(super) fn input(folder: &std::path::Path, events: &super::hosted::input::SharedInput) {
+    use super::hosted::input::DeviceEvent;
     let path = folder.join("input.request");
     let Ok(data) = std::fs::read_to_string(&path) else {
         return;

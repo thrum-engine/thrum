@@ -94,7 +94,7 @@ impl Error {
     #[cfg_attr(feature = "dev", track_caller)]
     pub fn invalid(object: impl Into<String>, cause: impl Into<String>) -> Self {
         #[cfg(feature = "dev")]
-        crate::fault::refused();
+        crate::fault::dev::refused();
         Self::Invalid {
             object: as_reached(object.into()),
             cause: as_reached(cause.into()),
@@ -158,7 +158,7 @@ impl Error {
         remedy: impl Into<Cow<'static, str>>,
     ) -> Self {
         #[cfg(feature = "dev")]
-        crate::fault::refused();
+        crate::fault::dev::refused();
         Self::Refused(Diagnostic {
             code,
             object: as_reached(object.into()),

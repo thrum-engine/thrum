@@ -342,7 +342,13 @@ impl TestGame {
                         .handle(entity.stable())
                         .is_some()
                 };
-                crate::run::makers::Carried::of(self.session.world().state(), makers, lives)
+                let environment = &self.session.world().state().environment;
+                crate::run::makers::Carried::of(
+                    &environment.level,
+                    &environment.level3d.recipe,
+                    makers,
+                    lives,
+                )
             },
             bytes,
         })

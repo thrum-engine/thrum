@@ -16,7 +16,7 @@ pub enum SessionState {
         /// Ticket to share after the carrier is ready.
         ticket: Option<String>,
         /// The invite of a match the game's match service started for this screen.
-        invite: Option<super::Invite>,
+        invite: Option<super::service::Invite>,
         /// Number of occupied seats.
         players: usize,
     },
@@ -49,7 +49,7 @@ pub(crate) struct SessionSnapshot {
     pub(super) enabled: bool,
     pub(super) service: bool,
     pub(super) retry_blocked: bool,
-    pub(super) invite: Option<super::Invite>,
+    pub(super) invite: Option<super::service::Invite>,
     pub(super) last_ask: Option<Intent>,
     pub(super) last_ticket: Option<String>,
     pub(super) ticket_copy_result: Option<bool>,
@@ -123,7 +123,7 @@ impl<'a> Session<'a> {
     ///     session.invite().map(|invite| invite.code().to_owned())
     /// }
     /// ```
-    pub fn invite(&self) -> Option<&super::Invite> {
+    pub fn invite(&self) -> Option<&super::service::Invite> {
         match self.state() {
             SessionState::Hosting {
                 invite: Some(invite),

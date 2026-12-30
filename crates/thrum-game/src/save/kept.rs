@@ -1,10 +1,10 @@
 use crate::definition::{
     column::component,
     respawn::{Respawn, SpawnRow},
+    save::{SaveCheck, read_save_data},
 };
 use std::{any::TypeId, mem::size_of};
 
-use super::SaveCheck;
 mod rows;
 use crate::{
     Data, Entity, Error, Prefab, Result, Transform2d, Transform3d,
@@ -271,14 +271,14 @@ impl<N: Data + Fields> Kept<N> {
     /// ```
     pub fn __read(field: &'static str, reader: &mut DataReader<'_, '_>) -> Result<Self> {
         let invalid = |why| Error::invalid(field, why);
-        let count = super::read_save_data::<u32>(reader, field)? as usize;
+        let count = read_save_data::<u32>(reader, field)? as usize;
         reader
             .0
             .charge_allocation(count.saturating_mul(size_of::<String>()))
             .map_err(|_| invalid("too many kept names"))?;
         let mut names = Vec::with_capacity(count);
         for _ in 0..count {
-            let len = super::read_save_data::<u32>(reader, field)? as usize;
+            let len = read_save_data::<u32>(reader, field)? as usize;
             reader
                 .0
                 .charge_allocation(len)
@@ -289,7 +289,7 @@ impl<N: Data + Fields> Kept<N> {
             }
             names.push(String::from_utf8(bytes).map_err(|_| invalid("kept name is not UTF-8"))?);
         }
-        let count = super::read_save_data::<u32>(reader, field)? as usize;
+        let count = read_save_data::<u32>(reader, field)? as usize;
         let rows = Rows::read(field, reader, count, names.len())?;
         Ok(Self {
             names,

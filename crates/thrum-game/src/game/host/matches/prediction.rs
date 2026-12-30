@@ -2,9 +2,7 @@
 //! endpoint borrows no host state once the projection has been made.
 use super::world::MatchWorld;
 use crate::game::multiplayer::prediction::Rules;
-pub(super) use crate::game::multiplayer::prediction::{
-    ControllerRules, Happened, Presentation, Snapshot, project, told, whole,
-};
+pub(super) use crate::game::multiplayer::prediction::{Happened, Snapshot, project, told, whole};
 use crate::{
     Entity,
     input::frame::session::{Sample, Wire},

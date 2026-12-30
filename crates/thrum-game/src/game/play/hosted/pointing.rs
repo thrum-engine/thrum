@@ -1,6 +1,8 @@
 //! The pointer can belong to a tool while it names a thing on the screen.
 //! Route these events before the game or its interface sees them.
-use super::{DeviceEvent, PointerEvent, TestGame};
+use super::input::DeviceEvent;
+use crate::TestGame;
+use thrum_app::PointerEvent;
 
 /// Whether the person's pointer picks, and this event is its and not the game's.
 pub(super) fn takes(game: &mut TestGame, event: &DeviceEvent) -> bool {

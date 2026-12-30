@@ -172,7 +172,7 @@ impl<S: SceneType> Scene<S> {
     /// fn cards() -> [u32; 2] { [1, 2] }
     /// thrum::Scene::<()>::default().deals(cards);
     /// ```
-    pub fn deals<M>(&mut self, deals: impl crate::__derive::Deals<M>) {
+    pub fn deals<M>(&mut self, deals: impl crate::execution::Deals<M>) {
         deals.collect(&mut self.definition.plan.deals);
     }
 

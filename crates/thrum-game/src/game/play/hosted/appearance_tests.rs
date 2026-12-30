@@ -129,13 +129,13 @@ fn verify_picture(
         .handle(hero.stable())
         .expect("live character");
     let page = game.session.world().latest().expect("published pair");
-    let from = super::sprite_pose(
+    let from = super::super::hosted_assets::sprite_pose(
         page.previous_component::<super::Stored<Transform2d>>(handle)
             .unwrap()
             .0,
     )
     .position;
-    let to = super::sprite_pose(
+    let to = super::super::hosted_assets::sprite_pose(
         page.component::<super::Stored<Transform2d>>(handle)
             .unwrap()
             .0,
