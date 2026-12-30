@@ -9,7 +9,7 @@ use thrum_network::session::{Host, RosterEvents, SLOTS, Settings, World};
 use super::Result;
 use crate::{
     Error, TestGame,
-    input::frame::session::{Sample, Wire},
+    input::frame::session::{HostOrders, Sample, Wire},
     run::input::TickInputs,
     runtime::AuthorityState,
     save::params::ScreenSaveRole,
@@ -35,6 +35,7 @@ pub(super) struct MatchWorld {
     pub(super) limit: usize,
     pub(super) controller_rules: Option<std::sync::Arc<super::prediction::ControllerRules>>,
     pub(super) local_stay: Option<crate::Player>,
+    pub(super) host_orders: HostOrders,
     profile_send: Option<ProfileSend>,
     pub(super) guesses: super::ahead::Guesses,
 }
@@ -134,6 +135,7 @@ impl MatchWorld {
             identity,
             limit,
             local_stay: matches!(role, Role::Listen).then_some(crate::Player::FIRST),
+            host_orders: HostOrders::default(),
             profile_send: None,
             guesses: super::ahead::Guesses::default(),
         };

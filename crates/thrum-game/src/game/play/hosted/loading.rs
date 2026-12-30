@@ -15,10 +15,13 @@ use thrum_asset_gpu::{CookedStats, ModelInstances};
 
 use super::Instant;
 use crate::{
-    Car, Model, TestGame,
+    Car, Model,
     data::Stored,
     definition::model::Solid,
-    game::assets::{self, CatalogModel},
+    game::{
+        PublishedView,
+        assets::{ModelOrder, Models},
+    },
 };
 
 /// A cover this old says what it waits for. A shorter wait is one plain moment.
@@ -33,6 +36,7 @@ type Set = BTreeSet<usize>;
 
 /// Which models each scene shows, as far as is known.
 struct Plan {
+    order: ModelOrder,
     models: Vec<(u128, String)>,
     /// What each scene named, and has shown since the game started.
     shows: Vec<Set>,
@@ -43,8 +47,18 @@ struct Plan {
 }
 
 impl Plan {
-    fn new(game: &TestGame, models: &[CatalogModel]) -> Self {
-        let index = |id: u128| models.iter().position(|model| model.id == id);
+    fn new(game: PublishedView<'_>, catalog: Option<&Models>) -> Self {
+        let Some(models) = catalog.filter(|models| !models.is_empty()) else {
+            let scenes = game.definition.views().len();
+            return Self {
+                order: ModelOrder::default(),
+                models: Vec::new(),
+                shows: vec![Set::new(); scenes],
+                leads: vec![Set::new(); scenes],
+                anywhere: Set::new(),
+            };
+        };
+        let index = |id| models.order().position(id);
         let shows: Vec<Set> = game
             .definition
             .views()
@@ -69,10 +83,12 @@ impl Plan {
             });
         let mut anywhere = Set::new();
         for prefab in game.definition.program().prefabs.prepared() {
-            let model = prefab
-                .field(crate::__derive::Column::of::<Model>())
-                .and_then(|field| field.read().downcast_ref::<Model>().cloned());
-            for model in model.into_iter().chain(assets::wheel_of(prefab)) {
+            let wheel = prefab.field_ref::<Car>().and_then(Car::wheel_model);
+            for model in prefab
+                .field_ref::<Model>()
+                .into_iter()
+                .chain(wheel.as_ref())
+            {
                 if let Solid::Asset(asset) = model.solid {
                     anywhere.extend(index(asset.name.id()));
                 }
@@ -80,6 +96,7 @@ impl Plan {
         }
         anywhere.retain(|model| !shows.iter().any(|named| named.contains(model)));
         Self {
+            order: models.order().clone(),
             models: models
                 .iter()
                 .map(|model| (model.id, model.name.clone()))
@@ -90,35 +107,37 @@ impl Plan {
         }
     }
 
-    /// What stands in the world now: entities and pieces of the level.
-    fn standing(&self, game: &TestGame) -> Set {
-        let mut standing = Set::new();
+    /// Include the models standing in this publication and return rows examined
+    /// for the two columns. Sheet-only loads need no entity or level walk.
+    fn standing(&mut self, game: PublishedView<'_>) -> [usize; 2] {
+        if self.models.is_empty() {
+            return [0; 2];
+        }
+        let state = game.state();
+        let standing = &mut self.shows[state.stage.scene];
         let mut add = |model: &Model| {
             if let Solid::Asset(asset) = model.solid {
-                let id = asset.name.id();
-                standing.extend(self.models.iter().position(|(known, _)| *known == id));
+                standing.extend(self.order.position(asset.name.id()));
             }
         };
-        if let Some(page) = game.session.world().latest() {
-            page.visit(|handle, _| {
-                if let Some(model) = page.component::<Stored<Model>>(handle) {
-                    add(&model.0);
-                }
-                let car = page.component::<Stored<Car>>(handle);
-                if let Some(wheel) = car.and_then(|car| car.0.wheel_model()) {
-                    add(&wheel);
-                }
-            });
-        }
-        for (_, drawn) in game.session.world().state().environment.level3d.drawn() {
+        let page = game.page();
+        let models = page
+            .bind::<Stored<Model>>()
+            .visit(|_, _, model| add(&model.0));
+        let cars = page.bind::<Stored<Car>>().visit(|_, _, car| {
+            if let Some(wheel) = car.0.wheel_model() {
+                add(&wheel);
+            }
+        });
+        for (_, drawn) in state.environment.level3d.drawn() {
             if let crate::level3d::Drawn::Model(model, _) = drawn {
                 add(model);
             }
         }
-        for (_, wood) in game.session.world().state().environment.level3d.woods() {
+        for (_, wood) in state.environment.level3d.woods() {
             add(wood.model());
         }
-        standing
+        [models, cars]
     }
 
     /// The models `scene` needs.
@@ -171,15 +190,15 @@ impl Loading {
     /// Follow a game whose pictures `assets` loads for. `opening` says that its scene is yet to be
     /// shown, unlike one whose code was replaced as it ran.
     pub(in crate::game::play) fn new(
-        game: &TestGame,
-        models: &[CatalogModel],
+        game: PublishedView<'_>,
+        models: &Models,
         list: Option<ModelInstances>,
         stats: Arc<Mutex<CookedStats>>,
         opening: bool,
     ) -> Self {
-        let state = game.session.world().state();
+        let state = game.state();
         let mut loading = Self {
-            plan: Plan::new(game, if list.is_some() { models } else { &[] }),
+            plan: Plan::new(game, list.as_ref().map(|_| models)),
             list,
             stats,
             entry: (state.stage.scene, state.stage.scene_entry),
@@ -196,16 +215,15 @@ impl Loading {
         loading
     }
 
-    fn enter(&mut self, game: &TestGame) {
-        let state = game.session.world().state();
+    fn enter(&mut self, game: PublishedView<'_>) {
+        let state = game.state();
         let from = self.entry.0;
         self.entry = (state.stage.scene, state.stage.scene_entry);
         if from != state.stage.scene {
             // The way a game went once, it may go again.
             self.plan.leads[from].insert(state.stage.scene);
         }
-        let standing = self.plan.standing(game);
-        self.plan.shows[state.stage.scene].extend(standing);
+        self.plan.standing(game);
         self.need();
     }
 
@@ -270,7 +288,7 @@ impl Loading {
     }
 
     /// Follow the game into the scene it is in, and see what has arrived.
-    pub(super) fn follow(&mut self, game: &TestGame) {
+    pub(super) fn follow(&mut self, game: PublishedView<'_>) {
         self.see(game, self.seen());
         game.definition
             .program()
@@ -279,9 +297,9 @@ impl Loading {
             .make_ready(&mut self.solids);
     }
 
-    fn see(&mut self, game: &TestGame, seen: Seen) {
+    fn see(&mut self, game: PublishedView<'_>, seen: Seen) {
         self.held = seen.held;
-        let state = game.session.world().state();
+        let state = game.state();
         if self.entry != (state.stage.scene, state.stage.scene_entry) {
             self.opening = true;
             self.enter(game);
@@ -370,7 +388,7 @@ impl Loading {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{__derive::Declaration, prelude::*};
+    use crate::{__derive::Declaration, TestGame, game::assets::CatalogModel, prelude::*};
 
     const CART: ModelAsset = ModelAsset::new("cart", [0.0; 3], [1.0; 3]);
     const TREE: ModelAsset = ModelAsset::new("tree", [0.0; 3], [1.0; 3]);
@@ -408,12 +426,88 @@ mod tests {
         })
     }
 
-    fn loading(game: &TestGame) -> Loading {
-        let models: Vec<_> = ["cart", "tree", "shot", "boss"]
+    fn catalog() -> Models {
+        let models: Vec<_> = ["cart", "tree", "shot", "boss", "cart"]
             .map(|name| CatalogModel::new(name.into(), [0.0; 3], [1.0; 3], Vec::new()))
             .into();
+        models.into()
+    }
+
+    fn loading(game: &TestGame) -> Loading {
         let list = ModelInstances::new(Vec::new());
-        Loading::new(game, &models, Some(list), Arc::default(), true)
+        Loading::new(
+            game.published_view(),
+            &catalog(),
+            Some(list),
+            Arc::default(),
+            true,
+        )
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn loading_without_a_model_list_skips_both_columns() -> Result {
+        let mut game = Game::new("Carts")
+            .max_entities(1024)
+            .scene(|scene: &mut Scene| {
+                scene.camera(Camera3d::default());
+            })
+            .test()?;
+        for i in 0..1024 {
+            game.spawn((Transform3d::at(i, 0, 0), Model::new(CART)))?;
+        }
+        game.step()?;
+        let view = game.published_view();
+        let page = view.page();
+        let before = page.columns_resolved();
+        let mut sheets = Loading::new(view, &catalog(), None, Arc::default(), true);
+        assert_eq!(sheets.plan.standing(view), [0, 0]);
+        assert_eq!(page.columns_resolved(), before);
+        assert!(sheets.asked.is_empty() && sheets.waits());
+        sheets.see(view, held(&[]));
+        assert!(!sheets.waits());
+        let mut plan = Plan::new(view, Some(&catalog()));
+        assert_eq!(plan.standing(view), [1024, 0]);
+        assert_eq!(page.columns_resolved() - before, 2);
+        assert_eq!(plan.shows[0], Set::from([0]));
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_loader_and_verifier_can_read_while_the_rules_own_the_world() -> Result {
+        use super::super::rules::RulesWorker;
+        use crate::game::assets::Assets;
+        let mut game = game()?;
+        let mut rules = RulesWorker::open().unwrap();
+        rules.send(&mut game)?;
+        assert!(game.session.local().is_none());
+        let mut load = loading(&game);
+        load.follow(game.published_view());
+        assert_eq!(load.asked, Set::from([0, 2]));
+        assert_eq!(load.missing(), ["assets/cart", "assets/shot"]);
+        let mut assets = Assets {
+            models: catalog(),
+            store: Some("example".into()),
+            ..Assets::default()
+        };
+        assets.verify(&game)?;
+        assets.models = vec!["tree", "shot", "boss"]
+            .into_iter()
+            .map(|name| CatalogModel::new(name.into(), [0.0; 3], [1.0; 3], Vec::new()))
+            .collect::<Vec<_>>()
+            .into();
+        let error = assets.verify(&game).unwrap_err().to_string();
+        assert!(
+            error.contains("T0614") && error.contains("entity"),
+            "{error}"
+        );
+        let start = Instant::now();
+        while rules.poll(&mut game)?.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::yield_now();
+        }
+        Ok(())
     }
 
     fn held(models: &[usize]) -> Seen {
@@ -431,33 +525,33 @@ mod tests {
         // boulder's model, so that one is its own.
         assert_eq!(loading.asked, Set::from([0, 2]));
         assert!(loading.opens() && loading.waits());
-        loading.see(&game, held(&[2]));
+        loading.see(game.published_view(), held(&[2]));
         assert!(loading.opens());
         assert_eq!(loading.missing(), ["assets/cart"]);
-        loading.see(&game, held(&[0, 2]));
+        loading.see(game.published_view(), held(&[0, 2]));
         assert!(!loading.opens() && !loading.waits());
         assert_eq!(loading.asked, Set::from([0, 1, 2]), "the wood is next");
 
         // The wood's models are here already, and the yard's are given back.
         game.go_to(Wood)?;
         game.step()?;
-        loading.see(&game, held(&[0, 1, 2]));
+        loading.see(game.published_view(), held(&[0, 1, 2]));
         assert!(!loading.waits());
         assert_eq!(loading.asked, Set::from([1, 2, 3]));
 
         // Nobody knew that the cave leads to the yard, until the game went there once.
         game.go_to(Cave)?;
         game.step()?;
-        loading.see(&game, held(&[1, 2, 3]));
+        loading.see(game.published_view(), held(&[1, 2, 3]));
         assert_eq!(loading.asked, Set::from([2, 3]));
         game.go_to(Yard)?;
         game.step()?;
-        loading.see(&game, held(&[2, 3]));
+        loading.see(game.published_view(), held(&[2, 3]));
         assert!(loading.opens(), "the cart was given back");
-        loading.see(&game, held(&[0, 2]));
+        loading.see(game.published_view(), held(&[0, 2]));
         game.go_to(Cave)?;
         game.step()?;
-        loading.see(&game, held(&[0, 2, 3]));
+        loading.see(game.published_view(), held(&[0, 2, 3]));
         assert_eq!(loading.asked, Set::from([0, 2, 3]));
         Ok(())
     }
@@ -466,13 +560,13 @@ mod tests {
     fn a_model_that_nobody_named_loads_behind_the_running_scene() -> Result {
         let game = game()?;
         let mut loading = loading(&game);
-        loading.see(&game, held(&[0, 2]));
+        loading.see(game.published_view(), held(&[0, 2]));
         loading.shown(&Set::from([0]));
         assert!(!loading.waits());
         loading.shown(&Set::from([0, 3]));
         assert!(loading.waits() && !loading.opens(), "the game runs on");
         assert_eq!(loading.asked, Set::from([0, 1, 2, 3]), "the wood stays");
-        loading.see(&game, held(&[0, 2, 3]));
+        loading.see(game.published_view(), held(&[0, 2, 3]));
         assert!(!loading.waits());
         Ok(())
     }
@@ -485,7 +579,7 @@ mod tests {
         assert!(loading.cover("Three places").is_some());
         let trouble = Some("assets/cart is damaged".into());
         loading.see(
-            &game,
+            game.published_view(),
             Seen {
                 held: None,
                 trouble,

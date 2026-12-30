@@ -36,6 +36,13 @@ struct IosLaunchOptions {
 }
 
 impl IosLaunchOptions {
+    #[cfg(feature = "sound")]
+    fn hearer(&self) -> crate::sound::output::Hearer {
+        use crate::sound::output::{Hearer, Tap};
+        let tap = Tap::new(self.sound_tap.clone(), self.sound_tap_seconds);
+        tap.map_or(Hearer::Speakers, Hearer::Tap)
+    }
+
     fn from_args() -> Self {
         let mut options = Self::default();
         let mut args = std::env::args_os().skip(1);
@@ -383,17 +390,9 @@ pub(super) fn launch(mut game: Game) -> Result {
         crate::logging::listen(asked)?;
     }
     let module = game.description.rules_module.expect("checked digest");
-    #[cfg_attr(
-        not(feature = "sound"),
-        expect(unused_mut, reason = "only a sound build sets the tap")
-    )]
-    let mut assets = super::super::assets::Assets::load(module)?;
+    let assets = super::super::assets::Assets::load(module)?;
     #[cfg(feature = "sound")]
-    {
-        use crate::sound::output::{Hearer, Tap};
-        let tap = Tap::new(options.sound_tap.clone(), options.sound_tap_seconds);
-        assets.hearer = tap.map_or(Hearer::Speakers, Hearer::Tap);
-    }
+    let hearer = options.hearer();
     let package = module.package();
     let folder = std::env::home_dir().map(|home| home.join("Documents/Thrum").join(package));
     let choices = folder.clone();
@@ -437,6 +436,15 @@ pub(super) fn launch(mut game: Game) -> Result {
         game.test()?
     };
     assets.verify(&game)?;
+    #[cfg(feature = "sound")]
+    {
+        game.screens
+            .active_mut()
+            .primary_mut()
+            .speaker
+            .get_mut()
+            .hearer = hearer;
+    }
     if let Some(folder) = choices {
         game.use_choices_in(&folder)?;
     }

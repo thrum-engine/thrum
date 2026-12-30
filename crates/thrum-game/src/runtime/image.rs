@@ -777,7 +777,7 @@ impl super::AuthorityState {
         .into();
         let restoring = if bool::decode(reader)? {
             Some(std::sync::Arc::new(
-                crate::game::save::Assembly::read_image(reader, &program.save_decoders)?,
+                crate::run::restore::Assembly::read_image(reader, &program.save_decoders)?,
             ))
         } else {
             None

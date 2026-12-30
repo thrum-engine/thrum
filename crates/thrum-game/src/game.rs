@@ -34,7 +34,7 @@ mod admission;
 mod assets;
 pub(crate) mod definition;
 use definition::GameDefinition;
-mod host;
+pub(crate) mod host;
 mod seat;
 mod session;
 #[cfg(test)]
@@ -247,40 +247,6 @@ struct Launch {
 #[doc = example!("A game before its first scene is registered.", "let game: thrum::NewGame = Game::new(\"Example\");", "let _game = game.scene(|_: &mut Scene| {});")]
 #[must_use]
 pub struct NewGame(Description);
-
-/// Keep the drawing of cooked models in this program. `__models!` calls it at startup.
-///
-/// ```
-/// thrum::__derive::link_models();
-/// ```
-pub fn link_models() {
-    #[cfg(all(
-        thrum_play,
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    ))]
-    #[cfg(not(thrum_flat))]
-    crate::library::register_art(&play::hosted::props::LINK);
-}
-
-/// Keep the walking of figures in this program. `__figures!` calls it at startup.
-///
-/// ```
-/// thrum::__derive::link_figures();
-/// ```
-pub fn link_figures() {
-    #[cfg(not(thrum_flat))]
-    crate::library::register_art(&figures::host::LINK);
-}
-
-/// Keep the swinging of cloths in this program. `__cloths!` calls it at startup.
-///
-/// ```
-/// thrum::__derive::link_cloths();
-/// ```
-pub fn link_cloths() {
-    #[cfg(not(thrum_flat))]
-    crate::library::register_art(&figures::cloths::LINK);
-}
 
 /// A rules-module declaration or function supplying part of a game description.
 #[doc(hidden)]
@@ -1095,8 +1061,7 @@ impl TestGame {
         let state = self.session.world().state();
         crate::Level2d::view(
             &state.environment.level_built.0,
-            &[],
-            state.environment.level.count(),
+            &state.environment.level,
             None,
             crate::Num::ratio(1, u64::from(self.definition.program().rate())),
         )

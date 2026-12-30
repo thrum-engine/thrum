@@ -196,7 +196,7 @@ unsafe impl Param for Walkable3d<'_> {
         state.workers = Some(Workers(context.executor));
         Ok(())
     }
-    fn item<'t>(state: &'t mut Self::State, context: &ReadContext<'_>) -> Self::Item<'t> {
+    fn item<'t>(state: &'t mut Self::State, context: &'t ReadContext<'_>) -> Self::Item<'t> {
         Walkable3d {
             ground: state.ground.as_ref().expect("the ground was prepared"),
             level: Level3d::item(&mut state.level, context),

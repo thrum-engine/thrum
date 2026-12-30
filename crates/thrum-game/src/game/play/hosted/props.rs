@@ -3,10 +3,7 @@
 //!
 //! The list is written once for each picture, after its frame functions. Only a game whose
 //! catalog has models names the code that draws it: the catalog's own source installs it.
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
-};
+use std::{cell::RefCell, collections::BTreeSet};
 
 use glam::{Mat3, Mat4, Vec3};
 use thrum_asset_gpu::{
@@ -20,7 +17,10 @@ use crate::{
     Entity, Model, ModelClip, Num, Pose3d,
     data::Stored,
     frame::held::Shrink,
-    game::{assets::CatalogModel, figures},
+    game::{
+        assets::{CatalogModel, ModelOrder, Models},
+        figures,
+    },
     level3d::{Drawn, Held},
 };
 use crate::{
@@ -55,9 +55,7 @@ type Lists = (Vec<ModelInstance>, Vec<[[f32; 4]; 4]>);
 /// The models of a running 3D game.
 pub(in crate::game::play) struct Props {
     list: ModelInstances,
-    // Catalog order determines GPU indices. Keep the first occurrence of each name.
-    models: BTreeMap<u128, usize>,
-    clips: BTreeMap<(usize, u128), usize>,
+    order: ModelOrder,
     spare: RefCell<Lists>,
     /// The mistakes already told, by asset and clip.
     told: RefCell<BTreeSet<(u128, u128)>>,
@@ -65,19 +63,9 @@ pub(in crate::game::play) struct Props {
 
 impl Props {
     /// Prepare a list of the catalog's models, or `None` for a catalog without any.
-    pub(in crate::game::play) fn new(
-        models: &[CatalogModel],
-        factory: Option<Make>,
-    ) -> Option<Self> {
+    pub(in crate::game::play) fn new(models: &Models, factory: Option<Make>) -> Option<Self> {
         let Make(draw) = factory.filter(|_| !models.is_empty())?;
-        let mut indices = BTreeMap::new();
-        let mut clips = BTreeMap::new();
-        for (index, model) in models.iter().enumerate() {
-            indices.entry(model.id).or_insert(index);
-            for (position, clip) in model.clips.iter().enumerate() {
-                clips.entry((index, clip.id)).or_insert(position);
-            }
-        }
+        let order = models.order().clone();
         let models = models
             .iter()
             .map(|model| InstancedModel {
@@ -89,8 +77,7 @@ impl Props {
             .collect();
         Some(Self {
             list: draw(models),
-            models: indices,
-            clips,
+            order,
             spare: RefCell::default(),
             told: RefCell::default(),
         })
@@ -107,7 +94,7 @@ impl Props {
             return None;
         };
         let id = asset.name.id();
-        let index = self.models.get(&id).copied();
+        let index = self.order.position(id);
         if index.is_none() {
             self.tell(id, 0, || {
                 crate::game::assets::missing_model("a planting", asset)
@@ -246,7 +233,7 @@ impl Props {
             return;
         };
         let id = asset.name.id();
-        let Some(index) = self.models.get(&id).copied() else {
+        let Some(index) = self.order.position(id) else {
             self.tell(id, 0, || {
                 crate::game::assets::missing_model("a rule", asset)
             });
@@ -268,7 +255,7 @@ impl Props {
             Mat4::from_cols(x, y, z, Vec3::from_array(at).extend(1.0))
         });
         let clip = |(clip, seconds, looping): (ModelClip, f32, bool)| {
-            let found = self.clips.get(&(index, clip.clip.id)).copied();
+            let found = self.order.clip(index, clip.clip.id);
             if found.is_none() {
                 self.tell(id, clip.clip.id, || {
                     crate::game::assets::missing_model_clip("a rule", asset, clip)
@@ -406,7 +393,7 @@ impl Props {
         }
         for (_, wood) in state.environment.level3d.woods() {
             if let Solid::Asset(asset) = wood.model().solid {
-                shown.extend(self.models.get(&asset.name.id()).copied());
+                shown.extend(self.order.position(asset.name.id()));
             }
         }
         self.spare.replace(self.list.show_posed(list, joints));
@@ -462,9 +449,9 @@ mod tests {
         CatalogModel::new("cart".into(), [0.0, 1.0, 0.0], [2.0, 2.0, 4.0], Vec::new())
     }
 
-    fn at(model: &Model, point: Vec3) -> Vec3 {
+    fn shown(model: &Model) -> Shown<'_> {
         let pose = Transform3d::at(5, 0, 0).turned_y(crate::Angle::degrees(90));
-        let shown = Shown {
+        Shown {
             model,
             material: model.material,
             pose: Pose3d::sample(pose, None, 1.0, false, false),
@@ -477,8 +464,40 @@ mod tests {
             of_carrier: false,
             audience_mask: u8::MAX,
             stands: false,
-        };
-        transform(&shown, &cart(), CART).transform_point3(point)
+        }
+    }
+
+    fn at(model: &Model, point: Vec3) -> Vec3 {
+        transform(&shown(model), &cart(), CART).transform_point3(point)
+    }
+
+    #[test]
+    fn missing_models_and_clips_are_reported_once_for_each_prepared_list() {
+        let models = Models::from(vec![cart(), cart()]);
+        let absent = ModelAsset::new("missing", [0.0; 3], [1.0; 3]);
+        let run = ModelClip::new("cart", "Run", 0.8);
+        let model = Model::new(CART);
+        let mut shown = shown(&model);
+        shown.played = Some(PlayedPose {
+            to: (run, 0.0, true),
+            from: None,
+            blend: 1.0,
+        });
+        for _ in 0..2 {
+            let props = Props::new(&models, Some(LINK)).unwrap();
+            assert!(props.told.borrow().is_empty());
+            let mut list = Vec::new();
+            let mut joints = Vec::new();
+            for _ in 0..2 {
+                assert!(props.stands(&Model::new(absent), &models).is_none());
+                props.add((&mut list, &mut joints), (&models, None), &shown);
+            }
+            assert_eq!(list.len(), 2);
+            assert_eq!(
+                *props.told.borrow(),
+                BTreeSet::from([(absent.name.id(), 0), (CART.name.id(), run.clip.id),])
+            );
+        }
     }
 
     #[test]

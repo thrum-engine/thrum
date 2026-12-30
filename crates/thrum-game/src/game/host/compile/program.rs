@@ -558,7 +558,7 @@ impl Program {
             let writes_structure = matches!(step, Step::Manual | Step::Install)
                 || step.signatures().any(|(_, signature)| {
                     contains_entities(signature)
-                        || crate::level::edits(signature)
+                        || signature.edits_level2d()
                         || signature.mutates_roster()
                 });
             let mut accesses = Vec::new();

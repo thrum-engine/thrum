@@ -8,7 +8,6 @@ use crate::{
     Data, Light3d, Model, ModelAsset, Transform3d, Vec3,
     data::{DataWriter, schema_id},
     ids::scenery::SceneryCatalog,
-    scenery,
     transform::Rot3,
 };
 
@@ -89,10 +88,8 @@ pub(super) fn unstretched(place: Place) -> Place {
 /// Where an object stands, and as large as it is if `scaled` and it is so on every side alike.
 pub(super) fn posed(place: Place, scaled: bool) -> Transform3d {
     let [x, y, z, w] = place.turn;
-    let pose = Transform3d::from(scenery::place(place.at)).rotated(Rot3::from_quaternion(
-        scenery::place([x, y, z]),
-        crate::num(w),
-    ));
+    let pose = Transform3d::from(Vec3::from(place.at))
+        .rotated(Rot3::from_quaternion(Vec3::from([x, y, z]), crate::num(w)));
     if scaled && alike(place) {
         pose.scaled(place.size[0])
     } else {
@@ -102,18 +99,13 @@ pub(super) fn posed(place: Place, scaled: bool) -> Transform3d {
 
 pub(super) fn asset(model: &LevelModel, scenery: &SceneryCatalog) -> ModelAsset {
     let id = schema_id(&model.name, &[]);
-    ModelAsset::file_model(
-        id,
-        scenery,
-        scenery::place(model.low),
-        scenery::place(model.high),
-    )
+    ModelAsset::file_model(id, scenery, Vec3::from(model.low), Vec3::from(model.high))
 }
 
 /// A model as large as a copy of it is.
 pub(super) fn stretched(asset: ModelAsset, place: Place) -> Model {
     let mut model = Model::new(asset);
-    let by = scenery::place(place.size);
+    let by = Vec3::from(place.size);
     let own = model.size;
     model.size = Vec3 {
         x: own.x * by.x,

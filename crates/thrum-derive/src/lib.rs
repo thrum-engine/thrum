@@ -1350,7 +1350,7 @@ fn refused_params(name: &Ident, frame: bool) -> Tokens {
             type Item<'__thrum> = #name<'__thrum>;
             fn describe(_: &str, _: &mut ::thrum::__derive::ParameterList) {}
             fn read(_: &mut (), _: &::thrum::__derive::ReadContext<'_>) -> ::thrum::Result { Ok(()) }
-            fn item<'__thrum>(_: &'__thrum mut (), _: &::thrum::__derive::ReadContext<'_>) -> Self::Item<'__thrum> { loop {} }
+            fn item<'__thrum>(_: &'__thrum mut (), _: &'__thrum ::thrum::__derive::ReadContext<'_>) -> Self::Item<'__thrum> { loop {} }
         }
     }
 }
@@ -1493,7 +1493,7 @@ fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
                 Ok(())
             }
             #[inline]
-            fn item<'__thrum>(state: &'__thrum mut Self::State, context: &::thrum::__derive::ReadContext<'_>) -> Self::Item<'__thrum> {
+            fn item<'__thrum>(state: &'__thrum mut Self::State, context: &'__thrum ::thrum::__derive::ReadContext<'_>) -> Self::Item<'__thrum> {
                 #construct
             }
             #[inline]

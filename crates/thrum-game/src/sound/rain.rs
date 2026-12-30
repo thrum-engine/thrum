@@ -8,7 +8,7 @@
 use crate::Level3d;
 use std::collections::BTreeMap;
 
-use super::EntityVoice;
+use super::{EntityVoice, RainOn};
 #[cfg(not(thrum_flat))]
 use super::{SoundAsset, acoustics::Place};
 #[cfg(not(thrum_flat))]
@@ -16,46 +16,6 @@ use crate::{Weather, num, vec3};
 
 #[cfg(feature = "sound")]
 pub(super) mod drops;
-
-/// What rain falls on, for its sound: [`Acoustics::rain_on`](crate::Acoustics::rain_on) gives each a
-/// recording of the game's own.
-///
-/// ```
-/// use thrum::{RainOn, SoundAsset, prelude::*};
-/// const TIN: SoundAsset = SoundAsset::new("sounds/rain_on_tin");
-/// fn barn(scene: &mut Scene) { scene.acoustics(Acoustics::room().rain_on(RainOn::Roof, TIN)); }
-/// ```
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum RainOn {
-    /// Earth, grass and stone, and whatever else lies lower than the listener's head.
-    ///
-    /// ```
-    /// use thrum::{Acoustics, RainOn, SoundAsset};
-    /// let _ = Acoustics::open().rain_on(RainOn::Ground, SoundAsset::new("sounds/rain_earth"));
-    /// ```
-    Ground,
-    /// A solid piece of the level over the listener or as high: a roof, an awning, a wall's top.
-    ///
-    /// ```
-    /// use thrum::{Acoustics, RainOn, SoundAsset};
-    /// let _ = Acoustics::room().rain_on(RainOn::Roof, SoundAsset::new("sounds/rain_tin"));
-    /// ```
-    Roof,
-    /// The crowns of planted trees.
-    ///
-    /// ```
-    /// use thrum::{Acoustics, RainOn, SoundAsset};
-    /// let _ = Acoustics::open().rain_on(RainOn::Leaves, SoundAsset::new("sounds/rain_leaves"));
-    /// ```
-    Leaves,
-    /// A lake or a river.
-    ///
-    /// ```
-    /// use thrum::{Acoustics, RainOn, SoundAsset};
-    /// let _ = Acoustics::open().rain_on(RainOn::Water, SoundAsset::new("sounds/rain_lake"));
-    /// ```
-    Water,
-}
 
 impl RainOn {
     pub(super) const ALL: [Self; 4] = [Self::Ground, Self::Roof, Self::Leaves, Self::Water];

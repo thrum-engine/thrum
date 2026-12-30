@@ -10,6 +10,7 @@ use crate::{Error, Result, Seconds, names::type_name};
 pub(crate) mod access;
 mod deals;
 pub(crate) mod input;
+mod levels;
 pub(crate) mod params;
 mod players;
 pub(crate) mod query;

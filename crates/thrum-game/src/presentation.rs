@@ -8,7 +8,7 @@ use crate::transform::Places;
 use crate::{
     Entity,
     frame::{ViewRect, ViewerScreen, events::EventRing, input::Friend},
-    game::save,
+    game::save::publication::SaveView,
 };
 use std::sync::Arc;
 #[cfg(not(thrum_flat))]
@@ -62,7 +62,7 @@ pub(crate) struct Presentation {
     #[cfg(thrum_play)]
     eye_index: usize,
     published: PublishedPair,
-    saves: save::SaveView,
+    saves: SaveView,
     /// What a person or an agent set of the scenes' sky, camera and look.
     #[cfg(feature = "dev")]
     tuned: Tuned,
@@ -309,7 +309,7 @@ impl Presentation {
             #[cfg(thrum_play)]
             eye_index: 0,
             published,
-            saves: save::SaveView::default(),
+            saves: SaveView::default(),
             #[cfg(feature = "dev")]
             tuned: Tuned::default(),
             #[cfg(feature = "sound")]
@@ -345,7 +345,7 @@ impl Presentation {
         self.look
     }
 
-    pub(crate) fn saves_mut(&mut self) -> &mut save::SaveView {
+    pub(crate) fn saves_mut(&mut self) -> &mut SaveView {
         &mut self.saves
     }
     pub(crate) fn events(&self) -> Option<&EventRing> {
@@ -441,7 +441,7 @@ impl Presentation {
 pub(crate) struct FrameInputs<'a> {
     endpoints: &'a PublishedPair,
     events: Option<&'a EventRing>,
-    saves: &'a save::SaveView,
+    saves: &'a SaveView,
     settings: &'a [crate::settings::Local],
     effects: &'a std::collections::BTreeMap<u128, thrum_schema::effect::EffectSpec>,
     look: &'a crate::Look,
@@ -454,7 +454,7 @@ impl<'a> FrameInputs<'a> {
     pub(crate) fn events(&self) -> Option<&'a EventRing> {
         self.events
     }
-    pub(crate) fn saves(&self) -> &'a save::SaveView {
+    pub(crate) fn saves(&self) -> &'a SaveView {
         self.saves
     }
     pub(crate) fn local_settings(&self) -> &'a [crate::settings::Local] {

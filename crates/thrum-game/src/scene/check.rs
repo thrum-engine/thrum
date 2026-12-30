@@ -75,10 +75,7 @@ pub(crate) fn named(label: &'static str) -> &'static str {
     }
 }
 
-/// A type's own name, without the modules it is in.
-pub(crate) fn short(name: &str) -> &str {
-    name.rsplit("::").next().unwrap_or(name)
-}
+pub(crate) use crate::names::short;
 
 /// A phase as its writer spells it: `Stage::Play`, or `Wave(3)` for a struct.
 pub(crate) fn spelled(kind: &str, value: &str) -> String {

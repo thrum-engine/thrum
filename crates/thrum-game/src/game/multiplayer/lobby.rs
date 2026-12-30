@@ -1,12 +1,12 @@
 use std::{any::TypeId, sync::Arc};
 
 mod setup;
+pub(in crate::game) use crate::definition::lobby::SetupWire;
 pub use setup::HostPanel;
 pub(in crate::game) use setup::SetupSelector;
-pub(crate) use setup::SetupWire;
 mod checkpoint;
+pub(in crate::game) use crate::definition::lobby::LobbyCheckpoint;
 pub(in crate::game) use checkpoint::Continue;
-pub(crate) use checkpoint::{LobbyCheckpoint, Selector, read_checkpoint};
 
 use thrum_network::session::Refusal;
 
@@ -498,7 +498,9 @@ fn match_actions(ui: &mut Ui<'_>, panel: &mut Panel, session: &super::Session<'_
 impl TestGame {
     #[cfg(thrum_play)]
     pub(in crate::game) fn return_to_solo_lobby(&mut self) {
-        self.session.network_mut().match_screen = None;
+        let abandoned = self.session.network_mut().leave_screen();
+        #[cfg(not(feature = "dev"))]
+        drop(abandoned);
         self.screens.active_mut().primary_mut().player = self.players().iter().next();
         self.screens
             .active_mut()
@@ -512,7 +514,7 @@ impl TestGame {
         #[cfg(feature = "dev")]
         {
             self.session.network_mut().dev_access = crate::game::dev::Access::Solo;
-            self.clear_match_dev_state();
+            self.clear_match_dev_state(abandoned);
         }
     }
 

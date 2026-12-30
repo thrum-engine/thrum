@@ -13,7 +13,7 @@ use glam::{Quat, Vec3 as Point};
 
 use super::{
     CLOCK_ROUNDING, DeepSpec, EffectSpec, EmitFrom3d, LiveParticle, Look3d, ParticleArt,
-    ScreenParticles, art, burst_seed, factor, flown, nth_seed, sample_range, thrown, unit_f32,
+    ScreenParticles, art, burst_seed, factor, flown, nth_seed, sample_range, thrown,
 };
 use crate::{
     Color, EffectAsset,
@@ -23,7 +23,7 @@ use crate::{
         sight::{Shapes, Sight},
         spot::{Spot3d, Spotted},
     },
-    ids::location::Made,
+    ids::{hash::unit_f32, location::Made},
 };
 
 /// One live particle of a 3D picture, returned by [`crate::TestScreen::particles3d`].

@@ -1,9 +1,6 @@
 use std::{
     collections::BTreeMap,
-    sync::{
-        Arc, Mutex, Weak,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Weak},
 };
 
 use smallvec::SmallVec;
@@ -12,11 +9,8 @@ use thrum_sim2d::Shape;
 
 use crate::{
     Collider2d, Data, Error, Layer, Layers, Move2d, Num, Rect, Result, SolidLayer, Swept, Vec2,
-    content::Catalog,
     data::DataWriter,
     ids::location::{Made, Origin},
-    rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly},
-    runtime::Requests,
     space::material::Feel,
     space::{
         BodyPath, Geometry,
@@ -29,19 +23,19 @@ use crate::{
     vec2,
 };
 
+pub(crate) mod identity;
 mod image;
-mod tiles;
-pub use tiles::{Cell, GlyphSpawn, Mark, Placed, TileSpawn, Tilemap, Tileset};
+pub(crate) mod layout;
+pub(crate) mod placement;
+pub(crate) mod tilemap;
+pub(crate) mod tiles;
 
-/// The handle of one piece of a scene's level recipe.
-///
-/// ```
-/// use thrum::prelude::*;
-/// #[derive(Resource)] struct Gate(Option<LevelPiece>);
-/// ```
-#[derive(Data, Copy, Eq, PartialOrd, Ord)]
-#[thrum_schema("thrum::LevelPiece", "level")]
-pub struct LevelPiece(pub(crate) u64);
+use identity::LevelPiece;
+use layout::TileLayout;
+use placement::{Placed, PlacementOrder};
+use tilemap::{Cell, Mark, Tilemap};
+
+type Tilemaps = BTreeMap<u128, Tilemap>;
 
 /// What a piece is to a body follows the piece, where it is not what every piece is. It is a bit of
 /// the byte that says whether a sheet follows.
@@ -118,7 +112,7 @@ impl Recipe {
     ))]
     pub(crate) fn drawn_layers<'a>(
         &'a self,
-        tiles: &'a Tileset,
+        tiles: &'a TileLayout,
     ) -> impl Iterator<Item = (LevelPiece, DrawnLayer<'a>)> {
         self.pieces.iter().filter_map(|piece| {
             let SolidPiece::Map(map, origin) = piece.solid else {
@@ -153,30 +147,40 @@ pub(crate) struct DrawnLayer<'a> {
 impl DrawnLayer<'_> {
     pub(crate) fn visit(
         &self,
-        tiles: &Tileset,
-        content: &Catalog,
+        tiles: &TileLayout,
+        maps: &Tilemaps,
         mut cell: impl FnMut(&str, &str, Vec2, Num, bool),
     ) {
-        let map = &content.tiles[&self.map];
-        let (_, height) = map.size();
-        for ((x, y), glyph) in map.cells() {
+        let map = &maps[&self.map];
+        let mut previous = None;
+        for (row, y) in map.rows().zip(0_u32..) {
+            let above = previous.replace(row).map(str::chars);
+            Self::visit_row(tiles, row, above, |x, tile, top| {
+                let at = self.origin + map.centre((x, y)) * tiles.size;
+                let name = tile.rsplit('/').next().unwrap_or(tile);
+                cell(self.sheet, name, at, tiles.size, top);
+            });
+        }
+    }
+
+    fn visit_row(
+        tiles: &TileLayout,
+        row: &str,
+        above: Option<impl Iterator<Item = char>>,
+        mut draw: impl FnMut(u32, &str, bool),
+    ) {
+        // Both rows advance in Unicode scalar columns. Stop the upper
+        // row at the last drawn cell, even on a wide, sparse map.
+        let mut above = above.map(|chars| chars.zip(0_u32..));
+        for (glyph, x) in row.chars().zip(0_u32..) {
             let Some(tile) = tiles.drawn(glyph) else {
                 continue;
             };
-            let above = y.checked_sub(1).map(|above| map.glyph_at((x, above)));
-            let at = self.origin
-                + vec2(
-                    Num::from(x) + crate::num(0.5),
-                    Num::from(height - y) - crate::num(0.5),
-                ) * tiles.size;
-            let name = tile.rsplit('/').next().unwrap_or(tile);
-            cell(
-                self.sheet,
-                name,
-                at,
-                tiles.size,
-                above.and_then(|above| tiles.drawn(above)) != Some(tile),
-            );
+            let over = above.as_mut().and_then(|row| {
+                let glyph = row.find(|&(_, at)| at == x).map_or(' ', |(glyph, _)| glyph);
+                tiles.drawn(glyph)
+            });
+            draw(x, tile, over != Some(tile));
         }
     }
 }
@@ -299,8 +303,8 @@ impl Cache {
         &mut self,
         scene: usize,
         recipe: &Recipe,
-        tiles: &Tileset,
-        content: &Catalog,
+        tiles: &TileLayout,
+        maps: &Tilemaps,
     ) -> Result<Arc<Built>> {
         let point = |p: Vec2| (p.x.0.to_bits(), p.y.0.to_bits());
         let felt = |feel: Feel| (feel.friction.0.to_bits(), feel.bounce.0.to_bits());
@@ -323,7 +327,7 @@ impl Cache {
         if let Some(built) = self.entries.get(&key).and_then(Weak::upgrade) {
             return Ok(built);
         }
-        let built = Arc::new(Built::compile(recipe, tiles, content)?);
+        let built = Arc::new(Built::compile(recipe, tiles, maps)?);
         self.builds += 1;
         self.entries.retain(|_, cached| cached.strong_count() != 0);
         self.entries.insert(key, Arc::downgrade(&built));
@@ -333,8 +337,6 @@ impl Cache {
 
 #[derive(Default)]
 pub(crate) struct Built {
-    /// Which build this is, and zero for an empty level. No two are the same.
-    made: u64,
     collision: Collision,
     /// How many spans each piece in the recipe contributed to `solids`. Purely geometric,
     /// so geometry-keyed cache entries can be shared while authoritative piece IDs come
@@ -349,12 +351,8 @@ impl Built {
         self.collision.clone()
     }
 
-    fn compile(recipe: &Recipe, tiles: &Tileset, content: &Catalog) -> Result<Self> {
-        static MADE: AtomicU64 = AtomicU64::new(0);
-        let mut out = Self {
-            made: MADE.fetch_add(1, Ordering::Relaxed) + 1,
-            ..Self::default()
-        };
+    fn compile(recipe: &Recipe, tiles: &TileLayout, maps: &Tilemaps) -> Result<Self> {
+        let mut out = Self::default();
         let mut collision = Builder::default();
         let mut bounds = None;
         let mut cover = |rect: Rect| {
@@ -382,7 +380,7 @@ impl Built {
                     cover(Rect::new(min(from, to), max(from, to)));
                 }
                 SolidPiece::Map(key, origin) => {
-                    let map = &content.tiles[&key];
+                    let map = &maps[&key];
                     let (width, height) = map.size();
                     cover(Rect::new(origin, origin + vec2(width, height) * tiles.size));
                     out.map(map, origin, tiles, &mut collision);
@@ -405,7 +403,7 @@ impl Built {
         Ok(out)
     }
 
-    fn map(&mut self, map: &Tilemap, origin: Vec2, tiles: &Tileset, collision: &mut Builder) {
+    fn map(&mut self, map: &Tilemap, origin: Vec2, tiles: &TileLayout, collision: &mut Builder) {
         // Coalesce a contiguous horizontal face for the solver. Exact tile
         // overlap results can still map the span back to its original cells.
         let mut run: Option<(Cell, Cell, SolidLayer, bool)> = None;
@@ -466,8 +464,10 @@ impl Built {
 /// ```
 #[derive(Clone, Copy)]
 pub struct Level2d<'t> {
-    built: &'t Built,
-    piece_ids: &'t [u64],
+    built: &'t Arc<Built>,
+    recipe: &'t Arc<Recipe>,
+    // The const accessors can read these without dereferencing an Arc.
+    bounds: &'t Rect,
     count: usize,
     requests: Option<&'t dyn Refuse>,
     dt: Num,
@@ -475,6 +475,11 @@ pub struct Level2d<'t> {
 }
 
 impl<'t> Level2d<'t> {
+    pub(crate) fn count_with(mut self, looked: &'t Looked) -> Self {
+        self.looked = Some(looked);
+        self
+    }
+
     /// Say that a rule looked at this many pieces one by one.
     pub(crate) fn look_at(&self, pieces: usize) {
         if let Some(looked) = self.looked {
@@ -488,10 +493,12 @@ impl<'t> Level2d<'t> {
     /// span ordinal.
     pub(crate) fn fixed_shapes(&self) -> impl Iterator<Item = (u128, Shape, Feel, bool)> + 't {
         let ids = self
-            .piece_ids
+            .recipe
+            .pieces
             .iter()
             .zip(&self.built.piece_span_counts)
-            .flat_map(|(&piece_id, &spans)| {
+            .flat_map(|(piece, &spans)| {
+                let piece_id = piece.id.0;
                 (0..spans).map(move |span| (u128::from(piece_id) << 63) | span as u128)
             });
         self.built
@@ -502,22 +509,17 @@ impl<'t> Level2d<'t> {
             .map(|(fixed, id)| (id, fixed.shape, fixed.feel, fixed.one_way))
     }
 
-    /// What [`fixed_shapes`](Self::fixed_shapes) answers follows from these.
-    pub(crate) fn fixed_from(&self) -> (u64, &'t [u64]) {
-        (self.built.made, self.piece_ids)
-    }
-
-    pub(crate) const fn view(
-        built: &'t Built,
-        piece_ids: &'t [u64],
-        count: usize,
+    pub(crate) fn view(
+        built: &'t Arc<Built>,
+        recipe: &'t Arc<Recipe>,
         requests: Option<&'t dyn Refuse>,
         dt: Num,
     ) -> Self {
         Self {
             built,
-            piece_ids,
-            count,
+            recipe,
+            bounds: &built.bounds,
+            count: recipe.count(),
             requests,
             dt,
             looked: None,
@@ -670,7 +672,7 @@ impl<'t> Level2d<'t> {
     /// fn far_edge(tiles: Level2d) -> Num { tiles.bounds().max.x }
     /// ```
     pub const fn bounds(&self) -> Rect {
-        self.built.bounds
+        *self.bounds
     }
 
     /// Number of current map and shape pieces in the recipe.
@@ -844,91 +846,54 @@ impl IntoIterator for FoundTiles<'_> {
     }
 }
 
-#[doc(hidden)]
-///
-/// ```
-/// use thrum::prelude::*;
-/// let _scratch = <Level2d as thrum::__derive::Param>::State::default();
-/// ```
-pub struct LevelLoan {
-    built: Arc<Built>,
-    piece_ids: Vec<u64>,
-    count: usize,
-    requests: Option<Arc<dyn Refuse>>,
-    dt: Num,
-    looked: Looked,
+/// What the static bodies were built from. Geometry can be shared by
+/// recipes with different piece IDs. Weak references pin each allocation's
+/// identity without keeping its geometry or pieces alive.
+#[derive(Default)]
+pub(crate) struct FixedKey {
+    built: Weak<Built>,
+    recipe: Weak<Recipe>,
+    ids: Vec<u64>,
 }
 
-pub(crate) static EMPTY_LEVEL: std::sync::LazyLock<Arc<Built>> =
-    std::sync::LazyLock::new(Arc::default);
-
-impl Default for LevelLoan {
-    fn default() -> Self {
-        Self {
-            built: Arc::clone(&EMPTY_LEVEL),
-            piece_ids: Vec::new(),
-            count: 0,
-            requests: None,
-            dt: Num::ZERO,
-            looked: Looked::default(),
+impl FixedKey {
+    pub(crate) fn matches(&mut self, level: &Level2d<'_>) -> bool {
+        let same_build = std::ptr::eq(self.built.as_ptr(), Arc::as_ptr(level.built));
+        if same_build && std::ptr::eq(self.recipe.as_ptr(), Arc::as_ptr(level.recipe)) {
+            return true;
         }
-    }
-}
 
-// SAFETY: Only the immutable compiled collision is lent for the rule.
-#[expect(unsafe_code, reason = "trusted SDK fixed-collision adapter")]
-unsafe impl Param for Level2d<'_> {
-    type State = LevelLoan;
-    type Item<'t> = Level2d<'t>;
-
-    fn describe(_: &str, _: &mut ParameterList) {}
-    fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        state
-            .built
-            .clone_from(&context.candidate.state.environment.level_built.0);
-        state.piece_ids.clear();
-        state.piece_ids.extend(
-            context
-                .candidate
-                .state
-                .environment
-                .level
-                .pieces
+        let pieces = &level.recipe.pieces;
+        if self.ids.is_empty() && pieces.is_empty() {
+            return true;
+        }
+        // A change of drawing sheet can leave every body in place.
+        if same_build
+            && self.ids.len() == pieces.len()
+            && self
+                .ids
                 .iter()
-                .map(|p| p.id.0),
-        );
-        state.count = context.candidate.state.environment.level.pieces.len();
-        state.requests = Some(context.candidate.refusals());
-        state.dt = context.tick.dt();
-        Ok(())
-    }
-    fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> Self::Item<'t> {
-        Level2d {
-            looked: Some(&state.looked),
-            ..Level2d::view(
-                &state.built,
-                &state.piece_ids,
-                state.count,
-                state.requests.as_deref(),
-                state.dt,
-            )
+                .zip(pieces)
+                .all(|(&id, piece)| id == piece.id.0)
+        {
+            self.recipe = Arc::downgrade(level.recipe);
+            return true;
         }
+        false
     }
-    fn journal(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        state.looked.tell(context.world.as_deref());
-        state.built = Arc::clone(&EMPTY_LEVEL);
-        state.piece_ids.clear();
-        state.count = 0;
-        state.requests = None;
-        state.dt = Num::ZERO;
-        Ok(())
+
+    pub(crate) fn remember(&mut self, level: &Level2d<'_>) {
+        self.built = Arc::downgrade(level.built);
+        self.recipe = Arc::downgrade(level.recipe);
+        let pieces = &level.recipe.pieces;
+        self.ids.clear();
+        self.ids.extend(pieces.iter().map(|piece| piece.id.0));
     }
 }
-impl ReadOnly for Level2d<'_> {}
 
 #[doc(hidden)]
 #[derive(Default)]
-struct LevelEdits {
+pub(crate) struct LevelEdits {
     recipe: Option<Recipe>,
     spawns: Vec<(LevelPiece, Placed, u64)>,
 }
@@ -942,12 +907,7 @@ struct LevelEdits {
 /// ```
 pub struct LevelEditLoan {
     edits: LevelEdits,
-    prior: Arc<Recipe>,
-    tiles: Arc<Tileset>,
-    content: Arc<Catalog>,
-    limit: usize,
     tick: u64,
-    requests: Arc<Mutex<Requests>>,
 }
 
 /// Edit a scene's level at the rule barrier.
@@ -961,10 +921,17 @@ pub struct LevelEditLoan {
 pub struct LevelMut2d<'t> {
     edits: &'t mut LevelEdits,
     prior: &'t Recipe,
-    tiles: &'t Tileset,
-    content: &'t Catalog,
+    tiles: &'t TileLayout,
+    maps: &'t Tilemaps,
     limit: usize,
-    requests: &'t Mutex<Requests>,
+    requests: &'t dyn Refuse,
+    order: &'t PlacementOrder,
+}
+
+#[derive(Clone, Copy)]
+enum MapPlacement {
+    Replace,
+    Beside(Vec2),
 }
 
 impl LevelMut2d<'_> {
@@ -974,11 +941,7 @@ impl LevelMut2d<'_> {
 
     #[cfg_attr(feature = "dev", track_caller)]
     fn refuse(&self, error: Error) {
-        self.requests
-            .lock()
-            .expect("level edits")
-            .error
-            .get_or_insert(error.here());
+        self.requests.refuse(error.here());
     }
 
     #[cfg_attr(feature = "dev", track_caller)]
@@ -1023,8 +986,7 @@ impl LevelMut2d<'_> {
     /// ```
     #[cfg_attr(feature = "dev", track_caller)]
     pub fn load(&mut self, map: &Tilemap) -> TileLoad<'_> {
-        self.clear();
-        self.stage_map(map, Vec2::ZERO)
+        self.stage_map(map, MapPlacement::Replace)
     }
 
     /// Add a map beside the existing pieces.
@@ -1037,60 +999,67 @@ impl LevelMut2d<'_> {
     /// ```
     #[cfg_attr(feature = "dev", track_caller)]
     pub fn add_tiles(&mut self, map: &Tilemap, origin: Vec2) -> TileLoad<'_> {
-        self.stage_map(map, origin)
+        self.stage_map(map, MapPlacement::Beside(origin))
     }
 
     #[cfg_attr(feature = "dev", track_caller)]
-    fn stage_map(&mut self, map: &Tilemap, origin: Vec2) -> TileLoad<'_> {
-        let mut piece = LevelPiece(0);
-        if let Some(key) = map.key.filter(|key| self.content.tiles.contains_key(key)) {
-            let mut placements = SmallVec::<[Placed; 8]>::new();
-            for (cell, glyph) in map.cells() {
-                if glyph == ' ' {
-                    continue;
-                }
-                let Some(meaning) = self.tiles.glyphs.get(&glyph) else {
-                    self.refuse(Error::refused(
-                        "T0604",
-                        "tile map",
-                        format!("unknown glyph {glyph:?} at {cell:?}"),
-                        "Declare it in the scene's Tileset.",
-                    ));
-                    break;
-                };
-                if meaning.spawn.is_some() {
-                    placements.push(Placed {
-                        at: origin + map.centre(cell) * self.tiles.size,
-                        cell,
-                        glyph,
-                    });
-                }
-            }
-            let sheet = Arc::from(self.tiles.sheet.as_str());
-            piece = self.add(SolidPiece::Map(key, origin), Some(sheet), Feel::default());
-            if piece.0 != 0 {
-                let mut requests = self.requests.lock().expect("level edits");
-                let order = requests.level_order;
-                requests.level_order += 1;
-                self.edits
-                    .spawns
-                    .extend(placements.into_iter().map(|placed| (piece, placed, order)));
-            }
-        } else {
+    fn stage_map(&mut self, map: &Tilemap, placement: MapPlacement) -> TileLoad<'_> {
+        let Some(key) = map.key.filter(|key| self.maps.contains_key(key)) else {
             self.refuse(Error::refused(
                 "T0606",
                 "tile map",
                 "this map has no identity in the game's content",
                 "Keep the map in a Content record or register it with TestSetup::with_content.",
             ));
+            return TileLoad::refused();
+        };
+        let origin = match placement {
+            MapPlacement::Replace => Vec2::ZERO,
+            MapPlacement::Beside(at) => at,
+        };
+        let mut placements = SmallVec::<[Placed; 8]>::new();
+        for (cell, glyph) in map.cells() {
+            if glyph == ' ' {
+                continue;
+            }
+            let Some(meaning) = self.tiles.glyphs.get(&glyph) else {
+                self.refuse(Error::refused(
+                    "T0604",
+                    "tile map",
+                    format!("unknown glyph {glyph:?} at {cell:?}"),
+                    "Declare it in the scene's Tileset.",
+                ));
+                return TileLoad::refused();
+            };
+            if meaning.spawn.is_some() {
+                placements.push(Placed {
+                    at: origin + map.centre(cell) * self.tiles.size,
+                    cell,
+                    glyph,
+                });
+            }
         }
-        let recipe = self.recipe();
+
+        // A refused map must neither replace earlier placements nor
+        // reserve an order for a valid prefix of its glyphs.
+        if matches!(placement, MapPlacement::Replace) {
+            self.clear();
+        }
+        let sheet = Arc::from(self.tiles.sheet.as_str());
+        let piece = self.add(SolidPiece::Map(key, origin), Some(sheet), Feel::default());
+        if piece.0 == 0 {
+            return TileLoad::refused();
+        }
+        let order = self.order.take();
+        self.edits
+            .spawns
+            .extend(placements.into_iter().map(|placed| (piece, placed, order)));
         TileLoad {
             piece,
-            sheet: recipe
+            sheet: self
+                .recipe()
                 .pieces
                 .last_mut()
-                .filter(|entry| entry.id == piece)
                 .and_then(|entry| entry.sheet.as_mut()),
         }
     }
@@ -1189,6 +1158,13 @@ pub struct TileLoad<'t> {
 }
 
 impl TileLoad<'_> {
+    const fn refused() -> Self {
+        Self {
+            piece: LevelPiece(0),
+            sheet: None,
+        }
+    }
+
     /// Change the map's drawing sheet by its stable asset name.
     ///
     /// ```
@@ -1213,84 +1189,70 @@ impl TileLoad<'_> {
     }
 }
 
-// SAFETY: Each invocation lends only its own exclusive edit batch.
-#[expect(unsafe_code, reason = "trusted SDK level edit adapter")]
-unsafe impl Param for LevelMut2d<'_> {
-    type State = LevelEditLoan;
-    type Item<'t> = LevelMut2d<'t>;
+impl LevelEditLoan {
+    pub(crate) fn prepare(&mut self, tick: u64) {
+        self.edits.recipe = None;
+        self.edits.spawns.clear();
+        self.tick = tick;
+    }
 
-    fn describe(name: &str, list: &mut ParameterList) {
-        list.writer::<LevelEdits>(name);
-    }
-    fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        let candidate = context.candidate;
-        state.edits.recipe = None;
-        state.edits.spawns.clear();
-        state.prior.clone_from(&candidate.state.environment.level);
-        state.tiles.clone_from(&candidate.tiles);
-        state.content.clone_from(&candidate.content);
-        state.limit = candidate.level_limit;
-        state.tick = context.tick.number().0;
-        state.requests.clone_from(&candidate.requests);
-        Ok(())
-    }
-    fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> Self::Item<'t> {
+    pub(crate) fn view<'t>(
+        &'t mut self,
+        prior: &'t Recipe,
+        tiles: &'t TileLayout,
+        maps: &'t Tilemaps,
+        limit: usize,
+        requests: &'t dyn Refuse,
+        order: &'t PlacementOrder,
+    ) -> LevelMut2d<'t> {
         LevelMut2d {
-            edits: &mut state.edits,
-            prior: &state.prior,
-            tiles: &state.tiles,
-            content: &state.content,
-            limit: state.limit,
-            requests: &state.requests,
+            edits: &mut self.edits,
+            prior,
+            tiles,
+            maps,
+            limit,
+            requests,
+            order,
         }
     }
-    fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        if let Some(recipe) = state.edits.recipe.take()
-            && recipe != *context.candidate.state.environment.level
+
+    pub(crate) fn apply(
+        &mut self,
+        current: &mut Arc<Recipe>,
+        derived: &mut Derived,
+        cache: &mut Cache,
+        scene: usize,
+        tiles: &TileLayout,
+        maps: &Tilemaps,
+        notes: &noted::Notes,
+    ) -> Result {
+        if let Some(recipe) = self.edits.recipe.take()
+            && recipe != **current
         {
-            let candidate = &mut *context.candidate;
-            let build = || {
-                candidate.derived.level_cache.build(
-                    candidate.state.stage.scene,
-                    &recipe,
-                    &candidate.tiles,
-                    &candidate.content,
-                )
-            };
-            let built = candidate
-                .notes
-                .time(Work::Load, || noted::LEVEL.into(), build)?;
-            if !Arc::ptr_eq(&built, &candidate.state.environment.level_built.0) {
-                if candidate.state.environment.level.used() {
-                    candidate
-                        .derived
-                        .level_cache
-                        .retain_tick(state.tick, &candidate.state.environment.level_built.0);
+            let built = notes.time(
+                Work::Load,
+                || noted::LEVEL.into(),
+                || cache.build(scene, &recipe, tiles, maps),
+            )?;
+            if !Arc::ptr_eq(&built, &derived.0) {
+                if current.used() {
+                    cache.retain_tick(self.tick, &derived.0);
                 }
-                candidate
-                    .derived
-                    .level_cache
-                    .retain_tick(state.tick, &built);
-                candidate.state.environment.level_built.0 = built;
+                cache.retain_tick(self.tick, &built);
+                derived.0 = built;
             }
-            candidate.state.environment.level = Arc::new(recipe);
+            *current = Arc::new(recipe);
         }
-        context.candidate.glyphs.extend(
-            state
-                .edits
-                .spawns
-                .drain(..)
-                .map(|(_, placed, order)| (placed, order)),
-        );
         Ok(())
+    }
+
+    pub(crate) fn placements(&mut self) -> impl Iterator<Item = (Placed, u64)> + '_ {
+        self.edits
+            .spawns
+            .drain(..)
+            .map(|(_, placed, order)| (placed, order))
     }
 }
 
-pub(crate) fn edits(signature: &crate::rule::access::Signature) -> bool {
-    use crate::rule::access::Parameter;
-    use std::any::TypeId;
-    signature.0.iter().any(|parameter| {
-        matches!(parameter,
-        Parameter::Exclusive(_, access) if access.id == TypeId::of::<LevelEdits>())
-    })
-}
+#[cfg(test)]
+mod tests;

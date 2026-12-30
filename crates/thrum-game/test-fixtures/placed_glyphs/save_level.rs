@@ -80,6 +80,43 @@ pub(super) fn register(game: Game) -> Game {
     game.prefab(COIN, (Coin,)).prefab(MOTH, (Moth,))
 }
 
+#[derive(Scene, Default)]
+struct Landing {
+    broken: bool,
+}
+
+#[derive(Params)]
+struct Building<'t> {
+    level: LevelMut2d<'t>,
+    entities: Entities<'t>,
+}
+
+fn between_maps(
+    maps: Content<'_, Maps>,
+    restored: Restored<'_, Progress>,
+    mut build: Building<'_>,
+) {
+    let room = &maps.get(test_id("room")).map;
+    build.level.load(room);
+    if let Some(value) = restored.get() {
+        build.entities.respawn(value);
+    }
+    build.level.add_tiles(room, vec2(4, 0));
+}
+
+fn require_identity(landing: Res<'_, Landing>, mut level: LevelMut2d<'_>) {
+    if landing.broken {
+        level.add_tiles(&Tilemap::from_rows(["o"]), Vec2::ZERO);
+    }
+}
+
+fn tiles() -> Tileset {
+    Tileset::new("stone")
+        .solid('#', GROUND)
+        .spawns('o', COIN)
+        .spawns('m', MOTH)
+}
+
 fn setup(one_rule: bool, late: bool) -> thrum::TestSetup {
     Game::new("Keep the authored level")
         .prefab(COIN, (Coin,))
@@ -88,12 +125,8 @@ fn setup(one_rule: bool, late: bool) -> thrum::TestSetup {
         .save(capture)
         .scene(move |scene: &mut Scene<Level>| {
             scene.accepts::<Level>();
-            scene.tiles(
-                Tileset::new("stone")
-                    .solid('#', GROUND)
-                    .spawns('o', COIN)
-                    .spawns('m', MOTH),
-            );
+            scene.accepts::<Landing>();
+            scene.tiles(tiles());
             if late {
                 scene.on_enter(left_to_load);
             } else if one_rule {
@@ -101,6 +134,11 @@ fn setup(one_rule: bool, late: bool) -> thrum::TestSetup {
             } else {
                 scene.on_enter((load, respawn));
             }
+        })
+        .scene(|scene: &mut Scene<Landing>| {
+            // The same map spawns a different prefab for m in this scene.
+            scene.tiles(tiles().spawns('m', COIN));
+            scene.on_enter((between_maps, require_identity));
         })
         .test_setup()
         .with_content(
@@ -127,7 +165,69 @@ fn remove_coin(game: &mut TestGame) -> Result {
     game.despawn(coin).map(drop)
 }
 
+fn enter_with_another_meaning_for_the_same_glyph() -> Result {
+    let mut game = setup(true, false).start()?;
+    assert_eq!(game.count::<With<Moth>>(), 1);
+    game.run(|mut scenes: Scenes<'_>| scenes.go_to(Landing { broken: false }))?;
+    game.step()?;
+    assert!(game.in_scene::<Landing>());
+    assert_eq!(game.level2d().piece_count(), 2);
+    assert_eq!(game.count::<With<Coin>>(), 6);
+    assert_eq!(game.count::<With<Moth>>(), 0);
+    Ok(())
+}
+
+fn restore_between_maps() -> Result {
+    let mut game = setup(true, false).start()?;
+    remove_coin(&mut game)?;
+    let survivor = game.get::<Transform2d>(game.single::<With<Coin>>()?)?;
+    let kept = game.save::<Progress>()?;
+    game.restore(Landing { broken: true }, kept)?;
+    assert!(matches!(game.save_status(Slot::AUTO),
+            SaveStatus::Failed(why) if why.contains("no identity")));
+    assert!(game.in_scene::<Level>());
+    assert_eq!(game.level2d().piece_count(), 1);
+    assert_eq!(game.count::<With<Moth>>(), 1);
+    assert_eq!(
+        game.get::<Transform2d>(game.single::<With<Coin>>()?)?,
+        survivor
+    );
+
+    let kept = game.save::<Progress>()?;
+    game.restore(Landing { broken: false }, kept)?;
+    assert!(game.in_scene::<Landing>());
+    assert_eq!(game.level2d().piece_count(), 2);
+    assert_eq!(game.count::<With<Moth>>(), 0);
+    let coins = game
+        .find::<With<Coin>>()
+        .into_iter()
+        .map(|coin| game.get::<Transform2d>(coin).map(|pose| pose.position))
+        .collect::<Result<Vec<_>>>()?;
+    assert_eq!(
+        coins,
+        [
+            survivor.position,
+            vec2(4.5, 1.5),
+            vec2(5.5, 1.5),
+            vec2(6.5, 1.5)
+        ]
+    );
+
+    let admitted = game.digest();
+    game.rewind(1)?;
+    assert!(game.in_scene::<Level>());
+    assert_eq!(game.level2d().piece_count(), 1);
+    assert_eq!(game.count::<With<Coin>>(), 1);
+    assert!(game.replay_next()?);
+    assert_eq!(game.digest(), admitted);
+    assert_eq!(game.count::<With<Coin>>(), 4);
+    assert_eq!(game.count::<With<Moth>>(), 0);
+    Ok(())
+}
+
 pub(super) fn prove() -> Result {
+    enter_with_another_meaning_for_the_same_glyph()?;
+    restore_between_maps()?;
     for one_rule in [true, false] {
         let mut game = setup(one_rule, false).start()?;
         remove_coin(&mut game)?;

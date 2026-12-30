@@ -768,6 +768,47 @@ fn one_match_batch_preserves_screen_and_tool_fields_in_wire_order() {
 }
 
 #[test]
+fn one_screen_group_uses_one_slot_before_the_tool_ticket() {
+    use crate::game::session::settings::MatchSettings;
+    use crate::settings::SettingValue;
+
+    let game = pace_game().test().unwrap();
+    let declared = game.definition.shared_settings();
+    let group = *declared
+        .iter()
+        .find(|group| group.kind == std::any::TypeId::of::<Pace>())
+        .unwrap();
+    let world = &game.session.world().state().resources;
+    let mut settings = MatchSettings::default();
+    let mut batch = Vec::new();
+    settings.queue(group, "walk", SettingValue::Number(4.0), 23);
+    for walk in 3u16..=6 {
+        settings.screen(group, "walk", SettingValue::Number(f32::from(walk)));
+    }
+    settings.screen(group, "run", SettingValue::Number(9.0));
+    assert!(settings.stage(world, declared, &mut batch, 0).is_empty());
+    assert!(batch.is_empty());
+    assert!(settings.stage(world, declared, &mut batch, 1).is_empty());
+    assert_eq!(batch.len(), 1);
+    let first = batch[0]
+        .admitted_shared_setting()
+        .unwrap()
+        .any()
+        .downcast_ref::<Pace>()
+        .unwrap();
+    assert_eq!(first.walk, 6);
+    assert_eq!(first.run, 9);
+    batch.clear();
+    assert!(settings.stage(world, declared, &mut batch, 1).is_empty());
+    assert!(batch.is_empty());
+    assert_eq!(settings.answer(), None);
+    assert!(settings.stage(world, declared, &mut batch, 1).is_empty());
+    assert_eq!(batch.len(), 1);
+    assert_eq!(settings.answer(), Some(23));
+    assert_eq!(settings.abandon().count(), 0);
+}
+
+#[test]
 fn a_refused_setting_leaves_no_value_or_ticket_in_the_next_batch() {
     use crate::game::session::settings::MatchSettings;
     use crate::settings::SettingValue;
@@ -804,7 +845,109 @@ fn a_refused_setting_leaves_no_value_or_ticket_in_the_next_batch() {
     batch.clear();
     settings.queue(group, "walk", SettingValue::Number(4.0), 23);
     let refused = settings.stage(world, &[], &mut batch, 1);
-    assert!(matches!(refused.as_slice(), [(23, Err(_))]));
+    assert!(matches!(refused.as_slice(), [(Some(23), _)]));
     assert!(batch.is_empty());
     assert_eq!(settings.abandon().count(), 0);
+}
+
+#[test]
+fn an_edit_earns_a_reply_slot_only_when_its_action_was_staged() {
+    use crate::game::recording::DevEdit;
+
+    let mut table = TestMatch::setup(pace_game).start_match().unwrap();
+    let network = table.host().session.network_mut();
+    let mut batch = Vec::new();
+    let large = DevEdit::Spawn {
+        prefab: "a".repeat(256),
+    };
+    assert!(network.queue_edit(&large, 100).is_err());
+    for id in 1..=3 {
+        network
+            .queue_edit(
+                &DevEdit::Despawn {
+                    entity: id.to_string(),
+                },
+                id,
+            )
+            .unwrap();
+    }
+    network.stage_edit(&mut batch, 0);
+    assert!(batch.is_empty());
+    assert_eq!(network.answer_edit(), None);
+    network.stage_edit(&mut batch, 8);
+    assert_eq!(batch.len(), 1);
+    assert!(
+        matches!(batch[0].admitted_dev_edit(),Some(DevEdit::Despawn { entity }) if entity == "1")
+    );
+    network.stage_edit(&mut batch, 1);
+    assert_eq!(network.answer_edit(), Some(1));
+    assert_eq!(network.answer_edit(), None);
+    assert_eq!(batch.len(), 1);
+    batch.clear();
+    network.stage_edit(&mut batch, 1);
+    assert!(
+        matches!(batch[0].admitted_dev_edit(),Some(DevEdit::Despawn { entity }) if entity == "2")
+    );
+    let mut left = network.abandon_edits().collect::<Vec<_>>();
+    left.sort_unstable();
+    assert_eq!(left, [2, 3]);
+    batch.clear();
+    network.stage_edit(&mut batch, 1);
+    assert!(batch.is_empty());
+    assert_eq!(network.answer_edit(), None);
+    assert_eq!(network.abandon_edits().next(), None);
+}
+
+// A gain control and 31 bands. The group fits one match action, but eight
+// copies in one turn do not fit a single transport datagram.
+macro_rules! equalizer {
+    ($($band:ident),+) => {
+        #[derive(Settings)]
+        struct Equalizer {
+            $(#[slider(0..=10, default = 5)]
+            $band: Num,)+
+        }
+    };
+}
+equalizer!(
+    gain, b01, b02, b03, b04, b05, b06, b07, b08, b09, b10, b11, b12, b13, b14, b15, b16, b17, b18,
+    b19, b20, b21, b22, b23, b24, b25, b26, b27, b28, b29, b30, b31
+);
+
+#[test]
+fn shared_edits_respect_wire_bytes_as_well_as_action_count() {
+    let template = || match_game().settings::<Equalizer>();
+    let mut table = TestMatch::setup(template).start_match().unwrap();
+    table.host().start_recording().unwrap();
+    let peer = table.join(Link::default()).unwrap();
+    let mut host_dev = attach(table.host());
+    table.step_for(seconds(0.3)).unwrap();
+    for id in 1_u64..=8 {
+        send(
+            &mut host_dev,
+            id,
+            json!({"request":"set_setting", "key":"equalizer.gain", "value": id as f64}),
+        );
+    }
+    table.step_for(seconds(0.75)).unwrap();
+    let mut first = None;
+    let mut last = 0;
+    for id in 1_u64..=8 {
+        let reply = recv(&mut host_dev);
+        assert_eq!(reply["id"], id, "{reply}");
+        assert!(reply["error"].is_null(), "{reply}");
+        let tick = reply["tick"].as_u64().unwrap();
+        assert!(tick >= last);
+        first.get_or_insert(tick);
+        last = tick;
+        assert_eq!(reply["result"]["accepted"].as_f64(), Some(id as f64));
+    }
+    assert!(last > first.unwrap());
+    assert_eq!(table.host().resource::<Equalizer>().unwrap().gain, 8);
+    assert_eq!(table.peer(peer).resource::<Equalizer>().unwrap().gain, 8);
+    assert!(table.digests_agree());
+    let recording = table.host().finish_recording().unwrap();
+    let replayed = template().play_run(recording).unwrap();
+    assert_eq!(replayed.digest(), table.host().digest());
+    assert_eq!(replayed.resource::<Equalizer>().unwrap().gain, 8);
 }

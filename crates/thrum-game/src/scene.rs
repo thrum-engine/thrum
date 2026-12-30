@@ -233,7 +233,7 @@ impl Definition {
     /// declaration that can change the level, including inactive phases.
     #[cfg(not(thrum_flat))]
     pub(crate) fn can_edit_level(&self) -> bool {
-        check::signatures(self).any(crate::level3d::edits)
+        check::signatures(self).any(crate::rule::access::Signature::edits_level3d)
     }
 
     pub(crate) fn level_limit(&self) -> usize {

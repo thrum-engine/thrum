@@ -25,12 +25,14 @@ pub(super) fn stage(host: &mut Host<MatchWorld, Wire>, tick: u64) -> Result {
             .get_mut()
             .is_some(),
     );
-    let budget = thrum_network::input_batch::MAX_ACTIONS
-        .saturating_sub(sample.actions.len() + reserve_scene);
-    sample
-        .actions
-        .extend(screen_orders(&mut world.game, budget)?);
-    world.game.stage_match_scene(&mut sample.actions)?;
+    world
+        .host_orders
+        .stage(&mut sample.actions, reserve_scene, |slots| {
+            screen_orders(&mut world.game, slots)
+        })?;
+    if world.host_orders.is_empty() {
+        world.game.stage_match_scene(&mut sample.actions)?;
+    }
     host.stage_local(tick, sample.axes, sample.actions)
         .map_err(link_error)?;
     host.world_mut()
@@ -283,24 +285,19 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
             orders.push(sample);
         }
     }
-    #[cfg(feature = "dev")]
     {
         let refused =
             game.session
                 .stage_settings(game.definition.shared_settings(), &mut orders, max_orders);
+        #[cfg(feature = "dev")]
         game.send_match_dev_replies(refused, Vec::new());
+        #[cfg(not(feature = "dev"))]
+        debug_assert!(refused.is_empty());
     }
     #[cfg(feature = "dev")]
-    if orders.len() < max_orders
-        && let Some((edit, id)) = game.session.network_mut().pending_match_edits.pop_front()
-        && let Some(sample) = Sample::dev_edit(&edit)
-    {
-        orders.push(sample);
-        game.session
-            .network_mut()
-            .in_flight_edit_replies
-            .push_back(id);
-    }
+    game.session
+        .network_mut()
+        .stage_edit(&mut orders, max_orders);
     game.lobby_orders(&mut orders, max_orders);
     if orders.len() < max_orders {
         let replies = game

@@ -219,7 +219,7 @@ impl Screen {
         let program = game.definition.program();
         let (tiles, _) = program.level(state.stage.scene);
         for (piece, layer) in state.environment.level.drawn_layers(tiles) {
-            layer.visit(tiles,&program.content,|sheet,tile,at,size,top|{
+            layer.visit(tiles,&program.content.tiles,|sheet,tile,at,size,top|{
                 let pose=Pose2d{position:[at.x.float(),at.y.float()],scale:1.0,..Pose2d::default()};
                 let size=size.float();
                 let (world, screen) = projection.bounds(pose, [size; 2], [size * 0.5; 2]);

@@ -1457,14 +1457,17 @@ mod tests {
     #[test]
     fn the_asset_pass_binds_columns_once_and_skips_an_absent_car_column() -> crate::Result {
         use super::super::props;
-        use crate::{game::assets::CatalogModel, prelude::*};
+        use crate::{
+            game::assets::{CatalogModel, Models},
+            prelude::*,
+        };
         const CART: ModelAsset = ModelAsset::new("cart", [0.0, 1.0, 0.0], [2.0, 2.0, 4.0]);
-        let models = [CatalogModel::new(
+        let models = Models::from(vec![CatalogModel::new(
             "cart".into(),
             [0.0, 1.0, 0.0],
             [2.0, 2.0, 4.0],
             Vec::new(),
-        )];
+        )]);
         let props = props::Props::new(&models, Some(props::LINK)).unwrap();
         let mut work = Vec::new();
         for count in [2, 1024] {

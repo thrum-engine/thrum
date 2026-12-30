@@ -23,6 +23,11 @@ pub(crate) fn type_name<T: ?Sized>() -> Cow<'static, str> {
     presented(registered::<T>())
 }
 
+/// A type's own name, without the modules it is in.
+pub(crate) fn short(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
+
 pub(crate) fn engine(name: &str) -> bool {
     name.starts_with(OWN) || name.starts_with(REACHED)
 }
@@ -31,6 +36,85 @@ pub(crate) fn engine(name: &str) -> bool {
 /// when its type appears inside another type. Keep both paths qualified
 /// as a game spells them. The type's schema has its own explicit origin.
 const MOVED: &[(&str, &str)] = &[
+    (
+        "thrum::definition::rain::RainOn",
+        "thrum::sound::rain::RainOn",
+    ),
+    (
+        "thrum::level::identity::LevelPiece",
+        "thrum::level::LevelPiece",
+    ),
+    (
+        "thrum::level::placement::Placed",
+        "thrum::level::tiles::Placed",
+    ),
+    (
+        "thrum::content::check::FieldCheck",
+        "thrum::content::fields::FieldCheck",
+    ),
+    (
+        "thrum::content::input::ContentField",
+        "thrum::content::fields::ContentField",
+    ),
+    (
+        "thrum::content::input::written",
+        "thrum::content::fields::written",
+    ),
+    (
+        "thrum::content::catalog::Catalog",
+        "thrum::content::Catalog",
+    ),
+    (
+        "thrum::ids::content::IdDeclaration",
+        "thrum::content::IdDeclaration",
+    ),
+    (
+        "thrum::frame::events::EventCursor",
+        "thrum::frame::EventCursor",
+    ),
+    (
+        "thrum::frame::events::FrameEvents",
+        "thrum::frame::FrameEvents",
+    ),
+    ("thrum::definition::view::Split", "thrum::frame::Split"),
+    ("thrum::definition::view::Need", "thrum::frame::Need"),
+    ("thrum::frame::clock::Frame", "thrum::frame::Frame"),
+    ("thrum::definition::save::Slot", "thrum::save::Slot"),
+    (
+        "thrum::definition::save::SaveCheck",
+        "thrum::save::SaveCheck",
+    ),
+    (
+        "thrum::definition::save::SaveHeader",
+        "thrum::save::SaveHeader",
+    ),
+    ("thrum::definition::save::Loaded", "thrum::save::Loaded"),
+    (
+        "thrum::definition::save::SaveStatus",
+        "thrum::save::SaveStatus",
+    ),
+    (
+        "thrum::definition::respawn::Respawn",
+        "thrum::save::kept::Respawn",
+    ),
+    ("thrum::frame::saves::Saves", "thrum::save::params::Saves"),
+    ("thrum::level::tilemap::Mark", "thrum::level::tiles::Mark"),
+    (
+        "thrum::level::tilemap::Tilemap",
+        "thrum::level::tiles::Tilemap",
+    ),
+    (
+        "thrum::definition::lobby::LobbyCheckpoint",
+        "thrum::game::multiplayer::lobby::checkpoint::LobbyCheckpoint",
+    ),
+    (
+        "thrum::definition::profile::Intake",
+        "thrum::game::save::profile::Intake",
+    ),
+    (
+        "thrum::definition::profile::Partial",
+        "thrum::game::save::profile::Partial",
+    ),
     (
         "thrum::input::device::FirstLook",
         "thrum::frame::input::FirstLook",

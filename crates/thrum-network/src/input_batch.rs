@@ -13,6 +13,10 @@ pub const MAX_RECORDS: usize = 8;
 pub const MAX_ACTIONS: usize = 8;
 /// Largest game-declared action payload.
 pub const MAX_ACTION_BYTES: usize = 256;
+/// An action starts with the schema identifier and payload length.
+pub const ACTION_HEADER_BYTES: usize = size_of::<u32>() + size_of::<u16>();
+// Record count, sequence, actor, tick, three axes and the action count.
+pub(crate) const SINGLE_FRAME_HEADER: usize = 1 + 3 * size_of::<u64>() + 3 * size_of::<i16>() + 1;
 const ENVELOPE_BYTES: usize = 64;
 const MAX_PAYLOAD_BYTES: usize = 64 * 1024 - ENVELOPE_BYTES;
 
@@ -291,7 +295,7 @@ pub fn encode<A>(
         )?;
         for action in &record.frame.actions {
             let payload_start = cursor
-                .checked_add(6)
+                .checked_add(ACTION_HEADER_BYTES)
                 .ok_or(InputCodecError::DestinationTooSmall)?;
             let available = destination
                 .len()

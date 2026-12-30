@@ -2,10 +2,10 @@
 
 use std::{any::TypeId, sync::Arc};
 
-use super::{Lobby, Panel};
+use super::{Lobby, Panel, SetupWire};
 use crate::{
     Content, ContentType, Error, Res, Resource, Result, Scene, SceneType, Screen, Ui,
-    data::value::{DecodeValue, Value, ValueRef},
+    data::value::{Value, ValueRef},
     names::registered,
 };
 
@@ -150,25 +150,6 @@ impl Draft {
         let value = self.value().cloned()?;
         *self = Self::default();
         Some(value)
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct SetupWire {
-    pub(crate) kind: TypeId,
-    pub(crate) name: &'static str,
-    pub(crate) decode: DecodeValue,
-    pub(crate) schema: u128,
-}
-
-impl SetupWire {
-    pub(super) fn of<T: Resource>() -> Self {
-        Self {
-            kind: TypeId::of::<T>(),
-            name: registered::<T>(),
-            schema: T::SCHEMA_ID,
-            decode: crate::data::value::decode::<T>,
-        }
     }
 }
 

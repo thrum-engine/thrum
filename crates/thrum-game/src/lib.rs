@@ -52,7 +52,8 @@ mod rule;
 mod run;
 mod runtime;
 mod save;
-pub use save::{Keep, Kept, Loaded, Restored, SaveStatus, SaveType, Saves, Saving, Slot};
+pub use frame::saves::Saves;
+pub use save::{Keep, Kept, Loaded, Restored, SaveStatus, SaveType, Saving, Slot};
 mod scene;
 #[cfg(not(thrum_flat))]
 mod scenery;
@@ -99,6 +100,7 @@ pub use definition::monitor::View3d;
 pub use definition::picture::{
     ClipAsset, Color, EffectAsset, Shape2d, Sprite, SpriteAsset, TileAsset, TilesAsset,
 };
+pub use definition::rain::RainOn;
 pub use definition::rendering::{Contact, Edges, GivesWay, Look, WaterDetail, WeatherDetail};
 pub use definition::shader::{ShaderAsset, ShaderInput, ShaderInputs, ShaderValue};
 pub use definition::sky::{Below, Ground, Sky};
@@ -159,8 +161,11 @@ pub use input::pull::Pull;
 pub use input::zoom::Zoom;
 pub use input::{Action, Axis, Button, Heading, Stick};
 pub use level::{
-    Cell, FoundTiles, Level2d, LevelMut2d, LevelPiece, Mark, Placed, Tile, TileLoad, Tilemap,
-    Tileset,
+    FoundTiles, Level2d, LevelMut2d, Tile, TileLoad,
+    identity::LevelPiece,
+    placement::Placed,
+    tilemap::{Cell, Mark, Tilemap},
+    tiles::Tileset,
 };
 #[cfg(not(thrum_flat))]
 pub use level3d::{
@@ -195,8 +200,7 @@ pub use scene::{HitStop, Phase, PhaseBlock, PhaseMut, PlayerLine, Scene, SceneCa
 pub use settings::Settings;
 pub use sound::{
     Acoustics, Audio, HEARD_WITHIN, Mix, Music, MusicAsset, MusicLayer, PlaySound, PlayedSound,
-    PlayingMusic, RainOn, ShownSound, Sound, SoundAsset, SoundSpot, SoundingEntity, Unheard,
-    UnheardSound,
+    PlayingMusic, ShownSound, Sound, SoundAsset, SoundSpot, SoundingEntity, Unheard, UnheardSound,
 };
 pub use space::path::edit::Moving2d;
 #[cfg(not(thrum_flat))]
@@ -493,13 +497,13 @@ pub mod __derive {
         Catalog as ContentCatalog, ContentField, ContentFields, ContentInput, ContentShape,
         FieldCheck, IdDeclaration, ValidateContent, written,
     };
+    pub use crate::definition::respawn::Respawn;
     pub use crate::definition::shader::shader_input;
     #[cfg(feature = "dev")]
     #[cfg_attr(docsrs, doc(cfg(feature = "dev")))]
     pub use crate::dev::{ActionEdit, FieldValue, field_unknown, fields_value, variants_shape};
-    pub use crate::level::{GlyphSpawn, TileSpawn};
+    pub use crate::level::tiles::{GlyphSpawn, TileSpawn};
     pub use crate::rule::{PhaseSelection, RuleShape};
-    pub use crate::save::kept::Respawn;
     pub use crate::save::{SaveCheck, SaveHeader, read_save_data, read_saved};
     #[cfg(feature = "dev")]
     #[cfg_attr(docsrs, doc(cfg(feature = "dev")))]
@@ -519,9 +523,8 @@ pub mod __derive {
         EventCursor, FrameArgument, FrameCallback, FrameContext, FrameFunction, FrameFunctions,
         FrameShape, FrameTime, MakeValue, Need,
     };
-    pub use crate::game::{
-        FirstScene, GamePart, Measured, Steering, link_cloths, link_figures, link_models,
-    };
+    pub use crate::game::host::art::{link_cloths, link_figures, link_models};
+    pub use crate::game::{FirstScene, GamePart, Measured, Steering};
     #[cfg(feature = "dev")]
     pub use crate::ids::layer::{EditNames, LayerNames};
     pub use crate::ids::prefab::{Declaration, PrefabNames};

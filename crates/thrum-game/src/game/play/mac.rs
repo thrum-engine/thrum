@@ -176,27 +176,11 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
     game.crew = Some(crate::game::crew::interactive(options.crew_side));
     let name = game.description.name.clone();
     let module = game.description.rules_module.expect("checked digest");
-    #[cfg_attr(
-        not(feature = "sound"),
-        expect(unused_mut, reason = "only a sound build sets the tap")
-    )]
-    let mut assets = super::super::assets::Assets::load(module)?;
+    let assets = super::super::assets::Assets::load(module)?;
     #[cfg(feature = "sound")]
-    {
-        use crate::sound::output::{Hearer, Tap};
-        let tap = Tap::new(options.sound_tap.clone(), options.sound_tap_seconds);
-        assets.hearer = match tap {
-            Some(tap) => Hearer::Tap(tap),
-            None if options.sound.unwrap_or(!options.is_offscreen()) => Hearer::Speakers,
-            None => Hearer::Nobody,
-        };
-    }
+    let hearer = options.hearer();
     let output = options.entry_output.take();
-    let package = game
-        .description
-        .rules_module
-        .expect("checked digest")
-        .package();
+    let package = module.package();
     let folder = options.saves_of(package);
     let choices = folder.clone();
     if let Some(folder) = &folder {
@@ -252,6 +236,15 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
         }
     }
     assets.verify(&game)?;
+    #[cfg(feature = "sound")]
+    {
+        game.screens
+            .active_mut()
+            .primary_mut()
+            .speaker
+            .get_mut()
+            .hearer = hearer;
+    }
     if let Some(folder) = choices {
         game.use_choices_in(&folder)?;
     }
@@ -574,6 +567,17 @@ struct LaunchOptions {
 }
 
 impl LaunchOptions {
+    #[cfg(feature = "sound")]
+    fn hearer(&self) -> crate::sound::output::Hearer {
+        use crate::sound::output::{Hearer, Tap};
+        let tap = Tap::new(self.sound_tap.clone(), self.sound_tap_seconds);
+        match tap {
+            Some(tap) => Hearer::Tap(tap),
+            None if self.sound.unwrap_or(!self.is_offscreen()) => Hearer::Speakers,
+            None => Hearer::Nobody,
+        }
+    }
+
     /// Where the game keeps saves, settings and controls. Only a window is the player's own game. A
     /// picture, a capture, an agent's run and a play that is shown again leave the player's alone,
     /// and keep nothing unless they are given a folder.
@@ -993,6 +997,24 @@ mod tests {
     use thrum_app::arguments::{self, Stop};
 
     use super::{ARGUMENTS, LaunchOptions, left_out};
+
+    #[cfg(feature = "sound")]
+    #[test]
+    fn each_launch_chooses_who_hears_its_own_mix() {
+        use crate::sound::output::Hearer;
+        let window = LaunchOptions::default();
+        let mut shot = LaunchOptions {
+            shot: Some("example".into()),
+            ..LaunchOptions::default()
+        };
+        assert!(matches!(shot.hearer(), Hearer::Nobody));
+        shot.sound = Some(true);
+        assert!(matches!(shot.hearer(), Hearer::Speakers));
+        shot.sound_tap = Some("proof".into());
+        shot.sound_tap_seconds = Some(3);
+        assert!(matches!(shot.hearer(), Hearer::Tap(_)));
+        assert!(matches!(window.hearer(), Hearer::Speakers));
+    }
 
     #[test]
     fn a_game_reads_every_argument_that_its_help_lists() {

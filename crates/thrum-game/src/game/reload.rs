@@ -464,7 +464,7 @@ fn solid_layouts(state: &AuthorityState, program: &Program) -> BTreeMap<u128, u6
     state
         .environment
         .level
-        .solid_layouts(program.level(state.stage.scene).0, &program.content)
+        .solid_layouts(program.level(state.stage.scene).0, &program.content.tiles)
 }
 
 fn check_layouts(

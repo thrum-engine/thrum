@@ -22,10 +22,10 @@ use thrum_core::{
 use crate::{
     Component, Entity, Pose2d, Pose3d, Rot3, Shape2d, Sprite, Transform2d, Transform3d,
     data::Stored,
+    definition::column::component,
     entity::family::{Climb, Tree},
     rule::access::Bindings,
     runtime::{EnvironmentState, PauseState, TransformHierarchy},
-    save::kept,
     transform::Transform,
     vec3,
 };
@@ -339,7 +339,7 @@ impl<'a> Standing<'a> {
                 .page()
                 .component::<Stored<C>>(handle)
                 .map(|value| value.0.clone()),
-            Source::Committed(bindings, world, _) => kept::component(&world, bindings, handle),
+            Source::Committed(bindings, world, _) => component(&world, bindings, handle),
         }
     }
 

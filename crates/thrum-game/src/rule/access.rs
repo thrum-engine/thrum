@@ -1,5 +1,5 @@
 pub use crate::definition::column::Column;
-pub(crate) use crate::definition::column::{Bindings, Loans};
+pub(crate) use crate::definition::column::{Bindings, Loans, unregistered};
 use crate::{Error, Result, Transform2d, Transform3d};
 use std::any::TypeId;
 use thrum_core::sim::{Access, AccessKey, AccessMode, ComponentKey};
@@ -23,10 +23,7 @@ pub(crate) fn leave_out(
 }
 
 fn unread(rule: &str, names: &[&str]) -> String {
-    let short: Vec<_> = names
-        .iter()
-        .map(|name| crate::scene::check::short(name))
-        .collect();
+    let short: Vec<_> = names.iter().map(|name| crate::names::short(name)).collect();
     let (all, them) = match short.as_slice() {
         [one] => ((*one).to_owned(), "it"),
         [first @ .., last] => (format!("{} or {last}", first.join(", ")), "them"),
@@ -45,7 +42,7 @@ fn unread(rule: &str, names: &[&str]) -> String {
 
 /// Refuse a question of a test about a component that nothing in the game reads.
 pub(crate) fn never_kept(code: &'static str, subject: String, component: Column) -> Error {
-    let name = crate::scene::check::short(component.name);
+    let name = crate::names::short(component.name);
     Error::refused(
         code,
         subject,
@@ -54,49 +51,6 @@ pub(crate) fn never_kept(code: &'static str, subject: String, component: Column)
             "Read it in a rule or a frame function, or keep it with Game::component::<{name}>()."
         ),
     )
-}
-
-/// Refuse a component that nothing in the game reads. One of the SDK's own is read by a camera or a
-/// step, so registering it would only hide that nothing comes of it.
-pub(crate) fn unregistered(rule: &str, component: &'static str) -> Error {
-    let short = crate::scene::check::short(component);
-    let (problem, remedy) = match crate::names::engine(component).then_some(short) {
-        Some("Model" | "Light3d") => (
-            format!("no scene of the game shows a {short}"),
-            "Make the scene 3D with scene.camera(Camera3d::looking_at(..)) or another Camera3d.",
-        ),
-        Some("Sprite" | "Shape2d" | "Light2d") => (
-            format!("no scene of the game shows a {short}"),
-            "Give the scene a camera with scene.camera(Camera2d::fit_height(..)).",
-        ),
-        Some("Body2d") => (
-            "no scene of the game moves a Body2d".to_owned(),
-            "Add physics::step to scene.rules(..), after the rules that push.",
-        ),
-        Some("Body3d") => (
-            "no scene of the game moves a Body3d".to_owned(),
-            "Add physics3d::step to scene.rules(..), after the rules that push.",
-        ),
-        Some("Walker3d" | "Senses3d") => (
-            format!("no scene of the game has the walkers' step, which is what uses a {short}"),
-            "Add walkers3d::step to scene.rules(..), after the rules that give orders.",
-        ),
-        Some("Collider2d") => (
-            "no rule of the game reads a Collider2d".to_owned(),
-            "Take Space2d in the rule that asks what it touches, or add physics::step to scene.rules(..).",
-        ),
-        Some("Collider3d") => (
-            "no rule of the game reads a Collider3d".to_owned(),
-            "Take Space3d in the rule that asks what it touches, or add physics3d::step to scene.rules(..).",
-        ),
-        _ => (
-            format!(
-                "component {component} is not registered, as no rule or frame function reads it"
-            ),
-            "Read it in a rule or a frame function, or register it with Game::component::<T>().",
-        ),
-    };
-    Error::refused("T0301", rule, problem, remedy)
 }
 
 #[derive(Clone, Copy)]
@@ -190,10 +144,23 @@ pub(crate) struct Signature(
 );
 
 impl Signature {
-    pub(crate) fn mutates_roster(&self) -> bool {
+    fn has_writer<T: 'static>(&self) -> bool {
         self.0.iter().any(|parameter| {
-            matches!(parameter, Parameter::Exclusive(_, access) if access.id == TypeId::of::<crate::player::RosterWrites>())
+            matches!(parameter, Parameter::Exclusive(_, access) if access.id == TypeId::of::<T>())
         })
+    }
+
+    pub(crate) fn mutates_roster(&self) -> bool {
+        self.has_writer::<crate::player::RosterWrites>()
+    }
+
+    pub(crate) fn edits_level2d(&self) -> bool {
+        self.has_writer::<crate::level::LevelEdits>()
+    }
+
+    #[cfg(not(thrum_flat))]
+    pub(crate) fn edits_level3d(&self) -> bool {
+        self.has_writer::<crate::level3d::Level3dEdits>()
     }
 
     pub(crate) fn random_parameter(&self) -> Option<&str> {
@@ -242,7 +209,7 @@ impl Signature {
 
     pub(crate) fn uses_space3d(&self) -> bool {
         #[cfg(not(thrum_flat))]
-        if crate::level3d::edits(self) {
+        if self.edits_level3d() {
             return true;
         }
         self.0
@@ -254,7 +221,7 @@ impl Signature {
         self.0
             .iter()
             .any(|parameter| matches!(parameter, Parameter::Query(..) | Parameter::Family))
-            || crate::level::edits(self)
+            || self.edits_level2d()
             || crate::run::edits::contains_entities(self)
             || self.mutates_roster()
     }

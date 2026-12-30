@@ -1,6 +1,6 @@
 use std::{
     collections::BTreeMap,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock},
 };
 
 use smallvec::SmallVec;
@@ -15,8 +15,6 @@ use crate::{
     SolidLayer, Swept3d, Transform3d, Vec3,
     data::DataWriter,
     ids::location::{Made, Origin},
-    rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly},
-    runtime::Requests,
     space::material::Feel,
     space::{Filter, requests::Refuse},
     space3d::{
@@ -859,18 +857,12 @@ impl Cache {
     }
 
     /// Leave the level of the scene that ends, and lay the ground of the one that starts.
-    pub(crate) fn enter(
-        &mut self,
-        tick: u64,
-        state: &mut crate::runtime::AuthorityState,
-        (space3d, floor): (bool, Floor),
-    ) -> Result {
-        state.environment.space3d = space3d;
+    pub(crate) fn enter(&mut self, tick: u64, held: &mut Held, floor: Floor) -> Result {
         let Held {
             recipe,
             built,
             stages,
-        } = &mut state.environment.level3d;
+        } = held;
         *stages = None;
         let used = recipe.used();
         if used {
@@ -1711,6 +1703,10 @@ impl Default for Held {
 }
 
 impl Held {
+    pub(crate) fn same_build(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.built, &other.built)
+    }
+
     /// Lend only the shared collision to space, keeping the recipe and survey here.
     pub(crate) fn collision(&self) -> Collision {
         self.built.collision.clone()
@@ -1781,44 +1777,8 @@ impl Held {
 }
 
 #[doc(hidden)]
-///
-/// ```
-/// use thrum::prelude::*;
-/// let _scratch = <Level3d as thrum::__derive::Param>::State::default();
-/// ```
 #[derive(Default)]
-pub struct Level3dLoan {
-    held: Held,
-    requests: Option<Arc<dyn Refuse>>,
-    dt: Num,
-}
-
-// SAFETY: Only the immutable compiled collision is lent for the rule.
-#[expect(unsafe_code, reason = "trusted SDK fixed-collision adapter")]
-unsafe impl Param for Level3d<'_> {
-    type State = Level3dLoan;
-    type Item<'t> = Level3d<'t>;
-
-    fn describe(_: &str, _: &mut ParameterList) {}
-    fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        state.held = context.candidate.state.environment.level3d.clone();
-        state.requests = Some(context.candidate.refusals());
-        state.dt = context.tick.dt();
-        Ok(())
-    }
-    fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> Self::Item<'t> {
-        state.held.view(state.requests.as_deref(), state.dt)
-    }
-    fn journal(state: &mut Self::State, _: &mut Context<'_, '_>) -> Result {
-        *state = Level3dLoan::default();
-        Ok(())
-    }
-}
-impl ReadOnly for Level3d<'_> {}
-
-#[doc(hidden)]
-#[derive(Default)]
-struct Level3dEdits(Option<Recipe>, Vec<(LevelPiece, Num)>);
+pub(crate) struct Level3dEdits(Option<Recipe>, Vec<(LevelPiece, Num)>);
 
 #[doc(hidden)]
 #[derive(Default)]
@@ -1830,11 +1790,7 @@ struct Level3dEdits(Option<Recipe>, Vec<(LevelPiece, Num)>);
 pub struct Level3dEditLoan {
     executor: thrum_core::sim::Executor,
     edits: Level3dEdits,
-    prior: Arc<Recipe>,
-    limit: usize,
     tick: u64,
-    shared: bool,
-    requests: Arc<Mutex<Requests>>,
 }
 
 /// Edit a scene's 3D level at the rule barrier.
@@ -1854,7 +1810,7 @@ pub struct LevelMut3d<'t> {
     limit: usize,
     /// Whether other machines may join the world.
     shared: bool,
-    requests: &'t Mutex<Requests>,
+    requests: &'t dyn Refuse,
 }
 
 impl LevelMut3d<'_> {
@@ -1871,11 +1827,7 @@ impl LevelMut3d<'_> {
 
     #[cfg_attr(feature = "dev", track_caller)]
     fn refuse(&self, error: Error) {
-        self.requests
-            .lock()
-            .expect("level edits")
-            .error
-            .get_or_insert(error.here());
+        self.requests.refuse(error.here());
     }
 
     #[cfg_attr(feature = "dev", track_caller)]
@@ -2074,63 +2026,48 @@ impl LevelMut3d<'_> {
     }
 }
 
-// SAFETY: Each invocation lends only its own exclusive edit batch.
-#[expect(unsafe_code, reason = "trusted SDK level edit adapter")]
-unsafe impl Param for LevelMut3d<'_> {
-    type State = Level3dEditLoan;
-    type Item<'t> = LevelMut3d<'t>;
-
-    fn describe(name: &str, list: &mut ParameterList) {
-        list.writer::<Level3dEdits>(name);
-    }
-    fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        let candidate = context.candidate;
-        state.executor = context.executor;
-        state.edits.0 = None;
-        state.edits.1.clear();
-        state
-            .prior
-            .clone_from(&candidate.state.environment.level3d.recipe);
-        state.limit = candidate.level_limit;
-        state.tick = context.tick.number().0;
-        state.shared = candidate.seat_limit.is_some();
-        state.requests.clone_from(&candidate.requests);
-        Ok(())
-    }
-    fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> Self::Item<'t> {
-        LevelMut3d {
-            edits: &mut state.edits,
-            prior: &state.prior,
-            limit: state.limit,
-            shared: state.shared,
-            requests: &state.requests,
-        }
-    }
-    fn write(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        let candidate = &mut *context.candidate;
-        if let Some(recipe) = state.edits.0.take()
-            && recipe != *candidate.state.environment.level3d.recipe
-        {
-            state.replace_level(context, recipe)?;
-        }
-        let held = &mut context.candidate.state.environment.level3d;
-        for (lake, stage) in state.edits.1.drain(..) {
-            held.move_lake(lake, stage)?;
-        }
-        Ok(())
-    }
-}
-
 impl Level3dEditLoan {
-    fn replace_level(&self, context: &mut Context<'_, '_>, recipe: Recipe) -> Result {
-        let candidate = &mut *context.candidate;
-        let before = &candidate.state.environment.level3d;
+    pub(crate) fn prepare(&mut self, tick: u64, executor: thrum_core::sim::Executor) {
+        self.executor = executor;
+        self.edits.0 = None;
+        self.edits.1.clear();
+        self.tick = tick;
+    }
+
+    pub(crate) fn view<'t>(
+        &'t mut self,
+        held: &'t Held,
+        limit: usize,
+        shared: bool,
+        requests: &'t dyn Refuse,
+    ) -> LevelMut3d<'t> {
+        LevelMut3d {
+            edits: &mut self.edits,
+            prior: &held.recipe,
+            limit,
+            shared,
+            requests,
+        }
+    }
+
+    pub(crate) fn replacement(
+        &mut self,
+        before: &Held,
+        cache: &mut Cache,
+        notes: &noted::Notes,
+    ) -> Result<Option<Held>> {
+        let Some(recipe) = self.edits.0.take() else {
+            return Ok(None);
+        };
+        if recipe == *before.recipe {
+            return Ok(None);
+        }
         let held = &before.recipe;
         let prior = &before.built;
         let built = if recipe.pieces == held.pieces {
             Arc::clone(prior)
         } else {
-            candidate.notes.time(
+            notes.time(
                 Work::Load,
                 || noted::LEVEL.into(),
                 || {
@@ -2138,13 +2075,12 @@ impl Level3dEditLoan {
                         terrain.check()?;
                         terrain.land().prepare(self.executor);
                     }
-                    candidate.derived.level3d_cache.build(&recipe, prior)
+                    cache.build(&recipe, prior)
                 },
             )?
         };
         let recipe = Arc::new(recipe);
         if !Arc::ptr_eq(&built, prior) {
-            let cache = &mut candidate.derived.level3d_cache;
             if held.used() {
                 cache.retain_tick(self.tick, held, prior);
             }
@@ -2156,22 +2092,16 @@ impl Level3dEditLoan {
             stages: None,
         };
         after.carry_stages(before)?;
-        if !Arc::ptr_eq(&after.built, prior) {
-            let [before, after] = [before, &after].map(|held| held.view(None, Num::ZERO));
-            candidate
-                .derived
-                .level_changed(&mut candidate.state.resources, &before, &after);
+        Ok(Some(after))
+    }
+
+    pub(crate) fn apply_stages(&mut self, held: &mut Held) -> Result {
+        for (lake, stage) in self.edits.1.drain(..) {
+            held.move_lake(lake, stage)?;
         }
-        candidate.state.environment.level3d = after;
         Ok(())
     }
 }
 
-pub(crate) fn edits(signature: &crate::rule::access::Signature) -> bool {
-    use crate::rule::access::Parameter;
-    use std::any::TypeId;
-    signature.0.iter().any(|parameter| {
-        matches!(parameter,
-        Parameter::Exclusive(_, access) if access.id == TypeId::of::<Level3dEdits>())
-    })
-}
+#[cfg(test)]
+mod tests;

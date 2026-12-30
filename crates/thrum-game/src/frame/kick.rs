@@ -9,7 +9,7 @@ use glam::{EulerRot, Quat, Vec3 as Point};
 
 use crate::{Frame, Seconds};
 
-use super::particle::{mix64, unit_f32};
+use crate::ids::hash::{mix64, unit_f32};
 
 /// The kicks a camera or a model keeps. A new one takes the place of the oldest.
 const MOST: usize = 16;

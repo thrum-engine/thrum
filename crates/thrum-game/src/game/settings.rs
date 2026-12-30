@@ -342,6 +342,12 @@ impl TestGame {
             Owner::Shared(setting) => {
                 #[cfg(feature = "multiplayer")]
                 self.check_shared_setting_authority(key)?;
+                let next = (setting.edit)(
+                    &self.session.world().state().resources,
+                    &self.session.controls().inputs.settings,
+                    field,
+                    value,
+                )?;
                 #[cfg(all(feature = "dev", feature = "multiplayer"))]
                 if let Some(id) = dev_id
                     && !matches!(
@@ -349,14 +355,6 @@ impl TestGame {
                         crate::game::dev::Access::Solo
                     )
                 {
-                    // Validate the request now, then resolve the rest of the
-                    // group against the state available when the action is sent.
-                    drop((setting.edit)(
-                        &self.session.world().state().resources,
-                        &self.session.controls().inputs.settings,
-                        field,
-                        value,
-                    )?);
                     // Several unconditional edits may share one match tick. Preserve each
                     // accepted step here, before the next request can replace the display.
                     let document: Json = serde_json::from_str(&panel.controls.describe_json())
@@ -378,13 +376,17 @@ impl TestGame {
                     return Ok(owner);
                 }
                 let _ = dev_id;
-                let value = (setting.edit)(
-                    &self.session.world().state().resources,
-                    &self.session.controls().inputs.settings,
-                    field,
-                    value,
-                )?;
-                self.queue_setting(value);
+                #[cfg(feature = "multiplayer")]
+                if self.session.network().match_screen.is_some() {
+                    // This local edit has been checked. The authoritative
+                    // group may still change before it crosses the wire.
+                    self.session
+                        .network_mut()
+                        .match_settings
+                        .screen(setting, field, value);
+                    return Ok(owner);
+                }
+                self.queue_setting(next);
             }
         }
         Ok(owner)

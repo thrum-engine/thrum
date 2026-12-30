@@ -204,8 +204,7 @@ impl FrameDriver<'_> {
         let level_bounds = Some(
             crate::Level2d::view(
                 &state.environment.level_built.0,
-                &[],
-                state.environment.level.count(),
+                &state.environment.level,
                 None,
                 crate::Num::ratio(1, u64::from(rate)),
             )

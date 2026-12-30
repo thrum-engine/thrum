@@ -19,13 +19,13 @@ pub(crate) struct Program {
     #[cfg(feature = "dev")]
     pub(crate) layers: crate::ids::layer::LayerNames,
     pub(crate) content: Arc<crate::content::Catalog>,
-    pub(crate) save_decoders: Vec<crate::game::save::Decoder>,
+    pub(crate) save_decoders: Vec<super::restore::Decoder>,
     #[cfg(feature = "multiplayer")]
-    pub(crate) continue_scene: Option<crate::game::multiplayer::lobby::Selector>,
+    pub(crate) continue_scene: Option<super::lobby::Selector>,
     #[cfg(feature = "multiplayer")]
-    pub(crate) lobby_setup: Option<crate::game::multiplayer::lobby::SetupWire>,
+    pub(crate) lobby_setup: Option<super::lobby::SetupWire>,
     #[cfg(feature = "multiplayer")]
-    pub(crate) profiles: Vec<crate::game::save::profile::Spec>,
+    pub(crate) profiles: Vec<super::profile::Spec>,
     pub(crate) image_readers: crate::data::image::ValueReaders,
     pub(crate) command_readers: Vec<crate::input::command::CommandReader>,
     pub(crate) input: crate::input::frame::Maps,
@@ -189,9 +189,9 @@ impl Program {
         self.schedule.scenes[scene].space3d
     }
 
-    pub(crate) fn level(&self, scene: usize) -> (&Arc<crate::Tileset>, usize) {
+    pub(crate) fn level(&self, scene: usize) -> (&Arc<crate::level::layout::TileLayout>, usize) {
         (
-            &self.schedule.scenes[scene].tiles,
+            self.schedule.scenes[scene].tiles.layout(),
             self.schedule.scenes[scene].level_limit,
         )
     }

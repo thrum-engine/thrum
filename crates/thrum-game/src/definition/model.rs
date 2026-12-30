@@ -308,7 +308,7 @@ impl Model {
         let Vec3 { x, y, z } = self.size;
         if let Solid::Asset(asset) = self.solid
             && !self.stance.boxed
-            && let Some(own) = crate::scenery::solid(asset)
+            && let Some(own) = asset.name.solid()
             && !own.is_box(asset)
             && !own.hulls().is_empty()
         {

@@ -864,22 +864,10 @@ impl TestGame {
     }
 
     #[cfg(feature = "multiplayer")]
-    pub(super) fn clear_match_dev_state(&mut self) {
+    pub(super) fn clear_match_dev_state(&mut self, mut abandoned: Vec<u64>) {
         self.session.network_mut().match_network = MatchNetworkState::default();
         let tick = self.session.world().tick();
-        let mut abandoned = Vec::new();
-        abandoned.extend(self.session.network_mut().match_settings.abandon());
-        while let Some((_, id)) = self.session.network_mut().pending_match_edits.pop_front() {
-            abandoned.push(id);
-        }
-        while let Some(id) = self
-            .session
-            .network_mut()
-            .in_flight_edit_replies
-            .pop_front()
-        {
-            abandoned.push(id);
-        }
+        abandoned.extend(self.session.network_mut().abandon_edits());
         if let Some(link) = self.session.link_mut()
             && !abandoned.is_empty()
         {
@@ -1674,16 +1662,7 @@ impl TestGame {
             Access::Solo => {}
             Access::MatchListenHost => {
                 drop(self.prepare_recorded_edit(&edit)?);
-                if crate::input::frame::session::Sample::dev_edit(&edit).is_none() {
-                    return Err(Error::invalid(
-                        "dev edit",
-                        "the dev edit exceeds the match action limit",
-                    ));
-                }
-                self.session
-                    .network_mut()
-                    .pending_match_edits
-                    .push_back((edit, id));
+                self.session.network_mut().queue_edit(&edit, id)?;
                 return Ok(Reply::Defer);
             }
             Access::MatchHeadlessHost => {

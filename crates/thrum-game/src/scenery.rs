@@ -3,37 +3,12 @@
 //! Running worlds and image readers have the compiled, immutable generation.
 
 use crate::{
-    Error, ModelAsset, Result, Vec3,
-    ids::scenery::{SceneryCatalog, ScenerySource, Solid},
-    vec3,
+    Error, Result,
+    ids::scenery::{SceneryCatalog, ScenerySource},
 };
 use std::sync::Arc;
 
 pub(crate) const FILE: &str = "src/art.world";
-
-impl Solid {
-    /// Whether its one hull is the box around the model.
-    pub(crate) fn is_box(&self, asset: ModelAsset) -> bool {
-        let [hull] = &self.from.hulls[..] else {
-            return false;
-        };
-        let near = |at: crate::Num, end: crate::Num| (at - end).abs() < crate::num(0.001);
-        hull.corners.len() == 8
-            && hull.corners.iter().all(|&corner| {
-                let (at, low, high) = (place(corner), asset.low, asset.high);
-                [
-                    (at.x, low.x, high.x),
-                    (at.y, low.y, high.y),
-                    (at.z, low.z, high.z),
-                ]
-                .iter()
-                .all(|&(at, low, high)| near(at, low) || near(at, high))
-            })
-    }
-}
-pub(crate) fn solid(asset: ModelAsset) -> Option<&'static Solid> {
-    asset.name.solid()
-}
 
 impl SceneryCatalog {
     pub(crate) fn linked(set: usize) -> Result<Arc<Self>> {
@@ -53,10 +28,6 @@ impl SceneryCatalog {
                 )
             })
     }
-}
-
-pub(crate) fn place([x, y, z]: [f32; 3]) -> Vec3 {
-    vec3(x, y, z)
 }
 
 /// Carry the bytes of `src/art.world` in the program. The generated asset catalog says this.
@@ -112,7 +83,7 @@ fn saved() -> Option<Vec<u8>> {
     #[cfg(target_arch = "wasm32")]
     let bytes = {
         #[cfg(thrum_play)]
-        let files = crate::game::dev_string("thrumContent");
+        let files = crate::library::dev_string("thrumContent");
         #[cfg(not(thrum_play))]
         let files = None::<String>;
         let files = files.and_then(|text| {

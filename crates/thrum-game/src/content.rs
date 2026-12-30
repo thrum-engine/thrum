@@ -3,20 +3,27 @@ use std::{
     collections::BTreeMap,
     marker::PhantomData,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, Mutex},
 };
 
 use crate::{
     Data, Error, Result,
     data::{DataReader, DataWriter, InvalidData, schema_id},
     names::type_name,
-    rule::params::{Param, ParameterList, ReadContext, ReadOnly},
 };
 
+mod catalog;
+mod check;
+mod compile;
 mod fields;
 mod input;
-pub use fields::{ContentField, FieldCheck, written};
-pub use input::{ContentFields, ContentInput, ContentShape};
+mod parameter;
+pub use catalog::Catalog;
+use catalog::Table;
+pub(crate) use catalog::{missing, nearest};
+pub use check::FieldCheck;
+use input::DecodeNames;
+pub use input::{ContentField, ContentFields, ContentInput, ContentShape, written};
 
 /// A record read by the rules. Derive this on the type stored in a RON file.
 ///
@@ -44,6 +51,30 @@ pub trait ContentType: ContentField {
     /// ```
     fn validate(&self, _: &Catalog) -> Result {
         Ok(())
+    }
+}
+
+impl FieldCheck<'_> {
+    /// Run a record's validator in the final startup pass.
+    ///
+    /// # Errors
+    /// The record's validator refused its value.
+    ///
+    /// ```
+    /// use thrum::{ContentType, __derive::FieldCheck};
+    /// fn check(value: &impl ContentType, fields: &FieldCheck) -> thrum::Result {
+    ///     fields.record(value)
+    /// }
+    /// ```
+    pub fn record(&self, value: &impl ContentType) -> Result {
+        if self.at_root() {
+            return Ok(()); // The catalog calls the root's validator directly.
+        }
+        self.validate_record(value)
+    }
+
+    fn validate_record(&self, value: &impl ContentType) -> Result {
+        self.validate_game(|catalog| value.validate(catalog))
     }
 }
 
@@ -171,27 +202,9 @@ pub fn test_id<T: ContentType>(name: &str) -> Id<T> {
     id
 }
 
-#[doc(hidden)]
-///
-/// ```
-/// use thrum::prelude::*;
-/// #[derive(Content)] struct Enemy;
-/// let _ = thrum::__derive::IdDeclaration::new::<Enemy>("bat", module_path!(), "BAT");
-/// ```
-pub struct IdDeclaration {
-    name: &'static str,
-    location: &'static str,
-    constant: &'static str,
-    kind: fn() -> TypeId,
-    pub(crate) water: fn() -> bool,
-}
+pub use crate::ids::content::IdDeclaration;
 
 impl IdDeclaration {
-    /// The module and the line it stands on.
-    pub(crate) const fn place(&self) -> &'static str {
-        self.location
-    }
-
     #[doc(hidden)]
     ///
     /// ```
@@ -247,72 +260,6 @@ macro_rules! __at_startup {
         )]
         #[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
         static REGISTER: extern "C" fn() = $register;
-    };
-}
-
-/// Run `$link` before `main`, for a catalog that says this and only constants besides. A linker for
-/// the web takes no more of a library than something names, so there the function is exported.
-///
-/// ```standalone_crate
-/// thrum::__catalog_links!("nothing", early);
-/// fn early() {}
-/// ```
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __catalog_links {
-    ($what:literal, $link:path) => {
-        const _: () = {
-            #[cfg_attr(
-                        target_family = "wasm",
-                        unsafe(export_name = concat!("thrum links ", $what, " of ", module_path!()))
-                    )]
-            extern "C" fn register() {
-                $link();
-            }
-            $crate::__at_startup!(register);
-        };
-    };
-}
-
-/// Link the drawing of cooked models. The generated asset catalog says this when it has one, so
-/// a game without models carries none of that code.
-///
-/// ```standalone_crate
-/// thrum::__models!();
-/// ```
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __models {
-    () => {
-        $crate::__catalog_links!("models", $crate::__derive::link_models);
-    };
-}
-
-/// Link what makes a [`Figure`](crate::Figure) walk. The generated asset catalog says this when it
-/// has a model with gaits, so a game without one carries none of that code.
-///
-/// ```standalone_crate
-/// thrum::__figures!();
-/// ```
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __figures {
-    () => {
-        $crate::__catalog_links!("figures", $crate::__derive::link_figures);
-    };
-}
-
-/// Link what makes the cloths of a [`Figure`](crate::Figure) swing. The generated asset catalog says
-/// this when a model has one, so a game without cloth carries none of that code.
-///
-/// ```standalone_crate
-/// thrum::__cloths!();
-/// ```
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __cloths {
-    () => {
-        $crate::__catalog_links!("cloths", $crate::__derive::link_cloths);
     };
 }
 
@@ -413,22 +360,10 @@ impl<T> Default for Records<T> {
     }
 }
 
-trait Table: Any + Send + Sync {
-    fn any(&self) -> &dyn Any;
-    fn any_mut(&mut self) -> &mut dyn Any;
-    fn names(&self) -> Box<dyn Iterator<Item = &str> + '_>;
-    fn name_of(&self, key: u128) -> Option<&str>;
-    fn bind(
-        &mut self,
-        tiles: &mut BTreeMap<u128, crate::Tilemap>,
-        tile_names: &mut BTreeMap<u128, String>,
-        glyphs: &dyn Fn(char) -> bool,
-    ) -> Result;
-    fn validate(&self, catalog: &Catalog) -> Result;
-    fn validate_game(&self, catalog: &Catalog) -> Result;
-}
-
 impl<T: ContentType> Table for Records<T> {
+    fn kind() -> TypeId {
+        TypeId::of::<T>()
+    }
     fn any(&self) -> &dyn Any {
         self
     }
@@ -483,40 +418,6 @@ impl<T: ContentType> Table for Records<T> {
     }
 }
 
-#[doc(hidden)]
-#[derive(Default)]
-///
-/// ```
-/// use thrum::prelude::*;
-/// let _ = thrum::__derive::ContentCatalog::default();
-/// ```
-pub struct Catalog {
-    #[cfg(feature = "dev")]
-    pub(crate) layers: crate::ids::layer::LayerNames,
-    pub(crate) labels: Arc<crate::ids::model::Names>,
-    #[cfg(not(thrum_flat))]
-    pub(crate) scenery: Arc<crate::ids::scenery::SceneryCatalog>,
-    pub(crate) prefabs: Arc<crate::prefab::PrefabNames>,
-    spellings: BTreeMap<(TypeId, u128), String>,
-    /// Keep diagnostic and validation order independent of the process's type IDs.
-    by_type: Vec<(TypeId, usize)>,
-    types: Vec<(TypeId, Box<dyn Table>)>,
-    pub(crate) tiles: BTreeMap<u128, crate::Tilemap>,
-    pub(crate) tile_names: BTreeMap<u128, String>,
-    #[cfg(feature = "multiplayer")]
-    match_records: BTreeMap<MatchRecord, [u8; 32]>,
-}
-
-#[cfg(feature = "multiplayer")]
-type MatchRecord = (std::borrow::Cow<'static, str>, u128, String);
-
-struct DecodeNames<'a> {
-    prefabs: &'a crate::prefab::PrefabNames,
-    #[cfg(feature = "dev")]
-    layers: std::cell::RefCell<crate::ids::layer::LayerNames>,
-    spellings: std::cell::RefCell<BTreeMap<(TypeId, u128), String>>,
-}
-
 /// Only successful property decodes contribute tool spellings. Rejected
 /// alternative encodings and property reads while spawning stay local.
 #[cfg(not(thrum_flat))]
@@ -529,7 +430,7 @@ pub(crate) struct PropertyNames {
 #[cfg(not(thrum_flat))]
 pub(crate) fn property<T: ContentField>(
     text: &str,
-    prefabs: &crate::prefab::PrefabNames,
+    prefabs: &crate::ids::prefab::PrefabNames,
     accepted: &mut PropertyNames,
 ) -> Result<T> {
     let names = DecodeNames {
@@ -546,207 +447,12 @@ pub(crate) fn property<T: ContentField>(
     Ok(value)
 }
 
-impl crate::data::ImageSource for Catalog {
-    fn has_record(&self, kind: TypeId, key: u128) -> bool {
-        self.has_record(kind, key)
-    }
-    fn asset_name(&self, id: u128) -> Option<&'static str> {
-        self.labels.of(id)
-    }
-    #[cfg(not(thrum_flat))]
-    fn scenery(&self) -> &crate::ids::scenery::SceneryCatalog {
-        &self.scenery
-    }
-    fn prefabs(&self) -> &crate::ids::prefab::PrefabNames {
-        &self.prefabs
-    }
-}
-
 impl Catalog {
-    fn lookup(&self, kind: TypeId) -> Option<&dyn Table> {
-        let index = self
-            .by_type
-            .binary_search_by_key(&kind, |&(id, _)| id)
-            .ok()?;
-        Some(self.types[self.by_type[index].1].1.as_ref())
-    }
-
-    #[cfg(feature = "multiplayer")]
-    pub(crate) fn match_records(&self) -> &BTreeMap<MatchRecord, [u8; 32]> {
-        &self.match_records
-    }
-
-    #[cfg(thrum_play)]
-    pub(crate) fn reference_name(&self, kind: TypeId, key: u128) -> Option<&str> {
-        self.lookup(kind)?.name_of(key)
-    }
-
-    fn table_mut<T: ContentType>(&mut self) -> &mut Records<T> {
-        let id = TypeId::of::<T>();
-        let index = match self.by_type.binary_search_by_key(&id, |&(known, _)| known) {
-            Ok(at) => self.by_type[at].1,
-            Err(at) => {
-                let index = self.types.len();
-                self.types.push((id, Box::new(Records::<T>::default())));
-                self.by_type.insert(at, (id, index));
-                index
-            }
-        };
-        self.types[index]
-            .1
-            .any_mut()
-            .downcast_mut()
-            .expect("known content type")
-    }
-
-    fn table<T: ContentType>(&self) -> Option<&Records<T>> {
-        self.lookup(TypeId::of::<T>())?.any().downcast_ref()
-    }
-
-    pub(crate) fn record_names(&self) -> BTreeMap<u128, String> {
-        let mut names = BTreeMap::new();
-        for (_, table) in &self.types {
-            for name in table.names() {
-                names.insert(schema_id(name, &[]), name.to_owned());
-            }
-        }
-        names
-    }
-
-    pub(crate) fn empty(
-        labels: Arc<crate::ids::model::Names>,
-        #[cfg(not(thrum_flat))] scenery: Arc<crate::ids::scenery::SceneryCatalog>,
-    ) -> Self {
-        Self {
-            labels,
-            #[cfg(not(thrum_flat))]
-            scenery,
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn compile<'a>(
-        self,
-        sources: Vec<Source>,
-        fixtures: Vec<Fixture>,
-        embedded: Option<&BTreeMap<String, String>>,
-        initial_values: impl Iterator<Item = &'a dyn crate::data::value::Value>,
-        prefabs: &crate::prefab::Catalog,
-        library_set: usize,
-        glyphs: impl Fn(char) -> bool,
-    ) -> Result<Arc<Self>> {
-        let mut result = Self {
-            prefabs: Arc::clone(&prefabs.names),
-            ..self
-        };
-        for source in sources {
-            #[cfg(all(target_os = "macos", thrum_play, feature = "dev"))]
-            let embedded = source.trace_records.as_deref().or(embedded);
-            (source.load)(&source.folder, embedded, &mut result)?;
-        }
-        for fixture in fixtures {
-            (fixture.0)(&mut result, &glyphs)?;
-        }
-        for (_, table) in &mut result.types {
-            table.bind(&mut result.tiles, &mut result.tile_names, &glyphs)?;
-        }
-        for (_, table) in &result.types {
-            table.validate(&result)?;
-        }
-        let mut declarations = crate::library::ids(library_set);
-        declarations.sort_by_key(|id| (id.location, id.constant));
-        for id in declarations {
-            result.check_id(
-                (id.kind)(),
-                id.name,
-                &format!("{} at {}", id.constant, id.location),
-            )?;
-        }
-        for value in initial_values {
-            result.check_value(value, || value.label().to_owned())?;
-        }
-        prefabs.check_content(&result)?;
-        for (_, table) in &result.types {
-            table.validate_game(&result)?;
-        }
-        result.spellings = BTreeMap::new();
-        Ok(Arc::new(result))
-    }
-
-    fn check_id(&self, kind: TypeId, name: &str, source: &str) -> Result {
-        let table = self.lookup(kind);
-        if table.and_then(|records| records.name_of(schema_id(name, &[]))) == Some(name) {
-            return Ok(());
-        }
-        let nearest = table.and_then(|records| nearest(name, records.names()));
-        Err(Error::refused(
-            "T0602",
-            source,
-            missing("record", name, nearest),
-            "Use the name of an existing RON record or add that record.",
-        ))
-    }
-
-    pub(crate) fn has_record(&self, kind: TypeId, key: u128) -> bool {
-        self.lookup(kind)
-            .and_then(|records| records.name_of(key))
-            .is_some()
-    }
-
-    fn check_key(
-        &self,
-        kind: TypeId,
-        key: u128,
-        fixture: Option<&str>,
-        source: impl FnOnce() -> String,
-    ) -> Result {
-        if self.has_record(kind, key) {
-            return Ok(());
-        }
-        if let Some(name) = fixture {
-            return self.check_id(kind, name, &source());
-        }
-        Err(Error::refused(
-            "T0602",
-            source(),
-            format!("record ID {key:032x} does not name an existing record"),
-            "Use the name of an existing RON record or add that record.",
-        ))
-    }
-
-    pub(crate) fn check_value(
-        &self,
-        value: &dyn crate::data::value::Value,
-        source: impl Fn() -> String,
-    ) -> Result {
-        let mut result = Ok(());
-        value.visit_content_ids(&mut |kind, key, fixture| {
-            if result.is_ok() {
-                result = self.check_key(kind, key, fixture, &source);
-            }
-        });
-        result
-    }
-
     pub(crate) fn read<T: ContentType>(&self) -> Content<'_, T> {
         Content {
             table: self.table(),
         }
     }
-}
-
-pub(crate) fn nearest<'a>(name: &str, choices: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    // A name in the wrong case is the right name all but typed.
-    let asked = name.to_lowercase();
-    let apart = |choice: &str| crate::error::edit_distance(&asked, &choice.to_lowercase());
-    choices.min_by_key(|choice| (apart(choice), *choice))
-}
-
-pub(crate) fn missing(kind: &str, name: &str, nearest: Option<&str>) -> String {
-    nearest.map_or_else(
-        || format!("unknown {kind} {name:?}"),
-        |nearest| format!("unknown {kind} {name:?}; nearest name is {nearest:?}"),
-    )
 }
 
 pub(crate) struct Source {
@@ -889,7 +595,7 @@ impl Fixture {
                 unreachable!("fixture is bound");
             };
             for (&key, map) in tiles {
-                fields::check_glyphs(map, glyphs, || source.clone())?;
+                check::check_glyphs(map, glyphs, || source.clone())?;
                 catalog.tiles.insert(key, map.clone());
             }
             for (&key, location) in tile_names {
@@ -913,7 +619,7 @@ fn load<T: ContentType>(
     embedded: Option<&BTreeMap<String, String>>,
     catalog: &mut Catalog,
 ) -> Result {
-    catalog.table_mut::<T>();
+    catalog.table_mut::<Records<T>>();
     load_records(folder, embedded, catalog, load_record::<T>)
 }
 
@@ -1030,7 +736,7 @@ fn load_record<T: ContentType>(path: &Path, text: &str, catalog: &mut Catalog) -
 }
 
 fn insert<T: ContentType>(catalog: &mut Catalog, record: Record<T>) -> Result {
-    let records = &mut catalog.table_mut::<T>().entries;
+    let records = &mut catalog.table_mut::<Records<T>>().entries;
     // Files normally arrive in name order. Append those directly. Fixtures,
     // multiple folders and a file stem shorter than its neighbours may
     // interleave. Locate their slot during the duplicate check, avoiding a
@@ -1126,31 +832,6 @@ impl<'t, T: ContentType> Content<'t, T> {
     }
 }
 
-// SAFETY: The catalog is immutable throughout the lifetime of a rule.
-#[expect(unsafe_code, reason = "trusted SDK content adapter")]
-unsafe impl<T: ContentType> Param for Content<'_, T> {
-    type State = Arc<Catalog>;
-    type Item<'t> = Content<'t, T>;
-
-    fn describe(_: &str, list: &mut ParameterList) {
-        list.content::<T>();
-    }
-    fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
-        state.clone_from(&context.candidate.content);
-        Ok(())
-    }
-    fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> Self::Item<'t> {
-        state.read()
-    }
-    fn journal(state: &mut Self::State, _: &mut crate::__derive::Context<'_, '_>) -> Result {
-        state.clone_from(&EMPTY);
-        Ok(())
-    }
-}
-
-static EMPTY: LazyLock<Arc<Catalog>> = LazyLock::new(Arc::default);
-impl<T: ContentType> ReadOnly for Content<'_, T> {}
-
 #[doc(hidden)]
 ///
 /// ```
@@ -1183,6 +864,49 @@ validators!((), (A), (A, B), (A, B, C), (A, B, C, D));
 #[cfg(test)]
 mod tests {
     use super::{Source, unlisted};
+
+    #[test]
+    fn catalog_values_keep_their_recorded_names() {
+        use super::{Catalog, FieldCheck, IdDeclaration};
+        assert_eq!(
+            crate::names::type_name::<(Catalog, IdDeclaration, FieldCheck<'_>)>(),
+            "(thrum::content::Catalog, thrum::content::IdDeclaration, thrum::content::fields::FieldCheck<'_>)"
+        );
+    }
+
+    #[test]
+    fn each_game_reads_its_own_binding_for_the_same_record() -> crate::Result {
+        use crate::{Content, Game, Scene, TestGame};
+        #[derive(Content)]
+        struct Enemy {
+            speed: u32,
+        }
+        let setup = |speed| {
+            Game::new("Independent libraries")
+                .scene(|_: &mut Scene| {})
+                .test_setup()
+                .with_content("wing", Enemy { speed })
+        };
+        let read = |game: &mut TestGame| {
+            game.run(|enemies: Content<'_, Enemy>| enemies.get(super::test_id("wing")).speed)
+        };
+        let mut first = setup(4).start()?;
+        assert_eq!(read(&mut first)?, 4);
+        let mut second = setup(9).start()?;
+        assert!(
+            setup(2)
+                .with_content("wing", Enemy { speed: 0 })
+                .start()
+                .is_err()
+        );
+        for _ in 0..3 {
+            first.step()?;
+            second.step()?;
+            assert_eq!(read(&mut second)?, 9);
+            assert_eq!(read(&mut first)?, 4);
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_folder_of_records_that_the_game_never_loads_is_found() -> std::io::Result<()> {

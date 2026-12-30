@@ -183,6 +183,62 @@ fn host_and_guest_register_independent_frame_callbacks() {
     println!("Host and peer frame callbacks retain independent captured state");
 }
 
+#[cfg(thrum_play)]
+#[test]
+fn the_screen_keeps_both_shared_slider_changes_while_the_first_is_in_flight() {
+    #[derive(Settings)]
+    struct Pace {
+        #[slider(1.0..=10.0, default = 2.0, label = "Walk")]
+        walk: Num,
+        #[slider(1.0..=10.0, default = 3.0, label = "Run")]
+        run: Num,
+    }
+    let template = || {
+        Game::new("Screen settings")
+            .add(crate::RulesModule::declared(
+                module_path!(),
+                module_path!(),
+                Some("screen-setting-rehearsal"),
+                None,
+                (None, None, "screen-setting-rehearsal", None),
+            ))
+            .multiplayer(Multiplayer::players(1..=3))
+            .settings::<Pace>()
+            .scene(|_: &mut Scene<Arena>| {})
+    };
+    let mut table = TestMatch::setup(template)
+        .start_match_with_no_window()
+        .unwrap();
+    table.host().start_recording().unwrap();
+    let seat = table.join(Link::delayed(seconds(0.06))).unwrap();
+    let other = table.join(Link::default()).unwrap();
+    table.step_for(seconds(0.35)).unwrap();
+    table
+        .peer(seat)
+        .panel_edit_from_screen("pace.walk", &serde_json::json!(6.0))
+        .unwrap();
+    table.step_for(seconds(0.04)).unwrap();
+    assert_eq!(table.peer(seat).resource::<Pace>().unwrap().walk, 2);
+    table
+        .peer(seat)
+        .panel_edit_from_screen("pace.run", &serde_json::json!(9.0))
+        .unwrap();
+    table.step_for(seconds(0.75)).unwrap();
+    assert!(table.digests_agree());
+    let recording = table.host().finish_recording().unwrap();
+    let replayed = template().play_run(recording).unwrap();
+    assert_eq!(replayed.digest(), table.host().digest());
+    for chosen in [
+        table.host().resource::<Pace>().unwrap().clone(),
+        table.peer(seat).resource::<Pace>().unwrap().clone(),
+        table.peer(other).resource::<Pace>().unwrap().clone(),
+        replayed.resource::<Pace>().unwrap(),
+    ] {
+        assert_eq!(chosen.walk, 6);
+        assert_eq!(chosen.run, 9);
+    }
+}
+
 fn lobby_game() -> Game {
     Game::new("Full lobby")
         .multiplayer(Multiplayer::players(1..=2))

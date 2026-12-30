@@ -166,23 +166,9 @@ impl Persisted {
     }
 }
 
-fn initial<T: SaveType + Resource + Default>(
-    bytes: Option<&SlotBytes>,
-    content: &crate::content::Catalog,
-) -> (T, Unread) {
-    match bytes.map(|value| value.read::<T>(content)) {
-        Some(Loaded::Ready(value)) => (value, None),
-        Some(Loaded::Failed(why)) => (T::default(), Some(why)),
-        Some(Loaded::Newer { version }) => (
-            T::default(),
-            Some(format!(
-                "a newer version of the game wrote it, save version {version}"
-            )),
-        ),
-        Some(Loaded::Missing | Loaded::Loading) | None => (T::default(), None),
-    }
-}
-
+pub(in crate::game) use crate::definition::restore::Decoder;
+use crate::definition::restore::{RestoredValue, initial};
+use crate::run::restore::PIECE_BYTES;
 fn game_value<T: SaveType + Resource + Default>(
     bytes: Option<&SlotBytes>,
     content: &crate::content::Catalog,
@@ -228,47 +214,9 @@ enum Target {
 
 pub(super) type StartingValues = BTreeMap<String, SlotBytes>;
 
-/// A viewer borrows a read-only publication. It cannot reach a file, an async
-/// writer, a validation callback on the world, or undo storage.
-#[derive(Default)]
-pub(crate) struct SaveView {
-    slots: Arc<Slots>,
-    allowed: Vec<TypeId>,
-}
-
-impl SaveView {
-    pub(crate) fn allowed(&self, kind: TypeId) -> bool {
-        self.allowed.contains(&kind)
-    }
-    pub(crate) fn slot_bytes(&self, slot: Slot) -> Result<Option<&SlotBytes>> {
-        self.slots.read(slot)
-    }
-    pub(crate) fn status(&self, slot: Slot) -> SaveStatus {
-        self.slots
-            .status
-            .get(slot.name())
-            .cloned()
-            .unwrap_or_default()
-    }
-}
-
-/// A change copies the directory only if a viewer still has the previous publication.
-#[derive(Default, Clone)]
-struct Slots {
-    bytes: BTreeMap<String, Arc<SlotBytes>>,
-    errors: BTreeMap<String, String>,
-    status: BTreeMap<String, SaveStatus>,
-    unavailable: Option<String>,
-}
-
+pub(crate) mod publication;
+use publication::Slots;
 impl Slots {
-    fn revert(&mut self, name: &str, previous: Option<Arc<SlotBytes>>) {
-        if let Some(bytes) = previous {
-            self.bytes.insert(name.into(), bytes);
-        } else {
-            self.bytes.remove(name);
-        }
-    }
     fn open(backend: &Backend, held: StartingValues) -> Self {
         let mut slots = Self::default();
         let result = backend.load(|slot, value| match value {
@@ -287,18 +235,7 @@ impl Slots {
         }
         slots
     }
-    fn read(&self, slot: Slot) -> Result<Option<&SlotBytes>> {
-        slot.check()?;
-        if let Some(value) = self.bytes.get(slot.name()) {
-            return Ok(Some(value.as_ref()));
-        }
-        if let Some(message) = self.errors.get(slot.name()).or(self.unavailable.as_ref()) {
-            return Err(Error::invalid(slot.name(), message));
-        }
-        Ok(None)
-    }
 }
-
 #[derive(Default)]
 pub(crate) struct Storage {
     content: Arc<crate::content::Catalog>,
@@ -1009,8 +946,8 @@ impl TestGame {
 
 use crate::{
     RulesModule, SceneType,
+    definition::restore::SaveRequest,
     rule::{Invocation, ReadFunction, access::Column},
-    save::params::{RestoredValue, SaveRequest},
 };
 
 pub(super) struct Capture {
@@ -1030,44 +967,6 @@ struct Captured {
         &crate::prefab::Catalog,
         crate::Tick,
     ) -> Result<SlotBytes>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Decoder {
-    pub(crate) name: &'static str,
-    #[cfg(feature = "multiplayer")]
-    pub(crate) layout: u128,
-    pub(crate) max: usize,
-    pub(crate) read: fn(
-        &SlotBytes,
-        &crate::content::Catalog,
-        &crate::prefab::Catalog,
-        crate::Tick,
-    ) -> Result<RestoredValue>,
-}
-
-impl Decoder {
-    pub(super) fn of<T: SaveType>() -> Self {
-        Self {
-            name: crate::names::registered::<T>(),
-            #[cfg(feature = "multiplayer")]
-            layout: T::LAYOUT,
-            max: T::MAX_BYTES + crate::save::HEADER_BYTES,
-            read: |bytes, content, prefabs, tick| match bytes.read_at::<T>(
-                content,
-                Some(prefabs),
-                tick,
-            ) {
-                Loaded::Ready(value) => Ok(Arc::new(value)),
-                Loaded::Newer { version } => Err(Error::invalid(
-                    type_name::<T>(),
-                    format!("newer save version {version}"),
-                )),
-                Loaded::Failed(why) => Err(Error::invalid(type_name::<T>(), why)),
-                _ => Err(Error::invalid(type_name::<T>(), "save is unavailable")),
-            },
-        }
-    }
 }
 
 impl Capture {
@@ -1283,9 +1182,10 @@ impl TestGame {
     pub(super) fn prepare_save_picture(&mut self) {
         self.session.saves_mut().storage.poll();
         self.report_notices();
-        self.screens.active_mut().saves_mut().slots =
-            Arc::clone(&self.session.saves().storage.slots);
-        self.screens.active_mut().saves_mut().allowed.clear();
+        self.screens
+            .active_mut()
+            .saves_mut()
+            .publish(&self.session.saves().storage.slots);
         if self.session.saves().storage.is_replay() {
             return;
         }
@@ -1298,7 +1198,7 @@ impl TestGame {
                 .clone()
                 .is_none_or(|f| self.invoke_save(f).unwrap_or(false))
             {
-                self.screens.active_mut().saves_mut().allowed.push(kind);
+                self.screens.active_mut().saves_mut().permit(kind);
             }
         }
     }
@@ -1410,111 +1310,6 @@ pub(super) struct Transfer {
     offset: usize,
 }
 
-pub(crate) const PIECE_BYTES: usize = 512;
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct Assembly {
-    name: String,
-    slot: String,
-    total: usize,
-    bytes: SlotBytes,
-}
-
-impl Assembly {
-    pub(crate) fn admit(
-        state: &mut Option<Arc<Self>>,
-        piece: &Piece,
-        decoder: Decoder,
-    ) -> Result<Option<SlotBytes>> {
-        let invalid = |why| Error::invalid(&piece.slot, why);
-        if piece.total > decoder.max || piece.bytes.len() > PIECE_BYTES {
-            return Err(invalid("save exceeds its size limit"));
-        }
-        let end = piece
-            .offset
-            .checked_add(piece.bytes.len())
-            .filter(|&end| end <= piece.total)
-            .ok_or_else(|| invalid("invalid save piece range"))?;
-        if piece.offset == 0 {
-            *state = Some(Arc::new(Self {
-                name: piece.name.clone(),
-                slot: piece.slot.clone(),
-                total: piece.total,
-                bytes: SlotBytes(Vec::new()),
-            }));
-        }
-        let assembly = state
-            .as_mut()
-            .filter(|current| {
-                current.name == piece.name
-                    && current.slot == piece.slot
-                    && current.total == piece.total
-                    && current.bytes.0.len() == piece.offset
-            })
-            .ok_or_else(|| invalid("save piece does not continue this transfer"))?;
-        let assembly = Arc::make_mut(assembly);
-        assembly.bytes.0.extend_from_slice(&piece.bytes);
-        if end == piece.total {
-            let bytes = std::mem::take(&mut assembly.bytes.0);
-            *state = None;
-            Ok(Some(SlotBytes(bytes)))
-        } else {
-            Ok(None)
-        }
-    }
-
-    pub(crate) fn read_image(
-        reader: &mut thrum_core::profile::StateReader<'_>,
-        decoders: &[Decoder],
-    ) -> std::result::Result<Self, thrum_core::profile::StateDecodeError> {
-        use crate::data::image::{read_count, read_index, text};
-        use thrum_core::profile::StateDecodeError;
-        let name = text(reader)?;
-        let slot = text(reader)?;
-        let max = decoders
-            .iter()
-            .find(|entry| crate::names::presented(entry.name) == name)
-            .ok_or(StateDecodeError::Invalid)?
-            .max;
-        let total = read_index(reader)?;
-        if total > max {
-            return Err(StateDecodeError::Limit);
-        }
-        if total == 0 {
-            return Err(StateDecodeError::Invalid);
-        }
-        let length = read_count::<u8>(reader, total.saturating_sub(1))?;
-        let data = reader.read_slice(length)?;
-        reader.charge_allocation(
-            name.len()
-                .checked_add(slot.len())
-                .ok_or(StateDecodeError::Limit)?,
-        )?;
-        Ok(Self {
-            name: name.into(),
-            slot: slot.into(),
-            total,
-            bytes: SlotBytes(data.to_vec()),
-        })
-    }
-
-    pub(crate) fn encode(&self, digest: &mut thrum_core::profile::Digest<'_>) {
-        digest.bytes(b"thrum restore");
-        self.encode_payload(digest);
-    }
-
-    pub(crate) fn encode_payload(&self, digest: &mut thrum_core::profile::Digest<'_>) {
-        use thrum_core::profile::StateEncode;
-        (self.name.len() as u64).encode(digest);
-        digest.bytes(self.name.as_bytes());
-        (self.slot.len() as u64).encode(digest);
-        digest.bytes(self.slot.as_bytes());
-        (self.total as u64).encode(digest);
-        (self.bytes.0.len() as u64).encode(digest);
-        digest.bytes(&self.bytes.0);
-    }
-}
-
 impl TestGame {
     #[cfg(feature = "multiplayer")]
     pub(super) fn stage_match_scene(
@@ -1535,8 +1330,7 @@ impl TestGame {
         {
             self.request_scene(intent);
         }
-        let budget = (thrum_transport::DATAGRAM_LIMIT - 96)
-            .saturating_sub(actions.iter().map(Sample::wire_bytes).sum::<usize>());
+        let budget = Sample::room_in_frame(actions);
         let Some(restore) = self.session.saves_mut().restore.as_mut() else {
             if let Some(intent) = self
                 .screens
@@ -1599,12 +1393,13 @@ impl TestGame {
             self.session.saves_mut().restore = None;
             return Ok(());
         };
-        let room = Sample::restore_room(name, budget.saturating_sub(6));
+        let piece_budget = budget.saturating_sub(thrum_network::input_batch::ACTION_HEADER_BYTES);
+        let room = Sample::restore_room(name, piece_budget);
         let remaining = restore.bytes.0.len().saturating_sub(restore.offset);
         // When the final piece and its destination do not fit together, leave a
         // byte for a later tick rather than advertising an incomplete scene.
-        let finish =
-            remaining <= Sample::restore_room(name, budget.saturating_sub(6 + scene.wire_bytes()));
+        let finish = remaining
+            <= Sample::restore_room(name, piece_budget.saturating_sub(scene.wire_bytes()));
         let count = if finish {
             remaining
         } else {
@@ -1624,7 +1419,7 @@ impl TestGame {
         };
         let Some(action) = Sample::restore_piece(
             &piece,
-            budget.saturating_sub(6),
+            piece_budget,
             program
                 .save_decoders
                 .iter()

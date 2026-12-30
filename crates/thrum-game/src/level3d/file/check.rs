@@ -48,6 +48,7 @@ impl Plan {
         &self,
         prefabs: &prefab::Catalog,
         accepted: &mut crate::content::PropertyNames,
+        placed_fault: fn(&Prepared) -> Option<String>,
     ) -> Result {
         let name = self.name();
         let Some(level) = self.file() else {
@@ -73,9 +74,8 @@ impl Plan {
             let (pose, collider) = (Stored(own.pose), own.collider.map(Stored));
             let given = collider.as_ref().map(|own| -> &dyn Field { own });
             let given = given.filter(|_| prepared.get::<Collider3d>().is_none());
-            let given: Vec<&dyn Field> =
-                std::iter::once::<&dyn Field>(&pose).chain(given).collect();
-            if let Some(fault) = prepared.fault_with(&given) {
+            let fields = std::iter::once::<&dyn Field>(&pose).chain(given);
+            if let Some(fault) = placed_fault(&prepared.with_fields(fields)) {
                 return Err(Error::refused(
                     "T0636",
                     format!("object {:?} of level {name:?}", own.name),

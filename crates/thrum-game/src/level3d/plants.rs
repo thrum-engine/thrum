@@ -16,7 +16,7 @@ use crate::{
     Angle, Data, Error, Layer, Model, Num, Result, SolidLayer, Transform3d, Vec3,
     data::{DataReader, DataWriter, schema_hash, schema_id},
     definition::model,
-    frame::particle::mix64,
+    ids::hash::mix64,
     num,
     space::material::Feel,
     space3d::point,

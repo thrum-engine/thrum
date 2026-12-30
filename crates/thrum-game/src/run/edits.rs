@@ -1,6 +1,7 @@
 //! Structural changes queued by a rule and applied at its edit barrier.
 pub(crate) mod family;
 mod newborn;
+mod restore;
 
 use std::{
     any::{Any, TypeId},
@@ -11,8 +12,9 @@ use crate::definition::column::ComponentChange;
 use crate::definition::column::QueuedComponent;
 #[cfg(feature = "dev")]
 use crate::ids::location::Made;
+use crate::level::placement::PlacementOrder;
 use crate::prefab::{Spawn, SpawnValue};
-use crate::{Data, Entity, physics::Change as BodyChange, save::kept::component};
+use crate::{Data, Entity, definition::column::component, physics::Change as BodyChange};
 
 use thrum_core::sim::{
     Edit, EditWriter, EntityWriter, RegisteredWorldError, RuleBarrier, StructuralPermit, WorldRead,
@@ -21,10 +23,7 @@ use thrum_core::sim::{
 use crate::{
     Component, Error, Part, Result, Transform2d, Transform3d,
     data::{Stored, WritableComponent},
-    prefab::{
-        Catalog, Pose, Prepared, SpawnPatches,
-        staging::{SpawnPatch, Staging},
-    },
+    prefab::{Catalog, Pose, Prepared, SpawnPatch, SpawnPatches, staging::Staging},
     rule::{
         access::{Bindings, Column},
         params::{Context, Param, ParameterList, ReadContext},
@@ -39,7 +38,11 @@ use crate::{
 /// #[derive(Component)] struct Health(u32);
 /// fn start(mut entities: Entities) { entities.spawn((Health(2),)); }
 /// ```
-pub struct Entities<'t>(&'t mut Changes, family::FamilyTransforms);
+pub struct Entities<'t>(
+    &'t mut Changes,
+    family::FamilyTransforms,
+    Option<&'t PlacementOrder>,
+);
 
 impl Entities<'_> {
     /// Reserve a new entity handle and stage the tuple that it will carry.
@@ -71,8 +74,12 @@ impl Entities<'_> {
     /// }
     /// ```
     pub fn respawn(&mut self, save: &impl crate::SaveType) {
-        let mut plan = crate::save::kept::Respawn::default();
-        if let Err(error) = save.__kept(&mut plan).and_then(|()| plan.run(self.0)) {
+        let mut plan = crate::definition::respawn::Respawn::default();
+        let order = self.2.map(PlacementOrder::current);
+        if let Err(error) = save
+            .__kept(&mut plan)
+            .and_then(|()| plan.run(self.0, order))
+        {
             self.0.error.get_or_insert(error);
         }
     }
@@ -354,7 +361,6 @@ pub struct Changes {
     kept_roots: Vec<(Entity, u128)>,
     kept_glyphs: Vec<(u64, std::collections::BTreeSet<u128>)>,
     pub(crate) skip_glyphs: std::collections::BTreeSet<u128>,
-    level_order: Option<Arc<Mutex<crate::runtime::Requests>>>,
     staging: Arc<Mutex<Staging>>,
     staged_spawns: bool,
     next_entity: u128,
@@ -421,7 +427,6 @@ impl Changes {
         self.kept_roots.clear();
         self.kept_glyphs.clear();
         self.skip_glyphs.clear();
-        self.level_order = None;
         self.has_moves = false;
         self.places.clear();
         self.family_retired.clear();
@@ -515,7 +520,11 @@ impl Changes {
         Ok(patch.changed)
     }
 
-    pub(crate) fn retire_kept(&mut self, names: &std::collections::BTreeSet<u128>) {
+    pub(crate) fn retire_kept(
+        &mut self,
+        names: &std::collections::BTreeSet<u128>,
+        order: Option<u64>,
+    ) {
         if names.is_empty() {
             return;
         }
@@ -539,8 +548,7 @@ impl Changes {
         for entity in roots {
             self.retire(entity);
         }
-        if let Some(requests) = &self.level_order {
-            let at = requests.lock().expect("level edits").level_order;
+        if let Some(at) = order {
             self.kept_glyphs.push((at, names.clone()));
         }
     }
@@ -919,7 +927,6 @@ unsafe impl Param for Entities<'_> {
                     state.kept_roots.push((entity, origin.prefab));
                 }
             }
-            state.level_order = Some(Arc::clone(&context.candidate.requests));
         }
 
         state.world_capacity = context
@@ -928,10 +935,12 @@ unsafe impl Param for Entities<'_> {
             .capacity();
         Ok(())
     }
-    fn item<'t>(state: &'t mut Self::State, context: &ReadContext<'_>) -> Entities<'t> {
+    fn item<'t>(state: &'t mut Self::State, context: &'t ReadContext<'_>) -> Entities<'t> {
         state.family.bind(context);
         state.prepare_prefab_buffers();
-        Entities(state, family::FamilyTransforms::bind(context))
+        let order = (context.candidate.restored.is_some() && !state.prefabs.is_empty())
+            .then_some(&context.candidate.level_order);
+        Entities(state, family::FamilyTransforms::bind(context), order)
     }
     fn journal(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
         state.family.release_tree();

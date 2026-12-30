@@ -51,13 +51,10 @@ impl AssetReader {
         (game, opening): (&TestGame, bool),
     ) -> Result<(Self, Option<CookedAssets>), thrum_app::GameError> {
         let mut sheets = Vec::new();
-        let models = if game.is_3d() {
-            &catalog.models[..]
-        } else {
-            &[]
-        };
+        let models = &catalog.models;
         let props = source
             .as_ref()
+            .filter(|_| game.is_3d())
             .and_then(|_| Props::new(models, game.definition.art().models))
             .map(Solid::new);
         let assets = if let Some(source) = source {
@@ -80,7 +77,7 @@ impl AssetReader {
         let waited = assets.as_ref().filter(|_| catalog.has_pictures());
         let loading = waited.map(|assets| {
             let loading = Loading::new(
-                game,
+                game.published_view(),
                 models,
                 props.as_deref().map(Props::list),
                 assets.stats(),

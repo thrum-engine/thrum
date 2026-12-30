@@ -533,24 +533,27 @@ impl super::TestGame {
                         if allowed {
                             input.settings.push(Arc::clone(setting));
                         }
-                        #[cfg(feature = "dev")]
-                        if local_seat == Some(seat)
-                            && let Some(id) = self.session.network_mut().match_settings.answer()
-                        {
-                            let outcome = if allowed {
-                                Ok(())
-                            } else if windowed_host {
-                                Err(Error::invalid(
-                                    "set_setting",
-                                    "only the host may change shared settings in a match",
-                                ))
-                            } else {
-                                Err(Error::invalid(
-                                    "set_setting",
-                                    "only the lowest seat may change shared settings in a windowless match",
-                                ))
-                            };
-                            setting_replies.push((id, outcome));
+                        if local_seat == Some(seat) {
+                            let ticket = self.session.network_mut().match_settings.answer();
+                            #[cfg(not(feature = "dev"))]
+                            debug_assert!(ticket.is_none());
+                            #[cfg(feature = "dev")]
+                            if let Some(id) = ticket {
+                                let outcome = if allowed {
+                                    Ok(())
+                                } else if windowed_host {
+                                    Err(Error::invalid(
+                                        "set_setting",
+                                        "only the host may change shared settings in a match",
+                                    ))
+                                } else {
+                                    Err(Error::invalid(
+                                        "set_setting",
+                                        "only the lowest seat may change shared settings in a windowless match",
+                                    ))
+                                };
+                                setting_replies.push((id, outcome));
+                            }
                         }
                     } else if let Some(command) = action.admitted_command(entry.player) {
                         input.commands.push(command);
@@ -558,10 +561,7 @@ impl super::TestGame {
                     #[cfg(feature = "dev")]
                     if let Some(edit) = action.admitted_dev_edit() {
                         let reply_id = if local_seat == Some(seat) {
-                            self.session
-                                .network_mut()
-                                .in_flight_edit_replies
-                                .pop_front()
+                            self.session.network_mut().answer_edit()
                         } else {
                             None
                         };

@@ -2,7 +2,7 @@ use std::{mem::size_of, sync::Arc};
 
 use thrum_core::profile::{StateDecodeError, StateReader};
 
-use super::{Catalog, FEEL, Feel, LevelPiece, Piece, Recipe, SolidPiece};
+use super::{FEEL, Feel, LevelPiece, Piece, Recipe, SolidPiece, Tilemaps};
 use crate::{Data, data::DataReader};
 
 impl Recipe {
@@ -10,15 +10,15 @@ impl Recipe {
     /// Tuning, cosmetic glyphs and unloaded maps never force a scene entry.
     pub(crate) fn solid_layouts(
         &self,
-        tiles: &crate::Tileset,
-        content: &Catalog,
+        tiles: &super::layout::TileLayout,
+        maps: &Tilemaps,
     ) -> std::collections::BTreeMap<u128, u64> {
         let mut layouts = std::collections::BTreeMap::new();
         for piece in &self.pieces {
             let SolidPiece::Map(key, _) = piece.solid else {
                 continue;
             };
-            let Some(map) = content.tiles.get(&key) else {
+            let Some(map) = maps.get(&key) else {
                 continue;
             };
             layouts.entry(key).or_insert_with(|| {
@@ -43,10 +43,10 @@ impl Recipe {
 
     pub(crate) fn rebuild(
         &self,
-        tiles: &crate::Tileset,
-        content: &Catalog,
+        tiles: &super::layout::TileLayout,
+        maps: &Tilemaps,
     ) -> Result<super::Derived, StateDecodeError> {
-        super::Built::compile(self, tiles, content)
+        super::Built::compile(self, tiles, maps)
             .map(|built| super::Derived(Arc::new(built)))
             .map_err(|_| StateDecodeError::Invalid)
     }
@@ -57,7 +57,7 @@ impl Recipe {
     pub(crate) fn read_image(
         reader: &mut StateReader<'_>,
         scene_limit: usize,
-        content: &Catalog,
+        maps: &Tilemaps,
     ) -> Result<Self, StateDecodeError> {
         let mut input = DataReader::new(reader);
         let invalid = |_| StateDecodeError::Invalid;
@@ -87,7 +87,7 @@ impl Recipe {
             }
             let has_sheet = marks & 1 != 0;
             let sheet = match solid {
-                SolidPiece::Map(key, _) if has_sheet && content.tiles.contains_key(&key) => {
+                SolidPiece::Map(key, _) if has_sheet && maps.contains_key(&key) => {
                     Some(read_sheet(&mut input)?)
                 }
                 SolidPiece::Map(key, _) => {
@@ -182,14 +182,14 @@ mod tests {
         let level = level();
         let data = bytes(&level);
         let mut reader = StateReader::new(&data, 1_024).unwrap();
-        let mut content = Catalog::default();
-        content.tiles.insert(2, crate::Tilemap::from_rows(["#"]));
-        let copy = Recipe::read_image(&mut reader, 2, &content).unwrap();
+        let mut maps = Tilemaps::default();
+        maps.insert(2, crate::Tilemap::from_rows(["#"]));
+        let copy = Recipe::read_image(&mut reader, 2, &maps).unwrap();
         assert_eq!(copy, level);
         assert!(reader.is_finished());
 
         let tiles = Tileset::new("original").solid('#', Layer::new("wall"));
-        let built = super::super::Built::compile(&copy, &tiles, &content).unwrap();
+        let built = super::super::Built::compile(&copy, tiles.layout(), &maps).unwrap();
         assert_eq!(built.bounds, Rect::new(vec2(1, 0), vec2(15, 2)));
         assert_eq!(built.collision.solids().len(), 2);
 
@@ -197,35 +197,34 @@ mod tests {
             thrum_play,
             any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
         ))]
-        assert_eq!(copy.drawn_layers(&tiles).next().unwrap().1.sheet, "snow");
+        assert_eq!(
+            copy.drawn_layers(tiles.layout()).next().unwrap().1.sheet,
+            "snow"
+        );
     }
 
     #[test]
     fn level_baseline_refuses_unregistered_maps_out_of_order_pieces_and_exhausted_budget() {
         let mut level = level();
         let data = bytes(&level);
-        let mut content = Catalog::default();
-        let read = |data: &[u8], limit, content: &Catalog| {
-            Recipe::read_image(&mut StateReader::new(data, 1_024).unwrap(), limit, content)
+        let mut maps = Tilemaps::default();
+        let read = |data: &[u8], limit, maps: &Tilemaps| {
+            Recipe::read_image(&mut StateReader::new(data, 1_024).unwrap(), limit, maps)
         };
-        assert_eq!(read(&data, 1, &content), Err(StateDecodeError::Limit));
-        assert_eq!(read(&data, 2, &content), Err(StateDecodeError::Invalid));
+        assert_eq!(read(&data, 1, &maps), Err(StateDecodeError::Limit));
+        assert_eq!(read(&data, 2, &maps), Err(StateDecodeError::Invalid));
 
-        content.tiles.insert(2, crate::Tilemap::from_rows(["#"]));
+        maps.insert(2, crate::Tilemap::from_rows(["#"]));
         let truncated = &data[..data.len() - 1];
-        assert!(read(truncated, 2, &content).is_err());
+        assert!(read(truncated, 2, &maps).is_err());
         assert_eq!(
-            Recipe::read_image(
-                &mut StateReader::new(&data, data.len()).unwrap(),
-                2,
-                &content
-            ),
+            Recipe::read_image(&mut StateReader::new(&data, data.len()).unwrap(), 2, &maps),
             Err(StateDecodeError::Limit)
         );
 
         level.pieces[1].id = level.pieces[0].id;
         assert_eq!(
-            read(&bytes(&level), 2, &content),
+            read(&bytes(&level), 2, &maps),
             Err(StateDecodeError::Invalid)
         );
     }

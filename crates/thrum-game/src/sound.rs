@@ -18,16 +18,6 @@ use crate::{
 };
 
 mod acoustics;
-#[cfg(any(not(target_arch = "wasm32"), feature = "sound", thrum_play))]
-/// A catalog's layer list against a cooked track's: a track with no list has one unnamed layer.
-pub(crate) fn layers_agree(catalog: &[String], cooked: &[String]) -> bool {
-    if catalog.is_empty() {
-        cooked.iter().all(String::is_empty) && cooked.len() <= 1
-    } else {
-        catalog == cooked
-    }
-}
-
 #[cfg(feature = "sound")]
 mod heard;
 #[cfg(feature = "sound")]
@@ -36,6 +26,7 @@ mod place;
 mod rain;
 mod unheard;
 
+use crate::definition::rain::RainOn;
 pub use acoustics::Acoustics;
 pub(crate) use acoustics::Place;
 #[cfg(feature = "sound")]
@@ -43,7 +34,6 @@ pub use heard::{Heard, HeardSound};
 pub(crate) use place::Ear;
 pub use place::SoundSpot;
 use place::Spot;
-pub use rain::RainOn;
 pub use unheard::{Unheard, UnheardSound};
 
 pub use crate::definition::picture::SoundAsset;

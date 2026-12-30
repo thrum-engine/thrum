@@ -42,8 +42,10 @@ mod rigid;
 
 #[cfg(feature = "multiplayer")]
 pub(crate) use rigid::Hooks;
+#[cfg(not(thrum_flat))]
+pub(crate) use rigid::placed_fault;
 pub(crate) use rigid::{
-    Change, MOVED, Moved, Rigid, SETTINGS, Seat, bodies, note_written, refused,
+    Change, MOVED, Moved, Rigid, SETTINGS, Seat, bodies, check_prefab, note_written, refused,
 };
 
 /// Stable identities at and above this are the level's pieces, so a body always comes
@@ -1216,19 +1218,18 @@ struct Carried {
 #[derive(Default)]
 struct LevelBodies {
     /// Which level they are of, and its pieces.
-    of: (u64, Vec<u64>),
+    of: crate::level::FixedKey,
     bodies: FixedBodies,
 }
 
 impl LevelBodies {
     fn follow(&mut self, level: &Level2d<'_>) {
-        let (made, pieces) = level.fixed_from();
-        if (self.of.0, self.of.1.as_slice()) != (made, pieces) {
+        if !self.of.matches(level) {
             let mut entries = Vec::new();
             level_bodies(level, &mut entries);
             level.look_at(entries.len());
             self.bodies = FixedBodies::new(entries);
-            self.of = (made, pieces.to_vec());
+            self.of.remember(level);
         }
     }
 }

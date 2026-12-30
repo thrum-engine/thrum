@@ -237,9 +237,11 @@ impl RuleTrace {
                 .collect(),
             seats: Vec::new(),
             reads: BTreeSet::new(),
-            level: crate::level::edits(sig)
+            level: sig
+                .edits_level2d()
                 .then(|| c.state.environment.level.trace_pieces(&c.layers)),
-            level3d: crate::level3d::edits(sig)
+            level3d: sig
+                .edits_level3d()
                 .then(|| c.state.environment.level3d.trace_pieces(&c.layers)),
             transition: transition(c),
             offers: std::sync::Arc::clone(&c.state.offers),

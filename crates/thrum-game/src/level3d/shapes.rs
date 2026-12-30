@@ -78,7 +78,7 @@ impl Placed {
         let Solid::Asset(asset) = model.solid else {
             return false;
         };
-        let known = || crate::scenery::solid(asset);
+        let known = || asset.name.solid();
         !model.stance.boxed && known().is_some_and(|solid| solid.from.surface.is_none())
     }
 
@@ -99,7 +99,7 @@ impl Placed {
         if model.stance.boxed {
             return None;
         }
-        let surface = crate::scenery::solid(asset)?.surface()?;
+        let surface = asset.name.solid()?.surface()?;
         Some((asset, Arc::clone(surface)))
     }
 

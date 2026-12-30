@@ -229,7 +229,7 @@ impl Program {
         let tick = call.tick;
         let candidate = &mut *call.candidate;
         let glyphs = std::mem::take(&mut candidate.glyphs);
-        let tiles = Arc::clone(&candidate.tiles);
+        let tiles = &self.plans()[candidate.state.stage.scene].tiles;
         candidate
             .derived
             .hierarchy_rows
@@ -507,11 +507,16 @@ impl Program {
                     candidate.state.environment.level_built = crate::level::Derived::default();
                 }
                 #[cfg(not(thrum_flat))]
-                candidate.derived.level3d_cache.enter(
-                    call.tick,
-                    &mut candidate.state,
-                    self.space3d(*index),
-                )?;
+                {
+                    let (space3d, floor) = self.space3d(*index);
+                    let environment = &mut candidate.state.environment;
+                    environment.space3d = space3d;
+                    candidate.derived.level3d_cache.enter(
+                        call.tick,
+                        &mut environment.level3d,
+                        floor,
+                    )?;
+                }
                 let (tiles, limit) = self.level(*index);
                 candidate.tiles.clone_from(tiles);
                 candidate.level_limit = limit;
@@ -631,7 +636,7 @@ impl Program {
                 .ok_or_else(|| {
                     Error::invalid(&piece.name, "save type has no registered capture")
                 })?;
-            let payload = crate::game::save::Assembly::admit(
+            let payload = crate::run::restore::Assembly::admit(
                 &mut call.candidate.state.restoring,
                 piece,
                 *decoder,
@@ -739,7 +744,7 @@ impl Program {
                 .occupant(*seat)
                 .map(|entry| entry.player)
             {
-                crate::game::save::profile::apply(
+                crate::run::restore::apply_profile(
                     &self.profiles,
                     state,
                     player,
@@ -758,7 +763,7 @@ impl Program {
             .candidate
             .state
             .resources
-            .get_mut::<crate::game::save::profile::Intake>()
+            .get_mut::<crate::definition::profile::Intake>()
             .filter(|_| !authority.inputs.profile.is_empty())
             .map_or_else(Vec::new, |intake| {
                 intake.complete(&authority.inputs.profile, &self.profiles)
@@ -768,11 +773,8 @@ impl Program {
         let has_roster_edits = !authority.inputs.roster.is_empty() || !landed.is_empty();
         #[cfg(feature = "multiplayer")]
         let continued = if authority.inputs.lobby_continue {
-            let restored = crate::game::multiplayer::lobby::read_checkpoint(
-                authority,
-                call.candidate,
-                call.tick,
-            )?;
+            let restored =
+                crate::run::restore::read_checkpoint(authority, call.candidate, call.tick)?;
             let scene = self
                 .continue_scene
                 .as_ref()

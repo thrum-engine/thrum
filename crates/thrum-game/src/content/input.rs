@@ -1,4 +1,6 @@
-use std::fmt;
+//! Reading the fields of a RON record and the contract shared by its derive
+//! and the SDK's permitted scalar and collection decoders.
+use std::{any::TypeId, collections::BTreeMap, fmt};
 
 use ron::{de::Deserializer, value::RawValue};
 use serde::{
@@ -8,7 +10,95 @@ use serde::{
 
 use crate::{Error, Result};
 
-use super::ContentField;
+use super::{
+    catalog::{missing, nearest},
+    check::FieldCheck,
+};
+
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "T0601: {Self} is not a permitted field in Content",
+    note = "Use Num for a decimal and Content for a nested record."
+)]
+///
+/// ```
+/// use thrum::__derive::{ContentField, ContentInput};
+/// let value = u32::decode(ContentInput::new("7")).unwrap();
+/// assert_eq!(value, 7);
+/// ```
+pub trait ContentField: Send + Sync + Sized + 'static {
+    /// A declaration can hold water even before its first record is read.
+    ///
+    /// ```
+    /// use thrum::__derive::ContentField;
+    /// assert!(Option::<thrum::Water>::declares_water(&mut Vec::new()));
+    /// ```
+    fn declares_water(_: &mut Vec<TypeId>) -> bool {
+        false
+    }
+
+    ///
+    /// ```
+    /// use thrum::__derive::{ContentField, ContentInput};
+    /// let value = u32::decode(ContentInput::new("7")).unwrap();
+    /// assert_eq!(value, 7);
+    /// ```
+    fn decode(input: ContentInput<'_>) -> Result<Self>;
+    /// A value of this type as RON, to show how one is written. None for a type whose values only
+    /// the game knows, such as the ID of a record.
+    ///
+    /// ```
+    /// use thrum::__derive::ContentField;
+    /// assert_eq!(<(thrum::Num, bool)>::sample().unwrap(), "(1.5, true)");
+    /// ```
+    fn sample() -> Option<String> {
+        None
+    }
+    ///
+    /// ```
+    /// use thrum::__derive::{ContentField, FieldCheck};
+    /// fn check(value: &mut u32, fields: &mut FieldCheck) -> thrum::Result { value.check(fields) }
+    /// ```
+    fn check(&mut self, _: &mut FieldCheck<'_>) -> Result {
+        Ok(())
+    }
+    ///
+    /// ```
+    /// use thrum::__derive::{ContentField, FieldCheck};
+    /// fn check(value: &u32, fields: &mut FieldCheck) -> thrum::Result { value.references(fields) }
+    /// ```
+    fn references(&self, _: &mut FieldCheck<'_>) -> Result {
+        Ok(())
+    }
+}
+
+/// A record or a variant as RON writes it, from its name and its fields' names and values.
+///
+/// ```
+/// let fields = [(Some("score"), Some("3".to_owned()))];
+/// assert_eq!(thrum::__derive::written("Ended", &fields).unwrap(), "Ended(score: 3)");
+/// ```
+#[doc(hidden)]
+pub fn written(name: &str, fields: &[(Option<&str>, Option<String>)]) -> Option<String> {
+    if fields.is_empty() {
+        return Some(name.to_owned());
+    }
+    let fields = fields.iter().map(|(field, value)| {
+        let value = value.as_ref()?;
+        Some(field.map_or_else(|| value.clone(), |field| format!("{field}: {value}")))
+    });
+    Some(format!(
+        "{name}({})",
+        fields.collect::<Option<Vec<_>>>()?.join(", ")
+    ))
+}
+
+pub(super) struct DecodeNames<'a> {
+    pub(super) prefabs: &'a crate::ids::prefab::PrefabNames,
+    #[cfg(feature = "dev")]
+    pub(super) layers: std::cell::RefCell<crate::ids::layer::LayerNames>,
+    pub(super) spellings: std::cell::RefCell<BTreeMap<(TypeId, u128), String>>,
+}
 
 /// A value read by the generated implementation of a content record.
 ///
@@ -21,7 +111,7 @@ use super::ContentField;
 pub struct ContentInput<'a> {
     text: &'a str,
     path: String,
-    pub(super) lookup: Option<&'a super::DecodeNames<'a>>,
+    pub(super) lookup: Option<&'a DecodeNames<'a>>,
 }
 
 /// The fields of an authored record read by the content derive.
@@ -36,7 +126,7 @@ pub struct ContentInput<'a> {
 pub struct ContentFields<'a> {
     values: Entries<'a>,
     path: String,
-    pub(super) lookup: Option<&'a super::DecodeNames<'a>>,
+    pub(super) lookup: Option<&'a DecodeNames<'a>>,
 }
 
 /// The representation expected by the content derive.
@@ -91,7 +181,7 @@ impl<'a> ContentInput<'a> {
         }
     }
 
-    pub(super) fn in_catalog(text: &'a str, lookup: &'a super::DecodeNames<'a>) -> Self {
+    pub(super) fn in_catalog(text: &'a str, lookup: &'a DecodeNames<'a>) -> Self {
         Self {
             text,
             path: String::new(),
@@ -298,10 +388,10 @@ impl ContentFields<'_> {
             ContentShape::Named(expected) => {
                 for (index, &(key, _)) in self.values.named.iter().enumerate() {
                     if !expected.contains(&key) {
-                        let nearest = super::nearest(key, expected.iter().copied());
+                        let nearest = nearest(key, expected.iter().copied());
                         return Err(Error::invalid(
                             join(&self.path, key),
-                            super::missing("field", key, nearest),
+                            missing("field", key, nearest),
                         ));
                     }
                     if self.values.named[..index]
@@ -421,8 +511,8 @@ impl<'de> Visitor<'de> for ReadVariant {
             .enumerate()
             .find(|(_, (expected, _))| *expected == name)
             .ok_or_else(|| {
-                let nearest = super::nearest(name, self.0.iter().map(|(choice, _)| *choice));
-                A::Error::custom(super::missing("variant", name, nearest))
+                let nearest = nearest(name, self.0.iter().map(|(choice, _)| *choice));
+                A::Error::custom(missing("variant", name, nearest))
             })?;
         let values = match shape {
             ContentShape::Unit => {

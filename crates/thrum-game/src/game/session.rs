@@ -5,8 +5,11 @@ use std::any::TypeId;
 #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
 use std::collections::HashMap;
 
-#[cfg(all(feature = "dev", feature = "multiplayer"))]
+#[cfg(feature = "multiplayer")]
 pub(super) mod settings;
+
+#[cfg(all(feature = "dev", feature = "multiplayer"))]
+mod edits;
 
 pub(super) enum SessionMode {
     Solo,
@@ -278,12 +281,10 @@ pub(super) struct MatchState {
     pub(super) connection: multiplayer::screen::MatchConnection,
     #[cfg(all(feature = "dev", feature = "multiplayer"))]
     pub(super) dev_access: dev::Access,
-    #[cfg(all(feature = "dev", feature = "multiplayer"))]
+    #[cfg(feature = "multiplayer")]
     pub(super) match_settings: settings::MatchSettings,
     #[cfg(all(feature = "dev", feature = "multiplayer"))]
-    pub(super) pending_match_edits: std::collections::VecDeque<(recording::DevEdit, u64)>,
-    #[cfg(all(feature = "dev", feature = "multiplayer"))]
-    pub(super) in_flight_edit_replies: std::collections::VecDeque<u64>,
+    edits: edits::MatchEdits,
     #[cfg(all(feature = "dev", feature = "multiplayer"))]
     pub(super) match_network: dev::MatchNetworkState,
     #[cfg(feature = "multiplayer")]
@@ -374,12 +375,10 @@ impl RunSession {
                 connection: multiplayer::screen::MatchConnection::default(),
                 #[cfg(all(feature = "dev", feature = "multiplayer"))]
                 dev_access: dev::Access::Solo,
-                #[cfg(all(feature = "dev", feature = "multiplayer"))]
+                #[cfg(feature = "multiplayer")]
                 match_settings: settings::MatchSettings::default(),
                 #[cfg(all(feature = "dev", feature = "multiplayer"))]
-                pending_match_edits: std::collections::VecDeque::new(),
-                #[cfg(all(feature = "dev", feature = "multiplayer"))]
-                in_flight_edit_replies: std::collections::VecDeque::new(),
+                edits: edits::MatchEdits::default(),
                 #[cfg(all(feature = "dev", feature = "multiplayer"))]
                 match_network: dev::MatchNetworkState::default(),
                 #[cfg(feature = "multiplayer")]
@@ -630,7 +629,17 @@ impl RunSession {
     }
 }
 
-#[cfg(all(feature = "multiplayer", feature = "dev"))]
+#[cfg(all(feature = "multiplayer", thrum_play))]
+impl MatchState {
+    /// Returning to solo also cancels ordinary screen actions that have
+    /// no tool ticket. Only live tool requests need a refusal.
+    pub(super) fn leave_screen(&mut self) -> Vec<u64> {
+        self.match_screen = None;
+        self.match_settings.abandon().collect()
+    }
+}
+
+#[cfg(feature = "multiplayer")]
 impl RunSession {
     pub(super) fn stage_settings(
         &mut self,
@@ -638,11 +647,20 @@ impl RunSession {
         batch: &mut Vec<crate::input::frame::session::Sample>,
         limit: usize,
     ) -> Vec<(u64, crate::Result)> {
-        self.network.match_settings.stage(
+        let refused = self.network.match_settings.stage(
             &self.world.attached().state().resources,
             declared,
             batch,
             limit,
-        )
+        );
+        let mut replies = Vec::new();
+        for (ticket, error) in refused {
+            if let Some(id) = ticket {
+                replies.push((id, Err(error)));
+            } else {
+                self.warnings.push(error.to_string());
+            }
+        }
+        replies
     }
 }

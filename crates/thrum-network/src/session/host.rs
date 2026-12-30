@@ -5,7 +5,7 @@ use thrum_transport::{CloseReason, DATAGRAM_LIMIT, Event, Lane, Link, LinkError,
 use super::{
     CHUNK, Close, DigestPart, Divergence, EndReason, MATCH_EPOCH, PROTOCOL, PlayerToken, Refusal,
     Roster, RosterEvents, SLOTS, SessionError, Settings, World, binding, frame,
-    wire::{self, Connection, INPUT_PREFIX, Read, SET_PREFIX, SlotResult},
+    wire::{self, Connection, Read, SET_PREFIX, SlotResult},
 };
 use crate::{
     envelope::{self, HEADER_BYTES, Kind, Message},
@@ -572,7 +572,7 @@ impl<W: World, Codec: ActionWire<W::Action>> Host<W, Codec> {
             }
             input.actions.push(action);
         }
-        let mut buffer = [0; DATAGRAM_LIMIT - HEADER_BYTES - INPUT_PREFIX];
+        let mut buffer = [0; super::INPUT_BATCH_BYTES];
         input_batch::encode(
             &[EncodeRecord {
                 frame: &input,

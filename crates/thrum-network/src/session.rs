@@ -6,6 +6,12 @@ mod host;
 mod prediction;
 mod wire;
 
+/// Space for an encoded input batch in one transport datagram.
+pub const INPUT_BATCH_BYTES: usize =
+    thrum_transport::DATAGRAM_LIMIT - crate::envelope::HEADER_BYTES - wire::INPUT_PREFIX;
+/// Space for all actions, including their headers, when staging one local frame.
+pub const LOCAL_ACTION_BYTES: usize = INPUT_BATCH_BYTES - crate::input_batch::SINGLE_FRAME_HEADER;
+
 pub use client::{Client, ClientState, Controls};
 pub use clock::{Playout, Skip, Stall};
 pub use host::{Host, HostState, PeerDisconnect, PeerStream};

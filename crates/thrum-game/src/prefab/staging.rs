@@ -1,12 +1,11 @@
-use std::{any::Any, collections::HashMap, sync::Mutex};
-
+//! Scratch columns written while a batch of births is pending. The caller
+//! owns the entity and its defaults, this storage only knows registered columns.
+use crate::{
+    Entity, Result,
+    definition::column::{Column, StagedColumn, unregistered},
+};
+use std::{any::Any, collections::HashMap};
 use thrum_core::sim::{EntityWriter, RegisteredWorldError};
-
-use crate::{Component, Entity, Result, rule::access::Column};
-
-use super::{Field, FieldTweak, PlacementEdits, Prepared, SpawnPatches};
-
-use crate::definition::column::StagedColumn;
 
 #[derive(Default)]
 pub(crate) struct Staging {
@@ -70,65 +69,14 @@ impl Staging {
         self.by_type.get(&column.type_id).copied()
     }
 
-    fn writable(&mut self, column: Column) -> Result<&mut dyn StagedColumn> {
+    pub(super) fn writable(&mut self, column: Column) -> Result<&mut dyn StagedColumn> {
         let index = self
             .index(column)
-            .ok_or_else(|| crate::rule::access::unregistered(column.name, column.name))?;
+            .ok_or_else(|| unregistered(column.name, column.name))?;
         if !self.used[index] {
             self.touched.push(index);
             self.used[index] = true;
         }
         Ok(self.columns[index].as_mut())
-    }
-}
-
-pub(crate) struct SpawnPatch<'a> {
-    pub(crate) staging: &'a Mutex<Staging>,
-    pub(crate) entity: Entity,
-    pub(crate) template: Option<&'a Prepared>,
-    pub(crate) changed: bool,
-}
-
-impl SpawnPatch<'_> {
-    fn current<T: Component>(&self) -> Option<T> {
-        let column = Column::of::<T>();
-        let staging = self.staging.lock().expect("prefab spawn staging");
-        staging
-            .get(self.entity, column)
-            .and_then(|value| value.downcast_ref::<T>())
-            .cloned()
-            .or_else(|| self.template.and_then(Prepared::get))
-    }
-
-    pub(crate) fn baseline<T: Component>(&self) -> Result<T> {
-        self.current().ok_or_else(|| {
-            super::missing_tweak(
-                self.template.map_or("spawn", Prepared::name),
-                Column::of::<T>(),
-            )
-        })
-    }
-}
-
-impl SpawnPatches for SpawnPatch<'_> {
-    fn place(&mut self, placement: PlacementEdits) -> Result {
-        if let Some(pose) = placement.resolve(|| self.current(), || self.current()) {
-            pose.field(|field| self.set(field))?;
-        }
-        Ok(())
-    }
-
-    fn set(&mut self, field: &dyn Field) -> Result {
-        self.staging
-            .lock()
-            .expect("prefab spawn staging")
-            .writable(field.column())?
-            .append(self.entity, field.read());
-        self.changed = true;
-        Ok(())
-    }
-
-    fn tweak(&mut self, tweak: &dyn FieldTweak) -> Result {
-        tweak.stage(self)
     }
 }

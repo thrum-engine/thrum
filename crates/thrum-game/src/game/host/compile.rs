@@ -134,11 +134,14 @@ impl Game {
         let shaped = |prefab: u128| files().any(|file| file.shapes(prefab));
         #[cfg(thrum_flat)]
         let shaped = |_: u128| false;
-        let prefabs = Catalog::compile(prefabs, library_set, &shaped)?;
+        let prefabs =
+            Catalog::compile(prefabs, library_set, &shaped, crate::physics::check_prefab)?;
         #[cfg(not(thrum_flat))]
         let mut property_names = crate::content::PropertyNames::default();
         #[cfg(not(thrum_flat))]
-        files().try_for_each(|file| file.check(&prefabs, &mut property_names))?;
+        files().try_for_each(|file| {
+            file.check(&prefabs, &mut property_names, crate::physics::placed_fault)
+        })?;
         let initial_values = std::iter::once(value.as_ref()).chain(
             resources
                 .iter()

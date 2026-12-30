@@ -7,10 +7,10 @@ use super::{
     clock::{Clock, INITIAL_BUFFER, Lead, Playout, Skip, Stall},
     frame,
     prediction::Prediction,
-    wire::{self, Connection, INPUT_PREFIX, Read},
+    wire::{self, Connection, Read},
 };
 use crate::{
-    envelope::{self, HEADER_BYTES, Kind, Message},
+    envelope::{self, Kind, Message},
     input_batch::{self, ActionWire, EncodeRecord, MAX_ACTIONS, MAX_RECORDS},
 };
 use thrum_core::sim::InputFrame;
@@ -1157,7 +1157,7 @@ impl<W: World, Codec: ActionWire<W::Action>, P: PredictedController<W>> Client<W
         );
         authored.actions.extend(sample.actions);
         // Prove at authoring time that the newest frame can enter a datagram on its own.
-        let mut storage = [0; DATAGRAM_LIMIT - HEADER_BYTES - INPUT_PREFIX];
+        let mut storage = [0; super::INPUT_BATCH_BYTES];
         let bytes = input_batch::encode(
             &[EncodeRecord {
                 frame: &authored,
@@ -1216,7 +1216,7 @@ impl<W: World, Codec: ActionWire<W::Action>, P: PredictedController<W>> Client<W
         self.packet.extend(held.to_le_bytes());
         self.packet.extend(stepped.to_le_bytes());
         let actor_wire_id = self.slot as u64 + 1;
-        let mut encoded = [0; DATAGRAM_LIMIT - HEADER_BYTES - INPUT_PREFIX];
+        let mut encoded = [0; super::INPUT_BATCH_BYTES];
         if let Some(newest) = self.recent.back() {
             let first = EncodeRecord {
                 frame: newest,

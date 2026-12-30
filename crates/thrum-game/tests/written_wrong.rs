@@ -206,3 +206,34 @@ fn move_on(at: &mut Transform3d, moved: &thrum::Moved3d) { at.follow(moved); }
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn borrowed_rule_parameters_cannot_outlive_the_invocation() {
+    let source = "
+use thrum::__derive::{Param, ReadContext};
+#[derive(Params)]
+struct Building<'t> { level: LevelMut2d<'t>, entities: Entities<'t> }
+fn borrow<'t>(
+    state: &'t mut <Building<'static> as Param>::State,
+    call: &ReadContext<'_>,
+) -> Building<'t> {
+    <Building<'static> as Param>::item(state, call)
+}
+";
+    let refused = errors(source);
+    assert!(
+        refused
+            .iter()
+            .any(|message| message.contains("lifetime") && message.contains("call")),
+        "{refused:#?}"
+    );
+    let bounded = source.replace("call: &ReadContext", "call: &'t ReadContext");
+    let output = crate::support::check_game(&format!(
+        "use thrum::prelude::*;\n{bounded}\nfn main() {{}}\n"
+    ));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

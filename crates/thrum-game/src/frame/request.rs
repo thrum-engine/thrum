@@ -44,7 +44,7 @@ impl SceneRequest<'_> {
                 return;
             }
             if let Some(intent) = self.context.requested_scene.borrow_mut().as_mut() {
-                intent.restore = Some(crate::save::params::SaveRequest::for_type::<T>(slot));
+                intent.restore = Some(crate::definition::restore::SaveRequest::for_type::<T>(slot));
             }
         }
     }

@@ -1,17 +1,14 @@
-use std::{
-    any::TypeId,
-    collections::{BTreeMap, BTreeSet},
-    mem::size_of,
-    sync::Arc,
+use crate::definition::{
+    column::component,
+    respawn::{Respawn, SpawnRow},
 };
-
-use thrum_core::{Handle, sim::WorldRead};
+use std::{any::TypeId, mem::size_of};
 
 use super::SaveCheck;
 use crate::{
     Data, Entity, Error, Prefab, Result, Transform2d, Transform3d,
     data::{DataReader, DataWriter},
-    prefab::{Fields, Origin, Prepared, SpawnPatches},
+    prefab::{Fields, Origin},
     rule::{
         access::Column,
         params::{Context, Param, ParameterList, ReadContext, ReadOnly},
@@ -381,7 +378,7 @@ impl<N: Data + Fields> Kept<N> {
         if let Some(error) = &self.error {
             return Err(Error::invalid(field, error));
         }
-        out.names.extend(self.names.iter().cloned());
+        out.remember(&self.names);
         for row in &self.rows {
             let name = self
                 .names
@@ -390,7 +387,7 @@ impl<N: Data + Fields> Kept<N> {
             let mut fields = Vec::new();
             row.value
                 .fields(&mut |field| fields.push(field.copy_field()));
-            out.rows.push(SpawnRow {
+            out.append(SpawnRow {
                 name: name.clone(),
                 key: row.key,
                 parent: row.parent,
@@ -617,128 +614,6 @@ unsafe impl Param for Keep<'_> {
 }
 
 impl ReadOnly for Keep<'_> {}
-
-pub(crate) fn component<T: Data>(
-    world: &WorldRead<'_>,
-    bindings: &crate::rule::access::Bindings,
-    handle: Handle,
-) -> Option<T> {
-    let permit = bindings.try_read::<T>()?;
-    world.with(permit, handle, |stored| stored.0.clone()).ok()
-}
-
-#[doc(hidden)]
-#[derive(Default)]
-/// Prepared kept-entity data for one restore.
-/// ```
-/// let _restore = thrum::__derive::Respawn::default();
-/// ```
-pub struct Respawn {
-    names: BTreeSet<String>,
-    rows: Vec<SpawnRow>,
-}
-struct SpawnRow {
-    name: String,
-    key: u32,
-    parent: Option<u32>,
-    disabled: bool,
-    position: Option<(Option<Transform2d>, Option<Transform3d>)>,
-    fields: Vec<Box<dyn crate::prefab::Field>>,
-}
-
-/// Resolve one graph across all Kept fields. An omitted parent leaves the saved world pose
-/// in force. Walk with an explicit stack so a long chain cannot exhaust the call stack.
-fn spawn_order(rows: &[(u32, Option<u32>)]) -> Result<Vec<usize>> {
-    #[derive(Copy, Clone, PartialEq, Eq)]
-    enum Visit {
-        New,
-        OnPath,
-        Done,
-    }
-    let mut keys = BTreeMap::new();
-    for (index, &(key, _)) in rows.iter().enumerate() {
-        if keys.insert(key, index).is_some() {
-            return Err(Error::invalid(
-                "kept entities",
-                "an entity is kept in more than one field",
-            ));
-        }
-    }
-    let mut order = Vec::with_capacity(rows.len());
-    let mut path = Vec::new();
-    let mut visiting = vec![Visit::New; rows.len()];
-    for index in 0..rows.len() {
-        let mut next = index;
-        while visiting[next] != Visit::Done {
-            if visiting[next] == Visit::OnPath {
-                return Err(Error::invalid(
-                    "kept entities",
-                    "kept parent chain contains a cycle",
-                ));
-            }
-            visiting[next] = Visit::OnPath;
-            path.push(next);
-            let Some(&parent) = rows[next].1.and_then(|key| keys.get(&key)) else {
-                break;
-            };
-            next = parent;
-        }
-        while let Some(done) = path.pop() {
-            visiting[done] = Visit::Done;
-            order.push(done);
-        }
-    }
-    Ok(order)
-}
-
-impl Respawn {
-    #[doc(hidden)]
-    /// Validate every field together before admitting a checkpoint.
-    ///
-    /// ```
-    /// thrum::__derive::Respawn::__check(&[(2, Some(1)), (1, None)]).unwrap();
-    /// ```
-    pub fn __check(links: &[(u32, Option<u32>)]) -> Result {
-        spawn_order(links).map(drop)
-    }
-
-    pub(crate) fn run(self, changes: &mut crate::run::edits::Changes) -> Result {
-        let catalog = Arc::clone(&changes.prefabs);
-        let mut names = BTreeSet::new();
-        for name in &self.names {
-            names.insert(catalog.named(name)?.key());
-        }
-        let links = self
-            .rows
-            .iter()
-            .map(|row| (row.key, row.parent))
-            .collect::<Vec<_>>();
-        let order = spawn_order(&links)?;
-        changes.retire_kept(&names);
-        let mut spawned = BTreeMap::new();
-        for index in order {
-            let row = &self.rows[index];
-            let parent = row.parent.and_then(|parent| spawned.get(&parent)).copied();
-            let mut prefab: Prepared = (*catalog.named(&row.name)?).clone();
-            for field in &row.fields {
-                SpawnPatches::set(&mut prefab, field.as_ref())?;
-            }
-            if parent.is_none()
-                && let Some((two, three)) = row.position
-            {
-                if let Some(two) = two {
-                    SpawnPatches::set(&mut prefab, &crate::data::Stored(two))?;
-                }
-                if let Some(three) = three {
-                    SpawnPatches::set(&mut prefab, &crate::data::Stored(three))?;
-                }
-            }
-            let entity = changes.spawn_kept(&Arc::new(prefab), parent, row.disabled)?;
-            spawned.insert(row.key, entity);
-        }
-        Ok(())
-    }
-}
 
 #[cfg(test)]
 mod tests {

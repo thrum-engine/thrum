@@ -82,10 +82,6 @@ impl Sample {
             .saturating_sub(PIECE_HEADER + slot.len())
     }
 
-    pub(crate) fn wire_bytes(&self) -> usize {
-        self.bytes.len() + 6
-    }
-
     pub(crate) fn is_restore(&self) -> bool {
         matches!(self.schema, RESTORE_PIECE | RESTORE_SCENE)
     }

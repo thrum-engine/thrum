@@ -41,6 +41,28 @@ mod geometry {
         Vec3::lit(x, y, z)
     }
 
+    #[cfg(not(thrum_flat))]
+    impl crate::ids::scenery::Solid {
+        /// Whether its one hull is the box around the model.
+        pub(crate) fn is_box(&self, asset: ModelAsset) -> bool {
+            let [hull] = &self.from.hulls[..] else {
+                return false;
+            };
+            let near = |at: crate::Num, end: crate::Num| (at - end).abs() < crate::num(0.001);
+            hull.corners.len() == 8
+                && hull.corners.iter().all(|&corner| {
+                    let (at, low, high) = (Vec3::from(corner), asset.low, asset.high);
+                    [
+                        (at.x, low.x, high.x),
+                        (at.y, low.y, high.y),
+                        (at.z, low.z, high.z),
+                    ]
+                    .iter()
+                    .all(|&(at, low, high)| near(at, low) || near(at, high))
+                })
+        }
+    }
+
     impl ModelAsset {
         #[cfg(not(thrum_flat))]
         pub(crate) fn file_model(

@@ -22,6 +22,7 @@ mod pose;
 #[cfg(feature = "multiplayer")]
 mod renumber;
 mod request;
+pub(crate) mod saves;
 pub(crate) mod seats;
 pub(crate) mod shape;
 pub(crate) mod sight;
@@ -52,184 +53,17 @@ use std::{
 #[cfg(feature = "dev")]
 use thrum_core::noted::Work;
 
-use events::{EventCounts, EventRing, at_the_end};
+pub use events::EventCursor;
+use events::{EventCounts, EventRing, FrameEvents, at_the_end};
 
 #[cfg(feature = "dev")]
 use crate::game::Stopped;
-use crate::{
-    Cooldown, Data, Error, Event, Events, Res, Result, Tick, TickNumber, Timer, fault::At,
-    runtime::PublishedContext,
-};
+use crate::{Data, Error, Event, Events, Res, Result, Tick, fault::At, runtime::PublishedContext};
 
-/// The screen's elapsed time and the game's time at the sampled picture.
-///
-/// ```
-/// fn animate(frame: thrum::Frame) -> f32 { frame.seconds() }
-/// ```
-#[derive(Clone, Copy, Debug)]
-pub struct Frame<'a> {
-    /// Set only for the copy lent to a game's callback. Internal timekeeping
-    /// (menu dispatch, shader clocks, and look bookkeeping) is not animation.
-    observed: Option<&'a std::sync::atomic::AtomicBool>,
-    pub(crate) tick: Tick,
-    pub(crate) behind: f32,
-    age: f32,
-    dt: f32,
-}
-
-impl Frame<'_> {
-    fn observe_time(self) {
-        if let Some(flag) = self.observed {
-            flag.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-
-    pub(crate) fn sample(tick: Tick, alpha: f32, adjacent: bool, age: f32, dt: f32) -> Self {
-        Self {
-            observed: None,
-            tick,
-            behind: if adjacent {
-                1.0 - alpha.clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
-            age,
-            dt,
-        }
-    }
-
-    /// Seconds since this screen began producing pictures.
-    ///
-    /// ```
-    /// fn age(frame: thrum::Frame) -> f32 { frame.seconds() }
-    /// ```
-    pub fn seconds(self) -> f32 {
-        self.observe_time();
-        self.age
-    }
-
-    /// Seconds since this screen's previous picture.
-    ///
-    /// ```
-    /// fn step(frame: thrum::Frame) -> f32 { frame.dt() }
-    /// ```
-    pub fn dt(self) -> f32 {
-        self.observe_time();
-        self.dt
-    }
-
-    /// Sampled seconds from the scene's entry.
-    ///
-    /// ```
-    /// fn age(frame: thrum::Frame) -> f32 { frame.in_scene() }
-    /// ```
-    pub fn in_scene(self) -> f32 {
-        (self.tick.in_scene().num().float() - self.behind * self.tick.dt().float()).max(0.0)
-    }
-
-    /// Sampled seconds from the phase's entry.
-    ///
-    /// ```
-    /// fn age(frame: thrum::Frame) -> f32 { frame.in_phase() }
-    /// ```
-    pub fn in_phase(self) -> f32 {
-        (self.tick.in_phase().num().float() - self.behind * self.tick.dt().float()).max(0.0)
-    }
-
-    /// Seconds until the supplied game tick.
-    ///
-    /// ```
-    /// fn wait(frame: thrum::Frame, now: thrum::TickNumber) -> f32 { frame.seconds_until(now) }
-    /// ```
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "screen time is a float by design"
-    )]
-    pub fn seconds_until(self, deadline: TickNumber) -> f32 {
-        if deadline < self.tick.number() {
-            return 0.0;
-        }
-        (deadline.0.saturating_sub(self.tick.number.0) as f32 + self.behind)
-            * self.tick.dt().float()
-    }
-
-    /// Sampled seconds remaining on a timer or cooldown.
-    ///
-    /// ```
-    /// fn wait(frame: thrum::Frame, timer: &thrum::Timer) -> f32 { frame.left(timer) }
-    /// ```
-    pub fn left(self, time: &impl FrameTime) -> f32 {
-        time.bounds()
-            .map_or(0.0, |(_, end)| self.seconds_until(end))
-    }
-
-    /// Sampled elapsed fraction of a timer or cooldown.
-    ///
-    /// ```
-    /// fn ready(frame: thrum::Frame, gate: &thrum::Cooldown) -> f32 { frame.fraction(gate) }
-    /// ```
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "screen time is a float by design"
-    )]
-    pub fn fraction(self, time: &impl FrameTime) -> f32 {
-        time.bounds().map_or_else(
-            || time.idle_fraction(),
-            |(start, end)| {
-                if self.tick.number > end || start == end {
-                    return 1.0;
-                }
-                let duration = end.0.wrapping_sub(start.0);
-                let elapsed = duration.saturating_sub(end.0.saturating_sub(self.tick.number.0));
-                ((elapsed as f32 - self.behind) / duration as f32).clamp(0.0, 1.0)
-            },
-        )
-    }
-}
-
-/// The tick interval sampled by `Frame`.
-///
-/// ```
-/// fn progress(frame: thrum::Frame) -> f32 { frame.fraction(&thrum::Timer::IDLE) }
-/// ```
-#[doc(hidden)]
-pub trait FrameTime {
-    /// The start and deadline, when set.
-    ///
-    /// ```
-    /// use thrum::__derive::FrameTime;
-    /// assert_eq!(thrum::Timer::IDLE.bounds(), None);
-    /// ```
-    fn bounds(&self) -> Option<(TickNumber, TickNumber)>;
-
-    /// The elapsed fraction when no interval is set.
-    ///
-    /// ```
-    /// use thrum::__derive::FrameTime;
-    /// assert_eq!(thrum::Cooldown::READY.idle_fraction(), 1.0);
-    /// ```
-    fn idle_fraction(&self) -> f32;
-}
-
-impl FrameTime for Timer {
-    fn bounds(&self) -> Option<(TickNumber, TickNumber)> {
-        self.bounds()
-    }
-
-    fn idle_fraction(&self) -> f32 {
-        0.0
-    }
-}
-
-impl FrameTime for Cooldown {
-    fn bounds(&self) -> Option<(TickNumber, TickNumber)> {
-        self.bounds()
-    }
-
-    fn idle_fraction(&self) -> f32 {
-        1.0
-    }
-}
+mod clock;
+pub use crate::definition::view::{Need, Split};
+pub(crate) use crate::definition::view::{NeedKind, ViewRect};
+pub use clock::{Frame, FrameTime};
 
 /// A value belonging to one screen and shared by its frame functions.
 ///
@@ -524,10 +358,10 @@ pub struct FrameContext<'a> {
     asked_options: &'a RefCell<Vec<crate::data::value::ValueRef>>,
     window: &'a RefCell<window::Window>,
     requested_scene: &'a RefCell<Option<crate::runtime::SceneIntent>>,
-    pub(crate) saves: &'a crate::game::save::SaveView,
+    pub(crate) saves: &'a crate::game::save::publication::SaveView,
     pub(crate) save_content: &'a crate::content::Catalog,
     pub(crate) save_prefabs: &'a crate::prefab::Catalog,
-    pub(crate) save_requests: &'a RefCell<Vec<crate::save::params::SaveRequest>>,
+    pub(crate) save_requests: &'a RefCell<Vec<crate::definition::restore::SaveRequest>>,
     #[cfg(feature = "multiplayer")]
     pub(crate) match_saves: &'a crate::save::params::ScreenSaveAccess,
     pub(crate) input: &'a input::ScreenInput,
@@ -551,103 +385,14 @@ pub(crate) struct Picture<'a> {
     pub(crate) page: &'a thrum_core::sim::PublicationPage,
     pub(crate) alpha: f32,
     pub(crate) saves: (
-        &'a crate::game::save::SaveView,
+        &'a crate::game::save::publication::SaveView,
         &'a crate::content::Catalog,
         &'a crate::prefab::Catalog,
     ),
     pub(crate) offered: menu::Offered<'a>,
 }
 
-#[derive(Default)]
-#[doc(hidden)]
-/// One frame function's place in the event stream.
-///
-/// ```
-/// let _ = thrum::__derive::EventCursor::default();
-/// ```
-pub struct EventCursor {
-    arguments: Vec<Box<dyn std::any::Any + Send>>,
-    /// The last [moment](events) it read.
-    last: Option<u64>,
-    branch: u64,
-    baseline: Option<std::sync::Arc<EventCounts>>,
-}
-
-impl EventCursor {
-    /// A menu can dispatch different pages through the same event cursor.
-    /// Each distinct layout keeps its own scratch on this viewer.
-    fn with_arguments<S: Default + Send + 'static>(
-        &mut self,
-        run: impl FnOnce(&mut S, &Self) -> Result,
-    ) -> Result {
-        let mut arguments = std::mem::take(&mut self.arguments);
-        let index = arguments
-            .iter()
-            .position(|state| state.is::<S>())
-            .unwrap_or_else(|| {
-                arguments.push(Box::<S>::default());
-                arguments.len() - 1
-            });
-        let result = run(
-            arguments[index].downcast_mut().expect("frame arguments"),
-            self,
-        );
-        self.arguments = arguments;
-        result
-    }
-
-    /// How far a picture reads that has reached this moment. A clock that goes on after a pause can
-    /// show a tick from its middle again, and nothing is read twice for that.
-    fn reaches(&self, reached: u64) -> u64 {
-        self.last.map_or(reached, |last| last.max(reached))
-    }
-}
-
-#[doc(hidden)]
-/// Something a frame function reads and its scene has to provide.
-///
-/// ```
-/// let _needs: Vec<thrum::__derive::Need> = Vec::new();
-/// ```
-#[derive(Clone, Copy)]
-pub struct Need {
-    /// Whether a scene without it is refused.
-    pub(crate) optional: bool,
-    pub(crate) kind: NeedKind,
-    pub(crate) id: std::any::TypeId,
-    pub(crate) name: &'static str,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NeedKind {
-    Phase,
-    Resource,
-    /// The records a frame function reads.
-    Content,
-    /// The action map a frame function reads, and the input context it works in.
-    Actions(Option<InputContext>),
-    /// The events a frame function reads, which some rule has to send.
-    Event,
-    /// The offers a frame function shows, which some rule has to open.
-    Offer,
-    /// A parameter that draws in a 2D game alone.
-    Flat,
-    /// A parameter that draws in a 3D game alone.
-    Deep,
-    /// Where the pointer is.
-    Pointer,
-}
-
 impl Need {
-    pub(crate) fn of<T: ?Sized + 'static>(kind: NeedKind) -> Self {
-        Self {
-            kind,
-            optional: false,
-            id: std::any::TypeId::of::<T>(),
-            name: crate::names::registered::<T>(),
-        }
-    }
-
     pub(crate) fn draws3d(&self) -> bool {
         self.id == std::any::TypeId::of::<draw3d::Draw3d<'static>>()
     }
@@ -818,10 +563,7 @@ impl FrameArgument for Frame<'_> {
         context: &'a FrameContext<'_>,
         _: &EventCursor,
     ) -> Result<Self::Item<'a>> {
-        Ok(Frame {
-            observed: Some(context.time_read),
-            ..context.frame
-        })
+        Ok(context.frame.observing(context.time_read))
     }
 }
 
@@ -1045,46 +787,6 @@ impl<T: Default + Send + 'static> FrameArgument for Screen<'_, T> {
     }
 }
 
-#[doc(hidden)]
-/// Reusable event scratch for a frame function.
-///
-/// ```
-/// use thrum::{Event, Events, __derive::FrameArgument};
-/// #[derive(Event)] struct Point;
-/// let _: <Events<'static, Point> as FrameArgument>::Scratch = Default::default();
-/// ```
-pub struct FrameEvents<E> {
-    events: Vec<E>,
-    #[cfg(feature = "multiplayer")]
-    predicted_through: u64,
-    /// Those the match has borne out, on a screen that hears of some before.
-    #[cfg(feature = "multiplayer")]
-    certain: Vec<E>,
-    #[cfg(feature = "multiplayer")]
-    certain_through: u64,
-    /// The last [moment](events) it read, and the events of its type to there.
-    moment: Option<u64>,
-    read: u64,
-    branch: u64,
-}
-
-impl<E> Default for FrameEvents<E> {
-    fn default() -> Self {
-        Self {
-            events: Vec::new(),
-            #[cfg(feature = "multiplayer")]
-            predicted_through: 0,
-            #[cfg(feature = "multiplayer")]
-            certain: Vec::new(),
-            #[cfg(feature = "multiplayer")]
-            certain_through: 0,
-            moment: None,
-            read: 0,
-            branch: 0,
-        }
-    }
-}
-
 impl<E: Event> FrameArgument for Events<'_, E> {
     type Scratch = FrameEvents<E>;
     type Item<'a> = Events<'a, E>;
@@ -1099,19 +801,7 @@ impl<E: Event> FrameArgument for Events<'_, E> {
         context: &'a FrameContext<'_>,
         cursor: &EventCursor,
     ) -> Result<Events<'a, E>> {
-        if scratch.branch != cursor.branch {
-            scratch.moment = cursor.last;
-            scratch.read = cursor
-                .baseline
-                .as_ref()
-                .and_then(|counts| counts.get(&std::any::TypeId::of::<E>()))
-                .copied()
-                .unwrap_or(0);
-            scratch.branch = cursor.branch;
-        }
-        let missed = context
-            .events
-            .read(cursor.last, cursor.reaches(context.reached), scratch);
+        let missed = cursor.read(context.events, context.reached, scratch);
         #[cfg(feature = "multiplayer")]
         context
             .predicted_events
@@ -1161,7 +851,10 @@ impl FrameCallback {
         through: u64,
     ) -> bool {
         self.reads_events
-            && events.tells_between(screen.cursors.get(self.slot).and_then(|c| c.last), through)
+            && events.tells_between(
+                screen.cursors.get(self.slot).and_then(EventCursor::last),
+                through,
+            )
     }
 
     /// The types that the function takes as `Screen<T>`.
@@ -1185,18 +878,10 @@ impl FrameCallback {
         if self.reads_events {
             let end = at_the_end(tick);
             let cursor = screen.cursor(self.slot);
-            if lost_counts || cursor.last.is_some_and(|last| last > end) {
+            if lost_counts || cursor.last().is_some_and(|last| last > end) {
                 cursor.set_event_cursor(Some(end), restored);
             }
         }
-    }
-}
-
-impl EventCursor {
-    fn set_event_cursor(&mut self, last: Option<u64>, baseline: &std::sync::Arc<EventCounts>) {
-        self.last = last;
-        self.branch = self.branch.wrapping_add(1);
-        self.baseline = Some(std::sync::Arc::clone(baseline));
     }
 }
 
@@ -1308,112 +993,9 @@ pub(crate) struct FrameSubmission {
     pub(crate) requested_scene: RefCell<Option<crate::runtime::SceneIntent>>,
     #[cfg(feature = "multiplayer")]
     pub(crate) match_saves: crate::save::params::ScreenSaveAccess,
-    pub(crate) save_requests: RefCell<Vec<crate::save::params::SaveRequest>>,
+    pub(crate) save_requests: RefCell<Vec<crate::definition::restore::SaveRequest>>,
 }
 
-/// How people at one machine share a scene's picture, for [`Scene::split`](crate::Scene::split).
-///
-/// ```
-/// use thrum::prelude::*;
-/// fn arena(scene: &mut Scene) { scene.split(Split::shared()); }
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[must_use]
-pub struct Split {
-    pub(crate) per_player: bool,
-}
-
-impl Split {
-    /// One picture for everyone, from one camera. Frame functions run once, for the first player.
-    /// Give the scene a camera that keeps everybody in view, or one that stands still.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn arena(scene: &mut Scene) {
-    ///     scene.camera(Camera2d::fit(24.0, 14.0).keeping_us_in_view(40.0));
-    ///     scene.split(Split::shared());
-    /// }
-    /// ```
-    pub const fn shared() -> Self {
-        Self { per_player: false }
-    }
-
-    /// Give each local player a camera, controls and screen values. Every
-    /// picture runs the frame functions once for each player, in seat order.
-    /// The first player handles match and save requests.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn race(scene: &mut Scene) {
-    ///     scene.split(Split::per_player());
-    /// }
-    /// ```
-    pub const fn per_player() -> Self {
-        Self { per_player: true }
-    }
-}
-
-/// A rectangle in drawable pixels, shared by camera, UI and compositor.
-/// Split at whole pixels so adjoining views leave no gaps on odd sizes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ViewRect {
-    pub(crate) origin: [u32; 2],
-    pub(crate) extent: [u32; 2],
-}
-impl ViewRect {
-    pub(crate) fn for_player(full: [u32; 2], count: usize, index: usize) -> Self {
-        debug_assert!((1..=4).contains(&count) && index < count);
-        let [w, h] = full;
-        let [x, y] = [w / 2, h / 2];
-        let (origin, extent) = match count {
-            1 => ([0, 0], full),
-            2 if w >= h => {
-                if index == 0 {
-                    ([0, 0], [x, h])
-                } else {
-                    ([x, 0], [w - x, h])
-                }
-            }
-            2 => {
-                if index == 0 {
-                    ([0, 0], [w, y])
-                } else {
-                    ([0, y], [w, h - y])
-                }
-            }
-            3 if index == 2 => ([0, y], [w, h - y]),
-            _ => {
-                let (left, width) = if index.is_multiple_of(2) {
-                    (0, x)
-                } else {
-                    (x, w - x)
-                };
-                let (top, height) = if index < 2 { (0, y) } else { (y, h - y) };
-                ([left, top], [width, height])
-            }
-        };
-        Self { origin, extent }
-    }
-
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "drawable dimensions fit in 24 bits"
-    )]
-    pub(crate) fn size(self) -> [f32; 2] {
-        self.extent.map(|n| n.max(1) as f32)
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "only bounded positive pixel counts reach the cast"
-    )]
-    pub(crate) fn pixels(view: Option<[f32; 2]>) -> [u32; 2] {
-        view.filter(|size| size.iter().all(|n| n.is_finite() && *n > 0.0))
-            .map_or([1280, 720], |size| {
-                size.map(|n| n.round().clamp(1.0, 16384.0) as u32)
-            })
-    }
-}
 #[derive(Default)]
 pub(crate) struct FrameActivity {
     #[cfg(all(
@@ -1907,15 +1489,19 @@ impl ViewerScreen {
             if let Some(sounded) = &mut self.sounded
                 && self.speaker.get_mut().plays() > plays
             {
-                sounded.played(callback, &self.cursors[callback.slot], events, reached);
+                sounded.played(
+                    &callback.needs,
+                    &self.cursors[callback.slot],
+                    events,
+                    reached,
+                );
             }
             #[cfg(feature = "dev")]
             if self.trace.is_some() {
                 draft.record(self, &world.layers);
             }
             let cursor = &mut self.cursors[callback.slot];
-            cursor.last = Some(cursor.reaches(reached));
-            cursor.baseline = None;
+            cursor.accepted(reached);
         }
         Ok(())
     }

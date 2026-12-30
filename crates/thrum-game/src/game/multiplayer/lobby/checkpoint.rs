@@ -1,81 +1,13 @@
-use std::sync::Arc;
-
 use crate::{
-    Data, Resource, Result, SaveType, Slot, Tick, TickNumber,
-    data::{DataReader, DataWriter, InvalidData},
-    game::save::{Decoder, Storage},
+    Result, SaveType, Slot,
+    definition::{
+        lobby::{LobbyCheckpoint, Selector, lobby_tick},
+        restore::Decoder,
+    },
+    game::save::Storage,
     rule::access::Column,
-    runtime::{Authority, Candidate},
-    save::{SlotBytes, params::RestoredValue},
+    runtime::Authority,
 };
-
-// Lobby-local and never copied per picture. Leaving the scene releases the
-// active state; the rollback history can retain cheap references to its bytes.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct LobbyCheckpoint {
-    bytes: Arc<[u8]>,
-    schema: u128,
-}
-
-const MAX: usize = 64 * 1024 + crate::save::HEADER_BYTES;
-
-impl Data for LobbyCheckpoint {
-    const SCHEMA: &'static str = "thrum::__internal::lobby::LobbyCheckpoint";
-    const FORMER_SCHEMA: &'static str = "thrum::LobbyCheckpoint";
-    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
-    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
-    const MAX_ENCODED_BYTES: usize = MAX + 20;
-
-    fn same_encoding(&self, other: &Self) -> bool {
-        self == other
-    }
-
-    fn write(&self, writer: &mut DataWriter<'_, '_>) {
-        self.schema.write(writer);
-        u32::try_from(self.bytes.len())
-            .expect("bounded lobby checkpoint")
-            .write(writer);
-        writer.digest.bytes(&self.bytes);
-    }
-
-    fn read(reader: &mut DataReader<'_, '_>) -> std::result::Result<Self, InvalidData> {
-        let schema = u128::read(reader)?;
-        let len = usize::try_from(u32::read(reader)?).map_err(|_| InvalidData)?;
-        if len > MAX {
-            return Err(InvalidData);
-        }
-        reader.0.charge_allocation(len).map_err(|_| InvalidData)?;
-        let bytes = reader.0.read_slice(len).map_err(|_| InvalidData)?;
-        Ok(Self {
-            schema,
-            bytes: Arc::from(bytes),
-        })
-    }
-}
-
-impl Resource for LobbyCheckpoint {}
-
-impl LobbyCheckpoint {
-    pub(crate) fn held(&self) -> bool {
-        !self.bytes.is_empty()
-    }
-}
-
-type Choose = dyn Fn(&RestoredValue) -> Result<crate::data::value::ValueRef> + Send + Sync;
-
-pub(crate) struct Selector {
-    pub(crate) name: &'static str,
-    pub(crate) scene: std::any::TypeId,
-    named: bool,
-    choose: Box<Choose>,
-}
-
-impl Selector {
-    pub(crate) fn pick(&self, save: &RestoredValue) -> Result<crate::data::value::ValueRef> {
-        (self.choose)(save)
-    }
-}
-
 pub(in crate::game) struct Continue {
     slot: Slot,
     decoder: Decoder,
@@ -102,20 +34,7 @@ impl Continue {
         F: Fn(&T) -> S + Send + Sync + 'static,
     {
         let mut result = Self::of::<T>(slot);
-        result.selector = Some(Selector {
-            name: crate::names::registered::<F>(),
-            scene: std::any::TypeId::of::<S>(),
-            named: crate::rule::RuleIdentity::of::<F>().id().is_some(),
-            choose: Box::new(move |save| {
-                let typed = save.downcast_ref::<T>().ok_or_else(|| {
-                    crate::Error::invalid(
-                        "Continue",
-                        "checkpoint type differs from its scene selector",
-                    )
-                })?;
-                Ok(Arc::new(function(typed)))
-            }),
-        });
+        result.selector = Some(Selector::new::<T, S, F>(function));
         result
     }
 
@@ -125,7 +44,7 @@ impl Continue {
             let module = module.ok_or_else(|| {
                 crate::Error::invalid(selector.name, "continues_with needs a checked rules module")
             })?;
-            module.check(selector.name, selector.named, "continues_with")?;
+            module.check(selector.name, selector.named(), "continues_with")?;
         }
         Ok(())
     }
@@ -174,23 +93,20 @@ impl Continue {
                     &authority.program.prefabs,
                     tick,
                 ) {
-                    Ok(_) if bytes.0.len() <= MAX => {
-                        storage
-                            .starting
-                            .insert(self.slot.name().into(), bytes.clone());
-                        checkpoint = Some(LobbyCheckpoint {
-                            bytes: bytes.0.into(),
-                            schema: decoder_key(self.decoder),
-                        });
-                        format!(
-                            "Lobby save {}: holding a valid checkpoint",
+                    Ok(_) => match LobbyCheckpoint::validated(bytes.clone(), self.decoder) {
+                        Some(save) => {
+                            storage.starting.insert(self.slot.name().into(), bytes);
+                            checkpoint = Some(save);
+                            format!(
+                                "Lobby save {}: holding a valid checkpoint",
+                                self.slot.name()
+                            )
+                        }
+                        None => format!(
+                            "Lobby save {}: checkpoint exceeds the match limit",
                             self.slot.name()
-                        )
-                    }
-                    Ok(_) => format!(
-                        "Lobby save {}: checkpoint exceeds the match limit",
-                        self.slot.name()
-                    ),
+                        ),
+                    },
                     Err(error) => format!("Lobby save {}: {error}", self.slot.name()),
                 }
             }
@@ -200,44 +116,5 @@ impl Continue {
             let _reported = writeln!(std::io::stdout().lock(), "{message}");
         }
         checkpoint
-    }
-}
-
-pub(crate) fn read_checkpoint(
-    authority: &Authority,
-    candidate: &Candidate,
-    tick: u64,
-) -> Result<RestoredValue> {
-    let missing = || crate::Error::invalid("Continue", "the lobby has no compatible checkpoint");
-    let checkpoint = candidate
-        .state
-        .resources
-        .get::<LobbyCheckpoint>()
-        .filter(|save| save.held())
-        .ok_or_else(missing)?;
-    let decoder = authority
-        .program
-        .save_decoders
-        .iter()
-        .find(|&&decoder| decoder_key(decoder) == checkpoint.schema)
-        .ok_or_else(missing)?;
-    (decoder.read)(
-        &SlotBytes(checkpoint.bytes.to_vec()),
-        &authority.program.content,
-        &authority.program.prefabs,
-        lobby_tick(tick, authority.program.rate()),
-    )
-}
-
-fn decoder_key(decoder: Decoder) -> u128 {
-    crate::data::schema_id(&crate::names::presented(decoder.name), &[])
-}
-
-fn lobby_tick(tick: u64, rate: u32) -> Tick {
-    Tick {
-        number: TickNumber(tick),
-        rate,
-        scene_entered: TickNumber(tick),
-        phase_time: crate::Seconds::ZERO,
     }
 }

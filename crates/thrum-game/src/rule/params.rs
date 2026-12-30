@@ -291,12 +291,12 @@ pub unsafe trait Param {
     /// ```
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result;
 
-    /// Lend the prepared parameter to the rule.
+    /// Lend the prepared parameter for the shared lifetime of its scratch and this invocation.
     /// ```
     /// use thrum::{Tick, __derive::{Param, ReadContext}};
     /// fn tick(context: &ReadContext<'_>) -> Tick { Tick::item(&mut (), context) }
     /// ```
-    fn item<'t>(state: &'t mut Self::State, context: &ReadContext<'_>) -> Self::Item<'t>;
+    fn item<'t>(state: &'t mut Self::State, context: &'t ReadContext<'_>) -> Self::Item<'t>;
 
     /// Journal any component references handed to the rule, including on unwind.
     ///

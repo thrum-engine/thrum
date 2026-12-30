@@ -12,12 +12,12 @@ pub(crate) struct TickInputs {
     /// Pause requests in the order admitted, each applied to the record as it stands.
     pub(crate) pause: Vec<crate::runtime::PauseRequest>,
     pub(crate) scene: Option<crate::data::value::ValueRef>,
-    pub(crate) restore: Option<crate::game::save::Piece>,
+    pub(crate) restore: Option<crate::input::orders::RestorePiece>,
     pub(crate) cancel_restore: bool,
     #[cfg(feature = "multiplayer")]
     pub(crate) lobby_continue: bool,
     #[cfg(feature = "multiplayer")]
-    pub(crate) profile: crate::game::save::profile::Input,
+    pub(crate) profile: crate::input::profile::Input,
     pub(crate) commands: Vec<crate::input::command::Message>,
     pub(crate) replies: Vec<crate::input::offer::Reply>,
     pub(crate) roster: Vec<RosterChange>,

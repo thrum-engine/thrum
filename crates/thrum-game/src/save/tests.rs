@@ -1,4 +1,5 @@
-use super::{SaveType, SlotBytes, check_bytes};
+use super::{SaveType, SlotBytes};
+use crate::definition::save::check_bytes;
 use crate::{Loaded, content::Catalog, prelude::*};
 
 #[derive(Data, Default)]

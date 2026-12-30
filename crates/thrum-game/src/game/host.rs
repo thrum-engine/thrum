@@ -16,6 +16,8 @@ use crate::{
 use std::{num::NonZeroUsize, sync::Arc};
 use thrum_core::WorldEpoch;
 
+pub(crate) mod art;
+mod assets;
 mod compile;
 
 struct Started {

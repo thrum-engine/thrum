@@ -17,10 +17,12 @@ use thrum_core::sim::{GameRuntime, RuntimeHistory};
 pub(crate) mod bindings;
 pub(crate) mod dispatch;
 pub(crate) mod edits;
+pub(crate) mod events;
 pub(crate) mod input;
 #[cfg(feature = "dev")]
 pub(crate) mod makers;
 pub(crate) mod members;
+pub(crate) mod restore;
 mod roster;
 #[cfg(feature = "dev")]
 pub(crate) mod trace;
@@ -338,7 +340,7 @@ impl WorldRun {
         }
     }
     #[cfg(all(feature = "multiplayer", thrum_play, target_os = "macos"))]
-    pub(crate) fn seed_lobby(&mut self, seed: crate::game::multiplayer::lobby::LobbyCheckpoint) {
+    pub(crate) fn seed_lobby(&mut self, seed: crate::definition::lobby::LobbyCheckpoint) {
         self.authority.state.resources.replace(seed);
     }
 }

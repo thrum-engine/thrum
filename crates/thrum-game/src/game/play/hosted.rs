@@ -338,12 +338,6 @@ impl LiveHost {
         let hears = [deep, game.definition.weather(), keeps];
         #[cfg(all(feature = "sound", any(target_os = "macos", target_os = "ios")))]
         {
-            game.screens
-                .active_mut()
-                .primary_mut()
-                .speaker
-                .get_mut()
-                .hearer = assets.hearer.clone();
             crate::sound::output::attach(
                 game.screens.active_mut().primary_mut().speaker.get_mut(),
                 &assets.sounds,
@@ -1189,7 +1183,7 @@ fn sync_clock_pause(clock: &mut TickClock, paused: bool, now: Duration) -> Resul
 fn opens(loading: Option<&SceneState<loading::Loading>>, game: &TestGame) -> bool {
     loading.is_some_and(|loading| {
         let mut loading = loading.borrow_mut();
-        loading.follow(game);
+        loading.follow(game.published_view());
         loading.opens()
     })
 }

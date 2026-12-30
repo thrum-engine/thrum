@@ -236,7 +236,7 @@ fn assert_tile_submission(game: &crate::TestGame) {
     {
         draw.visit(
             tiles,
-            &game.definition.program().content,
+            &game.definition.program().content.tiles,
             |sheet, tile, at, _, _| {
                 submissions.push((sheet.to_owned(), tile.to_owned(), at));
             },

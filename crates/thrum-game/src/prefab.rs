@@ -1,3 +1,5 @@
+mod access;
+mod patch;
 pub(crate) mod staging;
 
 use std::{
@@ -5,7 +7,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     marker::PhantomData,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use thrum_core::{
@@ -16,10 +18,9 @@ use thrum_core::{
 use crate::{
     Angle, Component, Data, Entity, Error, Num, Part, Result, Transform2d, Transform3d, Vec2, Vec3,
     content::Catalog as ContentCatalog,
+    data::value::Value,
     data::{DataReader, DataWriter, InvalidData, Stored, WritableComponent, schema_id},
-    definition::column::add,
-    rule::access::{Column, Signature},
-    runtime::Value,
+    definition::column::{Column, add},
 };
 
 /// A tuple of components with which to spawn an entity.
@@ -994,6 +995,14 @@ impl<N: Fields, I: Fields, A: SpawnEdits, P: 'static> SpawnValue for PrefabSpawn
     }
 }
 
+/// Values available while applying placement and component edits to a single spawn.
+pub(crate) struct SpawnPatch<'a> {
+    pub(crate) staging: &'a Mutex<staging::Staging>,
+    pub(crate) entity: Entity,
+    pub(crate) template: Option<&'a Prepared>,
+    pub(crate) changed: bool,
+}
+
 pub(crate) trait SpawnPatches {
     fn place(&mut self, placement: PlacementEdits) -> Result;
     fn set(&mut self, field: &dyn Field) -> Result;
@@ -1003,7 +1012,7 @@ pub(crate) trait SpawnPatches {
 pub(crate) trait FieldTweak {
     fn column(&self) -> Column;
     fn apply(&self, field: &mut dyn Any);
-    fn stage(&self, patch: &mut staging::SpawnPatch<'_>) -> Result;
+    fn stage(&self, patch: &mut SpawnPatch<'_>) -> Result;
 }
 
 /// The statically typed edits attached to a prefab spawn.
@@ -1100,7 +1109,7 @@ impl<T: Component, F: Fn(&mut T)> FieldTweak for Tweak<T, F> {
         (self.apply)(field.downcast_mut().expect("type checked prefab tweak"));
     }
 
-    fn stage(&self, patch: &mut staging::SpawnPatch<'_>) -> Result {
+    fn stage(&self, patch: &mut SpawnPatch<'_>) -> Result {
         let mut value = patch.baseline::<T>()?;
         // User code runs after releasing the scratch lock. A panic only
         // refuses this tick and leaves the staging usable on retry.
@@ -1307,10 +1316,12 @@ impl Prepared {
     }
 
     pub(crate) fn get<T: Component>(&self) -> Option<T> {
-        self.field(Column::of::<T>())?
-            .read()
-            .downcast_ref::<T>()
-            .cloned()
+        self.field_ref::<T>().cloned()
+    }
+
+    /// Borrow the authored value while checking or planning the assets it names.
+    pub(crate) fn field_ref<T: Component>(&self) -> Option<&T> {
+        self.field(Column::of::<T>())?.read().downcast_ref::<T>()
     }
 
     pub(crate) const fn key(&self) -> u128 {
@@ -1333,8 +1344,11 @@ impl Prepared {
         }
     }
 
-    /// `shaped` where a level file gives what is spawned from this the shape of its object.
-    fn validate_fields(&self, shaped: bool) -> Result {
+    pub(crate) fn field_columns(&self) -> impl Iterator<Item = Column> + '_ {
+        self.fields.iter().map(|field| field.column())
+    }
+
+    fn validate_fields(&self) -> Result {
         if let Some(field) = self.fields.iter().find(|field| !field.is_finite()) {
             return Err(Error::refused(
                 "T0213",
@@ -1343,42 +1357,17 @@ impl Prepared {
                 "Use finite components in the prefab definition.",
             ));
         }
-        let columns: Vec<Column> = self.fields.iter().map(|field| field.column()).collect();
-        for hooks in crate::physics::bodies(&columns) {
-            if !(shaped && hooks.wants_shape(self)) {
-                hooks.check_prefab(self)?;
-            }
-        }
         Ok(())
     }
 
-    /// What keeps the bodies of this from being made once a level file has given it these.
-    pub(crate) fn fault_with(&self, given: &[&dyn Field]) -> Option<String> {
+    /// The fields of this spawn after an imported object has supplied its pose and shape.
+    #[cfg(not(thrum_flat))]
+    pub(crate) fn with_fields<'a>(&self, given: impl Iterator<Item = &'a dyn Field>) -> Self {
         let mut whole = self.clone();
         for field in given {
             whole.set(field.copy_field().into());
         }
-        let columns: Vec<Column> = whole.fields.iter().map(|field| field.column()).collect();
-        crate::physics::bodies(&columns).find_map(|hooks| hooks.fault(&whole))
-    }
-
-    fn check_access(
-        &self,
-        name: &str,
-        signature: &Signature,
-        disabled: bool,
-        owner: &str,
-    ) -> Result {
-        signature.validate_projection(
-            name,
-            || format!("prefab {owner}"),
-            disabled,
-            |key| {
-                self.fields.iter().any(|field| field.column().key == key)
-                    || self.required.iter().any(|column| column.key == key)
-                    || key == Column::of::<Origin>().key
-            },
-        )
+        whole
     }
 
     fn set(&mut self, field: Arc<dyn Field>) {
@@ -1528,18 +1517,6 @@ impl Catalog {
         }
     }
 
-    pub(crate) fn check_access(&self, name: &str, signature: &Signature) -> Result {
-        for node in &self.nodes {
-            for disabled in [false, true] {
-                if node.contexts & (1 << u8::from(disabled)) != 0 {
-                    node.prepared
-                        .check_access(name, signature, disabled, node.owner)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Build a path only for the value that failed validation.
     fn path(&self, mut index: usize) -> String {
         let mut steps = Vec::new();
@@ -1568,6 +1545,7 @@ impl Catalog {
         authored: Vec<Authored>,
         library_set: usize,
         shaped: &dyn Fn(u128) -> bool,
+        check_bodies: fn(&Prepared, bool) -> Result,
     ) -> Result<Self> {
         let directory = PrefabNames::for_set(library_set);
         let declarations = directory.declarations();
@@ -1616,6 +1594,7 @@ impl Catalog {
             resolved: BTreeMap::new(),
             visiting: BTreeSet::new(),
             shaped,
+            check_bodies,
         };
         for &key in &resolver.definitions.keys().copied().collect::<Vec<_>>() {
             resolver.resolve(key)?;
@@ -1691,6 +1670,7 @@ struct Resolver<'s> {
     resolved: BTreeMap<u128, Arc<Prepared>>,
     visiting: BTreeSet<u128>,
     shaped: &'s dyn Fn(u128) -> bool,
+    check_bodies: fn(&Prepared, bool) -> Result,
 }
 
 impl Resolver<'_> {
@@ -1743,7 +1723,9 @@ impl Resolver<'_> {
             });
         }
 
-        prepared.validate_fields((self.shaped)(key))?;
+        let shaped = (self.shaped)(key);
+        prepared.validate_fields()?;
+        (self.check_bodies)(&prepared, shaped)?;
         self.visiting.remove(&key);
         let prepared = Arc::new(prepared);
         self.resolved.insert(key, Arc::clone(&prepared));
@@ -1765,7 +1747,8 @@ impl Resolver<'_> {
         } else {
             child.fields(&mut |field| value.set(field.copy_field().into()));
         }
-        value.validate_fields(false)?;
+        value.validate_fields()?;
+        (self.check_bodies)(&value, false)?;
         Ok(Arc::new(value))
     }
 }
@@ -1803,7 +1786,13 @@ mod dag {
                 authored.push(Authored::new(next, definition));
                 previous = Some(next);
             }
-            Catalog::compile(authored, crate::library::current(), &|_| false).unwrap()
+            Catalog::compile(
+                authored,
+                crate::library::current(),
+                &|_| false,
+                crate::physics::check_prefab,
+            )
+            .unwrap()
         })
     }
 
@@ -1818,7 +1807,7 @@ mod dag {
             .check_content(&super::ContentCatalog::default())
             .unwrap();
         catalog
-            .check_access("paint", &super::Signature::default())
+            .check_access("paint", &crate::rule::access::Signature::default())
             .unwrap();
         let base = catalog.named("link30").unwrap();
         assert_eq!(base.children.len(), 2);
@@ -1852,7 +1841,13 @@ mod dag {
                         PrefabDef::default(),
                     ));
                 }
-                Catalog::compile(authored, crate::library::current(), &|_| false).unwrap()
+                Catalog::compile(
+                    authored,
+                    crate::library::current(),
+                    &|_| false,
+                    crate::physics::check_prefab,
+                )
+                .unwrap()
             })
         };
         let old = catalog(false);

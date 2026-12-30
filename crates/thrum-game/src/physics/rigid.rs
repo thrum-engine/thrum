@@ -16,6 +16,7 @@ use super::Body2d;
 use crate::{
     Collider2d, Component, Data, Entity, Error, Result,
     data::Stored,
+    definition::column::component,
     entity::family::{Climb, Tree},
     prefab::Prepared,
     rule::{
@@ -23,7 +24,6 @@ use crate::{
         params::Context,
     },
     run::edits::{ShapeEdits, ShapeLane},
-    save::kept::component,
     transform::Transform,
 };
 
@@ -153,19 +153,14 @@ impl Hooks {
     }
 
     /// Whether a prefab has this body, in space, and leaves its shape to whoever spawns it.
-    pub(crate) fn wants_shape(&self, prefab: &Prepared) -> bool {
+    fn wants_shape(&self, prefab: &Prepared) -> bool {
         self.collider_id != TypeId::of::<Collider2d>()
             && prefab.field((self.body)()).is_some()
             && prefab.field((self.collider)()).is_none()
     }
 
-    /// What keeps the body of a prefab from being made, if anything.
-    pub(crate) fn fault(&self, prefab: &Prepared) -> Option<String> {
-        (self.fault)(prefab)
-    }
-
     /// Refuse a prefab whose body cannot be made.
-    pub(crate) fn check_prefab(&self, prefab: &Prepared) -> Result {
+    fn check_prefab(&self, prefab: &Prepared) -> Result {
         (self.fault)(prefab).map_or(Ok(()), |fault| {
             Err(self.refuse(format!("prefab {}", prefab.name()), fault))
         })
@@ -209,10 +204,30 @@ static TWO: Hooks = Hooks::of::<Body2d>();
 /// The bodies of a game with these components. Those in 2D are always among them, since a
 /// polygon collider is refused where it has no body.
 pub(crate) fn bodies(columns: &[Column]) -> impl Iterator<Item = &'static Hooks> + '_ {
-    let named = columns
-        .iter()
-        .filter_map(|column| Hooks::for_column(column.type_id));
+    body_hooks(columns.iter().map(|column| column.type_id))
+}
+
+fn body_hooks(ids: impl Iterator<Item = TypeId>) -> impl Iterator<Item = &'static Hooks> {
+    let named = ids.filter_map(Hooks::for_column);
     std::iter::once(&TWO).chain(named.filter(|hooks| hooks.collider_id != TWO.collider_id))
+}
+
+/// A level can supply a missing 3D collider at placement. Check every
+/// other body immediately, even when the game never steps physics.
+pub(crate) fn check_prefab(prefab: &Prepared, shaped: bool) -> Result {
+    for hooks in body_hooks(prefab.field_columns().map(|column| column.type_id)) {
+        if !(shaped && hooks.wants_shape(prefab)) {
+            hooks.check_prefab(prefab)?;
+        }
+    }
+    Ok(())
+}
+
+/// After placing the imported object even the deferred collider must fit.
+#[cfg(not(thrum_flat))]
+pub(crate) fn placed_fault(prefab: &Prepared) -> Option<String> {
+    body_hooks(prefab.field_columns().map(|column| column.type_id))
+        .find_map(|hooks| (hooks.fault)(prefab))
 }
 
 /// The rule journals changes. Nothing in a projection reads a sibling

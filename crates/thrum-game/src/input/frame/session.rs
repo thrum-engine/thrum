@@ -2,12 +2,14 @@
 //! ordered actions. Only sampled maps use the first action. Commands use the
 //! remaining positions once the host admits them.
 
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
 
 use smallvec::SmallVec;
 use thrum_network::{
-    input_batch::{ActionView, ActionWire, InputCodecError, MAX_ACTION_BYTES},
-    session::Controls,
+    input_batch::{
+        ACTION_HEADER_BYTES, ActionView, ActionWire, InputCodecError, MAX_ACTION_BYTES, MAX_ACTIONS,
+    },
+    session::{Controls, LOCAL_ACTION_BYTES},
 };
 
 use super::{ACTION_BYTES, Frame, OfferedFrame};
@@ -159,7 +161,47 @@ impl ActionWire<Sample> for Wire {
     }
 }
 
+/// Only the listen host stages whole frames. Keep the untransmitted
+/// suffix of one batch in order until the next frame has room.
+#[derive(Default)]
+pub(crate) struct HostOrders(VecDeque<Sample>);
+
+impl HostOrders {
+    pub(crate) fn stage(
+        &mut self,
+        actions: &mut Vec<Sample>,
+        reserved: usize,
+        prepare: impl FnOnce(usize) -> crate::Result<Vec<Sample>>,
+    ) -> crate::Result {
+        let slots = MAX_ACTIONS.saturating_sub(actions.len() + reserved);
+        if self.0.is_empty() {
+            self.0 = prepare(slots)?.into();
+        }
+        let mut bytes = Sample::room_in_frame(actions);
+        for _ in 0..slots {
+            let Some(order) = self.0.pop_front_if(|order| order.wire_bytes() <= bytes) else {
+                break;
+            };
+            bytes -= order.wire_bytes();
+            actions.push(order);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 impl Sample {
+    pub(crate) fn wire_bytes(&self) -> usize {
+        self.bytes.len() + ACTION_HEADER_BYTES
+    }
+
+    pub(crate) fn room_in_frame(actions: &[Self]) -> usize {
+        LOCAL_ACTION_BYTES.saturating_sub(actions.iter().map(Self::wire_bytes).sum::<usize>())
+    }
+
     /// Whether this is how a player's controls stand, and not something they ordered.
     pub(crate) fn is_a_hand(&self) -> bool {
         self.schema == SAMPLE

@@ -10,13 +10,13 @@ use super::{
     SpriteSink, Stored, Transform2d, shape_row, sprite_pose,
 };
 use crate::{
-    ClipAsset,
+    ClipAsset, LevelPiece,
     entity::family::{Climb, Tree},
     frame::{
         look::{Dressing, Looks},
         standing::{Showing, Standing},
     },
-    level::{DrawnLayer, LevelPiece, Recipe},
+    level::{DrawnLayer, Recipe},
 };
 
 pub(super) struct Retained {
@@ -641,7 +641,7 @@ impl TileRows {
                 }
                 let mut rows = Vec::new();
                 let mut refused = 0;
-                layer.visit(set, content, |sheet, tile, at, size, top| {
+                layer.visit(set, &content.tiles, |sheet, tile, at, size, top| {
                     let Some(tile) = assets
                         .catalog
                         .tiles

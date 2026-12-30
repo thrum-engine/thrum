@@ -6,8 +6,9 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use super::FrameEvents;
-use crate::{Event, runtime::EventBuffers};
+#[cfg(feature = "sound")]
+use crate::definition::view::{Need, NeedKind};
+use crate::{Event, Result, run::events::EventBuffers};
 
 /// When a tick's answers to a press are read: in its first picture.
 pub(crate) const fn at_once(tick: u64) -> u64 {
@@ -31,7 +32,7 @@ pub(crate) fn reached(tick: u64, behind: f64) -> u64 {
     }
 }
 
-pub(crate) use crate::runtime::Answer;
+pub(crate) use crate::run::events::Answer;
 
 /// When the screen reads this event of a tick.
 pub(crate) fn moment_of(
@@ -276,6 +277,132 @@ impl EventRing {
     }
 }
 
+#[derive(Default)]
+#[doc(hidden)]
+/// One frame function's place in the event stream.
+///
+/// ```
+/// let _ = thrum::__derive::EventCursor::default();
+/// ```
+pub struct EventCursor {
+    arguments: Vec<Box<dyn std::any::Any + Send>>,
+    /// The last moment it read.
+    last: Option<u64>,
+    branch: u64,
+    baseline: Option<std::sync::Arc<EventCounts>>,
+}
+
+impl EventCursor {
+    /// A menu can dispatch different pages through the same event cursor.
+    /// Each distinct layout keeps its own scratch on this viewer.
+    pub(super) fn with_arguments<S: Default + Send + 'static>(
+        &mut self,
+        run: impl FnOnce(&mut S, &Self) -> Result,
+    ) -> Result {
+        let mut arguments = std::mem::take(&mut self.arguments);
+        let index = arguments
+            .iter()
+            .position(|state| state.is::<S>())
+            .unwrap_or_else(|| {
+                arguments.push(Box::<S>::default());
+                arguments.len() - 1
+            });
+        let result = run(
+            arguments[index].downcast_mut().expect("frame arguments"),
+            self,
+        );
+        self.arguments = arguments;
+        result
+    }
+
+    /// How far a picture reads that has reached this moment. A clock that goes on after a pause can
+    /// show a tick from its middle again, and nothing is read twice for that.
+    pub(super) fn reaches(&self, reached: u64) -> u64 {
+        self.last.map_or(reached, |last| last.max(reached))
+    }
+}
+
+impl EventCursor {
+    pub(super) fn last(&self) -> Option<u64> {
+        self.last
+    }
+
+    pub(super) fn accepted(&mut self, reached: u64) {
+        self.last = Some(self.reaches(reached));
+        self.baseline = None;
+    }
+
+    pub(super) fn read<E: Event>(
+        &self,
+        ring: &EventRing,
+        reached: u64,
+        scratch: &mut FrameEvents<E>,
+    ) -> u32 {
+        if scratch.branch != self.branch {
+            scratch.moment = self.last;
+            scratch.read = self
+                .baseline
+                .as_ref()
+                .and_then(|counts| counts.get(&std::any::TypeId::of::<E>()))
+                .copied()
+                .unwrap_or(0);
+            scratch.branch = self.branch;
+        }
+
+        ring.read(self.last, self.reaches(reached), scratch)
+    }
+
+    pub(super) fn set_event_cursor(
+        &mut self,
+        last: Option<u64>,
+        baseline: &std::sync::Arc<EventCounts>,
+    ) {
+        self.last = last;
+        self.branch = self.branch.wrapping_add(1);
+        self.baseline = Some(std::sync::Arc::clone(baseline));
+    }
+}
+
+#[doc(hidden)]
+/// Reusable event scratch for a frame function.
+///
+/// ```
+/// use thrum::{Event, Events, __derive::FrameArgument};
+/// #[derive(Event)] struct Point;
+/// let _: <Events<'static, Point> as FrameArgument>::Scratch = Default::default();
+/// ```
+pub struct FrameEvents<E> {
+    pub(super) events: Vec<E>,
+    #[cfg(feature = "multiplayer")]
+    pub(super) predicted_through: u64,
+    /// Those the match has borne out, on a screen that hears of some before.
+    #[cfg(feature = "multiplayer")]
+    pub(super) certain: Vec<E>,
+    #[cfg(feature = "multiplayer")]
+    pub(super) certain_through: u64,
+    /// The last moment it read, and the events of its type to there.
+    moment: Option<u64>,
+    read: u64,
+    branch: u64,
+}
+
+impl<E> Default for FrameEvents<E> {
+    fn default() -> Self {
+        Self {
+            events: Vec::new(),
+            #[cfg(feature = "multiplayer")]
+            predicted_through: 0,
+            #[cfg(feature = "multiplayer")]
+            certain: Vec::new(),
+            #[cfg(feature = "multiplayer")]
+            certain_through: 0,
+            moment: None,
+            read: 0,
+            branch: 0,
+        }
+    }
+}
+
 /// Which of a game's events a frame function played a sound for, while somebody listens to it.
 #[cfg(feature = "sound")]
 #[derive(Default)]
@@ -316,15 +443,15 @@ impl Sounded {
     /// A frame function played a sound in a picture in which it read these.
     pub(super) fn played(
         &mut self,
-        callback: &super::FrameCallback,
-        cursor: &super::EventCursor,
+        needs: &[Need],
+        cursor: &EventCursor,
         events: &EventRing,
         through: u64,
     ) {
         for (kind, ..) in events.sent(cursor.last, through) {
-            let reads = |need: &super::Need| need.kind == super::NeedKind::Event && need.id == kind;
+            let reads = |need: &Need| need.kind == NeedKind::Event && need.id == kind;
             if let Some(sent) = self.of.get_mut(&kind)
-                && callback.needs.iter().any(reads)
+                && needs.iter().any(reads)
             {
                 sent.played = true;
             }

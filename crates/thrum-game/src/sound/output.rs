@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, HashMap};
 use thrum_hearing::{Fact, Kind, Report};
 
 use super::LoopSource;
-use super::{Ear, EntityVoice, Line, PlayedSound, Said, Unheard, acoustics::Echo, layers_agree};
+use super::{Ear, EntityVoice, Line, PlayedSound, Said, Unheard, acoustics::Echo};
 use crate::data::schema_id;
+use crate::definition::layers_agree;
 use kept::Kept;
 
 /// The most loops that sound together in a scene without depth, and in a 3D one, where a level

@@ -431,3 +431,55 @@ impl<T: Data> PreparedComponent for T {
         ComponentChange(Some(Stored(self.clone()))).pooled(spares)
     }
 }
+
+pub(crate) fn component<T: Data>(
+    world: &WorldRead<'_>,
+    bindings: &Bindings,
+    handle: Handle,
+) -> Option<T> {
+    let permit = bindings.try_read::<T>()?;
+    world.with(permit, handle, |stored| stored.0.clone()).ok()
+}
+
+/// Refuse a component that nothing in the game reads. One of the SDK's own is read by a camera or a
+/// step, so registering it would only hide that nothing comes of it.
+pub(crate) fn unregistered(rule: &str, component: &'static str) -> Error {
+    let short = crate::names::short(component);
+    let (problem, remedy) = match crate::names::engine(component).then_some(short) {
+        Some("Model" | "Light3d") => (
+            format!("no scene of the game shows a {short}"),
+            "Make the scene 3D with scene.camera(Camera3d::looking_at(..)) or another Camera3d.",
+        ),
+        Some("Sprite" | "Shape2d" | "Light2d") => (
+            format!("no scene of the game shows a {short}"),
+            "Give the scene a camera with scene.camera(Camera2d::fit_height(..)).",
+        ),
+        Some("Body2d") => (
+            "no scene of the game moves a Body2d".to_owned(),
+            "Add physics::step to scene.rules(..), after the rules that push.",
+        ),
+        Some("Body3d") => (
+            "no scene of the game moves a Body3d".to_owned(),
+            "Add physics3d::step to scene.rules(..), after the rules that push.",
+        ),
+        Some("Walker3d" | "Senses3d") => (
+            format!("no scene of the game has the walkers' step, which is what uses a {short}"),
+            "Add walkers3d::step to scene.rules(..), after the rules that give orders.",
+        ),
+        Some("Collider2d") => (
+            "no rule of the game reads a Collider2d".to_owned(),
+            "Take Space2d in the rule that asks what it touches, or add physics::step to scene.rules(..).",
+        ),
+        Some("Collider3d") => (
+            "no rule of the game reads a Collider3d".to_owned(),
+            "Take Space3d in the rule that asks what it touches, or add physics3d::step to scene.rules(..).",
+        ),
+        _ => (
+            format!(
+                "component {component} is not registered, as no rule or frame function reads it"
+            ),
+            "Read it in a rule or a frame function, or register it with Game::component::<T>().",
+        ),
+    };
+    Error::refused("T0301", rule, problem, remedy)
+}

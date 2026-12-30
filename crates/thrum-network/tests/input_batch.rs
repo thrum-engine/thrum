@@ -57,6 +57,32 @@ fn owner() -> ControlBinding {
 }
 
 #[test]
+fn the_one_frame_budget_agrees_with_the_wire() {
+    use thrum_network::{
+        input_batch::{ACTION_HEADER_BYTES, MAX_ACTIONS},
+        session::{INPUT_BATCH_BYTES, LOCAL_ACTION_BYTES},
+    };
+
+    for count in 0..=MAX_ACTIONS {
+        let input = frame(3, 5, [0.0; 3], vec![7; count]);
+        let mut bytes = [0; INPUT_BATCH_BYTES];
+        let size = encode(
+            &[EncodeRecord {
+                frame: &input,
+                actor_wire_id: 1,
+            }],
+            &TinyAction,
+            &mut bytes,
+        )
+        .unwrap();
+        assert_eq!(
+            INPUT_BATCH_BYTES - size,
+            LOCAL_ACTION_BYTES - count * (ACTION_HEADER_BYTES + size_of::<u16>())
+        );
+    }
+}
+
+#[test]
 fn exact_little_endian_oracle_and_game_declared_action_round_trip() {
     let input = frame(0x0102_0304_0506_0708, 11, [1.0, -1.0, 0.0], vec![0x1234]);
     let mut bytes = [0u8; 128];

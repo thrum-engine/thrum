@@ -7,7 +7,14 @@ use std::{
     panic::Location,
 };
 
-use crate::{Color, EffectAsset, Vec2, data::schema_id, ids::location::Made};
+use crate::{
+    Color, EffectAsset, Vec2,
+    data::schema_id,
+    ids::{
+        hash::{mix64, unit_f32},
+        location::Made,
+    },
+};
 
 use super::look::{Looks, opacity};
 
@@ -288,20 +295,6 @@ pub(crate) struct ScreenParticles {
     repeated_reported: bool,
     /// CPU time in nanoseconds spent settling particles in the latest picture.
     pub(crate) last_settle_ns: u64,
-}
-
-pub(crate) fn mix64(mut x: u64) -> u64 {
-    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    x ^ (x >> 31)
-}
-
-pub(super) fn unit_f32(seed: u64, channel: u64) -> f32 {
-    let bits = mix64(seed ^ channel.wrapping_mul(0x9e37_79b9_7f4a_7c15)) >> 40;
-    #[expect(clippy::cast_precision_loss, reason = "24-bit mantissa exact in f32")]
-    let value = (bits as f32) / ((1_u32 << 24) as f32);
-    value
 }
 
 fn sample_range(range: Range, seed: u64, channel: u64) -> f32 {

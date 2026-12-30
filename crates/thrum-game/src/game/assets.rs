@@ -1,18 +1,11 @@
-#[cfg(not(thrum_flat))]
-use crate::Car;
 use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::Deserialize;
 
 use crate::{
-    ClipAsset, Error, Model, ModelAsset, ModelClip, Result, Sprite, SpriteAsset,
-    data::{Stored, schema_id},
+    ClipAsset, Error, Model, ModelAsset, ModelClip, Result, Sprite, SpriteAsset, data::schema_id,
     definition::model::Solid,
-    prefab::Prepared,
-    rule::access::Column,
 };
-
-use super::{RulesModule, TestGame};
 
 #[cfg(all(
     feature = "dev",
@@ -34,7 +27,7 @@ pub(super) struct Assets {
     ))]
     pub(super) metrics: Vec<Option<FrameMetrics>>,
     pub(super) shaders: BTreeMap<String, String>,
-    pub(super) effects: BTreeMap<u128, crate::frame::particle::EffectSpec>,
+    pub(super) effects: BTreeMap<u128, thrum_schema::effect::EffectSpec>,
     pub(super) sheets: Vec<String>,
     pub(super) frames: BTreeMap<u128, Frame>,
     pub(super) clips: BTreeMap<u128, Clip>,
@@ -44,18 +37,11 @@ pub(super) struct Assets {
     #[cfg(not(thrum_flat))]
     pub(super) cache: std::sync::Arc<thrum_animation::AssetCache>,
     /// The catalog's models, in the order the renderer is given them.
-    pub(super) models: Vec<CatalogModel>,
+    pub(super) models: Models,
     /// The catalog's cooked sounds, by name.
     pub(crate) sounds: Vec<String>,
     /// The catalog's tracks, each with the layer names its `Music(..)` file lists.
     pub(crate) tracks: Vec<(String, Vec<String>)>,
-    /// Who the shell's launch options let hear the mix.
-    #[cfg(all(
-        feature = "sound",
-        thrum_play,
-        any(target_os = "macos", target_os = "ios")
-    ))]
-    pub(crate) hearer: crate::sound::output::Hearer,
 }
 
 /// One catalog record, told apart by its key: a serde untagged enum would lose a sheet's numbered cells.
@@ -122,6 +108,68 @@ struct ModelClipRecord {
     /// A gait's own speed in metres a second.
     #[serde(default)]
     pace: Option<f32>,
+}
+
+/// Catalog order fixes the renderer's model and clip rows. Keep the records immutable
+/// once the index has been built. A compatible reload can replace bounds while a
+/// prepared list and its loader keep the same row numbers.
+#[derive(Default)]
+pub(super) struct Models {
+    records: Vec<CatalogModel>,
+    order: ModelOrder,
+}
+
+#[derive(Default, Clone)]
+pub(super) struct ModelOrder(Option<std::sync::Arc<Positions>>);
+
+#[derive(Default)]
+struct Positions {
+    models: BTreeMap<u128, usize>,
+    clips: BTreeMap<(usize, u128), usize>,
+}
+
+impl From<Vec<CatalogModel>> for Models {
+    fn from(records: Vec<CatalogModel>) -> Self {
+        if records.is_empty() {
+            return Self::default();
+        }
+        let mut positions = Positions::default();
+        for (index, model) in records.iter().enumerate() {
+            // Generated catalogs and old stores both use the first matching ID.
+            positions.models.entry(model.id).or_insert(index);
+            for (position, clip) in model.clips.iter().enumerate() {
+                positions.clips.entry((index, clip.id)).or_insert(position);
+            }
+        }
+        Self {
+            records,
+            order: ModelOrder(Some(std::sync::Arc::new(positions))),
+        }
+    }
+}
+
+impl Models {
+    pub(super) fn order(&self) -> &ModelOrder {
+        &self.order
+    }
+}
+
+impl std::ops::Deref for Models {
+    type Target = [CatalogModel];
+
+    fn deref(&self) -> &Self::Target {
+        &self.records
+    }
+}
+
+impl ModelOrder {
+    pub(super) fn position(&self, id: u128) -> Option<usize> {
+        self.0.as_ref()?.models.get(&id).copied()
+    }
+
+    pub(super) fn clip(&self, model: usize, id: u128) -> Option<usize> {
+        self.0.as_ref()?.clips.get(&(model, id)).copied()
+    }
 }
 
 /// A model as its file was last cooked: the box it fills at rest, and its clips.
@@ -281,27 +329,35 @@ impl Assets {
             && self.sheets == next.sheets
             && self.shaders == next.shaders
             && self.models.len() == next.models.len()
-            && self.models.iter().zip(&next.models).all(|(old, new)| {
-                let ids = |clip: &CatalogClip| clip.id;
-                old.id == new.id
-                    && old.cloths == new.cloths
-                    && old.clips.iter().map(ids).eq(new.clips.iter().map(ids))
-            })
+            && self
+                .models
+                .iter()
+                .zip(next.models.iter())
+                .all(|(old, new)| {
+                    let ids = |clip: &CatalogClip| clip.id;
+                    old.id == new.id
+                        && old.cloths == new.cloths
+                        && old.clips.iter().map(ids).eq(new.clips.iter().map(ids))
+                })
             && self.frames.is_empty() == next.frames.is_empty()
             && has_tiles(self) == has_tiles(next)
     }
 
-    pub(super) fn load(module: RulesModule) -> Result<Self> {
-        let folder = build_folder(module.package(), module.store());
+    pub(super) fn load_from(
+        package: &str,
+        location: Option<&str>,
+        embedded: Option<&str>,
+    ) -> Result<Self> {
+        let folder = build_folder(package, location);
         let store = store(folder.as_deref());
         let local =
             folder.and_then(|folder| std::fs::read_to_string(folder.join("catalog.json")).ok());
-        let Some(raw) = module.assets().or(local.as_deref()) else {
+        let Some(raw) = embedded.or(local.as_deref()) else {
             return Ok(Self::default());
         };
         let catalog = Self::read(raw, store)?;
         #[cfg(all(thrum_play, feature = "dev", target_arch = "wasm32"))]
-        if let Some(hooks) = super::play::web::dev_string("thrumShaders") {
+        if let Some(hooks) = crate::library::dev_string("thrumShaders") {
             let mut catalog = catalog;
             catalog.shaders = serde_json::from_str(&hooks)
                 .map_err(|why| Error::invalid("development shaders", why.to_string()))?;
@@ -326,6 +382,7 @@ impl Assets {
             store,
             ..Self::default()
         };
+        let mut models = Vec::new();
         for record in records {
             let description = match record {
                 Record::Sheet(description) => description,
@@ -378,7 +435,7 @@ impl Assets {
                     #[cfg(feature = "dev")]
                     std::sync::Arc::make_mut(&mut assets.picture_names)
                         .insert(read.id, read.name.clone());
-                    assets.models.push(read);
+                    models.push(read);
                     continue;
                 }
             };
@@ -473,6 +530,7 @@ impl Assets {
             }
             assets.tiles.insert(sheet, tiles);
         }
+        assets.models = models.into();
         Ok(assets)
     }
 
@@ -482,104 +540,7 @@ impl Assets {
         !(self.sheets.is_empty() && self.models.is_empty())
     }
 
-    /// Keep the shaders that a scene names, and every surface shader of a 3D game, which its materials name.
-    #[cfg(all(
-        thrum_play,
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    ))]
-    pub(super) fn keep_shaders(&mut self, game: &TestGame) {
-        use thrum_shader_check::Function;
-        let deep = game.is_3d();
-        self.shaders.retain(|name, text| {
-            let mut scenes = game
-                .definition
-                .views()
-                .iter()
-                .filter_map(|view| view.shader);
-            deep && Function::of(text) == Some(Function::Surface)
-                || scenes.any(|asset| asset.0 == name)
-        });
-    }
-
-    pub(super) fn verify_shaders(&self, game: &TestGame) -> Result {
-        for view in game.definition.views() {
-            let Some(shader) = view.shader else { continue };
-            let file = || format!("assets/{}.wgsl", shader.0);
-            let Some(text) = self.shaders.get(shader.0) else {
-                return Err(Error::refused(
-                    "T0617",
-                    file(),
-                    "the scene's shader is missing from the asset catalog",
-                    "Restore the WGSL asset or change Scene::shader and run thrum run.",
-                ));
-            };
-            let (function, kind) = if game.is_3d() {
-                ("shade_picture", "3D")
-            } else {
-                ("shade_sprite", "2D")
-            };
-            let found = thrum_shader_check::Function::of(text)
-                .map(thrum_shader_check::Function::name)
-                == Some(function);
-            if !found {
-                return Err(Error::refused(
-                    "T0221",
-                    file(),
-                    format!(
-                        "scene.shader(..) of a {kind} scene names a file with no fn {function}"
-                    ),
-                    "Name a file that has it. The things in a 3D scene wear a shade_surface file with Material::shaded(..).",
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn verify(&self, game: &TestGame) -> Result {
-        self.verify_shaders(game)?;
-        for view in game.definition.views() {
-            for model in &view.models {
-                self.model(&Model::new(*model), &format!("scene {}", view.label))?;
-            }
-        }
-        for prefab in game.definition.program().prefabs.prepared() {
-            self.prefab(prefab)?;
-        }
-        if let Some(page) = game.session.world().latest() {
-            let mut result = Ok(());
-            page.visit(|handle, identity| {
-                if result.is_ok()
-                    && let Some(sprite) = page.component::<Stored<Sprite>>(handle)
-                {
-                    result = self.sprite(&sprite.0, &format!("entity {}", identity.0));
-                }
-                if result.is_ok()
-                    && let Some(model) = page.component::<Stored<Model>>(handle)
-                {
-                    result = self.model(&model.0, &format!("entity {}", identity.0));
-                }
-                #[cfg(not(thrum_flat))]
-                if result.is_ok()
-                    && let Some(wheel) = page
-                        .component::<Stored<Car>>(handle)
-                        .and_then(|car| car.0.wheel_model())
-                {
-                    result = self.model(&wheel, &format!("the wheels of entity {}", identity.0));
-                }
-            });
-            result?;
-        }
-        #[cfg(not(thrum_flat))]
-        for (_, drawn) in game.session.world().state().environment.level3d.drawn() {
-            #[cfg(not(thrum_flat))]
-            if let crate::level3d::Drawn::Model(model, _) = drawn {
-                self.model(model, "the level")?;
-            }
-        }
-        #[cfg(not(thrum_flat))]
-        for (_, wood) in game.session.world().state().environment.level3d.woods() {
-            self.model(wood.model(), "the level")?;
-        }
+    pub(super) fn verify_store(&self) -> Result {
         let cooked = !self.sheets.is_empty() || !self.models.is_empty();
         if cooked && !available(self.store.as_ref()) {
             return Err(missing_store());
@@ -633,64 +594,44 @@ impl Assets {
                 .flatten()
                 .map(str::to_owned)
                 .collect();
-            if !crate::sound::layers_agree(layers, &cooked) {
+            if !crate::definition::layers_agree(layers, &cooked) {
                 return Err(other_layers(track, layers, &cooked));
             }
         }
         Ok(())
     }
 
-    fn prefab(&self, prefab: &Prepared) -> Result {
-        if let Some(sprite) = prefab
-            .field(Column::of::<Sprite>())
-            .and_then(|field| field.read().downcast_ref::<Sprite>())
-        {
-            self.sprite(sprite, &format!("prefab {}", prefab.name()))?;
-        }
-        if let Some(model) = prefab
-            .field(Column::of::<Model>())
-            .and_then(|field| field.read().downcast_ref::<Model>())
-        {
-            self.model(model, &format!("prefab {}", prefab.name()))?;
-        }
-        #[cfg(not(thrum_flat))]
-        if let Some(wheel) = wheel_of(prefab) {
-            self.model(&wheel, &format!("the wheels of prefab {}", prefab.name()))?;
-        }
-        Ok(())
-    }
-
-    fn model(&self, model: &Model, owner: &str) -> Result {
+    pub(super) fn model(&self, model: &Model, owner: impl Fn() -> String) -> Result {
         let Solid::Asset(asset) = model.solid else {
             return Ok(());
         };
         if self.models.is_empty() && !available(self.store.as_ref()) {
             return Err(missing_store());
         }
-        let file = self
+        let index = self
             .models
-            .iter()
-            .find(|model| model.id == asset.name.id())
-            .ok_or_else(|| missing_model(owner, asset))?;
+            .order()
+            .position(asset.name.id())
+            .ok_or_else(|| missing_model(&owner(), asset))?;
         if let Some(clip) = model.played.map(|played| played.clip())
-            && !file.clips.iter().any(|own| own.id == clip.clip.id)
+            && self.models.order().clip(index, clip.clip.id).is_none()
         {
-            return Err(missing_model_clip(owner, asset, clip));
+            return Err(missing_model_clip(&owner(), asset, clip));
         }
         Ok(())
     }
 
-    fn sprite(&self, sprite: &Sprite, owner: &str) -> Result {
+    pub(super) fn sprite(&self, sprite: &Sprite, owner: impl Fn() -> String) -> Result {
         if self.sheets.is_empty() && !available(self.store.as_ref()) {
             return Err(missing_store());
         }
         if !self.frames.contains_key(&sprite.asset.id) {
-            return Err(missing(owner, sprite.asset));
+            return Err(missing(&owner(), sprite.asset));
         }
         if let Some(clip) = sprite.clip
             && !self.clips.contains_key(&clip.id)
         {
-            return Err(missing_clip(owner, clip));
+            return Err(missing_clip(&owner(), clip));
         }
         Ok(())
     }
@@ -714,13 +655,6 @@ pub(super) fn missing_model_clip(owner: &str, asset: ModelAsset, clip: ModelClip
         format!("model {:?} has no clip {:?}", asset.name, clip.clip),
         "Play a clip from the model's own module of the generated asset catalog.",
     )
-}
-
-/// The model that a prefab's car draws its wheels as.
-#[cfg(not(thrum_flat))]
-pub(crate) fn wheel_of(prefab: &Prepared) -> Option<Model> {
-    let car = prefab.field(Column::of::<Car>())?;
-    car.read().downcast_ref::<Car>()?.wheel_model()
 }
 
 fn missing_store() -> Error {
@@ -835,6 +769,30 @@ mod tests {
         let error = assets.verify_shaders(&game).unwrap_err();
         assert!(error.to_string().contains("T0221"), "{error}");
     }
+    #[test]
+    fn catalog_positions_keep_first_ids_and_follow_compatible_reloads() -> crate::Result {
+        let raw = r#"[{"model":"cart","low":[0,0,0],"high":[1,1,1],"clips":[{"name":"Run"},{"name":"Run"}]},
+            {"model":"cart","low":[0,0,0],"high":[2,2,2],"clips":[{"name":"Idle"}]},
+            {"model":"tree","low":[0,0,0],"high":[3,3,3],"clips":[]}]"#;
+        let old = Assets::read(raw, None)?;
+        let order = old.models.order().clone();
+        let cart = old.models[0].id;
+        assert_eq!(order.position(cart), Some(0));
+        assert_eq!(order.position(old.models[2].id), Some(2));
+        let run = old.models[0].clips[1].id;
+        let idle = old.models[1].clips[0].id;
+        assert_eq!(order.clip(0, run), Some(0));
+        assert_eq!(order.clip(1, idle), Some(0));
+        assert_eq!(order.clip(0, idle), None);
+        let new = Assets::read(&raw.replace("[1,1,1]", "[7,7,7]"), None)?;
+        assert!(old.matches_prepared(&new));
+        let changed = Assets::read(&raw.replace("Idle", "Jump"), None)?;
+        assert!(!old.matches_prepared(&changed));
+        drop(old);
+        assert_eq!(new.models[order.position(cart).unwrap()].high, [7.0; 3]);
+        Ok(())
+    }
+
     #[test]
     fn compatible_code_reuses_only_matching_prepared_sprite_inputs() {
         let make = || Assets {
