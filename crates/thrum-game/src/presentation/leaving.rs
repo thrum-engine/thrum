@@ -16,6 +16,15 @@ use crate::{
 impl Presentation {
     /// Finish the outgoing picture before changing the screen's one identity table.
     pub(crate) fn finish_scene(&mut self, definition: FrameRecipe<'_>, hosted: bool) {
+        self.finish_scene_to(definition, hosted, None);
+    }
+
+    pub(crate) fn finish_scene_to(
+        &mut self,
+        definition: FrameRecipe<'_>,
+        hosted: bool,
+        warnings: Option<&mut Vec<String>>,
+    ) {
         let (inputs, screens) = self.frame_inputs();
         let Some(events) = inputs.events() else {
             return;
@@ -93,7 +102,7 @@ impl Presentation {
         }
         if sounded {
             let alpha = state.way_through(1.0);
-            finish_sound(self, [alpha, 0.0], hosted);
+            finish_sound(self, [alpha, 0.0], hosted, warnings);
         }
     }
 }

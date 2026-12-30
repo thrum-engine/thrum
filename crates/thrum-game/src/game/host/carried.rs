@@ -250,10 +250,11 @@ impl TestGame {
         let from_the_start_again = at == Some(0) && carried.started();
         let admitted = at.map(|at| self.admit_recorded(&mut carried, at));
         self.session.record_mut().carried = Some(carried);
+        let admitted = admitted.transpose()?;
         if from_the_start_again {
             self.start_settings_anew()?;
         }
-        admitted.transpose().map(|admitted| admitted.is_some())
+        Ok(admitted.is_some())
     }
 
     fn admit_recorded(&mut self, carried: &mut Carried, at: usize) -> Result {
@@ -263,10 +264,10 @@ impl TestGame {
         let mut input = sample.decode_on(self, Terms(Some(&mut left)))?;
         carried.leave(tick, left);
 
+        self.session.controls_mut().add_turn(&mut input)?;
         // A new rule may have let go of the pause that the turn was stepped under.
         self.session.controls_mut().inputs.time_step =
             input.time_step && self.session.world().state().paused();
-        self.session.controls_mut().add_turn(&mut input);
         self.session
             .controls_mut()
             .inputs

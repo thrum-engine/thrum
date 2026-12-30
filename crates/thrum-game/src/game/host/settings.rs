@@ -286,11 +286,6 @@ impl TestGame {
             self.session.services_mut().settings_storage = storage;
             kept?;
         }
-        if let Some(why) = self.session.services().settings_storage.failure() {
-            self.session
-                .warnings()
-                .push(format!("T0316: settings could not be kept: {why}."));
-        }
         Ok(())
     }
 

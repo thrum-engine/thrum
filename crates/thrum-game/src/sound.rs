@@ -566,9 +566,7 @@ pub(crate) struct Speaker {
     /// Sounds on their way, with the screen's second they arrive in.
     travelling: Vec<(f64, Queued)>,
     walls: acoustics::Walls,
-    rain: rain::Rain,
-    #[cfg(not(thrum_flat))]
-    other_rain: Vec<rain::Rain>,
+    rain: rain::RainMix,
     entities: BTreeMap<Entity, EntityVoice>,
     /// The entities' places are in a 3D scene.
     deep: bool,
@@ -677,17 +675,13 @@ impl Speaker {
         self.next_event = from.next_event;
         self.director = from.director.take();
         self.rain = std::mem::take(&mut from.rain);
-        #[cfg(not(thrum_flat))]
-        {
-            self.other_rain = std::mem::take(&mut from.other_rain);
-        }
     }
 
     /// Hear the rest of the run through another mix, which knows no sound yet.
     #[cfg(feature = "sound")]
     pub(crate) fn hear_through(&mut self, output: output::Output) {
         self.output = Some(output);
-        self.rain = rain::Rain::default();
+        self.rain = rain::RainMix::default();
     }
 
     /// The scene ended, or the game went back: what was on its way does not arrive.
@@ -893,16 +887,7 @@ impl Speaker {
         #[cfg(not(thrum_flat))]
         let held = crate::runtime::PublishedContext::paused(world) && !self.stepped;
         #[cfg(not(thrum_flat))]
-        {
-            self.other_rain
-                .resize_with(around.places.len() - 1, rain::Rain::default);
-            for (rain, &place) in std::iter::once(&mut self.rain)
-                .chain(&mut self.other_rain)
-                .zip(around.places)
-            {
-                rain.hear(place, weather, held, around.dt);
-            }
-        }
+        self.rain.hear(around.places, weather, held, around.dt);
         let mut said = std::mem::take(&mut self.said);
         said.clear();
         #[cfg(feature = "sound")]
@@ -925,7 +910,7 @@ impl Speaker {
             // The engine's own sound of rain is computed while the weather turns to it.
             if self.deep
                 && weather.is_some_and(crate::Weather::may_rain)
-                && let Some(product) = self.rain.drops.more()
+                && let Some(product) = self.rain.more()
             {
                 output.give(vec![product]);
             }
@@ -934,14 +919,9 @@ impl Speaker {
                 .iter()
                 .map(|(&id, &voice)| (LoopSource::Entity(id), voice))
                 .collect();
-            let rains = std::iter::once(&self.rain);
-            #[cfg(not(thrum_flat))]
-            let rains = rains.chain(&self.other_rain);
-            for (listener, rain) in rains.enumerate() {
-                for (&bed, &voice) in rain.voices() {
-                    if output.has(voice.sound) {
-                        loops.insert(LoopSource::Ambient { listener, bed }, voice);
-                    }
+            for (source, voice) in self.rain.voices() {
+                if output.has(voice.sound) {
+                    loops.insert(source, voice);
                 }
             }
             let listeners: smallvec::SmallVec<[_; 4]> = around

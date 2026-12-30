@@ -121,7 +121,7 @@ impl TestGame {
                     .get_mut()
                     .stepped = self.screens.active().primary().tool_hold.is_some();
             }
-            self.draw(tick.float())?;
+            self.draw_for(tick.float(), super::screen::NoticeOwner::Step)?;
             self.submit_screen_picture();
         }
         Ok(())

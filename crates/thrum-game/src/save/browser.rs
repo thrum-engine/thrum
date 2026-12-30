@@ -7,8 +7,9 @@ use js_sys::{Array, Promise, Uint8Array};
 use wasm_bindgen::{JsCast as _, JsValue, prelude::wasm_bindgen};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
+use super::browser_keys::{self, Preference};
 use crate::Error;
-use crate::definition::save::{HEADER_BYTES, MAX_PAYLOAD, Slot, SlotBytes, is_slot};
+use crate::definition::save::{HEADER_BYTES, MAX_PAYLOAD, SlotBytes};
 
 // The database is scoped to the page's origin and the game's package name.
 // A write completes only when its transaction commits, not when put succeeds.
@@ -94,14 +95,22 @@ pub(crate) struct Browser {
     state: Arc<Mutex<State>>,
 }
 
+/// Preferences have a reader even in games that never declare a save.
+#[derive(Clone, Copy)]
+enum Writer {
+    Save,
+    Preference,
+}
+
 #[derive(Default)]
 struct State {
     /// Every value of the store, `None` for one that no game could have written.
     slots: BTreeMap<String, Option<SlotBytes>>,
     /// Slots whose value takes another name when they are next written, and which.
     aside: BTreeMap<String, String>,
-    waiting: BTreeMap<String, Option<SlotBytes>>,
+    waiting: BTreeMap<String, (Writer, Option<SlotBytes>)>,
     completed: Vec<(String, Result<(), String>)>,
+    failed_preferences: BTreeMap<String, String>,
     writing: bool,
 }
 
@@ -136,15 +145,16 @@ impl Browser {
 
     pub(crate) fn load(
         &self,
-        mut add: impl FnMut(&str, crate::Result<SlotBytes>),
+        mut add: impl FnMut(&str, &str, crate::Result<SlotBytes>),
     ) -> crate::Result {
         let state = self
             .state
             .lock()
             .map_err(|_| Error::invalid("browser slots", "could not take a consistent snapshot"))?;
         for (name, bytes) in &state.slots {
-            if is_slot(name) {
+            if let Some(logical) = browser_keys::game_slot(name, bytes.as_ref()) {
                 add(
+                    logical,
                     name,
                     bytes.clone().ok_or_else(|| {
                         Error::invalid(
@@ -158,45 +168,58 @@ impl Browser {
         Ok(())
     }
 
-    pub(crate) fn read(&self, slot: Slot) -> crate::Result<Option<SlotBytes>> {
-        match self
-            .state
-            .lock()
-            .expect("browser slots")
-            .slots
-            .get(slot.name())
-        {
+    pub(super) fn preference(&self, preference: Preference) -> &'static str {
+        preference.key(&self.state.lock().expect("browser slots").slots)
+    }
+
+    pub(crate) fn read(&self, slot: &str) -> crate::Result<Option<SlotBytes>> {
+        match self.state.lock().expect("browser slots").slots.get(slot) {
             None => Ok(None),
             Some(Some(bytes)) => Ok(Some(bytes.clone())),
             Some(None) => Err(Error::invalid(
-                slot.name(),
+                slot,
                 "the stored value is no save, or is larger than the save limit",
             )),
         }
     }
 
     /// Keep the slot's value under another name when it is next written, and say which.
-    pub(crate) fn keep_aside(&self, slot: Slot, why: super::receipt::Aside) -> String {
+    pub(crate) fn keep_aside(&self, slot: &str, why: super::receipt::Aside) -> String {
         let mut state = self.state.lock().expect("browser slots");
-        if let Some(kept) = state.aside.get(slot.name()) {
+        if let Some(kept) = state.aside.get(slot) {
             return kept.clone();
         }
-        let base = format!("{}.{}", slot.name(), why.word());
+        let base = format!("{}.{}", slot, why.word());
         let kept = std::iter::once(base.clone())
             .chain((2..=u32::MAX).map(|count| format!("{base}-{count}")))
             .find(|name| !state.slots.contains_key(name))
             .expect("an unused slot name");
-        state.aside.insert(slot.name().to_owned(), kept.clone());
+        state.aside.insert(slot.to_owned(), kept.clone());
         kept
     }
 
-    pub(crate) fn enqueue(&self, slot: Slot, bytes: Option<SlotBytes>) {
+    pub(super) fn write_preference(&self, slot: &str, bytes: SlotBytes) {
+        self.submit(slot, Writer::Preference, Some(bytes));
+    }
+
+    pub(super) fn preference_failure(&self, slot: &str) -> Option<String> {
+        self.state
+            .lock()
+            .expect("browser slots")
+            .failed_preferences
+            .remove(slot)
+    }
+
+    pub(crate) fn enqueue(&self, slot: &str, bytes: Option<SlotBytes>) {
+        self.submit(slot, Writer::Save, bytes);
+    }
+
+    fn submit(&self, slot: &str, writer: Writer, bytes: Option<SlotBytes>) {
         let mut state = self.state.lock().expect("browser slots");
-        // What became of the bytes before these no longer matters.
-        state
-            .completed
-            .retain(|(written, _)| written != slot.name());
-        state.waiting.insert(slot.name().into(), bytes);
+        if matches!(writer, Writer::Save) {
+            state.completed.retain(|(written, _)| written != slot);
+        }
+        state.waiting.insert(slot.into(), (writer, bytes));
         if state.writing {
             return;
         }
@@ -216,7 +239,7 @@ impl Browser {
                     reason,
                     published: state.slots.get(&slot).cloned().flatten(),
                 });
-                (slot, result)
+                (browser_keys::logical(&slot).to_owned(), result)
             })
             .collect()
     }
@@ -233,7 +256,7 @@ impl Browser {
                 let aside = state.aside.remove(&next.0);
                 (next, aside)
             };
-            let ((slot, bytes), aside) = next;
+            let ((slot, (writer, bytes)), aside) = next;
             let data = bytes.as_ref().map_or(JsValue::NULL, |bytes| {
                 Uint8Array::from(bytes.0.as_slice()).into()
             });
@@ -259,7 +282,14 @@ impl Browser {
             }
             if !later {
                 let result = result.map(drop).map_err(|error| error.to_string());
-                state.completed.push((slot, result));
+                match writer {
+                    Writer::Save => state.completed.push((slot, result)),
+                    Writer::Preference => {
+                        if let Err(why) = result {
+                            state.failed_preferences.insert(slot, why);
+                        }
+                    }
+                }
             }
         }
     }

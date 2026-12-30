@@ -21,7 +21,7 @@ enum Place {
     #[cfg(not(target_arch = "wasm32"))]
     Native(std::path::PathBuf, Disk),
     #[cfg(all(thrum_play, target_arch = "wasm32"))]
-    Browser(crate::Slot, super::browser::Browser),
+    Browser(&'static str, super::browser::Browser),
 }
 
 /// Far more than the settings or bindings of any game hold.
@@ -47,7 +47,11 @@ impl KeptFile {
     }
 
     #[cfg(all(thrum_play, target_arch = "wasm32"))]
-    pub(crate) fn browser(slot: crate::Slot, browser: super::browser::Browser) -> Self {
+    pub(crate) fn browser(
+        preference: super::browser_keys::Preference,
+        browser: super::browser::Browser,
+    ) -> Self {
+        let slot = browser.preference(preference);
         Self {
             place: Place::Browser(slot, browser),
         }
@@ -66,7 +70,7 @@ impl KeptFile {
                 .map_err(|why| Error::invalid(path.display().to_string(), why.to_string())),
             #[cfg(all(thrum_play, target_arch = "wasm32"))]
             Place::Browser(slot, browser) => {
-                browser.read(*slot).map(|bytes| bytes.map(|bytes| bytes.0))
+                browser.read(slot).map(|bytes| bytes.map(|bytes| bytes.0))
             }
         }
     }
@@ -84,7 +88,7 @@ impl KeptFile {
             }
             #[cfg(all(thrum_play, target_arch = "wasm32"))]
             Place::Browser(slot, browser) => {
-                browser.enqueue(*slot, Some(super::SlotBytes(bytes)));
+                browser.write_preference(slot, super::SlotBytes(bytes));
             }
         }
     }
@@ -100,7 +104,7 @@ impl KeptFile {
                 .to_string(),
             #[cfg(all(thrum_play, target_arch = "wasm32"))]
             Place::Browser(slot, browser) => {
-                browser.keep_aside(*slot, super::receipt::Aside::Unreadable)
+                browser.keep_aside(slot, super::receipt::Aside::Unreadable)
             }
         }
     }
@@ -114,7 +118,9 @@ impl KeptFile {
                 .into_iter()
                 .find_map(|(_, result)| result.err())
                 .map(|failure| format!("{}: {}", path.display(), failure.error)),
-            _ => None,
+            #[cfg(all(thrum_play, target_arch = "wasm32"))]
+            Place::Browser(slot, browser) => browser.preference_failure(slot),
+            Place::Nowhere => None,
         }
     }
 }

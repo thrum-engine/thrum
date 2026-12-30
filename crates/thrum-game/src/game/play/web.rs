@@ -10,7 +10,7 @@ use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::HtmlCanvasElement;
 
 use super::{Game, hosted::live::LiveHost};
-use crate::{Error, Result};
+use crate::{Error, Result, save::browser_keys::Preference};
 
 #[cfg(all(thrum_ui, feature = "multiplayer"))]
 pub(super) mod clipboard;
@@ -124,7 +124,7 @@ pub(super) fn launch(game: Game) -> Result {
             }
             if let Some(browser) = &bindings {
                 game.begin_with(&crate::save::file::KeptFile::browser(
-                    crate::settings::SLOT,
+                    Preference::SETTINGS,
                     browser.clone(),
                 ));
             }
@@ -192,11 +192,8 @@ pub(super) fn launch(game: Game) -> Result {
             assets.verify(&game).map_err(js)?;
             if let Some(browser) = bindings {
                 use crate::save::file::KeptFile;
-                game.use_bindings(KeptFile::browser(
-                    crate::game::host::bindings::SLOT,
-                    browser.clone(),
-                ));
-                game.use_settings(KeptFile::browser(crate::settings::SLOT, browser))
+                game.use_bindings(KeptFile::browser(Preference::BINDINGS, browser.clone()));
+                game.use_settings(KeptFile::browser(Preference::SETTINGS, browser))
                     .map_err(js)?;
             }
             #[cfg(feature = "dev")]

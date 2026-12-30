@@ -422,6 +422,55 @@ mod command_identity {
 
     #[cfg(feature = "dev")]
     #[test]
+    fn a_full_recorded_turn_can_retry_after_the_combined_pause_limit() -> Result {
+        use crate::run::input::TickInputs;
+        let build = || counter().scene(|scene: &mut Scene| scene.rules(earn));
+        for recording in [false, true] {
+            for full in [false, true] {
+                let mut original = build().test()?;
+                original.start_recording()?;
+                let count = TickInputs::MAX_PAUSES / 2 - usize::from(!full);
+                for _ in 0..count {
+                    original.pause();
+                    original.unpause();
+                }
+                original.step()?;
+                let mut target =
+                    build().carry(original.finish_recording().expect("a full turn"))?;
+                if recording {
+                    target.start_recording()?;
+                }
+                assert_eq!(target.send(Registered), Delivery::Queued);
+                target.pause();
+                target.unpause();
+                if full {
+                    let before = target.digest();
+                    let error = target
+                        .step()
+                        .expect_err("the combined pause list is over capacity");
+                    assert!(error.to_string().contains("pause"), "{error}");
+                    assert_eq!(target.committed_tick(), 0);
+                    assert_eq!(target.digest(), before);
+                }
+                // Refuse the overfull local pause list once. Preserve the recorded turn
+                // and the independent command. At capacity there is no refusal.
+                target
+                    .step()
+                    .unwrap_or_else(|e| panic!("recording={recording}, full={full}: {e}"));
+                assert_eq!(target.committed_tick(), 1);
+                assert_eq!(target.resource::<Count>()?.0, 1);
+                if recording {
+                    let run = target.finish_recording().expect("a committed turn");
+                    assert_eq!(run.0.ticks.len(), 1);
+                    assert_eq!(run.0.ticks[0].input.pauses.len(), TickInputs::MAX_PAUSES);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "dev")]
+    #[test]
     fn retrying_a_turn_keeps_each_recorded_request_once() -> Result {
         fn open(mut offers: Offers<'_, u32>) {
             offers.open(Offer::to(Player::FIRST).choices([11, 12]));

@@ -918,11 +918,6 @@ pub(crate) fn split(key: &str) -> Result<(&str, &str)> {
         .ok_or_else(|| Error::invalid(key, "use a setting name and field separated by a dot"))
 }
 
-/// Where a machine keeps its player's options.
-/// The slot that keeps them in a browser.
-#[cfg(all(thrum_play, target_arch = "wasm32"))]
-pub(crate) const SLOT: crate::Slot = crate::Slot::new("thrum-settings");
-
 /// One setting clamped to the nearest end of its newly declared slider range.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SettingClamp {

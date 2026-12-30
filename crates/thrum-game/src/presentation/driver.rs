@@ -17,6 +17,7 @@ pub(crate) struct FrameDriver<'a> {
     definition: FrameRecipe<'a>,
     presentation: &'a mut Presentation,
     hosted: bool,
+    sound_warnings: Option<&'a mut Vec<String>>,
 }
 
 impl<'a> FrameDriver<'a> {
@@ -30,7 +31,12 @@ impl<'a> FrameDriver<'a> {
             definition,
             presentation,
             hosted,
+            sound_warnings: None,
         }
+    }
+
+    pub(crate) fn collect_sound_warnings(&mut self, warnings: &'a mut Vec<String>) {
+        self.sound_warnings = Some(warnings);
     }
 
     #[cfg(any(test, not(thrum_flat)))]
@@ -336,7 +342,12 @@ impl FrameDriver<'_> {
         self.presentation.viewers_mut()[self.viewer].seal_dressing(alpha);
         self.presentation.viewers_mut()[self.viewer].drawn_alpha = Some(alpha);
         if self.viewer + 1 == self.presentation.viewers().len() {
-            finish_sound(self.presentation, [alpha, dt], self.hosted);
+            finish_sound(
+                self.presentation,
+                [alpha, dt],
+                self.hosted,
+                self.sound_warnings.as_deref_mut(),
+            );
         }
         self.gather_lights(page, alpha);
         #[cfg(not(thrum_flat))]
@@ -589,7 +600,12 @@ fn shut_doors(
 }
 
 /// Give the speaker what this picture's world and frame functions sound like.
-pub(crate) fn finish_sound(presentation: &mut Presentation, [alpha, dt]: [f32; 2], hosted: bool) {
+pub(crate) fn finish_sound(
+    presentation: &mut Presentation,
+    [alpha, dt]: [f32; 2],
+    hosted: bool,
+    warnings: Option<&mut Vec<String>>,
+) {
     use crate::sound::{Ear, Place, Surroundings};
     let (inputs, screens) = presentation.frame_inputs();
     let world = inputs.published().current();
@@ -629,6 +645,7 @@ pub(crate) fn finish_sound(presentation: &mut Presentation, [alpha, dt]: [f32; 2
         let place = match screen.heard3d {
             #[cfg(not(thrum_flat))]
             Some(view) => Place {
+                player: screen.player,
                 #[cfg(not(thrum_flat))]
                 doors: &doors,
                 ear: Ear::deep(view),
@@ -638,6 +655,8 @@ pub(crate) fn finish_sound(presentation: &mut Presentation, [alpha, dt]: [f32; 2
                 )),
             },
             _ => Place {
+                #[cfg(not(thrum_flat))]
+                player: screen.player,
                 #[cfg(not(thrum_flat))]
                 doors: &doors,
                 ear: Ear::flat(screen.value::<crate::Camera2d>().unwrap_or_default()),
@@ -680,7 +699,13 @@ pub(crate) fn finish_sound(presentation: &mut Presentation, [alpha, dt]: [f32; 2
     };
     let mut speaker = screen.speaker.borrow_mut();
     speaker.finish(state, page, &stands, &music, around);
-    for line in speaker.take_notices() {
+    let lines = speaker.take_notices();
+    if let Some(batch) = warnings {
+        // The tick reports and displays each of these notices once.
+        batch.extend(lines);
+        return;
+    }
+    for line in lines {
         if hosted {
             crate::notice::say(&line);
         }
@@ -736,6 +761,7 @@ impl FrameDriver<'_> {
                     definition,
                     presentation,
                     hosted,
+                    sound_warnings: self.sound_warnings.as_deref_mut(),
                 };
                 driver.render(dt, sample_alpha, area, world_is_theirs && viewer == 0)
             })

@@ -213,6 +213,15 @@ pub(crate) const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
 pub(crate) struct SlotBytes(pub(crate) Vec<u8>);
 
 impl SlotBytes {
+    /// Distinguish a game slot from JSON under an old browser preference key.
+    #[cfg(any(
+        all(test, not(target_arch = "wasm32")),
+        all(thrum_play, target_arch = "wasm32")
+    ))]
+    pub(crate) fn has_header(&self) -> bool {
+        self.0.starts_with(MAGIC)
+    }
+
     /// Whether the slot names the version this build writes by the layout older builds gave it.
     pub(crate) fn is_former<T: SaveType>(&self) -> bool {
         let Some(header) = self.0.get(8..28) else {

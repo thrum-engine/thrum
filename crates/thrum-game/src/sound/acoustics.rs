@@ -326,6 +326,9 @@ pub(super) struct Walls {
 /// What a picture's sounds are judged by.
 #[derive(Clone, Copy)]
 pub(crate) struct Place<'a> {
+    /// The same player can move to another part of the window.
+    #[cfg(not(thrum_flat))]
+    pub(crate) player: Option<crate::Player>,
     pub(crate) ear: Ear,
     #[cfg(thrum_flat)]
     pub(crate) level: Option<&'a Acoustics>,

@@ -64,17 +64,90 @@ struct Bed {
     at: [f32; 3],
 }
 
+/// The mix computes each loop once. Each listener keeps the landings
+/// and fades for their own ear through a change in split-screen order.
+#[derive(Default)]
+pub(super) struct RainMix {
+    listeners: std::collections::HashMap<Option<crate::Player>, Listener>,
+    #[cfg(all(feature = "sound", not(thrum_flat)))]
+    next: u64,
+    #[cfg(feature = "sound")]
+    drops: drops::Drops,
+}
+
+struct Listener {
+    #[cfg(feature = "sound")]
+    id: u64,
+    rain: Rain,
+}
+
+impl RainMix {
+    #[cfg(not(thrum_flat))]
+    pub(super) fn hear(
+        &mut self,
+        places: &[Place<'_>],
+        weather: Option<&Weather>,
+        held: bool,
+        dt: f32,
+    ) {
+        if weather.is_none() {
+            self.listeners.clear();
+            return;
+        }
+        self.listeners.retain(|player, _| {
+            places
+                .iter()
+                .any(|place| place.level.is_some() && place.player == *player)
+        });
+        for &place in places.iter().filter(|place| place.level.is_some()) {
+            let listener = self.listeners.entry(place.player).or_insert_with(|| {
+                // Starting a new stay must also start a new emitter, even
+                // if both occupants used the same seat in adjacent pictures.
+                #[cfg(feature = "sound")]
+                let id = {
+                    self.next += 1;
+                    self.next
+                };
+                Listener {
+                    #[cfg(feature = "sound")]
+                    id,
+                    rain: Rain::default(),
+                }
+            });
+            listener.rain.hear(place, weather, held, dt);
+        }
+    }
+
+    #[cfg(feature = "sound")]
+    pub(super) fn more(&mut self) -> Option<super::output::Product> {
+        self.drops.more()
+    }
+
+    #[cfg(feature = "sound")]
+    pub(super) fn voices(
+        &self,
+    ) -> impl Iterator<Item = (super::voice::LoopSource, EntityVoice)> + '_ {
+        self.listeners.values().flat_map(|listener| {
+            listener.rain.voices.iter().map(move |(&bed, &voice)| {
+                let source = super::voice::LoopSource::Ambient {
+                    listener: listener.id,
+                    bed,
+                };
+                (source, voice)
+            })
+        })
+    }
+}
+
 /// The rain that one screen hears.
 #[derive(Default)]
-pub(super) struct Rain {
+struct Rain {
     landings: [Option<Landing>; PLACES],
     next: usize,
     /// Where the ear was when the places were last asked, if it rained.
     ear: Option<[f32; 3]>,
     beds: [Bed; RainOn::ALL.len()],
     voices: BTreeMap<RainOn, EntityVoice>,
-    #[cfg(feature = "sound")]
-    pub(super) drops: drops::Drops,
 }
 
 /// Where a place is from the ear, along x and z, and how much it counts.
@@ -112,13 +185,7 @@ fn landing(level: Level3d<'_>, around: Place<'_>, [x, z]: [f32; 2]) -> Option<La
 impl Rain {
     /// Hear the rain of this weather in one picture. `held` says that the game is paused.
     #[cfg(not(thrum_flat))]
-    pub(super) fn hear(
-        &mut self,
-        around: Place<'_>,
-        weather: Option<&Weather>,
-        held: bool,
-        dt: f32,
-    ) {
+    fn hear(&mut self, around: Place<'_>, weather: Option<&Weather>, held: bool, dt: f32) {
         self.voices.clear();
         let (Some((level, acoustics)), Some(weather)) = (around.level, weather) else {
             self.beds = <[Bed; 4]>::default();
@@ -217,12 +284,6 @@ impl Rain {
             }
         }
         beds
-    }
-
-    /// The ambient beds of this listener, by the surface being struck.
-    #[cfg(feature = "sound")]
-    pub(super) const fn voices(&self) -> &BTreeMap<RainOn, EntityVoice> {
-        &self.voices
     }
 }
 

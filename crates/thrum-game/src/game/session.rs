@@ -543,6 +543,13 @@ impl RunSession {
     pub(super) fn take_output_warnings(&mut self) -> Vec<String> {
         let mut warnings = self.saves.storage.take_notices();
         warnings.append(&mut self.warnings);
+        // File completion can happen after the last picture or before a headless tick.
+        if let Some(why) = self.services.settings_storage.failure() {
+            warnings.push(format!("T0316: settings could not be kept: {why}."));
+        }
+        if let Some(why) = self.services.bindings_store.failure() {
+            warnings.push(format!("T0316: controls could not be kept: {why}."));
+        }
         warnings
     }
 }

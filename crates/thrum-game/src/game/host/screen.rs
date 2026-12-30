@@ -30,6 +30,14 @@ use crate::{
 };
 use {super::handle::TestScreen, crate::TestGame, crate::game::observation::ScreenEvent as Raw};
 
+/// A picture drawn to hear a tick shares that tick's output report.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NoticeOwner {
+    Picture,
+    #[cfg(feature = "sound")]
+    Step,
+}
+
 /// The ticks between two pictures of a display that shows fifteen a second.
 #[cfg(all(feature = "dev", thrum_play))]
 pub(in crate::game) const MOST_UNSEEN: u32 = 4;
@@ -593,13 +601,22 @@ impl TestGame {
     }
 
     pub(in crate::game) fn draw(&mut self, dt: f32) -> Result {
+        self.draw_for(dt, NoticeOwner::Picture)
+    }
+
+    pub(super) fn draw_for(&mut self, dt: f32, notices: NoticeOwner) -> Result {
         if !self.publish_screen_page() {
             return Err(crate::Error::invalid(
                 "screen",
                 "no current publication is available",
             ));
         }
-        self.draw_sample(dt, None, None).map(drop)
+        match notices {
+            NoticeOwner::Picture => self.draw_sample(dt, None, None),
+            #[cfg(feature = "sound")]
+            NoticeOwner::Step => self.draw_sample_for(dt, None, None, notices, |_| {}),
+        }
+        .map(drop)
     }
 
     #[expect(
@@ -823,10 +840,14 @@ impl TestGame {
         }
     }
 
-    fn prepare_session_picture(&mut self) {
+    fn prepare_session_picture(&mut self, notices: NoticeOwner) {
         self.record_pending_command_waits();
         #[cfg(feature = "multiplayer")]
         self.tell_of_hit_stop();
+        self.session.saves_mut().storage.poll();
+        if notices == NoticeOwner::Picture {
+            self.report_notices();
+        }
         self.prepare_save_picture();
         #[cfg(feature = "multiplayer")]
         {
@@ -851,7 +872,7 @@ impl TestGame {
     // display can submit more pictures, each based on the same endpoint.
     #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
     pub(in crate::game) fn prepare_lent_display(&mut self) {
-        self.prepare_session_picture();
+        self.prepare_session_picture(NoticeOwner::Picture);
         self.seal_picture();
         #[cfg(not(thrum_flat))]
         {
@@ -899,6 +920,17 @@ impl TestGame {
         viewport: Option<[f32; 2]>,
         lend: impl FnOnce(&mut [crate::frame::ViewerScreen]),
     ) -> Result<f32> {
+        self.draw_sample_for(dt, sample_alpha, viewport, NoticeOwner::Picture, lend)
+    }
+
+    fn draw_sample_for(
+        &mut self,
+        dt: f32,
+        sample_alpha: Option<f32>,
+        viewport: Option<[f32; 2]>,
+        notices: NoticeOwner,
+        lend: impl FnOnce(&mut [crate::frame::ViewerScreen]),
+    ) -> Result<f32> {
         self.observe_input(|| Raw::Draw {
             dt,
             alpha: sample_alpha,
@@ -912,14 +944,14 @@ impl TestGame {
         #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
         if self.session.local().is_none() {
             self.screens.active_mut().note_lent_picture();
-            let alpha = self.draw_viewers(dt, sample_alpha, viewport, lend)?;
+            let alpha = self.draw_viewers(dt, sample_alpha, viewport, notices, lend)?;
             self.move_camera_on(dt);
             return Ok(alpha);
         }
         let queues = self.queues_before_frame();
-        self.prepare_session_picture();
+        self.prepare_session_picture(notices);
         self.seal_picture();
-        let alpha = self.draw_viewers(dt, sample_alpha, viewport, lend)?;
+        let alpha = self.draw_viewers(dt, sample_alpha, viewport, notices, lend)?;
         // What the menu changed about the world goes to its next tick.
         self.session.controls_mut().inputs.settings = std::mem::take(
             self.screens
@@ -978,6 +1010,7 @@ impl TestGame {
         dt: f32,
         sample_alpha: Option<f32>,
         viewport: Option<[f32; 2]>,
+        notices: NoticeOwner,
         lend: impl FnOnce(&mut [crate::frame::ViewerScreen]),
     ) -> Result<f32> {
         self.screens.active_mut().advance_input(dt);
@@ -996,9 +1029,16 @@ impl TestGame {
             }
         }
         let world_is_theirs = self.changes_the_world();
-        let alpha = self
-            .driver()
-            .draw_all(dt, sample_alpha, viewport, world_is_theirs)?;
+        let mut warnings = Vec::new();
+        let mut driver = self.driver();
+        if notices != NoticeOwner::Picture {
+            driver.collect_sound_warnings(&mut warnings);
+        }
+        let drawn = driver.draw_all(dt, sample_alpha, viewport, world_is_theirs);
+        if !warnings.is_empty() {
+            self.session.warnings().append(&mut warnings);
+        }
+        let alpha = drawn?;
         if attached {
             self.gather_submissions();
         }

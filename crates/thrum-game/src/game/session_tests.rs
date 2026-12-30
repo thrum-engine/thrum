@@ -302,6 +302,39 @@ fn a_recording_splices_its_replayed_ticks_before_branching() -> Result {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn preference_writes_report_without_a_save_type_or_another_picture() -> Result {
+    use crate::{input::remap::Remap, save::file::KeptFile};
+    let dir = thrum_test_support::Scratch::new("preference-failure");
+    let path = dir.join("bindings.json");
+    let mut game = Game::new("Choices").scene(|_: &mut Scene| {}).test()?;
+    game.use_bindings(KeptFile::at(path.clone()).in_a_test());
+    let tmp = dir.join(format!(".bindings.json-{}.tmp", std::process::id()));
+    std::fs::create_dir(&tmp).unwrap();
+    game.session
+        .services()
+        .bindings_store
+        .write(&Remap::default());
+    let report = game.step_report()?;
+    assert_eq!(report.committed, 1);
+    assert_eq!(report.output_warnings.len(), 1);
+    let warning = &report.output_warnings[0];
+    assert!(
+        warning.contains("T0316: controls") && warning.contains("bindings.json"),
+        "{warning}"
+    );
+    assert!(!path.exists());
+    std::fs::remove_dir(&tmp).unwrap();
+    game.session
+        .services()
+        .bindings_store
+        .write(&Remap::default());
+    assert!(path.is_file());
+    assert_eq!(game.step_report()?.output_warnings, Vec::<String>::new());
+    Ok(())
+}
+
 #[cfg(all(feature = "sound", not(target_arch = "wasm32")))]
 #[test]
 fn hearing_a_tick_cannot_hide_a_binding_warning_from_its_report() -> Result {
@@ -338,6 +371,29 @@ fn hearing_a_tick_cannot_hide_a_binding_warning_from_its_report() -> Result {
             1
         );
     }
+    Ok(())
+}
+
+#[cfg(feature = "sound")]
+#[test]
+fn a_missed_play_reaches_the_committed_report_and_diagnostics_once() -> Result {
+    const MISSING: SoundAsset = SoundAsset::new("sounds/missing");
+    let mut game = Game::new("Missing recording")
+        .scene(|scene: &mut Scene| {
+            scene.each_frame(|mut audio: Audio<'_>| {
+                audio.play(MISSING);
+            });
+        })
+        .test()?;
+    game.__listen_to(Vec::new())?;
+    let missed = |line: &&String| line.contains("its recording was not loaded yet");
+    let report = game.step_report()?;
+    assert_eq!(report.committed, 1);
+    assert_eq!(report.output_warnings.iter().filter(missed).count(), 1);
+    let next = game.step_report()?;
+    assert_eq!(next.committed, 2);
+    assert_eq!(next.output_warnings.iter().filter(missed).count(), 0);
+    assert_eq!(game.screen().diagnostics().iter().filter(missed).count(), 1);
     Ok(())
 }
 

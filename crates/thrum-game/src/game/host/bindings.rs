@@ -3,10 +3,6 @@
 use crate::TestGame;
 use crate::save::file::KeptFile;
 
-/// The slot that keeps them in a browser.
-#[cfg(all(thrum_play, target_arch = "wasm32"))]
-pub(crate) const SLOT: crate::Slot = crate::Slot::new("thrum-bindings");
-
 #[cfg(any(test, all(thrum_play, any(target_os = "macos", target_os = "ios"))))]
 impl crate::Game {
     /// Have the world begin with the options a player keeps in a folder.
@@ -73,11 +69,6 @@ impl TestGame {
                 *own = remap.shared();
                 own.rumble = pulses;
             }
-        }
-        if let Some(why) = self.session.services().bindings_store.failure() {
-            self.session
-                .warnings()
-                .push(format!("T0316: controls could not be kept: {why}."));
         }
     }
 }

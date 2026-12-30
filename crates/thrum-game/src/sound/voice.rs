@@ -106,5 +106,5 @@ pub(crate) struct EntityVoice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LoopSource {
     Entity(Entity),
-    Ambient { listener: usize, bed: RainOn },
+    Ambient { listener: u64, bed: RainOn },
 }

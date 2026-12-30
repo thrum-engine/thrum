@@ -2,8 +2,7 @@
 //! the queues and produce output warnings.
 
 use crate::{
-    Command, Delivery, Error, Result, input::command::Message, player::Roster,
-    run::input::TickInputs,
+    Command, Delivery, Result, input::command::Message, player::Roster, run::input::TickInputs,
 };
 use std::collections::VecDeque;
 use thrum_core::noted::Work;
@@ -166,13 +165,7 @@ impl TestGame {
 
     pub(in crate::game) fn admit_tick(&mut self) -> Result<Admission> {
         self.session.require_live_input("live step")?;
-        if self.session.controls().inputs.pause.len() > TickInputs::MAX_PAUSES {
-            self.session.controls_mut().inputs.pause.clear();
-            return Err(Error::invalid(
-                "pause",
-                "at most 64 requests fit in one tick",
-            ));
-        }
+        self.session.controls_mut().check_pause_limit(0)?;
         // The picture may have asked too, since the last tick.
         #[cfg(not(thrum_flat))]
         if let Some(fault) = self.session.world().state().environment.level3d.fault() {
@@ -376,16 +369,15 @@ impl TestGame {
                 });
         }
         self.session.outputs().recycle(committed);
-        // Hearing this tick can draw a picture. Take this commit's warnings
-        // before that picture polls file writes and reports its own notices.
-        let mut output_warnings = self.session.take_output_warnings();
+        // The hearing picture can observe a write that finished during this tick.
+        // Drain both outputs together once that picture has finished.
         #[cfg(feature = "sound")]
         if self.screens.get().is_some()
             && let Err(error) = self.hear_tick()
         {
-            output_warnings.push(error.to_string());
+            self.session.warnings().push(error.to_string());
         }
-        output_warnings.extend(self.session.take_output_warnings());
+        let output_warnings = self.session.take_output_warnings();
         self.show_notices(output_warnings.iter().cloned());
         Ok(StepReport {
             committed: endpoint.tick(),

@@ -558,9 +558,12 @@ impl TestGame {
             self.show_confirmed_tick(committed);
         } else {
             if committed.entering {
-                self.screens
-                    .active_mut()
-                    .finish_scene(self.definition.recipe(), self.session.services().hosted);
+                let hosted = self.session.services().hosted;
+                self.screens.active_mut().finish_scene_to(
+                    self.definition.recipe(),
+                    hosted,
+                    Some(self.session.warnings()),
+                );
             }
             if let Some(published) = committed.published.take() {
                 self.screens.active_mut().accept_publication(published);

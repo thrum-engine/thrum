@@ -8,7 +8,7 @@ use std::{
 use crate::{
     Error, Player, Result, SaveStatus, Slot,
     runtime::{AuthorityState, Value, ValueRef},
-    save::{Aside, Backend, SlotBytes},
+    save::{Aside, Backend, Destination, SlotBytes, SlotFiles},
 };
 
 #[cfg(feature = "dev")]
@@ -31,6 +31,7 @@ pub(super) struct Setup {
     pub(super) backend: Backend,
     /// What slots hold that the backend does not keep.
     held: StartingValues,
+    files: SlotFiles,
     fixtures: Vec<(Target, Result<SlotBytes>)>,
     /// What this machine keeps of the player's options, for the world to begin with.
     pub(super) options: serde_json::Map<String, serde_json::Value>,
@@ -49,20 +50,28 @@ pub(super) type StartingValues = BTreeMap<String, SlotBytes>;
 pub(crate) mod publication;
 use publication::Slots;
 impl Slots {
-    fn open(backend: &Backend, held: StartingValues) -> Self {
+    fn open(backend: &Backend, held: StartingValues, files: &mut SlotFiles) -> Self {
         let mut slots = Self::default();
-        let result = backend.load(|slot, value| match value {
-            Ok(bytes) => {
-                slots.bytes.insert(slot.into(), Arc::new(bytes));
-            }
-            Err(why) => {
-                slots.errors.insert(slot.into(), why.why());
+        let result = backend.load(|slot, stored, value| {
+            let key = slot.to_ascii_lowercase();
+            match files.discover(slot, stored).and(value) {
+                Ok(bytes) => {
+                    slots.bytes.insert(key, Arc::new(bytes));
+                }
+                Err(why) => {
+                    slots.bytes.remove(&key);
+                    slots.errors.insert(key, why.why());
+                }
             }
         });
         if let Err(why) = result {
             slots.unavailable = Some(why.why());
         }
-        for (name, value) in held {
+        for (mut name, value) in held {
+            // Recorded options are not slots. Their authored spelling is significant.
+            if !name.starts_with("option ") {
+                name.make_ascii_lowercase();
+            }
             slots.bytes.insert(name, Arc::new(value));
         }
         slots
@@ -84,6 +93,7 @@ pub(crate) struct Storage {
     undo: Vec<Undo>,
     /// Slots already looked at for contents this game cannot read.
     looked_at: BTreeSet<&'static str>,
+    files: SlotFiles,
     /// What to say, each once, of player files that could not be read or written.
     notices: Vec<String>,
     #[cfg(feature = "dev")]
@@ -125,6 +135,7 @@ impl Setup {
         Ok(Self {
             backend: self.backend.clone(),
             held: self.held.clone(),
+            files: SlotFiles::default(),
             fixtures,
             options: self.options.clone(),
         })
@@ -137,9 +148,11 @@ impl Setup {
         state: &mut AuthorityState,
         content: &Arc<crate::content::Catalog>,
     ) -> Result<Storage> {
+        let mut files = self.files;
         let mut storage = Storage {
             content: Arc::clone(content),
-            slots: Arc::new(Slots::open(&self.backend, self.held)),
+            slots: Arc::new(Slots::open(&self.backend, self.held, &mut files)),
+            files,
             backend: self.backend,
             persisted,
             ..Storage::default()
@@ -186,7 +199,7 @@ impl Setup {
             slot.check()?;
             Arc::make_mut(&mut storage.slots)
                 .bytes
-                .insert(slot.name().into(), Arc::new(bytes));
+                .insert(slot.name().to_ascii_lowercase(), Arc::new(bytes));
         }
         for entry in storage.persisted.iter() {
             if state.resources.types().contains(&entry.kind()) {
@@ -195,23 +208,25 @@ impl Setup {
                     "duplicate saved slot or world resource",
                 ));
             }
+            let destination = storage.files.claim(entry.slot())?;
             let held = storage.slot_bytes(entry.slot());
             let (value, input, unread) = entry.read(
                 held.as_ref().ok().and_then(Option::as_ref),
                 content,
                 &state.players.roster,
             );
+            let accepted = unread.is_none();
             if let Some(why) = held.as_ref().err().map(Error::why).or(unread) {
                 storage
                     .notices
-                    .push(unreadable(&storage.backend, entry.slot(), &why));
+                    .push(unreadable(&storage.backend, &destination, &why));
             }
             storage.looked_at.insert(entry.slot().name());
             state.resources.install(value.as_ref(), false);
             storage.starting.insert(entry.slot().name().into(), input?);
             // A slot an earlier Thrum wrote is written again in today's layout by the first confirmed tick.
             let former = matches!(&held, Ok(Some(held)) if entry.is_former(held));
-            if former {
+            if accepted && former {
                 storage.again.insert(storage.observed.len());
             }
             storage.observed.push(
@@ -247,7 +262,7 @@ impl Setup {
 }
 
 /// Have the slot's contents kept when it is next written, and word the notice of it.
-fn unreadable(backend: &Backend, slot: Slot, why: &str) -> String {
+fn unreadable(backend: &Backend, slot: &Destination, why: &str) -> String {
     let kept = backend
         .keep_aside(slot, Aside::Unreadable)
         .map_or_else(String::new, |name| {
@@ -280,6 +295,7 @@ impl Storage {
     pub(super) fn hand_on(&self) -> Setup {
         Setup {
             backend: self.backend.clone(),
+            files: self.files.pending(self.writing.keys()),
             held: self
                 .slots
                 .bytes
@@ -313,13 +329,17 @@ impl Storage {
 
     /// Before a slot's first write, look at what it holds. `read` says why this game cannot use it.
     pub(super) fn look_at(&mut self, slot: Slot, read: impl FnOnce(&SlotBytes) -> Result) {
-        if slot.check().is_err() || !self.looked_at.insert(slot.name()) {
+        if self.looked_at.contains(slot.name()) {
             return;
         }
+        let Ok(destination) = self.files.claim(slot) else {
+            return;
+        };
+        self.looked_at.insert(slot.name());
         let held = self.slot_bytes(slot);
         if let Err(why) = held.and_then(|held| held.as_ref().map_or(Ok(()), read)) {
             self.notices
-                .push(unreadable(&self.backend, slot, &why.why()));
+                .push(unreadable(&self.backend, &destination, &why.why()));
         }
     }
 
@@ -344,14 +364,18 @@ impl Storage {
     #[cfg(feature = "multiplayer")]
     pub(crate) fn keep_bytes(&mut self, slot: Slot, bytes: Vec<u8>) {
         let bytes = SlotBytes(bytes);
-        self.backend.write(slot, &bytes);
+        let destination = match self.files.claim(slot) {
+            Ok(destination) => destination,
+            Err(error) => return self.fail(slot.name(), error.to_string()),
+        };
+        self.backend.write(&destination, &bytes);
         Arc::make_mut(&mut self.slots)
             .bytes
-            .insert(slot.name().into(), Arc::new(bytes));
+            .insert(slot.name().to_ascii_lowercase(), Arc::new(bytes));
     }
 
     pub(super) fn checkpoint(&self, slot: Slot) -> Result {
-        slot.check()?;
+        self.files.check(slot)?;
         if self
             .persisted
             .iter()
@@ -374,16 +398,18 @@ impl Storage {
             return false;
         }
         let result = bytes.and_then(|bytes| {
-            slot.check()?;
+            let destination = self.files.claim(slot)?;
             #[cfg(feature = "dev")]
-            self.keep_what_came_later(slot);
-            self.backend.write(slot, &bytes);
+            self.keep_what_came_later(&destination);
+            self.backend.write(&destination, &bytes);
             Ok(bytes)
         });
         let (status, success) = match result {
             Ok(bytes) => {
                 let slots = Arc::make_mut(&mut self.slots);
-                let before = slots.bytes.insert(slot.name().into(), Arc::new(bytes));
+                let before = slots
+                    .bytes
+                    .insert(slot.name().to_ascii_lowercase(), Arc::new(bytes));
                 if matches!(self.backend, Backend::Memory) {
                     let status = slots.status.get(slot.name()).cloned();
                     self.undo.push(Undo {
@@ -413,7 +439,8 @@ impl Storage {
 
     /// Take the results of the writes that ended.
     pub(super) fn poll(&mut self) {
-        for (slot, result) in self.backend.completed() {
+        for (stored, result) in self.backend.completed() {
+            let slot = self.files.receipt(stored);
             let pending = self.writing.remove(&slot);
             let status = match result {
                 Ok(()) => SaveStatus::Written {
@@ -432,6 +459,10 @@ impl Storage {
                     {
                         self.again.insert(index);
                     }
+                    self.notices.push(format!(
+                        "T0316: save slot \"{slot}\" could not be kept: {}.",
+                        failure.reason
+                    ));
                     SaveStatus::Failed(failure.reason)
                 }
             };
@@ -818,7 +849,7 @@ impl Storage {
     }
 
     /// Before a slot's first write after going back, keep what a later tick had saved in it.
-    fn keep_what_came_later(&mut self, slot: Slot) {
+    fn keep_what_came_later(&mut self, slot: &Destination) {
         self.play_on();
         if self.gone_back.take(slot.name())
             && let Some(kept) = self.backend.keep_aside(slot, Aside::Later)

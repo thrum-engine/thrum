@@ -2,6 +2,11 @@ pub(crate) mod kept;
 pub use kept::{Keep, Kept};
 #[cfg(all(thrum_play, target_arch = "wasm32"))]
 pub(crate) mod browser;
+#[cfg(any(
+    all(test, not(target_arch = "wasm32")),
+    all(thrum_play, target_arch = "wasm32")
+))]
+pub(crate) mod browser_keys;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod disk;
 pub(crate) mod file;
@@ -19,6 +24,8 @@ pub use crate::definition::save::{
 use crate::definition::save::{MAX_PAYLOAD, is_slot};
 pub use params::{Restored, Saving};
 
+mod destination;
+pub(crate) use destination::{Destination, SlotFiles, slot_key};
 mod receipt;
 pub(crate) use receipt::Aside;
 use receipt::WriteFailure;
@@ -42,7 +49,7 @@ impl Backend {
 
     /// Take one bounded snapshot when opening the session. A save folder may also
     /// contain backups, settings, and files belonging to another application.
-    pub(crate) fn load(&self, mut add: impl FnMut(&str, Result<SlotBytes>)) -> Result {
+    pub(crate) fn load(&self, mut add: impl FnMut(&str, &str, Result<SlotBytes>)) -> Result {
         match self {
             Self::Memory | Self::Replay => {
                 let _ = &mut add;
@@ -66,24 +73,27 @@ impl Backend {
                         Error::invalid(folder.display().to_string(), why.to_string())
                     })?;
                     let file = entry.file_name();
-                    let Some(name) = file
-                        .to_str()
-                        .and_then(|name| name.strip_suffix(".save"))
-                        .filter(|name| is_slot(name))
-                    else {
+                    let Some(stored) = file.to_str() else {
                         continue;
                     };
+                    let Some((name, extension)) = stored.rsplit_once('.') else {
+                        continue;
+                    };
+                    if !extension.eq_ignore_ascii_case("save") || !is_slot(name) {
+                        continue;
+                    }
                     if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
                         add(
                             name,
+                            stored,
                             Err(Error::invalid(name, "the slot is not a regular file")),
                         );
                         continue;
                     }
                     match disk.read(&entry.path(), MAX_PAYLOAD + HEADER_BYTES) {
-                        Ok(Some(bytes)) => add(name, Ok(SlotBytes(bytes))),
+                        Ok(Some(bytes)) => add(name, stored, Ok(SlotBytes(bytes))),
                         Ok(None) => {}
-                        Err(why) => add(name, Err(Error::invalid(name, why.to_string()))),
+                        Err(why) => add(name, stored, Err(Error::invalid(name, why.to_string()))),
                     }
                 }
             }
@@ -92,28 +102,30 @@ impl Backend {
     }
 
     /// Give a slot its next bytes. A native or browser write ends later, in `completed`.
-    pub(crate) fn write(&self, slot: Slot, bytes: &SlotBytes) {
-        let _ = (slot, bytes);
+    pub(crate) fn write(&self, slot: &Destination, bytes: &SlotBytes) {
+        let _ = (&slot.stored, bytes);
         match self {
             Self::Memory | Self::Replay => {}
             #[cfg(all(thrum_play, target_arch = "wasm32"))]
-            Self::Browser(browser) => browser.enqueue(slot, Some(bytes.clone())),
+            Self::Browser(browser) => browser.enqueue(&slot.stored, Some(bytes.clone())),
             #[cfg(not(target_arch = "wasm32"))]
-            Self::Native(folder, disk) => disk.write(file_of(folder, slot), bytes.0.as_slice()),
+            Self::Native(folder, disk) => {
+                disk.write(folder.join(slot.stored.as_ref()), bytes.0.as_slice());
+            }
         }
     }
 
     /// Keep what the slot holds now under another name when it is next written, and say which. A game with no
     /// storage of its own keeps nothing.
-    pub(crate) fn keep_aside(&self, slot: Slot, why: Aside) -> Option<String> {
+    pub(crate) fn keep_aside(&self, slot: &Destination, why: Aside) -> Option<String> {
         let _ = (slot, why);
         match self {
             Self::Memory | Self::Replay => None,
             #[cfg(all(thrum_play, target_arch = "wasm32"))]
-            Self::Browser(browser) => Some(browser.keep_aside(slot, why)),
+            Self::Browser(browser) => Some(browser.keep_aside(&slot.stored, why)),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Native(folder, disk) => Some(
-                disk.keep_aside(&file_of(folder, slot), why)
+                disk.keep_aside(&folder.join(slot.stored.as_ref()), why)
                     .display()
                     .to_string(),
             ),
@@ -146,9 +158,4 @@ impl Backend {
     pub(crate) const fn asynchronous(&self) -> bool {
         !matches!(self, Self::Memory | Self::Replay)
     }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn file_of(folder: &std::path::Path, slot: Slot) -> std::path::PathBuf {
-    folder.join(format!("{}.save", slot.name()))
 }

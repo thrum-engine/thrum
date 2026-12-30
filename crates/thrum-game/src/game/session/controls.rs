@@ -56,6 +56,22 @@ impl InputQueue {
         Delivery::Queued
     }
 
+    /// A rejected batch of local pause requests cannot fit on a retry either.
+    /// Drop only that batch. The recorded turn still belongs to this tick.
+    pub(in crate::game) fn check_pause_limit(&mut self, recorded: usize) -> crate::Result {
+        if self.inputs.pause.len().saturating_add(recorded) > TickInputs::MAX_PAUSES {
+            self.inputs.pause.clear();
+            return Err(crate::Error::invalid(
+                "pause",
+                format!(
+                    "at most {} requests fit in one tick",
+                    TickInputs::MAX_PAUSES
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     /// Retain the player's requests until a commit. Each attempt adds the
     /// turn's recorded commands and the screen's ready command to this copy.
     pub(in crate::game) fn stage_commands(&mut self) {
@@ -65,8 +81,9 @@ impl InputQueue {
     /// The roster and pause switch must see the combination during sampling.
     /// Keep the recorded part separate from requests the player can retry.
     #[cfg(feature = "dev")]
-    pub(in crate::game) fn add_turn(&mut self, input: &mut TickInputs) {
+    pub(in crate::game) fn add_turn(&mut self, input: &mut TickInputs) -> crate::Result {
         debug_assert!(self.turn.is_none());
+        self.check_pause_limit(input.pause.len())?;
         let pauses = self.inputs.pause.len();
         let roster = self.inputs.roster.len();
         self.inputs.pause.append(&mut input.pause);
@@ -77,6 +94,7 @@ impl InputQueue {
             roster: roster..self.inputs.roster.len(),
             replies: std::mem::take(&mut input.replies),
         });
+        Ok(())
     }
 
     /// Retire recorded replies by the same full player identity as live replies.

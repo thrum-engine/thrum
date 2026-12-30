@@ -305,8 +305,6 @@ impl TestGame {
     }
 
     pub(in crate::game) fn prepare_save_picture(&mut self) {
-        self.session.saves_mut().storage.poll();
-        self.report_notices();
         self.session
             .saves()
             .storage
@@ -355,9 +353,12 @@ impl TestGame {
         if self.stands_in_the_past() {
             return;
         }
-        if self.session.saves().storage.is_replay() {
+        if requests.is_empty() || self.session.saves().storage.is_replay() {
             return;
         }
+        // A fresh request for the same slot supersedes its unclaimed receipt.
+        // Settle completed writes first, including any failure from the last tick.
+        self.session.saves_mut().storage.poll();
         let tick = self.session.world().tick();
         let clock = self.save_tick();
         for request in requests {

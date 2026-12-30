@@ -385,28 +385,88 @@ fn one_sound_is_heard_by_itself_with_what_takes_from_it() -> Result {
     Ok(())
 }
 
+fn yard_in_a_storm(scene: &mut Scene, acoustics: Acoustics) {
+    const GROUND: Layer = Layer::new("ground");
+    scene.weather(Weather::storm());
+    scene.acoustics(acoustics);
+    scene.ground(Terrain::flat(64).on(GROUND));
+    scene.on_enter(|mut level: LevelMut3d<'_>| {
+        level.add_box(vec3(0, 3, 0), vec3(6, 0.2, 6), GROUND);
+        for side in [-3, 3] {
+            level.add_box(vec3(side, 1.5, 0), vec3(0.2, 3, 6), GROUND);
+            level.add_box(vec3(0, 1.5, side), vec3(6, 3, 0.2), GROUND);
+        }
+    });
+}
+
 /// Six seconds of a storm heard from here, in a yard with a hut that is open on no side.
 fn storm_heard(eye: [f32; 3], acoustics: Acoustics) -> Result<thrum::Heard> {
-    const GROUND: Layer = Layer::new("ground");
     let mut game = Game::new("Yard")
         .scene(move |scene: &mut Scene| {
-            scene.weather(Weather::storm());
-            scene.acoustics(acoustics.clone());
-            scene.ground(Terrain::flat(64).on(GROUND));
+            yard_in_a_storm(scene, acoustics.clone());
             let [x, y, z] = eye;
             scene.camera(Camera3d::looking_at(eye, [x, y, z - 1.0]));
-            scene.on_enter(|mut level: LevelMut3d<'_>| {
-                level.add_box(vec3(0, 3, 0), vec3(6, 0.2, 6), GROUND);
-                for side in [-3, 3] {
-                    level.add_box(vec3(side, 1.5, 0), vec3(0.2, 3, 6), GROUND);
-                    level.add_box(vec3(0, 1.5, side), vec3(6, 3, 0.2), GROUND);
-                }
-            });
         })
         .test()?;
     game.listen()?;
     game.step_for(seconds(6))?;
     Ok(game.heard())
+}
+
+#[test]
+fn the_rain_under_a_roof_leaves_with_its_listener() -> Result {
+    fn hear(game: &mut thrum::TestGame) -> Result<usize> {
+        game.step()?;
+        game.screen().advance(seconds(0.016))?;
+        Ok(game.screen().__listen(800).voiced_emitters)
+    }
+
+    // Every listener hears the ground. Exactly one listener is also under the roof.
+    for (inside, departing) in [(1, 1), (2, 2), (0, 0), (2, 1)] {
+        let mut game = Game::new("Three listeners")
+            .local_players(LocalPlayers::up_to(3))
+            .scene(move |scene: &mut Scene| {
+                yard_in_a_storm(scene, Acoustics::open());
+                scene.players().spawn(|| (Transform3d::at(0, 0, 0),));
+                scene.split(Split::per_player());
+                scene.camera(Camera3d::looking_at([20.0, 1.6, 20.0], [20.0, 1.6, 19.0]));
+                scene.each_frame(move |me: Me, mut camera: Screen<'_, Camera3d>| {
+                    let x = if me.player().index() == inside {
+                        0.0
+                    } else {
+                        20.0
+                    };
+                    *camera = Camera3d::looking_at([x, 1.6, x], [x, 1.6, x - 1.0]);
+                });
+            })
+            .test()?;
+        game.screen().__mix(Vec::new());
+        // Local devices create listeners. A roster entry alone doesn't create a screen.
+        game.screen().key(Key::D, true);
+        hear(&mut game)?;
+        for _ in 0..2 {
+            let pad = game.plug_in_pad();
+            for button in [Pad::START, Pad::SOUTH] {
+                game.pad(pad).press(button);
+                hear(&mut game)?;
+            }
+        }
+        let players: Vec<_> = game.players().iter().collect();
+        assert_eq!(players.len(), 3);
+        // Let the mix finish both rain loops.
+        for _ in 0..80 {
+            hear(&mut game)?;
+        }
+        assert_eq!(hear(&mut game)?, 4);
+        game.leave(players[departing]);
+        let remaining = 2 + usize::from(players[departing].index() != inside);
+        assert_eq!(
+            hear(&mut game)?,
+            remaining,
+            "inside {inside}, departing {departing}"
+        );
+    }
+    Ok(())
 }
 
 #[test]

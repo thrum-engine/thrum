@@ -140,6 +140,125 @@ fn an_unreadable_slot_is_told_once() {
 }
 
 #[test]
+fn progress_uses_the_original_filename_and_reports_the_authored_slot() -> Result {
+    let folder = Scratch::new("slot-spelling");
+    let path = file(folder.path(), "Records.SAVE");
+    std::fs::write(&path, bytes(&Records(40))).unwrap();
+    let mut game = game(folder.path());
+    assert_eq!(game.saved::<Records>()?.0, 40);
+    game.step()?;
+    wait_for_disk(&game.session.saves().storage);
+    game.session.saves_mut().storage.poll();
+    assert_eq!(game.save_status(RECORDS), SaveStatus::Written { at: 1 });
+    assert_eq!(game.slot::<Records>(RECORDS), Loaded::Ready(Records(41)));
+    assert_eq!(std::fs::read(path).unwrap(), bytes(&Records(41)));
+    assert_eq!(names(folder.path()), ["Records.SAVE", "run.save"]);
+    Ok(())
+}
+
+#[test]
+fn checkpoint_aliases_cannot_replace_the_first_spelling_or_prevent_its_retry() -> Result {
+    const OTHER: Slot = Slot::new("RUN");
+    fn keep(mut saves: Saving<'_>) {
+        saves.request::<Checkpoint>(RUN);
+        saves.request::<Checkpoint>(OTHER);
+    }
+    fn checkpoint() -> Checkpoint {
+        Checkpoint { wave: 7 }
+    }
+    let folder = Scratch::new("slot-alias");
+    let mut build = Game::new("Checkpoint")
+        .save(checkpoint)
+        .scene(|scene: &mut Scene| scene.rules(keep));
+    build.description.save_setup.backend = Backend::native(folder.path().to_owned());
+    let mut game = build.test()?;
+    for tick in 1..=2 {
+        game.step()?;
+        wait_for_disk(&game.session.saves().storage);
+        game.session.saves_mut().storage.poll();
+        assert_eq!(game.save_status(RUN), SaveStatus::Written { at: tick });
+        assert!(matches!(game.save_status(OTHER), SaveStatus::Failed(_)));
+        assert_eq!(names(folder.path()), ["run.save"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failed_checkpoint_retries_the_exact_discovered_filename() -> Result {
+    let folder = Scratch::new("slot-filename-retry");
+    let path = file(folder.path(), "Run.save");
+    let old = bytes(&Checkpoint { wave: 40 });
+    std::fs::write(&path, &old).unwrap();
+    let mut game = game(folder.path());
+    let temporary = folder
+        .path()
+        .join(format!(".Run.save-{}.tmp", std::process::id()));
+    std::fs::create_dir(&temporary).unwrap();
+    game.step()?;
+    wait_for_disk(&game.session.saves().storage);
+    game.session.saves_mut().storage.poll();
+    assert!(matches!(game.save_status(RUN), SaveStatus::Failed(_)));
+    assert_eq!(std::fs::read(&path).unwrap(), old);
+    assert_eq!(
+        game.slot::<Checkpoint>(RUN),
+        Loaded::Ready(Checkpoint { wave: 40 })
+    );
+    std::fs::remove_dir(&temporary).unwrap();
+    game.step()?;
+    wait_for_disk(&game.session.saves().storage);
+    game.session.saves_mut().storage.poll();
+    assert_eq!(game.save_status(RUN), SaveStatus::Written { at: 2 });
+    assert_eq!(std::fs::read(path).unwrap(), bytes(&Checkpoint { wave: 2 }));
+    assert_eq!(names(folder.path()), ["Run.save", "records.save"]);
+    Ok(())
+}
+
+#[test]
+fn ambiguous_directory_entries_refuse_both_spellings_before_a_write() {
+    // A case-sensitive volume and IndexedDB can both contain these two keys.
+    // Supply the same discovery events on a case-insensitive test volume.
+    let mut files = crate::save::SlotFiles::default();
+    files.discover("run", "run").unwrap();
+    assert!(files.discover("Run", "Run").is_err());
+    for name in [RUN, Slot::new("Run")] {
+        assert!(files.claim(name).is_err());
+    }
+    assert!(files.claim(RECORDS).is_ok());
+}
+
+#[test]
+fn a_first_write_and_its_receipt_keep_one_spelling_through_handoff() {
+    let mut files = crate::save::SlotFiles::default();
+    files.discover("RuN", "RuN.save").unwrap();
+    files.claim(RUN).unwrap();
+    let pending = [RUN.name().to_owned()];
+    let mut next = files.pending(pending.iter());
+    next.discover("RuN", "RuN.save").unwrap();
+    assert_eq!(next.receipt("RuN".into()), RUN.name());
+    assert!(next.claim(Slot::new("RuN")).is_err());
+    assert!(next.claim(RUN).is_ok());
+}
+
+#[test]
+fn a_former_header_does_not_replace_unreadable_progress() {
+    let folder = Scratch::new("former-refused");
+    let path = file(folder.path(), "best.save");
+    let mut broken = crate::save::tests::former(&Records(40)).0;
+    *broken.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, &broken).unwrap();
+    let mut game = Game::new("Former")
+        .saved::<Records>(Slot::new("best"))
+        .scene(|_: &mut Scene| {});
+    game.description.save_setup.backend = Backend::native(folder.path().to_owned());
+    let mut game = game.test().unwrap();
+    assert_eq!(game.saved::<Records>().unwrap().0, 0);
+    game.step().unwrap();
+    drop(game);
+    assert_eq!(names(folder.path()), ["best.save"]);
+    assert_eq!(std::fs::read(&path).unwrap(), broken);
+}
+
+#[test]
 fn a_slot_in_the_former_layout_is_read_and_written_again() {
     let folder = Scratch::new("former-slot");
     let path = file(folder.path(), "best.save");
@@ -263,6 +382,54 @@ fn a_game_with_slots_can_be_marked_and_sent_back() {
     );
 }
 
+#[cfg(feature = "sound")]
+#[test]
+fn a_write_seen_by_the_hearing_picture_waits_for_the_tick_report() -> Result {
+    let folder = Scratch::new("heard-save-failure");
+    let mut game = game(folder.path());
+    game.__listen_to(Vec::new())?;
+    let tmp = folder
+        .path()
+        .join(format!(".run.save-{}.tmp", std::process::id()));
+    std::fs::create_dir(&tmp).unwrap();
+    let store = &mut game.session.saves_mut().storage;
+    assert!(store.write(
+        RUN,
+        crate::save::SlotBytes::encode(&Checkpoint { wave: 7 }),
+        0
+    ));
+    let Backend::Native(_, disk) = &store.backend else {
+        unreachable!()
+    };
+    disk.wait();
+    std::fs::remove_dir(&tmp).unwrap();
+
+    // Put the first observation of this failure inside the hearing picture,
+    // without relying on the disk worker winning a race between two polls.
+    game.hear_tick()?;
+    assert!(matches!(game.save_status(RUN), SaveStatus::Failed(_)));
+    assert!(
+        !game
+            .screen()
+            .diagnostics()
+            .iter()
+            .any(|line| line.contains("run.save"))
+    );
+    let report = game.step_report()?;
+    assert_eq!(report.committed, 1);
+    let ours = |line: &&String| line.contains("run.save");
+    assert_eq!(report.output_warnings.iter().filter(ours).count(), 1);
+    assert_eq!(game.screen().diagnostics().iter().filter(ours).count(), 1);
+    assert!(
+        !game
+            .step_report()?
+            .output_warnings
+            .iter()
+            .any(|line| line.contains("run.save"))
+    );
+    Ok(())
+}
+
 #[test]
 fn the_picture_and_the_next_picture_read_the_published_slot_without_opening_it() -> Result {
     let folder = Scratch::new("cached-slot");
@@ -303,6 +470,89 @@ fn the_picture_and_the_next_picture_read_the_published_slot_without_opening_it()
     Ok(())
 }
 
+fn wait_for_disk(storage: &super::Storage) {
+    let Backend::Native(_, disk) = &storage.backend else {
+        unreachable!()
+    };
+    disk.wait();
+}
+
+#[test]
+fn a_new_checkpoint_reports_the_completed_failure_it_supersedes_once() -> Result {
+    let folder = Scratch::new("checkpoint-report");
+    let mut game = game(folder.path());
+    let tmp = folder
+        .path()
+        .join(format!(".run.save-{}.tmp", std::process::id()));
+    std::fs::create_dir(&tmp).unwrap();
+    let store = &mut game.session.saves_mut().storage;
+    assert!(store.write(
+        RUN,
+        crate::save::SlotBytes::encode(&Checkpoint { wave: 7 }),
+        0
+    ));
+    wait_for_disk(store);
+    std::fs::remove_dir(&tmp).unwrap();
+
+    // The first tick requests another checkpoint in the same slot.
+    let report = game.step_report()?;
+    assert_eq!(report.committed, 1);
+    assert_eq!(report.output_warnings.len(), 1);
+    let warning = &report.output_warnings[0];
+    assert!(warning.contains("run.save"), "{warning}");
+    assert_eq!(
+        game.screen()
+            .diagnostics()
+            .iter()
+            .filter(|line| *line == warning)
+            .count(),
+        1
+    );
+    wait_for_disk(&game.session.saves().storage);
+    assert_eq!(
+        std::fs::read(folder.join("run.save")).unwrap(),
+        bytes(&Checkpoint { wave: 1 })
+    );
+    assert_eq!(game.step_report()?.output_warnings, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_failed_progress_write_is_reported_once_and_retried_without_another_change() -> Result {
+    let folder = Scratch::new("progress-report");
+    let mut description = Game::new("Progress")
+        .saved::<Records>(RECORDS)
+        .scene(|scene: &mut Scene| scene.rules(|mut records: ResMut<'_, Records>| records.0 = 7));
+    description.description.save_setup.backend = Backend::native(folder.path().to_owned());
+    let mut game = description.test()?;
+    let tmp = folder
+        .path()
+        .join(format!(".records.save-{}.tmp", std::process::id()));
+    std::fs::create_dir(&tmp).unwrap();
+    let path = folder.join("records.save");
+
+    assert_eq!(game.step_report()?.output_warnings, Vec::<String>::new());
+    wait_for_disk(&game.session.saves().storage);
+    assert!(!path.exists());
+    std::fs::remove_dir(&tmp).unwrap();
+    let report = game.step_report()?;
+    assert_eq!(report.committed, 2);
+    assert_eq!(report.output_warnings.len(), 1);
+    let warning = &report.output_warnings[0];
+    let SaveStatus::Failed(why) = game.save_status(RECORDS) else {
+        panic!("failure stays visible while retrying");
+    };
+    assert!(
+        warning.contains("records.save") && warning.contains(&why),
+        "{warning}"
+    );
+    wait_for_disk(&game.session.saves().storage);
+    assert_eq!(std::fs::read(path).unwrap(), bytes(&Records(7)));
+    assert_eq!(game.step_report()?.output_warnings, Vec::<String>::new());
+    assert_eq!(game.save_status(RECORDS), SaveStatus::Written { at: 2 });
+    Ok(())
+}
+
 #[test]
 fn failed_successor_keeps_the_last_durable_checkpoint_even_before_poll() {
     use crate::save::SlotBytes;
@@ -310,12 +560,6 @@ fn failed_successor_keeps_the_last_durable_checkpoint_even_before_poll() {
     let folder = Scratch::new("durable-before-poll");
     let mut game = game(folder.path());
     let store = &mut game.session.saves_mut().storage;
-    let wait = |storage: &super::Storage| {
-        let Backend::Native(_, disk) = &storage.backend else {
-            unreachable!()
-        };
-        disk.wait();
-    };
     let path = folder.path().join("run.save");
     let tmp = folder
         .path()
@@ -326,7 +570,7 @@ fn failed_successor_keeps_the_last_durable_checkpoint_even_before_poll() {
             SlotBytes::encode(&Checkpoint { wave }),
             u64::from(wave)
         ));
-        wait(storage);
+        wait_for_disk(storage);
     };
     write(store, 1);
     store.poll();
