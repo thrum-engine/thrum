@@ -1,4 +1,4 @@
-use super::Sounding;
+use super::sounding::Sounding;
 
 /// Fraction of the core exchanged for ambient air per metre of travel.
 pub(super) fn entrainment(radius: f64) -> f64 {

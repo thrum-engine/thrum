@@ -1,4 +1,5 @@
 //! GPU weather products. The game supplies the field's type data and committed state.
+mod attribution;
 mod error;
 mod field_overlay;
 mod ground;

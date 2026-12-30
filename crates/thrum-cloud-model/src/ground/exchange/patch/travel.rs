@@ -1,7 +1,7 @@
 //! Conservative translation along a row of cells. Reconstruct the
 //! transported quantities, never temperature or liquid after equilibrium.
 
-use super::Mix;
+use super::super::phase::Mix;
 
 pub(super) const EDGE: usize = 16;
 pub(super) const COUNT: usize = EDGE * EDGE;

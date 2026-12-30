@@ -1,6 +1,10 @@
 //! Air shed by the shower. In the translating frame a disconnected
 //! fragment falls behind even when the wind at the ground is still.
-use super::{Ascent, Condensate, Parcel, smooth};
+use super::{
+    ascent::Ascent,
+    parcel::{Condensate, Parcel},
+};
+use crate::smooth;
 
 /// Inputs to the finite release schedule of one shower.
 pub(super) struct Shower<'a> {

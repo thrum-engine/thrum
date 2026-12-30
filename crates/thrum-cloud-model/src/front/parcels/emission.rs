@@ -1,6 +1,9 @@
 //! One cell at the sampled weather time, with its shared parcel destination.
-use super::{Cell, Condensate, Parcel};
-use crate::front::Ascent;
+use crate::front::{
+    ascent::Ascent,
+    cell::Cell,
+    parcel::{Condensate, Parcel},
+};
 
 pub(super) struct Emission<'a> {
     pub(super) cell: &'a Cell,

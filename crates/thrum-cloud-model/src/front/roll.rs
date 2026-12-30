@@ -1,8 +1,12 @@
 //! Closed-form travel around the head of the cold current. The labels of
 //! the active parcels depend only on the sounding and the committed time.
 //! No integration buffer is lost when the observer cuts or seeks.
-use super::{Condensate, Parcel, smooth};
-use super::{ascent::entrainment, sounding::METRES_PER_K};
+use super::{
+    ascent::entrainment,
+    parcel::{Condensate, Parcel},
+    sounding::METRES_PER_K,
+};
+use crate::smooth;
 use std::f64::consts::{FRAC_PI_4, TAU};
 
 const SAMPLES: u32 = 6;

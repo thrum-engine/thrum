@@ -7,7 +7,7 @@
 //! more each [`MARCH_TICKS`] ticks, in [`MARCH_ARMS`] order.
 
 /// Ticks each arm holds.
-pub(crate) const TICKS: u64 = 60;
+const TICKS: u64 = 60;
 
 /// One source switched off, or none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub(crate) enum CostArm {
 }
 
 /// The cycle the knob runs, by `(tick / TICKS) % ARMS.len()`.
-pub(crate) const ARMS: [CostArm; 9] = [
+const ARMS: [CostArm; 9] = [
     CostArm::Production,
     CostArm::NoLandRays,
     CostArm::NoResolve,
@@ -46,7 +46,7 @@ pub(crate) const ARMS: [CostArm; 9] = [
 ];
 
 /// Ticks each march arm holds.
-pub(crate) const MARCH_TICKS: u64 = 120;
+const MARCH_TICKS: u64 = 120;
 
 /// The view march's sources, each arm after the formation arm removing one
 /// more than the last. The trace reads the arm's word from the fourth volume
@@ -69,7 +69,7 @@ pub(crate) enum MarchArm {
 }
 
 /// The cycle the knob's value 3 runs, by `(tick / MARCH_TICKS) % len`.
-pub(crate) const MARCH_ARMS: [MarchArm; 6] = [
+const MARCH_ARMS: [MarchArm; 6] = [
     MarchArm::Production,
     MarchArm::FormationBounds,
     MarchArm::ConstantLighting,

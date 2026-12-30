@@ -4,6 +4,7 @@ use super::{
     pass::{COMPOSE, FIELD, TRACE, compose_pipeline, declaration, transport_textures},
     profile::{SkyProfile, Stops},
 };
+use crate::attribution::{CostArm, MarchArm};
 use crate::{Error, WeatherMap};
 use crate::{
     ground::{
@@ -393,8 +394,8 @@ impl Layer {
                 field_pipeline,
                 field_overlay: crate::FieldOverlay::Off,
                 trace_groups,
-                cost_arm: (crate::shade::CostArm::Production, false),
-                march_arm: crate::shade::MarchArm::Production,
+                cost_arm: (CostArm::Production, false),
+                march_arm: MarchArm::Production,
                 billow_detail: super::BillowDetail::Enabled,
                 resize_bindings,
                 compose_group,

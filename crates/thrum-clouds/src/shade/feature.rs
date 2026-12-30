@@ -1,9 +1,11 @@
 //! Scene contribution for the chosen weather, from preparation through submission.
 use super::{
-    CloudView, CostArm, MarchArm, PublishedWeather, Shade, WeatherVolumeReadback, preparation,
-    quality::ATTRIBUTION,
+    CloudView, PublishedWeather, Shade, WeatherVolumeReadback, preparation, quality::ATTRIBUTION,
 };
-use crate::Error;
+use crate::{
+    Error,
+    attribution::{CostArm, MarchArm},
+};
 use std::sync::Arc;
 use thrum_render::contribution::FeatureCameras as _;
 #[cfg(not(target_arch = "wasm32"))]

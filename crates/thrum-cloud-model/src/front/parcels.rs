@@ -4,11 +4,13 @@ mod precipitation;
 mod rain;
 mod thermal;
 
-use super::lifetime::{
-    FADE, ICE_DEPTH, ICE_TRAVEL, RAIN_DELAY, RAIN_DEPTH, RAIN_RANGE, SHOWER_TAIL, rain_source,
+use super::{
+    cell::Cell,
+    ice::IceSpread,
+    lifetime::{FADE, ICE_DEPTH, ICE_TRAVEL},
+    parcel::{Condensate, Parcel},
 };
-use super::{Cell, Condensate, Parcel, smooth};
-use crate::Parameters;
+use crate::{Parameters, smooth};
 use emission::Emission;
 
 /// One feeder, two rolling lanes with scud, three thermal trains with their margins,
@@ -158,7 +160,7 @@ impl Emission<'_> {
             radii: [width, half, 0.85 * width],
             incline: [0.0; 2],
             descent: [0.0; 3],
-            spread: Some(super::IceSpread {
+            spread: Some(IceSpread {
                 travel,
                 area_ratio: area(youngest) / end,
                 dilution,
@@ -172,6 +174,7 @@ impl Emission<'_> {
 #[cfg(test)]
 mod tests {
     use super::Condensate;
+    use crate::front::lifetime::{RAIN_DEPTH, SHOWER_TAIL};
     use crate::{ColdPool, Front, Parameters, Sounding};
 
     pub(super) fn active() -> (Front, Parameters) {
@@ -205,7 +208,7 @@ mod tests {
     #[test]
     fn saturated_air_uses_layer_mean_shear_and_drains_with_the_shower() {
         let (front, _) = active();
-        let transit = super::RAIN_DEPTH / Front::RAIN_FALL_SPEED;
+        let transit = RAIN_DEPTH / Front::RAIN_FALL_SPEED;
         let mut cell = front
             .cells
             .iter()
@@ -227,9 +230,9 @@ mod tests {
             out
         };
         let base = cell.ascent.base;
-        let onset = cell.ascent.time_at(base + super::RAIN_DEPTH).unwrap();
+        let onset = cell.ascent.time_at(base + RAIN_DEPTH).unwrap();
         assert_eq!(sample(&cell, onset), []);
-        let end = cell.supply + super::SHOWER_TAIL;
+        let end = cell.supply + SHOWER_TAIL;
         let full = sample(&cell, end - transit);
         let cloud = &full[0];
         let rain = &full[1];
@@ -261,7 +264,7 @@ mod tests {
         }
         // A shower lasting less than one transit still has a source.
         cell.supply = onset + 10.0;
-        let brief = sample(&cell, cell.supply + super::SHOWER_TAIL - 25.0);
+        let brief = sample(&cell, cell.supply + SHOWER_TAIL - 25.0);
         assert_eq!(brief[0].phase, Condensate::Cloud);
         assert!(brief[0].concentration > 0.0 && brief[0].concentration < half.concentration);
         assert_eq!(brief[1].phase, Condensate::Rain);

@@ -1,11 +1,13 @@
 //! Airborne precipitation in the rising cloud. Its lowest point
 //! is cloud base. The subcloud shaft alone falls to the datum.
-use super::{
-    Cell, Condensate, Emission, FADE, Parcel, RAIN_DELAY, RAIN_DEPTH, RAIN_RANGE, SHOWER_TAIL,
-    rain_source,
+use super::emission::Emission;
+use crate::front::{
+    ascent::entrainment,
+    cell::Cell,
+    lifetime::{FADE, RAIN_DELAY, RAIN_DEPTH, RAIN_RANGE, SHOWER_TAIL, rain_source},
+    moisture::converted,
+    parcel::{self, Condensate, Parcel},
 };
-use crate::front::parcel;
-use crate::front::{ascent::entrainment, moisture::converted};
 
 pub(super) const LAYERS: usize = 2;
 

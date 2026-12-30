@@ -1,4 +1,5 @@
 //! Visible transport, recorded after the scene's opaque and celestial passes.
+use crate::attribution::{CostArm, MarchArm};
 use crate::noise::{DETAIL_PERIOD, SHAPE_PERIOD};
 use crate::noise_product::PreparedNoise;
 use crate::{Error, WeatherMap};
@@ -147,9 +148,9 @@ pub(crate) struct Layer {
     field_overlay: crate::FieldOverlay,
     trace_groups: trace_group::TraceGroups,
     /// The attribution arm, and whether land is traced every frame instead of being kept.
-    cost_arm: (crate::shade::CostArm, bool),
+    cost_arm: (CostArm, bool),
     /// The march attribution's arm; production otherwise.
-    march_arm: crate::shade::MarchArm,
+    march_arm: MarchArm,
     billow_detail: BillowDetail,
     resize_bindings: trace_group::ResizeBindings,
     compose_group: wgpu::BindGroup,
@@ -389,13 +390,13 @@ impl Layer {
 
     /// Select the diagnostic cost-attribution arm for the next upload and trace.
     /// With `before`, land is traced in every frame instead of being kept.
-    pub(crate) fn set_cost_arm(&mut self, arm: crate::shade::CostArm, before: bool) -> &mut Self {
+    pub(crate) fn set_cost_arm(&mut self, arm: CostArm, before: bool) -> &mut Self {
         self.cost_arm = (arm, before);
         self
     }
 
     /// Select the diagnostic march-attribution arm for the next upload.
-    pub(crate) fn set_march_arm(&mut self, arm: crate::shade::MarchArm) -> &mut Self {
+    pub(crate) fn set_march_arm(&mut self, arm: MarchArm) -> &mut Self {
         self.march_arm = arm;
         self
     }

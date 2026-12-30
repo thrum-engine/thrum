@@ -1,7 +1,7 @@
 //! Cirrus at the top of a sheared air column. Crystals formed at
 //! different times reach different heights, lagging behind their heads.
-use super::{Sounding, smooth};
-use crate::{Error, State, lattice::lattice_random};
+use super::sounding::Sounding;
+use crate::{Error, State, lattice::lattice_random, smooth};
 use std::sync::Arc;
 
 const SIDE: u32 = 32;

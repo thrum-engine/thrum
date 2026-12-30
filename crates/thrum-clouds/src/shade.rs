@@ -13,7 +13,6 @@ use thrum_render::{
     contribution::{QualityKnob, QualitySettings},
 };
 
-mod attribution;
 mod controls;
 mod feature;
 mod graph;
@@ -25,7 +24,6 @@ mod resources;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use attribution::{CostArm, MarchArm};
 #[cfg(target_arch = "wasm32")]
 pub use observation::{CloudSubmission, VolumeSubmission};
 

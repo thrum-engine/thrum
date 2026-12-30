@@ -1,7 +1,12 @@
 //! Successive buoyant heads from one updraft. Use the age of air in the
 //! column, so cuts and seeks need neither a stepper nor a list of births.
-use super::{Condensate, Emission, FADE, Parcel, smooth};
-use crate::front::{Ascent, ascent::entrainment};
+use super::emission::Emission;
+use crate::front::{
+    ascent::{Ascent, entrainment},
+    lifetime::FADE,
+    parcel::{Condensate, Parcel},
+};
+use crate::smooth;
 use std::f64::consts::PI;
 
 mod vortex;

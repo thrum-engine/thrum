@@ -2,6 +2,7 @@
 //! streamlines follow a bell ridge. The upper disturbance retains
 //! the first vertical mode of a trapped wave.
 use super::grid::{Deck, Patches};
+use crate::front::sounding::Sounding;
 use crate::{State, smooth};
 
 /// A finite moist airstream crossing a ridge. Terrain and air distances
@@ -42,7 +43,7 @@ impl Ridge {
         source: &Patches,
         deck: &mut Deck,
         state: &State,
-        air: super::super::Sounding,
+        air: Sounding,
         upper: Option<RidgeLayer>,
     ) {
         let [nx, nz] = self.across;

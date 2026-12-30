@@ -1,5 +1,5 @@
 //! A feeder, its secondary updrafts, leading roll and released outflow.
-use super::{Ascent, outflow, roll};
+use super::{ascent::Ascent, outflow, roll};
 
 pub(super) const CELLS: usize = 11;
 

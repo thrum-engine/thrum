@@ -6,7 +6,7 @@ mod grid;
 mod ridge;
 mod rolls;
 
-use super::Sounding;
+use super::sounding::Sounding;
 use crate::{Error, State, smooth};
 pub use boundary::{Inversion, Marine};
 pub use grid::Deck;

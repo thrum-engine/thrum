@@ -1,10 +1,13 @@
 //! Cloud carried out of the sides of each updraft. Integrate the age
 //! distribution at the query time, with no simulation history to replay.
-use super::{Cell, Condensate, Emission, FADE, Parcel, RAIN_DEPTH, SHOWER_TAIL, smooth};
+use super::emission::Emission;
 use crate::front::{
-    Ascent,
-    ascent::{entrainment, wind_lag},
+    ascent::{Ascent, entrainment, wind_lag},
+    cell::Cell,
+    lifetime::{FADE, RAIN_DEPTH, SHOWER_TAIL},
+    parcel::{Condensate, Parcel},
 };
+use crate::smooth;
 
 pub(super) const LAYERS: u32 = 4;
 

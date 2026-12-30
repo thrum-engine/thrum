@@ -1,5 +1,6 @@
 //! Air-frame bins and packed density for distant heaped clouds.
 use super::{
+    cell_shapes::CellShapes,
     geometry,
     keys::Keys,
     layout::{FAR_HEADER_WORDS, VIEW_FIXED_WORDS},
@@ -75,7 +76,7 @@ impl Far {
                 offsets[0]
             } else {
                 // Plumes have no spheres to keep.
-                let shapes = &mut super::CellShapes::default();
+                let shapes = &mut CellShapes::default();
                 geometry::append(
                     &mut self.words,
                     self.capacity,

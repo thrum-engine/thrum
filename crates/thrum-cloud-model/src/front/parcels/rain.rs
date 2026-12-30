@@ -1,9 +1,12 @@
 //! A prescribed shower and its saturated feeder. Reconstruct the air
 //! that is still in the layer from the ascent history at this epoch.
-use super::{
-    Cell, Condensate, Emission, Parcel, RAIN_DELAY, RAIN_DEPTH, SHOWER_TAIL, rain_source, smooth,
+use super::emission::Emission;
+use crate::front::{
+    cell::Cell,
+    lifetime::{RAIN_DELAY, RAIN_DEPTH, SHOWER_TAIL, rain_source},
+    parcel::{self, Condensate, Parcel},
 };
-use crate::front::parcel;
+use crate::smooth;
 
 const RESIDENCE: f64 = RAIN_DEPTH / parcel::RAIN_FALL_SPEED;
 const HALF_WIDTH: f64 = 1.12;

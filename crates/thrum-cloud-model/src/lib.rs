@@ -37,7 +37,11 @@ pub fn heaped_form_sources() -> [&'static str; 9] {
         include_str!("field/billow.rs"),
         include_str!("field/tower.rs"),
         include_str!("field/puff/column.rs"),
-        concat!(include_str!("noise.rs"), include_str!("noise/texels.rs"),),
+        concat!(
+            include_str!("noise.rs"),
+            include_str!("noise/sample.rs"),
+            include_str!("noise/texels.rs"),
+        ),
         concat!(
             include_str!("state.rs"),
             include_str!("state/parameters.rs"),

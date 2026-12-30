@@ -1,7 +1,11 @@
 //! A shallow convective layer carried by the air on both sides of the line.
 //! Its thermals turn over independently of the mechanically lifted storm.
-use super::{Condensate, Parcel, Sounding, random, smooth};
-use crate::{Error, State};
+use super::{
+    cell::random,
+    parcel::{Condensate, Parcel},
+    sounding::Sounding,
+};
+use crate::{Error, State, smooth};
 
 const LANES: u32 = 11;
 // The shallowest layer has 12,288 / (2.1 × 200) sites per side.

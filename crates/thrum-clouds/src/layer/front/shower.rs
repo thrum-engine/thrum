@@ -1,6 +1,6 @@
 //! Open-air detail of the sampled shaft. No persistent particles and no
 //! rain receipts. The wind integral and the shaft both come from the tick.
-use super::{Front, State};
+use thrum_cloud_model::{Front, State};
 use thrum_render::contribution::EffectTime;
 
 // Extinction per metre at full concentration for both the shaft and its

@@ -1,5 +1,5 @@
 //! Material and support of one airborne constituent.
-use super::IceSpread;
+use super::ice::IceSpread;
 use crate::smooth;
 
 pub(super) const CLOUD_WATER: f64 = 0.0002;
