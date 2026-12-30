@@ -35,11 +35,13 @@ fixtures and generated includes in the owning crate. Expose data another crate n
 
 | Change | Find the owner |
 |---|---|
-| A data identity, save migration or derive | [The data contract](../../../crates/thrum-game/src/data.rs), `thrum-derive` and [the SDK identities](../../../crates/thrum-game/src/ids.rs). Test an existing recording. |
+| A data identity, save migration or derive | [The data contract](../../../crates/thrum-game/src/data.rs), `thrum-derive` and [the SDK identities](../../../crates/thrum-game/src/ids.rs). Replay an existing recording and [open a previous checkpoint](../../../crates/thrum-game/tests/save_compat.rs). |
 | A rule, dirty column or rewind | [Simulation](../../../crates/thrum-core/src/sim) owns storage, publication and history. The [simulation checks](../../../scripts/sim2d_profile.py) also cover 2D and 3D physics, land, navigation and NPCs. |
 | An asset, GPU product or shader | Keep the format in `thrum-asset`, sheet and effect parsing in `thrum-schema`, authoring in `thrum-cook`, residency in `thrum-asset-gpu` and CPU shader inspection in `thrum-shader-check`. The renderer's `synthetic` module draws production scenes. |
 | A new window or browser behaviour | Start with [HostApp](../../../crates/thrum-app/src/host.rs) and the [submission lease](../../../crates/thrum-app/src/ios_lease.rs). Keep platform policy out of rules. |
+| A live control | [The screen](../../../crates/thrum-game/src/frame/input.rs) identifies whose devices can speak. [Linked controls](../../../crates/thrum-game/src/game/dev/actions.rs) apply edits to that sample. [Reload](../../../crates/thrum-game/src/game/dev/holds.rs) restores a hold when the tool attaches. |
 | A game-facing change | Keep `Game::run` and `Game::test` in the same `thrum-game` crate. Exercise the public SDK in `examples/starter`, `examples/stones` or `examples/lighthouse`. `tests/v1-game` holds frozen fixtures. |
+| An edit to a running game | [Follow the edit](references/system-diagnosis.md#trace-an-edit-through-a-reload) from the files Rust reads to the [edition](../../../crates/thrum-cli/src/launch/changes.rs) and the [writes the game confirmed](../../../crates/thrum-cli/src/launch/live/receipt.rs). |
 | A CLI change | Follow the command in `thrum-cli` through the [precompiled sets](../../../crates/thrum-engine/engine.rs) and [profile checks](../../../scripts/cargo_profiles.py). The CLI and headless simulation must build without a renderer. |
 
 ## Guard the change

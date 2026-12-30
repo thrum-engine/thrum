@@ -18,7 +18,7 @@ behind them.
 | `crates/thrum-review/src/sequence.rs`, `compare.rs` | What each kind of recording may claim, and how two takes line up |
 | `crates/thrum-cli/src/mcp/experiment/` | Recording: steps a turn, reads the world and keeps the take |
 | `crates/thrum-cli/src/review/` | `thrum takes`, replay, restore, capture on the clock, sending a play, and the local review page |
-| `crates/thrum-game/src/game/recording/live/` | What a running game remembers of its play, and going back in it |
+| `crates/thrum-game/src/game/recording/live.rs` | What a running game remembers of its play, and going back in it |
 | `crates/thrum-cli/src/mcp/experiment/moment.rs`, `tools_page/keep.rs` | Keeping what was just played, and starting a game at a marker |
 | `crates/thrum-game/src/game/recording/sent.rs` | What a play that is sent says of itself, and handing it over at its end |
 | `crates/thrum-playtest/`, `crates/thrum-cli/src/playtest/` | [Headless trials](#headless-trials) |
@@ -115,7 +115,7 @@ settings, and every variant plays the same seeds.
 
 | Where | What it does |
 |---|---|
-| `crates/thrum-game/src/game/playtest.rs`, `playtest/worker.rs` | What a scenario may say, and the loop that plays one inside the game's own program |
+| `crates/thrum-game/src/game/host/playtest.rs`, `playtest/worker.rs` | What a scenario may say, and the loop that plays one inside the game's own program |
 | `crates/thrum-cli/src/playtest/` | Builds the game's rules into a windowless **worker**, reads the command, and records and pictures the seeds chosen |
 | `crates/thrum-playtest/` | The lines the two exchange, the processes, and the report with its statistics. It knows no game type |
 
@@ -156,7 +156,7 @@ to return, a Thrum world does by being put back.
 | Where | What it does |
 |---|---|
 | `crates/thrum-playtest/src/explore/` | The archive of places, which to try next, the graph of steps, what is kept for the next search, and running a search again past a tick that ends the program |
-| `crates/thrum-game/src/game/playtest/explore/` | The hands, the eyes and the verdicts: `hands` works the declared actions, `sight` reads the player's place and the game's words, `ground` looks for places to stand, `verdict` and `since` say what is wrong |
+| `crates/thrum-game/src/game/host/playtest/explore/` | The hands, the eyes and the verdicts: `hands` works the declared actions, `sight` reads the player's place and the game's words, `ground` looks for places to stand, `verdict` and `since` say what is wrong |
 | `crates/thrum-cli/src/playtest/explore.rs`, `found.rs`, `map.rs` | The command, the report and the picture |
 
 - **A place is where the player is and what the game says.** The cell is about as wide as the player. The game's **words**

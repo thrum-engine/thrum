@@ -116,8 +116,9 @@ generation and lifetime. Keep an unsubmitted picture out of temporal history.
 
 ## Examples
 
-`examples/starter` is the first 3D scene written on the engine crates, and `examples/skylark` a whole 2D game on the public
-SDK. `tests/v1-game`, `tests/water` and `tests/lighting` are where the renderer is tested on whole pictures. The
+`examples/starter` builds a 3D courtyard through the public SDK. Its program and tests start from the same `game()`.
+`examples/skylark` is a whole 2D game on that SDK. `tests/v1-game`, `tests/water` and `tests/lighting` exercise the
+renderer on whole pictures. The
 folders ending in `-run` drive a simulation without a window, for the checks on each target.
 
 **`tests/v1-game` is not the V1 game.** It is test content that is kept from changing, so that a changed picture means a
@@ -125,7 +126,8 @@ changed engine. The game lives in the games repository, and no engine crate or e
 
 `site/` is [the website](../../site/README.md): its pages, the scripts that build and serve it, and in `site/games` three
 games that no check of the engine builds. After a change to the public SDK run `thrum check --cook` in each.
-`python3 scripts/game_gate.py v1-game` builds a copy of the game against this checkout and leaves both trees as they were
+If you have the games repository, `python3 scripts/game_gate.py v1-game test` builds and tests a copy against this
+checkout. It leaves the game untouched and writes its record in `tmp/game-gate/`
 ([where it looks for the game](GATE-TIME/DESIGN.md#games-outside-the-repository)).
 
 ## Where two modules meet

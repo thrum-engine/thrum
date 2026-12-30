@@ -18,47 +18,43 @@ rewind and an input trace are each the same rules run again over the same input.
 
 ## Shape
 
-| Where | What it holds |
-|---|---|
-| `crates/thrum-game/src/game.rs` | `Game` (the description), `boot`, and `TestGame`, the running game |
-| `crates/thrum-game/src/scene/program.rs` | `Program`: every scene compiled to one flat, ordered list of steps |
-| `crates/thrum-game/src/runtime.rs` | `State`, `Authority` and `Candidate`: the SDK's part of the world and the tentative tick |
-| `crates/thrum-game/src/rule/` | Parameters, their declared access, queries and random draws |
-| `crates/thrum-game/src/input/`, `player.rs` | Action maps, commands, offers, seats and the roster |
-| `crates/thrum-game/src/frame/`, `frame.rs` | What frame functions take: cameras, looks, shapes, interface, pad and touch |
-| `crates/thrum-game/src/game/play/` | The live shells and `hosted.rs`, which joins a game to the engine's frame host |
-| `crates/thrum-game/src/game/{recording,reload,restart,save,multiplayer}` | Recordings, reload, scene re-entry, saves and matches |
-| `crates/thrum-derive/` | Derives, and the digest of the rule sources taken when the game compiles |
-| `crates/thrum-cli/` | The rules check, launch and reload, the tools page, the agent link and export |
+The SDK lives in one crate. Start at its [ownership map](../ARCHITECTURE.md) and follow a value to the code
+that can change it. Paths below are relative to `crates/thrum-game/src/`.
 
-**The description becomes a program once.** `Game::boot` compiles prefabs, then content, then scenes into a `Program`,
-and gives it to `thrum-core`'s `GameRuntime`. Nothing about the schedule changes after that, so every startup refusal
-can be found by `thrum check` without a window.
+| Where | Responsibility |
+|---|---|
+| [game/host/description.rs](../../../crates/thrum-game/src/game/host/description.rs) | The authored `Game` and the declarations that determine which SDK to ship |
+| [game/host/compile.rs](../../../crates/thrum-game/src/game/host/compile.rs) | Check the game, compile its schedules and choose which columns to publish |
+| [game/definition.rs](../../../crates/thrum-game/src/game/definition.rs) | One shared `Arc<GameDefinition>` with content, settings and scene plans |
+| [run.rs](../../../crates/thrum-game/src/run.rs) | Each `WorldRun` and its simulation history |
+| [game/session.rs](../../../crates/thrum-game/src/game/session.rs) | `RunSession` decides whose input to admit and which results may leave the game |
+| [presentation.rs](../../../crates/thrum-game/src/presentation.rs) | `Presentation` draws a published pair for each local viewer |
+| [game/play/hosted/live.rs](../../../crates/thrum-game/src/game/play/hosted/live.rs) | `LiveHost` connects the game to devices, rendering and live tools |
+| [game/host/handle.rs](../../../crates/thrum-game/src/game/host/handle.rs) | `TestGame` directs those owners through the same calls used by a running game |
+
+**Compile once, then start independent worlds.** `Game::compile` returns the shared definition and the data for
+one launch. The scene plan in `definition/program.rs` fixes rule order. `execution/program.rs` runs it with the
+current world's state. A trial can start another world without sharing a candidate tick, an input queue or a camera.
 
 **Nothing a maker writes is ignored without a word.** Each thing that would come to nothing is answered by the first of
-these that can see it. `scene/check.rs` refuses at boot what no game means, such as a phase its scene never declares or
-a setting of the other kind of scene. `scene/check/unread.rs` lists what is right in some games, such as an event nobody
-hears yet, and `thrum check` prints it as notes. `game/idle.rs` says once, in the log of a game being made and in a test
+these that can see it. `game/host/scene/check.rs` refuses at boot what no game means, such as a phase its scene never declares or
+a setting of the other kind of scene. `game/host/scene/check/unread.rs` lists what is right in some games, such as an event nobody
+hears yet, and `thrum check` prints it as notes. `game/session/idle.rs` says once, in the log of a game being made and in a test
 screen's `diagnostics`, what only the running world shows, such as an entity or a level that no picture draws. A player's copy
 looks for none of it.
 
-**There is one running game type.** `TestGame` is what a test steps, what the shells host (`RunningGame` in
-`game/play/hosted.rs`, or a match around one) and what a match host with no window runs. A test therefore exercises the
-code a player runs. Don't add a second runtime for a special case; add an entry to `boot`.
-
-**Who owns what:**
-
-| State | Owner | In the digest |
+| What changes | Owner | Digest rule |
 |---|---|---|
-| Components, entity slots, the undo history | `thrum-core`'s world | Yes |
-| Resources, scene, phase and clocks, pause, offers, roster, family tree, seed, level recipe, action maps | `State` in `runtime.rs` | Yes |
-| Commands, events, spawns and edits of the tick being run | `Candidate`, copied into `Authority` only on commit | No |
-| Cameras, `Screen<T>`, interface, music, local settings, bindings | `ScreenState` in `frame.rs` | Never |
-| Which save slot is being written, and its result | The game's save storage in `game/save.rs` | No |
-| The window, device and pace of frames | The shell, through `thrum-app` and `thrum-render` | No |
+| Component rows, handle generations, free slots | The column world inside `WorldRun` | Include future slot selection even after the last live row is gone |
+| Resources, scenes and clocks, offers, roster, hierarchy, randomness, levels and action maps | `AuthorityState` in `runtime/state.rs` | Encode the committed groups in historical order |
+| Writes within one attempt | `Candidate` in `runtime/candidate.rs` | A refused attempt leaves no change to the committed digest |
+| Admitted input, replay cursor, confirmations and pending saves | `RunSession` | Only effects on authoritative values can change the world digest |
+| Cameras, `Screen<T>`, interface and feedback | A `ViewerScreen` in `Presentation` | Keep each viewer's history outside the digest |
+| Window, device and picture pacing | `LiveHost`, `thrum-app` and `thrum-render` | Keep device choices outside the digest |
 
-Anything a rule can read must be in the first two rows. A cache kept elsewhere must be rebuildable from them, or a
-rewind, a late joiner and a reload each see a different game.
+Rule decisions depend on admitted input, the compiled definition and authoritative state. A cache must give
+the same answers after reconstruction on a rewind, a late join and a reload. The undo log restores previous
+values. Two games at the same endpoint can agree on the digest with different amounts of retained history.
 
 ### A tick
 
@@ -79,9 +75,10 @@ run next in written order. Expiry, at most one scene or phase transition, and de
 
 ### A frame
 
-`game/play/hosted.rs` is the only join with the renderer. Its `World` advances the clock and steps the game. Its
-`Source` turns the committed publication page into rows. `picture` runs the scene's frame functions over the exact pair
-of ticks being drawn, then adds their shapes, bursts, lights and interface.
+The host gives `FrameDriver` the submitted viewer state and an immutable publication. It can draw all
+the viewers while a rules worker owns the live world. Each viewer samples held controls for this picture.
+The host gathers requests by player identity after the viewer has returned its input. Use the publication
+page for source identity and the game's own clock for animation. A pause can advance only the first.
 
 - **What a picture asks for takes effect only when it was submitted.** `commit_submission` applies interface layout,
   pauses, camera damping and burst lifetimes for the submission the host accepted. A dropped picture changes nothing, so
@@ -92,20 +89,17 @@ of ticks being drawn, then adds their shapes, bursts, lights and interface.
 
 ### What has to change together
 
-The compiler finds only some of these.
-
-- **A field of `State`:** its hand-written `clone_from` and `StateEncode` in `runtime.rs`, and `write_image` and
-  `read_image` in `runtime/image.rs`. If a control function can see it, also the copy and `same_bits` in
-  `multiplayer/prediction.rs`. A field missing from the digest lets two machines part unnoticed; one missing from the
-  image is lost by a late joiner and a reload. Encode a new field only when it is used, so old recordings keep their
-  digests.
-- **A kind of input:** `TickInputs` in `player.rs`, `start_tick`, `Input` in `game/recording.rs` with a default for
-  older files, a wire tag in `input/frame/session.rs`, `commit_session_input` in `game/multiplayer.rs`, and the clearing
-  at the end of `TestGame::step`. Whether a paused game admits it is asked three times: in `start_tick`, in `execute`,
-  and in `World::advance` in `hosted.rs`.
-- **A look on an entity:** the columns `boot` and `register_picture_columns` publish in `game.rs`, and its dirt in
-  `extraction.rs`. Without the second it is drawn once and never updates.
-- **Anything that changes what a tick means:** `multiplayer/identity.rs`.
+- When changing a state group, follow it from [the state declaration](../../../crates/thrum-game/src/runtime/state.rs)
+  through the exhaustive bindings in [the codecs](../../../crates/thrum-game/src/runtime/image.rs). Check
+  `clone_from`, digest order, image read and write, restore and any controller projection in
+  `game/multiplayer/prediction.rs`. Compare old bytes, the restored value and the next tick.
+- For new input, update `run/input.rs`, `game/host/admission.rs` and `run/dispatch.rs` together. Follow the
+  recording in `game/recording.rs` and the wire in `input/frame/session.rs` to `commit_session_input`
+  in `game/host/matches.rs`. Try a paused turn, a refused turn followed by a retry and a delayed confirmation.
+- For a visible component, register the column in `game/host/compile.rs`. Check the first publication,
+  a change, removal and reuse on all eyes. A patch must still work when the previous page was skipped.
+- For a rule identity change, follow `game/host/matches/identity.rs`. The two peers must refuse an
+  incompatible world before admitting any player input.
 
 ## Rules that replay everywhere
 
@@ -258,14 +252,14 @@ layout without a new version is refused. Slots from before that rule carry `Save
 
 A match sends input. World state crosses only as an image, when a machine joins or returns, or when its digest shows
 that it has parted from the host and SESSION repairs it. The host admits everyone's input and every machine runs the
-same rules. `game/multiplayer/world.rs` adapts the running game to `thrum-network`'s session, which owns the protocol,
+same rules. `game/host/matches/world.rs` adapts the running game to `thrum-network`'s session, which owns the protocol,
 the clocks and up to sixteen seats ([SESSION](../SESSION/DESIGN.md)).
 
-**The first image must be the same game.** `multiplayer/identity.rs` hashes the engine builds, the rule sources, the
+**The first image must be the same game.** `game/host/matches/identity.rs` hashes the engine builds, the rule sources, the
 schedule and its access, action maps, content, prefabs, scenes and save layouts. A different identity is refused at the
 join.
 
-**A small world is played ahead whole.** `multiplayer/ahead.rs` measures what a tick costs this machine and hands it to
+**A small world is played ahead whole.** `game/host/matches/ahead.rs` measures what a tick costs this machine and hands it to
 SESSION, which [decides](../SESSION/DESIGN.md#the-world-played-ahead). It times the rows of ticks that are stepped
 again, for that is what a wrong guess costs. Before there has been a row, half of a lone tick stands for it. That is
 hopeful: on a busy Mac a tick in a row took from half to three times as long as a lone one, and in the middle the same.
@@ -322,12 +316,12 @@ player, rule and position (`prediction/emissions.rs`), so the confirmed one does
 A game that names a match service hosts and joins by code (`multiplayer/service.rs`), and
 [MATCH-HOSTING](../MATCH-HOSTING/DESIGN.md) owns that service. The request runs away from the frame loop
 (`courier.rs`). The service's address is not part of the identity, and no rule can see it. A host started by the service
-keeps a launch contract (`live/contract.rs`): it binds where it was told, prints its ticket first, keeps saves only in
+keeps a launch contract (`game/host/matches/live/contract.rs`): it binds where it was told, prints its ticket first, keeps saves only in
 memory, and ends when it stands empty or runs too long. A game with no service joins by a ticket. Chrome can join and
 cannot host.
 
 Before a match starts, the solo world is kept as an image. Leaving restores it, with the saved resources and
-profile as they were last written in the match (`live/screen.rs`).
+profile as they were last written in the match (`game/host/matches/live/screen.rs`).
 
 ## Input and the screen
 
@@ -368,10 +362,11 @@ mix](../AUDIO/DESIGN.md) only what changed. A rule asks for a sound by sending a
 
 ## 3D scenes
 
-- **A 3D scene is the same game.** Rules, input, saves, replay and the interface do not know the difference. One scene
-  that names a `Camera3d` (`frame/camera3d.rs`) makes the whole game 3D: `is_3d` in `game.rs` picks the engine's
-  3D frame host instead of the sprite one when the game is prepared, and never again. A reload that would
-  change it is refused (`T0216`).
+- **A 3D scene is the same game.** Rules, input, saves, replay and the interface work in either dimension.
+  Renderer selection uses the scene declarations in `game/host/scene/definition.rs`. Web export also checks
+  the types required to compile the entire game in `game/host/description.rs`. A 2D game can declare a
+  terrain recipe without ever drawing it. Such a game needs the spatial SDK even before loading that recipe.
+  A live reload that would change the renderer is refused (`T0216`).
 - **The seam is the publication page.** Rules write `Transform3d`, and a rule may change a `Model`: a built-in shape or
   one made from a few numbers, in a colour, a pattern or a picture. Both columns are published at commit, the transform
   with its previous value. `register_picture_columns` names them for both worlds a game can run: its own, and the one a match hands a
@@ -388,8 +383,9 @@ mix](../AUDIO/DESIGN.md) only what changed. A rule asks for a sound by sending a
   Each row brings its pose at the page's previous tick as well as at its last one, as a sprite's does, so it blends
   over that one tick however many a picture covers. A teleport gives the row a new life, so nothing blends or smears
   across it.
-- **A made shape is its numbers.** `frame/model/shape.rs` keeps each different shape once for as long as the program
-  runs, and a `Model` holds the place. A save and another machine get the numbers. `hosted/made.rs` builds its mesh for
+- **A made shape travels with its model.** `definition/model/shape.rs` keeps the shape in an `Arc`.
+  A clone shares its immutable geometry. The last owner releases it. A save and a peer receive the numbers.
+  `hosted/made.rs` builds its mesh for
   how large it is in the picture. The meshes stand on a shelf of the scene's arena (`MeshRows::with_shelf`), which
   says at once whether one fits, and whose newcomers are whole in the next picture. One that nothing shows gives
   its room to another, and when all are shown every shape is drawn plainer. The patterns are worked out where a
@@ -414,7 +410,7 @@ mix](../AUDIO/DESIGN.md) only what changed. A rule asks for a sound by sending a
 - **The camera belongs to the screen.** `Solids::frame` gives the view and the sky's Sun that the last picture's frame
   functions left. No rule reads either.
 - **Collision is the engine's.** `space3d.rs` and `level3d.rs` put [SIM-3D](../SIM-3D/DESIGN.md)'s portable queries and
-  its walking move behind `Space3d`, `Level3d` and `Move3d`. A level is a recipe in `State`, and its collision is built
+  its walking move behind `Space3d`, `Level3d` and `Move3d`. A level is a recipe in `EnvironmentState`, and its collision is built
   from the recipe. What a model's file says of its shape, and what a level file holds, comes from
   [the table beside the game's code](../CONTENT-LOOP/DESIGN.md#what-the-rules-know-of-the-files).
 
@@ -489,7 +485,7 @@ and calls them.
 
 `thrum mcp` starts a game with no window, in a Mac window or in Chrome, or attaches to one already running (`mcp.rs`).
 Its game starts paused and moves only when stepped, so an agent's pictures do not depend on how fast it thinks. The
-hold is the game's own pause switch, but the screen is not shown it (`ScreenState::tool_hold`), so the game's `Pause`
+hold is the game's own pause switch, but the screen is not shown it (`ViewerScreen::tool_hold`), so the game's `Pause`
 means the same as for a player. A recording keeps `tool_hold` beside each commit, so a trace draws the same screen.
 
 - **An answer is about what was submitted.** `reload` returns after the game has drawn the new generation, so the next

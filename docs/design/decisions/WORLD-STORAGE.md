@@ -32,11 +32,13 @@ far more than the tick itself.
 **Threads are an option, and the answer never depends on them.** An SDK game's rules run one after another, and each sees
 what the last one wrote (`new_published_with_rule_boundaries` in `runtime.rs`). Only the rows inside one rule's `par_each`
 spread over native workers. A game on `thrum-core` alone can also run systems together, in waves worked out from what each
-declares. A browser runs everything on the calling thread. `ExecutionMode::RayonForced` is for tests: it splits what
-`Rayon` leaves whole, and both must commit what `Serial` does (`crates/thrum-core/tests/g2s_chunked_kernel.rs`). So merge
+declares. A browser runs everything on the calling thread. `ExecutionMode::Rayon` and `RayonForced` select policies
+for the engine's crew (`runtime/crew.rs`). The forced mode tests work the ordinary mode leaves whole. Both must
+commit what `Serial` does (`crates/thrum-core/tests/g2s_chunked_kernel.rs`). So merge
 results in a stable order, and never add up floats in the order that workers finish.
 
-- A `par_each` under 128 rows stays on the caller in every mode (`runtime/scoped_workers.rs`). A test of threads needs more.
+- A `par_each` under 128 rows stays on the caller in every mode (`Executor::for_each_query_chunk` in `runtime.rs`).
+  A test of threads needs at least 128 rows and more than one hand.
 - Splitting page capture never won a measurement, so asking for Rayon does not turn it on (`PARALLEL_CAPTURE_CROSSOVER` in
   `runtime.rs`).
 - An SDK game's neighbouring rules do not run side by side, even when they touch different components. In a game made for it,

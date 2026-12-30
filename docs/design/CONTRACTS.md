@@ -36,8 +36,8 @@ The network admits ordered input to the match, while the session owns save and r
   - `StableId` (128 bits) names an authored or lasting thing. `ActorId` and `PeerId` name who controls and who is
     connected.
   - `Handle` is a world epoch, a slot and a 64-bit generation. It names something only in the world that made it. A slot
-    whose generation runs out is retired, not wrapped (`sim/registered_world.rs`), so an old handle can never name a new
-    entity.
+    whose generation runs out retires permanently in [the column world](../../crates/thrum-core/src/sim/column_world.rs).
+    An old handle can never name a new entity.
   - `WorldEpoch` is new for every constructed world, and the host supplies it.
   - Content is named by its BLAKE3-256 hash (`thrum-asset/src/hash.rs`). A rule set is named by `RuleSetIdentity`, which
     includes a fingerprint of the compiler and the shipped sources and is the same on every target (`thrum-build-id`).
@@ -207,10 +207,13 @@ The network admits ordered input to the match, while the session owns save and r
 - **A lost device is replaced, not repaired.** Each device has a generation (`capabilities/device.rs`). The shell opens
   a new one, uploads again from the same store and installs a complete replacement, while the world, the controls and
   the chosen content carry on (`runtime/device.rs`).
-- **The records Rust and WGSL share** are in `abi.rs` and `records.rs`, revision 2: `MaterialRecord` is 96 bytes,
-  `InstanceRecord` 192 and `ViewRecord` 240. A material field lives in four places: `abi.rs`, the struct in
-  `synthetic.wgsl`, the copy in `thrum-asset-gpu/src/records.rs`, and `draw.rs` beside it, which fills it for cooked
-  models. `tests/wgsl_records.rs` in both crates compares sizes and offsets, and cannot see a value left unfilled.
+- **The records Rust and WGSL share** use revision 2. In [the renderer ABI](../../crates/thrum-render/src/abi.rs),
+  `MaterialRecord` is 96 bytes, `InstanceRecord` 192 and `ViewRecord` 240. A material field has one
+  [shader declaration](../../crates/thrum-render/src/records/material.wgsl). Match it in the renderer and in
+  [the cooked record](../../crates/thrum-asset-gpu/src/records.rs). Check both the
+  [ordinary placement](../../crates/thrum-asset-gpu/src/draw.rs) and [per-model](../../crates/thrum-asset-gpu/src/draw/model.rs)
+  writers. `tests/wgsl_records.rs` in both crates compares sizes and offsets. Check a distinctive value through
+  each writer as well, since layout checks alone cannot tell when a writer leaves a field empty.
 - **Logical identity survives packing.** An instance's `ids[0]` is its `LogicalPartId` for ownership,
   motion and picking. A compacted draw row can move. In `ids[3]` the low 23 bits are the motion
   generation, with zero inactive. The next eight select the audience. Bit 31 identifies the canonical
@@ -232,7 +235,8 @@ The network admits ordered input to the match, while the session owns save and r
   Reset history when a camera misses the frame it would need as its predecessor.
 - **An authored camera has a name.** `View3d` declares the camera, extent and cadence for a monitor
   or mirror. The material names the view. Keep this identity separate from the local seat and from
-  a transient reflection request.
+  a transient reflection request. A continuously updated monitor must leave a turn for a slower
+  camera when both are due. Pick the submitted pane before interpreting the local pixel.
 - **Depth is reversed.** `Depth32Float`, cleared to 0, nearer is greater. Scene colour is `Rgba16Float`
   (`thrum-render/src/render_config.rs`).
 - **Motion is where the pixel was, minus where it is,** in render pixels from the top left, without jitter
@@ -250,7 +254,8 @@ The network admits ordered input to the match, while the session owns save and r
   adds a private upscaler. A 2D scene runs at output size without one.
 - **A transient reflection has a declared slot.** Its request (`features/views.rs`)
   lasts for one recording, cannot exceed the slot's size, sits on the vertical through the main camera and keeps no
-  history.
+  history. Cull from the reflected eye. A player can see their own body in water even when the
+  first-person camera omits it. Material inputs, clip coverage and depth must agree on every visible pixel.
 - **Exposure is worked out on the GPU and stays there** (`synthetic/exposure.wgsl`). It is fixed, or metered from the
   light falling on level ground: `EV100 = log2(0.4 × lux) − compensation`, clamped, with gain `2^−EV100 / 1.2`. An
   optional low-light key leaves dim scenes darker than that. Colour is stored multiplied by a storage scale, so readers

@@ -61,6 +61,7 @@ Against an unrounded reference, 1,435 of 16,384 glowing pixels with an independe
 levels in rain. Taking six bits from each coordinate of the material normal reduced that count to two. The dry control
 then changed by up to three levels. Keep the two 16-bit coordinates. The wet error remains.
 
-The limit of 255 counts admitted programs. On the same Mac under load, none of 36 fresh pipelines met 10 ms. The median
-was 222 ms including assembly, module creation and pipeline creation. Module creation alone took a median 3.18 ms.
+The limit of 255 counts admitted programs. On the same Mac under load, all 36 first builds with new shader constants
+on a prepared device exceeded 10 ms. The test kept the Metal cache. Assembly, module creation and pipeline creation
+together took a median 222 ms. Module creation alone took a median 3.18 ms.
 On the third run with the same sources 24 of 36 finished within 10 ms.

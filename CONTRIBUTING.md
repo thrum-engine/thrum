@@ -5,16 +5,17 @@ compiler for `./dev` (or `./dev.ps1` on PowerShell), every script and every new 
 `./dev compiler` says which it is and whether the tools agree. `./dev compiler 1.101.0` moves them all: it copies that
 compiler if this computer has it under another name, and else downloads it.
 
-**Run Cargo as `./dev cargo <command>`**, for example `./dev cargo test -p thrum-render`. It has the compiler the checks
+**Run Cargo as `./dev cargo <command>`**, for example `./dev cargo check -p thrum-render`. It has the compiler the checks
 use, and for the packages you name with `-p` the features that `./dev quick` builds with, so nothing is built twice. It
 builds incrementally. Each `./dev` start keeps that state under 8 GiB a checkout and removes what older builds left. To
-build a package with its own features alone, add `--release`, `--no-default-features` or `--profile dev`.
+build a package with its own features alone, add `--release` or `--no-default-features`. For the development profile
+use `--profile dev` with Cargo or `--cargo-profile dev` with nextest. Nextest’s `--profile` selects a test profile.
 
 **Once, on a clean clone:**
 ```sh
 ./dev compiler install
 rustup target add wasm32-unknown-unknown aarch64-apple-ios-sim x86_64-pc-windows-msvc
-cargo install --locked cargo-nextest   # requires 0.9.150+
+./dev cargo install --locked cargo-nextest   # requires 0.9.150+
 ./dev cargo fetch --locked
 ```
 *(`./dev check-mobile-core` also needs `aarch64-apple-ios` and `aarch64-linux-android`; `scripts/check_cross_target.sh` needs `aarch64-apple-ios` and `x86_64-unknown-linux-gnu`.)*
@@ -48,15 +49,37 @@ A command answers 0 for a pass, 1 for a failure and 75 for unjudged: the Mac was
 Run an unjudged tier again when the Mac is quieter.
 
 **Other checks:**
-- **One of the examples, playing:** `cargo play` in its folder, with `--web` for Chrome or `--offscreen` for no window. Saved
-  art, content, shaders and effects show in the running game. Saved Rust opens it again where it was.
-- **In Chrome:** `sh tests/v1-game/web/build.sh`, then `node scripts/check_v1_browser.mjs --case all --output tmp/browser-check`.
+- **One of the examples, playing:** Run `cargo play --offscreen` in its folder for unattended work. For interactive
+  play use `cargo play` or `cargo play --web` for Chrome. Follow [the window procedure](docs/CAPTURE.md#unattended-appkit-windows)
+  for tests that need a real Mac window. Saved art, content, shaders and effects show in the running game. Saved Rust
+  opens it again where it was.
+- **In Chrome:** Build the cooker and the proving page first. With Node 24 or newer and Chrome on the Mac, run
+  the checks against that page in a fresh output folder.
+
+  ```sh
+  ./dev cargo build --locked --offline -p thrum-cook --bin thrum-cook
+  sh tests/v1-game/web/build.sh --proving
+  python3 scripts/device_lock.py chrome -- node scripts/check_v1_browser.mjs \
+    --case all --web-root target/v1-game-web-proving --output tmp/browser-check
+  ```
+
 - **A game's rules:** `thrum check` in the game's folder.
-- **The SDK:** `python3 scripts/sdk_mcp.py <offscreen|mac-metal|chrome-webgpu>`, the same for a 3D scene with
-  [sdk_scene3d.py](scripts/sdk_scene3d.py) and [sdk_models.py](scripts/sdk_models.py) (whose props are
-  `scripts/model_props.py`), `python3 scripts/sdk_pick.py <offscreen|chrome-webgpu|person>`, which asks what the pixels of
-  two games are, `python3 scripts/sdk_match_build_identity.py`,
-  [sdk_recording.py](scripts/sdk_recording.py).
+- **The SDK:** `offscreen` runs without a window. Only `sdk_mcp.py` among the four below accepts `mac-metal`.
+  It opens a window and takes a display lease. Use it only for a requested [window test](docs/CAPTURE.md#unattended-appkit-windows).
+  `sdk_scene3d.py` and `sdk_models.py` test the installed tool. The models come from `scripts/model_props.py`.
+  `sdk_pick.py` uses `target/debug/thrum` to identify pixels in two games.
+
+  ```sh
+  ./dev cargo build --locked --offline -p thrum-cli
+  python3 scripts/device_lock.py gpu -- python3 scripts/sdk_mcp.py offscreen --output tmp/sdk/mcp
+  python3 scripts/device_lock.py gpu -- python3 scripts/sdk_scene3d.py offscreen --output tmp/sdk/scene
+  python3 scripts/device_lock.py gpu -- python3 scripts/sdk_models.py offscreen --output tmp/sdk/models
+  python3 scripts/device_lock.py gpu -- python3 scripts/sdk_pick.py offscreen --output tmp/sdk/pixels
+  ```
+
+  For `chrome-webgpu` use the `chrome` lock. `sdk_pick.py` uses both `gpu chrome` for its browser cases, including
+  `person`. For two collision builds use `python3 scripts/sdk_match_build_identity.py`. For a recording choose
+  `mac-to-chrome`, `dev-link` or `chrome-storage` in [sdk_recording.py](scripts/sdk_recording.py).
 - **Shadows against a finite Sun:** `python3 scripts/atmosphere_finite_disk.py`.
 
 ## Check a boundary
@@ -148,6 +171,8 @@ which grows to 20 GB: delete it when you are done. [The delivery design](docs/pl
 
 ## Join a branch
 
+This procedure is for maintainers with push access. Other contributors [send a pull request](#send-a-change).
+
 A branch that took a day needs more than `./dev check`, because two branches that each work can break each other. Have
 somebody who did not write it try to break it first. A fresh agent that gets the branch and its aim will do. Then:
 
@@ -225,8 +250,9 @@ says how to write a good one.
 
 ```sh
 ./dev cargo nextest run --locked --offline -p thrum-core --test it -E 'test(/^clock::/)'   # one file
-CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true THRUM_REQUIRE_GPU=1 \
-  ./dev cargo test --locked --offline --release -p v1-game --test it -- --ignored --exact exit_scene::<test>   # one long test
+CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true \
+  ./dev cargo test --locked --offline --release -p v1-game --test it -- \
+  --ignored --exact exit_scene::movers_keep_their_authored_loops_after_a_stepped_hour
 ```
 
 The `./dev` GPU commands, the pictures and paired timing take the GPU by themselves. The capture and weather scripts do

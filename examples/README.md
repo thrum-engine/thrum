@@ -27,13 +27,12 @@ engine](../README.md#work-on-the-engine). To make a game of your own, start from
   rain, thunderstorm, snow, freeze/melt, and continuous state transitions.
 - **[town](town)** Two hundred houses with a lamp at every gate, and what a scene costs when most of it is out of sight.
 
-## On the engine's own crates
+## Small 3D scenes on the SDK
 
-These use what the SDK does not reach yet ([how to write one](../docs/ENGINE-SCENES.md)). `./dev scene examples/<name>` opens
-one too, and cooks its art as you save it.
+From the repository root, `./dev scene examples/<name>` also runs these SDK games. To exercise a renderer or platform
+contract directly, start from an [engine scene](../docs/ENGINE-SCENES.md).
 
-- **[starter](starter)** The first scene written on the engine's own crates instead of the SDK: a ruin that reloads as you
-  edit it.
+- **[starter](starter)** A courtyard in afternoon sun. Change the elevation and watch the shadow of the doorway.
 - **[lighthouse](lighthouse)** An engine scene with a lamp of its own, sliders for the Sun and a camera that circles.
 - **[stones](stones)** An engine scene of cooked meshes: a stone circle at dawn.
 

@@ -39,7 +39,8 @@ it. The lease in `src/ios_lease.rs` settles who may touch it: a lock around the 
   layer while it is still attached. That is harmless.
 - **The section is short.** Encoding happens before it. Holding the lease for a whole frame would make every removal
   late.
-- **Work that a world tick submits asks for the same permission** (`TickPermission`), since it uses the same queue.
+- **Work that a world tick submits asks for the same permission** (`ForegroundLease` in `src/ios_lease.rs`),
+  since it uses the same queue.
 
 ## Leaving and returning
 

@@ -205,7 +205,7 @@ A world has room for what is put in it, a component can hold a name or a list, a
 - **Room costs the rules almost nothing:** 1.9 µs a tick with room for 256 entities and for 16,000 (25 December 2026).
 - **The host is what stands in the way.** It sizes its rows on the graphics chip from the declared capacity when a scene is
   prepared (`thrum-game/src/game/play/hosted/prepare.rs`), so a world that grows needs a larger set made without a late picture.
-  The capacity is also part of a match's identity (`game/multiplayer/identity.rs`), so two sides must grow alike.
+  The capacity is also part of a match's identity (`game/host/matches/identity.rs`), so two sides must grow alike.
 - **Done when** the templates and outside games lose their `max_entities` lines, 20,000 entities come one at a time with no late
   picture, and an inventory kept as a list goes through a save, a replay, a match and a live edit. No inexact number enters the
   world unseen, and a game that uses none of this digests as before.

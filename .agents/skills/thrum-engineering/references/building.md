@@ -31,7 +31,23 @@ program. Compiling just the library misses guest-only imports in either target.
 
 For a web feature, compare the [page sets](../../../../crates/thrum-cli/tests/fixtures/page-features.tsv)
 with [the CLI recipes](../../../../crates/thrum-engine/engine.rs) and check the matching wasm target.
-The indoor page includes `pinned-metal`. Enabling weather through that feature would ship clouds indoors.
+Trace [`page_needs`](../../../../crates/thrum-game/src/game/host/description.rs) through
+[`shipping_page`](../../../../crates/thrum-cli/src/export.rs) to `Fit::features`. With checked
+rules, woods and the cloud sea below an island fit the indoor set. Turning on overhead weather
+through `pinned-metal` would drag its renderer into every indoor game. A lake in a later mission
+needs water in the export. An unchecked level writer can require it too. Check the
+[missing-feature response](../../../../crates/thrum-game/src/game/play/hosted/outdoors.rs) and
+[late join](../../../../crates/thrum-game/tests/water3d.rs). A guest must draw the lake it receives
+without calling `pour`.
+
+Check what a change to the table alone selects for `./dev check`.
+
+```sh
+printf '%s\n' crates/thrum-cli/tests/fixtures/page-features.tsv | ./dev selection --paths
+```
+
+Look for `test_repo_check.py` in the script suites. Its [feature assertions](../../../../scripts/test_repo_check.py)
+must still catch a missing `pinned-metal` when the table and `Fit::features` agree on the wrong set.
 
 For a worked Rust example, copy a short section from the owner or its test. Start the block with `// From`
 and the repository path. If setup and the assertion live apart, show [two short excerpts](patterns.md#logic-without-a-device).
@@ -55,7 +71,7 @@ requested before play. The instrumentation itself costs time.
 
 Run `python3 scripts/repo_check.py --stage-budgets` on graph, binding or shader changes and
 `python3 scripts/repo_check.py --work-budgets` for simulation, saves, trials and uploads. Each group
-requires the named case to pass once. When a guard changes, run the three fixture suites in
+requires the named case to pass once. When a guard changes, run the guard suites in
 [the check workflow](../../../../.github/workflows/check.yml) and try both a refusal and a legal change.
 
 ## A feature is proven in a scene
@@ -69,7 +85,7 @@ path the evidence leaves open.
 Run `./dev quick` while editing. Run `./dev check-docs` for the book and local links, and
 `./dev slow book` to execute the examples. Use `./dev check-all` for the CPU matrix, and
 `./dev gpu-tests --changed` plus `./dev pictures` for changed rendering. Run the entire
-`./dev gpu-tests` suite when a shared binding, profile or lifetime changes.
+`./dev gpu-tests --workspace` suite when a shared binding, profile or lifetime changes.
 
 ## Capture
 

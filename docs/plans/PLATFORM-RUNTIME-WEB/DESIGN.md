@@ -103,7 +103,7 @@ frame. Presenting alone isn't enough: the first pictures can wait seconds for th
 
 **A pass that only clears has no usable time.** Chrome on Apple hardware writes no valid timestamps for it. A Sun shadow
 pass with no caster is therefore recorded as cleared, not timed. Reading its timestamps made whole frames look invalid
-and starved the governor (`crates/thrum-render/src/synthetic/frame_stats/tests/shadow_timing_feedback.rs`).
+and starved the governor (`crates/thrum-render/src/features/frame_timing/tests/shadow_timing_feedback.rs`).
 
 ## The release page
 

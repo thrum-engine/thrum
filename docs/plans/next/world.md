@@ -1,6 +1,8 @@
 # The world outside
 
-Weather, clouds, wind, lakes, rivers and woods are built: [the outdoors chapter](../../../book/outdoors.md) and [Hills with soils](../../../book/worlds.md#plant-a-wood) teach them. Part 1 is what those chapters will gain as the rest is. Part 2 is for the builder.
+[The outdoors chapter](../../../book/outdoors.md) covers weather, rain, wind, lakes and rivers, including changing the
+height of a lake. [Hills with soils](../../../book/worlds.md#plant-a-wood) teaches woods. This page keeps the design and
+its original slice plan. The boat example proposes a future SDK call.
 
 # Part 1. Rain and boats
 
@@ -8,7 +10,8 @@ An outdoor scene gains rain that falls, a lake that rises and a boat that rides 
 
 ## Keep out of the rain
 
-`level.open_sky(point)` says whether rain can fall at a place. Rain stops at a solid piece of the level, so a roof keeps a floor dry in the picture and in `open_sky`. An entity stops no rain.
+`level.open_sky(point)` checks for cover directly above the point. A solid piece of the level or the crown of a
+planted tree with a trunk can give cover. An entity cannot. Wind can also bring rain in from the side.
 
 ```rust
 use thrum::prelude::*;
@@ -31,7 +34,7 @@ The one wind also slants the rain, as it raises the waves on a lake and bends th
 
 ## Raise and drain a lake
 
-`level.set_height(lake, y)` moves a lake's surface, and it is cheap enough for every tick. The shore, the swimmers and `level.water` follow. The lake stops at the brim of its hollow and at its bottom. Keep the piece that `pour` returned: `flood.lake = Some(level.pour(Water::lake((0, 60))))`.
+`level.set_height(lake, y)` moves a lake's surface, and it is cheap enough for every tick. The shore, the swimmers and `level.water` follow. A height at or above the brim is refused. A height at or below the bottom dries the lake. Keep the piece that `pour` returned: `flood.lake = Some(level.pour(Water::lake((0, 60))))`.
 
 ```rust
 use thrum::prelude::*;
@@ -48,6 +51,8 @@ fn rise(mut level: LevelMut3d, mut flood: ResMut<Flood>, weather: Res<Weather>, 
 ```
 
 ## Ride the waves
+
+The proposed `ride_waves` call below is a design sketch. It is unavailable in the public SDK.
 
 ```rust
 use thrum::prelude::*;
@@ -70,11 +75,16 @@ The surface a rule reads is still, and waves are drawn on top of it, up to 0.3 m
 |---|---|---|
 | T0620 | `set_height` was given a piece that is not a lake | Keep the piece that `pour` returned for the lake |
 
-Not here yet: a sea, waterfalls, a pool in a floor, water of another colour, ground mist, puddles, thunder and snow.
+For current SDK limits, see [what is not built](../../../book/not-built.md).
 
 # Part 2. Build notes
 
-Paths and line numbers are those of commit `777a587cc`, with `crates/` left out. "Estimate" is mine and unmeasured. Nothing was run for this design. The kit3d, models3d and light3d branches were being built: what is said of them is how they stood on 23 December 2026.
+**Current code.** `FeaturePlace` in `thrum-render/src/contribution/list.rs` holds a named place in a `FeatureTable`.
+The host uses separate `weather` and `water` features in `thrum-game/src/game/play/hosted/outdoors.rs`. Its
+`outdoors/water.rs` passes the changed lake mask and absolute heights to `Map::set_lake_stages`. The survey stays
+in place, including through rewind. See [the shipping sets](deliver.md) for what a page compiles.
+
+**Original design.** Paths and line numbers below are those of commit `777a587cc`, with `crates/` left out. "Estimate" is mine and unmeasured. Nothing was run for this design. The kit3d, models3d and light3d branches were being built: what is said of them is how they stood on 23 December 2026.
 
 An outside valley (the owner's `valley-showcase`) wrote 1,730 lines to reach the engine's outdoors: `weather.rs` 320, `river.rs` 212, `scatter.rs` 647, `scatter_gpu.rs` 551. This replaces all but its ground mist, which waits for the roadmap's cloud stride item, and its grass and ferns.
 
@@ -152,11 +162,11 @@ Built in `thrum-game/src/weather.rs`. What the later slices need to know, and wh
 
 **Drawing.** All the water of a level is one `Chart` over the terrain's own lattice, with one `River` whose current is none in a lake. A basin for each lake and a chart for each river, joined at a source and a mouth, was the first design. One chart has no join at which the picture and the rule could differ, takes one short path of the surface shader and knows no limit of 16 bodies. A river that leaves the terrain ends there in a wall two cells thick that nothing draws. Foam loss is four tenths of `9,810 × depth × speed × slope` where the slope passes 1 in 25.
 
-`ScenePlace` in `thrum-render` is a named place in the list of contributions. The host puts the water there, takes it out or swaps it while the scene runs, and the clouds beside it are not made again.
+`FeaturePlace` in `thrum-render` is a named place in the list of contributions. The host puts the water there, takes it out or swaps it while the scene runs, and the clouds beside it are not made again.
 
-For slice 6:
+For slice 6 the design considered one body per moving lake or rewriting the chart texture. The implementation
+keeps one chart and sends the levels separately (`thrum-water-model/src/map/lakes.rs`).
 
-- **A moving lake.** `Map::set_stage` moves a whole body, and one chart is one body. Either the lakes that `set_height` was once called on become bodies of their own, or the host writes the levels of one lake into the chart's texture every tick it moves. Try the second first: it has no joins either.
 - **Waves follow the wind.** The spectrum is made for 16 m/s, and `set_wave_gains` lowers it in steps of 1/64 for the wind there is. Waves keep the bearing the scene started with.
 
 **Agreement.** `outdoors/water.rs` tests that the map that is drawn and the water that rules read are within 5 cm of one another at nine points in each cell, and that one is dry where the other is wet only in the last 10 cm of depth.
@@ -176,11 +186,12 @@ For slice 6:
 
 ## Host and engine
 
-- **One member at a time.** A `ScenePlace` swaps one contribution while the scene runs and prepares it alone. Submitted frames finish first, so the last picture stays up while the world runs on. `Draw3d` in [the feel design](feel.md) can use the same. A saved rule keeps the host, the sky and the water. When code that builds the scene changes, the host is made again with both.
+- **One member at a time.** A `FeaturePlace` swaps one contribution while the scene runs and prepares it alone. Submitted frames finish first, so the last picture stays up while the world runs on. `Draw3d` in [the feel design](feel.md) can use the same. A saved rule keeps the host, the sky and the water. When code that builds the scene changes, the host is made again with both.
 - `prepare3d` in `picture.rs` fixes what the scene's shaders read once for the game. If any scene has weather it sets `sky_overlay` and `sun_optical_depth`, and a scene without weather posts none and stays clear. Slice 5 adds `wetness` in the same place, with a provider that answers "dry" elsewhere. Wetness is one value for the scene.
 - **Rain** becomes a pass of its own, with a 256² height map of the solids within 64 m of the camera so that roofs stop it. Rings on the water stay with the water. A part that fails is detached and reported through the notice the host already has.
-- **The feature** `outdoors` holds the clouds and the water, eight crates in all. It is a feature and not a function that the linker drops, because every 2D game would compile them, and because a joiner receives water it never poured. It leaves the proving ground's cloud volumes out: they are 8 MB, and they are one game's content.
-- The rules half is always compiled. A 2D game's page grew by 24 KB as it is sent, and by 49 KB unpacked, which is little enough to leave it so.
+- The original design grouped the clouds and water under one feature and left out the proving ground's 8 MB
+  of cloud volumes. With the rules always compiled, a 2D game's page then grew by 24 KB as sent and 49 KB unpacked.
+  Those figures predate the separate `weather` and `water` features and the flat page profile.
 
 ## What it must not break
 
@@ -210,6 +221,8 @@ An M3 Max, and none of it quiet. [The clouds' cost](#weather) is above.
 **Target.** The page's valley at 1280 × 720: 60 frames a second on this Mac and never under 30, in Chrome too, as the roadmap asks of River Bend. The parts above do not add up to that yet. Keeping cloud shapes between frames and a cheaper cloud trace come first, and a thick wood close to the eye wants its leaves lit for less. The water is still to come under 5 ms at 1920 × 1080: two of the surface's six go to finding where each pixel's ray meets the waves, and most of the rest to the light under and over it. A game says how much of the water is drawn (`Look::water`), the same on every device, and the governor lowers what each device can't hold: resolution first, never below 67 %, then the clouds and the water ([the order](../../../book/light3d.md#when-a-device-cannot-keep-up)). How near a tree shows as its model goes down with the clouds. A water box over 64 MiB is drawn at twice the cell, and the host says so. Time each slice in three views: along the shore, into the wood, and up at the sky.
 
 ## Slices
+
+This was the order proposed for the work. See the [roadmap](../ROADMAP.md) for current progress.
 
 Slice 1, weather, clouds and wind, slice 2, a lake, slice 3, a river, and slice 4, trees, are built. Each of the rest lands alone, with its part of the page. A look review by somebody who did not build it closes slices 1, 3 and 4, in motion, at noon and low Sun. All three still wait for theirs: `examples/valley` has six views to judge the water in, and `examples/woods` five to judge a wood in.
 

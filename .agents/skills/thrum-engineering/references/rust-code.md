@@ -10,6 +10,10 @@ Private fields are visible to all descendants of their declaring module. A struc
 fields available throughout `game/`. Put the data beside its invariant in a child module. Expose only the operation
 the caller needs with `pub(super)` or `pub(in crate::game)`. Returning `&mut` to the whole owner defeats that boundary.
 
+Two immutable references can still disagree. Build an
+[`EntityInspection`](../../../../crates/thrum-game/src/game/dev/entities.rs) from one `WorldRun` so its
+bindings can only read that run's world. A watch keeps the stable identity and resolves a handle on each tick.
+
 Follow a call to the file containing its `impl`. Rust can find an inherent method in another module
 without a `use` at the call site. Check which values the decision needs. A 2D launch can refuse a camera
 effect from the request alone, before reading a world or opening a device. Bind every request field there
@@ -56,6 +60,19 @@ A new reader should work after the session is dropped. Keep that proof in the
 That rules out adding an exclusive borrow. The [presenter](../../../../crates/thrum-game/src/presentation/driver.rs)
 draws from those inputs. Keep the [test harness](../../../../crates/thrum-game/src/game/host/screen/harness.rs)
 separate so a test convenience cannot become a dependency of the drawing loop.
+
+Keep the same Rust type on both sides of a transfer. In [exchange_view](../../../../crates/thrum-render/src/synthetic/view_storage.rs)
+the active and parked eyes are both `ViewStorage`. A new field must be initialized in both constructors
+and then moves with the eye. Check scene identity and finish fallible work before the swap.
+
+```rust
+// From crates/thrum-render/src/synthetic/view_storage.rs
+if !Arc::ptr_eq(&self.mounted.world_owner, &next.world_owner) {
+    return Err(RenderError::GraphPassMismatch);
+}
+self.prepare_observer(next)?;
+swap(&mut self.mounted, next);
+```
 
 ## Compile once and launch separate worlds
 
@@ -133,8 +150,7 @@ the input twice. See [the session tests](../../../../crates/thrum-game/src/game/
 ## Suppressions
 
 Use `#[expect(lint, reason = "...")]` on the narrowest item. An unfulfilled expectation fails the check, which is how
-stale suppressions are found. `#[allow]` is rejected; three benches bypass that with `#![allow(unsafe_code)]`, which
-is not a pattern to copy.
+stale suppressions are found. The `lint-suppression` check rejects `#[allow]` in benches too.
 
 Don't keep inactive code compiling behind a `dead_code` expectation. Give it a consumer or delete it; Git keeps the
 history.

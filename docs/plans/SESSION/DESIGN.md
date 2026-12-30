@@ -83,7 +83,7 @@ the slot from it at once. A new link always has a new epoch, and nothing sent un
 A player who leaves closes the link as `Close::Left`, at any stage, and the host frees the seat at once. Every other
 close may be an accident, so the seat waits.
 
-The session never dials again by itself. In an SDK game `Guest::advance_with_link` (`game/multiplayer/live.rs`) does,
+The session never dials again by itself. In an SDK game `Guest::advance_with_link` (`game/host/matches/live.rs`) does,
 every half second, after a timeout, a transport failure, `Absent`, `Silent` or `Synchronization`. While it is returning
 it also asks again after being told the match is full, because the host may still count its old link. It stops 30
 seconds after the grace period, and the player reads why. Any other close is final.
@@ -102,7 +102,7 @@ seconds after the grace period, and the player reads why. Any other close is fin
   then cannot make two worlds differ.
 - **Everything a rule reads is in the world or in the rule set's identity.** A setting kept anywhere else lets a client
   accept an image and then drift. The identity comes from the sources, the compiler and the action wire at build time,
-  never from a version number a person must raise. The SDK's is in `crates/thrum-game/src/game/multiplayer/identity.rs`.
+  never from a version number a person must raise. The SDK's is in `crates/thrum-game/src/game/host/matches/identity.rs`.
 - **An image is taken whole or not at all.** `restore` checks every byte before it replaces anything, and a client that
   cannot use an image keeps the world it had and asks again.
 - **A whole packet is decoded and checked before any of it is used,** on both sides. One that breaks the protocol closes
@@ -110,7 +110,7 @@ seconds after the grace period, and the player reads why. Any other close is fin
 - **Every store has a limit, and each limit has one outcome.** The limits are `Settings`, which the host chooses and
   sends in the welcome. `Settings::valid` holds their ranges. Most count ticks. `Settings::at` makes each last as long
   at one tick rate as at another, and the counts on this page are the ones at 60 ticks a second. An SDK game sets only
-  its tick rate, grace and seats (`game/multiplayer/world.rs`, `host`). Its clients take `image_limit` from
+  its tick rate, grace and seats (`game/host/matches/world.rs`, `host`). Its clients take `image_limit` from
   `Settings::default()` and not from the welcome, so changing it for a host alone leaves the two sides unequal.
 - **Raise `PROTOCOL` in `session.rs` when any message changes.** Two builds that disagree about bytes must be refused at
   the hello. That includes a new `Refusal` or `EndReason`, since `client.rs` closes the link on a number it does not

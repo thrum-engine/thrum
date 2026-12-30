@@ -1039,19 +1039,18 @@ async def read(value):
         cases = cargo_cases.ISOLATED_TESTS
         found = set()
 
-        def sources(folder):
-            # Keep all *.rs names, including symlinks. Form the relative path once per directory.
-            for directory, children, files in os.walk(folder):
-                prefix = Path(directory).relative_to(root).as_posix()
-                yield from (f"{prefix}/{name}" for name in children + files if name.endswith(".rs"))
-
-        for package, target in {(case.package, case.directory) for case in cases}:
-            for path in sources(root / "crates" / package / target):
-                if rows := cargo_cases.for_changes([path]):
-                    text = (root / path).read_text()
-                    for row in rows:
-                        if "fn " + row.name.split("::")[-1] + "(" in text:
-                            found.add(row)
+        # A single changed path can select a case by exact name or by a declared folder.
+        # Test the real selector on those paths, keeping source and integration targets apart.
+        roots = tuple(f"crates/{case.package}/{case.directory}/" for case in cases)
+        paths = {path for case in cases for path in case.source_paths if path.startswith(roots)}
+        for folder in [path for path in paths if path.endswith("/")]:
+            paths.update(p.relative_to(root).as_posix() for p in (root / folder).rglob("*.rs"))
+        for path in paths:
+            if path.endswith(".rs") and (root / path).is_file():
+                text = (root / path).read_text()
+                for row in cargo_cases.for_changes([path]):
+                    if "fn " + row.name.split("::")[-1] + "(" in text:
+                        found.add(row)
         self.assertEqual(found, set(cases))
 
     def test_only_stays_static_and_quick_propagates_an_isolated_failure(self):

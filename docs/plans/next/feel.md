@@ -85,12 +85,12 @@ fn fire(shots: Events<Shot>, me: Me, mut camera: Screen<Camera3d>, mut shown: Sh
 ## What exists
 | Need | Today | Where |
 | --- | --- | --- |
-| Camera roll, near plane, `pitch`, `offset`, `shake` | Built. A shake is laid on after the frame functions; `ray` and `eye` come before it | `thrum-game/src/frame/camera3d.rs:69-130`, `:494`, `:578`, `:777`; `thrum-game/src/game/camera3d.rs:98-126` |
-| A model moved for one picture | A placed row is not blended between ticks, and its motion runs from the last submitted picture of the same slot and generation | `thrum-game/src/frame/model.rs:229-287`; `thrum-game/src/game/play/hosted/solids.rs:355-420`; `thrum-render/src/synthetic/scene/apply.rs` |
-| Children under their parent; glTF models and clips; lamps | Being built: `stood`; `ModelInstances`; `Light3d`, `ScreenLights3d::gather`, 64 shown unless `Look::lamps` says | `kit3d` `thrum-game/src/game/models.rs`; `models3d` `hosted/props.rs`; `light3d` `frame/light3d.rs` |
-| Exposure in stops | `meter_daylight(view, compensation_ev, darkest)`, to which the SDK gives the look's, the player's and the lens's | `thrum-app/src/device_picture.rs`; `solids.rs:462` |
-| Placed sound | The mixer has 3D places and an oriented listener | `thrum-audio/src/spatial.rs`, `handle.rs:590-740` |
-| Pause | Rules skip and `game_tick` stands still | `thrum-game/src/runtime.rs:567-583`; `thrum-game/src/scene/program.rs:1762-1865` |
+| Camera roll, near plane, `pitch`, `offset`, `shake` | Each viewer applies shake after its frame functions | `thrum-game/src/frame/camera3d.rs` and `thrum-game/src/presentation/driver/camera3d.rs` |
+| A model moved for one picture | The next motion sample uses the last submitted pose of the same logical part and generation | `thrum-game/src/frame/model.rs` and `game/play/hosted/solids.rs` |
+| Children, models, clips and lamps | The host gathers visible models and lights after dressing each viewer | `thrum-game/src/game/screen/models.rs`, `hosted/props.rs` and `frame/light3d.rs` |
+| Exposure in stops | Scene lighting, player compensation and the lens determine exposure | `thrum-app/src/device_picture.rs` |
+| Placed sound | Each listener has a position and an orientation | `thrum-audio/src/spatial.rs` |
+| Pause | Rule execution and the animation clock respect the pause while admitted ticks still commit | `thrum-game/src/run/dispatch.rs` and `thrum-game/src/execution/program.rs` |
 | A spot, and a held thing | `Showing::spot` answers a `Spot3d` once the view is final, with the way a held thing is squeezed towards the eye | `thrum-game/src/frame/spot.rs`, `held.rs` |
 | `Draw3d` | Settled on the CPU once the view is final, and drawn by one contribution, the last in the list | `thrum-game/src/frame/draw3d.rs`, `frame/particle/deep.rs`; `thrum-game/src/game/play/hosted/drawn3d.rs` |
 
@@ -122,13 +122,13 @@ They are instances in the list `models3d` writes each picture, or, for built-in 
 ## Wide puffs at half resolution
 4,096 wide puffs cost 24 ms of the GPU at 1920 by 1080 on an M3 Max, all of it in the pixels they cover. Draw what is wide on the screen at half the size in each direction, against the depth of the scene brought down with it, and lay it over the picture by its depth. Sparks and what is small stay at full size.
 ## Lens
-`Lens` is a screen value like `Sky` (`thrum-game/src/frame/lens.rs`). `scene.lens` puts it in the definition with a function that lends the shader text, which is why `Screen<Lens>` alone is refused. `Screen<Acoustics>` without `scene.acoustics` is refused in the same way, by the same code.
+`Lens` is a screen value like `Sky` (`thrum-game/src/definition/lens.rs`). `scene.lens` puts it in the definition with a function that lends the shader text, which is why `Screen<Lens>` alone is refused. `Screen<Acoustics>` without `scene.acoustics` is refused in the same way, by the same code.
 - `exposure` and `flash` go to `meter_daylight`'s compensation, which comes after the limits of the meter: each stop is a stop of the picture, to 12 either way. A flash falls straight to 0 in stops. Neither needs the lens shader.
 - `vignette`, `fringe`, `bend` and `grain` go into the display pass that already runs. The display text asks two functions for the scene at a point and for the film its colour lands on. `display/plain.wgsl` says them for a picture without a lens and `display/lens.wgsl` for one with. The lens has a pipeline of its own beside the plain one, with a filtering sampler and a 32-byte uniform. A picture whose four parts are 0 is drawn by the plain one.
 - The bend is River Gun's `(1 + b·r²)/(1 + b)` about the middle, with `r` 1 at a corner, so corners stay corners and no black shows; `b` is a quarter of `bend`. Fringe scales red and blue by ±1% times `fringe`; blue past the edge is read back from inside it. Light is multiplied by `1 − vignette · smoothstep(0.16, 1.05, r²)` before the tone curve. Grain comes after it, up to ±0.1 times `grain` on the square root of the light, so it is even to the eye and black stays black. Its cells are 1.25 pixels at 1,080 lines and grow with the picture. The screen's clock in milliseconds chooses the pattern, so a held or replayed picture repeats.
 - `View` carries the bend its picture began with, and the picture is drawn with that one. `Camera3d::ray` applies it, and `View::pixel`, which tells the tool where a thing is on the screen, applies its inverse by four Newton steps. A test sends a grid of points through both, and another finds five lamps of a submitted picture by their rays.
 ## Hit stop
-`PauseState` holds `still`, the ticks left, and `stood`, whether this tick is one of them. `HitStop::hold` is a request, as a scene change is (`thrum-game/src/scene/hit_stop.rs`). The end of the tick makes the record if there is none and keeps the longest, at most half a second. One question became two:
+`PauseState` holds `still`, the ticks left, and `stood`, whether this tick is one of them. `HitStop::hold` is a request, as a scene change is (`thrum-game/src/execution/hit_stop.rs`). The end of the tick makes the record if there is none and keeps the longest, at most half a second. One question became two:
 - `paused()` stays the switch and the modals. The tick clock, sounds on entities, menus and device sampling read it.
 - `rules_wait()` is `paused() || stood`. The places that skip rules read it, prediction included, and so does the clock of a picture: left on `paused()`, `in_scene`, timers and the shaders' scene time would run on and jump back at every tick of the hold. In a held tick a picture is drawn at the tick's end (`way_through`), so clips, figures and moving pieces of the level hold too.
 

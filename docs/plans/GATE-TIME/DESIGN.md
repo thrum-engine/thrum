@@ -49,9 +49,9 @@ its lane beside it, its work in `run_step` in `check.rs`, and when it runs in `s
   Tests, programs and lints share `[profile.dev]`. `scripts/dev_features.py` holds the package to what the rest of
   the workspace and the feature lines turn on, no less and no more. Cargo's own setting for this,
   `resolver.feature-unification`, is unstable in 1.100.
-- **Three depths on the CPU.** `quick` lints and tests the changed packages, with the features of the lines on. What only
-  a build without them holds is left to `check`. `check` takes the whole branch, lints the
-  whole workspace, and adds the browser and Windows builds, doc tests, feature builds and suites. It also steps the
+- **Three depths on the CPU.** `quick` lints and tests the changed packages with the features of the lines on. It
+  also runs affected isolated cases from `scripts/cargo_cases.py` with their own feature sets. `check` takes the
+  whole branch and selects workspace lints, browser and Windows builds, doc tests, feature builds and suites. It also steps the
   example worlds whose timelines are kept when the change can reach their rules. Neither tests the other packages that
   depend on yours; `check-all` does, with each guard's own controls.
 - **No test compiles the engine for itself.** Some cases of `thrum-cli` start a game built with the SDK, with the dev
@@ -120,8 +120,9 @@ did not write. `.config/shape-baseline.json` holds the count for each file, and 
 
 - **The tree:** every file's count equals its entry. After you lower one, run `python3 scripts/shape_rules.py tighten`.
 - **The history:** a rule's total may not exceed the lowest it has had on the first-parent history of `HEAD`. Adding a
-  violation and editing the baseline to match is therefore refused. Moving code between files is free, because the total
-  is what counts. A changed matcher raises the rule's version, which starts its history again.
+  violation and editing the baseline to match is therefore refused. `module-cycle` and `module-direction` hold each
+  checked crate to its own minimum too. After a move, review the paths `tighten` names. History is kept separately
+  for each version of a matcher.
 
 A copy without Git history, as the game gate makes, gets the first half only. A shallow clone is refused. No flag skips
 a rule: fix the code, or change the rule in front of a reviewer. State a rule in the code's terms, never as a demand for

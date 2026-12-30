@@ -2136,6 +2136,25 @@ slow-timeout = { period = "10s" }
         self.write(".config/nextest.toml", config + "\n" + table.format(after=2))
         self.passes("limit-exempt")
 
+    def test_game_startup_declarations_do_not_escape_an_individual_test(self):
+        self.snippets()
+        rule = "shared-test-declaration"
+        shared = "crates/thrum-game/tests/save_compat.rs"
+        declare = 'prefabs! { const PACK: Prefab = "pack"; }'
+        self.pair(rule, declare, 'let source = r#"' + declare + '"#;', shared)
+        self.pair(rule, 'fn one() { thrum::prefabs /* link */ ! (pub(crate) const P: Prefab = "p";); }',
+                  'fn one() { thrum::__library_load_scope(|| PACK.__register()); }', shared)
+        self.pair(rule, 'use thrum::ids as names; names! [#[doc = "unit"] pub const A: Id<Unit> = "a";]',
+                  '// ids! { const A: Id<Unit> = "a"; }', "crates/thrum-game/src/game/tests/ids.rs")
+        self.pair(rule, '#[cfg(test)] mod example { ' + declare + ' }',
+                  'prefabs!(A Ia 0, B Ib 1);', "crates/thrum-game/src/save/kept.rs")
+        for path in ("crates/thrum-game/src/bin/fixture.rs", "crates/thrum-game/test-fixtures/one.rs",
+                     "examples/game/src/lib.rs"):
+            self.write(path, declare)
+            self.assertEqual(self.found(rule, path), [])
+        self.write(shared, "\n" + declare)
+        self.assertEqual(self.sites(rule), [(shared, 2)])
+
     def test_test_binary_refuses_a_second_target_without_a_reason(self):
         self.write("crates/engine/tests/it.rs", "mod scene_more;\n")
         self.write("crates/engine/tests/scene.rs", "#[test]\nfn settles() {}\n")

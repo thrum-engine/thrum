@@ -63,11 +63,34 @@ the Group 1 boundary between material output and the one fullscreen lighting pas
   inputs, quality, viewport, device, backend, warm-up and timing conditions. Report tails and cadence, not only
   medians.
 - **The GPU here is shared by several agents.** Label timings taken while it was contended. Repeat identical builds
-  before attributing a change. Keep exclusive runs, under the `gpu` lock, for decisions that need them.
+  before attributing a change. Use the `quiet` lock for exclusive measurements. The `gpu` lock allows concurrent draws.
 - **Keep kinds of time apart:** CPU stages, driver waits, GPU execution, callback cadence and displayed latency. Where
   execution blocked doesn't say why it blocked.
 - **Rerun after integrating.** An isolated kernel explains attribution, but only the assembled workload shows the
   effect. Keep adverse results, and compact records of rejected experiments.
+
+### Choose the measurement that can explain the cost
+
+For a slow tick, split the moving world and four peers from the conditioner alone. For a
+shoreline, compare survey preparation with the work per column. Both benches run on the CPU.
+
+```sh
+./dev cargo bench --locked --offline -p thrum-core --bench v1_workload
+./dev cargo bench --locked --offline -p thrum-water-model --bench surf
+```
+
+If the cost appears only when drawing, [compare residency and profile choice](../../../../docs/CAPTURE.md#reproduce-a-display-decision)
+before changing the recipe. For paired Metal readings build the executable first. Set
+`RECIPE_BINARY` to the executable path that Cargo prints and choose a new output directory.
+
+```sh
+./dev cargo bench --locked --offline -p v1-game --features draw-probe --bench recipe_cost --no-run
+python3 scripts/device_lock.py quiet --wait 60m -- env THRUM_REQUIRE_GPU=1 python3 scripts/recipe_cost.py --binary "$RECIPE_BINARY" --output tmp/paired-recipes
+```
+
+A slow compile in a crowded build tree has a different control. Run
+`python3 scripts/check_sdk_fixture_arguments.py` to compare the SDK diagnostics and the compiler
+arguments for the same six cases before and after adding stale units in scratch space.
 
 ## Check what a reused result belongs to
 

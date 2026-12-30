@@ -78,8 +78,11 @@ You also need Python 3.11 or later.
 
 ```sh
 git clone https://github.com/thrum-engine/thrum && cd thrum
-rustup target add wasm32-unknown-unknown aarch64-apple-ios-sim
-./dev starter      # a lit scene that reloads as you edit it; add --web for Chrome
+./dev compiler install
+rustup target add wasm32-unknown-unknown aarch64-apple-ios-sim x86_64-pc-windows-msvc
+./dev cargo install --locked cargo-nextest
+./dev cargo fetch --locked
+./dev starter      # a lit scene that reloads as you edit it
 ./dev quick        # checks what you changed
 ```
 

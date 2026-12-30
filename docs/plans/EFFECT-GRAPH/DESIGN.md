@@ -161,12 +161,12 @@ There are five places to work. Use the earliest one that has what the pass needs
 
 **Simulate draws** exist for caustics. Light rays land in unpredictable places, and additive blending sums them in fixed
 hardware. Compute would need integer atomics and a resolve pass. Gathering light per texel doesn't work where the
-water folds light over itself. The rules are in `contribution/graph/draw.rs`: one cleared colour attachment, one mip and
+water folds light over itself. The rules are in `features/effect/draw.rs`: one cleared colour attachment, one mip and
 layer, one sample, owned by the effect and written by nobody else. Storage it writes must live as long as its colour
 target, because a capture reruns draws to transient targets and reuses retained ones. Drawing after opaque instead
 would show the result a frame late.
 
-**After-opaque passes** ask separately for scene depth and for the refraction copy (`contribution/after_opaque.rs`). The
+**After-opaque passes** ask separately for scene depth and for the refraction copy (`features/effect/after_opaque.rs`). The
 copy is made once, only if someone asks, because it breaks the tile pass on Apple hardware. A pass of the kind
 `LitRender` also gets the scene's light, so that a mark or smoke is lit as the ground under it is
 (`SceneSurface::late_light_source`). List order decides only what is drawn first. How two media such as cloud and water combine is
@@ -187,8 +187,8 @@ doesn't need a view.
 - Each post names its `SourceTick`. `EffectState::committed_for` refuses one from another world or timeline, so a
   restored game never receives an answer from before the restore. Until a view of the restored world is submitted there
   is no state to answer from, so an answer says so or isn't given. Results arrive on a map callback and nothing blocks.
-- On iPhone a `TickSubmissionPermission` (`crates/thrum-app/src/ios_lease.rs`) wraps recording and submission, and
-  refuses once the app is in the background. The other shells install none.
+- On iPhone `ForegroundLease` (`crates/thrum-app/src/ios_lease.rs`) implements `SubmissionLease` for recording and
+  submission. It refuses once the app is in the background. The other shells install none.
 
 The Mac's render actor also asks for tick work before it waits for a free frame slot
 (`crates/thrum-app/src/app/render_actor.rs`).
@@ -208,11 +208,12 @@ arithmetic.
 ## Rules that must hold
 
 - **A wrapper forwards every hook.** A hook left at its default does nothing and says nothing, so a wrapped effect loses
-  that work silently. A new hook must be forwarded in `contribution/list.rs` by hand. The test
-  `every_hook_reaches_a_member_behind_the_list` checks only eight of the older ones.
-- **A member refers only to its own resources.** The list shifts each member's indexes. For simulate and tick passes it
-  refuses one that reaches into the next member. For opaque reads and after-opaque passes it doesn't, so a wrong index
-  there quietly names another member's resource.
+  that work silently. Forward a new hook in `contribution/list.rs` and test that the member actually receives it.
+  The `feature-forwarding` rule checks declarations. `every_hook_reaches_a_member_behind_the_list` exercises a
+  sample of the hooks on a device.
+- **A member refers only to its own resources.** `FeatureTable::combined_graph` shifts valid local indexes for
+  simulate, tick, opaque and after-opaque reads. An index outside that member's table stays invalid and fails
+  validation. See `member_opaque_and_late_reads_never_alias_a_sibling` in `contribution/list.rs`.
 - **An owner number is unique within an effect.** A history pair is one declared resource with one owner. The list
   renumbers the owners of its members.
 - **Recording a frame creates nothing.** A contribution whose declarations must change answers `wants_reprepare`. The
@@ -225,7 +226,7 @@ arithmetic.
   false.
 - **A 2D scene takes uploads and simulate compute only.** Simulate draws and tick passes are refused by name.
 
-Graph rules are tested in `graph.rs`, contribution rules in `contribution/graph/tests.rs`, the tick stage in
+Graph rules are tested in `graph.rs`, contribution rules in `features/effect/tests.rs`, the tick stage in
 `runtime/tick/tests.rs`, and history on a real device in `tests/v1-game/tests/effect_state_gpu.rs` and
 `effect_cadence_gpu.rs`.
 

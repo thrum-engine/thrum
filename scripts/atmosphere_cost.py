@@ -14,6 +14,7 @@ from run_v1_showcase import store_root
 
 ROOT = Path(__file__).resolve().parent.parent
 RECORD = ROOT / 'tests/v1-game/tests/fixtures/atmosphere-route-cost.json'
+HARNESS = ROOT / 'tests/v1-game/examples/atmosphere_cost.rs'
 STOPS = ('sunrise', 'noon', 'sunset-clear-sun', 'sunset-sun', 'twilight', 'night-upslope')
 PASSES = (
     'atmosphere transmittance', 'atmosphere multiple scattering', 'atmosphere ground irradiance',
@@ -43,7 +44,7 @@ def measure(args):
         'host': platform.platform(), 'load_class': 'shared builder load',
         'starting_revision': args.starting_revision, 'final_revision': args.final_revision,
         'cooked_root': store_root(args.store.resolve()),
-        'harness_sha256': sha(ROOT / 'tests/v1-game/examples/atmosphere_cost.rs'),
+        'harness_sha256': sha(HARNESS),
         'history': [
             'M1 reported a noon scene GPU pass-sum p95 change of 22.66 to 25.15 ms. '
             'See .evidence/v1-workload/G3S-HANDOFF.md, lines 847–877.',
@@ -93,13 +94,13 @@ def summary(stop, row):
     return result
 
 
-def validate(record):
+def validate(record, harness=HARNESS):
     if tuple(run['arm'] for run in record['runs']) != ORDER:
         raise ValueError('missing alternating start/final timing arms')
     if not all(record[key] for key in ('starting_revision', 'final_revision', 'cooked_root', 'harness_sha256',
                                        'host', 'load_class', 'history')):
         raise ValueError('missing build, load class or history')
-    if record['harness_sha256'] != sha(ROOT / 'tests/v1-game/examples/atmosphere_cost.rs'):
+    if record['harness_sha256'] != sha(harness):
         raise ValueError('route timing harness differs from the retained measurement')
     configs = {}
     values = {arm: {stop: [] for stop in STOPS} for arm in set(ORDER)}
@@ -159,7 +160,12 @@ def main():
             parser.error('record requires both built executables, revisions, cooked store and output')
         measure(args)
     else:
-        alerts = validate(json.loads(RECORD.read_text()))
+        # A retained result belongs to the exact source that made it. Check a new
+        # run against today's executable source before replacing either fixture.
+        if args.output:
+            alerts = validate(json.loads(args.output.read_text()))
+        else:
+            alerts = validate(json.loads(RECORD.read_text()), RECORD.with_suffix('.rs.txt'))
         print(json.dumps({'passed': True, 'stops': STOPS, 'paired_arms': ORDER, 'investigated': alerts}))
 
 

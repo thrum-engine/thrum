@@ -1,8 +1,8 @@
 # Known faults
 
-What is wrong in Thrum today and nobody is mending, so that nobody has to find it twice. What somebody has begun to mend is
-[in hand](ROADMAP.md#in-hand), and the slow first visit to the website's two scenes with water is there. The change that mends
-a fault deletes its entry, and a new fault that nobody mends at once is written here.
+This page lists known problems with no work in progress. Move a problem to
+[the roadmap](ROADMAP.md#in-hand) when work starts and remove its entry when a regression test proves the fix.
+Keep the measured conditions with the report.
 
 Each area begins with what a player or a maker notices first. The word at the end says how a fault is known:
 
@@ -91,19 +91,21 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 ## 2D and menus
 
 - A button that is being hammered as a menu opens can choose something the player has not seen: the menu takes presses at
-  once, though the router can wait (`router.open` in `game/play/hosted/interface.rs`). Read.
+  once, though the router can wait (`router.open` in `game/host/screen/interface.rs`). Read.
 - Sprites of a crowd at nearly the same height can swap places from tick to tick. `SpriteScene::order_band` stops that, and
   games never get it (`game/play/hosted/shapes.rs`, with `allow_picture_transform` in `extraction.rs`). Read.
 - A large circle or triangle on an entity shows steps, as it is a picture of 16 by 16. `Draw2d::circle` is smooth
   (`game/play/hosted/shapes.rs`). Read.
-- Light above white is cut off in a 2D game on a Mac screen that can show it: no game made with the public crate says that it
-  supports it (`supports_edr` in `crates/thrum-app/src/game.rs`). Read.
+- A review raised possible clipping above white in 2D on Mac. The host now requests EDR for both scene kinds
+  (`supports_edr` in `game/play/hosted/shell.rs`). Check the selected surface format and the highlights on an EDR
+  display to tell whether clipping remains. Read.
 - One lit scene makes every scene of the game pay for the light passes, and sharp ones if any is sharp (`scene_lighting` in
   `game/play/hosted/flat.rs`). Read.
 - Each picture walks through every sprite and tile of the level, also those out of view, so a large level costs processor
   time (`crates/thrum-render/src/sprite/pass.rs`). Read, and not measured.
-- `TestScreen` moves a menu's focus by a rule of its own and not by the router that games use (`Interface::key` in
-  `frame/ui.rs`), so a test of a menu with columns can pass where the real one goes elsewhere. Read.
+- A test of a menu with columns can miss a difference in focus. `menu_key` in `game/host/screen.rs` uses the displayed
+  layout for directional keys where available and falls back to `Interface::key` in `frame/ui.rs`. Check which path
+  the test takes. Read.
 
 ## Content
 

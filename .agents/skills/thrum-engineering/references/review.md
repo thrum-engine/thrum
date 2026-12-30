@@ -35,6 +35,17 @@ play and the digest after settlement. [The worker tests](../../../../crates/thru
 show the two observations. With a second player, check both the queued pause and which controller accepts
 the next press. One can be right while the other is wrong.
 
+For [live inspection](../../../../crates/thrum-game/src/game/dev/entity_tests.rs), reuse a component
+name from the reply as a group filter. Try `Meter<Heart>`, then put a second `Heart` in another module.
+Give two games the same first entity ID with different values. Retire one entity and reuse its slot.
+The old watch must return null and the other game must still show its own value.
+
+For a tool that issues several requests, give its last argument a bad value. For example, ask
+[`listen`](../../../../crates/thrum-cli/src/mcp.rs) to solo a sound and step 300 ticks, then record zero seconds.
+[Refuse the duration](../../../../crates/thrum-cli/src/mcp/arguments.rs) before the sound or tick changes.
+Repeat with a valid duration. Also [call the game directly](../../../../crates/thrum-game/src/game/host/listen.rs)
+with a stepped frame waiting. After a refusal, the display should still receive that frame once.
+
 For a loader change, edit a name after its library scope closes and try a name belonging only to a different
 build. Reject a multi-field edit on its last field. Read both games again, including their developer labels.
 
@@ -42,6 +53,10 @@ For a [reload](../../../../crates/thrum-game/src/game/reload.rs), leave one deci
 Keep the function name and change its return type. Resolve the first request and observe the next one.
 With a compatible type, the player should keep the queued hand. With an incompatible type, the loader should
 explain the restart. A successful response alone cannot tell you whether the next action will work.
+
+[Reload twice](../../../../crates/thrum-game/src/game/dev/holds.rs) before the next tick. Try a new link and a
+reused one. A five-tick hold after two ticks has three left. Before sampling again, a paused game must
+refuse a rewind mark while the hold is active. Remove the action map and check that the next step succeeds.
 
 Flag a second implementation when the same decision can now disagree. Give the input that separates them,
 the observed result and the smallest change that leaves one owner. A smaller file count alone says little
@@ -51,9 +66,11 @@ Two endpoints can agree on the wrong result. [The delayed setting test](../../..
 changes walk from 2 to 6, then run from 3 to 9 before the first reply. Check for `(6, 9)` in addition to
 checking that the peers and replay agree. A whole-group replacement can leave everyone at `(2, 9)`.
 
-For a bounded queue fed by live and recorded requests, fill it exactly, then exceed the limit with two
-individually valid batches. Retry without new input. Check what survived, what was refused and whether
-an unrelated command ran exactly once.
+[Replay](../../../../crates/thrum-game/src/game/host/recording.rs) owns its input. The developer's
+[carried turn](../../../../crates/thrum-game/src/game/host/carried.rs) can combine recorded and live
+requests. [Fill the queue](../../../../crates/thrum-game/src/game/recording/tests/command_identity.rs)
+exactly, then exceed the limit with two individually valid batches. Retry without new input.
+Check what survived, what was refused and whether an unrelated command ran exactly once.
 
 If a change touches reconnect, cut the link with the first edit unconfirmed. Reuse the guest’s world and
 seat, then edit the same group again. Verify the second edit settles and each tool caller gets one reply.
@@ -67,11 +84,16 @@ Then check which requests have a reply and which still await admission.
 
 | Shared decision | Change one input | Observe both answers |
 |---|---|---|
+| Rust and the live shader catalog | Embed one shader with `include_str!`. Edit it, then edit another shader used only as an asset. | [Check both actions](../../../../crates/thrum-cli/src/launch/changes.rs). Both edits update live shaders. Only the first needs a build. |
+| A moving object and a source edit | Move a house, then save Rust while the [catalog waits for admission](../../../../crates/thrum-cli/src/launch/live/save.rs). | A move alone updates data. The edition containing the new Rust must also request a build. |
 | A worker and the inline clock | Hold a stick during three pictures while a worker owns the world. Pause and resume first. | Compare the rotation, the committed page identity and the paused animation clock separately. |
 | A second local viewer and the primary | Request a pause on player two. Rewind before displaying again. | Check both physical controllers, camera effects and the next press seen by each event reader. |
-| A test and a screen sending commands | Queue one through `TestGame::send` and one through `Outbox`. Replace the player in the same seat, step, then send both again. | [Read the commands](../../../../crates/thrum-game/src/game/session_tests.rs). Neither old command should arrive. Each new one should arrive once under the replacement's full `Player` identity. Check replay too. |
+| A test and a screen sending commands | Use [`TestGame::send`](../../../../crates/thrum-game/src/game/host/admission.rs) for the first local player and `Outbox` for that player's view. Replace the player in the same seat, step, then send both again. | [Read the commands](../../../../crates/thrum-game/src/game/session_tests.rs). Neither old command should arrive. Each new one should arrive once under the replacement's full `Player` identity. Check replay too. |
 | A listener and the viewport it used | Join three local players with a keyboard and two pads. Put only the middle player under a roof, then have them leave. | [The mixer](../../../../crates/thrum-game/tests/listen.rs) must go from four rain emitters to two. Joining the roster alone creates no listener. |
-| Saving and multiplayer prediction | Ask for a checkpoint in an unconfirmed tick, then correct the prediction. | Observe durable bytes after confirmation and the advertised slot while the request waits. |
+| Host checkpoints and guest progress | Give each machine a different local slot, predict ahead, then repair. | The [guest keeps its own slot](../../../../crates/thrum-game/src/game/host/matches/tests/saves.rs). Only the host writes the checkpoint. Compare the [guest’s saved profile](../../../../crates/thrum-game/src/game/host/matches/harness/tests/profiles.rs) with the confirmed tick, even when prediction was correct. |
+| A timed hold and the network clock | Hold a button and steer for 12 ticks. Pause after three, poll a guest four times without advancing time, then try one late poll. | Count [accepted frames](../../../../crates/thrum-game/src/game/host/matches/drive.rs). Idle polls spend zero, each accepted frame spends one eligible tick and a refused frame spends none. The rules must see 12 active ticks. |
+| A keyboard and a linked tool | [On both host and guest](../../../../crates/thrum-game/src/game/host/matches/harness/tests/linked.rs), hold an unrelated key during a linked button and axis edit. Repeat with the bound key. | Count each action in the rule. The unrelated key must leave all 12 ticks intact. The bound key must stay down after the tool lets go. |
+| Two scenes with matching camera IDs | [Offer one scene the other's parked camera](../../../../crates/thrum-render/src/synthetic/history_gpu/tests.rs). | Require the expected error. Both worlds must still accept their original targets, including the parked eye after it returns. |
 | Two loads of one scene | Install a new feature with the same passes, then try a detached old extent. | The replacement must survive. Both cameras need a view. |
 | An incremental cook and a cold cook | Change a level's external vertex buffer without editing the model file. | Compare product bytes, diagnostics and the version that a reader could acquire. |
 
@@ -82,6 +104,10 @@ A compiler error can prove privacy. A clean run of both variants proves the inte
 When moving code behind a [named check](../../../../scripts/cargo_cases.py), exercise the destination path
 alone. Assert that it still selects the case in [the quick selection tests](../../../../scripts/test_repo_check.py).
 Giving the selector both paths can hide a missing trigger because the old path still selects the case.
+
+For a script that reads a fixture in a crate, check [the declared inputs](../../../../tools/xtask/src/selection/suites.rs).
+Give [quick](../../../../tools/xtask/src/quick/tests.rs) and [check](../../../../tools/xtask/src/selection/steps/tests.rs)
+just the fixture, then just an unrelated file beside it. Only the first change should select that reader.
 
 ## Visual reviews
 

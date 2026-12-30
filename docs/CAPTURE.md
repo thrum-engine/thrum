@@ -241,6 +241,42 @@ off. Start it with `python3 scripts/device_lock.py quiet --`, so that nothing el
 frame rate with no GPU timestamps, and `--mode passes` the cost of each pass. Never add the passes up: Apple's GPU runs
 them side by side, so their times overlap. Give each configuration a folder of its own.
 
+## Reproduce a display decision
+
+Use a fresh scratch directory for each run. These checks use a device lock and can run
+off screen. For an unexplained texture upload, check the selected profile, the matching
+product after recovery and the total resident bytes separately.
+
+```sh
+mkdir -p tmp
+folder=$(mktemp -d tmp/display.XXXXXX)
+python3 scripts/check_draw_residency.py cpu
+python3 scripts/device_lock.py gpu --wait 60m -- python3 scripts/check_draw_residency.py mac
+python3 scripts/device_lock.py gpu --wait 60m -- python3 scripts/check_texture_profiles.py selection
+python3 scripts/device_lock.py gpu --wait 60m -- python3 scripts/check_texture_profiles.py recovery
+python3 scripts/device_lock.py gpu --wait 60m -- python3 scripts/check_texture_profiles.py errors
+```
+
+On a Mac with hardware WebGPU, the Chrome runs open a private headless profile. The
+first two check the texture count and file choice on the device. The third exercises
+the page that loads those files. The last follows the original scene fixture through
+an edit. Use the SDK book to change a new game.
+
+```sh
+python3 scripts/device_lock.py gpu --wait 60m -- python3 scripts/check_draw_residency.py chrome --output "$folder/resident"
+python3 scripts/device_lock.py gpu --wait 60m -- python3 scripts/check_texture_profiles.py chrome --output "$folder/choice"
+python3 scripts/device_lock.py gpu --wait 60m -- python3 scripts/check_web_profile_choice.py --output "$folder/page"
+python3 scripts/device_lock.py gpu --wait 60m -- node scripts/check_starter_browser.mjs --case journey
+```
+
+For a haze seam, compare the two sides of the ridge in the same take. The
+[sky references](provenance/CLOUDS.md#check-the-inputs-to-a-sky-picture) check the
+lighting inputs independently.
+
+```sh
+python3 scripts/device_lock.py gpu --wait 60m -- python3 scripts/view_volume.py inspect --scene haze --group ridge --target mac-metal
+```
+
 ## Navigation selection
 
 `THRUM_SCENE=forest THRUM_NAVIGATION=1` draws paths and walkers over the forest, `THRUM_NAVIGATION=routes` shows two

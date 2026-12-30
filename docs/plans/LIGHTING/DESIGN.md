@@ -133,7 +133,7 @@ probes, with the 2021 paper's probe relocation and scrolling grids.
   one way, and otherwise each reads all eight. A wider limit let daylight into a closed room: at the end of a wall the
   middle of a quad lies past it. The Sun's shadow is filtered by the same four. A call that shares may stand behind no
   branch that a single pixel decides, so such a branch asks `quad_any` first. A browser can't prove that and is told not
-  to try (`for_browser` in `shaders.rs`).
+  to try for the primary and mirror passes (`ForwardPass::directive` in `synthetic/scene_source.rs`).
 - **The Mac keeps Metal's loop counts in the light step with both probes and Sun maps**
   (`shaders/counted_loops.rs`). The loops end by themselves, but removing the counts made this combination slower.
   At 2316 × 1497 on an M2 Pro, with the governor's last settings, keeping them saved 1.04 ms in the room and

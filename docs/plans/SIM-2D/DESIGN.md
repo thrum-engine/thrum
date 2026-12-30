@@ -13,7 +13,7 @@ Code paths below are inside `crates/`.
 | Part | Where | What it is |
 |---|---|---|
 | The rules profile | `thrum-core/src/profile.rs`, `profile/` | `Number`, `Vector`, turns, state encoding, digests, keyed random draws |
-| The world digest | `thrum-core/src/sim/registered_world.rs` | One 64-bit answer for "are these two worlds the same?" |
+| The world digest | `thrum-core/src/sim/column_world.rs` | One 64-bit answer for "are these two worlds the same?" |
 | Crowd queries | `thrum-sim2d/src/lib.rs`, `shape.rs`, `sweep.rs` | `CircleIndex` over moving circles, and swept hits |
 | Fixed collision | `thrum-sim2d/src/fixed.rs`, `fixed/` | A tree over a level's boxes, segments and tile runs |
 | Rigid bodies | `thrum-sim2d/src/bodies.rs`, `bodies/` | `Body`, `Contacts` and `BodyStep` |
@@ -85,7 +85,7 @@ leave open is the bits of a NaN, which no `Number` operation reads and which enc
 - **Stick input enters through `Number::from_axis`**, which rounds to the 16-bit grid the network sends. A local player
   and a remote one feed the rules the same number.
 - **A tick that would commit a number that is not finite is refused whole**, before anything is committed
-  (`validate_written` in `registered_world.rs`). Each value is checked where it is written.
+  (`validate_written` in `column_world.rs`). Each value is checked where it is written.
 - **Positions keep millimetres below 16,384 units** at one unit to a metre.
 
 **Fixed point lost.** Photon Quantum shows it works. It needs overflow rules on every multiply, a slow divide and a
@@ -100,7 +100,7 @@ parallel chunks cannot shift it. Each purpose in a rule needs its own `stream`.
 An earlier version folded the inputs together to fit a smaller generator, and different inputs drew the same number. One
 test corpus of 1,000 seeded cases was really one case. **Never fold the key.** The wide generator costs more in Wasm (66
 ns a draw against 17, Chrome on the Mac, 13 December 2026) and was taken all the same. `philox2x32_10` serves only the
-SDK's `Random`, which keeps its own counter (`thrum-game/src/rule/params.rs`).
+SDK's `Random`, which keeps its own counter (`thrum-game/src/execution/params.rs`).
 
 ### State encoding and the digest
 
@@ -116,7 +116,7 @@ component, which names the column that diverged first. It is a 64-bit FNV-1a, me
 
 **Equality is for one build of one rule set.** A new engine version may change any answer. `SIMULATION_BUILD`, a
 fingerprint of the crate's source, is part of the identity two players' games compare before a match starts
-(`thrum-game/src/game/multiplayer/identity.rs`).
+(`thrum-game/src/game/host/matches/identity.rs`).
 
 ### The guard
 
@@ -194,7 +194,7 @@ All are at the top of `thrum-sim2d/src/bodies/solver.rs`, and assume bodies near
 - **No joints, collision filters, sensors or compound shapes** for 2D bodies. One body has one shape.
 - **Joins are not smoothed for bodies.** Each row of tiles is one long box, so a floor has no joins of its own. Two
   pieces laid side by side, or the rows of a tile wall, are separate boxes, and nothing stops a body catching between
-  them. The character move does not have this problem: `level/tile_collision.rs` joins solid tiles into one outline.
+  them. The character move does not have this problem: `space/fixed/boundary.rs` joins solid tiles into one outline.
 - **Two small fast bodies can pass through each other** within a tick.
 - **A level piece is a body every tick.** `level_bodies` rebuilds them all, and a piece whose half-diagonal is more than
   the 2-unit cell goes on the list every awake body tests. Large levels pay for this even where nothing moves.

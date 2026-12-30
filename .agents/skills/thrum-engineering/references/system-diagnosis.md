@@ -58,6 +58,22 @@ Where consumers must agree, one module is the authority, and the others approxim
 Derived quantities follow their source. Displacement and its shading normal need compatible derivatives, and a
 changing frequency needs an integrated phase. Detail is resolved, filtered or statistical, and never counted twice.
 
+## Trace an edit through a reload
+
+Change a local library’s `include_str!` from one file to another without touching its manifest.
+Edit each file separately. Only the new file should wake the game. Compare the compiler’s dependency
+list with [the watched paths](../../../../crates/thrum-cli/src/direct/files.rs). A decision to call
+Cargo helps only after the watcher wakes.
+
+If the [edition](../../../../crates/thrum-cli/src/launch/live/save.rs) changed, check which updates
+the game received. Let the host accept a write and lose the final status reply. Revert the file.
+[Read back the installed value](../../../../crates/thrum-cli/tests/change_and_see/receipt.rs).
+The first reload should repair it and the second should send nothing.
+
+```sh
+./dev cargo test --offline --locked --package thrum-cli --no-default-features --test it change_and_see::receipt::
+```
+
 ## Check whether observation changes the result
 
 Submit a pausing menu at tick 6, step to 7, rewind to 2, then submit it again. A new game at 2 pauses

@@ -51,6 +51,7 @@ RULES = {
     "test-flags": (1, "an-existing-test-binary", "write `test = false` under [lib] or [[bin]] when the target holds no unit test, `doctest = false` under [lib] when no doc comment holds an example, and take them out when it gets one"),
     "doc-example": (1, "a-doc-example", "write ```standalone_crate over an example that names `crate::`: rustdoc compiles a library's examples as one program, and an example that cannot join it makes it compile every one of them alone"),
     "display-wake": (1, "scripts-and-benches", "leave the display alone: a Chrome with no window needs none, and a run that tests a window takes its lease from scripts/background_launch.py, which wakes the display itself"),
+    "shared-test-declaration": (1, "tests", "scope the declaration to the test as in save_compat.rs or use a separate game fixture"),
     "test-binary": (4, "an-existing-test-binary", "declare the test file as a module of the package's one test program, `mod <file>;` in tests/it.rs, with `#[cfg(feature = \"<feature>\")]` above it if it needs a Cargo feature; each further target links the whole package again after every edit. A target that cannot share a program says why on the line above its [[test]], as `# Apart: <what a module of `it` could not have>`"),
 }
 SOURCE_SUFFIXES = {".rs", ".py", ".mjs", ".js", ".sh", ".ps1", ".swift", ".c", ".h", ".cpp", ".mm", ".ts",
@@ -584,6 +585,22 @@ def history_names(content):
             yield "history-names", match.start()
 
 
+def shared_game_declarations(relative, code):
+    """The game library and its integration suite each link many games into one executable."""
+    game = "crates/thrum-game/"
+    if not relative.startswith((game + "tests/", game + "src/")) or relative.startswith(game + "src/bin/"):
+        return
+    if "prefabs" not in code and "ids" not in code:
+        return
+    # Public SDK declaration macros register at executable startup, even inside a test function.
+    # A private tuple helper named prefabs! has no const declarations and is unrelated.
+    names = {"prefabs", "ids"}
+    names.update(re.findall(r"\b(?:prefabs|ids)\s+as\s+(?:r#)?(\w+)", code))
+    calls = r"\b(?:" + "|".join(sorted(names)) + r")\s*!\s*[{(\[]\s*(?=const\b|pub\b|#\s*\[)"
+    for call in re.finditer(calls, code):
+        yield "shared-test-declaration", call.start()
+
+
 def local_sites(relative, text, is_test):
     """Syntactic candidates only, with no reads of manifests, other sources or the filesystem."""
     comments = mask(text)
@@ -596,6 +613,7 @@ def local_sites(relative, text, is_test):
         return
     code = mask(text, strings=True)
     yield from history_names(comments)
+    yield from shared_game_declarations(relative, code)
     yield from owner_rules(relative, code, comments, is_test)
     if LINT_SOURCE.match(relative):
         yield from lint_sites(code, comments)

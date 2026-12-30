@@ -44,7 +44,7 @@ python3 scripts/paired_timing.py time --walk forest --recipe apple-tile --first 
 ```
 
 The command builds both checkouts, cooks each one's content with its own cooker, and prints the report. It also takes
-the `gpu` lock for the turns by itself, so don't wrap it in a lock yourself. Update the checkout of `main` with
+the `quiet` lock for the turns by itself, so don't wrap it in a lock yourself. Update the checkout of `main` with
 `git -C tmp/paired-timing/main checkout --detach origin/main`. Both checkouts must hold this command. It looks for this
 page in each, so if the page moves, timing refuses every checkout. The first forest run on a Mac restores its plants
 with Blender, which takes about three minutes and is then kept.
@@ -163,8 +163,13 @@ A Rust program can use `thrum_bench::paired::exchange`: implement `Program` and 
 [`tests/water/examples/paired_river/river.rs`](../tests/water/examples/paired_river/river.rs) is a whole program
 built from the two.
 
-To time programs that `scripts/paired_timing.py` doesn't build, write a plan and run
-`cargo run --release -p thrum-bench -- pairs plan.json <folder>` under the `gpu` lock:
+To time programs that `scripts/paired_timing.py` doesn't build, write a plan like the one below. Build the driver
+before taking the `quiet` lock. Use a fresh output folder.
+
+```sh
+./dev cargo build --release -p thrum-bench --bin thrum-bench
+python3 scripts/device_lock.py quiet -- target/release/thrum-bench pairs plan.json tmp/paired-timing/results
+```
 
 ```json
 {

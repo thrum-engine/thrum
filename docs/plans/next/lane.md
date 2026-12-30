@@ -186,7 +186,7 @@ open. Take it up when a released web game has ticks that turns and steps cannot 
 | A clock sample from a fraction and a rate | `thrum-core/src/clock.rs:140` | How `Pace` answers the renderer |
 | A held transition, entered by the next tick, in digests and images | `thrum-game/src/runtime.rs:634`, `:1047` | Gives Chrome a picture before a long entry |
 | Frame threads take the interactive class through a hook | `thrum-core/src/sim/frame_threads.rs:13`, `thrum-app/src/app/frame_class.rs` | Export `starting` and call it before each trip. iOS needs the same hook |
-| Per-rule timing | `thrum-game/src/dev.rs`, `scene/program.rs:1301` | Names the rule in T0402 |
+| Per-rule timing | `thrum-game/src/dev.rs`, `execution/program.rs` | Names the rule in T0402 |
 
 ## The split
 
@@ -258,9 +258,10 @@ does a refused tick, with its error, and the host stops as it does today.
 
 ## Time
 
-`Pace`, a new file `crates/thrum-game/src/game/play/pace.rs`, replaces `TickClock` for solo play in a window or a page. Replays and
-engine scenes keep `TickClock`; matches keep the session's clock. It is plain arithmetic with no threads. The model in
-[`lane-pace.py`](lane-pace.py) runs these rules, and its cases become the unit tests.
+Native solo play can lend its world to a rules worker. `Pace` in
+[`game/play/hosted/rules.rs`](../../../crates/thrum-game/src/game/play/hosted/rules.rs)
+selects the inline, measurement and worker paths. Replays and matches retain control of their input.
+[`lane-pace.py`](lane-pace.py) models the proposed timing refinements below.
 
 `FrameWorld` gains `fn aim(&mut self, next: NextPicture) {}` with an empty default, so its other implementers do not change.
 [`RenderWorld::advance`](../../../crates/thrum-render/src/runtime.rs) and `admit_world` call it just before `world.advance`. `NextPicture` has `lead`, which is the host's
@@ -315,7 +316,7 @@ long and leaves `late` at zero. In Chrome the model gives 60 pictures and full s
 - `Scene::while_loading(view)` keeps one frame callback in `Definition`. While it shows, it runs instead of the old scene's
   frame functions, over the old world's last page, with a fresh `Interface`. A `Res` the old scene lacks is refused with
   "the scene being left has no such resource, and the new one is not ready".
-- `Beacon::entering` is set at `Step::Install` (`scene/program.rs:2085`). The picture draws the view once the trip has been
+- `Beacon::entering` is set at `Step::Install` (`execution/program.rs`). The picture draws the view once the trip has been
   there for 0.1 s.
 - **Chrome needs a picture first.** When a rule asks for such a scene, `Step::Choose` (`program.rs:2062`) moves the request to
   `state.held` unless it came from there. The next tick enters it, on every target, so a replay agrees. The scene being left
@@ -399,7 +400,7 @@ reason to do it.
 
 ## Slices
 
-The 3D builders are editing `hosted.rs`, `reload.rs`, `solids.rs`, `level3d.rs`, `entity.rs` and `scene/program.rs`. Slice 1
+The 3D builders are editing `hosted.rs`, `reload.rs`, `solids.rs`, `level3d.rs`, `entity.rs` and `execution/program.rs`. Slice 1
 can start with `pace.rs`, its tests and `turn_of`; the rest waits until they have landed.
 
 1. **Time that lets go, and a game that says why.** `Pace` on the spot, `aim`, T0402, the new fields, `turn_of`.

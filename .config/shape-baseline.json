@@ -4,8 +4,6 @@
     "bench-runner": {
       "version": 1,
       "files": {
-        "crates/thrum-core/Cargo.toml": 1,
-        "crates/thrum-water-model/Cargo.toml": 1
       }
     },
     "device-request": {
@@ -157,22 +155,6 @@
     "script-caller": {
       "version": 2,
       "files": {
-        "scripts/atmosphere_cost.py": 1,
-        "scripts/check_draw_residency.py": 1,
-        "scripts/check_sdk_fixture_arguments.py": 1,
-        "scripts/check_starter_browser.mjs": 1,
-        "scripts/check_texture_profiles.py": 1,
-        "scripts/check_web_profile_choice.py": 1,
-        "scripts/draw_residency_browser.mjs": 1,
-        "scripts/generate_earth_night.c": 1,
-        "scripts/recipe_cost.py": 1,
-        "scripts/reference/cloud/air_reference.py": 1,
-        "scripts/reference/cloud/far_air_fixture.py": 1,
-        "scripts/reference/cloud/transport_fixture.py": 1,
-        "scripts/texture_profiles_browser.mjs": 1,
-        "scripts/view_volume.py": 1,
-        "scripts/view_volume_ridge.py": 1,
-        "scripts/web_profile_choice_browser.mjs": 1
       }
     },
     "shader-brackets": {
@@ -191,6 +173,11 @@
       }
     },
     "shader-text-edit": {
+      "version": 1,
+      "files": {
+      }
+    },
+    "shared-test-declaration": {
       "version": 1,
       "files": {
       }

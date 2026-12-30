@@ -8,7 +8,7 @@ changed.
 | You want | Go to |
 |---|---|
 | To make a game | [the SDK book](../../../book/README.md) and `examples/starter` |
-| The V1 showcase game | `v1-game` in the games repository, checked with `python3 scripts/game_gate.py v1-game` |
+| The V1 showcase game | `v1-game` in the games repository, checked with `python3 scripts/game_gate.py v1-game test` |
 | To prove an engine change on a real scene | here |
 
 The game's own review, its pass marks and its comparison between Mac and Chrome live with the game. This page covers

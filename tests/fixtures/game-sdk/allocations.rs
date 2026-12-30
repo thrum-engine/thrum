@@ -17,10 +17,10 @@ use thrum_core::{
     },
 };
 use thrum_render::{
-    capabilities::{DeviceRecipe, OpenedDevice},
+    capabilities::{DeviceProfile, FIRST_DEVICE_GENERATION, OpenedDevice},
     extract::{ExtractReport, RenderExtractor, SourceTick},
     runtime::{
-        FrameConfig, FrameError, RenderWorld, FrameWorld, SceneFrame, SceneSource,
+        FrameConfig, FrameError, FrameWorld, RenderWorld, SceneFrame, SceneSource,
         SpriteSceneRequests,
     },
     sprite::{
@@ -411,6 +411,15 @@ impl App for DirectApp {
     type Edits = NoEdits;
     type Readback = ();
 
+    fn host_app(&self) -> thrum_app::HostApp {
+        thrum_app::HostApp {
+            scene: thrum_render::runtime::SceneKind::TwoD,
+            hardware: Vec::new(),
+            prefer_apple_tile_with: Vec::new(),
+            supports_edr: false,
+        }
+    }
+
     async fn prepare<'a>(
         &'a mut self,
         gpu: Gpu<'a>,
@@ -461,13 +470,20 @@ impl App for DirectApp {
     fn observe(&mut self, (): ()) {}
 }
 
+// Sail left for the first 65 ticks, then cross back and forth every
+// 107 ticks. The ship stays clear of the seeded rocks for the entire
+// sample so both engines drive play, including spawns and removals.
+const FIRST_LEG: u64 = 65;
+const CROSSING: u64 = 107;
+
 fn direction(tick: u64) -> bool {
-    ((tick - 1) / 60).is_multiple_of(2)
+    tick > FIRST_LEG && ((tick - FIRST_LEG - 1) / CROSSING).is_multiple_of(2)
 }
 
 fn turn(frame: u32) -> Option<(Key, Key)> {
-    if (frame - 1).is_multiple_of(60) {
-        Some(if direction(u64::from(frame)) {
+    let tick = u64::from(frame);
+    if tick == 1 || direction(tick - 1) != direction(tick) {
+        Some(if direction(tick) {
             (Key::D, Key::A)
         } else {
             (Key::A, Key::D)
@@ -476,6 +492,7 @@ fn turn(frame: u32) -> Option<(Key, Key)> {
         None
     }
 }
+
 fn sdk_tick(game: &mut TestGame, at: u32) -> thrum::Result {
     if let Some((press, release)) = turn(at) {
         game.screen().key(release, false);
@@ -524,22 +541,20 @@ fn frame_totals(drops: Arc<Vec<(u64, Body)>>) -> Result<Allocations, Failure> {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = wgpu::Backends::METAL;
     let instance = wgpu::Instance::new(descriptor);
+    let app = DirectApp {
+        world: Some(DirectWorld::new(drops)?),
+        panel: Panel::new(),
+    };
+    let declaration = app.host_app();
+    let recipe = declaration.recipe(DeviceProfile::Native, FIRST_DEVICE_GENERATION, None, false);
     let OpenedDevice {
         device,
         queue,
         capabilities,
         ..
-    } = pollster::block_on(DeviceRecipe::default().open(&instance, None))?;
-    let mut offscreen = Offscreen::new(
-        DirectApp {
-            world: Some(DirectWorld::new(drops)?),
-            panel: Panel::new(),
-        },
-        &device,
-        &capabilities,
-        &queue,
-        [480, 360],
-    )?;
+    } = pollster::block_on(recipe.open(&instance, None))?;
+    let capabilities = declaration.resolve(capabilities);
+    let mut offscreen = Offscreen::new(app, &device, &capabilities, &queue, [480, 360])?;
     let mut submit = |frame| -> Result<(), Failure> {
         let report = offscreen.step_at(PERIOD * frame)?;
         assert!(report.submitted);

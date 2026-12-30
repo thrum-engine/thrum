@@ -204,11 +204,12 @@ module of its own: 0.43 MB and three scripts.
 - **`thrum_set` is the set's mark:** a hash of the engine's own `.rmeta`, which holds the hashes of all crates beneath
   it, and of the names and sizes of all files. It names the set's folder too, so a set never changes under a running
   build, and the check of a game's rules is good for one mark.
-- **One set of features, with everything on.** The top-down game for Chrome is 3.25 MB with matches in it and 3.14 MB
-  without, both after brotli. The 2D game for the Mac is 29.5 MB, and was 24.4 before, because any game can host a
-  match. So the features leave the manifest, and `outdoors` in [the world's design](world.md) should be reached through
-  the calls a game makes, for the linker to drop. The check of a game's rules uses the development set as well. A set of
-  its own for the rules would compile the engine twice before a first picture.
+- **Development and shipping sets.** The trial's top-down game for Chrome was 3.25 MB with matches in it and 3.14 MB
+  without, both after brotli. The 2D game for the Mac was 29.5 MB, up from 24.4 MB. A game's rule check shares the
+  development set so the first picture needs one engine build. On drawing targets that set includes `weather` and
+  `water`. A page can ship either, both or neither. `Fit::features` in [engine.rs](../../../crates/thrum-engine/engine.rs)
+  selects the features. The [five page profiles](../../../crates/thrum-cli/tests/fixtures/page-features.tsv) show how
+  the flat page also leaves out the 3D renderer.
 - **The development set is compiled for size.** At level 2 a crate does not hand on the generic code it compiled. The
   top-down game then compiled 8,080 functions at each save, where 3,409 do now, and a saved rule showed 0.2 s later.
 - **Bitcode in every release set.** Cargo does not tell a build script about `lto`, so a game that asks for it could

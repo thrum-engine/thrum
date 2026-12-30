@@ -54,7 +54,7 @@ A returning player resolves the same code, gets the same ticket, and shows the h
 ## The launch contract
 
 The service starts a host with three environment values and holds its standard input open. `thrum serve` and an exported
-host keep the other side (`crates/thrum-game/src/game/multiplayer/live/contract.rs`), and so does the proof host in
+host keep the other side (`crates/thrum-game/src/game/host/matches/live/contract.rs`), and so does the proof host in
 `tests/match-proof`.
 
 - **Bind exactly `THRUM_HOST_BIND` or fail.** A host that picked another port would be unreachable, and its ticket is

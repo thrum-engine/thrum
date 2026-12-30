@@ -6,7 +6,7 @@ act on the player's keys.
 
 [The interface chapter](../../../book/interface.md) and [the menu chapter](../../../book/menus.md) teach the public calls. [Draw an interface in a game
 frame](../../GAME-INTERFACE.md) shows the parts used without the SDK. Paths below are inside `crates/`. `ui/` stands for
-`thrum-ui/src/` and `hosted/interface.rs` for `thrum-game/src/game/play/hosted/interface.rs`.
+`thrum-ui/src/` and `screen/interface.rs` for `thrum-game/src/game/host/screen/interface.rs`.
 
 ## The shape
 
@@ -25,8 +25,8 @@ rows in drawing order, placed in output pixels from the top left. It knows nothi
 becomes tables of glyphs, advances and kerning, and one pixel sheet for each scale.
 
 **`thrum` hides all of it behind `Ui`.** A frame function describes the interface afresh for each picture
-(`thrum-game/src/frame/ui.rs`), and `layout::place` (`hosted/interface/layout.rs`) says where everything stands. `Display`
-(`hosted/interface.rs`) compares that with what it holds. It changes what a node draws when its box is the same, and
+(`thrum-game/src/frame/ui.rs`), and `layout::page::place` (`screen/interface/layout/page.rs`) says where everything stands. `Display`
+(`screen/interface.rs`) compares that with what it holds. It changes what a node draws when its box is the same, and
 builds a new tree when a box moved. An SDK game never sees a node.
 
 ### A frame
@@ -64,19 +64,20 @@ a later frame function may still move, so `game/labels.rs` works it out when eve
 and the poses that the picture itself is drawn with. A label is where its thing is in the same picture, between two ticks
 too.
 
-`hosted/interface/labels.rs` lays a label out only when what it says changes, and moves the rows it holds for the rest.
+`screen/interface/labels.rs` lays a label out only when what it says changes, and moves the rows it holds for the rest.
 So a crowd with names costs a projection and a copy each. The far ones are left out first when there are more rows than
 the list holds. A ray through the level decides whether a wall hides one, for those that ask. Two hundred names with a bar
 each took 0.16 ms of the main thread for each picture, and 0.56 ms with the rays (M3 Max, 25 December 2026).
 
 ### A box is set in two steps, and the focus follows what is seen
 
-A row, a column, a grid, a list, a tile and a map are measured first and set second (`hosted/interface/layout/nest.rs`).
+A row, a column, a grid, a list, a tile and a map are measured first and set second (`screen/interface/layout/nest.rs`).
 What is too wide gives up a like part of what it can spare before a row breaks into lines, with as many in each where
 all of those fit. Then
 `layout/ways.rs` works out where the four ways lead from each control, from where they stand and with what is scrolled
-away put back in its place. The router is told these ways (`Button::settled`) and does not guess its own. A test without a window
-asks the same layout (`TestGame::menu_key`), so that it, the `screen` tool and a pad in a player's hands go the same way.
+away put back in its place. The router is told these ways (`Button::settled`) and does not guess its own. With the UI enabled
+on Mac, iOS or the web, `TestGame::menu_key` asks the same layout for directional moves between boxes. Where that
+layout is unavailable, the harness falls back to `Interface::key` (`thrum-game/src/game/host/screen.rs`).
 What is off the picture, or has faded away, is not there to be chosen.
 
 The game's `Interface` owns which control has the focus (`frame/ui/focus.rs`), and the router's ring follows it with each
@@ -96,7 +97,7 @@ per cent of a sideways phone and 56 of an upright one. A pad gets a sheet of let
 
 ### What the screen says is sent in words
 
-The screen a blind player hears is the description itself (`thrum_ui::Spoken`, made by `hosted/interface/reader.rs`): each
+The screen a blind player hears is the description itself (`thrum_ui::Spoken`, made by `screen/interface/reader.rs`): each
 text, picture, control and value with the box it was drawn in. The Mac and the iPhone turn it into the system's own tree
 with AccessKit (`thrum-app/src/reader.rs`), and make nothing until a reader asks. The page keeps hidden elements over the
 canvas (`thrum-game/src/game/play/web/reader.js`), at most four times a second. What a reader asks comes back as an
@@ -149,14 +150,14 @@ plates and letters, so a `Theme` can change all of them in one place.
 
 ### A point is a share of the picture
 
-`Canvas` (`hosted/interface/layout.rs`) says how many pixels a point is: a 720th of a wide picture's height, or a 420th
+`Canvas` (`screen/interface/layout.rs`) says how many pixels a point is: a 720th of a wide picture's height, or a 420th
 of a tall one's width, and never less than a point of the display itself, so the interface keeps its proportion on a
 laptop and a 4K screen and still reads on a phone. Ordinary text is rounded to a whole number of pixels and everything
 else follows it. Touch controls stay in the display's own points, because a thumb has one size.
 
 ### Text is never cut without a word
 
-`layout::place` sets each group in the width it needs, up to a measure of about sixty letters. What does not fit gives
+`layout::page::place` sets each group in the width it needs, up to a measure of about sixty letters. What does not fit gives
 way in turn: a line wraps, a banner is set smaller, a group moves up or down past one that has its place (the corners
 settle first and the middle last), and groups that would still cover each other are set smaller step by step. Only
 then does a text pass the safe area or stand under another group, and `Placed::cut` names it: on the console, in the
@@ -166,11 +167,11 @@ also names a text past the last row an interface may draw.
 ### What is there to be pressed scrolls, and is not shrunk
 
 A menu or a page may be set a little smaller to fit, to 84 per cent. A taller one keeps its size and its title, and its
-rows scroll in a **band** (`hosted/interface/layout/scroll.rs`). Lists of buttons over play that would cover each other
+rows scroll in a **band** (`screen/interface/layout/scroll.rs`). Lists of buttons over play that would cover each other
 have a part of the picture each and scroll there (`layout/lanes.rs`). A sideways phone is 420 points tall and a finger
 needs 44 of them, so a menu at half size was one that could be read and not pressed.
 
-The display owns how far each band is scrolled (`hosted/interface/reach.rs`), as it owns the focus: neither belongs in
+The display owns how far each band is scrolled (`screen/interface/reach.rs`), as it owns the focus: neither belongs in
 the game's values. A wheel, a drag and a fling move the band, and a focus that moves takes the band with it. A list
 (`ui.list`) is a band too. A row is clipped at the edge of its band and fades over its last points.
 
@@ -274,12 +275,12 @@ it was laid out with (`PaintList::glyphs`), and the stage adds those it lacks be
 |---|---|
 | A paint list is for one output size; a list for another size is drawn unscaled and flagged | `sprite/interface.rs` |
 | Interface colours are clamped to 0–1, and flash and glow are ignored | `paint_row`, `thrum-render/src/sprite/pass.rs` |
-| The interface has eight sheets of its own: the SDK's page of letters, and seven of the game's pictures | `Display::config`, `hosted/interface.rs` |
+| The interface has eight sheets of its own: the SDK's page of letters, and seven of the game's pictures | `Display::config`, `screen/interface.rs` |
 | The page is 2,048 pixels square, one byte each, and holds 2,048 letters | `GlyphSheet`, `sprite/interface.rs` |
 | A cooked font has scales 1, 2 and 3; up to 2,048 characters; outline sizes up to 256 points | `thrum-cook/src/font.rs`, `font/outline.rs` |
-| The SDK's paint list holds 16,384 rows | `ROWS`, `hosted/interface.rs` |
+| The SDK's paint list holds 16,384 rows | `ROWS`, `screen/interface/nodes.rs` |
 | The SDK's sizes are 13, 16, 20, 28, 56 and 96 points | `Size`, `thrum-game/src/frame/ui/style.rs` |
-| A line is at most 480 points long | `MEASURE`, `hosted/interface/layout.rs` |
+| A line is at most 480 points long | `MEASURE`, `screen/interface/layout.rs` |
 | `thrum-ui` uses only `thrum-asset` and `thrum-render`'s row types, and links no session or rule code | `.config/architecture.toml` |
 
 Give a control that comes and goes a key of its own, made from its value. Without one, its identity is its position, and

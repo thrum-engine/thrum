@@ -377,9 +377,11 @@ def allocation_comparison(log=None):
         with log.open("a") as output:
             output.write(f"Rockfall main source SHA-256 {hashlib.sha256(starter.read_bytes()).hexdigest()}\n")
         command(log, ["cargo", "generate-lockfile", "--offline"], fixture)
-        command(log, ["cargo", "test", "--locked", "--offline", "actual_rockfall_and_direct_engine",
-                      "--", "--nocapture"], fixture,
-                "device=Apple M3 Max", "ticks=120 sdk=", "submitted_frames=120 sdk=")
+        command(log, ["cargo", "test", "--locked", "--offline",
+                      "allocations::actual_rockfall_and_direct_engine",
+                      "--", "--exact", "--format", "pretty", "--show-output"], fixture,
+                "SDK device=", "ticks=120 sdk=", "submitted_frames=120 sdk=",
+                "test allocations::actual_rockfall_and_direct_engine ... ok")
     if standalone:
         print(log.relative_to(ROOT))
 

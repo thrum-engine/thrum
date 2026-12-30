@@ -44,8 +44,9 @@ would justify recording a whole frame in Metal, which must then own its hazards,
 
 ## What four views share
 
-These choices bound the work as players join and separate. The figures come from paired tests on an M3 Max under load on
-29–30 December 2026. Display pacing and a physical iPhone remain unmeasured.
+These choices bound the work as players join and separate. The paired tests used individual builds of the renderer
+and rules worker on an M3 Max under load on 29–30 December 2026. They measure each change in isolation.
+Display pacing and performance on a physical iPhone remain unmeasured.
 
 ### Scratch textures
 

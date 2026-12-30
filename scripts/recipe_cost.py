@@ -55,17 +55,21 @@ def summary(rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--binary', type=Path, default=Path('tmp/apple-tile-m12/recipe_cost'),
+                        help='executable printed by ./dev cargo bench --no-run')
     parser.add_argument('--sustained', action='store_true', help='600 seconds after warmup per recipe, at 1080p')
     parser.add_argument('--resume', action='store_true', help='reuse complete same-binary arms, retaining their original thermal observations')
     parser.add_argument('--witness', choices=['off', 'metal', 'wgsl'], default='off')
     args = parser.parse_args()
+    binary = args.binary.resolve()
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        parser.error(f'pass --binary with the built recipe_cost executable, missing {binary}')
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=args.resume)
     thermal_source = out / 'thermal.swift'
     thermal_source.write_text('import Foundation\nprint(ProcessInfo.processInfo.thermalState.rawValue)\n')
     thermal = out / 'thermal'
     subprocess.run(['swiftc', '-module-cache-path', str(out / 'swift-cache'), str(thermal_source), '-o', str(thermal)], check=True)
-    binary = Path('tmp/apple-tile-m12/recipe_cost').resolve()
     report = {'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
               'diff_sha256': hashlib.sha256(subprocess.check_output(['git', 'diff', 'HEAD'])).hexdigest(),
               'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(), 'target': 'mac-metal',

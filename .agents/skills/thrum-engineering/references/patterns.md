@@ -70,9 +70,17 @@ the [generation’s pipeline creation code](../../../../crates/thrum-render/src/
 
 - Unit tests go in `#[cfg(test)] mod tests;`, with the body in `foo/tests.rs` once it passes a screen or two. `tests/`
   tests the public API. Support shared by several test files is a normal module, `tests/support/`.
+- In `thrum-game`, `prefabs!` and `ids!` run at program startup, even when written inside one test.
+  The `shared-test-declaration` check directs those fixtures to a separate game or a
+  [scoped declaration](../../../../crates/thrum-game/tests/save_compat.rs). Run an unrelated game in the same
+  test executable too. A single filtered test can pass while every other game sees its missing prefab.
 - When a recording fixture grows, move its whole module to a child file. Keep its module name and the
   parent’s test gate. [Recorded commands](../../../../crates/thrum-game/src/game/recording/tests/command_identity.rs)
   use the module path for rule identity. Run the same fully qualified test name before and after the move.
+- For a save change, keep a [slot written by the earlier SDK](../../../../crates/thrum-game/tests/save_compat.rs)
+  with its version and recipe. Restore it, count the live entities and save again. Compare the payload across
+  versions. A new writer and reader can agree while both lose an older slot. Include an absent nested field
+  near the allocation limit and a larger control that must fail before replacing the slot.
 - Production code carries no test-only function, field or branch. To inject a fault, pass a trait whose production
   implementation costs nothing.
 - Rules: `path-attribute` refuses `#[path]`. `whole-file-gpu-gate` refuses an OS condition that removes tests from a
@@ -176,7 +184,8 @@ load a test waits many seconds for it. Never write or copy an executable for a t
 Rule: `library-env` refuses `std::env::var`, `var_os` and `vars` in a library's non-test source.
 
 A host parses its settings once, at startup, into a typed struct and passes the values down. The variable's name is a
-public constant, as `CAPTURE_VARIABLE` in `thrum-app`. A setting read deep in a library can't be found, typed or tested.
+public constant, as [`REPORT_VARIABLE`](../../../../crates/thrum-app/src/app.rs) in `thrum-app`. A setting read deep
+in a library can't be found, typed or tested.
 
 ## Crossing crate boundaries
 
@@ -196,10 +205,15 @@ own entry, such as `game::screen`. Descendants inherit that layer. The
 [`MakeModels`](../../../../crates/thrum-game/src/game/adapters.rs). A session cannot. Rust makes this
 `pub(super)` constructor visible to both siblings, so `module-direction` checks who uses it.
 
+When a move creates a cycle, follow the shared operation to its data. The live query and the
+solid inspector both walk committed slots. Their [iterator](../../../../crates/thrum-game/src/game/dev/entities.rs)
+lives with the queries. Neither reader has to call the request dispatcher for it.
+
 Use named re-exports (`module-reexport`). Keep test fixtures behind
 `#[cfg(test)]` at their declaration. A filename ending in `_tests.rs` can still ship in a player.
-Run `python3 scripts/rust_imports.py game` or `python3 scripts/rust_imports.py render` for both ends of a
-dependency. The historical minimum applies separately to each crate and to the total. Review the paths that
+Run `python3 scripts/rust_imports.py game` or `python3 scripts/rust_imports.py render` to see refused edges.
+Add `--all` to see legal dependencies too. The historical minimum applies separately to each crate and to the total.
+Review the paths that
 `python3 scripts/shape_rules.py tighten` reports after a move.
 
 [RunSession](../../../../crates/thrum-game/src/game/session.rs) checks the tick's input and supplies the output
@@ -276,6 +290,20 @@ and verify the rule produces the same digest with the same inputs.
 contract belongs below both the pass that supplies it and the pass that reads it. Name graph resources
 by their job. Declare byte ranges on buffers, including offsets for concurrent eyes.
 
+When two passes order the same resources differently, keep the names until the last consumer.
+[`ViewAttachments`](../../../../crates/thrum-render/src/graph.rs) declares depth first. Reconstruction binds
+colour first. Convert to shader order in one place.
+
+```rust
+// From crates/thrum-render/src/graph.rs
+pub(crate) fn reconstruction(&self) -> [&ResourceId; 4] {
+    [&self.scene, &self.depth, &self.motion, &self.reactive]
+}
+```
+
+Rust accepts a swap between two `ResourceId` values. [Read the formats](../../../../crates/thrum-render/src/synthetic/forward_observation/tests.rs)
+from the graph that production declared. Swap the first two bindings once and check that the test fails.
+
 [DeviceContext](../../../../crates/thrum-render/src/capabilities/context.rs) owns a generation and
 arbitrates its shared limits. A Metal world reserves the whole set of timestamp slots in one attempt.
 
@@ -293,8 +321,9 @@ pub(crate) fn reserve_timestamp_sets<const N: usize>(
 ```
 
 [RenderWorld](../../../../crates/thrum-render/src/runtime.rs) holds the shared scene. The active
-`RenderView` carries a particular camera's temporal state. In `commit_submitted_view` the host records
-the successful submission before advancing the active camera.
+`RenderView` carries a particular camera's temporal state. The primary camera
+advances in `commit_submitted_view`. Check [`render_pane`](../../../../crates/thrum-render/src/runtime/panes.rs)
+for the other players and [monitors](../../../../crates/thrum-render/src/runtime/monitors.rs) too.
 
 ```rust
 // From crates/thrum-render/src/runtime.rs
@@ -306,9 +335,25 @@ if let PreparedRenderer::ThreeD(scene) = &mut self.prepared {
 }
 ```
 
-Try an A, B, A sequence and discard B before it submits. Change only the extent of A and then replace
-a feature with another that declares the same passes. An old extent cannot publish into a replacement
-world. A newly installed feature needs its own view for each camera. Use [the view history cases](../../../../crates/thrum-render/src/runtime/tests/device/view_history.rs).
+Camera history belongs in the renderer's [ViewStorage](../../../../crates/thrum-render/src/synthetic.rs)
+or a contributing feature's [ViewState](../../../../crates/thrum-render/src/features/view_state.rs).
+[ParkedCamera](../../../../crates/thrum-render/src/runtime_host/camera.rs) keeps the bindings together.
+The mesh table stays with the scene. The [monitor tests](../../../../crates/thrum-render/src/synthetic/tests/probe_volume_gpu.rs)
+show why switching skies must preserve the player's lighting.
+
+With two cameras, show A, discard B before it submits and show A again. A must keep its own history.
+With one camera, switch on a lamp. Discard the first lit picture and retry it. Compare that retry with
+a direct switch from dark to light. The [wall test](../../../../crates/thrum-render/src/synthetic/tests/even_light_gpu.rs)
+checks for dots at the floor. [LampHistory](../../../../crates/thrum-render/src/synthetic/lamp_history.rs)
+keeps the previous picture until the new one reaches the queue.
+
+Change only the extent of A and then replace a feature with another that declares the same passes.
+An old extent cannot publish into a replacement world. A newly installed feature needs its own view
+for each camera. Use [the view history cases](../../../../crates/thrum-render/src/runtime/tests/device/view_history.rs).
+For a [refused scene change](../../../../crates/thrum-render/src/runtime/tests/device/extent.rs),
+check both parts of [C06 and C07](../../../../docs/design/CONTRACTS.md). Restore the installed
+split even if the next picture asks for a different one. Seed rebuilt textures on the first picture,
+then check what the second picture reads.
 
 A `RenderFeature` supplies shared work and its associated `ViewState`. Register it at a named
 `FeaturePlace` in the flat table. Spell out `FeatureCapabilities` and keep water in a single role.
@@ -345,8 +390,8 @@ Rules: `script-caller` counts files under `scripts/` that nothing names, `bench-
 that nothing runs, and `display-wake` counts the scripts' own calls of `caffeinate`.
 
 A script is named by what runs it: `./dev` or `tools/xtask`, a CI workflow, Rust source, a suite, another script in use,
-or a document outside `docs/plans/`. `./dev check` runs every `scripts/test_*` by itself. A bench is named by a script, a
-command, a workflow or a document. When you remove a last caller, delete what it leaves behind.
+or a document outside `docs/plans/`. `./dev check` selects the affected suites. `./dev check-all` runs the full set.
+A bench is named by a script, a command, a workflow or a document. When you remove a last caller, delete what it leaves behind.
 
 For unattended work use offscreen scenes and headless Chrome. Keep the display asleep. A test of the window
 itself needs the separate [window procedure](../../../../docs/CAPTURE.md#unattended-appkit-windows).
