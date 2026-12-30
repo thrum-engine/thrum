@@ -335,22 +335,20 @@ fn local_controls(
     seat: Option<usize>,
 ) -> Result<(Controls<Sample>, impl FnOnce(&mut MatchWorld) + use<>)> {
     let game = &mut world.game;
+    let player = seat.and_then(|_| game.my_player().ok());
+    let devices = player.is_some() && game.screens.active().primary().input.speaks();
+    let poll = player
+        .filter(|_| devices && !game.session.world().state().paused())
+        .map(crate::frame::input::DevicePoll::Only);
     #[cfg(feature = "dev")]
     let actions = if seat.is_some() {
-        game.sample_dev_actions(false)?
+        game.sample_dev_actions(poll)?
     } else {
         None
     };
-    let player = seat.and_then(|_| game.my_player().ok());
-    let devices = player.is_some() && game.screens.active().primary().input.speaks();
-    if let Some(player) = player
-        && devices
-        && !game.session.world().state().paused()
-    {
-        game.session
-            .controls_mut()
-            .sampler
-            .poll_devices(player, &game.screens.active().primary().input);
+    #[cfg(not(feature = "dev"))]
+    if let Some(poll) = poll {
+        game.poll_devices(poll);
     }
     let frame = if let Some(seat) = seat {
         controls(

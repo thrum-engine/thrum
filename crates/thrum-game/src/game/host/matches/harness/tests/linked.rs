@@ -48,6 +48,49 @@ fn hold(game: &mut TestGame) -> Result {
     Ok(())
 }
 
+fn mixed_input(guest: bool, key: Option<Key>, linked: bool) -> Result<(u32, u32)> {
+    let mut table = TestMatch::new(game)?;
+    let peer = table.join(Link::default())?;
+    table.step_for(seconds(1))?;
+    let local = if guest {
+        table.peer(peer)
+    } else {
+        table.host()
+    };
+    if let Some(key) = key {
+        local.screen().key(key, true);
+        assert!(local.screens.active().primary().input.speaks());
+    }
+    if linked {
+        hold(local)?;
+    }
+    table.step_for(seconds(1))?;
+    assert!(table.digests_agree());
+    let total = table.host().resource::<Distance>()?;
+    Ok((total.0, total.1))
+}
+
+#[test]
+fn an_unrelated_key_cannot_replace_the_linked_button_and_axis() -> Result {
+    let mut runs = Vec::new();
+    for guest in [false, true] {
+        runs.push(mixed_input(guest, None, true)?);
+        runs.push(mixed_input(guest, Some(Key::F), true)?);
+    }
+    assert_eq!(runs, [(12, 12); 4]);
+    Ok(())
+}
+
+#[test]
+fn a_physical_key_remains_down_when_the_linked_hold_ends() -> Result {
+    for guest in [false, true] {
+        let own = mixed_input(guest, Some(Key::D), false)?;
+        assert!(own.0 > 12 && own.1 > 12);
+        assert_eq!(mixed_input(guest, Some(Key::D), true)?, own);
+    }
+    Ok(())
+}
+
 #[test]
 fn paused_match_ticks_preserve_the_remaining_tool_hold() -> Result {
     fn run(stop: bool) -> Result<(u32, u32)> {

@@ -7,23 +7,11 @@ use crate::{
     game::{Steering, TestPlayer},
 };
 impl TestGame {
-    /// Sample the devices of everybody who plays at this machine, which is in no match.
-    pub(in crate::game) fn poll_devices(&mut self) {
-        let first = self.first_here();
+    pub(in crate::game) fn poll_devices(&mut self, poll: crate::frame::input::DevicePoll) {
         let input = &self.screens.active().primary().input;
-        if input.speaks() {
-            self.session
-                .controls_mut()
-                .sampler
-                .poll_devices(first, input);
-        }
-        for friend in &input.friends {
-            if friend.input.speaks() {
-                self.session
-                    .controls_mut()
-                    .sampler
-                    .poll_devices(friend.player, &friend.input);
-            }
+        let sampler = &mut self.session.controls_mut().sampler;
+        for (player, hands) in input.speaking_hands(poll) {
+            sampler.poll_devices(player, hands);
         }
     }
 

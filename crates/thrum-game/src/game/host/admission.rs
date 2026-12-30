@@ -214,13 +214,16 @@ impl TestGame {
                 .paused_after(&self.session.controls().inputs.pause);
         #[cfg(feature = "dev")]
         let poll = !carried && (poll || (played && self.session.controls().inputs.time_step));
+        let devices = poll.then(|| crate::frame::input::DevicePoll::Everyone {
+            first: self.first_here(),
+        });
         #[cfg(not(feature = "dev"))]
-        if poll {
-            self.poll_devices();
+        if let Some(devices) = devices {
+            self.poll_devices(devices);
         }
         #[cfg(feature = "dev")]
         let sampled_actions = if self.screens.get().is_some() {
-            self.sample_dev_actions(poll)?
+            self.sample_dev_actions(devices)?
         } else {
             None
         };

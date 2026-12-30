@@ -134,11 +134,11 @@ impl TestGame {
 
     pub(in crate::game) fn sample_dev_actions(
         &mut self,
-        poll: bool,
+        poll: Option<crate::frame::input::DevicePoll>,
     ) -> Result<Option<SampledActions>> {
         let Some(link) = self.tools.link_mut().as_deref_mut() else {
-            if poll {
-                self.poll_devices();
+            if let Some(poll) = poll {
+                self.poll_devices(poll);
             }
             return Ok(None);
         };
@@ -160,26 +160,21 @@ impl TestGame {
             }
             true
         });
-        if poll {
-            if devices.primary.speaks() {
-                controls
-                    .sampler
-                    .poll_devices(devices.first, devices.primary);
-            }
-            for friend in &devices.primary.friends {
-                if friend.input.speaks() {
-                    controls.sampler.poll_devices(friend.player, &friend.input);
-                }
-            }
+        // A linked edit is applied to the physical sample, both here and in a match.
+        let speaking = || {
+            poll.into_iter()
+                .flat_map(|who| devices.primary.speaking_hands(who))
+        };
+        for (player, hands) in speaking() {
+            controls.sampler.poll_devices(player, hands);
         }
         if world.state().paused_after(&controls.inputs.pause) && !controls.inputs.time_step {
             return Ok(None);
         }
         let sampled = |player| {
-            let hands = devices.hands(player);
-            hands
-                .filter(|hands| poll && hands.speaks())
-                .map(|device| -> &dyn crate::input::device::DeviceSource { device })
+            speaking()
+                .find(|(who, _)| *who == player)
+                .map(|(_, hands)| -> &dyn crate::input::device::DeviceSource { hands })
         };
         for index in (0..link.actions.len()).rev() {
             if link.actions[index].action.ticks == Some(0) {

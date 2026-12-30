@@ -131,6 +131,16 @@ pub(crate) struct ScreenInput {
 
 pub(crate) use crate::input::device::FirstLook;
 
+/// A solo picture can speak for several people. A match client owns one seat.
+#[derive(Clone, Copy)]
+pub(crate) enum DevicePoll {
+    Everyone {
+        first: crate::Player,
+    },
+    #[cfg(feature = "multiplayer")]
+    Only(crate::Player),
+}
+
 /// Somebody else who plays in this picture, with devices of their own.
 pub(crate) struct Friend {
     pub(crate) player: crate::Player,
@@ -283,10 +293,25 @@ impl ScreenInput {
         friend.map(|friend| &friend.input)
     }
 
+    /// The people whose physical devices contribute to this sample, in seating order.
+    pub(crate) fn speaking_hands(
+        &self,
+        poll: DevicePoll,
+    ) -> impl Iterator<Item = (crate::Player, &Self)> {
+        let (first, others) = match poll {
+            DevicePoll::Everyone { first } => (first, self.friends.as_slice()),
+            #[cfg(feature = "multiplayer")]
+            DevicePoll::Only(player) => (player, &[][..]),
+        };
+        std::iter::once((first, self))
+            .chain(others.iter().map(|friend| (friend.player, &friend.input)))
+            .filter(|(_, input)| input.speaks())
+    }
+
     /// Whether the devices of anybody who plays in this picture have something to say. They have
     /// not yet in a build that a saved edit has just made.
     pub(crate) fn anybody_played(&self) -> bool {
-        self.speaks() || self.friends.iter().any(|friend| friend.input.speaks())
+        self.everybody().any(Self::speaks)
     }
 
     /// Whether this person's devices have anything to say to the rules.
