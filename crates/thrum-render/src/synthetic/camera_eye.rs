@@ -5,9 +5,9 @@
 //! which is right outdoors and blind to a roof or a lamp. The eye corrects it only where the
 //! picture is stops away from what that light would show, so open daylight keeps its exposure.
 
-use super::RenderError;
 use crate::binding;
 use crate::device::{ComputePipeline, PipelineDevice, PipelineInput};
+use crate::error::RenderError;
 use crate::features::programs::Shader;
 use crate::graph::{Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceId};
 use crate::pass_key::{PassKey, PipelineRole};
@@ -28,7 +28,10 @@ pub(crate) struct EyePipelines {
 }
 
 impl EyePipelines {
-    pub(super) fn new(device: &PipelineDevice, exposure: &super::ExposureResolve) -> Self {
+    pub(super) fn new(
+        device: &PipelineDevice,
+        exposure: &super::exposure::ExposureResolve,
+    ) -> Self {
         let shader = Shader::CameraEye.compile(device, "camera eye");
         let stage = wgpu::ShaderStages::COMPUTE;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -67,14 +70,14 @@ impl EyePipelines {
     pub(super) fn for_camera(
         &self,
         device: &wgpu::Device,
-        exposure: &super::ExposureResolve,
+        exposure: &super::exposure::ExposureResolve,
     ) -> Self {
         Self::with_meter(device, exposure, self.meter.clone(), self.layout.clone())
     }
 
     fn with_meter(
         device: &wgpu::Device,
-        exposure: &super::ExposureResolve,
+        exposure: &super::exposure::ExposureResolve,
         meter: ComputePipeline,
         layout: PipelineInput<wgpu::BindGroupLayout>,
     ) -> Self {

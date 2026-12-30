@@ -54,7 +54,7 @@ pub struct EnvironmentProducts {
 impl EnvironmentProducts {
     pub(crate) fn selection<'a>(
         &self,
-        cloud: Option<&'a super::CloudPrepared>,
+        cloud: Option<&'a super::cloud::CloudPrepared>,
     ) -> ProductSelection<'a> {
         ProductSelection {
             far_aerial: self.program.far_aerial,
@@ -153,7 +153,7 @@ impl DirectSun {
         device: &wgpu::Device,
         directional: &wgpu::Buffer,
         exposure: &[wgpu::Buffer; 2],
-        cloud: Option<&super::CloudPrepared>,
+        cloud: Option<&super::cloud::CloudPrepared>,
         ground: bool,
     ) -> Self {
         let band = cloud
@@ -222,7 +222,7 @@ impl DirectSun {
 #[derive(Clone, Copy)]
 pub(crate) struct ProductSelection<'a> {
     pub(crate) far_aerial: bool,
-    pub(crate) cloud: Option<&'a super::CloudPrepared>,
+    pub(crate) cloud: Option<&'a super::cloud::CloudPrepared>,
     pub(crate) reflection: bool,
     pub(crate) surface_sky: bool,
     /// Whether the cloud's Ground band, when it has one, is bound.

@@ -11,8 +11,8 @@ use std::sync::{Mutex, PoisonError};
 use bytemuck::Zeroable;
 use glam::Vec3;
 
+use super::super::mesh_arena::MeshRow;
 use super::super::shadow::CasterBox;
-use super::super::{InstanceRecord, RenderError, mesh_arena::MeshRow};
 use super::faces::{self, Faces};
 use super::layout;
 use crate::binding;
@@ -25,6 +25,7 @@ use crate::lighting::lamps::MAPS;
 use crate::pass_key::PassKey;
 use crate::records::LAMP_CASTER_BITS as CASTER_BITS;
 use crate::records::{DrawnLampMaps, LampMapRefresh};
+use crate::{abi::InstanceRecord, error::RenderError};
 
 /// Pictures a map is drawn again for after nothing round its lamp has changed. A recording that
 /// was never submitted cannot then leave an old map standing.

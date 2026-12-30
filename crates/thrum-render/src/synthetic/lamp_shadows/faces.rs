@@ -10,14 +10,15 @@ use bytemuck::Zeroable;
 use glam::{Mat4, Vec3, Vec4};
 
 use crate::device::{PipelineDevice, PipelineInput};
+use crate::error::RenderError;
 use crate::graph::{
     Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
     ResourceId, ResourceScope,
 };
-use crate::lighting::lamps::MAPS;
+use crate::lighting::lamps::{Carrier, MAPS};
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::{LampMapRefresh, ShadowView};
-use crate::synthetic::{Carrier, RenderError, shadow};
+use crate::synthetic::shadow;
 
 /// The image all the faces are drawn in. It holds the faces of eight lamps at the size that makes
 /// a face as fine as the map, or of every lamp at half that.

@@ -1,7 +1,7 @@
 //! Authored pixels, named frames and leases for one published set of sheets.
 use std::sync::{Arc, RwLock};
 
-use super::SpriteSampling;
+use crate::render_config::sprite::SpriteSampling;
 use thrum_asset::SheetProduct;
 
 pub(super) const SHEET_SLOTS: usize = 8;

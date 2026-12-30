@@ -1,6 +1,7 @@
 //! Conservative omission of the SDR star composite in bright incident light.
 
-use super::super::{DirectionalLight, Projection, SyntheticView};
+use crate::abi::light::DirectionalLight;
+use crate::synthetic::view::{Projection, SyntheticView};
 
 use super::program::{
     ANGULAR_SIGMA_DEGREES, MAX_CENTRE_NDC, PIXEL_HALF_WIDTH, PIXEL_SIGMA, RADIUS_SIGMAS,

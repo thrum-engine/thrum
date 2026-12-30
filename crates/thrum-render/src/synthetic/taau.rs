@@ -9,6 +9,7 @@ use crate::graph::{
     ResourceScope,
 };
 use crate::pass_key::PipelineRole;
+use crate::render_config::display::Reconstruction;
 use crate::shader_constants::RECONSTRUCTION_WORKGROUP_EDGE;
 use std::collections::BTreeSet;
 
@@ -48,11 +49,11 @@ impl TaauTarget {
 }
 
 impl Taau {
-    pub(super) fn selection(&self) -> super::Reconstruction {
+    pub(super) fn selection(&self) -> Reconstruction {
         if self.reference {
-            super::Reconstruction::Reference
+            Reconstruction::Reference
         } else {
-            super::Reconstruction::Taau
+            Reconstruction::Taau
         }
     }
     pub(super) fn new(

@@ -4,7 +4,7 @@ use crate::synthetic::forward::cache::HistoryLights;
 use std::{collections::BTreeSet, sync::Arc};
 
 use crate::synthetic::history_images::{HistoryImage, frame_parameters, sampled, view_entry};
-use crate::synthetic::{SyntheticView, recording::PassRecording};
+use crate::synthetic::{recording::PassRecording, view::SyntheticView};
 use crate::{
     binding,
     device::PipelineDevice,

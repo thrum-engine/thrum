@@ -1,6 +1,9 @@
 //! What a contribution tells the Sun's maps about its casters, and what it draws them with.
 
-use super::{SceneShadowSurface, SceneSurface, SecondaryShadowCascade, SunLayerKey};
+use crate::features::{
+    shadow::{SceneShadowSurface, SecondaryShadowCascade, sun::SunLayerKey},
+    surface::SceneSurface,
+};
 
 /// One `T` for each way a scene asks for its casters' depth, such as the pipeline that draws them.
 /// They differ in depth format and in what becomes of a caster outside the range of the map.

@@ -306,7 +306,7 @@ impl CallbackStamp {
 
 /// The timing outcome a published sample carries.
 pub(super) fn report_timing(
-    sample: &super::FrameSample,
+    sample: &super::sample::FrameSample,
     supported: bool,
     refusal: Option<TimingRefusal>,
 ) -> ReportTiming {
@@ -331,7 +331,7 @@ type Trace = Option<Box<AdmissionTrace>>;
 pub(super) fn collected(
     trace: &mut Trace,
     generation: u64,
-    sample: &super::FrameSample,
+    sample: &super::sample::FrameSample,
     counted: bool,
     taking: Option<Duration>,
 ) {
@@ -353,7 +353,7 @@ pub(super) fn collected(
 pub(super) fn refused(
     trace: &mut Trace,
     generation: u64,
-    sample: &super::FrameSample,
+    sample: &super::sample::FrameSample,
     outstanding: usize,
 ) {
     if let Some(trace) = trace {
@@ -412,7 +412,7 @@ pub(super) fn stored(
 pub(super) fn published(
     trace: &mut Trace,
     generation: u64,
-    sample: &super::FrameSample,
+    sample: &super::sample::FrameSample,
     timing: ReportTiming,
     (refused_pair, refused_pass): (Option<[u64; 3]>, Option<Arc<str>>),
 ) {
@@ -434,7 +434,7 @@ pub(super) fn published(
 pub(super) fn governor_observed(
     trace: &mut Trace,
     generation: u64,
-    sample: &super::FrameSample,
+    sample: &super::sample::FrameSample,
     observed: Option<(crate::governor::FrameCost, bool)>,
 ) {
     if let (Some(trace), Some((cost, admitted))) = (trace, observed) {

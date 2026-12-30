@@ -9,12 +9,14 @@ use thrum_core::noted::{Notes, Work};
 
 #[cfg(live_shaders)]
 use super::live_shaders::LiveShaders;
+#[cfg(not(target_arch = "wasm32"))]
+use super::submission::SubmissionLease;
 use super::{
-    PipelineInput,
     creation::{Compiler, CreationRegion, Ledger},
     pool::{DeviceGeneration, DevicePool},
-    preparation_inputs::{Descriptor, Descriptors},
+    preparation_inputs::{Descriptor, Descriptors, PipelineInput},
     reuse::{Description, PipelineResidency, Session},
+    submission::Setup,
 };
 
 /// The pipeline creation authority of one device generation. All clones share the
@@ -26,7 +28,7 @@ pub struct PipelineDevice {
     descriptors: Descriptors,
     recording: Weak<Session>,
     compiler: Compiler,
-    setup: super::Setup,
+    setup: Setup,
     #[cfg(live_shaders)]
     shaders: LiveShaders,
 }
@@ -49,21 +51,18 @@ impl PipelineDevice {
             descriptors: Descriptors::default(),
             recording: Weak::new(),
             compiler,
-            setup: super::Setup::default(),
+            setup: Setup::default(),
             #[cfg(live_shaders)]
             shaders: LiveShaders::default(),
         }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn bind_setup(
-        &mut self,
-        lease: impl super::SubmissionLease + Send + Sync + 'static,
-    ) {
-        self.setup = super::Setup::new(lease);
+    pub(crate) fn bind_setup(&mut self, lease: impl SubmissionLease + Send + Sync + 'static) {
+        self.setup = Setup::new(lease);
     }
 
-    pub(crate) fn setup(&self) -> &super::Setup {
+    pub(crate) fn setup(&self) -> &Setup {
         &self.setup
     }
 

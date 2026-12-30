@@ -1,10 +1,11 @@
 //! Checked view input for the synthetic scene. The game/V2 side creates this
 //! packet; V1 only packs and consumes it. Matrices stay column-major.
 
+use super::{display::lens::LensPicture, rain::Rain};
 use crate::history::ViewDiscontinuity;
 use crate::records::{ViewAuxRecord, ViewRecord};
-use crate::render_config::Reconstruction;
-use crate::resources::native::NativeFrameValues;
+use crate::render_config::{Reconstruction, display::MetalFxProbe, scale::RenderScale};
+use crate::resources::native::{NativeFrameValues, witness::NativeWitness};
 use glam::{Mat3, Mat4, Vec3, Vec4};
 
 pub(super) mod exposure;
@@ -43,9 +44,9 @@ const PICTURE_SECONDS: f32 = 1.0 / 60.0;
 /// V2 view packet owns the broader identity and history contract.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SyntheticView {
-    native_witness: super::NativeWitness,
+    native_witness: NativeWitness,
     native_content: Option<NativeFrameValues>,
-    metalfx_probe: super::MetalFxProbe,
+    metalfx_probe: MetalFxProbe,
     pub(super) projection: Projection,
     view_proj: Mat4,
     camera: Vec3,
@@ -62,14 +63,14 @@ pub struct SyntheticView {
     temporal_inputs: bool,
     reconstruction: Reconstruction,
     output_extent: Option<[u32; 2]>,
-    render_scale: super::RenderScale,
+    render_scale: RenderScale,
     sun_shadow_profile: Option<(u32, f32)>,
     camera_effects: crate::capabilities::CameraEffects,
     view_sheet: bool,
     picture_seconds: f32,
     hand: f32,
-    lens: super::LensPicture,
-    rain: Option<super::Rain>,
+    lens: LensPicture,
+    rain: Option<Rain>,
     #[cfg(feature = "creation-counters")]
     sun_shadow_readback: SunShadowReadback,
 }
@@ -100,9 +101,9 @@ impl Default for SyntheticView {
             Vec4::new(0.0, 0.0, 1.0, 1.0),
         );
         Self {
-            native_witness: super::NativeWitness::Off,
+            native_witness: NativeWitness::Off,
             native_content: None,
-            metalfx_probe: super::MetalFxProbe::None,
+            metalfx_probe: MetalFxProbe::None,
             projection: Projection::OrthographicFixture,
             view_proj: reverse_z,
             camera: Vec3::new(0.0, 0.0, -3.0),
@@ -119,13 +120,13 @@ impl Default for SyntheticView {
             temporal_inputs: false,
             reconstruction: Reconstruction::Off,
             output_extent: None,
-            render_scale: super::RenderScale::Native,
+            render_scale: RenderScale::Native,
             sun_shadow_profile: None,
             camera_effects: crate::capabilities::CameraEffects::default(),
             view_sheet: false,
             picture_seconds: PICTURE_SECONDS,
             hand: 0.0,
-            lens: super::LensPicture::default(),
+            lens: LensPicture::default(),
             rain: None,
             #[cfg(feature = "creation-counters")]
             sun_shadow_readback: SunShadowReadback::Disabled,
@@ -169,7 +170,7 @@ impl SyntheticView {
     ///
     /// # Errors
     /// Refuses a part that is not from 0 to 1.
-    pub fn with_lens(mut self, lens: super::LensPicture) -> Result<Self, RenderError> {
+    pub fn with_lens(mut self, lens: LensPicture) -> Result<Self, RenderError> {
         if !lens.valid() {
             return Err(RenderError::InvalidView);
         }
@@ -177,7 +178,7 @@ impl SyntheticView {
         Ok(self)
     }
 
-    pub(super) const fn lens(&self) -> super::LensPicture {
+    pub(super) const fn lens(&self) -> LensPicture {
         self.lens
     }
 
@@ -186,17 +187,17 @@ impl SyntheticView {
     ///
     /// # Errors
     /// Refuses rain that comes from below, and a number that is not finite.
-    pub fn with_rain(mut self, rain: Option<super::Rain>) -> Result<Self, RenderError> {
+    pub fn with_rain(mut self, rain: Option<Rain>) -> Result<Self, RenderError> {
         if rain.is_some_and(|rain| !rain.valid()) {
             return Err(RenderError::InvalidView);
         }
-        self.rain = rain.filter(super::Rain::shows);
+        self.rain = rain.filter(Rain::shows);
         Ok(self)
     }
 
     /// The rain that falls on this picture, or that fell before it and has not dried.
     #[must_use]
-    pub const fn rain(&self) -> Option<super::Rain> {
+    pub const fn rain(&self) -> Option<Rain> {
         self.rain
     }
 
@@ -207,7 +208,7 @@ impl SyntheticView {
     /// Select a labelled stateful copy/select diagnostic before preparation.
     /// Requires the RenderWorld coordinator; ordinary scene baselines leave it off.
     #[must_use]
-    pub fn with_native_witness(mut self, selection: super::NativeWitness) -> Self {
+    pub fn with_native_witness(mut self, selection: NativeWitness) -> Self {
         self.native_witness = selection;
         self
     }
@@ -244,7 +245,7 @@ impl SyntheticView {
         Ok(content)
     }
 
-    pub(super) fn native_witness(&self) -> super::NativeWitness {
+    pub(super) fn native_witness(&self) -> NativeWitness {
         self.native_witness
     }
     /// Build a finite right-handed perspective view with WebGPU `[0,1]`
@@ -313,9 +314,9 @@ impl SyntheticView {
             return Err(RenderError::InvalidView);
         }
         Ok(Self {
-            native_witness: super::NativeWitness::Off,
+            native_witness: NativeWitness::Off,
             native_content: None,
-            metalfx_probe: super::MetalFxProbe::None,
+            metalfx_probe: MetalFxProbe::None,
             projection: Projection::Perspective {
                 view,
                 fx,
@@ -338,13 +339,13 @@ impl SyntheticView {
             temporal_inputs: false,
             reconstruction: Reconstruction::Off,
             output_extent: None,
-            render_scale: super::RenderScale::Native,
+            render_scale: RenderScale::Native,
             sun_shadow_profile: None,
             camera_effects: crate::capabilities::CameraEffects::default(),
             view_sheet: false,
             picture_seconds: PICTURE_SECONDS,
             hand: 0.0,
-            lens: super::LensPicture::default(),
+            lens: LensPicture::default(),
             rain: None,
             #[cfg(feature = "creation-counters")]
             sun_shadow_readback: SunShadowReadback::Disabled,
@@ -376,7 +377,7 @@ impl SyntheticView {
         self.camera = lens.camera;
         self.hand = lens.hand;
         self.output_extent = Some([w, h]);
-        self.render_scale = super::RenderScale::Native;
+        self.render_scale = RenderScale::Native;
         if camera.temporal() == crate::monitor::TemporalMode::ThrottledSupersampled {
             *self = self
                 .without_jitter()
@@ -658,12 +659,12 @@ impl SyntheticView {
     /// Select a labelled MetalFX qualification control before preparation.
     #[cfg(feature = "creation-counters")]
     #[must_use]
-    pub fn with_metalfx_probe(mut self, probe: super::MetalFxProbe) -> Self {
+    pub fn with_metalfx_probe(mut self, probe: MetalFxProbe) -> Self {
         self.metalfx_probe = probe;
         self
     }
 
-    pub(super) fn metalfx_probe(&self) -> super::MetalFxProbe {
+    pub(super) fn metalfx_probe(&self) -> MetalFxProbe {
         self.metalfx_probe
     }
 
@@ -834,12 +835,12 @@ impl SyntheticView {
 
     /// Select the next drawn subrectangle inside the prepared output grid.
     #[must_use]
-    pub fn with_render_scale(mut self, scale: super::RenderScale) -> Self {
+    pub fn with_render_scale(mut self, scale: RenderScale) -> Self {
         self.render_scale = scale;
         self
     }
 
-    pub(super) fn render_scale(&self) -> super::RenderScale {
+    pub(super) fn render_scale(&self) -> RenderScale {
         self.render_scale
     }
 

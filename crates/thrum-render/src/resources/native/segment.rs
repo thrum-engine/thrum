@@ -116,7 +116,12 @@ pub(crate) trait PreparedProvider: wgpu::WasmNotSendSync + Any {
     );
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    fn record_native(&self, buffer: &super::CommandBuffer, values: NativeFrameValues, reset: bool);
+    fn record_native(
+        &self,
+        buffer: &super::metal::CommandBuffer,
+        values: NativeFrameValues,
+        reset: bool,
+    );
 
     /// Publish only after the coordinator has submitted the recording.
     fn submitted(&self, reset: bool, twin: bool);

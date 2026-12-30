@@ -7,7 +7,8 @@ use super::{
 };
 use crate::{
     binding,
-    synthetic::{OUTPUT_FORMAT, camera_bloom::Glow, exposure},
+    render_config::OUTPUT_FORMAT,
+    synthetic::{camera_bloom::Glow, exposure},
 };
 
 /// Whether the Mac backing-grid diagnostic is requesting exact 8-bit output.

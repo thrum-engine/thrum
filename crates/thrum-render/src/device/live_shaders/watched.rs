@@ -1,6 +1,6 @@
 //! Shader identity shared by recipes. Retaining it keeps the compiler but never the registry.
 
-use crate::device::{PipelineInput, creation::Compiler};
+use crate::device::{creation::Compiler, preparation_inputs::PipelineInput};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool};
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

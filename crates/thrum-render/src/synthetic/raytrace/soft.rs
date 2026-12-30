@@ -19,7 +19,7 @@ use crate::synthetic::history_images::{
 };
 use crate::{
     error::RenderError,
-    synthetic::{SyntheticView, recording::PassRecording},
+    synthetic::{recording::PassRecording, view::SyntheticView},
 };
 
 use super::program::SOFT_TILE as TILE;

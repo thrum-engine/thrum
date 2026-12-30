@@ -2,7 +2,7 @@
 
 use crate::pass_key::{AtmosphereStage, REFLECTION_MIPS};
 
-use crate::atmosphere::{AtmosphereFrame, reflection::ReflectionFilter};
+use crate::atmosphere::{aerosol::Aerosol, frame::AtmosphereFrame, reflection::ReflectionFilter};
 
 pub(super) const STAGES: usize = 2 + REFLECTION_MIPS as usize;
 const ALL: u16 = (1 << STAGES) - 1;
@@ -15,7 +15,7 @@ pub(super) struct Inputs {
     illuminance: f32,
     colour: [f32; 3],
     profile: u64,
-    aerosol: crate::atmosphere::Aerosol,
+    aerosol: Aerosol,
     night: bool,
     ground: [f32; 4],
 }

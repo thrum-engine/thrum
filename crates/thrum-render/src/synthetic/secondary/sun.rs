@@ -1,13 +1,14 @@
 //! Independent cascade targets and fits, with the world's height layer read
 //! through a separate binding. No camera-visible list supplies these draws.
-use super::{
-    Access, AccessKind, BTreeSet, FrameGraph, PassScope, PipelineKey, RenderError,
-    ResourceDescriptor, ResourceId, ResourceScope,
+use crate::error::RenderError;
+use crate::graph::{
+    Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
+    ResourceId, ResourceScope,
 };
-use crate::graph::PassBody;
 use crate::pass_key::{PassKey, PipelineRole, SecondaryStage};
-use crate::synthetic::{history_gpu, shadow};
+use crate::synthetic::{history_gpu, mesh_route::BucketRoute, shadow};
 use crate::visibility::casters::{CasterCulling, CasterInputs};
+use std::collections::BTreeSet;
 
 pub(super) const PASS: &str = "secondary view Sun cascade";
 const CULL_PASS: &str = "secondary view Sun caster cull";
@@ -21,7 +22,7 @@ pub(in crate::synthetic) struct Sun {
 /// Only bucketed, culled geometry needs private caster lists.
 /// Each slot reuses the same immutable mesh records while its lists are built.
 pub(in crate::synthetic) struct CasterGeometry<'a> {
-    pub(in crate::synthetic) route: &'a crate::synthetic::BucketRoute,
+    pub(in crate::synthetic) route: &'a BucketRoute,
     pub(in crate::synthetic) meshes: Vec<crate::visibility::MeshRecord>,
     pub(in crate::synthetic) instances: &'a wgpu::Buffer,
     pub(in crate::synthetic) serials: &'a wgpu::Buffer,

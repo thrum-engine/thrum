@@ -17,10 +17,6 @@ mod sheets;
 mod values;
 mod world;
 pub use crate::render_config::sprite::SpriteSampling;
-pub(crate) use crate::render_config::sprite::{
-    PIXEL_FILTER_RADIUS, SHEET_GUTTER, SHEET_MAX_MIP, SPRITE_BOX_KIND, SPRITE_DISC_KIND,
-    SPRITE_GLYPH_KIND, SPRITE_PLATE_KIND,
-};
 pub use geometry::{
     SpriteAppearanceChange, SpriteFrame, SpriteFrameSelection, SpritePose, SpriteRow, SpriteView,
 };

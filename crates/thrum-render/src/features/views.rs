@@ -1,6 +1,6 @@
 //! Declaration and checked camera requests for opaque secondary views.
 
-use crate::synthetic::SyntheticView;
+use crate::synthetic::view::SyntheticView;
 use glam::Vec3;
 use std::sync::{Arc, Mutex};
 

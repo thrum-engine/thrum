@@ -2,9 +2,9 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use super::{
-    SyntheticView,
     history_images::{HistoryImage, descriptor, frame_parameters, sampled, view_entry, write},
     recording::PassRecording,
+    view::SyntheticView,
 };
 use crate::synthetic::forward::cache::HistoryLights;
 use crate::{

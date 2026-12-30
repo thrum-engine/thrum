@@ -4,7 +4,7 @@ use thrum_core::sim::{DrivenWorld, WorldAdvance, WorldDriver, WorldPublication};
 
 use crate::extract::SourceTick;
 
-use super::FrameError;
+use crate::error::frame::FrameError;
 
 /// A world observer backed by one authoritative clock or its resident lane.
 pub trait FrameWorld {

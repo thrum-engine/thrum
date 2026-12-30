@@ -1,15 +1,21 @@
 //! Retained inputs for allocating another target ring on the same device.
 
-use crate::capabilities::LampShadowMethod;
-use crate::features::effect::declaration::EffectGraph;
-use crate::pass_key::PipelineRole;
-
 use super::{
-    AirShadowPrepared, Arc, AtmospherePrepared, CasterCulling, CloudPrepared, ContributionPasses,
-    CullMode, DeviceContext, PipelineKey, SdrToneStage, StarPrepared, SyntheticView,
-    TextureClasses, VisibilityPrepared, camera_culling::CountedSun, mesh_arena, mesh_route,
-    secondary, shadow, taau, temporal,
+    air_shadow::AirShadowPrepared, camera_culling::stats::CountedSun, display::SdrToneStage,
+    mesh_arena, mesh_route, secondary, shadow, stars::StarPrepared, taau, temporal,
+    view::SyntheticView,
 };
+use crate::{
+    abi::TextureClasses,
+    atmosphere::{AtmospherePrepared, CloudPrepared},
+    capabilities::{DeviceContext, LampShadowMethod, culling::CullMode},
+    error::RenderError,
+    features::{effect::declaration::EffectGraph, frame::ContributionPasses},
+    graph::PipelineKey,
+    pass_key::PipelineRole,
+    visibility::{VisibilityPrepared, casters::CasterCulling},
+};
+use std::sync::Arc;
 
 /// Device resources retain their original handles. Only extent-dependent
 /// attachments, bindings and providers are allocated by a target build.
@@ -188,7 +194,7 @@ impl SyntheticTargetInputs {
     pub(super) fn validate_target_extent(
         &self,
         [width, height]: [u32; 2],
-    ) -> Result<(), super::RenderError> {
+    ) -> Result<(), RenderError> {
         let limits = self.capabilities.limits();
         if width == 0
             || height == 0
@@ -196,7 +202,7 @@ impl SyntheticTargetInputs {
             || height > limits.max_texture_dimension_2d
             || (self.shadow.is_some() && shadow::SIZE > limits.max_texture_dimension_2d)
         {
-            return Err(super::RenderError::TargetExtent);
+            return Err(RenderError::TargetExtent);
         }
         Ok(())
     }

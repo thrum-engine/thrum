@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use bytemuck::cast_slice;
 use glam::{Affine3A, Mat4};
 
-use super::super::RayMotion;
+use super::super::motion::RayMotion;
 use super::shape::{Form, RayShape};
 use super::tree::{self, Bounds, Tree};
 use crate::records::{RayNode, RayThing};

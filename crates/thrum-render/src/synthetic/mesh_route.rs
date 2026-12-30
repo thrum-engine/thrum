@@ -16,12 +16,16 @@
 use super::buckets::{
     BucketError, BucketKey, BucketLimits, Buckets, CLASSES, PipelineClass, SEGMENT_ALIGN, Segment,
 };
-use super::forward::CameraDraw;
+use super::forward::bindings::CameraDraw;
 use super::mesh_arena::{ArenaLimits, MeshArena, MeshId};
-use super::shadow::CasterDraw;
+use super::shadow::{CasterDraw, caster::CasterBox};
 use super::upload::InstanceUpload;
-use super::{RenderError, SyntheticMesh, SyntheticMeshChoice, SyntheticScene, mesh_rows::MeshRows};
+use super::{
+    mesh::SyntheticMesh, mesh_rows::MeshRows, mesh_selection::SyntheticMeshChoice,
+    scene::SyntheticScene,
+};
 use crate::abi::InstanceRecord;
+use crate::error::RenderError;
 use crate::hook::{Part, SurfaceShaders};
 use crate::visibility::{MemberCounts, MemberInputs, MemberShape};
 
@@ -283,7 +287,7 @@ impl BucketRoute {
     pub(super) fn refresh_rows(
         &mut self,
         arena: &MeshArena,
-    ) -> Result<Vec<super::shadow::CasterBox>, RenderError> {
+    ) -> Result<Vec<CasterBox>, RenderError> {
         self.ranges = draw_ranges(arena)?;
         self.lay_out_casters();
         self.slot_meshes
@@ -291,7 +295,7 @@ impl BucketRoute {
             .map(|&mesh| {
                 arena
                     .row(mesh)
-                    .map(super::shadow::CasterBox::from_mesh)
+                    .map(CasterBox::from_mesh)
                     .ok_or(RenderError::MissingMeshRow)
             })
             .collect()
@@ -450,7 +454,7 @@ impl BucketRoute {
         upload: &InstanceUpload,
         instances: &[InstanceRecord],
         changed_slots: &[u32],
-        boxes: &mut [super::CasterBox],
+        boxes: &mut [CasterBox],
     ) {
         for &slot in changed_slots {
             let index = slot as usize;
@@ -465,7 +469,7 @@ impl BucketRoute {
                 && let Some(row) = arena.row(mesh)
             {
                 self.slot_meshes[index] = mesh;
-                boxes[index] = super::CasterBox::from_mesh(row);
+                boxes[index] = CasterBox::from_mesh(row);
             }
         }
     }

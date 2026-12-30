@@ -1,6 +1,7 @@
 //! The display's submitted picture, grading and outline.
-use super::{BLOCK, Block, HookValue, PictureShader, pack_shader_inputs};
+use super::surface::Block;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use thrum_shader_check::{BLOCK, HookValue, PictureShader, pack_shader_inputs};
 
 /// How a picture is graded, once the scene is lit and shown.
 #[derive(Clone, Copy, Debug, PartialEq)]

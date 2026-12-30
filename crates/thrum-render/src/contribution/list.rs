@@ -2,15 +2,24 @@
 
 use std::sync::Arc;
 
-use super::{
-    ContributionFrame, ContributionPasses, FeatureCapabilities, FeatureEntry, FeatureSlot,
-    FeatureView, LampShadow, RenderFeature, SceneSurface, SecondaryShadowCascade, ShadowBounds,
-    ShadowCapability, ViewSupport,
-};
-use crate::contribution::FeatureCameras as _;
-use crate::contribution::FeatureDraw as _;
 use crate::error::frame::FrameError;
-use crate::features::surface::Rebuild;
+use crate::features::{
+    capabilities::{FeatureCapabilities, FeatureSlot, LampShadow, ShadowCapability, ViewSupport},
+    effect::{
+        after_opaque::AfterOpaqueImages,
+        declaration::{EffectGraph, SunPathResources, ViewVolumeResources},
+        draw::EffectDrawTarget,
+    },
+    entry::{self, FeatureCameras as _, FeatureDraw as _, FeatureEntry},
+    frame::{ContributionFrame, ContributionPasses, SceneDrawStage, SpriteContributionSurface},
+    observation::{ForwardIdentityDemand, ForwardIdentityGrant, ForwardObservationRefusal},
+    rays::RayInstances,
+    shadow::{SecondaryShadowCascade, bounds::ShadowBounds, changes::CasterChanges},
+    surface::{Rebuild, SceneSurface},
+    view_state::{FeatureView, RenderFeature},
+    views::{SecondaryViewFrame, SecondaryViewSlot},
+};
+use crate::resources::quality::{QualityError, QualityInvalidation, QualityKnob};
 
 mod place;
 pub use place::FeaturePlace;
@@ -190,8 +199,8 @@ impl FeatureTable {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn validate_member(
-        graph: &super::EffectGraph,
-        targets: &std::collections::BTreeMap<usize, super::EffectDrawTarget>,
+        graph: &EffectGraph,
+        targets: &std::collections::BTreeMap<usize, EffectDrawTarget>,
     ) -> Result<(), FrameError> {
         graph.validate().map_err(FrameError::EffectGraph)?;
         if targets.keys().any(|&index| index >= graph.passes.len()) {
@@ -207,7 +216,7 @@ impl FeatureTable {
         &self,
         extent: Option<[u32; 2]>,
         resize_secondary: bool,
-    ) -> Result<Option<super::ExtentResizeJob>, FrameError> {
+    ) -> Result<Option<entry::ExtentResizeJob>, FrameError> {
         let mut first = 0;
         let mut members = Vec::with_capacity(self.entries.len());
         for entry in &self.entries {
@@ -218,7 +227,7 @@ impl FeatureTable {
                 entry.extent_resize_job(extent, resize_secondary)?
             } else if resize_secondary {
                 entry.secondary_resize_job()?.map(|job| {
-                    let job: super::ExtentResizeJob =
+                    let job: entry::ExtentResizeJob =
                         Box::new(move |slots| job(slots.expect("replacement secondary views")));
                     job
                 })
@@ -276,7 +285,7 @@ impl FeatureTable {
             let combined = Self::combined_graph(graphs);
             combined.validate().map_err(FrameError::EffectGraph)?;
             Ok(
-                super::SecondaryResize::new(combined, move |owner: &mut Self| {
+                entry::SecondaryResize::new(combined, move |owner: &mut Self| {
                     for (index, replacement) in replacements.into_iter().enumerate() {
                         if let Some(next) = replacement {
                             owner.pass_counts[index] = next.graph.passes.len();
@@ -294,8 +303,8 @@ impl FeatureTable {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn prepare_members(
         &self,
-        mut prepare: impl FnMut(&dyn FeatureEntry) -> Result<super::ContributionCandidate, FrameError>,
-    ) -> Result<super::ContributionCandidate, FrameError> {
+        mut prepare: impl FnMut(&dyn FeatureEntry) -> Result<entry::ContributionCandidate, FrameError>,
+    ) -> Result<entry::ContributionCandidate, FrameError> {
         let mut candidates = self
             .entries
             .iter()
@@ -317,19 +326,18 @@ impl FeatureTable {
             });
         let graph = Self::combined_graph(candidates.iter().map(|member| member.graph.clone()));
         graph.validate().map_err(FrameError::EffectGraph)?;
-        let owners = crate::timing::ContributionOwners::of(self, &super::EffectGraph::default())
-            .combined(
-                self.entries
-                    .iter()
-                    .zip(&candidates)
-                    .map(|(entry, candidate)| {
-                        (
-                            candidate.passes.upload,
-                            candidate.passes.compute,
-                            candidate.owners(entry.as_ref()),
-                        )
-                    }),
-            );
+        let owners = crate::timing::ContributionOwners::of(self, &EffectGraph::default()).combined(
+            self.entries
+                .iter()
+                .zip(&candidates)
+                .map(|(entry, candidate)| {
+                    (
+                        candidate.passes.upload,
+                        candidate.passes.compute,
+                        candidate.owners(entry.as_ref()),
+                    )
+                }),
+        );
         let initialization = candidates
             .iter_mut()
             .flat_map(|candidate| std::mem::take(&mut candidate.initialization))
@@ -345,7 +353,7 @@ impl FeatureTable {
             first_pass += candidate.graph.passes.len();
         }
         Ok(
-            super::ContributionCandidate::new(passes, graph, move |owner: &mut Self| {
+            entry::ContributionCandidate::new(passes, graph, move |owner: &mut Self| {
                 owner.pass_counts.clear();
                 owner.tick_counts.clear();
                 owner.after_counts.clear();
@@ -383,10 +391,8 @@ impl FeatureTable {
         None
     }
 
-    fn combined_graph(
-        declarations: impl IntoIterator<Item = super::EffectGraph>,
-    ) -> super::EffectGraph {
-        let mut graph = super::EffectGraph::default();
+    fn combined_graph(declarations: impl IntoIterator<Item = EffectGraph>) -> EffectGraph {
+        let mut graph = EffectGraph::default();
         for (member, mut declaration) in declarations.into_iter().enumerate() {
             let offset = graph.resources.len();
             // The public infallible declaration also runs before preparation.
@@ -442,7 +448,7 @@ impl FeatureTable {
                     declaration
                         .sun_paths
                         .into_iter()
-                        .map(|path| super::SunPathResources {
+                        .map(|path| SunPathResources {
                             optical_depth: relocate(path.optical_depth),
                             mapping: relocate(path.mapping),
                         }),
@@ -450,7 +456,7 @@ impl FeatureTable {
             graph
                 .view_volume_media
                 .extend(declaration.view_volume_media.into_iter().map(|input| {
-                    super::ViewVolumeResources {
+                    ViewVolumeResources {
                         coefficients: relocate(input.coefficients),
                         ground_band: input.ground_band.map(relocate),
                     }
@@ -473,7 +479,7 @@ impl FeatureTable {
             let after_count = declaration.after_opaque.len();
             for pass in &mut declaration.after_opaque {
                 pass.name = format!("effect {member}: {}", pass.name);
-                if let super::AfterOpaqueImages::Sample { producer, .. } = &mut pass.images {
+                if let AfterOpaqueImages::Sample { producer, .. } = &mut pass.images {
                     *producer = if *producer < after_count {
                         graph.after_opaque.len() + *producer
                     } else {
@@ -569,12 +575,12 @@ impl RenderFeature for FeatureTable {
     }
 }
 
-impl crate::contribution::FeatureDraw for FeatureTable {
+impl entry::FeatureDraw for FeatureTable {
     /// The member that refused its last preparation, once one has.
     fn name(&self) -> &'static str {
         self.refused.get().unwrap_or(std::any::type_name::<Self>())
     }
-    fn draw_stages(&self) -> Vec<super::SceneDrawStage> {
+    fn draw_stages(&self) -> Vec<SceneDrawStage> {
         self.entries
             .iter()
             .flat_map(|entry| entry.draw_stages())
@@ -593,7 +599,7 @@ impl crate::contribution::FeatureDraw for FeatureTable {
     fn collect_forward_identity_demands(
         &self,
         frame: &ContributionFrame,
-        demands: &mut Vec<super::ForwardIdentityDemand>,
+        demands: &mut Vec<ForwardIdentityDemand>,
     ) {
         for entry in &self.entries {
             entry.collect_forward_identity_demands(frame, demands);
@@ -601,8 +607,8 @@ impl crate::contribution::FeatureDraw for FeatureTable {
     }
     fn apply_forward_identity_grants(
         &mut self,
-        grants: &mut &[super::ForwardIdentityGrant],
-    ) -> Result<(), super::ForwardObservationRefusal> {
+        grants: &mut &[ForwardIdentityGrant],
+    ) -> Result<(), ForwardObservationRefusal> {
         for entry in &mut self.entries {
             entry.apply_forward_identity_grants(grants)?;
         }
@@ -719,7 +725,7 @@ impl crate::contribution::FeatureDraw for FeatureTable {
         }
     }
 }
-impl crate::contribution::FeatureLate for FeatureTable {
+impl entry::FeatureLate for FeatureTable {
     fn draw_after_opaque(
         &self,
         mut index: usize,
@@ -779,7 +785,7 @@ impl crate::contribution::FeatureLate for FeatureTable {
         }
     }
 }
-impl crate::contribution::FeaturePicking for FeatureTable {
+impl entry::FeaturePicking for FeatureTable {
     fn draw_picked(&self, picked: &mut crate::pick::PickPass<'_, '_>) {
         for entry in &self.entries {
             entry.draw_picked(picked);
@@ -816,14 +822,14 @@ impl crate::contribution::FeaturePicking for FeatureTable {
             .find_map(|entry| entry.thing_bounds(thing))
     }
 }
-impl crate::contribution::FeatureShadows for FeatureTable {
+impl entry::FeatureShadows for FeatureTable {
     fn requests_ray_hit_radiance(&self) -> bool {
         self.entries
             .iter()
             .any(|entry| entry.requests_ray_hit_radiance())
     }
 
-    fn ray_instances(&self, instances: &mut super::RayInstances<'_>) {
+    fn ray_instances(&self, instances: &mut RayInstances<'_>) {
         for entry in &self.entries {
             if entry.declared().ray_instances {
                 entry.ray_instances(instances);
@@ -842,7 +848,7 @@ impl crate::contribution::FeatureShadows for FeatureTable {
             .filter_map(|entry| entry.shadow_bounds())
             .reduce(ShadowBounds::union)
     }
-    fn caster_changes(&self, changes: &mut super::CasterChanges) {
+    fn caster_changes(&self, changes: &mut CasterChanges) {
         for entry in &self.entries {
             entry.caster_changes(changes);
         }
@@ -878,7 +884,7 @@ impl crate::contribution::FeatureShadows for FeatureTable {
         self.entries.iter().any(|entry| entry.main_shadow_drew())
     }
 }
-impl crate::contribution::FeatureCameras for FeatureTable {
+impl entry::FeatureCameras for FeatureTable {
     fn needs_render_capacity(&self, extent: [u32; 2]) -> bool {
         self.entries
             .iter()
@@ -894,7 +900,7 @@ impl crate::contribution::FeatureCameras for FeatureTable {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &ContributionFrame,
-        views: &[super::SecondaryViewFrame],
+        views: &[SecondaryViewFrame],
     ) {
         for entry in &mut self.entries {
             if entry.secondary_views_enabled() {
@@ -935,16 +941,16 @@ impl crate::contribution::FeatureCameras for FeatureTable {
             }
         }
     }
-    fn secondary_view_slots(&self) -> Vec<super::SecondaryViewSlot> {
+    fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         self.entries
             .iter()
             .flat_map(|entry| entry.secondary_view_slots())
             .collect()
     }
     #[cfg(not(target_arch = "wasm32"))]
-    fn secondary_resize_job(&self) -> Result<Option<super::SecondaryResizeJob>, FrameError> {
+    fn secondary_resize_job(&self) -> Result<Option<entry::SecondaryResizeJob>, FrameError> {
         Ok(self.resize_job(None, true)?.map(|job| {
-            let job: super::SecondaryResizeJob = Box::new(move |slots| job(Some(slots)));
+            let job: entry::SecondaryResizeJob = Box::new(move |slots| job(Some(slots)));
             job
         }))
     }
@@ -954,12 +960,12 @@ impl crate::contribution::FeatureCameras for FeatureTable {
         &self,
         extent: [u32; 2],
         resize_secondary: bool,
-    ) -> Result<Option<super::ExtentResizeJob>, FrameError> {
+    ) -> Result<Option<entry::ExtentResizeJob>, FrameError> {
         self.resize_job(Some(extent), resize_secondary)
     }
 }
-impl crate::contribution::FeatureEffects for FeatureTable {
-    fn effect_graph(&self) -> super::EffectGraph {
+impl entry::FeatureEffects for FeatureTable {
+    fn effect_graph(&self) -> EffectGraph {
         Self::combined_graph(self.entries.iter().map(|entry| entry.effect_graph()))
     }
     fn tick_has_work(&self, index: usize) -> bool {
@@ -1034,7 +1040,7 @@ impl crate::contribution::FeatureEffects for FeatureTable {
         }
     }
 
-    fn effect_draw_target(&self, mut index: usize) -> Option<&super::EffectDrawTarget> {
+    fn effect_draw_target(&self, mut index: usize) -> Option<&EffectDrawTarget> {
         for (entry, &count) in self.entries.iter().zip(&self.pass_counts) {
             if index < count {
                 return entry.effect_draw_target(index);
@@ -1073,8 +1079,8 @@ impl crate::contribution::FeatureEffects for FeatureTable {
         }
     }
 }
-impl crate::contribution::FeatureQuality for FeatureTable {
-    fn quality_knobs(&self) -> Vec<super::QualityKnob> {
+impl entry::FeatureQuality for FeatureTable {
+    fn quality_knobs(&self) -> Vec<QualityKnob> {
         self.entries
             .iter()
             .enumerate()
@@ -1086,8 +1092,8 @@ impl crate::contribution::FeatureQuality for FeatureTable {
             })
             .collect()
     }
-    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), super::QualityError> {
-        let unknown = || super::QualityError::UnknownKnob { name: name.into() };
+    fn set_quality_knob(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
+        let unknown = || QualityError::UnknownKnob { name: name.into() };
         let (member, local) = name.split_once('/').ok_or_else(unknown)?;
         let member: usize = member.parse().map_err(|_| unknown())?;
         self.entries
@@ -1095,7 +1101,7 @@ impl crate::contribution::FeatureQuality for FeatureTable {
             .ok_or_else(unknown)?
             .set_quality_knob(local, value)
     }
-    fn commit_quality_knobs(&mut self) -> super::QualityInvalidation {
+    fn commit_quality_knobs(&mut self) -> QualityInvalidation {
         self.entries
             .iter_mut()
             .map(|entry| entry.commit_quality_knobs())
@@ -1171,7 +1177,7 @@ impl FeatureEntry for FeatureTable {
     fn prepare_candidate(
         &self,
         surface: &SceneSurface<'_>,
-    ) -> Result<super::ContributionCandidate, FrameError> {
+    ) -> Result<entry::ContributionCandidate, FrameError> {
         let identity_supported = self.supports_forward_identity();
         let mut first = 0;
         self.prepare_members(|entry| {
@@ -1212,10 +1218,7 @@ impl FeatureEntry for FeatureTable {
             .find_map(|entry| entry.sprite_stage_refusal())
     }
 
-    fn rebuild_2d(
-        &mut self,
-        surface: &super::SpriteContributionSurface<'_>,
-    ) -> Result<(), FrameError> {
+    fn rebuild_2d(&mut self, surface: &SpriteContributionSurface<'_>) -> Result<(), FrameError> {
         self.pass_counts.clear();
         self.tick_counts.clear();
         self.after_counts.clear();
@@ -1286,8 +1289,8 @@ mod tests {
 
     type Seen = Arc<Mutex<Vec<&'static str>>>;
 
-    fn member_graph() -> super::super::EffectGraph {
-        use super::super::{EffectCadence, EffectGraph, EffectPass};
+    fn member_graph() -> EffectGraph {
+        use super::super::{EffectCadence, EffectPass};
         use crate::graph::{ResourceDescriptor, ResourceScope};
         EffectGraph {
             resources: vec![(

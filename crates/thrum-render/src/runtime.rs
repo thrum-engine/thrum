@@ -86,7 +86,7 @@ mod submission;
 mod submitted_capture;
 mod surface_switch;
 mod tick;
-mod together;
+pub(crate) mod together;
 mod tokens;
 #[cfg(not(target_arch = "wasm32"))]
 mod visual;

@@ -14,7 +14,7 @@ use wgpu_hal::metal::{
     StageTranslation, capture_stage_translations, encode_stage_records, split_stage_records,
 };
 
-use crate::device::{InputKeys, PipelineInput};
+use crate::device::preparation_inputs::{InputKeys, PipelineInput};
 
 mod archive;
 pub use archive::ArchiveRequest;

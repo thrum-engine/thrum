@@ -8,10 +8,11 @@ use thrum_asset::SheetKind;
 use super::sheet::{frame_buffer, include_picture_frame};
 use crate::error::RenderError;
 use crate::records::SpriteFrameRecord as GpuRect;
-use crate::sprite::SpriteSheetPublication;
+use crate::render_config::sprite::SpriteSampling;
 use crate::sprite::{
     geometry::{FrameInput, SpriteRow},
     scene::SpriteScene,
+    sheets::{PaintStamp, SpriteSheetPublication},
 };
 
 #[derive(Default)]
@@ -72,7 +73,7 @@ impl CookedFrames {
         self.offer.as_ref().map(|offer| offer.generation)
     }
 
-    pub(super) fn paint_stamp(&self) -> Option<crate::sprite::PaintStamp> {
+    pub(super) fn paint_stamp(&self) -> Option<PaintStamp> {
         self.offer.as_ref().and_then(|offer| offer.paint_stamp)
     }
 
@@ -115,8 +116,8 @@ impl CookedFrames {
                     return Ok(CookedSlot::default());
                 };
                 let sampling = match page.product.kind() {
-                    SheetKind::Pixel => crate::sprite::SpriteSampling::Pixel,
-                    SheetKind::Smooth => crate::sprite::SpriteSampling::Smooth,
+                    SheetKind::Pixel => SpriteSampling::Pixel,
+                    SheetKind::Smooth => SpriteSampling::Smooth,
                 };
                 let mut slot = CookedSlot {
                     view: Some(page.view.clone()),

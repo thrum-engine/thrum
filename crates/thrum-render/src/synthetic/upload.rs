@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use super::shadow::caster::{CasterBox, caster_box};
 use crate::abi::{self, InstanceRecord};
 
 use crate::error::RenderError;
@@ -121,7 +122,7 @@ impl PackedInstances {
             active_overrides,
         })
     }
-    pub(super) fn set_cast_widths(&mut self, boxes: Option<&[super::CasterBox]>) {
+    pub(super) fn set_cast_widths(&mut self, boxes: Option<&[CasterBox]>) {
         set_cast_widths(&mut self.rows, &self.physical_to_slot, boxes);
     }
 }
@@ -188,11 +189,7 @@ impl InstanceUpload {
         }
     }
 
-    pub(super) fn refresh_cast_widths(
-        &mut self,
-        queue: &wgpu::Queue,
-        boxes: Option<&[super::CasterBox]>,
-    ) {
+    pub(super) fn refresh_cast_widths(&mut self, queue: &wgpu::Queue, boxes: Option<&[CasterBox]>) {
         set_cast_widths(&mut self.packed, &self.physical_to_slot, boxes);
         if !self.packed.is_empty() {
             queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&self.packed));
@@ -296,7 +293,7 @@ impl InstanceUpload {
         &mut self,
         queue: &wgpu::Queue,
         edits: InstanceEdits<'_>,
-        boxes: Option<&[super::CasterBox]>,
+        boxes: Option<&[CasterBox]>,
     ) -> InstanceUploadReport {
         let InstanceEdits {
             instances,
@@ -313,7 +310,7 @@ impl InstanceUpload {
             };
             let old = self.slot_to_physical[index];
             let active = record.is_active();
-            set_cast_width(&mut record, super::caster_box(boxes, index).cast_width);
+            set_cast_width(&mut record, caster_box(boxes, index).cast_width);
             let physical = if self.active_slots[index] == active {
                 if bytemuck::bytes_of(&self.packed[old as usize]) == bytemuck::bytes_of(&record) {
                     continue;
@@ -489,15 +486,15 @@ fn build_runs(dirty: &[u32], gaps: &mut Vec<u32>, runs: &mut Vec<Range<u32>>) {
 }
 
 // Two padded normal components carry the renderer-owned world and mesh widths.
-fn set_cast_widths(rows: &mut [InstanceRecord], slots: &[u32], boxes: Option<&[super::CasterBox]>) {
+fn set_cast_widths(rows: &mut [InstanceRecord], slots: &[u32], boxes: Option<&[CasterBox]>) {
     for (row, &slot) in rows.iter_mut().zip(slots) {
-        set_cast_width(row, super::caster_box(boxes, slot as usize).cast_width);
+        set_cast_width(row, caster_box(boxes, slot as usize).cast_width);
     }
 }
 
 fn set_cast_width(row: &mut InstanceRecord, local: f32) {
     if row.casts_shadow() {
-        row.normal[0][3] = super::CasterBox::world_cast_width(local, row);
+        row.normal[0][3] = CasterBox::world_cast_width(local, row);
     }
     row.normal[1][3] = local;
 }

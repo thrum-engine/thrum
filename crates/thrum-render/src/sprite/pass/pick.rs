@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use super::{GpuRow, SpriteBindings, SpritePass};
 use crate::{
     pick::{MOST_LAYERS, Thing},
-    sprite::{SHEET_GUTTER, SpriteRow, SpriteScene, world},
+    render_config::sprite::SHEET_GUTTER,
+    sprite::{geometry::SpriteRow, scene::SpriteScene, world},
 };
 
 /// The camera that placed the rows, in world units and output pixels.

@@ -30,7 +30,7 @@ use crate::graph::{
 use crate::pass_key::PassKey;
 use crate::records::{RayNode, RayThing};
 
-mod shape;
+pub(crate) mod shape;
 mod things;
 mod tree;
 

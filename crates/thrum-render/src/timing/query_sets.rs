@@ -1,6 +1,6 @@
 //! Admission for every timestamp query set created by the frame runtime.
 
-use super::TimingError;
+use crate::error::timing::TimingError;
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod metal;

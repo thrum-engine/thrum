@@ -8,9 +8,9 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use super::recording::PassRecording;
-use super::{RenderError, SCENE_FORMAT};
 use crate::binding;
 use crate::device::{PipelineDevice, PipelineInput};
+use crate::error::RenderError;
 use crate::features::programs::Shader;
 use crate::graph::{
     Access, AccessKind, FrameGraph, GraphColorAttachment, PassBody, PassScope, PipelineKey,
@@ -20,6 +20,7 @@ use crate::pass_key::{
     PassKey, PipelineRole,
     stages::{BloomStage, MAX_MIPS},
 };
+use crate::render_config::SCENE_FORMAT;
 
 const GLOW_BYTES: u64 = size_of::<GlowParams>() as u64;
 

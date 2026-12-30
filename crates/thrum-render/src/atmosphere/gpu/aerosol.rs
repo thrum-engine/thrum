@@ -1,5 +1,7 @@
 use crate::atmosphere::spectrum::EARTH;
-use crate::{atmosphere::Aerosol, binding, lighting::programs::Shader, records::AerosolUniform};
+use crate::{
+    atmosphere::aerosol::Aerosol, binding, lighting::programs::Shader, records::AerosolUniform,
+};
 
 use crate::atmosphere::transport::AEROSOL_BINDING as BINDING;
 

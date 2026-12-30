@@ -1,6 +1,6 @@
 //! Which elements of an array are taken.
 
-use super::MeshRowError;
+use crate::error::ArenaError as MeshRowError;
 
 #[derive(Debug, Default)]
 pub(super) struct Space {

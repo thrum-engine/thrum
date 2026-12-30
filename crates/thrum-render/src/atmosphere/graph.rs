@@ -361,7 +361,7 @@ impl AtmospherePrepared {
         uniform: &ResourceId,
         sky: &ResourceId,
         shadow: Option<(&ResourceId, u32, u64)>,
-        cloud: Option<&super::CloudPrepared>,
+        cloud: Option<&super::cloud::CloudPrepared>,
         sun_path_reads: Option<&[Access; 2]>,
         medium_read: Option<Access>,
         ground_band_read: Option<&Access>,

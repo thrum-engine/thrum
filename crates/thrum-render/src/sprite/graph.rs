@@ -193,7 +193,7 @@ impl PreparedSprites {
 
     pub(crate) fn apply_shader(
         &mut self,
-        update: &mut super::SpriteShaderUpdate,
+        update: &mut super::hook::SpriteShaderUpdate,
         owner: &Arc<()>,
     ) -> std::task::Poll<Result<(), super::hook::UpdateError>> {
         self.sprites

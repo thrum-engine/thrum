@@ -7,7 +7,7 @@ use crate::records::{HistoryRecord, Serials};
 use crate::graph::CompiledPass;
 use crate::timing::GpuTimings;
 
-use super::{RenderError, abi};
+use crate::{abi, error::RenderError};
 
 pub(super) const ENTRY_BYTES: u64 = size_of::<HistoryRecord>() as u64;
 pub(super) const SERIAL_BYTES: u64 = size_of::<Serials>() as u64;
@@ -238,7 +238,7 @@ impl TransformHistory {
     pub(super) fn select(
         &mut self,
         view: crate::history::RenderViewId,
-        rows: &super::InstanceUpload,
+        rows: &super::upload::InstanceUpload,
     ) {
         self.audience = view.audience();
         self.canonical_count = rows.active_count();
@@ -251,7 +251,7 @@ impl TransformHistory {
         &mut self,
         queue: &wgpu::Queue,
         view: crate::history::RenderViewId,
-        rows: &super::InstanceUpload,
+        rows: &super::upload::InstanceUpload,
     ) {
         if self.canonical_count != rows.active_count()
             || self.gap != rows.gap()

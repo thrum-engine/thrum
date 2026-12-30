@@ -14,7 +14,7 @@ pub(super) fn sun_transmittance(height: f32, mu: f32) -> [f32; 3] {
 pub(super) fn sun_transmittance_with_aerosol(
     height: f32,
     mu: f32,
-    aerosol: super::Aerosol,
+    aerosol: super::aerosol::Aerosol,
 ) -> [f32; 3] {
     sun_transmission(height, mu, aerosol.band_extinction())
 }

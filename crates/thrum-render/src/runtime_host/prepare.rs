@@ -10,7 +10,10 @@ use crate::{
     contribution::{ContributionPasses, FeatureEntry},
     error::frame::FrameError,
     resources::presentation::{SurfacePresenter, SurfaceProfile},
-    runtime::{CompileTogether, compile_together, slot::FrameSlot},
+    runtime::{
+        slot::FrameSlot,
+        together::{CompileTogether, compile_together},
+    },
     sprite::{PreparedSprites, interface::SpriteInputs},
     synthetic::{FrameLighting, RetainedRayMeshes, SyntheticScene, SyntheticView},
 };

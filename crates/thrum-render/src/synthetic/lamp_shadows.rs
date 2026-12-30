@@ -13,16 +13,17 @@ use bytemuck::Zeroable;
 use glam::Vec3;
 
 use super::recording::PassRecording;
-use super::{RenderError, SyntheticPointLight};
 use crate::binding;
 use crate::capabilities::LampShadowMethod;
 use crate::device::{PipelineDevice, PipelineInput};
+use crate::error::RenderError;
 use crate::features::entry::FeatureEntry;
 use crate::graph::{
     Access, AccessKind, FrameGraph, GraphDepthAttachment, PassBody, PassScope, PipelineKey,
     ResourceDescriptor, ResourceId, ResourceScope,
 };
 use crate::light_group as slots;
+use crate::lighting::lamps::SyntheticPointLight;
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::{LampCarriers, LampMapRefresh, LampMaps};
 

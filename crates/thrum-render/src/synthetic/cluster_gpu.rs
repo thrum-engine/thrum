@@ -1,8 +1,8 @@
 //! Selective portable GPU cluster construction for the V1 four-source path.
 
-use super::RenderError;
 use super::cluster::{X, Y, Z};
 use crate::binding;
+use crate::error::RenderError;
 use crate::graph::CompiledPass;
 use crate::records::{Bounds, ClusterHead};
 use crate::timing::GpuTimings;

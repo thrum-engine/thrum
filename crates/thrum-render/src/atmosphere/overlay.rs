@@ -88,10 +88,10 @@ pub(super) fn prepare_diffuse(
     sampler: &wgpu::Sampler,
     environment: &wgpu::Buffer,
     target: &Target,
-    (directional, cloud): (&wgpu::Buffer, Option<&super::CloudPrepared>),
+    (directional, cloud): (&wgpu::Buffer, Option<&super::cloud::CloudPrepared>),
 ) -> (crate::device::ComputePipeline, wgpu::BindGroup) {
     let haze = target.lighting == Lighting::OverlayAndHaze;
-    let variant = cloud.map_or(CloudVariant::Absent, super::CloudPrepared::variant);
+    let variant = cloud.map_or(CloudVariant::Absent, super::cloud::CloudPrepared::variant);
     let diffuse = pipeline(
         device,
         "atmosphere overlay diffuse irradiance",
@@ -150,10 +150,10 @@ pub(super) fn prepare_chart_lighting(
     chart: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
     target: &Target,
-    (directional, cloud): (&wgpu::Buffer, Option<&super::CloudPrepared>),
+    (directional, cloud): (&wgpu::Buffer, Option<&super::cloud::CloudPrepared>),
 ) -> ChartLightingPass {
     let haze = target.lighting == Lighting::OverlayAndHaze;
-    let variant = cloud.map_or(CloudVariant::Absent, super::CloudPrepared::variant);
+    let variant = cloud.map_or(CloudVariant::Absent, super::cloud::CloudPrepared::variant);
     let faces = target.texture.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::D2Array),
         ..Default::default()

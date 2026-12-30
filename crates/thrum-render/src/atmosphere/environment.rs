@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::AtmosphereFrame;
+use super::frame::AtmosphereFrame;
 
 // Process-local resource identities, independent of every simulation clock.
 // A prepared atmosphere allocates once. Updating its chart contents allocates none.

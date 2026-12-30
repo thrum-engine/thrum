@@ -1,6 +1,6 @@
 //! Checked environmental facts for one observer and sky. GPU chart and history
 //! state do not participate in this sample.
-use super::{Aerosol, model};
+use super::{aerosol::Aerosol, model};
 use crate::{error::RenderError, render_config::DepthGrid};
 use glam::Vec3;
 

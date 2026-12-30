@@ -40,9 +40,9 @@ use recipe::{Made, Recipe, Shader};
 
 pub use super::live_pipeline::Live;
 use super::{
-    PipelineInput,
     creation::Compiler,
     live_pipeline::{Frames, IDLE_FRAMES, Usage, Versions},
+    preparation_inputs::PipelineInput,
 };
 use crate::joined_text::{self as text, Carried, Edit, Files};
 

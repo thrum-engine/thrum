@@ -12,7 +12,13 @@ use crate::graph::{
     ResourceScope,
 };
 
-use super::{DirectionalLight, Projection, RenderError, SCENE_FORMAT, SyntheticView, exposure};
+use super::{
+    exposure,
+    view::{Projection, SyntheticView},
+};
+use crate::abi::light::DirectionalLight;
+use crate::error::RenderError;
+use crate::render_config::{MOTION_FORMAT, REACTIVE_FORMAT, SCENE_FORMAT};
 
 mod daylight;
 pub(crate) mod program;
@@ -143,12 +149,12 @@ impl StarPrepared {
                         write_mask: wgpu::ColorWrites::COLOR,
                     }),
                     Some(wgpu::ColorTargetState {
-                        format: super::MOTION_FORMAT,
+                        format: MOTION_FORMAT,
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
                     Some(wgpu::ColorTargetState {
-                        format: super::REACTIVE_FORMAT,
+                        format: REACTIVE_FORMAT,
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),

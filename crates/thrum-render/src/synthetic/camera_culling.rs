@@ -21,11 +21,12 @@ use super::{
 use crate::capabilities::culling::CullMode;
 
 use crate::visibility::{MeshRecord, OcclusionTarget, VisibilityPrepared, VisibilityTarget};
-mod prepass;
+pub(super) mod prepass;
 use crate::visibility::CullingCounts;
-pub(super) use prepass::{PrepassCulling, prepass_view_group};
-pub use stats::CountedFrame;
-pub(super) use stats::{CountedSun, CullingStats};
+use prepass::PrepassCulling;
+pub(super) use prepass::prepass_view_group;
+use stats::CountedFrame;
+pub(super) use stats::CullingStats;
 
 /// Visibility pipelines for this scene's slot capacity: over the cube mesh
 /// row for the legacy route, or member-indexed over the arena's rows for
@@ -405,6 +406,6 @@ impl OffscreenTarget {
     }
 }
 
-mod stats;
+pub(super) mod stats;
 #[cfg(test)]
 pub(crate) mod tests;

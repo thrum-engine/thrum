@@ -24,11 +24,11 @@ use mesh::MeshStructure;
 
 pub(super) mod ambient;
 pub(crate) mod batch;
-pub(super) mod compute;
+pub(crate) mod compute;
 pub(super) mod hit_radiance;
 pub(super) mod mesh;
-mod motion;
-pub(super) mod normals;
+pub(crate) mod motion;
+pub(crate) mod normals;
 mod placements;
 use crate::features::rays::structure::create_tlas;
 #[cfg(all(feature = "creation-counters", target_os = "macos"))]
@@ -37,7 +37,7 @@ use crate::features::rays::{
     structure::RayStructureInstance,
 };
 pub(crate) mod program;
-pub(super) mod radiance;
+pub(crate) mod radiance;
 pub(super) mod rows;
 use rows::{RayRows, transform};
 pub(super) mod soft;
@@ -45,7 +45,7 @@ mod view;
 pub use compute::RayShape;
 pub(super) use compute::SceneTree;
 pub(super) use hit_radiance::TracedReflectionView;
-pub(crate) use motion::RayMotion;
+use motion::RayMotion;
 pub use normals::RayNormals;
 pub use radiance::HitRadianceProducts;
 pub(super) use radiance::HitRadianceState;

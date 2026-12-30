@@ -322,11 +322,11 @@ fn slot_local_lights_match_the_ordinary_view_with_the_main_camera_away() {
         };
         let mut scene = SyntheticScene::grid(1).expect("scene");
         scene.view = camera(100.0);
-        scene.local_lights = vec![crate::synthetic::SyntheticPointLight {
+        scene.local_lights = vec![SyntheticPointLight {
             position: [0.0, 0.0, -0.2],
             radius: 3.0,
             candela: [500.0, 100.0, 20.0],
-            ..crate::synthetic::SyntheticPointLight::DARK
+            ..SyntheticPointLight::DARK
         }];
         let light = SyntheticLight {
             irradiance: [0.0; 3],

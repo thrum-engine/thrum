@@ -524,7 +524,7 @@ impl SpritePass {
         &mut self,
         capabilities: &DeviceContext,
         scene: &SpriteScene,
-    ) -> Result<Option<super::PaintStamp>, RenderError> {
+    ) -> Result<Option<super::sheets::PaintStamp>, RenderError> {
         self.cooked.update(
             scene,
             capabilities.site(),
@@ -635,7 +635,7 @@ impl SpritePass {
     pub(super) fn write_view(
         queue: &wgpu::Queue,
         bindings: &SpriteBindings,
-        view: super::SpriteView,
+        view: super::geometry::SpriteView,
         clip_scale: [f32; 2],
         alpha: f32,
     ) {

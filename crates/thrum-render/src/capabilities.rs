@@ -16,7 +16,7 @@ pub mod metallib;
 
 mod device;
 mod hardware;
-mod recipe;
+pub(crate) mod recipe;
 #[cfg(target_os = "macos")]
 pub use apple::drawable_extent;
 pub use device::{

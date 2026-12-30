@@ -3,10 +3,11 @@
 //! preserves the same capture layout and resource IDs.
 
 use super::{
-    RenderError, camera_bloom, display::PreToneInput, marks, raytrace, screen_occlusion, secondary,
-    surfaces, taau, temporal,
+    camera_bloom, display::PreToneInput, marks, raytrace, screen_occlusion, secondary, surfaces,
+    taau, temporal,
 };
 use crate::{
+    error::RenderError,
     features::observation::{ForwardObservationMode, ForwardObservationSelection, IDENTITY_FORMAT},
     graph::{CompiledGraph, ResourceId},
     graph_record::{ExecutableGraph, RecordFamily},

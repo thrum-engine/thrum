@@ -6,6 +6,7 @@
 use crate::resources::presentation::output::SurfaceOutput;
 #[cfg(target_os = "macos")]
 mod interpolate;
+#[cfg(not(target_os = "macos"))]
 use crate::history::Drawn;
 
 #[cfg(target_os = "macos")]
@@ -120,15 +121,14 @@ impl FrameInterpolator {
 mod native {
     use std::{collections::VecDeque, time::Duration};
 
-    use super::{
-        Drawn, SurfaceOutput,
-        interpolate::{Between as Picture, Interpolator},
-    };
+    use super::interpolate::{Between as Picture, Interpolator};
     use crate::{
         binding,
         device::{PipelineDevice, RenderPipeline},
+        history::Drawn,
         memory::MemoryTally,
         resources::native::{Receipt, Texture, record_after, texture},
+        resources::presentation::output::SurfaceOutput,
         sprite::interface::PreparedInterface,
     };
 
@@ -375,7 +375,7 @@ mod native {
         ) -> bool {
             while let Some(done) = self.work.front().map(|work| work.completed(true)) {
                 match done {
-                    Ok(None) if self.work.len() <= crate::runtime::IN_FLIGHT => break,
+                    Ok(None) if self.work.len() <= crate::graph::IN_FLIGHT => break,
                     Ok(Some([start, end])) => {
                         // The governor takes any change of this for another display.
                         let took = Duration::try_from_secs_f64(end - start).unwrap_or_default();
@@ -447,7 +447,7 @@ mod native {
                 return at;
             }
             // A target that was replaced is let go.
-            if self.reduce_groups.len() >= crate::runtime::IN_FLIGHT {
+            if self.reduce_groups.len() >= crate::graph::IN_FLIGHT {
                 self.reduce_groups.remove(0);
             }
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {

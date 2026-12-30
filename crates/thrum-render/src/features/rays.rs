@@ -1,6 +1,8 @@
 //! One contribution can offer geometry to either ray provider. Each receiver
 //! records only the placements that can be traced by its provider.
-use crate::synthetic::{RayMotion, RayNormals, RayShape};
+use crate::synthetic::raytrace::{
+    compute::shape::RayShape, motion::RayMotion, normals::RayNormals,
+};
 
 #[cfg(all(feature = "creation-counters", target_os = "macos"))]
 pub(crate) mod build_probe;

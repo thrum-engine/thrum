@@ -1,12 +1,20 @@
 //! Secondary opaque draws share the scene's world data and shading. Slot
 //! preparation is separate from asking, and an idle slot begins no GPU pass.
 
-use super::{DEPTH_FORMAT, RenderError, SCENE_FORMAT, SyntheticView, recording::PassRecording};
+use super::{
+    mesh_route::BucketRoute,
+    recording::PassRecording,
+    shadow::ShadowPrepared,
+    view::{AUX_BYTES, SyntheticView, VIEW_BYTES},
+};
 use crate::binding;
+use crate::error::RenderError;
 use crate::features::shadow::layers::SunLayers;
 use crate::features::shadow::sun::SunCasterVolume;
 use crate::graph::PassBody;
+use crate::lighting::lamps::SyntheticPointLight;
 use crate::pass_key::{PassKey, PipelineRole, SecondaryStage};
+use crate::render_config::{DEPTH_FORMAT, SCENE_FORMAT};
 use crate::visibility::secondary::SecondaryVisibility;
 use crate::{
     features::views::{
@@ -76,14 +84,11 @@ impl Stage {
 pub(crate) struct SecondarySet {
     prepared: Vec<SecondaryPrepared>,
     handles: Vec<SecondaryView>,
-    sources: Vec<super::SyntheticPointLight>,
+    sources: Vec<SyntheticPointLight>,
 }
 
 impl SecondarySet {
-    pub(super) fn new(
-        prepared: Vec<SecondaryPrepared>,
-        sources: &[super::SyntheticPointLight],
-    ) -> Self {
+    pub(super) fn new(prepared: Vec<SecondaryPrepared>, sources: &[SyntheticPointLight]) -> Self {
         Self {
             handles: prepared.iter().map(|slot| slot.handle.clone()).collect(),
             sources: if prepared.is_empty() {
@@ -99,13 +104,13 @@ impl SecondarySet {
         &self.prepared
     }
 
-    pub(super) fn update_sources(&mut self, sources: &[super::SyntheticPointLight]) {
+    pub(super) fn update_sources(&mut self, sources: &[SyntheticPointLight]) {
         if !self.prepared.is_empty() {
             sources.clone_into(&mut self.sources);
         }
     }
 
-    pub(super) fn sources(&self) -> &[super::SyntheticPointLight] {
+    pub(super) fn sources(&self) -> &[SyntheticPointLight] {
         &self.sources
     }
 
@@ -159,7 +164,7 @@ pub(super) struct RasterInputs<'a> {
     pub(super) material_layout: &'a wgpu::BindGroupLayout,
     pub(super) instance_layout: wgpu::BindGroupLayout,
     pub(super) visibility: Option<&'a crate::visibility::VisibilityPrepared>,
-    pub(super) route: Option<&'a super::BucketRoute>,
+    pub(super) route: Option<&'a BucketRoute>,
     pub(super) instances: &'a wgpu::Buffer,
     pub(super) serials: &'a wgpu::Buffer,
     pub(super) air_shadow: bool,
@@ -183,7 +188,7 @@ pub(super) fn view_entries(
     maps: bool,
     air_shadow: bool,
 ) -> Vec<wgpu::BindGroupLayoutEntry> {
-    let mut entries = super::forward::view_entries(
+    let mut entries = super::forward::bindings::view_entries(
         meshes,
         mode,
         maps.then_some(wgpu::ShaderStages::FRAGMENT),
@@ -408,7 +413,7 @@ impl SecondaryPrepared {
         };
         let colour = secondary_texture(device, extent, SCENE_FORMAT);
         let depth = secondary_texture(device, extent, DEPTH_FORMAT);
-        let view = buffer("secondary raster view", super::VIEW_BYTES as u64);
+        let view = buffer("secondary raster view", VIEW_BYTES as u64);
         let handle = SecondaryView::new(
             &colour,
             &depth,
@@ -422,7 +427,7 @@ impl SecondaryPrepared {
                 world.member_target(
                     device,
                     (&view, raster.instances, raster.serials),
-                    raster.route.map(super::BucketRoute::member_inputs),
+                    raster.route.map(BucketRoute::member_inputs),
                 ),
             )
         });
@@ -430,7 +435,7 @@ impl SecondaryPrepared {
             handle,
             queue: queue.clone(),
             view,
-            aux: buffer("secondary raster auxiliary", super::AUX_BYTES as u64),
+            aux: buffer("secondary raster auxiliary", AUX_BYTES as u64),
             programs: programs.clone(),
             key: PipelineRole::Secondary {
                 view: index,
@@ -479,7 +484,7 @@ impl SecondaryPrepared {
                     entry.resource = wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                         buffer: &self.view,
                         offset: 0,
-                        size: wgpu::BufferSize::new(super::VIEW_BYTES as u64),
+                        size: wgpu::BufferSize::new(VIEW_BYTES as u64),
                     });
                 }
                 1 => entry.resource = self.aux.as_entire_binding(),
@@ -605,7 +610,7 @@ impl SecondaryPrepared {
             )?;
         }
         let mut maker = makers.cloned();
-        for bytes in [super::VIEW_BYTES as u64, super::AUX_BYTES as u64] {
+        for bytes in [VIEW_BYTES as u64, AUX_BYTES as u64] {
             let uniform = graph.resource(
                 ResourceDescriptor::Buffer {
                     bytes,
@@ -819,7 +824,7 @@ impl SecondaryPrepared {
     pub(super) fn clusters(
         &self,
         view: &SyntheticView,
-        sources: &[super::SyntheticPointLight],
+        sources: &[SyntheticPointLight],
         encoder: &mut wgpu::CommandEncoder,
         generation: u64,
         compiled: &CompiledPass,
@@ -858,7 +863,7 @@ impl SecondaryPrepared {
     pub(super) fn cpu_lights(
         &self,
         view: &SyntheticView,
-        sources: &[super::SyntheticPointLight],
+        sources: &[SyntheticPointLight],
     ) -> Result<(), RenderError> {
         if !self.lighting.gpu {
             self.lighting.update(&self.queue, sources, view)?;
@@ -866,7 +871,7 @@ impl SecondaryPrepared {
         Ok(())
     }
 
-    pub(super) fn shadow(&self) -> Option<&super::ShadowPrepared> {
+    pub(super) fn shadow(&self) -> Option<&ShadowPrepared> {
         self.sun.as_ref().map(|sun| &sun.prepared)
     }
 

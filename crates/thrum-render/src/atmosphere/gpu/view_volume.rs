@@ -1,7 +1,10 @@
 use super::uniform::{UNIFORM_BYTES, buffer_entry, texture_entry};
 use crate::{
-    atmosphere::camera::Camera,
-    atmosphere::{CloudPrepared, EnvironmentEpoch, SunOpticalDepth},
+    atmosphere::{
+        camera::Camera,
+        cloud::{CloudPrepared, SunOpticalDepth},
+        environment::EnvironmentEpoch,
+    },
     binding,
     graph::{Access, AccessKind, FrameGraph, GraphError, ResourceDescriptor, ResourceScope},
     lighting::programs::Shader,
@@ -139,7 +142,7 @@ impl ViewVolume {
         &self,
         aerial: &[wgpu::Texture; 2],
         optics_bytes: u64,
-    ) -> crate::atmosphere::ViewVolumeStorage {
+    ) -> crate::memory::ViewVolumeStorage {
         let bytes = |texture: &wgpu::Texture| {
             let texels = texture.size();
             u64::from(texels.width)
@@ -184,7 +187,7 @@ impl ViewVolume {
         if let Some((medium, _)) = &self.medium {
             resources.push(("view volume medium coefficients", bytes(medium)));
         }
-        crate::atmosphere::ViewVolumeStorage {
+        crate::memory::ViewVolumeStorage {
             grid: [WIDTH, HEIGHT, self.intervals],
             resources,
         }

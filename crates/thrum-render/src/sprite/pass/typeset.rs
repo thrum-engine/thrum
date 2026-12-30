@@ -3,11 +3,12 @@
 
 use super::packing::pack;
 use crate::records::{SpriteFrameRecord as GpuRect, SpriteRow as GpuRow};
+use crate::render_config::sprite::{SPRITE_GLYPH_KIND, SPRITE_PLATE_KIND, SpriteSampling};
 use crate::sprite::{
-    GlyphSheet, PaintClip, PaintList, SPRITE_GLYPH_KIND, SPRITE_PLATE_KIND, SpriteRow,
+    geometry::{FrameInput, SpriteRow},
+    paint::{GlyphSheet, PaintClip, PaintList},
     world::valid_colour,
 };
-use crate::sprite::{SpriteSampling, geometry::FrameInput};
 use bytemuck::Zeroable;
 
 const VERTEX: &str = "vertex_interface";

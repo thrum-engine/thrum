@@ -3,9 +3,10 @@
 //! height below which air is hidden from the Sun, sampled by the shadowed aerial
 //! perspective. Prepared with the shadow recipe when atmosphere lighting is on.
 
-use super::shadow::ShadowPrepared;
-use super::{DIRECTIONAL_BYTES, RenderError, shadow};
+use super::shadow::{self, ShadowPrepared};
+use crate::abi::light::DIRECTIONAL_BYTES;
 use crate::binding;
+use crate::error::RenderError;
 use crate::graph::PassBody;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, PassScope, PipelineKey,

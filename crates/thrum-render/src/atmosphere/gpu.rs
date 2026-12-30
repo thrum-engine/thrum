@@ -14,7 +14,10 @@ use crate::{
 };
 
 use super::{
-    AtmosphereFrame,
+    aerosol::Aerosol,
+    cloud::{CloudPrepared, SunOpticalDepth},
+    environment::EnvironmentFrame,
+    frame::AtmosphereFrame,
     night::{self, NightProfile},
     reflection::{ReflectionFilter, ReflectionPrepared},
     stage::{
@@ -228,7 +231,7 @@ impl AtmospherePrepared {
         view: &Camera,
         environment_light: &wgpu::Buffer,
         exposure_samples: &[wgpu::Buffer; 2],
-        world_light: Option<(&wgpu::Buffer, Option<&super::CloudPrepared>)>,
+        world_light: Option<(&wgpu::Buffer, Option<&CloudPrepared>)>,
     ) -> Self {
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("atmosphere frame"),
@@ -561,7 +564,7 @@ impl AtmospherePrepared {
         queue: &wgpu::Queue,
         view: &Camera,
         cascades: bool,
-        cloud: Option<(&super::SunOpticalDepth, &super::CloudPrepared)>,
+        cloud: Option<(&SunOpticalDepth, &CloudPrepared)>,
         sky: &wgpu::Buffer,
     ) {
         if self.frame.view_volume() {
@@ -762,7 +765,7 @@ impl AtmospherePrepared {
             | DFG_VALID;
     }
 
-    pub(crate) fn environment(&self) -> super::EnvironmentFrame {
+    pub(crate) fn environment(&self) -> EnvironmentFrame {
         self.environment.sample()
     }
 
@@ -790,7 +793,7 @@ impl AtmospherePrepared {
         ]
     }
 
-    pub(crate) fn medium_target(&self) -> Option<super::ViewVolumeMediumTarget> {
+    pub(crate) fn medium_target(&self) -> Option<medium::ViewVolumeMediumTarget> {
         self.view_volume.as_ref()?.medium_target(&self.uniform)
     }
 
@@ -853,14 +856,14 @@ impl AtmospherePrepared {
         &self,
         device: &wgpu::Device,
         shadow: Option<(&wgpu::Buffer, &wgpu::TextureView)>,
-        cloud: Option<&super::CloudPrepared>,
+        cloud: Option<&CloudPrepared>,
     ) -> Option<wgpu::BindGroup> {
         self.view_volume.as_ref().map(|volume| {
             volume.prepare_scene_group(device, shadow, cloud, (&self.uniform, &self.aerial_sampler))
         })
     }
 
-    pub(crate) fn volume_storage(&self) -> Option<super::ViewVolumeStorage> {
+    pub(crate) fn volume_storage(&self) -> Option<crate::memory::ViewVolumeStorage> {
         self.view_volume.as_ref().map(|volume| {
             volume.storage(
                 &self.aerial_textures,
@@ -907,7 +910,7 @@ impl AtmospherePrepared {
         let charts = self
             .aerosol_chart_stages
             .as_deref()
-            .filter(|_| self.frame.aerosol().unwrap_or_default() != super::Aerosol::default())
+            .filter(|_| self.frame.aerosol().unwrap_or_default() != Aerosol::default())
             .unwrap_or(&self.chart_stages);
         let (pipeline, group, workgroups) = match stage {
             AtmosphereStage::Dfg | AtmosphereStage::Reflection(_) => {

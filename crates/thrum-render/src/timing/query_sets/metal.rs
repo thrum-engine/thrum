@@ -3,9 +3,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use objc2::rc::autoreleasepool;
 use objc2_metal::{MTLCounterSampleBufferDescriptor, MTLCounterSet, MTLDevice, MTLStorageMode};
 
-use super::TimingError;
 #[cfg(feature = "creation-counters")]
 use crate::device::timestamp::{TimestampProbe, TimestampQueryRequestStage};
+use crate::error::timing::TimingError;
 
 static ADMISSION: Mutex<()> = Mutex::new(());
 

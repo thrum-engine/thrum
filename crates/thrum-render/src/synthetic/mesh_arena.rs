@@ -19,7 +19,7 @@
 use std::ops::Range;
 
 use super::mesh::{MeshVertex, SyntheticMesh, check, counts};
-use super::raytrace::{RayShape, mesh::MeshStructure};
+use super::raytrace::{compute::shape::RayShape, mesh::MeshStructure, normals::RayNormals};
 pub(super) mod row;
 pub(super) use row::{ArenaBuffers, MeshId, MeshRow, VERTEX_BYTES};
 use row::{INDEX_BYTES, VERTEX_STRIDE};
@@ -161,9 +161,9 @@ impl MeshArena {
         self.ray_hit_normals
     }
 
-    pub(super) fn row_normals(&self, row: MeshRow) -> super::raytrace::RayNormals {
+    pub(super) fn row_normals(&self, row: MeshRow) -> RayNormals {
         let (positions, indices) = self.row_triangles(&row);
-        super::raytrace::RayNormals::from_triangles(&positions, indices)
+        RayNormals::from_triangles(&positions, indices)
     }
 
     fn row_triangles(&self, row: &MeshRow) -> (Vec<[f32; 3]>, &[u32]) {

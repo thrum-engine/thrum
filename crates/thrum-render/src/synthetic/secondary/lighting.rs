@@ -1,15 +1,17 @@
 //! Local-light world records are shared; the view owns only its projected
 //! bounds, cluster table and dispatch. The same builder serves the main view.
 
-use super::{
-    Access, AccessKind, BTreeSet, CompiledPass, FrameGraph, PassScope, PipelineKey, RenderError,
-    ResourceDescriptor, ResourceScope, SyntheticView,
-};
 use crate::SharedGpu;
+use crate::error::RenderError;
 use crate::features::views::SecondaryViewError;
-use crate::graph::PassBody;
+use crate::graph::{
+    Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey,
+    ResourceDescriptor, ResourceScope,
+};
+use crate::lighting::lamps::SyntheticPointLight;
 use crate::pass_key::{PassKey, SecondaryStage};
-use crate::synthetic::{SyntheticPointLight, cluster::ClusterTable, cluster_gpu::ClusterCompute};
+use crate::synthetic::{cluster::ClusterTable, cluster_gpu::ClusterCompute, view::SyntheticView};
+use std::collections::BTreeSet;
 
 pub(super) const PASS: &str = "secondary view clusters";
 

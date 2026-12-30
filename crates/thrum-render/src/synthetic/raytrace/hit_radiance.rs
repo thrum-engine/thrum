@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::RayMotion;
+use super::motion::RayMotion;
 use super::normals::RayNormals;
 use super::radiance::{HitRadianceProducts, HitRadianceState, write_config};
 use crate::atmosphere::EnvironmentProducts;

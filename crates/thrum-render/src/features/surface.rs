@@ -5,7 +5,7 @@ use super::{
     shadow::SceneShadowSurface,
     views::{SecondarySceneSurface, SecondaryView},
 };
-use crate::synthetic::HitRadianceProducts;
+use crate::synthetic::raytrace::radiance::HitRadianceProducts;
 
 /// Only the owner of the prepared primary view can request reuse. A post
 /// says which members changed, never which scene their resources belong to.

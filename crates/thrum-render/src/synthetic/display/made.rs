@@ -16,7 +16,7 @@ use crate::{
     device::PipelineDevice,
     hook::{PictureChange, PictureShader, PictureShaders},
     shaders::display::made,
-    synthetic::SyntheticView,
+    synthetic::view::SyntheticView,
 };
 
 /// How far away what is infinitely far is said to be, in metres.

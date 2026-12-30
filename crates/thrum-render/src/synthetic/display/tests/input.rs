@@ -138,17 +138,14 @@ fn prepared_reconstruction_texture_uses_declared_copy_to_tone_hazard_and_same_sd
         };
         let source = graph
             .resource(
-                descriptor(
-                    super::super::super::SCENE_FORMAT,
-                    wgpu::TextureUsages::COPY_SRC,
-                ),
+                descriptor(SCENE_FORMAT, wgpu::TextureUsages::COPY_SRC),
                 ResourceScope::Imported { initialized: true },
             )
             .unwrap();
         let colour = graph
             .resource(
                 descriptor(
-                    super::super::super::SCENE_FORMAT,
+                    SCENE_FORMAT,
                     wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
                 ),
                 ResourceScope::Imported { initialized: false },
@@ -156,10 +153,7 @@ fn prepared_reconstruction_texture_uses_declared_copy_to_tone_hazard_and_same_sd
             .unwrap();
         let motion = graph
             .resource(
-                descriptor(
-                    super::super::super::MOTION_FORMAT,
-                    wgpu::TextureUsages::TEXTURE_BINDING,
-                ),
+                descriptor(MOTION_FORMAT, wgpu::TextureUsages::TEXTURE_BINDING),
                 ResourceScope::Imported { initialized: true },
             )
             .unwrap();
@@ -208,7 +202,7 @@ fn prepared_reconstruction_texture_uses_declared_copy_to_tone_hazard_and_same_sd
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: super::super::super::SCENE_FORMAT,
+            format: SCENE_FORMAT,
             usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });

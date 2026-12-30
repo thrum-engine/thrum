@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use glam::{Mat4, Vec2, Vec3};
 
-use super::{SyntheticView, recording::PassRecording};
+use super::{recording::PassRecording, view::SyntheticView};
 use crate::device::PipelineDevice;
 use crate::error::RenderError;
 use crate::features::programs::Shader;

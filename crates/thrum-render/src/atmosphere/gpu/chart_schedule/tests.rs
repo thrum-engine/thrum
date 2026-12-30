@@ -9,7 +9,7 @@ fn sun(degrees: f32) -> Inputs {
         illuminance: 100.0,
         colour: [1.0; 3],
         profile: 0,
-        aerosol: crate::atmosphere::Aerosol::default(),
+        aerosol: Aerosol::default(),
         night: false,
     }
 }
@@ -212,8 +212,7 @@ fn discontinuities_publish_the_current_snapshot() {
         ),
         (
             Inputs {
-                aerosol: crate::atmosphere::Aerosol::new(control.aerosol.extinction_at(550.0), 1.0)
-                    .unwrap(),
+                aerosol: Aerosol::new(control.aerosol.extinction_at(550.0), 1.0).unwrap(),
                 ..control
             },
             false,

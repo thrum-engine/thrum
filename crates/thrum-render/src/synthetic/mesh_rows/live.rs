@@ -6,10 +6,13 @@ use super::{
     MeshRowError, MeshRowGeometry, MeshRowStatus, MeshRows, Publication, ROW_WRITE_BYTES,
     space::Space,
 };
+use crate::synthetic::mesh::SyntheticMesh;
 use crate::synthetic::mesh_arena::{
     ArenaBuffers, ArenaLimits, MeshArena, MeshId, MeshRow, VERTEX_BYTES,
 };
-use crate::synthetic::raytrace::{RayShape, mesh::MeshStructure};
+use crate::synthetic::raytrace::{
+    compute::shape::RayShape, mesh::MeshStructure, normals::RayNormals,
+};
 
 struct Replacement {
     id: MeshId,
@@ -130,7 +133,7 @@ fn ray_structure(
     let mesh = &replacement.geometry.mesh;
     let normals = arena.ray_hit_normals().then(|| {
         let positions: Vec<[f32; 3]> = mesh.vertices.iter().map(|vertex| vertex.position).collect();
-        crate::synthetic::raytrace::RayNormals::from_triangles(&positions, &mesh.indices)
+        RayNormals::from_triangles(&positions, &mesh.indices)
     });
     let structure = MeshStructure::new_with_normals(device, replacement.row, normals)
         .map_err(|_| MeshRowError::Capacity)?;
@@ -148,7 +151,7 @@ fn ray_shape(replacement: &mut Replacement) -> RayShape {
 }
 
 pub(in crate::synthetic) struct LiveRows {
-    current: Vec<Arc<crate::synthetic::SyntheticMesh>>,
+    current: Vec<Arc<SyntheticMesh>>,
     updates: MeshRows,
     vertices: Space,
     indices: Space,
@@ -479,7 +482,7 @@ impl LiveRows {
             let mesh = if added.refused {
                 let row = state.current.len();
                 state.refused.push(row);
-                Arc::new(crate::synthetic::SyntheticMesh {
+                Arc::new(SyntheticMesh {
                     vertices: Vec::new(),
                     indices: Vec::new(),
                 })

@@ -1,7 +1,7 @@
 //! The aerial and sky passes' shared observer record. Each observer owns one
 //! buffer; all use the same packing and transport shader.
 
-use crate::atmosphere::{AtmosphereFrame, camera::Camera};
+use crate::atmosphere::{camera::Camera, frame::AtmosphereFrame};
 
 pub(in crate::atmosphere) use crate::records::ATMOSPHERE_BYTES as UNIFORM_BYTES;
 pub(super) use crate::records::Atmosphere as AtmosphereUniform;

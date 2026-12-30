@@ -22,13 +22,13 @@ use wgpu::util::DeviceExt;
 
 use super::rain::{Rain, Standing};
 use super::view::SyntheticView;
-use super::{InstanceRecord, RenderError};
 use crate::graph::{CompiledPass, GraphDepthAttachment, ResourceId};
 use crate::records::{ShadowCascades, ShadowView};
 use crate::shader_constants::{
     SHADOW_HEIGHT_SIZE, SHADOW_RAIN_SIZE, SHADOW_REFRACTED_SIZE, SUN_ANGULAR_RADIUS,
     SUN_CASCADE_COUNT, SUN_OUTLINE_OFFSETS, SUN_OUTLINE_RADIUS,
 };
+use crate::{abi::InstanceRecord, error::RenderError};
 
 /// Texels across a map. A cascade needs 2,048 of them to hold its receivers with a guard round
 /// them; the rest let the camera walk half a [step](CASCADE_STEP_TEXELS) before the raster moves.

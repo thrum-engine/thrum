@@ -11,20 +11,19 @@ pub use picture::{MOST_KINDS, Mark, Marks};
 
 use wgpu::util::DeviceExt;
 
-use super::{
-    DEPTH_FORMAT, GraphColorAttachment, GraphTextures, MOTION_FORMAT, REACTIVE_FORMAT, RenderError,
-    SCENE_FORMAT, recording::PassRecording,
-};
+use super::recording::PassRecording;
 use crate::{
     binding,
     device::{PipelineDevice, RenderPipeline},
+    error::RenderError,
     features::programs::Shader,
     graph::{
-        Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
-        ResourceId, ResourceScope, TextureKind,
+        Access, AccessKind, FrameGraph, GraphColorAttachment, GraphTextures, PassBody, PassScope,
+        PipelineKey, ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
     },
     pass_key::{PassKey, PipelineRole},
     pick::Thing,
+    render_config::{DEPTH_FORMAT, MOTION_FORMAT, REACTIVE_FORMAT, SCENE_FORMAT},
 };
 
 /// The colours of the marks that are seen, and their numbers.

@@ -3,13 +3,13 @@
 use crate::records::SpriteFrameRecord as GpuRect;
 use crate::{
     error::RenderError,
+    render_config::sprite::{
+        SHEET_GUTTER as GUTTER, SHEET_MAX_MIP, SPRITE_BOX_KIND, SPRITE_DISC_KIND,
+    },
     shader_constants::{
         SRGB_ENCODED_KNEE, SRGB_GAMMA_F32, SRGB_OFFSET, SRGB_SCALE, SRGB_SLOPE_F32,
     },
-    sprite::{
-        EmbeddedSheet, NamedSheet, SHEET_GUTTER as GUTTER, SHEET_MAX_MIP, SPRITE_BOX_KIND,
-        SPRITE_DISC_KIND,
-    },
+    sprite::sheets::{EmbeddedSheet, NamedSheet, SpriteRect},
 };
 use bytemuck::Zeroable;
 use wgpu::util::DeviceExt;
@@ -170,7 +170,7 @@ fn write_frame(
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
     sheet: &EmbeddedSheet,
-    rect: crate::sprite::SpriteRect,
+    rect: SpriteRect,
     placement: Placement,
 ) {
     let [width, height] = placement.block;

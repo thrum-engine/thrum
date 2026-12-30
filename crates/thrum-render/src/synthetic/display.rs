@@ -1,14 +1,16 @@
 //! Prepared SDR display transform, binding and recording ownership. Camera
 //! exposure is resolved separately; output remains relative to display white.
 
-use super::{OUTPUT_FORMAT, RenderError, exposure};
+use super::{exposure, view::SyntheticView};
 use crate::binding;
+use crate::error::RenderError;
 use crate::graph::PassBody;
 use crate::graph::{
     Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, PassScope, PipelineKey,
     ResourceDescriptor, ResourceId, ResourceScope,
 };
 use crate::pass_key::PassKey;
+use crate::render_config::{MOTION_FORMAT, OUTPUT_FORMAT, SCENE_FORMAT};
 use crate::timing::GpuTimings;
 
 pub(crate) mod edr;
@@ -296,7 +298,7 @@ impl SdrToneStage {
         &mut self,
         device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
-        view: &super::SyntheticView,
+        view: &SyntheticView,
         extents: [[u32; 2]; 2],
         marked: [bool; 2],
     ) {
@@ -365,8 +367,8 @@ impl SdrToneStage {
         views: PreToneViews<'_>,
     ) -> Result<PreparedPreToneInput, RenderError> {
         for (view, format, extent) in [
-            (views.colour, super::SCENE_FORMAT, input.extent),
-            (views.motion, super::MOTION_FORMAT, input.motion_extent),
+            (views.colour, SCENE_FORMAT, input.extent),
+            (views.motion, MOTION_FORMAT, input.motion_extent),
         ] {
             let texture = view.texture();
             if [texture.width(), texture.height()] != extent
@@ -426,8 +428,8 @@ impl SdrToneStage {
     ) -> Result<(ResourceId, usize), RenderError> {
         let [width, height] = input.extent;
         for (id, format, [width, height]) in [
-            (&input.colour, super::SCENE_FORMAT, input.extent),
-            (&input.motion, super::MOTION_FORMAT, input.motion_extent),
+            (&input.colour, SCENE_FORMAT, input.extent),
+            (&input.motion, MOTION_FORMAT, input.motion_extent),
         ] {
             if !matches!(graph.descriptor(id), Some(ResourceDescriptor::Texture { dimension: crate::graph::TextureKind::D2, width: w, height: h, layers: 1, mips: 1, samples: 1, format: f, usage }) if *w == width && *h == height && *f == format && usage.contains(wgpu::TextureUsages::TEXTURE_BINDING))
             {

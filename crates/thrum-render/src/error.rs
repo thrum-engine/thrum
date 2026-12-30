@@ -12,7 +12,7 @@ pub(crate) mod view;
 #[derive(Debug)]
 pub enum RenderError {
     /// Failure at the hardware recipe boundary.
-    Recipe(crate::capabilities::RecipeError),
+    Recipe(crate::capabilities::recipe::RecipeError),
     /// Failure at the presentation boundary.
     Present(surface::PresentError),
     /// Failure at the scene ABI boundary.

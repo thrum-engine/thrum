@@ -1,14 +1,16 @@
 //! A place in a list of effects whose member comes and goes while the scene runs.
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::contribution::FeatureEffects as _;
+use crate::features::entry::FeatureEffects as _;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::{
-    contribution::{
-        ContributionFrame, ContributionPasses, FeatureEntry, SceneDrawStage, SceneSurface,
-    },
-    runtime::FrameError,
+use crate::error::frame::FrameError;
+use crate::features::{
+    capabilities::{FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport},
+    entry::{self, FeatureEntry},
+    frame::{ContributionFrame, ContributionPasses, SceneDrawStage},
+    surface::SceneSurface,
+    view_state,
 };
 
 type Member = Box<dyn FeatureEntry>;
@@ -19,15 +21,15 @@ type Post = Arc<Mutex<Option<Member>>>;
 /// submitted frames finish first, and the last picture stays up while the world runs on. A place
 /// with no member adds no pass and draws nothing.
 #[derive(Clone, Default)]
-pub struct FeaturePlace(Post, crate::contribution::FeatureSlot);
+pub struct FeaturePlace(Post, FeatureSlot);
 
 impl FeaturePlace {
     /// Reserve a single named slot. Posts cannot accidentally install a different role.
     #[must_use]
-    pub fn named(slot: crate::contribution::FeatureSlot) -> Self {
+    pub fn named(slot: FeatureSlot) -> Self {
         Self(Post::default(), slot)
     }
-    pub(super) const fn slot(&self) -> crate::contribution::FeatureSlot {
+    pub(super) const fn slot(&self) -> FeatureSlot {
         self.1
     }
     pub(super) fn post(&self, member: Option<Member>) {
@@ -56,12 +58,9 @@ impl FeaturePlace {
 /// The member of an empty place.
 pub(super) struct Vacant;
 
-impl crate::contribution::RenderFeature for Vacant {
+impl view_state::RenderFeature for Vacant {
     type ViewState = ();
-    fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
-        use crate::contribution::{
-            FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
-        };
+    fn capabilities(&self) -> FeatureCapabilities {
         FeatureCapabilities {
             slot: FeatureSlot::Additional,
             shadows: ShadowCapability::None,
@@ -72,17 +71,17 @@ impl crate::contribution::RenderFeature for Vacant {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl crate::contribution::FeatureDraw for Vacant {
+impl entry::FeatureDraw for Vacant {
     fn draw_stages(&self) -> Vec<SceneDrawStage> {
         Vec::new()
     }
 }
-impl crate::contribution::FeatureLate for Vacant {}
-impl crate::contribution::FeaturePicking for Vacant {}
-impl crate::contribution::FeatureShadows for Vacant {}
-impl crate::contribution::FeatureCameras for Vacant {}
-impl crate::contribution::FeatureEffects for Vacant {}
-impl crate::contribution::FeatureQuality for Vacant {}
+impl entry::FeatureLate for Vacant {}
+impl entry::FeaturePicking for Vacant {}
+impl entry::FeatureShadows for Vacant {}
+impl entry::FeatureCameras for Vacant {}
+impl entry::FeatureEffects for Vacant {}
+impl entry::FeatureQuality for Vacant {}
 impl FeatureEntry for Vacant {
     #[cfg(not(target_arch = "wasm32"))]
     fn supports_candidate_preparation(&self) -> bool {
@@ -93,8 +92,8 @@ impl FeatureEntry for Vacant {
     fn prepare_candidate(
         &self,
         _: &SceneSurface<'_>,
-    ) -> Result<crate::contribution::ContributionCandidate, FrameError> {
-        Ok(crate::contribution::ContributionCandidate::new(
+    ) -> Result<entry::ContributionCandidate, FrameError> {
+        Ok(entry::ContributionCandidate::new(
             self.passes(),
             self.effect_graph(),
             |_: &mut Self| {},
@@ -123,10 +122,7 @@ mod tests {
 
     impl crate::contribution::RenderFeature for Lake {
         type ViewState = ();
-        fn capabilities(&self) -> crate::contribution::FeatureCapabilities {
-            use crate::contribution::{
-                FeatureCapabilities, FeatureSlot, ShadowCapability, ViewSupport,
-            };
+        fn capabilities(&self) -> FeatureCapabilities {
             FeatureCapabilities {
                 slot: FeatureSlot::Additional,
                 shadows: ShadowCapability::None,

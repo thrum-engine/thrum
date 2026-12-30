@@ -4,7 +4,7 @@
 //! quad. The sprite pass's lit variant multiplies what it draws by the buffer.
 //! A scene that declares no lighting prepares none of this.
 
-use super::SpriteView;
+use super::geometry::SpriteView;
 use crate::{
     error::RenderError,
     graph::{CompiledPass, GraphColorAttachment, PipelineKey, ResourceId},

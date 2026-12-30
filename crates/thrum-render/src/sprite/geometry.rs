@@ -1,6 +1,6 @@
 //! Camera and row coordinates before upload. The same geometry describes
 //! retained world rows, picture overrides and rows written for one frame.
-use super::SpriteSampling;
+use crate::render_config::sprite::SpriteSampling;
 
 /// One frame's 2D camera. The host supplies the drawable's physical extent.
 #[derive(Clone, Copy, Debug)]

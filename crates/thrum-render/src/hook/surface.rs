@@ -1,9 +1,9 @@
 //! Material rows and packed values submitted for one picture.
-use super::{
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use thrum_shader_check::{
     BLOCK, HookValue, MAX_SURFACE_SHADERS, OWN_VALUES, SurfacePicture, SurfaceShader, field_key,
     pack_shader_inputs,
 };
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The surface shader that one thing wears, by its place in the scene's list, and the values it has of its
 /// own: the [`field_key`] of a field of one `f32`, or zero for none, and the value.

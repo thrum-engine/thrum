@@ -10,7 +10,7 @@ pub(crate) mod covered_edges;
 
 pub(crate) mod catalog;
 pub(crate) mod display;
-mod text;
+pub(crate) mod text;
 pub(crate) use text::wgsl;
 
 pub(crate) const CLUSTER_PROBE_WORKGROUP: u32 = 64;

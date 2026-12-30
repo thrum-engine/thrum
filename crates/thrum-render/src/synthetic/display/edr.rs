@@ -2,9 +2,9 @@
 use crate::{
     binding,
     device::PipelineDevice,
+    error::RenderError,
     graph::{CompiledPass, GraphColorAttachment},
     resources::presentation::{PresentationBinding, SurfacePresenter},
-    synthetic::RenderError,
     timing::GpuTimings,
 };
 use wgpu::util::DeviceExt as _;

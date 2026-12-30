@@ -27,9 +27,8 @@ use crate::timing::GpuTimings;
 pub use crate::visibility::CullingCounts;
 use crate::visibility::casters::{CasterCulling, CasterInputs};
 use crate::visibility::{VisibilityPrepared, VisibilityTarget};
-pub use camera_culling::CountedFrame;
+pub use camera_culling::stats::CountedFrame;
 use glam::Vec3;
-pub(crate) use raytrace::RayMotion;
 pub use raytrace::{HitRadianceProducts, RayNormals, RayShape};
 use std::sync::Arc;
 
@@ -134,7 +133,7 @@ mod target_storage;
 mod temporal;
 pub mod translucent;
 mod upload;
-mod view;
+pub(crate) mod view;
 mod view_storage;
 mod view_uniform;
 pub use crate::render_config::display::MetalFxProbe;
@@ -236,7 +235,7 @@ pub struct PreparedSynthetic {
     temporal: temporal::TemporalInputs,
     taau: Option<taau::Taau>,
     cloud: Option<CloudPrepared>,
-    forward_weather: forward::Weather,
+    forward_weather: forward::bindings::Weather,
     reductions: Vec<crate::capabilities::LightReduction>,
     wetness: Option<crate::wetness::PreparedWetness>,
     sun_path: Option<crate::sun_path::SunPathTarget>,
@@ -1812,8 +1811,8 @@ pub struct OffscreenTarget {
     air_shadow: Option<wgpu::Texture>,
     volume_group: Option<wgpu::BindGroup>,
     visibility: Option<VisibilityTarget>,
-    occlusion: Option<camera_culling::PrepassCulling>,
-    culling_stats: Option<camera_culling::CullingStats>,
+    occlusion: Option<camera_culling::prepass::PrepassCulling>,
+    culling_stats: Option<camera_culling::stats::CullingStats>,
     stars: Option<StarTarget>,
     depth: wgpu::TextureView,
     day_depth: Option<(wgpu::Texture, wgpu::TextureView)>,
