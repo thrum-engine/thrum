@@ -511,6 +511,23 @@ class RepositoryChecks(unittest.TestCase):
             page.write_text("RenderWorld and RenderView use DeviceContext. See tests/scene-kit for FixtureScene.")
             self.assertEqual(repo_check.check_links(root, [history, page]), ([], 0))
 
+    def test_shared_destination_keeps_each_fragment_and_rechecks_the_current_inventory(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            page = root / "index.md"
+            topic = root / "docs" / "Topic.md"
+            topic.parent.mkdir()
+            page.write_text("[docs](docs/)\n[first](docs/Topic.md#part)\n[second](docs/Topic.md#part-1)\n")
+            topic.write_text("# Part\n# Part\n")
+            known = ["index.md", "docs/Topic.md"]
+            self.assertEqual(repo_check.check_links(root, [page], known), ([], 3))
+            topic.write_text("# Part\n# Next\n")
+            self.assertEqual(repo_check.check_links(root, [page], known),
+                             (["missing anchor: index.md: docs/Topic.md#part-1"], 3))
+            wrong_case = ["index.md", "docs/topic.md"]
+            missing = "missing/outside local link: index.md: docs/Topic.md#part"
+            self.assertEqual(repo_check.check_links(root, [page], wrong_case), ([missing, missing + "-1"], 3))
+
     def test_links_reject_missing_file_anchor_and_escape(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -591,6 +608,73 @@ async def read(value):
             self.assertIn("missing example source crates/render/src/view.rs", " ".join(repo_check.check_skills(root)))
             page.write_text("```rust\nlet a: FrameHost;\n```\n")
             self.assertIn("patterns.md:2: example uses retired engine type FrameHost", " ".join(repo_check.check_skills(root)))
+
+    def test_cached_source_checks_follow_bytes_and_production_ownership(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "target").mkdir()
+            (root / "Cargo.toml").write_text("[workspace]\n")
+            channel = repo_check.rust_compiler.CHANNEL
+            (root / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel="{channel}"\n')
+            name = "crates/thrum-game/src/watch.rs"
+            source = root / name
+            source.parent.mkdir(parents=True)
+            plain = "#[cfg(test)]\nfn probe() {}\n// cargo +custom\n"
+            source.write_text(plain)
+
+            def check(roles):
+                facts = repo_check.FileChecks(repo_check.rust_imports.Sources(root))
+                errors, _ = repo_check.check_rust_layout(root, [source], roles, read=facts.read)
+                errors += repo_check.rust_compiler.disagreements(root, [name], read=facts.read)
+                facts.save()
+                return errors
+
+            self.assertEqual(check({name}), [])
+            with patch.object(repo_check, "code_lines", side_effect=AssertionError("warm scan")):
+                error, = check(set())
+                self.assertIn("may gate only a test module", error)
+            stamp = source.stat()
+            source.write_text(plain.replace("custom", "stable"))
+            os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            error, = check({name})
+            self.assertIn(f"{name}:3:", error)
+            (root / "target/repository-files.json").write_text("interrupted")
+            self.assertEqual(check({name}), [error])
+
+    def test_cached_test_features_follow_the_current_parent_and_tier(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "target").mkdir()
+            folder = root / "crates/game"
+            source = folder / "src"
+            source.mkdir(parents=True)
+            parent = source / "lib.rs"
+            child = source / "checks.rs"
+            parent.write_text("mod checks;\n")
+            package = {"id": "game", "name": "game", "manifest_path": str(folder / "Cargo.toml"),
+                       "features": {"probe": []}, "dependencies": [],
+                       "targets": [{"kind": ["lib"], "name": "game", "src_path": str(parent)}]}
+            metadata = {"workspace_members": ["game"], "packages": [package]}
+
+            def check(tier=""):
+                facts = repo_check.FileChecks(repo_check.rust_imports.Sources(root))
+                errors = repo_check.check_feature_tests(root, metadata, tier, read=facts.read)
+                facts.save()
+                return errors
+
+            child.write_text('#[cfg(feature = "probe")]\nfn inspect() {}\n')
+            self.assertEqual(check(), [])
+            parent.write_text("#[cfg(test)]\nmod checks;\n")
+            error, = check()
+            self.assertIn("checks.rs:1", error)
+            self.assertEqual(check("game features=probe lib\n"), [])
+            self.assertEqual(check(), [error])
+            child.unlink()
+            self.assertEqual(check(), [])
+            child.write_text('#[cfg(feature = "probe")]\nfn inspect() {}\n')
+            self.assertEqual(check(), [error])
+            parent.write_text("mod checks;\n")
+            self.assertEqual(check(), [])
 
     def test_rust_layout_rejects_test_items_in_production_and_bare_ignore(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1461,6 +1545,42 @@ async def read(value):
             (tests / "support" / "commented_out.rs").unlink()
             metadata["packages"][0]["targets"].append(
                 {"kind": ["test"], "name": "lanes", "src_path": str(tests / "lanes" / "lane.rs")})
+            self.assertEqual(check(root, metadata), [])
+
+    def test_sibling_sources_share_path_resolution_in_one_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            first, second = root / "a.rs", root / "b.rs"
+            first.touch()
+            second.touch()
+            with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as walk:
+                resolve = repo_check.source_resolver()
+                self.assertEqual([resolve(p) for p in (first, second, first)], [first, second, first])
+                if os.name == "nt":
+                    self.assertEqual(walk.call_count, 2)
+                else:
+                    walk.assert_called_once_with(root)
+
+    @unittest.skipIf(os.name == "nt", "creating symlinks may require privileges")
+    def test_compiled_tests_follow_a_retargeted_file_alias(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            tests = root / "tests"
+            tests.mkdir()
+            entry, other = root / "main.rs", root / "other.rs"
+            entry.touch()
+            other.touch()
+            target = {"kind": ["test"], "src_path": str(entry)}
+            metadata = {"workspace_members": ["p"], "packages": [{
+                "id": "p", "name": "p", "manifest_path": str(root / "Cargo.toml"), "targets": [target]}]}
+            alias = tests / "run.rs"
+            alias.symlink_to(entry)
+            check = repo_check.check_test_files_compiled
+            self.assertEqual(check(root, metadata), [])
+            alias.unlink()
+            alias.symlink_to(other)
+            self.assertIn("tests/run.rs: no test target", " ".join(check(root, metadata)))
+            target["src_path"] = str(other)
             self.assertEqual(check(root, metadata), [])
 
     def test_feature_gated_test_must_be_covered_by_the_main_tier_list(self):

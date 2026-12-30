@@ -35,7 +35,11 @@ ROOT = Path(__file__).resolve().parents[1]
 # The one script that may wake the display or hold it awake, and what does so when it is started.
 LEASES = "scripts/background_launch.py"
 # Quoted in a list of arguments, or a shell's own command.
-WAKES = re.compile(r"""["'](?:/usr/bin/)?caffeinate["']|^\s*(?:exec\s+)?(?:/usr/bin/)?caffeinate\s+-""", re.MULTILINE)
+WAKE_PROGRAM = re.compile(r"caffeinate\b")
+WAKES = re.compile(
+    rf"""["'](?:/usr/bin/)?{WAKE_PROGRAM.pattern}["']"""
+    rf"|^\s*(?:exec\s+)?(?:/usr/bin/)?{WAKE_PROGRAM.pattern}\s+-", re.MULTILINE,
+)
 
 
 def manifests_in(root, paths, sources=None):
@@ -128,9 +132,10 @@ def inventory(root, only=None, known=None, sources=None):
         if any(CODE.search(part) for part in path.parts):
             sites["history-names"].append((relative, 1))
         if path.parts[0] == "scripts" and path.suffix != ".md" and not path.stem.startswith("test_") and relative != LEASES:
-            sites["display-wake"] += [(relative, line_of(source, match.start()))
-                                      for source in [sources.search_text(relative)]
-                                      for match in WAKES.finditer(source)]
+            source = sources.search_text(relative)
+            # Skip the multiline expression on scripts that never name the program.
+            if WAKE_PROGRAM.search(source):
+                sites["display-wake"].extend((relative, line_of(source, hit.start())) for hit in WAKES.finditer(source))
         if path.suffix in {".py", ".mjs", ".js", ".sh", ".ps1", ".toml", ".html", ".wgsl", ".metal",
                            ".swift", ".c", ".h", ".cpp", ".mm", ".ts", ".tsx", ".jsx", ".kt"}:
             matches = local.facts(relative, None) if path.suffix == ".wgsl" else history_names(sources.text(relative))

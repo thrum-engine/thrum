@@ -34,7 +34,7 @@ import rust_compiler
 import rust_imports
 import runtime_owners
 import shape_rules
-from shape_matchers import mask, text_of
+from shape_matchers import POLICY, mask, text_of
 import sim2d_profile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,10 +83,30 @@ def check_links(root, files, known=None):
         known = shape_rules.git(root, "ls-files", "-z").stdout.split("\0")
     if known is not None:
         known = {path for path in known if path}
-        known |= {parent.as_posix() for path in known for parent in Path(path).parents}
+        # Git and the quick inventory use slash-separated names. Directories
+        # are valid targets too. Stop at the first ancestor already included.
+        parents = {"."} if known else set()
+        for name in known:
+            while (name := name.rpartition("/")[0]) and name not in parents:
+                parents.add(name)
+        known.update(parents)
 
     # Several thousand links share a few hundred destinations. Keep this cache
     # local to the scan so a later check sees edits to a destination.
+    @cache
+    def destination(spelling, has_path):
+        # Keep the original spelling in the key even on case-insensitive hosts.
+        dest = Path(spelling)
+        if has_path:
+            if Path(os.path.normpath(dest)).is_relative_to(root / ".evidence"):
+                return None  # local records outside Git
+            dest = dest.resolve()
+        try:
+            relative = dest.relative_to(root).as_posix()
+        except ValueError:
+            return dest, False
+        return dest, dest.exists() and (known is None or relative in known)
+
     @cache
     def headings(dest):
         return anchors(dest.read_text(encoding="utf-8"))
@@ -95,9 +115,10 @@ def check_links(root, files, known=None):
         if path.is_relative_to(root / "vendor"):
             continue  # the page of somebody's release, whose links lead into their own repository
         source = path.read_text(encoding="utf-8")
+        page = path.relative_to(root)
         if (path.name == "README.md" or path.is_relative_to(root / "docs") or path.is_relative_to(root / "book")
                 or path in (root / "AGENTS.md", root / "CONTRIBUTING.md")):
-            errors.extend(retired_examples(path.relative_to(root), source))
+            errors.extend(retired_examples(page, source))
         for match in LINK.finditer(prose(source)):
             value = match[1].strip()
             if value.startswith("<"):
@@ -107,13 +128,14 @@ def check_links(root, files, known=None):
             url = urlsplit(value)
             if url.scheme or url.netloc:
                 continue
-            if url.path and Path(os.path.normpath(path.parent / unquote(url.path))).is_relative_to(root / ".evidence"):
-                continue  # the working folder: records kept on this computer, outside git
-            dest = (path.parent / unquote(url.path)).resolve() if url.path else path
+            target = path.parent / unquote(url.path) if url.path else path
+            result = destination(str(target), bool(url.path))
+            if result is None:
+                continue
+            dest, present = result
             count += 1
-            label = f"{path.relative_to(root)}: {value}"
-            relative = dest.relative_to(root).as_posix() if dest.is_relative_to(root) else None
-            if relative is None or not dest.exists() or (known is not None and relative not in known):
+            label = f"{page}: {value}"
+            if not present:
                 errors.append(f"missing/outside local link: {label}")
             elif url.fragment and dest.suffix == ".md" and unquote(url.fragment) not in headings(dest):
                 errors.append(f"missing anchor: {label}")
@@ -407,16 +429,20 @@ def check_platform_sources(root):
     return errors
 
 
-RETIRED_ENGINE_TYPES = re.compile(r"\b(?:SkyGame|SceneContributions|DeviceSite|FrameHost)\b")
-RETIRED_HOST_APIS = re.compile(
-    r"\b(?:thrum_app::sky|crates/thrum-app/src/sky\.rs|Game::(?:hardware_requests|prefer_apple_tile_with|supports_edr))\b"
+RETIRED_ENGINE_TYPES = ("SkyGame", "SceneContributions", "DeviceSite", "FrameHost")
+RETIRED_HOST_APIS = (
+    "thrum_app::sky", "crates/thrum-app/src/sky.rs", "Game::hardware_requests",
+    "Game::prefer_apple_tile_with", "Game::supports_edr",
 )
 
 
 def retired_examples(path, source):
     """Check the complete Markdown source. Fenced examples and link labels are guidance too."""
-    for pattern, kind in ((RETIRED_ENGINE_TYPES, "engine type"), (RETIRED_HOST_APIS, "host API")):
-        for match in pattern.finditer(source):
+    for names, kind in ((RETIRED_ENGINE_TYPES, "engine type"), (RETIRED_HOST_APIS, "host API")):
+        if not any(name in source for name in names):
+            continue
+        pattern = r"\b(?:" + "|".join(map(re.escape, names)) + r")\b"
+        for match in re.finditer(pattern, source):
             line = source.count("\n", 0, match.start()) + 1
             yield f"{path}:{line}: example uses retired {kind} {match[0]}"
 
@@ -553,24 +579,75 @@ def code_lines(lines):
     return count
 
 
+def inspect_file(path, extract):
+    return extract(text_of(path))
+
+
+class FileChecks:
+    """Reuse only facts that depend on one file. Recheck roles, links and budgets on every run."""
+
+    def __init__(self, sources):
+        self.sources = sources
+        self.path = sources.root / "target/repository-files.json"
+        stamp = rust_imports.policy_version(__file__, rust_imports.__file__, rust_compiler.__file__, *POLICY)
+        self.version = sha256((stamp + sys.version).encode()).hexdigest()
+        self.previous = rust_imports.read_cache(self.path, self.version)
+        self.current = {}
+
+    def read(self, path, extract):
+        relative = path.as_posix().removeprefix(self.sources.prefix)
+        digest, _ = self.sources.get(relative)
+        check = extract.__name__
+        previous = self.previous.get(relative)
+        if previous and previous[0] == digest and check in previous[1]:
+            facts = previous[1][check]
+        else:
+            facts = extract(self.sources.text(relative))
+        self.current.setdefault(relative, [digest, {}])[1][check] = facts
+        return facts
+
+    def save(self):
+        if self.sources.caching and self.current != self.previous:
+            rust_imports.write_cache(self.path, self.version, self.current)
+
+
 COMPILERS_NAME = re.compile(r"\bany::(\{[^}]*\b)?type_name\b")
 
 
-def check_engine_names(root):
+def compiler_type_name(text):
+    return bool(COMPILERS_NAME.search(text))
+
+
+def check_engine_names(root, *, read=inspect_file):
     """A save, a recording and a digest hold the names of types, and the compiler gives the engine's
     items another crate's name than a game does."""
     source = root / "crates/thrum-game/src"
     names = source / "names.rs"
     return [f"{path.relative_to(root).as_posix()}: use crate::names::type_name, not the compiler's"
             for path in sorted(rust_under(source))
-            if path != names and COMPILERS_NAME.search(path.read_text(encoding="utf-8"))]
+            if path != names and read(path, compiler_type_name)]
 
 
 def rust_files(root):
     return sorted(path for base in RUST_ROOTS for path in rust_under(root / base))
 
 
-def check_rust_layout(root, files, test_only=None):
+def layout_sites(text):
+    lines = text.splitlines()
+    problems = []
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if BARE_IGNORE.search(stripped):
+            problems.append((index + 1, "ignore"))
+        if stripped == "#[cfg(test)]":
+            following = next((item.strip() for item in lines[index + 1:]
+                              if item.strip() and not item.strip().startswith(("#[", "//"))), "")
+            if not TEST_MOD.match(following):
+                problems.append((index + 1, "gate"))
+    return code_lines(lines), problems
+
+
+def check_rust_layout(root, files, test_only=None, *, read=inspect_file):
     """Keep test code out of production items, explain skipped tests and bound file growth.
 
     Returns blocking errors and advisory notes.
@@ -578,29 +655,21 @@ def check_rust_layout(root, files, test_only=None):
     errors, notes = [], []
     for path in files:
         relative = path.relative_to(root).as_posix()
-        lines = text_of(path).splitlines()
+        size, problems = read(path, layout_sites)
         if test_only is not None and rust_imports.RUNTIME.match(relative):
             production = relative not in test_only
         else:
             production = not is_test_file(relative)
         note_at, limit = FILE_LINES["production" if production else "test"]
-        size = code_lines(lines)
         if size > limit:
             errors.append(f"{relative}: {size} code lines exceeds {limit}; split by responsibility")
         elif size > note_at:
             notes.append(f"{relative}: {size} code lines; check it still holds one responsibility")
-        for index, line in enumerate(lines):
-            stripped = line.strip()
-            if BARE_IGNORE.search(stripped):
-                errors.append(f"{relative}:{index + 1}: #[ignore] needs a reason; timing belongs in benches/")
-            if not production or stripped != "#[cfg(test)]":
-                continue
-            following = next(
-                (l.strip() for l in lines[index + 1:] if l.strip() and not l.strip().startswith(("#[", "//"))),
-                "",
-            )
-            if not TEST_MOD.match(following):
-                errors.append(f"{relative}:{index + 1}: #[cfg(test)] may gate only a test module, not production items")
+        for number, kind in problems:
+            if kind == "ignore":
+                errors.append(f"{relative}:{number}: #[ignore] needs a reason; timing belongs in benches/")
+            elif production:
+                errors.append(f"{relative}:{number}: #[cfg(test)] may gate only a test module, not production items")
     return errors, notes
 
 
@@ -752,13 +821,31 @@ def check_source_modules(root, metadata, modules_of=module_files, only=None):
     return errors
 
 
-def check_test_files_compiled(root, metadata, modules_of=module_files):
+def source_resolver():
+    """Share the walk to ordinary siblings for one inventory. A link can name a different file."""
+    if os.name == "nt":  # Windows also expands the final component of a short path.
+        return cache(Path.resolve)
+    directory = cache(Path.resolve)
+
+    @cache
+    def resolve(path):
+        if path.is_symlink() or ".." in path.parts:
+            return path.resolve()
+        parent = path.parent
+        folder = directory(parent)
+        return path if folder == parent else folder / path.name
+
+    return resolve
+
+
+def check_test_files_compiled(root, metadata, modules_of=module_files, *, resolve=None):
     """Every Rust file under a package's `tests/` folder is compiled by one of its test targets, or by a
     bench or example whose files sit there.
 
     Cargo builds no file in `tests/` that no target declares, and says nothing, so a test file left out of
     the package's `it` target would never run.
     """
+    resolve = resolve or source_resolver()
     errors = []
     members = set(metadata["workspace_members"])
     for package in metadata["packages"]:
@@ -768,11 +855,12 @@ def check_test_files_compiled(root, metadata, modules_of=module_files):
         reached = set()
         for target in package["targets"]:
             if {"test", "bench", "example"} & set(target["kind"]):
-                reached.update(path.resolve() for path in modules_of(Path(target["src_path"]).resolve()))
+                source = resolve(Path(target["src_path"]))
+                reached.update(map(resolve, modules_of(source)))
         manifest = Path(package["manifest_path"]).relative_to(root).as_posix()
         it = (folder / "it.rs").relative_to(root).as_posix()
         for path in sorted(folder.rglob("*.rs")):
-            if path.resolve() in reached:
+            if resolve(path) in reached:
                 continue
             errors.append(
                 f"{path.relative_to(root).as_posix()}: no test target of {package['name']} compiles this file, so "
@@ -781,13 +869,25 @@ def check_test_files_compiled(root, metadata, modules_of=module_files):
     return errors
 
 
-def check_long_tests(root, metadata, list_text, modules_of=module_files):
+def ignored_tests(text):
+    cases = []
+    if "#[ignore" in text:
+        for match in REASONED_IGNORE.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            name = re.search(r"fn\s+(\w+)", text[match.end():])
+            cases.append((line, name.group(1) if name else "?", match.group(1)))
+    return cases
+
+
+def check_long_tests(root, metadata, list_text, modules_of=module_files, *,
+                     files=None, read=inspect_file, resolve=None):
     """A long test runs in a binary, or a module of one, that the long-test list names, and what it names
     holds only long tests.
 
     `./dev long-tests` runs every ignored test a line reaches, so a long test outside the list runs in no
     tier, and another ignored test inside it would run there unnoticed.
     """
+    resolve = resolve or source_resolver()
     listed, errors = long_test_list(list_text)
     members = set(metadata["workspace_members"])
     binaries = {}  # file -> {(package, binary)}
@@ -799,7 +899,7 @@ def check_long_tests(root, metadata, list_text, modules_of=module_files):
             if "test" not in target["kind"]:
                 continue
             targets.add((package["name"], target["name"]))
-            source = Path(target["src_path"]).resolve()
+            source = resolve(Path(target["src_path"]))
             for path in modules_of(source):
                 binaries.setdefault(path, set()).add((package["name"], target["name"]))
             for name, entry in listed:
@@ -812,18 +912,15 @@ def check_long_tests(root, metadata, list_text, modules_of=module_files):
         binary, _, module = entry.partition("::")
         errors.append(f"{LONG_TESTS}: {package} has no module {module} in its test binary {binary}"
                       if (package, binary) in targets else f"{LONG_TESTS}: {package} has no test binary {binary}")
-    for path in rust_files(root):
-        text = text_of(path)
-        if "#[ignore" not in text:
+    for path in (rust_files(root) if files is None else files):
+        cases = read(path, ignored_tests)
+        if not cases:
             continue
         relative = path.relative_to(root).as_posix()
-        holders = binaries.get(path.resolve(), set())
-        for match in REASONED_IGNORE.finditer(text):
-            line = text.count("\n", 0, match.start()) + 1
-            name = re.search(r"fn\s+(\w+)", text[match.end():])
-            name = name.group(1) if name else "?"
-            if match.group(1).startswith("long:"):
-                if len(match.group(1).removeprefix("long:").split()) < 3:
+        holders = binaries.get(resolve(path), set())
+        for line, name, reason in cases:
+            if reason.startswith("long:"):
+                if len(reason.removeprefix("long:").split()) < 3:
                     errors.append(f"{relative}:{line}: long test {name} says why it is long after `long:`, as the "
                                   "fault that only this length shows")
                 if not holders & listed:
@@ -977,7 +1074,19 @@ def workspace_features(packages):
 LIBRARY_KINDS = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
 
 
-def check_feature_tests(root, metadata, list_text, modules_of=module_files):
+def test_sections(text):
+    if "test" not in text:
+        return [], []
+    spans, modules = test_code(text)
+    return modules, cfg_features(text, spans) if spans and "feature" in text else []
+
+
+def test_features(text):
+    return cfg_features(text) if "feature" in text else []
+
+
+def check_feature_tests(root, metadata, list_text, modules_of=module_files, *,
+                        files=None, read=inspect_file, resolve=None):
     """No Cargo feature takes a test out of every tier unnoticed, however the test is gated.
 
     A test target's `required-features`, and every feature a `cfg` gates test code on, must be covered by a
@@ -988,6 +1097,7 @@ def check_feature_tests(root, metadata, list_text, modules_of=module_files):
     targets, is covered only by a whole entry. `./dev check` lints the listed packages with those features
     and `./dev long-tests` runs them.
     """
+    resolve = resolve or source_resolver()
     _, entries, _ = parse_main_tier_list(list_text)
     members = set(metadata["workspace_members"])
     packages = [p for p in metadata["packages"] if p["id"] in members]
@@ -1030,7 +1140,7 @@ def check_feature_tests(root, metadata, list_text, modules_of=module_files):
         directory = Path(package["manifest_path"]).resolve().parent
         owners.append((f"{directory}/", package["name"]))
         for target in package["targets"]:
-            source = Path(target["src_path"]).resolve()
+            source = resolve(Path(target["src_path"]))
             if set(target["kind"]) & LIBRARY_KINDS:
                 library.update(modules_of(source))
             if "test" not in target["kind"]:
@@ -1046,7 +1156,7 @@ def check_feature_tests(root, metadata, list_text, modules_of=module_files):
     owners.sort(key=lambda owner: len(owner[0]), reverse=True)
 
     # Source files: test-only module files, then the test code inside every other file.
-    sources = {path.resolve(): path for path in rust_files(root)}
+    sources = {resolve(path): path for path in (rust_files(root) if files is None else files)}
     test_files, scanned = set(), {}
     for resolved, path in sources.items():
         if resolved in binaries:
@@ -1055,11 +1165,9 @@ def check_feature_tests(root, metadata, list_text, modules_of=module_files):
         if is_test_file(relative) or "/tests/" in relative:
             test_files.add(resolved)
             continue
-        text = text_of(path)
-        if "test" not in text:
+        modules, scanned[resolved] = read(path, test_sections)
+        if not modules:
             continue
-        spans, modules = test_code(text)
-        scanned[resolved] = (text, spans)
         own = resolved.parent if resolved.name in {"lib.rs", "main.rs", "mod.rs"} else resolved.parent / resolved.stem
         for name, explicit in modules:
             roots = [(resolved.parent / explicit).resolve()] if explicit else [own / f"{name}.rs", own / name / "mod.rs"]
@@ -1067,13 +1175,8 @@ def check_feature_tests(root, metadata, list_text, modules_of=module_files):
                 if module_root.is_file():
                     test_files.update(modules_of(module_root))
     for resolved, path in sorted(sources.items(), key=lambda item: item[1]):
-        if resolved in binaries or resolved in test_files:
-            text, spans = text_of(path), None
-        elif resolved in scanned and scanned[resolved][1]:
-            text, spans = scanned[resolved]
-        else:
-            continue
-        if "feature" not in text:
+        features = read(path, test_features) if resolved in binaries or resolved in test_files else scanned[resolved]
+        if not features:
             continue
         package = next((name for directory, name in owners if str(resolved).startswith(directory)), None)
         if package is None:
@@ -1081,7 +1184,7 @@ def check_feature_tests(root, metadata, list_text, modules_of=module_files):
         holders = binaries.get(resolved) or ({"lib"} if resolved in library else set())
         reported = set()
         relative = path.relative_to(root).as_posix()
-        for line, feature in cfg_features(text, spans):
+        for line, feature in features:
             if feature not in reported and not covered(package, feature, holders):
                 reported.add(feature)
                 errors.append(missing(f"{relative}:{line}", package, feature, "a `cfg` gates a test on"))
@@ -1154,7 +1257,7 @@ def markdown_files(root):
                     if n not in {".git", "target", "target.noindex", "tmp", "__pycache__"}
                     # What ./dev release made.
                     and not (n == "release" and Path(directory) == root)
-                    and not (Path(directory) / n / ".git").exists()]
+                    and not os.path.exists(os.path.join(directory, n, ".git"))]
         result.extend(Path(directory) / f for f in files if f.endswith(".md"))
     return sorted(result)
 
@@ -1320,10 +1423,12 @@ def main():
     errors += check_skills(ROOT)
     errors += runtime_owners.check(ROOT, sources=sources)
     errors += check_platform_sources(ROOT)
-    errors += rust_compiler.disagreements(ROOT, known)
+    facts = FileChecks(sources)
+    errors += rust_compiler.disagreements(ROOT, known, read=facts.read)
     errors += check_script_imports(ROOT, tracked_scripts(known))
-    errors += check_engine_names(ROOT)
-    layout_errors, notes = check_rust_layout(ROOT, rust_files(ROOT), sources.test_only)
+    errors += check_engine_names(ROOT, read=facts.read)
+    rust = rust_files(ROOT)
+    layout_errors, notes = check_rust_layout(ROOT, rust, sources.test_only, read=facts.read)
     errors += layout_errors
     for note in notes:
         print(f"note: {note}", file=sys.stderr)
@@ -1345,9 +1450,11 @@ def main():
     # their Rust module walks for this invocation only.
     modules_of = module_reader(ROOT, metadata, sources, known)
     errors += check_source_modules(ROOT, metadata, modules_of)
-    errors += check_test_files_compiled(ROOT, metadata, modules_of)
-    errors += check_long_tests(ROOT, metadata, long_tests, modules_of)
-    errors += check_feature_tests(ROOT, metadata, long_tests, modules_of)
+    resolve = source_resolver()
+    errors += check_test_files_compiled(ROOT, metadata, modules_of, resolve=resolve)
+    errors += check_long_tests(ROOT, metadata, long_tests, modules_of, files=rust, read=facts.read, resolve=resolve)
+    errors += check_feature_tests(ROOT, metadata, long_tests, modules_of, files=rust, read=facts.read, resolve=resolve)
+    facts.save()
     if report(errors):
         return 1
     print(f"Repository checks passed: {len(files)} Markdown files, {links} local links, the maturity ledger's shape and crate policy.")

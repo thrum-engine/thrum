@@ -68,7 +68,16 @@ REMEDY = ("import CHANNEL from scripts/rust_compiler.py or .mjs, run ./dev cargo
 RECORDS = ("docs/provenance/", "docs/plans/", "docs/design/", "tests/fixtures/", "vendor/")
 
 
-def disagreements(root, paths):
+def compiler_names(text):
+    # The pattern is slow and few files hold a word it needs.
+    words = text.lower()
+    if not any(word in words for word in ("toolchain", "rustup", "channel")) \
+            and not ("+" in words and ("cargo" in words or "rust" in words)):
+        return []
+    return [(text.count("\n", 0, found.start()) + 1, " ".join(found[0].split())) for found in NAMED.finditer(text)]
+
+
+def disagreements(root, paths, *, read=None):
     """What in the tracked files names a compiler beside the one place that should."""
     errors = []
     try:
@@ -87,16 +96,12 @@ def disagreements(root, paths):
         if path in OWN or path.startswith(RECORDS) or Path(path).suffix not in READ or (root / path).is_symlink():
             continue
         try:
-            text = (root / path).read_text(encoding="utf-8")
+            sites = (read(root / path, compiler_names) if read else
+                     compiler_names((root / path).read_text(encoding="utf-8")))
         except (OSError, UnicodeDecodeError):
             continue
-        # The pattern is slow and few files hold a word it needs.
-        words = text.lower()
-        if not any(word in words for word in ("toolchain", "rustup", "channel")) \
-                and not ("+" in words and ("cargo" in words or "rust" in words)):
-            continue
-        errors += [f"{path}:{text.count(chr(10), 0, found.start()) + 1}: `{' '.join(found[0].split())}` names a "
-                   f"compiler of its own beside {FILE}: {REMEDY}" for found in NAMED.finditer(text)]
+        errors += [f"{path}:{line}: `{name}` names a compiler of its own beside {FILE}: {REMEDY}"
+                   for line, name in sites]
     return errors
 
 

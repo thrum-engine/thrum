@@ -21,7 +21,7 @@ name = "A Rust SDK that is good to write"
 after = "What a game is written with should read well. A small game takes a few clear lines, and a large one grows out of it without being written again."
 see = [
   ["The first 3D game, from its first line", "book/first3d.md"],
-  ["Give each player a view", "book/together.md#give-each-player-a-view"],
+  ["Keep everybody in the picture", "book/together.md#keep-everybody-in-the-picture"],
   ["All chapters of the book", "book/README.md"],
   ["What is not built, and what to use instead", "book/not-built.md"],
 ]
