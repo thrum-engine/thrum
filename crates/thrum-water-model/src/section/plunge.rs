@@ -200,7 +200,7 @@ impl BreakerRun {
     pub fn strike(&self) -> Option<[f64; 6]> {
         self.impact.map(|(t, c)| [t, c.x, c.y, c.u, c.drop, c.span])
     }
-    pub(crate) fn matches(&self, wave: Component) -> bool {
+    fn matches(&self, wave: Component) -> bool {
         let d = [
             wave.wave_vector[0] - self.wave.wave_vector[0],
             wave.wave_vector[1] - self.wave.wave_vector[1],

@@ -1,16 +1,20 @@
+mod incident;
 pub(crate) mod profile;
+mod projection;
+mod swash;
+
 use crate::{
     BedPyramid, BodyKind, Field, Map, MapSample, Sheet, SheetPoint, ShoreConfig, ShoreTransform,
-    Source, Surface, WaterError, WholeCut, limit, shoaling,
+    Source, WaterError, limit, shoaling,
 };
+use incident::Incident;
 use profile::{Surf, SurfProfile};
 use std::{
     collections::HashMap,
     f64::consts::{FRAC_PI_4, TAU},
 };
+use swash::{INNER, SWASH_C, contour_share, short_geometry_weight, smooth, swash_fade, wet_floor};
 use thrum_sea_model::Sample;
-
-const SWASH_C: f64 = 0.6 / (2.0 * std::f64::consts::SQRT_2);
 
 /// Nearest shore-transform sector for a finite nonzero wave vector.
 /// A vector on a boundary belongs to the sector in the increasing angle direction.
@@ -71,19 +75,8 @@ impl Map {
         if body >= self.bodies.len() || !time.is_finite() {
             return Err(WaterError::new("surf sheet", "invalid body or time"));
         }
-        let surf = self
-            .surf
-            .as_ref()
-            .ok_or_else(|| WaterError::new("surf sheet", "surf is disabled"))?;
-        Ok(SurfSheet {
-            surf,
-            inlet: surf.inlet(field, time),
-            map: self,
-            field,
-            variances: field.variances(),
-            body,
-            time,
-        })
+        SurfSheet::from_map(self, field, body, time)
+            .ok_or_else(|| WaterError::new("surf sheet", "surf is disabled"))
     }
 
     /// Prepare surf for every declared still body and stage range.
@@ -211,121 +204,6 @@ impl Map {
 }
 
 impl Surf {
-    fn inlet(&self, field: &Field, time: f64) -> [[f64; 4]; 4] {
-        self.profile.section.breaker().map_or([[0.; 4]; 4], |run| {
-            run.inlet_modes(field.layers[0].components(), time)
-        })
-    }
-
-    pub(crate) fn surface(
-        &self,
-        map: &Map,
-        field: &Field,
-        point: [f64; 2],
-        time: f64,
-        row: MapSample,
-    ) -> Result<Surface, WaterError> {
-        let sheet = SurfSheet {
-            surf: self,
-            inlet: self.inlet(field, time),
-            map,
-            field,
-            variances: field.variances(),
-            time,
-            body: row.body,
-        };
-        self.surface_from(&sheet, point, row, None)
-    }
-
-    fn surface_from(
-        &self,
-        sheet: &SurfSheet<'_>,
-        point: [f64; 2],
-        row: MapSample,
-        prepared: Option<&WholeCut<'_, SurfSheet<'_>>>,
-    ) -> Result<Surface, WaterError> {
-        let SurfSheet {
-            map,
-            field,
-            time,
-            body,
-            ..
-        } = *sheet;
-        if row.body != body {
-            return Err(WaterError::new("surf", "row belongs to another body"));
-        }
-        if !time.is_finite() || point.iter().any(|v| !v.is_finite()) {
-            return Err(WaterError::new("surf", "nonfinite point or time"));
-        }
-        let (overall, throws) = sheet.throw_reach().at(point);
-        let (rest, height) = if throws {
-            let column = prepared
-                .map_or_else(|| sheet.column(point, overall), |group| group.column(point))?;
-            (column.rest, column.height)
-        } else {
-            let mut rest = point;
-            let mut converged = false;
-            for _ in 0..4096 {
-                let forward = sheet.forward(rest);
-                let next = std::array::from_fn(|a| point[a] - (forward.world[a] - rest[a]));
-                let error = (next[0] - rest[0]).hypot(next[1] - rest[1]);
-                rest = next;
-                if error < 1e-11 {
-                    converged = true;
-                    break;
-                }
-            }
-            if !converged {
-                return Err(WaterError::new(
-                    "surf",
-                    "plain displacement did not converge",
-                ));
-            }
-            (rest, sheet.forward(rest).height)
-        };
-        let mut sample = sheet.derivatives(rest);
-        sample.height = height + row.row.level;
-        for (a, b) in sample
-            .slope
-            .iter_mut()
-            .zip(map.level_slope(row.body, point))
-        {
-            *a += b;
-        }
-        sample.velocity[0] += row.row.current[0];
-        sample.velocity[2] += row.row.current[1];
-        let (limited, flow) = map.limited(field, point, row);
-        let mut gains = limited.gains;
-        if row.row.gains[0] > 0.0 && field.variances()[0] > 0.0 {
-            let weight = self.short_wave_weight(map, point, row, limited.swash_depth, height);
-            for gain in &mut gains[1..] {
-                *gain *= weight;
-            }
-        }
-        for (i, layer) in field.layers.iter().enumerate().skip(1) {
-            let wave = layer
-                .scaled(gains[i])
-                .and_then(|l| l.evaluate(point, time))
-                .map_err(|_| WaterError::new("surf", "invalid short waves"))?;
-            sample.height += wave.height;
-            sample.height_dt += wave.height_dt;
-            for (a, b) in sample.slope.iter_mut().zip(wave.slope) {
-                *a += b;
-            }
-            for (a, b) in sample.velocity.iter_mut().zip(wave.velocity) {
-                *a += b;
-            }
-        }
-        map.add_flow(flow, point, time, &mut sample);
-        Ok(Surface {
-            body: Some(row.body),
-            sample,
-            depth: row.depth,
-            current: row.row.current,
-            wet: row.bed.is_none_or(|bed| sample.height > bed),
-        })
-    }
-
     fn short_wave_weight(
         &self,
         map: &Map,
@@ -444,48 +322,35 @@ impl Surf {
     }
 }
 
-fn swash_fade(depth: f64, swash: f64) -> f64 {
-    if swash > 0.0 {
-        let draw = SWASH_C * swash / (1.0 - SWASH_C);
-        smooth((depth - draw) / (0.5 * swash - draw))
-    } else {
-        f64::from(depth > 0.0)
-    }
-}
-
-fn smooth(x: f64) -> f64 {
-    let t = x.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn short_geometry_weight(depth: f64, swash: f64, thickness: f64) -> f64 {
-    if swash > 0.0 {
-        smooth((depth / swash - 0.85) / (1.3 - 0.85))
-            * smooth((thickness / swash - 0.12) / (0.4 - 0.12))
-    } else {
-        1.0
-    }
-}
-
-fn wet_floor(thickness: f64, swash: f64) -> f64 {
-    let floor = 0.08 * swash;
-    let knee = 0.15 * swash;
-    if thickness >= floor + knee {
-        return thickness;
-    }
-    let t = ((thickness - floor) / knee).max(0.0);
-    floor + knee * t * t * (2.0 - t)
-}
-
 /// Borrowed assembled long-wave sheet, including transformation and shaping.
 pub struct SurfSheet<'a> {
-    inlet: [[f64; 4]; 4],
+    incident: Option<Incident<'a>>,
     surf: &'a Surf,
     map: &'a Map,
     field: &'a Field,
     variances: [f64; 4],
     time: f64,
     body: usize,
+}
+
+impl<'a> SurfSheet<'a> {
+    pub(crate) fn from_map(map: &'a Map, field: &'a Field, body: usize, time: f64) -> Option<Self> {
+        let surf = map.surf.as_deref()?;
+        let incident = surf
+            .profile
+            .section
+            .breaker()
+            .and_then(|run| Incident::new(run, field.layers[0].components(), time));
+        Some(Self {
+            incident,
+            surf,
+            map,
+            field,
+            variances: field.variances(),
+            time,
+            body,
+        })
+    }
 }
 
 impl SurfSheet<'_> {
@@ -544,10 +409,9 @@ impl SurfSheet<'_> {
             );
         }
         let contour = self.surf.contour(self.map, body, rest, depth, swash);
-        let run = self.surf.profile.section.breaker();
-        if run.is_none()
+        if self.surf.profile.section.breaker().is_none()
             && swash > 0.0
-            && depth <= 0.35 * swash
+            && depth <= INNER * swash
             && let Some((reference, coverage)) = contour
             && coverage >= 1.0
         {
@@ -564,7 +428,6 @@ impl SurfSheet<'_> {
         }
         let survey = self.survey(body, rest);
         let fade = swash_fade(depth, swash) * survey;
-        let mut driver = None;
         let mut re = 0.0;
         let mut im = 0.0;
         let mut gx = [0.0; 2];
@@ -598,9 +461,6 @@ impl SurfSheet<'_> {
         for component in self.field.layers[0].components() {
             if component.amplitude == 0.0 {
                 continue;
-            }
-            if run.is_some_and(|r| r.matches(*component)) {
-                driver = Some(*component);
             }
             let k0 = component.wave_vector[0].hypot(component.wave_vector[1]);
             let wavelength = TAU / k0;
@@ -674,12 +534,10 @@ impl SurfSheet<'_> {
                 displacement[axis] += section.throw * envelope * scale * fade * vector[axis] / norm;
             }
         }
-        if let (Some(run), Some(wave)) = (run, driver) {
-            let wave = self.arrival(run, wave, rest, time);
-            let (q, weight, across) =
-                run.blended_sample::<true>(rest, time, wave, row, depth, survey);
+        if let Some(incident) = &self.incident {
+            let (q, weight, across) = incident.sample::<true>(rest, time, row, depth, survey);
             height += (q[1] - height) * weight;
-            let axis = run.transect().1;
+            let axis = incident.axis();
             transport = [q[2], q[3], weight, across];
             for k in 0..2 {
                 displacement[k] += (axis[k] * q[0] - displacement[k]) * weight;
@@ -687,9 +545,7 @@ impl SurfSheet<'_> {
         }
         if let Some((reference, coverage)) = contour {
             let support = smooth(coverage);
-            let ordinary = smooth((depth / swash - 0.35) / (0.85 - 0.35));
-            // The resolved section already includes bed pressure and run-up.
-            let inner = support * (1.0 - ordinary) * (1.0 - transport[2]);
+            let inner = contour_share(support, depth, swash, transport[2]);
             transport[2] *= 1.0 - inner;
             for distance in &mut displacement {
                 *distance *= 1.0 - inner;
@@ -698,14 +554,14 @@ impl SurfSheet<'_> {
                 let q = self.contour_phase(body, reference, row.gains[0], time, swash);
                 height = height * (1.0 - inner) + inner * SWASH_C * (depth + swash) * q;
             }
-            if depth > 0.35 * swash
+            if depth > INNER * swash
                 && let Some(bed) = self
                     .map
                     .bed
                     .height(std::array::from_fn(|axis| rest[axis] + displacement[axis]))
             {
                 let thickness = row.level - bed + height;
-                let merge = support * smooth((depth / swash - 0.35) / 0.1) * (1.0 - transport[2]);
+                let merge = support * smooth((depth / swash - INNER) / 0.1) * (1.0 - transport[2]);
                 height += merge * (wet_floor(thickness, swash) - thickness);
             }
         }
@@ -784,13 +640,13 @@ impl SurfSheet<'_> {
         ];
         let (position, [along, up, weight, across]) = self.kinematics(rest, self.time);
         if weight > 0.0
-            && let Some(run) = self.surf.profile.section.breaker()
+            && let Some(incident) = &self.incident
         {
             // The panel labels redistribute by arclength. Their tangential
             // motion is not a current. Keep the kinematic normal speed of
             // the interpolated interface and take its tangential speed
             // from the pressure solution (or the bore flux after contact).
-            let [x, z] = run.transect().1;
+            let [x, z] = incident.axis();
             let flow = [along * x - across * z, up, along * z + across * x];
             let normal = [-slope[0], 1.0, -slope[1]];
             let slip = std::array::from_fn::<_, 3, _>(|i| flow[i] - velocity[i]);
@@ -806,42 +662,6 @@ impl SurfSheet<'_> {
             velocity,
             height_dt: velocity[1] - slope[0] * velocity[0] - slope[1] * velocity[2],
         }
-    }
-}
-
-impl SurfSheet<'_> {
-    /// Sample a column, including its highest point where the long waves overhang.
-    /// # Errors
-    /// Refuses a mismatched row, an invalid point or a surface solve failure.
-    pub fn surface_on_row(&self, point: [f64; 2], row: MapSample) -> Result<Surface, WaterError> {
-        self.surface_at(point, row, None)
-    }
-
-    /// Sample a column of this sheet using its prepared cut for overhanging crests.
-    /// # Errors
-    /// Refuses a mismatched row, an invalid point or a surface solve failure.
-    pub fn surface_with_cut(
-        &self,
-        point: [f64; 2],
-        row: MapSample,
-        prepared: &WholeCut<'_, Self>,
-    ) -> Result<Surface, WaterError> {
-        if !prepared.is_for(self) {
-            return Err(WaterError::new("surf", "cut belongs to another sheet"));
-        }
-        self.surface_at(point, row, Some(prepared))
-    }
-
-    fn surface_at(
-        &self,
-        point: [f64; 2],
-        row: MapSample,
-        prepared: Option<&WholeCut<'_, Self>>,
-    ) -> Result<Surface, WaterError> {
-        let mut surface = self.surf.surface_from(self, point, row, prepared)?;
-        self.map
-            .add_rain(self.field, point, self.time, row, &mut surface.sample);
-        Ok(surface)
     }
 }
 
@@ -863,8 +683,6 @@ impl SurfSheet<'_> {
             .expect("prepared surf sheet")
     }
 }
-
-mod projection;
 
 /// Bounds the horizontal displacement of a surf sheet for the current wave field.
 pub struct ThrowReach<'a> {

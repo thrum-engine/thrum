@@ -150,3 +150,45 @@ fn the_measured_section_meets_the_incident_sea_on_both_open_sides() {
         }
     }
 }
+
+#[test]
+fn the_last_matching_crest_drives_both_transport_and_projection() {
+    let (map, first, entry, impact, place) = ocean();
+    let last = Component {
+        phase: first.phase + 0.71,
+        ..first
+    };
+    let silent = Component {
+        amplitude: 0.,
+        ..first
+    };
+    let mut field = Field {
+        layers: std::array::from_fn(|_| LongWaves::new(vec![], 0.).unwrap()),
+    };
+    field.layers[0] = LongWaves::new(vec![first, last, silent], 0.43).unwrap();
+    let config = map.surf_profile().unwrap();
+    let run = config.section.breaker().unwrap();
+    let point = [place - 1.3, 22.];
+    let time = last.anchored_phase([entry, 22.], 0.) / last.frequency() + impact;
+    let sheet = map.surf_sheet(&field, 0, time).unwrap();
+
+    let (expected, weight) = run.sample::<true>(point, time, last);
+    assert!(weight > 0.);
+    let (other, _) = run.sample::<true>(point, time, first);
+    assert_ne!(expected[2].to_bits(), other[2].to_bits());
+    let (_, [along, up, _, _]) = sheet.kinematics(point, time);
+    assert_eq!(
+        [along, up].map(f64::to_bits),
+        [expected[2], expected[3]].map(f64::to_bits)
+    );
+
+    let full = cut(&sheet, point, config.cut).unwrap();
+    let projected = sheet.column(point, sheet.reach(point)).unwrap();
+    assert_eq!(
+        projected.rest.map(f64::to_bits),
+        full.rest.map(f64::to_bits)
+    );
+    assert_eq!(projected.height.to_bits(), full.height.to_bits());
+    let surface = map.surface(&field, point, time).unwrap();
+    assert_eq!(surface.sample.height.to_bits(), full.height.to_bits());
+}

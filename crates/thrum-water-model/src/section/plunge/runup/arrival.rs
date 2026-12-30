@@ -47,17 +47,28 @@ impl BreakerRun {
     /// the incident crest at the inlet centre, then strength in radians.
     /// A single train, a missing incident wave or no beach gives zero.
     pub fn inlet_modes(&self, waves: &[super::Component], time: f64) -> [[f64; 4]; 4] {
-        let mut modes = [[0.; 4]; 4];
         if self.runup.is_none() {
-            return modes;
+            return [[0.; 4]; 4];
         }
-        let Some(&carrier) = waves
+        self.incident_wave(waves, time)
+            .map_or([[0.; 4]; 4], |(_, modes)| modes)
+    }
+
+    // Phase can differ between matches. Use the same final live carrier
+    // for the transect and its relative arrival along the beach.
+    pub(crate) fn incident_wave<'a>(
+        &self,
+        waves: &'a [super::Component],
+        time: f64,
+    ) -> Option<(&'a super::Component, [[f64; 4]; 4])> {
+        let carrier = waves
             .iter()
             .rev()
-            .find(|w| w.amplitude > 0. && self.matches(**w))
-        else {
-            return modes;
-        };
+            .find(|w| w.amplitude > 0. && self.matches(**w))?;
+        let mut modes = [[0.; 4]; 4];
+        if self.runup.is_none() {
+            return Some((carrier, modes));
+        }
         let [a, b] = self.axis;
         let [kx, kz] = carrier.wave_vector;
         let inlet = self.inlet();
@@ -102,6 +113,6 @@ impl BreakerRun {
         for mode in &mut modes {
             mode[3] *= scale;
         }
-        modes
+        Some((carrier, modes))
     }
 }

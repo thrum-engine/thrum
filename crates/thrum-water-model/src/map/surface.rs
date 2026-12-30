@@ -1,6 +1,6 @@
 //! Compose one surface from the enabled layers at the selected map row.
 use super::{Map, MapSample};
-use crate::{Field, Surface, WaterError};
+use crate::{Field, SurfSheet, Surface, WaterError};
 use thrum_sea_model::Sample;
 
 impl Map {
@@ -61,12 +61,10 @@ impl Map {
         time: f64,
         map: MapSample,
     ) -> Result<Surface, WaterError> {
-        if let Some(surf) = &self.surf
-            && map.bed.is_some()
+        if map.bed.is_some()
+            && let Some(sheet) = SurfSheet::from_map(self, field, map.body, time)
         {
-            let mut out = surf.surface(self, field, point, time, map)?;
-            self.add_rain(field, point, time, map, &mut out.sample);
-            return Ok(out);
+            return sheet.surface_on_row(point, map);
         }
         self.plain_surface_on_row(field, point, time, map)
     }

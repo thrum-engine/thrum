@@ -1,77 +1,128 @@
+//! Resolve the topmost world surface from a forward sheet.
 //! Cull only where a vertex cannot reach the requested column.
-use super::{SurfSheet, smooth, swash_fade};
-use crate::{BodyKind, BreakerRun, Row, WaterError, cut, limit};
-use thrum_sea_model::Component;
+use super::{
+    SurfSheet,
+    swash::{OUTER, contour_share, smooth, swash_fade},
+};
+use crate::{BodyKind, MapSample, Sheet, Surface, WaterError, WholeCut, cut, limit};
 
-impl BreakerRun {
-    pub(super) fn blended_sample<const VERTICAL: bool>(
+impl SurfSheet<'_> {
+    /// Sample a column, including its highest point where the long waves overhang.
+    /// # Errors
+    /// Refuses a mismatched row, an invalid point or a surface solve failure.
+    pub fn surface_on_row(&self, point: [f64; 2], row: MapSample) -> Result<Surface, WaterError> {
+        self.surface_at(point, row, None)
+    }
+
+    /// Sample a column of this sheet using its prepared cut for overhanging crests.
+    /// # Errors
+    /// Refuses a mismatched row, an invalid point or a surface solve failure.
+    pub fn surface_with_cut(
         &self,
-        rest: [f64; 2],
-        time: f64,
-        wave: Component,
-        row: Row,
-        depth: f64,
-        survey: f64,
-    ) -> ([f64; 4], f64, f64) {
-        if survey == 0.0 || (row.level - self.incident().1).abs() >= 0.0001 {
-            return ([0.; 4], 0., 0.);
+        point: [f64; 2],
+        row: MapSample,
+        prepared: &WholeCut<'_, Self>,
+    ) -> Result<Surface, WaterError> {
+        if !prepared.is_for(self) {
+            return Err(WaterError::new("surf", "cut belongs to another sheet"));
         }
-        let gain = survey * row.gains[0].clamp(0., 1.);
-        let (q, weight) = if depth > 0. {
-            let (q, w) = self.sample::<VERTICAL>(rest, time, wave);
-            (q, w * gain * smooth(depth / self.grid().1))
+        self.surface_at(point, row, Some(prepared))
+    }
+
+    fn surface_at(
+        &self,
+        point: [f64; 2],
+        row: MapSample,
+        prepared: Option<&WholeCut<'_, Self>>,
+    ) -> Result<Surface, WaterError> {
+        let SurfSheet {
+            surf,
+            map,
+            field,
+            time,
+            body,
+            ..
+        } = *self;
+        if row.body != body {
+            return Err(WaterError::new("surf", "row belongs to another body"));
+        }
+        if !time.is_finite() || point.iter().any(|v| !v.is_finite()) {
+            return Err(WaterError::new("surf", "nonfinite point or time"));
+        }
+        let (overall, throws) = self.throw_reach().at(point);
+        let (rest, height) = if throws {
+            let column = prepared
+                .map_or_else(|| self.column(point, overall), |group| group.column(point))?;
+            (column.rest, column.height)
         } else {
-            ([0.; 4], 0.)
+            let mut rest = point;
+            let mut converged = false;
+            for _ in 0..4096 {
+                let forward = self.forward(rest);
+                let next = std::array::from_fn(|a| point[a] - (forward.world[a] - rest[a]));
+                let error = (next[0] - rest[0]).hypot(next[1] - rest[1]);
+                rest = next;
+                if error < 1e-11 {
+                    converged = true;
+                    break;
+                }
+            }
+            if !converged {
+                return Err(WaterError::new(
+                    "surf",
+                    "plain displacement did not converge",
+                ));
+            }
+            (rest, self.forward(rest).height)
         };
-        let Some(strip) = self.runup() else {
-            return (q, weight, 0.);
-        };
-        let (uv, blend) = strip.coordinates(self.transect(), rest);
-        let wet = blend * gain;
-        if wet == 0. {
-            return (q, weight, 0.);
+        let mut sample = self.derivatives(rest);
+        sample.height = height + row.row.level;
+        for (a, b) in sample
+            .slope
+            .iter_mut()
+            .zip(map.level_slope(row.body, point))
+        {
+            *a += b;
         }
-        let total = weight * (1. - wet) + wet;
-        let part = wet / total;
-        // A rolling face can return over the same column. The
-        // projected cut and the full sample use the identical offset.
-        let ([h, u, v, _], turn) = strip.sample::<VERTICAL>(self.inlet(), uv, time, wave);
-        let target = [turn, h - depth, u, 0.];
-        (
-            std::array::from_fn(|i| q[i] + part * (target[i] - q[i])),
-            total,
-            v * part,
-        )
+        sample.velocity[0] += row.row.current[0];
+        sample.velocity[2] += row.row.current[1];
+        let (limited, flow) = map.limited(field, point, row);
+        let mut gains = limited.gains;
+        if row.row.gains[0] > 0.0 && field.variances()[0] > 0.0 {
+            let weight = surf.short_wave_weight(map, point, row, limited.swash_depth, height);
+            for gain in &mut gains[1..] {
+                *gain *= weight;
+            }
+        }
+        for (i, layer) in field.layers.iter().enumerate().skip(1) {
+            let wave = layer
+                .scaled(gains[i])
+                .and_then(|l| l.evaluate(point, time))
+                .map_err(|_| WaterError::new("surf", "invalid short waves"))?;
+            sample.height += wave.height;
+            sample.height_dt += wave.height_dt;
+            for (a, b) in sample.slope.iter_mut().zip(wave.slope) {
+                *a += b;
+            }
+            for (a, b) in sample.velocity.iter_mut().zip(wave.velocity) {
+                *a += b;
+            }
+        }
+        map.add_flow(flow, point, time, &mut sample);
+        let mut surface = Surface {
+            body: Some(row.body),
+            sample,
+            depth: row.depth,
+            current: row.row.current,
+            wet: row.bed.is_none_or(|bed| sample.height > bed),
+        };
+        map.add_rain(field, point, time, row, &mut surface.sample);
+        Ok(surface)
     }
 }
 
 impl SurfSheet<'_> {
-    // The prepared section fixes the centre clock. Move the rest of the
-    // front by the change relative to that transect, just as for refraction.
-    pub(super) fn arrival(
-        &self,
-        run: &BreakerRun,
-        mut wave: Component,
-        p: [f64; 2],
-        time: f64,
-    ) -> Component {
-        if self.inlet[0][3] == 0. {
-            return wave;
-        }
-        let ([x, z], [a, b]) = run.transect();
-        let side = a * (p[1] - z) - b * (p[0] - x);
-        for [k, w, phase, gain] in self.inlet {
-            let at = phase - w * (time - self.time);
-            wave.phase += gain * ((at + k * side).sin() - at.sin());
-        }
-        wave
-    }
-
-    pub(super) fn column(
-        &self,
-        point: [f64; 2],
-        overall: f64,
-    ) -> Result<crate::Column, WaterError> {
+    fn column(&self, point: [f64; 2], overall: f64) -> Result<crate::Column, WaterError> {
         let profile = &self.surf.profile;
         if self.map.bodies.len() != 1
             || !matches!(
@@ -96,16 +147,6 @@ impl SurfSheet<'_> {
             .count();
         let scale = 0.15 * (2.0 * count as f64).sqrt();
         let bore = 0.5 * profile.breaker_ratio * profile.section.bore_index();
-        // Match the final nonzero incident component, exactly as in kinematics.
-        let incident = profile.section.breaker().and_then(|run| {
-            waves
-                .components()
-                .iter()
-                .rev()
-                .copied()
-                .find(|c| c.amplitude != 0.0 && run.matches(*c))
-                .map(|w| (run, w))
-        });
         let landing = |p| {
             let Some(bed) = self.map.bed.height(p) else {
                 return (p, f64::INFINITY);
@@ -120,22 +161,15 @@ impl SurfSheet<'_> {
             let radius = amplitude * chop + pitching * throw * swash_fade(depth, swash);
             // The interval is centred on the transported point. Only
             // the part of the displacement left to the spectrum can vary.
-            let (offset, weight) = incident.map_or(([0.; 2], 0.), |(run, wave)| {
-                let (q, weight, _) = run.blended_sample::<false>(
-                    p,
-                    self.time,
-                    self.arrival(run, wave, p, self.time),
-                    row,
-                    depth,
-                    self.survey(self.body, p),
-                );
-                (run.transect().1.map(|d| d * q[0] * weight), weight)
+            let (offset, weight) = self.incident.as_ref().map_or(([0.; 2], 0.), |incident| {
+                let (q, weight, _) =
+                    incident.sample::<false>(p, self.time, row, depth, self.survey(self.body, p));
+                (incident.axis().map(|d| d * q[0] * weight), weight)
             });
-            let outer = if depth < 0.85 * swash
+            let outer = if depth < OUTER * swash
                 && let Some((_, coverage)) = self.surf.contour(self.map, self.body, p, depth, swash)
             {
-                let ordinary = smooth((depth / swash - 0.35) / (0.85 - 0.35));
-                1.0 - smooth(coverage) * (1.0 - ordinary) * (1.0 - weight)
+                1.0 - contour_share(smooth(coverage), depth, swash, weight)
             } else {
                 1.0
             };

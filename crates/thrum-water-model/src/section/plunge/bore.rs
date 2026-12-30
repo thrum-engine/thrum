@@ -1,50 +1,18 @@
 //! Conservative depth-integrated flow beyond first contact. The previous
 //! potential solution supplies a signed water column and a volume flux —
 //! overlapping parts of the lip subtract the air, not the overlying water.
+mod column;
 mod roller;
 pub(super) mod surface;
 use super::{G, Node};
+use column::Column;
+use roller::Roller;
 
-#[derive(Clone, Copy, Default, Debug)]
-struct Column {
-    bed: f64,
-    h: f64,
-    q: f64,
-    air: f64,
-    // Relative closing speed carried with the venting void.
-    closing: f64,
-    churn: f64,
-    // Moment of the unresolved energy in release position and age.
-    released_at: f64,
-    age: f64,
-}
-impl Column {
-    fn u(self) -> f64 {
-        if self.h > 0.00001 {
-            self.q / self.h
-        } else {
-            0.0
-        }
-    }
-    fn speed(self) -> f64 {
-        self.u().abs() + (G * self.h).sqrt()
-    }
-    fn over(self, bed: f64) -> Self {
-        let h = (self.bed + self.h - bed).max(0.0);
-        Self {
-            bed,
-            h,
-            q: h * self.u(),
-            ..self
-        }
-    }
-}
 pub(super) struct Bore {
     cells: Vec<Column>,
     dx: f64,
     next: Vec<Column>,
-    balance: Vec<f64>,
-    spent: Vec<f64>,
+    roller: Roller,
     release: [f64; 4],
 }
 impl Bore {
@@ -135,23 +103,23 @@ impl Bore {
         }
         Self {
             next: cells.clone(),
-            balance: vec![0.; n],
-            spent: vec![0.; n],
+            roller: Roller::new(n),
             release: [0.; 4],
             cells,
             dx,
         }
     }
     pub(super) fn valid(&self) -> bool {
-        self.cells.iter().all(|c| {
+        self.cells.iter().enumerate().all(|(i, c)| {
             c.h >= 0.0
                 && c.h.is_finite()
                 && c.q.is_finite()
                 && c.air.is_finite()
-                && c.churn.is_finite()
-                && c.released_at.is_finite()
-                && c.age.is_finite()
+                && self.roller.valid(i)
         })
+    }
+    pub(super) fn roller(&self, n: usize, dt: f64) -> impl Iterator<Item = [f64; 4]> + '_ {
+        self.roller.samples(&self.cells, n, dt)
     }
     /// Moments of the air that left the cavity in the last interval.
     /// The sum of the first component across intervals is the lost
@@ -161,7 +129,7 @@ impl Bore {
     }
     pub(super) fn advance(&mut self, mut dt: f64) -> bool {
         self.release = [0.; 4];
-        self.spent.fill(0.);
+        self.roller.begin_interval();
         let mut substeps = 0;
         while dt > 1e-10 {
             substeps += 1;
@@ -172,7 +140,7 @@ impl Bore {
             let step = dt.min(0.42 * self.dx / speed.max(0.01));
             let t = step / self.dx;
             self.next.copy_from_slice(&self.cells);
-            self.balance.fill(0.);
+            self.roller.begin_step();
             let n = self.cells.len();
             // The outer walls carry only hydrostatic pressure.
             self.next[0].q += t * 0.5 * G * self.cells[0].h.powi(2);
@@ -186,7 +154,7 @@ impl Bore {
                 let momentum = 0.5
                     * (a.q * a.u() + b.q * b.u() + 0.5 * G * (a.h * a.h + b.h * b.h)
                         - s * (b.q - a.q));
-                self.exchange(i, [a, b], s, flux, t);
+                self.roller.exchange(&self.cells, i, [a, b], s, flux, t);
                 let drift = f64::midpoint(a.u(), b.u());
                 let donor = if drift >= 0. { l } else { r };
                 let air = drift * donor.air;
@@ -222,7 +190,7 @@ impl Bore {
                 c.closing = a * (speed + G * step);
                 c.air = a;
             }
-            self.convert(step);
+            self.roller.convert(&self.cells, &self.next, self.dx, step);
             std::mem::swap(&mut self.next, &mut self.cells);
             dt -= step;
         }
