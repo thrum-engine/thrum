@@ -523,10 +523,11 @@ impl Presentation {
         &mut self,
         effects: std::collections::BTreeMap<u128, thrum_schema::effect::EffectSpec>,
     ) {
-        if effects.is_empty() {
+        // A reload replaces the complete set, including removal of its last file.
+        self.effects = Arc::new(effects);
+        if self.effects.is_empty() {
             return;
         }
-        self.effects = Arc::new(effects);
         let particles_setting = crate::settings::Local::of::<crate::frame::particle::Particles>(
             crate::settings::For::Player,
         );
@@ -536,7 +537,9 @@ impl Presentation {
             .any(|local| local.kind == particles_setting.kind)
         {
             self.local_settings.push(particles_setting);
-            self.viewers[0].install_option(particles_setting);
+            for viewer in &mut self.viewers {
+                viewer.install_option(particles_setting);
+            }
         }
     }
 }

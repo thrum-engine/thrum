@@ -30,5 +30,34 @@ fn a_saved_effect_file_changes_the_particles_that_already_fly() -> crate::Result
     assert_eq!(sizes(&mut game)?, [0.5; 3]);
     game.install_effects(save(0.125)?);
     assert_eq!(sizes(&mut game)?, [0.125; 3]);
+
+    // An empty replacement is a successful save of the last deletion.
+    std::fs::remove_file(folder.path().join("dust.effect.ron")).expect("remove dust");
+    game.install_effects(crate::frame::particle::load_effects_from_dir(
+        folder.path(),
+    )?);
+    assert_eq!(sizes(&mut game)?, Vec::<f32>::new());
+    Ok(())
+}
+
+#[test]
+fn the_first_live_effect_installs_its_setting_for_each_seated_viewer() -> crate::Result {
+    use crate::frame::{ViewerScreen, particle::Particles};
+    let mut game = Game::new("Seats").scene(|_: &mut Scene| {}).test()?;
+    game.screens
+        .active_mut()
+        .add_viewer(ViewerScreen::default());
+    game.install_effects(
+        [(
+            EffectAsset::new("dust").id,
+            thrum_schema::effect::EffectSpec::default(),
+        )]
+        .into(),
+    );
+    let viewers = game.screens.active().viewers();
+    assert_eq!(viewers.len(), 2);
+    for viewer in viewers {
+        assert!(viewer.with_value::<Particles, _>(|choice| choice.is_some()));
+    }
     Ok(())
 }

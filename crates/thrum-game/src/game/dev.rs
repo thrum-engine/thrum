@@ -33,7 +33,9 @@ pub(crate) mod tuned;
 mod world;
 
 use super::recording::DevEdit;
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
