@@ -162,9 +162,7 @@ pub(super) fn reply(source: &Source, id: u64, result: crate::Result<Value>) {
 fn prepare(source: &Source) -> crate::Result<(TestGame, ReloadOutcome)> {
     let mut current = source.game.borrow_mut();
     let handoff = current.take_content_handoff()?;
-    let entry = current
-        .session
-        .services()
+    let entry = source
         .dev_entry
         .ok_or_else(|| crate::Error::invalid("content", "a development entry is required"))?;
     let candidate = crate::library::with_set(current.definition.program().library_set, entry);

@@ -1470,7 +1470,7 @@ impl TestGame {
             status["recording"] = json!({"root": if recording.starts_from_image(){"image"}else{"start"},
                 "first_tick":first,"latest_tick":last});
             #[cfg(all(thrum_play, thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
-            if self.session.services().dev_entry.is_some() {
+            if self.definition.rules_digest().is_some() {
                 status["recording"]["inspect"] = json!(true);
             }
         }

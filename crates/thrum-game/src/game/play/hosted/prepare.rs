@@ -44,6 +44,8 @@ use super::{Solid, lands, outdoors, solids};
 /// All the inputs that first launch and a replacement must validate before
 /// the first GPU allocation. The shell consumes an assembly exactly once.
 pub(super) struct SceneAssembly {
+    #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+    pub(super) dev_entry: Option<fn() -> crate::Game>,
     pub(super) game: super::RunningGame,
     pub(super) assets: super::Assets,
     pub(super) cooked: Option<super::CookedSource>,
@@ -142,6 +144,15 @@ impl SceneRequirements {
 }
 
 impl LiveHost {
+    /// Only editing source needs a way to build another game.
+    #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+    pub(in crate::game::play) fn install_entry(&mut self, entry: Option<fn() -> crate::Game>) {
+        self.assembly
+            .as_mut()
+            .expect("the host has not been prepared")
+            .dev_entry = entry;
+    }
+
     fn world(
         &mut self,
         game: SceneState<super::RunningGame>,
@@ -204,6 +215,8 @@ impl LiveHost {
         map_source: impl FnOnce(Source) -> V,
     ) -> Result<Prepared<World, V>, GameError> {
         let SceneAssembly {
+            #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+            dev_entry,
             game,
             assets,
             cooked,
@@ -304,6 +317,8 @@ impl LiveHost {
         #[cfg(thrum_flat)]
         let assets = AssetReader::exported(assets, cooked, &mut scene)?;
         let source = Source {
+            #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+            dev_entry,
             #[cfg(all(thrum_ui, feature = "multiplayer", target_arch = "wasm32"))]
             clipboard_reply: RefCell::default(),
             game,

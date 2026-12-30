@@ -405,6 +405,8 @@ impl LiveHost {
             #[cfg(feature = "dev")]
             dev_frames: game.session.link().is_some().then(Arc::default),
             assembly: Some(prepare::SceneAssembly {
+                #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+                dev_entry: None,
                 game,
                 assets,
                 cooked,
@@ -2173,6 +2175,8 @@ impl InlineWorld for World {
 }
 
 pub(super) struct Source {
+    #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
+    dev_entry: Option<fn() -> crate::Game>,
     /// Every pending promise owns the cell it started with. Replacing it
     /// also retires a late answer from an older request or a closed game.
     #[cfg(all(thrum_ui, feature = "multiplayer", target_arch = "wasm32"))]

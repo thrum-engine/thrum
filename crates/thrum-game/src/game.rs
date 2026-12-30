@@ -188,8 +188,6 @@ struct Description {
     prefabs: Vec<Authored>,
     content: Vec<crate::content::Source>,
     fixtures: Vec<crate::content::Fixture>,
-    #[cfg(feature = "dev")]
-    active_content: Option<Arc<crate::content::Catalog>>,
     settings: Vec<Result>,
     local_settings: Vec<crate::settings::Local>,
     shared_settings: Vec<crate::settings::Shared>,
@@ -437,8 +435,6 @@ impl Game {
             prefabs: Vec::new(),
             content: Vec::new(),
             fixtures: Vec::new(),
-            #[cfg(feature = "dev")]
-            active_content: None,
             settings: Vec::new(),
             local_settings: Vec::new(),
             shared_settings: Vec::new(),

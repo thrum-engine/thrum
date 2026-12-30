@@ -16,6 +16,8 @@ use crate::{
 use std::{num::NonZeroUsize, sync::Arc};
 use thrum_core::WorldEpoch;
 
+mod compile;
+
 struct Started {
     session: super::session::Opening,
     events: Option<EventRing>,

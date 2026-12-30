@@ -49,7 +49,7 @@ fn play(game: &mut TestGame, ticks: u64) -> Result<Vec<u64>> {
 
 /// Send a game to a tick, as the host of a running one does.
 fn go(live: &mut TestGame, tick: u64) -> Result<TestGame> {
-    let (mut next, outcome) = game().start_for_reload(live.world_at(game(), tick)?)?;
+    let (mut next, outcome) = game().start_for_reload(live.world_at(tick)?)?;
     assert!(outcome.kept_world, "{:?}", outcome.diagnostic);
     next.retain_inputs()?;
     let stands = live.stand_at(&mut next, tick)?;

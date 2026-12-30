@@ -5,7 +5,7 @@
 use super::invalid_tick;
 use super::{Error, Result, TestGame, Value, json, unavailable};
 #[cfg(any(test, not(target_os = "ios")))]
-use crate::game::{Game, reload::ReloadHandoff};
+use crate::game::{recording::ReplaySource, reload::ReloadHandoff};
 
 /// The longest a kept moment can reach back, in seconds.
 const LONGEST: u32 = 300;
@@ -43,17 +43,18 @@ impl TestGame {
     /// Play what is remembered up to `tick` again, in `game`, and take the world from there. The
     /// game that is running, its saves and its screen know nothing of it.
     #[cfg(any(test, not(target_os = "ios")))]
-    pub(in crate::game) fn world_at(&self, game: Game, tick: u64) -> Result<ReloadHandoff> {
+    pub(in crate::game) fn world_at(&self, tick: u64) -> Result<ReloadHandoff> {
         self.check_can_go()?;
         let part = self.stretch_of(tick)?;
-        if game.__rules_digest() != Some(part.run.rules.as_str()) {
+        if self.definition.rules_digest() != Some(part.run.rules.as_str()) {
             return Err(unavailable());
         }
         let first = part.run.initial_tick();
         let mut handoff = part.handoff().ok_or_else(unavailable)?;
         if tick > first {
             let digest = part.run.initial_digest;
-            let mut game = game.recording_root(None, Some(handoff.image), true, digest)?;
+            let mut game =
+                (&self.definition).replay_root(None, Some(handoff.image), true, digest)?;
             for entry in part.run.ticks.iter().take_while(|entry| entry.tick <= tick) {
                 game.replay_entry(entry.clone(), true)?;
             }

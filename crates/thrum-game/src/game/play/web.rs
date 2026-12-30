@@ -234,6 +234,8 @@ pub(super) fn launch(game: Game) -> Result {
             #[cfg(not(feature = "multiplayer"))]
             let mut hosted = LiveHost::new(game, assets, source).map_err(js)?;
             #[cfg(feature = "dev")]
+            hosted.install_entry(module.entry);
+            #[cfg(feature = "dev")]
             hosted.tools_url(tools_url);
             hosted.use_pad(Box::new(WebPad::default()));
             if let Some(entry) = entry {

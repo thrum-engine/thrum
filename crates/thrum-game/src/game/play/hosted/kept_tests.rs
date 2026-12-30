@@ -321,10 +321,10 @@ fn slots(game: &mut RunningGame, folder: &std::path::Path) -> Vec<(String, Vec<u
 
 /// Send the running game to another tick, as `moments::apply` does.
 #[cfg(feature = "dev")]
-fn go(game: &mut RunningGame, folder: &std::path::Path, tick: u64) {
-    let handoff = game.world_at(remembers(folder), tick).expect("that tick");
-    let (mut next, outcome) =
-        content::start(game, remembers(folder), handoff).expect("the game there");
+fn go(game: &mut RunningGame, tick: u64) {
+    let handoff = game.world_at(tick).expect("that tick");
+    let (mut next, outcome) = game.revisit(handoff).expect("the game there");
+    assert!(std::sync::Arc::ptr_eq(&game.definition, &next.definition));
     assert!(outcome.kept_world);
     next.retain_inputs().expect("a new recording");
     game.stand_at(&mut next, tick).expect("the same world");
@@ -349,7 +349,7 @@ fn going_back_leaves_the_slots_and_playing_on_keeps_what_came_later() {
 
     // To an earlier tick, about there, on to the last one and back again: nothing is written.
     for tick in [12, 30, 45, 5] {
-        go(&mut game, folder, tick);
+        go(&mut game, tick);
         assert_eq!(u64::from(game.saved::<Records>().unwrap().0), tick);
         game.screen().picture(true).expect("a picture");
         if tick < 45 {
@@ -358,7 +358,7 @@ fn going_back_leaves_the_slots_and_playing_on_keeps_what_came_later() {
         assert_eq!(slots(&mut game, folder), played, "from tick {tick}");
     }
     // Code that is saved there goes on from there, and has not played on yet.
-    go(&mut game, folder, 5);
+    go(&mut game, 5);
     change(&mut game, remembers(folder), true);
     assert_eq!(slots(&mut game, folder), played);
     game.retain_inputs().expect("a new recording");
@@ -389,7 +389,7 @@ fn going_back_leaves_the_slots_and_playing_on_keeps_what_came_later() {
     );
 
     // Taken over at an earlier tick and played another way.
-    go(&mut game, folder, 15);
+    go(&mut game, 15);
     game.take_over().expect("from its own hands");
     game.dev_resume().expect("time");
     game.hold(Push::UP);

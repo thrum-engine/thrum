@@ -25,7 +25,7 @@ pub(super) fn apply_pending(host: &mut RenderWorld<World, Source>) {
         return;
     };
     let mut loaded_by = serde_json::Value::Null;
-    let result = (|| -> crate::Result<(TestGame, Assets, crate::game::reload::ReloadOutcome)> {
+    let result = (|| -> crate::Result<_> {
         let handoff = {
             let mut game = host.source().game.borrow_mut();
             game.take_code_handoff()?
@@ -54,13 +54,13 @@ pub(super) fn apply_pending(host: &mut RenderWorld<World, Source>) {
             &host.source().game.borrow_mut(),
             &assets,
         )?;
-        Ok((new_test_game, assets, outcome))
+        Ok((new_test_game, assets, outcome, rules_module.entry))
     })();
     match result {
         Err(error) => {
             content::reply(host.source(), req.id, Err(error));
         }
-        Ok((new_test_game, mut new_assets, outcome)) => {
+        Ok((new_test_game, mut new_assets, outcome, entry)) => {
             new_assets.keep_shaders(&new_test_game);
             let new_tick = new_test_game.committed_tick();
             if let Err(error) = install_program(host, new_test_game, new_assets, outcome.kept_world)
@@ -77,6 +77,8 @@ pub(super) fn apply_pending(host: &mut RenderWorld<World, Source>) {
                 );
                 return;
             }
+            // The old entry remains paired with the old scene until installation succeeds.
+            host.continuous_source_mut().dev_entry = entry;
             if let Some(diagnostic) = &outcome.diagnostic {
                 eprintln!("code reload: {diagnostic}");
             }

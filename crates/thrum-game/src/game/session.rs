@@ -144,12 +144,6 @@ impl<E> UnconfirmedGuessRing<E> {
     }
 }
 
-#[cfg(all(
-    feature = "dev",
-    thrum_play,
-    any(target_os = "macos", target_arch = "wasm32")
-))]
-use super::Game;
 #[cfg(feature = "multiplayer")]
 use super::multiplayer;
 #[cfg(feature = "dev")]
@@ -214,12 +208,6 @@ pub(super) struct SessionServices {
     /// What a tool held in the game before this one, until its link attaches here.
     #[cfg(feature = "dev")]
     pub(super) held_before: Vec<dev::holds::Held>,
-    #[cfg(all(
-        feature = "dev",
-        thrum_play,
-        any(target_os = "macos", target_arch = "wasm32")
-    ))]
-    pub(super) dev_entry: Option<fn() -> Game>,
     pub(super) reload_outcome: Option<reload::ReloadOutcome>,
     pub(super) hosted: bool,
     pub(super) settings_storage: crate::settings::Storage,
@@ -317,12 +305,6 @@ impl RunSession {
                 level_behind: None,
                 #[cfg(feature = "dev")]
                 held_before: Vec::new(),
-                #[cfg(all(
-                    feature = "dev",
-                    thrum_play,
-                    any(target_os = "macos", target_arch = "wasm32")
-                ))]
-                dev_entry: definition.rules_module().and_then(|m| m.entry),
                 reload_outcome,
                 hosted: false,
                 settings_storage: crate::settings::Storage::default(),

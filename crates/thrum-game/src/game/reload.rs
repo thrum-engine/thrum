@@ -521,6 +521,28 @@ pub(super) fn restore_reload_image(
 }
 
 impl TestGame {
+    /// A time jump starts a new run of this exact build. Loading the last edited
+    /// source would replace the catalog even if the host had refused that edit.
+    #[cfg(all(
+        feature = "dev",
+        thrum_play,
+        any(target_os = "macos", target_arch = "wasm32")
+    ))]
+    pub(super) fn revisit(&self, handoff: ReloadHandoff) -> Result<(TestGame, ReloadOutcome)> {
+        let mut setup = self.session.saves().storage.hand_on();
+        setup.options = self.options_now();
+        self.definition.start_reloaded(
+            super::Launch {
+                value: self.definition.first(),
+                overrides: Vec::new(),
+                setup,
+                crew: None,
+                mode: super::SessionMode::Solo,
+            },
+            handoff,
+        )
+    }
+
     pub(crate) fn world_shape(&self) -> WorldShape {
         WorldShape::from_parts(
             self.definition.capacity(),
@@ -886,14 +908,26 @@ impl Game {
     }
 
     pub(crate) fn start_for_reload(
-        mut self,
+        self,
         handoff: ReloadHandoff,
     ) -> Result<(TestGame, ReloadOutcome)> {
         let first = (self.first)();
+        let (definition, launch) = self.compile(first, handoff.image.shape.epoch)?;
+        definition.start_reloaded(launch, handoff)
+    }
+}
+
+impl super::GameDefinition {
+    fn start_reloaded(
+        self: &std::sync::Arc<Self>,
+        mut launch: super::Launch,
+        handoff: ReloadHandoff,
+    ) -> Result<(TestGame, ReloadOutcome)> {
         #[cfg(not(thrum_flat))]
         let mut handoff = handoff;
         if let Some(side) = handoff.beside {
-            self.crew
+            launch
+                .crew
                 .get_or_insert_with(|| super::crew::interactive(Some(side)));
         }
         let seconds = handoff.seconds;
@@ -909,8 +943,8 @@ impl Game {
         let tuned = std::mem::take(&mut handoff.tuned);
         #[cfg(feature = "dev")]
         let saved_later = std::mem::take(&mut handoff.saved_later);
-        let mut game = self.start_with_entry(
-            first,
+        let mut game = self.start(
+            launch,
             0,
             super::DEFAULT_HISTORY,
             &restart::Entry::Reload(Box::new(handoff)),

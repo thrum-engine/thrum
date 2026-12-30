@@ -30,10 +30,7 @@ impl TestGame {
     /// # Errors
     /// The game has no sounds, or they are not cooked.
     pub fn listen(&mut self) -> Result {
-        let assets = match self.definition.rules_module() {
-            Some(module) => super::assets::Assets::load(module)?,
-            None => super::assets::Assets::default(),
-        };
+        let assets = std::sync::Arc::clone(self.definition.assets());
         let silent = assets.sounds.is_empty() && assets.tracks.is_empty();
         if silent && self.definition.weather() {
             // Its rain is heard with no recording.
@@ -46,7 +43,7 @@ impl TestGame {
             ));
         }
         #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
-        if let Some(store) = assets.store {
+        if let Some(store) = assets.store.clone() {
             let products = crate::sound::output::store::Loader::ahead(store);
             return self.listen_to(Box::new(products), &assets.sounds, &assets.tracks);
         }

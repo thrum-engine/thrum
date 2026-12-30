@@ -1,9 +1,11 @@
 //! Validate all declarations together, before opening storage or entering a scene.
 
-use super::GameDefinition;
 #[cfg(not(thrum_flat))]
 use crate::game::Art;
 use crate::game::assets;
+#[cfg(feature = "multiplayer")]
+use crate::game::definition::MatchPlan;
+use crate::game::definition::{Build, GameDefinition, ViewPlan, WorldPlan};
 #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
 use crate::game::dev_string;
 use crate::game::{Description, Game, Launch, RulesModule, save, screen};
@@ -75,8 +77,6 @@ impl Game {
             lobby_selector,
             content,
             fixtures,
-            #[cfg(feature = "dev")]
-            active_content,
             settings,
             local_settings,
             shared_settings,
@@ -170,12 +170,6 @@ impl Game {
                 |glyph| scenes.iter().any(|(_, scene)| scene.tiles.names(glyph)),
             )
         };
-        #[cfg(feature = "dev")]
-        let content = match active_content {
-            Some(content) => content,
-            None => compile_content()?,
-        };
-        #[cfg(not(feature = "dev"))]
         let content = compile_content()?;
         let (names, mut scenes): (Vec<_>, Vec<_>) = scenes.into_iter().unzip();
         #[cfg(any(
@@ -467,61 +461,57 @@ impl Game {
                 && views.iter().any(|view| view.sky.cloud_height().is_some()))
             .then_some(thrum_render::cloud_sea::Bank::default),
         };
-        let definition = Arc::new(GameDefinition {
-            program: Arc::new(program),
-            blueprint,
-            defaults,
-            persisted: persisted.into(),
+        let definition = GameDefinition::assemble(
+            WorldPlan {
+                program: Arc::new(program),
+                blueprint,
+                defaults,
+                persisted: persisted.into(),
+                capacity: capacity as usize,
+                captures,
+                shared_settings,
+            },
+            ViewPlan {
+                assets: Arc::new(assets),
+                local_settings,
+                effects: Arc::new(effects),
+                players: local_players,
+                look: look.unwrap_or_default(),
+                visible,
+                reads_events,
+                #[cfg(any(
+                    feature = "sound",
+                    all(
+                        thrum_play,
+                        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+                    )
+                ))]
+                weather,
+                #[cfg(not(thrum_flat))]
+                art,
+                frames: FrameTable::new(frames),
+                views,
+                theme,
+            },
+            Build {
+                name,
+                #[cfg(feature = "dev")]
+                look_made,
+                rules_digest: rules_module.and_then(RulesModule::digest),
+                #[cfg(feature = "dev")]
+                dev_key,
+                #[cfg(feature = "dev")]
+                first: self.first,
+            },
             #[cfg(feature = "multiplayer")]
-            lobby_checkpoint,
-            #[cfg(feature = "dev")]
-            dev_key,
-            #[cfg(not(thrum_flat))]
-            assets,
-            local_settings,
-            effects: Arc::new(effects),
-            players: local_players,
-            look: look.unwrap_or_default(),
-            visible,
-            reads_events,
-            #[cfg(any(
-                feature = "sound",
-                all(
-                    thrum_play,
-                    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-                )
-            ))]
-            weather,
-            #[cfg(not(thrum_flat))]
-            art,
-            name,
-            #[cfg(feature = "dev")]
-            look_made,
-            rules_digest: rules_module.and_then(RulesModule::digest),
-            #[cfg(any(
-                feature = "sound",
-                all(
-                    feature = "dev",
-                    thrum_play,
-                    any(target_os = "macos", target_arch = "wasm32")
-                )
-            ))]
-            rules_module,
-            capacity: capacity as usize,
-            captures,
-            frames: FrameTable::new(frames),
-            views,
-            theme,
-            shared_settings,
-            #[cfg(feature = "multiplayer")]
-            multiplayer,
-            #[cfg(feature = "multiplayer")]
-            match_identity,
-            #[cfg(feature = "multiplayer")]
-            lobby_start,
-            #[cfg(feature = "multiplayer")]
-            lobby_selector,
-        });
+            MatchPlan {
+                multiplayer,
+                match_identity,
+                lobby_start,
+                lobby_selector,
+                lobby_checkpoint,
+            },
+        );
         Ok((
             definition,
             Launch {

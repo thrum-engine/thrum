@@ -175,12 +175,12 @@ fn play_alone(game: Game, options: &mut LaunchOptions, for_tool: bool) -> Result
 fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
     game.crew = Some(crate::game::crew::interactive(options.crew_side));
     let name = game.description.name.clone();
+    let module = game.description.rules_module.expect("checked digest");
     #[cfg_attr(
         not(feature = "sound"),
         expect(unused_mut, reason = "only a sound build sets the tap")
     )]
-    let mut assets =
-        super::super::assets::Assets::load(game.description.rules_module.expect("checked digest"))?;
+    let mut assets = super::super::assets::Assets::load(module)?;
     #[cfg(feature = "sound")]
     {
         use crate::sound::output::{Hearer, Tap};
@@ -312,6 +312,8 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
     };
     #[cfg(not(feature = "multiplayer"))]
     let mut hosted = LiveHost::new(game, assets, source)?;
+    #[cfg(feature = "dev")]
+    hosted.install_entry(module.entry);
     if let Some(output) = output {
         hosted.report_entries(super::scene_entry::Report::new(Box::new(move |record| {
             super::scene_entry::write(&output, record);

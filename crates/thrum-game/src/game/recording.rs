@@ -1142,13 +1142,41 @@ impl Game {
         Ok(game)
     }
 
-    pub(super) fn open_recording(self, Recording(run): Recording) -> Result<TestGame> {
-        let rules = self.__rules_digest().ok_or_else(unchecked)?;
+    pub(super) fn open_recording(self, run: Recording) -> Result<TestGame> {
+        self.open_playback(run)
+    }
+
+    #[cfg(feature = "dev")]
+    fn recording_root(
+        self,
+        start: Option<Start>,
+        image: Option<super::reload::ReloadImage>,
+        compare: bool,
+        initial_digest: u64,
+    ) -> Result<TestGame> {
+        self.replay_root(start, image, compare, initial_digest)
+    }
+}
+
+/// A file opened at startup needs a fresh description. A running tool owns
+/// the exact validated revision and starts an independent run from it.
+trait ReplaySource: Sized {
+    fn replay_digest(&self) -> Option<&'static str>;
+
+    fn launch_replay(
+        self,
+        starting: Option<super::save::StartingValues>,
+        seed: u64,
+        entry: restart::Entry,
+    ) -> Result<TestGame>;
+
+    fn open_playback(self, Recording(run): Recording) -> Result<TestGame> {
+        let rules = self.replay_digest().ok_or_else(unchecked)?;
         let compare = rules == run.rules;
         let first = run.initial_tick();
         let last = run.ticks.last().map_or(first, |entry| entry.tick);
         let part = run.image.as_ref().and_then(|image| image.input.clone());
-        let mut game = self.recording_root(run.start, run.image, compare, run.initial_digest)?;
+        let mut game = self.replay_root(run.start, run.image, compare, run.initial_digest)?;
         game.screens.active_mut().primary_mut().tool_hold = run.tool_hold;
         if run.sent.is_some() {
             game.session.record_mut().audience = Audience::Receiver;
@@ -1175,41 +1203,26 @@ impl Game {
         Ok(game)
     }
 
-    fn recording_root(
-        mut self,
+    fn replay_root(
+        self,
         start: Option<Start>,
         image: Option<super::reload::ReloadImage>,
         compare: bool,
         initial_digest: u64,
     ) -> Result<TestGame> {
-        let (game, initial_tick) = match (start, image) {
-            (Some(start), None) => {
-                self.description.save_setup = super::save::Setup::replay(start.starting_values);
-                let value = (self.first)();
-                let game = self.start_with_entry(
-                    value,
-                    start.seed,
-                    super::DEFAULT_HISTORY,
-                    &restart::Entry::Replay {
-                        epoch: start.epoch,
-                        start: start.scene,
-                        restore_counts: start.tool_entry,
-                        headless: start.headless_match,
-                    },
-                )?;
-                (game, 0)
-            }
-            (None, Some(image)) => {
-                let tick = image.tick;
-                let value = (self.first)();
-                let game = self.start_with_entry(
-                    value,
-                    0,
-                    super::DEFAULT_HISTORY,
-                    &restart::Entry::ReplayImage(image),
-                )?;
-                (game, tick)
-            }
+        let (seed, initial_tick, starting, entry) = match (start, image) {
+            (Some(start), None) => (
+                start.seed,
+                0,
+                Some(start.starting_values),
+                restart::Entry::Replay {
+                    epoch: start.epoch,
+                    start: start.scene,
+                    restore_counts: start.tool_entry,
+                    headless: start.headless_match,
+                },
+            ),
+            (None, Some(image)) => (0, image.tick, None, restart::Entry::ReplayImage(image)),
             _ => {
                 return Err(Error::invalid(
                     "recording",
@@ -1217,8 +1230,59 @@ impl Game {
                 ));
             }
         };
+        let game = self.launch_replay(starting, seed, entry)?;
         verify(&game, compare, initial_tick, initial_digest)?;
         Ok(game)
+    }
+}
+
+impl ReplaySource for Game {
+    fn replay_digest(&self) -> Option<&'static str> {
+        self.__rules_digest()
+    }
+
+    fn launch_replay(
+        mut self,
+        starting: Option<super::save::StartingValues>,
+        seed: u64,
+        entry: restart::Entry,
+    ) -> Result<TestGame> {
+        if let Some(values) = starting {
+            self.description.save_setup = super::save::Setup::replay(values);
+        }
+        let value = (self.first)();
+        self.start_with_entry(value, seed, super::DEFAULT_HISTORY, &entry)
+    }
+}
+
+#[cfg(feature = "dev")]
+impl ReplaySource for &std::sync::Arc<super::GameDefinition> {
+    fn replay_digest(&self) -> Option<&'static str> {
+        self.rules_digest()
+    }
+
+    fn launch_replay(
+        self,
+        starting: Option<super::save::StartingValues>,
+        seed: u64,
+        entry: restart::Entry,
+    ) -> Result<TestGame> {
+        if self.program().epoch != entry.epoch() {
+            return Err(Error::invalid(
+                "recording",
+                "the retained root belongs to a different digest epoch",
+            ));
+        }
+        // Never open the live game's files from the replay. A world image
+        // carries its slots, and an entry root carries its starting values.
+        let launch = super::Launch {
+            value: self.first(),
+            setup: super::save::Setup::replay(starting.unwrap_or_default()),
+            crew: Some(thrum_core::sim::CrewPolicy::Serial),
+            mode: super::SessionMode::Replay,
+            overrides: Vec::new(),
+        };
+        self.start(launch, seed, super::DEFAULT_HISTORY, &entry)
     }
 }
 

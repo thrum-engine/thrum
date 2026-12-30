@@ -2,6 +2,7 @@
 mod picture;
 mod probe;
 mod solids;
+use super::ReplaySource;
 use super::{Game, Playback, Recording, TestGame, TickInputs, verify};
 use crate::game::assets::Assets;
 use crate::{
@@ -24,7 +25,7 @@ use web_time::Instant;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
 pub(in crate::game) struct Screen {
-    assets: Assets,
+    assets: std::sync::Arc<Assets>,
     display: Display,
     extent: [u32; 2],
     endpoint: Option<[u32; 2]>,
@@ -128,35 +129,40 @@ impl Game {
         input: Option<&str>,
         viewport: [u32; 2],
     ) -> Result<Value> {
-        let current = self.__rules_digest().unwrap_or("unchecked");
-        if current != run.0.rules {
-            return Err(other_rules(&run.0.rules, current));
-        }
-        if !run.0.ticks.iter().any(|entry| entry.tick == tick) {
-            let last = run
-                .0
-                .ticks
-                .last()
-                .map_or(run.0.initial_tick(), |entry| entry.tick);
-            return Err(outside_recording(tick, run.0.initial_tick(), last));
-        }
-        let assets = self
-            .description
-            .rules_module
-            .map(Assets::load)
-            .transpose()?
-            .unwrap_or_default();
-        let mut game = self.open_recording(run)?;
-        let replay = game
-            .session
-            .record_mut()
-            .playback
-            .take()
-            .ok_or_else(|| invalid_tick(tick))?;
-        let screen = Screen::new(&game.definition.theme(), viewport, assets)?;
-        let prepared = Prepared::new(&mut game, replay, screen, tick, input, &mut |_| {}, None)?;
-        Ok(prepared.finish(&mut game)?.0)
+        report(self, run, tick, input, viewport)
     }
+}
+
+pub(super) fn report(
+    source: impl ReplaySource,
+    run: Recording,
+    tick: u64,
+    input: Option<&str>,
+    viewport: [u32; 2],
+) -> Result<Value> {
+    let current = source.replay_digest().unwrap_or("unchecked");
+    if current != run.0.rules {
+        return Err(other_rules(&run.0.rules, current));
+    }
+    if !run.0.ticks.iter().any(|entry| entry.tick == tick) {
+        let last = run
+            .0
+            .ticks
+            .last()
+            .map_or(run.0.initial_tick(), |entry| entry.tick);
+        return Err(outside_recording(tick, run.0.initial_tick(), last));
+    }
+    let mut game = source.open_playback(run)?;
+    let assets = std::sync::Arc::clone(game.definition.assets());
+    let replay = game
+        .session
+        .record_mut()
+        .playback
+        .take()
+        .ok_or_else(|| invalid_tick(tick))?;
+    let screen = Screen::new(&game.definition.theme(), viewport, assets)?;
+    let prepared = Prepared::new(&mut game, replay, screen, tick, input, &mut |_| {}, None)?;
+    Ok(prepared.finish(&mut game)?.0)
 }
 
 /// A trace pauses here for an optional submission of T - 1. The input and
@@ -330,13 +336,13 @@ impl Screen {
     pub(in crate::game) fn new(
         theme: &crate::Theme,
         extent: [u32; 2],
-        assets: Assets,
+        assets: impl Into<std::sync::Arc<Assets>>,
     ) -> Result<Self> {
         if !extent.iter().all(|n| (1..=16384).contains(n)) {
             return Err(probe::bad());
         }
         Ok(Self {
-            assets,
+            assets: assets.into(),
             display: Display::replay(theme)?,
             extent,
             endpoint: None,

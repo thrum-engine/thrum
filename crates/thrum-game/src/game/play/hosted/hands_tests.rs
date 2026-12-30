@@ -334,7 +334,6 @@ fn a_trace_draws_the_screen_that_the_tool_held() {
     shows(&mut shown, running, "running");
 
     // Pressing a key that turns the game's own pause on does so in the trace too.
-    shown.game.session.services_mut().dev_entry = Some(describe);
     let press = |shown: &Shown, tick| shown.game.inspect_input(tick, Some("key:P"), EXTENT);
     let report = press(&shown, running).expect("a report");
     assert_eq!(report["routing"]["pause"], json!(["switch on by player 0"]));

@@ -53,23 +53,6 @@ fn unavailable() -> Error {
 }
 
 impl TestGame {
-    // Both the hosted timeline and the optional interface traces need this.
-    #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
-    pub(in crate::game) fn inspect_loaded<T>(
-        &self,
-        inspect: impl FnOnce(crate::Game) -> Result<T>,
-    ) -> Result<T> {
-        let entry = self.session.services().dev_entry.ok_or_else(unavailable)?;
-        crate::library::with_set(self.definition.program().library_set, || {
-            // The on-disk files or web input can contain an unaccepted edit.
-            // Reuse immutable records from the loaded revision, never its world.
-            let mut replay = entry();
-            replay.description.active_content =
-                Some(std::sync::Arc::clone(&self.definition.program().content));
-            inspect(replay)
-        })
-    }
-
     // Marks are cursors in the existing undo window. No copy of the world,
     // new recording format or host replacement is involved. A reload starts
     // another recording and therefore retires its predecessor's mark.
@@ -309,8 +292,7 @@ impl TestGame {
         viewport: [u32; 2],
     ) -> Result<Value> {
         let run = Recording(self.retained_run(tick)?.into_owned());
-        let mut report =
-            self.inspect_loaded(|replay| replay.trace_report(run, tick, input, viewport))?;
+        let mut report = super::trace::report(&self.definition, run, tick, input, viewport)?;
         if let Some(adapter) = self.session.link().and_then(|link| link.adapter.as_ref()) {
             report["adapter"] = adapter.clone();
         }
@@ -493,7 +475,6 @@ mod active_assets {
 
         let mut game = describe().test()?;
         game.retain_inputs()?;
-        game.session.services_mut().dev_entry = Some(describe);
         game.step()?;
         let root = game.digest();
         game.hold(Driving::GO);
@@ -587,7 +568,7 @@ mod active_assets {
         game.step_ticks(3)?;
         let before = game.digest();
         assert!(describe("?").test().is_err());
-        game.session.services_mut().dev_entry = Some(|| describe("?"));
+        // Tracing a retained build must also work without a development re-entry point.
         let report = game.inspect_input(3, None, [320, 240])?;
         assert_eq!(report["digest"], format!("{before:016x}"));
         let range = game.inspect_range(1, 3)?;
