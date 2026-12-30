@@ -205,6 +205,7 @@ thrum-render	features::metalfx::tests::same_sized_player_views_must_not_share_a_
 thrum-render	runtime::tests::changing_mapping_at_a_fixed_world_source_reextracts_and_uploads_the_new_rows	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::a_missing_surface_binding_has_one_drop_and_one_scene_commit_on_both_routes	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::a_refused_contribution_keeps_the_prepared_replacement_usable	feature:thrum-render:creation-counters, workspace
+thrum-render	runtime::tests::device::a_refused_receiver_change_keeps_the_old_binding_and_retries_the_proposal	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::capture_race::gpu_capture_pixels_waits_for_a_readback_another_thread_delivers	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::creation::a_cloned_record_shares_the_site_and_a_recaptured_handle_reaches_nothing	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::creation::a_detached_preparation_overlapping_play_separates_its_build_from_an_unscoped_create	feature:thrum-render:creation-counters, workspace

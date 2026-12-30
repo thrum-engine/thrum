@@ -106,8 +106,6 @@
       "version": 1,
       "files": {
         "crates/thrum-render/src/runtime.rs": 4,
-        "crates/thrum-render/src/runtime/device.rs": 4,
-        "crates/thrum-render/src/runtime/governor.rs": 1,
         "crates/thrum-render/src/runtime/visual.rs": 1
       }
     },
@@ -405,8 +403,7 @@
         "crates/thrum-game/src/weather.rs": 4,
         "crates/thrum-game/src/weather/lightning.rs": 1,
         "crates/thrum-game/src/weather/thunderhead.rs": 1,
-        "crates/thrum-render/src/runtime.rs": 2,
-        "crates/thrum-render/src/runtime/device.rs": 1,
+        "crates/thrum-render/src/runtime.rs": 1,
         "crates/thrum-render/src/runtime/visual.rs": 1,
         "crates/thrum-render/src/synthetic.rs": 15,
         "crates/thrum-render/src/synthetic/air_shadow.rs": 2,

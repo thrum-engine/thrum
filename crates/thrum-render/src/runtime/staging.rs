@@ -234,17 +234,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.last_scene_apply = next.last_scene_apply;
         self.changed_slots = next.changed_slots;
         self.governor = next.governor;
-        self.governor_display_tick = None;
+        self.display_history.forget_tick();
         self.visual_owner = next.visual_owner;
         self.visual_lighting = next.visual_lighting;
         self.visual_revision = next.visual_revision;
         self.contribution = next.contribution;
         self.contribution_error = None;
         self.ray_refusal = next.ray_refusal;
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.pending_receiver = None;
-        }
+        self.receiver = crate::runtime_host::receiver::ReceiverPreparation::default();
         self.repreparation = next.repreparation;
         #[cfg(not(target_arch = "wasm32"))]
         {

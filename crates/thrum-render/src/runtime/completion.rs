@@ -24,10 +24,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         // unavailable when that storage still holds an earlier report.
         let release = self.admission.release_targets_before_reports
             && !numbered
-            && self.governor_display_tick.is_none();
-        let can_defer = numbered
-            || release
-            || (self.governor.is_some() && self.governor_display_tick.is_none());
+            && self.display_history.unnumbered();
+        let can_defer =
+            numbered || release || (self.governor.is_some() && self.display_history.unnumbered());
         let mut ready_refusal = false;
         let current = self.active.slots.len();
         let mut outstanding = self

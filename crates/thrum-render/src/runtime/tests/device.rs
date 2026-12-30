@@ -1775,6 +1775,7 @@ mod surface_fault;
 mod view_history;
 
 struct RecoveryContribution {
+    provider: Option<crate::sun_path::SunPathProvider>,
     passes: crate::contribution::ContributionPasses,
     refused_generation: Option<u64>,
 }
@@ -1801,7 +1802,13 @@ impl crate::contribution::FeaturePicking for RecoveryContribution {}
 impl crate::contribution::FeatureShadows for RecoveryContribution {}
 impl crate::contribution::FeatureCameras for RecoveryContribution {}
 impl crate::contribution::FeatureEffects for RecoveryContribution {}
-impl crate::contribution::FeatureQuality for RecoveryContribution {}
+impl crate::contribution::FeatureQuality for RecoveryContribution {
+    fn stage_reprepare(&mut self, provider: Option<&mut crate::sun_path::SunPathProvider>) {
+        if let Some(request) = self.provider.take() {
+            *provider.expect("registered Sun path") = request;
+        }
+    }
+}
 impl crate::contribution::FeatureEntry for RecoveryContribution {
     fn passes(&self) -> crate::contribution::ContributionPasses {
         self.passes
@@ -1845,6 +1852,7 @@ fn a_refused_contribution_keeps_the_prepared_replacement_usable() {
             compute: true,
         };
         host.set_scene_contribution(Box::new(RecoveryContribution {
+            provider: None,
             passes,
             refused_generation: Some(8),
         }))
@@ -1895,6 +1903,7 @@ fn a_refused_contribution_keeps_the_prepared_replacement_usable() {
             .await
             .expect("prepared old graph");
         host.set_scene_contribution(Box::new(RecoveryContribution {
+            provider: None,
             passes: crate::contribution::ContributionPasses::default(),
             refused_generation: None,
         }))
@@ -1911,3 +1920,64 @@ fn a_refused_contribution_keeps_the_prepared_replacement_usable() {
 mod native;
 mod split_graph;
 mod web_frame_admission;
+
+#[test]
+#[cfg(not(thrum_flat))]
+fn a_refused_receiver_change_keeps_the_old_binding_and_retries_the_proposal() {
+    use crate::sun_path::SunPathProvider;
+    pollster::block_on(async {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Some(test_gpu) = thrum_test_support::gpu_on(
+            "a_refused_receiver_change_keeps_the_old_binding_and_retries_the_proposal",
+            &instance,
+        ) else {
+            return;
+        };
+        let (capabilities, queue) = gpu(&test_gpu, 7).await;
+        // A registered but inactive field isolates layout selection from the
+        // lighting program. The contribution posts its changed dimensions once.
+        let current = SunPathProvider::new("optical", 16, 4).disabled();
+        let desired = SunPathProvider::new("optical", 32, 4).disabled();
+        let mut scene = SyntheticScene::grid(1).expect("one row");
+        scene.sun_path = Some(current);
+        let source = SourceTick {
+            epoch: 1,
+            timeline: 0,
+            tick: 0,
+        };
+        let mut host = RenderWorld::new(
+            &capabilities,
+            &queue,
+            FrameConfig::offscreen([64, 64]),
+            StaticWorld {
+                authority: source,
+                publication: source,
+            },
+            StaticScene::default(),
+            scene,
+            1.0,
+        )
+        .await
+        .expect("host");
+        host.attach_scene_contribution(Box::new(RecoveryContribution {
+            passes: crate::contribution::ContributionPasses::default(),
+            refused_generation: None,
+            provider: Some(desired),
+        }))
+        .expect("contribution");
+        for _ in 0..2 {
+            host.source.fail_next.set(true);
+            assert!(
+                matches!(host.reprepare_scene_contribution(),Err(FrameError::Scene(message)) if message=="presentation policy refused this sample")
+            );
+            assert_eq!(host.scene.sun_path, Some(current));
+        }
+        host.reprepare_scene_contribution()
+            .expect("camera is now available");
+        assert_eq!(host.scene.sun_path, Some(desired));
+        host.source.fail_next.set(true);
+        host.reprepare_scene_contribution()
+            .expect("unchanged layout reuses the active receiver");
+        assert!(host.source.fail_next.get());
+    });
+}

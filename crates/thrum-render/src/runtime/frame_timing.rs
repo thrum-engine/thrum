@@ -66,7 +66,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     // Both serial entry points use this before recording. Their exclusive host
     // borrow holds that slot and report reservation until submit or cancellation.
     pub(super) fn admissible_slot(&self) -> Option<usize> {
-        if self.repreparation != super::governor::Repreparation::Ready {
+        if self.repreparation != crate::runtime_host::receiver::Repreparation::Ready {
             return None;
         }
         let numbered = self.numbered_frame_admission();

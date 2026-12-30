@@ -60,6 +60,8 @@ mod interface;
 #[cfg(not(target_arch = "wasm32"))]
 mod leave_out;
 mod pick;
+mod quality;
+mod reprepare;
 pub use crate::device::PipelineInput;
 pub use crate::error::frame::{DriveReport, FrameError, SurfaceFault};
 pub use crate::monitor::TemporalMode;
@@ -92,6 +94,7 @@ mod world;
 pub use crate::command_recording::PICTURE_ENCODERS;
 pub use crate::device::{ComputePipeline, PipelineDevice, RenderPipeline};
 pub use crate::resources::readback::CaptureLimits;
+pub use crate::runtime_host::device::{DevicePrepareInputs, PreparedDevice};
 #[cfg(not(feature = "creation-counters"))]
 use creation::CreationPhase;
 pub use creation::CreationRegion;
@@ -100,7 +103,6 @@ pub use creation::{
     CreationCounts, CreationPhase, CreationReport, CreationRow, CreationViolation, Instrumentation,
     NativeCreationRow, NativeSites, PipelineKind, PipelineRow,
 };
-pub use device::{DevicePrepareInputs, PreparedDevice};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use extent::detached::{ExtentPrepareInputs, PreparedExtent};
@@ -304,11 +306,10 @@ pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     last_scene_apply: SceneApplyReport,
 
     governor: Option<governor::GovernorHost>,
-    governor_display_tick: Option<governor::DisplayTick>,
+    display_history: governor::DisplayHistory,
     numbered_frame_timing: bool,
     admission: admission_trace::AdmissionPolicy,
     admission_trace: Option<Box<admission_trace::AdmissionTrace>>,
-    governor_missed_ticks: u64,
     changed_slots: Vec<u32>,
     prepared: PreparedRenderer,
 
@@ -339,9 +340,8 @@ pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     contribution_error: Option<String>,
     /// Which contribution refused the scene's rays, and why.
     ray_refusal: Option<Arc<str>>,
-    #[cfg(target_arch = "wasm32")]
-    pending_receiver: Option<governor::PendingReceiver>,
-    repreparation: governor::Repreparation,
+    receiver: crate::runtime_host::receiver::ReceiverPreparation,
+    repreparation: crate::runtime_host::receiver::Repreparation,
     #[cfg(not(target_arch = "wasm32"))]
     left_out: Option<crate::runtime_host::picture::changes::LeftOut>,
     creations: creation::Ledger,
@@ -626,12 +626,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// # Errors
     /// Reduced scale requires portable temporal reconstruction.
     pub fn set_render_scale(&mut self, scale: RenderScale) -> Result<(), FrameError> {
-        if scale != RenderScale::Native
-            && !self
-                .prepared
-                .three_d()
-                .is_some_and(PreparedSynthetic::supports_render_scale)
-        {
+        if scale != RenderScale::Native && !self.prepared.supports_render_scale() {
             return Err(FrameError::InvalidState(
                 "reduced render scale requires TAAU",
             ));
@@ -1060,11 +1055,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             last_scene_apply: initial_scene_apply,
 
             governor: None,
-            governor_display_tick: None,
+            display_history: governor::DisplayHistory::default(),
             numbered_frame_timing: false,
             admission: admission_trace::AdmissionPolicy::default(),
             admission_trace: None,
-            governor_missed_ticks: 0,
             changed_slots,
             prepared: gpu.prepared,
 
@@ -1094,9 +1088,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             contribution: None,
             contribution_error: None,
             ray_refusal: None,
-            #[cfg(target_arch = "wasm32")]
-            pending_receiver: None,
-            repreparation: governor::Repreparation::Ready,
+            receiver: crate::runtime_host::receiver::ReceiverPreparation::default(),
+            repreparation: crate::runtime_host::receiver::Repreparation::Ready,
             #[cfg(not(target_arch = "wasm32"))]
             left_out: None,
             creations: capabilities.site().ledger(),
@@ -1693,11 +1686,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .record_mesh_rows(&self.queue)
             .map_err(|error| FrameError::gpu("mesh row update", error))?;
         self.request_history_reset(mesh_reset);
-        let scale = if self
-            .prepared
-            .three_d()
-            .is_some_and(PreparedSynthetic::supports_render_scale)
-        {
+        let scale = if self.prepared.supports_render_scale() {
             self.active.render_scale
         } else {
             RenderScale::Native
@@ -1826,12 +1815,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     /// Let this frame take the qualities that were asked for since the last one.
     fn commit_qualities(&mut self) {
-        if let Some(scene) = self.prepared.three_d_mut() {
-            scene.commit_part_qualities();
-            scene.commit_atmosphere_quality();
-            scene.commit_sun_penumbra_quality();
-            scene.commit_ambient_quality();
-        }
+        self.prepared.commit_quality();
         if self.contribution.as_mut().is_some_and(|entry| {
             entry.commit_quality_knobs()
                 == crate::resources::quality::QualityInvalidation::ViewHistory
