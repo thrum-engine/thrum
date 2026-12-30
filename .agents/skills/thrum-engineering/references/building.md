@@ -59,7 +59,10 @@ and the repository path. If setup and the assertion live apart, show [two short 
 The [build sets](../../../../crates/thrum-engine/engine.rs) describe what a customer receives.
 `tools/dev-features` keeps local builds warm. Run `./dev cargo tree -p thrum-cli --all-targets --no-default-features`
 and `./dev cargo tree -p thrum-game --all-targets --no-default-features` when tracing an unexpected GPU edge.
-Check development and build dependencies too. The full tree check uses exact workspace membership.
+Keep the union of normal and build dependencies acyclic across targets and features. A Windows build script
+can close a cycle through an optional library even on a Mac. Give a test helper only a
+`dev_only_workspace_dependencies` entry. Check the dependency path and the reason it is present with
+`./dev cargo tree -p thrum-cli --all-targets --edges normal,build,dev -i thrum-core`.
 
 Capture the name-bearing WebAssembly module directly after `wasm-ld` and before name stripping.
 Run [the linked-symbol check](../../../../scripts/web_closure.py) on that file. For example, use

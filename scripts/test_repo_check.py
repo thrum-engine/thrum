@@ -779,6 +779,41 @@ async def read(value):
                     self.assertEqual(len(errors), 1)
                     self.assertIn(name, errors[0])
 
+    def test_even_registered_build_and_conditional_dependencies_must_be_acyclic(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            packages = []
+            policy = {"packages": {}}
+            for name in ("data", "tools", "view"):
+                path = root / name / "Cargo.toml"
+                path.parent.mkdir()
+                path.write_text("[package]\nversion.workspace=true\nedition.workspace=true\n"
+                                "rust-version.workspace=true\npublish.workspace=true\n[lints]\nworkspace=true\n")
+                packages.append({"id": name, "name": name, "manifest_path": str(path), "dependencies": []})
+                policy["packages"][name] = {"manifest": f"{name}/Cargo.toml", "allowed_workspace_dependencies": []}
+            edges = policy["packages"]
+            metadata = {"workspace_members": list(edges), "packages": packages}
+            packages[0]["dependencies"] = [{"name": "tools", "kind": "build", "path": str(root / "tools"),
+                                            "rename": "generator", "target": "cfg(windows)"}]
+            edges["data"]["build_workspace_dependencies"] = ["tools"]
+            packages[1]["dependencies"] = [{"name": "view", "path": str(root / "view"), "optional": True}]
+            edges["tools"]["allowed_workspace_dependencies"] = ["view"]
+            packages[2]["dependencies"] = [{"name": "data", "kind": "dev", "path": str(root / "data")}]
+            edges["view"]["dev_only_workspace_dependencies"] = ["data"]
+            self.assertEqual(repo_check.check_packages(root, metadata, policy), [])
+            del edges["view"]["dev_only_workspace_dependencies"]
+            for kind, permission in [(None, "allowed_workspace_dependencies"), ("build", "build_workspace_dependencies")]:
+                with self.subTest(kind=kind):
+                    packages[2]["dependencies"][0]["kind"] = kind
+                    edges["view"][permission] = ["data"]
+                    errors = repo_check.check_packages(root, metadata, policy)
+                    self.assertEqual(len(errors), 1)
+                    self.assertIn("workspace dependency cycle", errors[0])
+                    route = errors[0].split(" through ")[1].split(" -> ")
+                    self.assertEqual(route[0], route[-1])
+                    self.assertEqual(set(zip(route, route[1:])), {("data", "tools"), ("tools", "view"), ("view", "data")})
+                    edges["view"][permission] = []
+
     def test_dependency_policy_catches_renamed_target_build_edge(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

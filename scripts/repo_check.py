@@ -14,6 +14,7 @@ fenced code. Remote URLs are not fetched. This is not a general Markdown parser.
 import ast
 from collections import deque
 from functools import cache
+import graphlib
 from hashlib import sha256
 import json
 import os
@@ -214,6 +215,7 @@ def check_packages(root, metadata, policy):
     if packages.keys() != configured.keys():
         errors.append(f"package registry mismatch: actual={sorted(packages)}, policy={sorted(configured)}")
     manifests = {str(Path(p["manifest_path"]).resolve().parent): name for name, p in packages.items()}
+    production = {}
     boundary = policy.get("boundaries", {})
     if "external_game" in boundary or "game_manifest" in boundary:
         errors.append("games live outside this workspace; remove external_game and game_manifest from .config/architecture.toml")
@@ -301,9 +303,16 @@ def check_packages(root, metadata, policy):
                         errors.append(problem)
                 elif dep.get("req") != declared.get("requirement") or not str(dep.get("req", "")).startswith("="):
                     errors.append(f"external dependency must use declared exact version: {dependency}")
+        production[name] = sorted(actual_edges["normal"] | actual_edges["build"])
         for kind, permitted in (("normal", normal), ("build", build), ("dev", dev_only)):
             if stale := permitted - actual_edges[kind]:
                 errors.append(f"unused {kind} workspace dependency policy for {name}: {sorted(stale)}")
+    # Check the union across features and targets even if both manifests and policy changed.
+    # A test program can consume the library under test without a production edge back to it.
+    try:
+        graphlib.TopologicalSorter(production).prepare()
+    except graphlib.CycleError as cycle:
+        errors.append("workspace dependency cycle through " + " -> ".join(reversed(cycle.args[1])))
     if external.keys() - used_external:
         errors.append(f"unused external dependency policy: {sorted(external.keys() - used_external)}")
     return errors
