@@ -64,12 +64,12 @@ fn a_skipped_camera_cut_resets_only_the_first_submitted_view_in_its_epoch() {
             .expect("post-cut recording");
         assert!(abandoned.can_acquire_surface());
         drop(abandoned);
-        assert!(host.scene.view.history_reset());
+        assert!(host.scene.recipe().view.history_reset());
         assert_eq!(host.active.submitted_view_history_epoch, 0);
 
         let pixels = host.capture_pixels().expect("post-cut capture");
         assert_eq!(pixels.len(), 64 * 64 * 4);
-        assert!(host.scene.view.history_reset());
+        assert!(host.scene.recipe().view.history_reset());
         assert_eq!(host.active.submitted_view_history_epoch, 0);
 
         for reset in [true, false] {
@@ -82,7 +82,7 @@ fn a_skipped_camera_cut_resets_only_the_first_submitted_view_in_its_epoch() {
                     .expect("same-epoch submission")
                     .submitted
             );
-            assert_eq!(host.scene.view.history_reset(), reset);
+            assert_eq!(host.scene.recipe().view.history_reset(), reset);
             assert_eq!(host.active.submitted_view_history_epoch, 1);
             retire_scene(&mut host);
         }
@@ -354,7 +354,7 @@ fn a_view_resuming_after_a_gap_rejects_history_until_the_next_submission() {
             .encode_scene()
             .unwrap();
         drop(abandoned);
-        assert!(host.scene.view.history_reset());
+        assert!(host.scene.recipe().view.history_reset());
         assert_eq!(host.render_view().last_submitted_frame_id(), Some(0));
         for reset in [true, false] {
             host.advance(Duration::ZERO)
@@ -363,7 +363,7 @@ fn a_view_resuming_after_a_gap_rejects_history_until_the_next_submission() {
                 .unwrap()
                 .submit(None)
                 .unwrap();
-            assert_eq!(host.scene.view.history_reset(), reset);
+            assert_eq!(host.scene.recipe().view.history_reset(), reset);
             retire_scene(&mut host);
         }
         assert_eq!(host.render_view().last_submitted_frame_id(), Some(4));

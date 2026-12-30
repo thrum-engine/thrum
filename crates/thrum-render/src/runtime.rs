@@ -1,7 +1,11 @@
 //! Bounded committed-world presentation using the prepared V1 renderer.
 
 use crate::command_recording::Instant;
-use crate::runtime_host::{prepare, targets};
+use crate::runtime_host::{
+    prepare,
+    scene::{ReplacementView, SceneState, ViewProjection},
+    targets,
+};
 use std::{sync::Arc, time::Duration};
 
 #[cfg(target_os = "macos")]
@@ -10,7 +14,7 @@ pub use crate::command_recording::RecordingDiagnostic;
 pub use crate::command_recording::set_recording_diagnostic;
 use crate::command_recording::{self, Clock};
 pub use crate::command_recording::{CommandRecording, NativeRecording, RecordingSpan};
-use crate::contribution::{ContributionPasses, FeatureEntry};
+use crate::contribution::FeatureEntry;
 use crate::runtime_host::renderer::{FrameTarget, PreparedRenderer};
 use crate::{
     capabilities::DeviceContext,
@@ -23,7 +27,6 @@ use crate::{
         native::NativeFrame,
         readback::{CaptureSource, PixelReadback},
     },
-    synthetic::{FrameLighting, OffscreenTarget, SceneApplyReport, SyntheticScene, SyntheticView},
     timing::{FrameCounters, TimingFrame, TimingStats},
 };
 use thrum_core::sim::{WorldAdvance, WorldPublication};
@@ -292,20 +295,17 @@ pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     generation: u64,
     source: V,
 
-    upload_reset_pending: bool,
     world: W,
     extractor: RenderExtractor,
 
-    scene: SyntheticScene,
+    scene: SceneState,
     last_extracted: ExtractReport,
-    last_scene_apply: SceneApplyReport,
 
     governor: Option<governor::GovernorHost>,
     display_history: governor::DisplayHistory,
     numbered_frame_timing: bool,
     admission: admission_trace::AdmissionPolicy,
     admission_trace: Option<Box<admission_trace::AdmissionTrace>>,
-    changed_slots: Vec<u32>,
     prepared: PreparedRenderer,
 
     presenter: Option<SurfacePresenter>,
@@ -328,7 +328,6 @@ pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     dropped_capture_rows: u64,
     endpoint_readbacks: u64,
     dropped_surface: u64,
-    visual_lighting: Option<FrameLighting>,
     visual_revision: Option<[u8; 32]>,
     visual_owner: Arc<()>,
     contribution: Option<Box<dyn FeatureEntry>>,
@@ -337,8 +336,6 @@ pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     ray_refusal: Option<Arc<str>>,
     receiver: crate::runtime_host::receiver::ReceiverPreparation,
     repreparation: crate::runtime_host::receiver::Repreparation,
-    #[cfg(not(target_arch = "wasm32"))]
-    left_out: Option<crate::runtime_host::picture::changes::LeftOut>,
     creations: creation::Ledger,
 
     initial_preparation: InitialPreparation,
@@ -408,13 +405,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         )
     }
 
-    /// Optional entity-row reader retained with the scene through reconstruction.
-    pub fn mesh_rows(&self) -> Option<crate::synthetic::mesh_rows::MeshRows> {
-        self.scene
-            .meshes
-            .as_ref()
-            .and_then(|selection| selection.updates.clone())
+    pub(crate) fn active_scene(&self) -> &SceneState {
+        &self.scene
     }
+
     /// Largest vertex or index array one cooked row may have on this device. It
     /// admits a product; it is not what the row arena reserves.
     pub fn mesh_row_binding_limit(&self) -> u64 {
@@ -462,23 +456,25 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             return Ok(());
         }
         let contribution_hit_radiance = contribution.requests_ray_hit_radiance();
-        let previous_ray_hit_radiance = self.scene.ray_hit_radiance;
-        self.scene.ray_hit_radiance = contribution_hit_radiance;
+        let previous_ray_hit_radiance = self.scene.exchange_radiance(contribution_hit_radiance);
         #[cfg(not(target_arch = "wasm32"))]
-        if self.scene.ray_admission(self.prepared.capabilities())
+        if self
+            .scene
+            .recipe()
+            .ray_admission(self.prepared.capabilities())
             == crate::capabilities::RayStructureSelection::Enabled
         {
             return self
                 .attach_ray_admitted_contribution(contribution)
                 .inspect_err(|_| {
-                    self.scene.ray_hit_radiance = previous_ray_hit_radiance;
+                    self.scene.exchange_radiance(previous_ray_hit_radiance);
                 });
         }
         let slots = prepare::rebuild_3d_contribution(
             &mut self.prepared,
             contribution.as_mut(),
             &self.queue,
-            &self.scene,
+            self.scene.recipe(),
             self.active.render_extent,
             self.presenter.as_ref(),
             crate::features::surface::Rebuild::Attachment,
@@ -486,12 +482,15 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let slots = match slots {
             Ok(slots) => slots,
             Err(err) => {
-                self.scene.ray_hit_radiance = previous_ray_hit_radiance;
+                self.scene.exchange_radiance(previous_ray_hit_radiance);
                 return Err(err);
             }
         };
         if contribution_hit_radiance || previous_ray_hit_radiance {
-            let admission = self.scene.ray_admission(self.prepared.capabilities());
+            let admission = self
+                .scene
+                .recipe()
+                .ray_admission(self.prepared.capabilities());
             let selection = crate::capabilities::HitRadianceSelection::resolve(
                 contribution_hit_radiance,
                 admission,
@@ -540,7 +539,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             &mut self.prepared,
             contribution.as_mut(),
             &self.queue,
-            &self.scene,
+            self.scene.recipe(),
             self.active.render_extent,
             self.presenter.as_ref(),
             rebuild,
@@ -694,10 +693,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 .max(ViewDiscontinuity::HistoryReset);
         }
     }
-    fn visual_lighting(&self) -> Option<FrameLighting> {
-        self.visual_lighting
-    }
-
     /// Set the lead to the platform's next display target. Fixed-clock worlds
     /// still advance only to the callback's observed monotonic time.
     pub fn set_presentation_lead(&mut self, lead: Duration) {
@@ -726,145 +721,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     fn presentation_alpha(&self) -> f32 {
         self.world.presentation_alpha_at(self.presentation_lead)
-    }
-
-    /// Prepare a bounded renderer using the caller's selected device generation.
-    /// `queue` must be the queue returned with `capabilities`' device; the
-    /// platform owns this pairing and the renderer does not privately probe it.
-    /// # Errors
-    /// Returns invalid extent, initial publication or GPU preparation failure.
-    pub async fn new(
-        capabilities: &DeviceContext,
-        queue: &wgpu::Queue,
-        config: FrameConfig,
-        world: W,
-        source: V,
-        scene: SyntheticScene,
-        exposure: f32,
-    ) -> Result<Self, FrameError> {
-        let mut host = Box::pin(Self::new_preparing(
-            capabilities,
-            queue,
-            config,
-            world,
-            source,
-            scene,
-            exposure,
-        ))
-        .await?;
-        host.finish_preparation();
-        Ok(host)
-    }
-
-    /// Prepare the base 3D scene while leaving the initial device generation unpublished.
-    /// Attach required startup contributions, then call [Self::finish_preparation] before drawing.
-    ///
-    /// # Errors
-    /// Returns invalid extent, initial publication or GPU preparation failure.
-    pub async fn new_preparing(
-        capabilities: &DeviceContext,
-        queue: &wgpu::Queue,
-        config: FrameConfig,
-        mut world: W,
-        source: V,
-        mut scene: SyntheticScene,
-        exposure: f32,
-    ) -> Result<Self, FrameError> {
-        let [width, height] = config.render_extent;
-        if width == 0 || height == 0 {
-            return Err(FrameError::InvalidState("render extent must be nonzero"));
-        }
-        let capacity = scene.instances.len();
-        let mut extractor = RenderExtractor::new(capacity, capacity);
-        let initial = world.publication()?;
-        let initial_source = publication_source(&initial);
-        if initial_source != world.source() {
-            return Err(FrameError::InvalidState(
-                "initial publication is not current",
-            ));
-        }
-        let initial_extracted = source.extract(&mut extractor, &initial.page);
-        drop(initial);
-        if extractor.frame().source() != Some(initial_source) {
-            return Err(FrameError::InvalidState(
-                "initial extraction source does not match its publication",
-            ));
-        }
-        let creations = capabilities.device().ledger();
-        let build = creations.region(CreationPhase::Build, "host");
-        let interface = crate::sprite::interface::PreparedInterface::prepare_optional(
-            capabilities,
-            queue,
-            source.interface_config().as_ref(),
-        )
-        .await?;
-        let mut changed_slots = Vec::with_capacity(capacity);
-        let initial_scene_apply = scene.apply_render_columns(extractor.frame(), &mut changed_slots);
-        let initial_frame = source.scene_view(world.source(), 0.0, config.render_extent, None)?;
-        scene.view = initial_frame.view;
-        let (gpu, presenter) = prepare::prepare_3d_transition(
-            scene.ray_admission(capabilities),
-            |error| capabilities.rays_failed(error),
-            async |selection| {
-                prepare::validate_attempt(capabilities, selection, async || {
-                    let mut gpu = prepare::prepare_scene(
-                        capabilities,
-                        queue,
-                        &scene,
-                        initial_frame.lighting,
-                        exposure,
-                        config.render_extent,
-                        targets::Destination::surface(config.surface.is_some()),
-                        ContributionPasses::default(),
-                        crate::timing::ContributionOwners::default(),
-                        crate::contribution::EffectGraph::default(),
-                        None,
-                        selection,
-                        interface
-                            .as_deref()
-                            .map(crate::sprite::interface::PreparedInterface::inputs),
-                    )
-                    .await?;
-                    let presenter = match config.surface {
-                        Some(profile) => Some(
-                            SurfacePresenter::prepare(capabilities, config.render_extent, profile)
-                                .await
-                                .map_err(|error| match error {
-                                    PresentError::Extent => {
-                                        FrameError::InvalidState("invalid surface extent")
-                                    }
-                                    PresentError::UnsupportedFormat => {
-                                        FrameError::InvalidState("unsupported surface format")
-                                    }
-                                    error => FrameError::gpu("surface prepare", error),
-                                })?,
-                        ),
-                        None => None,
-                    };
-                    gpu.bind_presenter(presenter.as_ref())?;
-                    Ok((gpu, presenter))
-                })
-                .await
-            },
-        )
-        .await?;
-        drop(build);
-        Ok(Self::from_prepared(
-            capabilities,
-            queue,
-            config.render_extent,
-            world,
-            source,
-            scene,
-            extractor,
-            initial_source,
-            initial_extracted,
-            initial_scene_apply,
-            changed_slots,
-            gpu,
-            presenter,
-            interface,
-        ))
     }
 
     /// Prepare a sprite scene on the exact output grid. The game supplies the 2D
@@ -980,33 +836,26 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             extent,
             world,
             source,
-            SyntheticScene::empty(),
+            SceneState::empty(),
             RenderExtractor::new(0, 0),
             initial_source,
             ExtractReport::default(),
-            SceneApplyReport {
-                moving: 0,
-                dropped_invalid: 0,
-            },
-            Vec::new(),
             gpu,
             presenter,
             interface,
         ))
     }
 
-    fn from_prepared(
+    pub(crate) fn from_prepared(
         capabilities: &DeviceContext,
         queue: &wgpu::Queue,
         render_extent: [u32; 2],
         world: W,
         source: V,
-        scene: SyntheticScene,
+        scene: SceneState,
         extractor: RenderExtractor,
         initial_source: SourceTick,
         initial_extracted: ExtractReport,
-        initial_scene_apply: SceneApplyReport,
-        changed_slots: Vec<u32>,
         gpu: prepare::PreparedScene,
         presenter: Option<SurfacePresenter>,
         interface: Option<Box<crate::sprite::interface::PreparedInterface>>,
@@ -1045,20 +894,17 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             generation: capabilities.generation(),
             source,
 
-            upload_reset_pending: false,
             world,
             extractor,
 
             scene,
             last_extracted: initial_extracted,
-            last_scene_apply: initial_scene_apply,
 
             governor: None,
             display_history: governor::DisplayHistory::default(),
             numbered_frame_timing: false,
             admission: admission_trace::AdmissionPolicy::default(),
             admission_trace: None,
-            changed_slots,
             prepared: gpu.prepared,
 
             presenter,
@@ -1081,7 +927,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             dropped_capture_rows: 0,
             endpoint_readbacks: 0,
             dropped_surface: 0,
-            visual_lighting: None,
             visual_revision: None,
             visual_owner: Arc::new(()),
             contribution: None,
@@ -1089,8 +934,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             ray_refusal: None,
             receiver: crate::runtime_host::receiver::ReceiverPreparation::default(),
             repreparation: crate::runtime_host::receiver::Repreparation::Ready,
-            #[cfg(not(target_arch = "wasm32"))]
-            left_out: None,
             creations: capabilities.site().ledger(),
 
             initial_preparation: InitialPreparation::Pending,
@@ -1138,16 +981,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             && self.admissible_slot().is_some()
     }
 
-    fn replacement_frame(
-        &self,
-        extent: [u32; 2],
-        lighting: Option<FrameLighting>,
-    ) -> Result<SceneFrame, FrameError> {
+    pub(crate) fn replacement_frame(&self, extent: [u32; 2]) -> Result<SceneFrame, FrameError> {
         self.source.scene_view(
             self.world.source(),
             self.presentation_alpha(),
             extent,
-            lighting,
+            self.scene.lighting(),
         )
     }
 
@@ -1156,41 +995,22 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         replacement: &mut prepare::PreparedScene,
         queue: &wgpu::Queue,
         frame: &SceneFrame,
-    ) -> Result<(SyntheticView, bool), FrameError> {
-        let authority = self.world.source();
+    ) -> Result<ReplacementView, FrameError> {
         let alpha = self.presentation_alpha();
-        let view = frame.view.with_history_reset(true);
-        let active = self.prepared.require_3d()?;
-        let prepared = replacement.prepared.require_3d_mut()?;
-        let target = replacement.slots[0].target.require_3d_mut()?;
-        let previous = std::mem::replace(&mut self.scene.view, view);
-        prepared.inherit_submitted_view(active);
-        let refreshed = (|| {
-            let inherit_rows = prepared
-                .stage_mesh_rows(active, queue)
-                .map_err(|error| FrameError::gpu("replacement mesh rows", error))?;
-            prepared.synchronize_history(queue, authority.epoch, authority.timeline);
-            self.changed_slots.clear();
-            let count = u32::try_from(self.scene.instances.len())
-                .map_err(|_| FrameError::InvalidState("scene instance slots exceed u32"))?;
-            self.changed_slots.extend(0..count);
-            prepared.follow_meshes(&self.scene.instances, &self.changed_slots);
-            // Fit current view/cascades before instance packing uses caster bounds.
-            prepared
-                .update_frame(queue, target, &self.scene, frame.lighting, alpha)
-                .map_err(|error| FrameError::gpu("replacement frame", error))?;
-            prepared
-                .upload_instances(queue, &self.scene.instances, &self.changed_slots)
-                .map_err(|error| FrameError::gpu("replacement full upload", error))?;
-            Ok((view, inherit_rows))
-        })();
-        self.scene.view = previous;
-        refreshed
+        self.scene.refresh_replacement(
+            &self.prepared,
+            &mut replacement.prepared,
+            &mut replacement.slots[0].target,
+            queue,
+            frame,
+            self.world.source(),
+            alpha,
+        )
     }
 
     fn reset_replacement_history(&mut self) {
         self.request_history_reset(true);
-        self.upload_reset_pending = true;
+        self.scene.request_upload();
         self.active.last_view_source = None;
         self.extractor.invalidate_history();
     }
@@ -1513,7 +1333,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             frame.source,
             frame.presentation_alpha,
             self.active.extent(),
-            self.visual_lighting(),
+            self.scene.lighting(),
         )?;
         self.active.mount_monitor(&mut frame_scene)?;
         self.focus_players(
@@ -1521,29 +1341,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             frame.presentation_alpha,
             frame_scene.view.camera_position(),
         )?;
-        self.source.sample_local_lights(
-            frame.source,
-            frame.presentation_alpha,
-            &mut self.scene.local_lights,
-        );
-        let SceneApplyReport {
-            moving,
-            dropped_invalid,
-        } = {
-            if frame.reused_source {
-                self.changed_slots.clear();
-                self.last_scene_apply
-            } else {
-                let applied = self
-                    .scene
-                    .apply_render_columns(self.extractor.frame(), &mut self.changed_slots);
-                self.last_scene_apply = applied;
-                applied
-            }
-        };
+        self.scene
+            .sample_lights::<W::Page>(&self.source, frame.source, frame.presentation_alpha);
+        let applied = self
+            .scene
+            .apply_display(self.extractor.frame(), frame.reused_source);
         let dropped_picture = self.sample_scene_tables(frame.source, frame.presentation_alpha)?;
-        self.restore_upload_slots()?;
-        self.follow_meshes();
         self.last_extracted = frame.extracted;
         let lighting = frame_scene.lighting;
         self.commit_qualities();
@@ -1558,28 +1361,15 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         } else {
             RenderScale::Native
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let bare = self
-            .left_out
-            .filter(|left| left.is_bloom())
-            .map(|_| {
-                frame_scene
-                    .view
-                    .with_camera_effects(crate::capabilities::CameraEffects::default())
-            })
-            .transpose()?;
-        #[cfg(not(target_arch = "wasm32"))]
-        let view = bare.as_ref().unwrap_or(&frame_scene.view);
-        #[cfg(target_arch = "wasm32")]
-        let view = &frame_scene.view;
-        self.scene.view = self.view_with_history_reset(view).with_render_scale(scale);
+        self.scene
+            .select_display(self.view_projection(), &frame_scene, scale)?;
         let prepared = self.prepared.require_3d_mut()?;
         prepared.synchronize_history(&self.queue, authority.epoch, authority.timeline);
         let view_update_start = Instant::now();
         if let Err(error) = prepared.update_frame(
             &self.queue,
             self.active.slots[slot_index].target.require_3d_mut()?,
-            &self.scene,
+            self.scene.recipe(),
             lighting,
             frame.presentation_alpha,
         ) {
@@ -1587,18 +1377,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             return Err(FrameError::gpu("live view update", error));
         }
         let view_update_cpu = view_update_start.elapsed();
-        let uploaded = match prepared.upload_instances(
-            &self.queue,
-            &self.scene.instances,
-            &self.changed_slots,
-        ) {
+        let uploaded = match self.scene.upload(prepared, &self.queue) {
             Ok(uploaded) => uploaded,
             Err(error) => {
                 self.retry_upload();
                 return Err(FrameError::gpu("instance update", error));
             }
         };
-        self.upload_reset_pending = false;
         let upload_cpu = upload_start.elapsed();
         let visual_revision = self.visual_revision;
         prepared.set_effect_time(crate::contribution::EffectTime {
@@ -1659,12 +1444,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 interface: None,
                 uploaded_rows: u32::try_from(uploaded.changed_rows).unwrap_or(u32::MAX),
                 uploaded_bytes: uploaded.bytes,
-                moving: u32::try_from(moving).unwrap_or(u32::MAX),
+                moving: u32::try_from(applied.moving).unwrap_or(u32::MAX),
                 dropped_presentation: u32::try_from(
                     frame.extracted.dropped_capacity
                         + frame.extracted.dropped_duplicate
                         + frame.extracted.dropped_invalid
-                        + dropped_invalid
+                        + applied.dropped_invalid
                         + dropped_picture
                         + uploaded.dropped_invalid
                         + prepared.dropped_light_sources(),
@@ -1676,7 +1461,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 visual_revision,
             },
             source: frame_source,
-            view_history_epoch: self.scene.view.history_epoch(),
+            view_history_epoch: self.scene.recipe().view.history_epoch(),
         }))
     }
 
@@ -1690,33 +1475,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             self.request_history_reset(true);
         }
         self.record_committed_governor_knobs();
-    }
-
-    fn view_with_history_reset(&self, view: &SyntheticView) -> SyntheticView {
-        let discontinuity = if self.active.history_reset(self.next_submission_order)
-            && self.active.last_submitted_frame_id.is_some()
-        {
-            ViewDiscontinuity::CameraCut
-        } else if view.history_epoch() == self.active.submitted_view_history_epoch {
-            view.discontinuity().max(self.active.history_reset_pending)
-        } else {
-            ViewDiscontinuity::CameraCut
-        };
-        if self.active.monitor.is_some() {
-            return view
-                .with_discontinuity(discontinuity)
-                .with_output_extent(self.active.extent());
-        }
-        let output = self.active.pane.map_or_else(
-            || {
-                self.presenter
-                    .as_ref()
-                    .map_or(self.active.render_extent, SurfacePresenter::extent)
-            },
-            |pane| pane.extent,
-        );
-        view.with_discontinuity(discontinuity)
-            .with_output_extent(output)
     }
 
     fn submit_segments(
@@ -2174,7 +1932,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     }
 }
 
-fn publication_source<P>(publication: &WorldPublication<P>) -> SourceTick {
+pub(crate) fn publication_source<P>(publication: &WorldPublication<P>) -> SourceTick {
     SourceTick {
         epoch: publication.id.epoch.0,
         tick: publication.id.tick,

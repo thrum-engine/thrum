@@ -474,7 +474,7 @@ fn lost_encoded_frame_abandons_staging_without_a_queue_submit() {
         assert_eq!(host.world.source(), before);
         assert_eq!(host.pending_frames(), 0);
         assert_eq!(host.active.last_view_source, last_view);
-        assert!(host.scene.view.history_reset());
+        assert!(host.scene.recipe().view.history_reset());
         assert_eq!(host.active.submitted_view_history_epoch, 0);
         assert_eq!(host.dropped_views(), 2);
         assert_eq!(host.dropped_surface(), 2);
@@ -1358,8 +1358,7 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
         host.world.publication = host.world.authority;
         host.extract_serial(Duration::ZERO, 0, 0)
             .expect("new retained columns");
-        host.scene
-            .apply_render_columns(host.extractor.frame(), &mut host.changed_slots);
+        host.scene.apply_columns(host.extractor.frame());
         let world = host.world.source();
         first.device().destroy();
         let (replacement, new_queue) = gpu(&test_gpu.fresh_adapter(), 8).await;
@@ -1395,10 +1394,10 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
         assert_eq!(host.dropped_reports(), dropped + IN_FLIGHT as u64);
         assert_eq!(host.pending_frames(), 0);
         assert!(host.completed.pending().next().is_none());
-        assert!(host.active.history_reset_pending.resets_history() && host.upload_reset_pending);
+        assert!(host.active.history_reset_pending.resets_history() && host.scene.needs_upload());
         assert!(host.extractor.frame().source().is_none());
         assert!(host.active.last_view_source.is_none());
-        assert!(host.visual_lighting.is_none());
+        assert!(host.scene.lighting().is_none());
         assert!(
             !host.source.last_override.get(),
             "dynamic policy did not become a fixed snapshot override"
@@ -1418,7 +1417,7 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
             .expect("current policy")
             .view;
         assert_eq!(
-            host.scene.view.pack_view(&current, 0.125),
+            host.scene.recipe().view.pack_view(&current, 0.125),
             current.pack_view(&current, 0.125)
         );
         for (old, new) in old_done.iter().zip(&host.active.slots) {
@@ -1440,7 +1439,7 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
         );
         // Render the installed GPU table before any subsequent extraction or
         // upload can repair it, and compare with a fresh current-scene prepare.
-        let scene = host.scene.clone();
+        let scene = host.scene.recipe().clone();
         let lighting = host
             .source
             .frame(world, 1.0, host.active.render_extent, None)
@@ -1587,7 +1586,7 @@ fn gpu_device_replacement_refuses_wrong_host_mode_and_failed_setup_without_losin
             .expect("selected replacement");
         a.publish_device(&mut rebuilt)
             .expect("preserve selected visual");
-        assert!(a.visual_lighting.is_some());
+        assert!(a.scene.lighting().is_some());
         assert_eq!(a.visual_revision, Some([9; 32]));
         assert_eq!(
             a.prepared
@@ -1970,11 +1969,11 @@ fn a_refused_receiver_change_keeps_the_old_binding_and_retries_the_proposal() {
             assert!(
                 matches!(host.reprepare_scene_contribution(),Err(FrameError::Scene(message)) if message=="presentation policy refused this sample")
             );
-            assert_eq!(host.scene.sun_path, Some(current));
+            assert_eq!(host.scene.recipe().sun_path, Some(current));
         }
         host.reprepare_scene_contribution()
             .expect("camera is now available");
-        assert_eq!(host.scene.sun_path, Some(desired));
+        assert_eq!(host.scene.recipe().sun_path, Some(desired));
         host.source.fail_next.set(true);
         host.reprepare_scene_contribution()
             .expect("unchanged layout reuses the active receiver");

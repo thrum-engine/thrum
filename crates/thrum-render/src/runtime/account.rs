@@ -356,6 +356,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .prepared
             .three_d()
             .ok_or("a 2D scene has no such part")?;
-        part.drawn(&self.scene, renderer)
+        part.drawn(self.scene.recipe(), renderer)
     }
 }

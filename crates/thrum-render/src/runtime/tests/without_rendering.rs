@@ -223,7 +223,7 @@ fn destroyed_device_with_pending_work_does_not_block_authority_or_touch_presenta
         let history = (
             host.active.last_view_source,
             host.active.history_reset_pending.resets_history(),
-            host.upload_reset_pending,
+            host.scene.needs_upload(),
         );
         let before = (
             host.completed.pending().len(),
@@ -231,7 +231,7 @@ fn destroyed_device_with_pending_work_does_not_block_authority_or_touch_presenta
             host.dropped_reports(),
             host.source.frames.get(),
             host.world.publication_calls,
-            host.scene.instances[0].current,
+            host.scene.recipe().instances[0].current,
         );
         let dropped = (host.dropped_views, host.dropped_surface);
         let world_source = host.world.source();
@@ -272,7 +272,7 @@ fn destroyed_device_with_pending_work_does_not_block_authority_or_touch_presenta
             (
                 host.active.last_view_source,
                 host.active.history_reset_pending.resets_history(),
-                host.upload_reset_pending
+                host.scene.needs_upload()
             ),
             history
         );
@@ -283,7 +283,7 @@ fn destroyed_device_with_pending_work_does_not_block_authority_or_touch_presenta
                 host.dropped_reports(),
                 host.source.frames.get(),
                 host.world.publication_calls,
-                host.scene.instances[0].current
+                host.scene.recipe().instances[0].current
             ),
             before
         );

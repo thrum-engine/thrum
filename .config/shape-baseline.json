@@ -105,7 +105,6 @@
     "layering": {
       "version": 1,
       "files": {
-        "crates/thrum-render/src/runtime.rs": 2
       }
     },
     "library-env": {

@@ -125,7 +125,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             return;
         }
         still.frames = still.frames.saturating_add(1);
-        still.eye.advance(self.scene.view.picture_seconds());
+        still
+            .eye
+            .advance(self.scene.recipe().view.picture_seconds());
         still.settled = self
             .contribution
             .as_ref()
@@ -146,7 +148,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             || view.pick.pending()
             || view.last_submitted_frame_id.is_none()
             || view.history_reset_pending != ViewDiscontinuity::None
-            || self.upload_reset_pending
+            || self.scene.needs_upload()
             || !self.world.has_current_page()
         {
             return None;
@@ -156,7 +158,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let same_endpoint = view.last_view_source == Some(source) && !self.world.is_interpolating();
         let changing_shader = match &self.prepared {
             PreparedRenderer::TwoD(scene) => scene.keeps_changing(),
-            PreparedRenderer::ThreeD(_) => self.scene.keeps_changing(),
+            PreparedRenderer::ThreeD(_) => self.scene.recipe().keeps_changing(),
         };
         let settled = view.still.settled
             && self.panes.as_ref().is_none_or(|grid| {
@@ -212,7 +214,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 self.source.select_view(seat);
                 let frame =
                     self.source
-                        .scene_view(source, alpha, pane.extent, self.visual_lighting());
+                        .scene_view(source, alpha, pane.extent, self.scene.lighting());
                 self.source.select_view(1);
                 eyes[usize::from(seat)] = frame?.view.camera_position();
             }
@@ -258,7 +260,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let destination = self.destination();
         let (camera, targets) = crate::runtime_host::camera::ParkedCamera::prepare(
             &mut self.prepared,
-            &self.scene,
+            self.scene.recipe(),
             self.contribution.as_deref(),
             &self.queue,
             id,

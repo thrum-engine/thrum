@@ -4,54 +4,47 @@
 use super::{FrameError, FrameWorld, RenderWorld, SceneSource, SourceTick};
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
-    /// Give each changed row its mesh before the Sun's view is fitted to it.
-    pub(super) fn follow_meshes(&mut self) {
-        if let Some(prepared) = self.prepared.three_d_mut() {
-            prepared.follow_meshes(&self.scene.instances, &self.changed_slots);
-        }
-    }
-
-    /// Take this picture's materials and the rows it places itself, and return
-    /// how many the scene refused.
     pub(super) fn sample_scene_tables(
         &mut self,
-        source: SourceTick,
+        tick: SourceTick,
         alpha: f32,
     ) -> Result<usize, FrameError> {
-        let refused = self.prepared.three_d_mut().map_or(Ok(0), |prepared| {
-            prepared
-                .upload_materials(
-                    &self.queue,
-                    &mut self.scene.materials,
-                    self.upload_reset_pending,
-                    |rows| self.source.sample_material_rows(source, alpha, rows),
-                )
-                .map_err(|error| FrameError::gpu("material update", error))
-        })?;
-        if let Some(prepared) = self.prepared.three_d_mut() {
-            prepared.follow_laid(&self.queue);
-        }
-        let sampler = &self.source;
-        let dropped = self.scene.apply_picture_rows(
+        self.scene.sample_picture::<W::Page>(
+            &mut self.prepared,
+            &self.queue,
+            &self.source,
+            tick,
+            alpha,
             self.extractor.frame(),
-            &mut self.changed_slots,
-            |rows| sampler.sample_rows(source, alpha, rows),
-        );
-        Ok(refused + dropped)
+        )
     }
 
-    pub(super) fn restore_upload_slots(&mut self) -> Result<(), FrameError> {
-        if self.upload_reset_pending {
-            self.changed_slots.clear();
-            let count = u32::try_from(self.scene.instances.len())
-                .map_err(|_| FrameError::InvalidState("scene instance slots exceed u32"))?;
-            self.changed_slots.extend(0..count);
-        }
-        Ok(())
+    pub(super) fn view_projection(&self) -> super::ViewProjection {
+        let cut = self.active.history_reset(self.next_submission_order)
+            && self.active.last_submitted_frame_id.is_some();
+        let output = if self.active.monitor.is_some() {
+            self.active.extent()
+        } else {
+            self.active.pane.map_or_else(
+                || {
+                    self.presenter
+                        .as_ref()
+                        .map_or(self.active.render_extent, super::SurfacePresenter::extent)
+                },
+                |pane| pane.extent,
+            )
+        };
+        super::ViewProjection::new(
+            (!cut).then_some((
+                self.active.submitted_view_history_epoch,
+                self.active.history_reset_pending,
+            )),
+            output,
+        )
     }
 
     pub(super) fn retry_upload(&mut self) {
-        self.upload_reset_pending = true;
+        self.scene.request_upload();
         self.request_history_reset(true);
         self.active.last_view_source = None;
     }

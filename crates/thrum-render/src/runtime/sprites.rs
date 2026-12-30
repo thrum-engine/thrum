@@ -60,7 +60,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.active.last_view_source = None;
         self.extractor.invalidate_history();
         self.active.history_reset_pending = super::ViewDiscontinuity::CameraCut;
-        self.upload_reset_pending = true;
+        self.scene.request_upload();
         self.visual_owner = Arc::new(());
         Ok(())
     }

@@ -330,7 +330,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> EncodedFrame<'_, W, V> {
             forward_rect: target.forward_rect(),
             reconstruction: target.reconstruction_extent(),
             history: prepared.temporal_history_key().map(|key| key.extent),
-            view_projection: host.scene.view.view_proj_columns(),
+            view_projection: host.scene.recipe().view.view_proj_columns(),
             previous_view_projection: prepared.submitted_view_projection(),
             source,
             destination: presenter.extent(),

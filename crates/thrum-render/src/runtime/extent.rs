@@ -247,7 +247,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 .map_err(|error| FrameError::gpu("scene presenter resize", error))?;
             let capabilities = self.prepared.capabilities().clone();
             let queue = self.queue.clone();
-            let frame = self.replacement_frame(extent, self.visual_lighting)?;
+            let frame = self.replacement_frame(extent)?;
             let staged = self.stage_attached_3d_transition(
                 crate::capabilities::RayStructureSelection::Enabled,
                 None,
@@ -283,7 +283,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                         self.world.source(),
                         self.presentation_alpha(),
                         extent,
-                        self.visual_lighting,
+                        self.scene.lighting(),
                     )?
                     .view,
             )
@@ -320,7 +320,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.surface_output_policy = None;
         self.resize_drawable_capture();
         if let Some(view) = view {
-            self.scene.view = view;
+            *self.scene.view_for_commit() = view;
         }
         self.presenter_generation += 1;
         self.visual_owner = Arc::new(());

@@ -38,19 +38,20 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             self.discard_split();
         }
         if let Some(contribution) = &mut self.contribution {
-            self.receiver
-                .stage(&mut self.visual_owner, self.scene.sun_path, |slot| {
+            self.receiver.stage(
+                &mut self.visual_owner,
+                self.scene.recipe().sun_path,
+                |slot| {
                     contribution.stage_reprepare(slot);
-                });
+                },
+            );
         }
         #[cfg(not(thrum_flat))]
         if self.receiver.needs_build() && self.prepared.three_d().is_some() {
-            let lighting = self
-                .replacement_frame(self.active.render_extent, self.visual_lighting)?
-                .lighting;
+            let lighting = self.replacement_frame(self.active.render_extent)?.lighting;
             if let Some(candidate) =
                 self.receiver
-                    .prepare(&self.prepared, &self.scene, &self.queue, lighting)?
+                    .prepare(&self.prepared, self.scene.recipe(), &self.queue, lighting)?
             {
                 self.install_receiver(candidate)?;
                 return self.restore_contribution(Rebuild::Replacement);
@@ -70,7 +71,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .receiver
             .commit(candidate, &mut self.prepared, &self.queue)?;
         self.install_prepared_for_display(next);
-        self.scene.sun_path = Some(provider);
+        self.scene.install_receiver(provider);
         Ok(())
     }
 

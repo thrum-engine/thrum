@@ -30,7 +30,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
                 self.discard_split();
                 self.active.slots = scene.slots;
                 if let Some(view) = view {
-                    self.scene.view = view;
+                    *self.scene.view_for_commit() = view;
                 }
                 false
             }
@@ -84,7 +84,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
             ScenePublicationTarget {
                 prepared: &mut self.prepared,
                 slots: &mut self.active.slots,
-                view: &mut self.scene.view,
+                view: self.scene.view_for_commit(),
                 contribution,
             },
             current,
@@ -136,7 +136,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
                     }
                     _ => {
                         validate_attempt(inputs.capabilities, selection, async || {
-                            let mut scene = self.scene.clone();
+                            let mut scene = self.scene.recipe().clone();
                             scene.view = inputs.frame.view;
                             prepare_scene(
                                 inputs.capabilities,
@@ -175,7 +175,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
                             let staged = scene.stage_contribution(
                                 contribution,
                                 inputs.queue,
-                                &self.scene,
+                                self.scene.recipe(),
                                 inputs.extent,
                                 inputs.presenter,
                             );
@@ -186,8 +186,9 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
                             scene.bind_presenter(inputs.presenter)?;
                             None
                         };
-                        let (view, inherit_rows) =
-                            self.refresh_replacement(&mut scene, inputs.queue, inputs.frame)?;
+                        let (view, inherit_rows) = self
+                            .refresh_replacement(&mut scene, inputs.queue, inputs.frame)?
+                            .into_parts();
                         Ok((view, member, inherit_rows))
                     })
                     .await?;
@@ -209,7 +210,10 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
         &mut self,
         mut contribution: Box<dyn FeatureEntry>,
     ) -> Result<(), FrameError> {
-        let admission = self.scene.ray_admission(self.prepared.capabilities());
+        let admission = self
+            .scene
+            .recipe()
+            .ray_admission(self.prepared.capabilities());
         self.prepare_scene_again(admission, Some(contribution.as_mut()))?;
         self.contribution = Some(contribution);
         self.contribution_error = None;
@@ -227,7 +231,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
     ) -> Result<(), FrameError> {
         let capabilities = self.prepared.capabilities().clone();
         let extent = self.active.render_extent;
-        let frame = self.replacement_frame(extent, self.visual_lighting)?;
+        let frame = self.replacement_frame(extent)?;
         let queue = self.queue.clone();
         let exposure = self.prepared.require_3d()?.fallback_exposure();
         let presenter = self.presenter.take();
@@ -253,7 +257,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
                 &mut staged.scene.prepared,
                 contribution,
                 &queue,
-                &self.scene,
+                self.scene.recipe(),
                 extent,
                 self.presenter.as_ref(),
                 crate::features::surface::Rebuild::Attachment,

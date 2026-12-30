@@ -1,9 +1,10 @@
 //! Detached capture of one committed scene endpoint.
 
 use super::{
-    CreationPhase, ExtractReport, FrameError, FrameWorld, OffscreenTarget, RenderWorld, SceneKind,
-    SceneSource, publication_source,
+    CreationPhase, ExtractReport, FrameError, FrameWorld, RenderWorld, SceneKind, SceneSource,
+    publication_source,
 };
+use crate::runtime_host::scene::CaptureFailure;
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub(super) fn record_one_endpoint(
@@ -60,16 +61,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         // A capture describes the current committed endpoint, regardless of
         // the last display sample.
         let capture_alpha = 1.0;
-        self.source.sample_local_lights(
-            self.world.source(),
-            capture_alpha,
-            &mut self.scene.local_lights,
-        );
+        self.scene
+            .sample_lights::<W::Page>(&self.source, self.world.source(), capture_alpha);
         let mut frame_scene = self.source.frame(
             self.world.source(),
             capture_alpha,
             self.active.extent(),
-            self.visual_lighting(),
+            self.scene.lighting(),
         )?;
         self.active.mount_monitor(&mut frame_scene)?;
         self.focus_players(
@@ -77,13 +75,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             capture_alpha,
             frame_scene.view.camera_position(),
         )?;
-        let lighting = frame_scene.lighting;
-        let applied = self
-            .scene
-            .apply_render_columns(self.extractor.frame(), &mut self.changed_slots);
+        let applied = self.scene.apply_columns(self.extractor.frame());
         let dropped_picture = self.sample_scene_tables(self.world.source(), capture_alpha)?;
-        self.restore_upload_slots()?;
-        self.follow_meshes();
         let mesh_reset = match self
             .prepared
             .require_3d_mut()?
@@ -96,32 +89,18 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             }
         };
         self.request_history_reset(mesh_reset);
-        self.scene.view = self
-            .view_with_history_reset(&frame_scene.view)
-            .without_jitter();
-        let cut = self.scene.view.camera_cut();
+        let projection = self.view_projection();
         let prepared = self.prepared.require_3d_mut()?;
-        if prepared.reconstruction() != crate::render_config::display::Reconstruction::Off {
-            // This detached endpoint oracle owns no submitted temporal sample.
-            // The real T2 tap instead captures the ordinary reconstructed frame.
-            self.scene.view = self
-                .scene
-                .view
-                .with_reconstruction(false)
-                .with_history_reset(true);
-        }
-        let uploaded = match prepared.upload_instances(
-            &self.queue,
-            &self.scene.instances,
-            &self.changed_slots,
-        ) {
+        let cut = self
+            .scene
+            .select_capture(projection, &frame_scene, prepared.reconstruction());
+        let uploaded = match self.scene.upload(prepared, &self.queue) {
             Ok(uploaded) => uploaded,
             Err(error) => {
                 self.retry_upload();
                 return Err(FrameError::gpu("capture instance update", error));
             }
         };
-        self.upload_reset_pending = false;
         let dropped = u64::try_from(
             extracted.dropped_capacity
                 + extracted.dropped_duplicate
@@ -132,23 +111,21 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         )
         .unwrap_or(u64::MAX);
         self.dropped_capture_rows = self.dropped_capture_rows.saturating_add(dropped);
-        let mut target = OffscreenTarget::new(
-            &self.device,
+        let target = match self.scene.capture_target(
             prepared,
-            self.active.extent()[0],
-            self.active.extent()[1],
-        )
-        .map_err(|error| FrameError::gpu("capture target", error))?;
-        if let Err(error) = prepared.update_frame(
+            &self.device,
             &self.queue,
-            &mut target,
-            &self.scene,
-            lighting,
+            self.active.extent(),
+            &frame_scene,
             capture_alpha,
         ) {
-            self.retry_upload();
-            return Err(FrameError::gpu("capture view update", error));
-        }
+            Ok(target) => target,
+            Err(CaptureFailure::Target(error)) => return Err(error),
+            Err(CaptureFailure::View(error)) => {
+                self.retry_upload();
+                return Err(error);
+            }
+        };
         let source = self.world.source();
         prepared.set_effect_time(crate::contribution::EffectTime {
             epoch: source.epoch,

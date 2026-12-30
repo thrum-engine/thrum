@@ -670,7 +670,7 @@ fn metal_native_two_slots_select_submitted_history_before_completion() {
                 .target
                 .three_d()
                 .unwrap()
-                .reserve_native(&host.scene.view)
+                .reserve_native(&host.scene.recipe().view)
                 .unwrap()
                 .expect("native witness reservation");
             let Err(error) = host.advance(Duration::ZERO).unwrap().encode_scene() else {

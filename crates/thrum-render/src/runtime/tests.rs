@@ -287,7 +287,7 @@ fn lagging_or_replayed_publication_is_shed_before_camera_scene_mutation_or_submi
         )
         .await
         .expect("prepared engine host");
-        let before = host.scene.instances[0].current;
+        let before = host.scene.recipe().instances[0].current;
         for (index, authority) in [
             SourceTick {
                 tick: 1,
@@ -348,7 +348,7 @@ fn lagging_or_replayed_publication_is_shed_before_camera_scene_mutation_or_submi
                 1,
                 "stale pages never sample a newer camera"
             );
-            assert_eq!(host.scene.instances[0].current, before);
+            assert_eq!(host.scene.recipe().instances[0].current, before);
             assert_eq!(host.pending_frames(), 0);
         }
     });
@@ -413,7 +413,7 @@ fn refused_policy_keeps_changed_rows_pending_for_a_same_source_retry() {
     };
     pollster::block_on(async {
         let mut host = prepared_host(opened).await;
-        let before = host.scene.instances[0].current;
+        let before = host.scene.recipe().instances[0].current;
         host.world.authority.tick = 1;
         host.world.publication = host.world.authority;
         host.source.fail_next.set(true);
@@ -426,7 +426,8 @@ fn refused_policy_keeps_changed_rows_pending_for_a_same_source_retry() {
             Err(super::FrameError::Scene(_))
         ));
         assert_eq!(
-            host.scene.instances[0].current, before,
+            host.scene.recipe().instances[0].current,
+            before,
             "policy refusal precedes scene mutation"
         );
         let retry = host
@@ -440,7 +441,7 @@ fn refused_policy_keeps_changed_rows_pending_for_a_same_source_retry() {
             prepared.sample.uploaded_rows, 1,
             "the changed transform still reaches upload"
         );
-        assert_ne!(host.scene.instances[0].current, before);
+        assert_ne!(host.scene.recipe().instances[0].current, before);
     });
 }
 
@@ -506,7 +507,7 @@ fn changing_mapping_at_a_fixed_world_source_reextracts_and_uploads_the_new_rows(
     };
     pollster::block_on(async {
         let mut host = prepared_host(opened).await;
-        let before = host.scene.instances[0].current;
+        let before = host.scene.recipe().instances[0].current;
         host.source_mut().offset = 0.5;
         let frame = host
             .extract_serial(Duration::ZERO, 0, 0)
@@ -519,7 +520,7 @@ fn changing_mapping_at_a_fixed_world_source_reextracts_and_uploads_the_new_rows(
             .expect("current source");
         assert_eq!(prepared.sample.tick, 0);
         assert_eq!(prepared.sample.uploaded_rows, 1);
-        assert_ne!(host.scene.instances[0].current, before);
+        assert_ne!(host.scene.recipe().instances[0].current, before);
         assert!(host.active.history_reset_pending.resets_history());
     });
 }

@@ -47,7 +47,7 @@ fn verify(host: &mut Host, extent: [u32; 2]) {
     );
     assert!((frame.view_projection[1][1] - 1.0 / 0.5_f32.tan()).abs() < 1e-5);
     encoded.submit(None).expect("submit");
-    assert!(host.scene.view.history_reset());
+    assert!(host.scene.recipe().view.history_reset());
     retire(host);
     assert!(!host.active.history_reset_pending.resets_history());
 }

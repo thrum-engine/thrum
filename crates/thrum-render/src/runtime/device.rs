@@ -54,10 +54,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         DevicePrepareInputs::retain(
             self.device_owner(),
             &self.prepared,
-            &self.scene,
+            self.scene.recipe(),
             self.active.render_extent,
             self.active.interface.as_deref(),
-            || self.replacement_frame(self.active.render_extent, self.visual_lighting),
+            || self.replacement_frame(self.active.render_extent),
         )
     }
 
@@ -75,7 +75,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let mut accepted = candidate.admit(self.device_owner(), &self.prepared)?;
         let extent = accepted.extent();
         let mut publication = if self.prepared.three_d().is_some() {
-            let frame = self.replacement_frame(extent, self.visual_lighting)?;
+            let frame = self.replacement_frame(extent)?;
             #[cfg(not(target_arch = "wasm32"))]
             let staged = accepted.stage(&frame, |selection, scene, inputs| {
                 self.stage_attached_3d_transition(selection, Some(scene), inputs)
@@ -87,7 +87,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             } else {
                 accepted.refresh(|scene, queue| {
                     self.refresh_replacement(scene, queue, &frame)
-                        .map(|(view, _)| view)
+                        .map(|updated| updated.into_parts().0)
                 })?
             }
         } else {

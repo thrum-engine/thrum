@@ -12,7 +12,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub fn visual_prepare_inputs(&self) -> VisualPrepareInputs {
         VisualPrepareInputs::retain(
             &self.prepared,
-            &self.scene,
+            self.scene.recipe(),
             &self.queue,
             self.interface_inputs(),
             self.destination(),
@@ -40,7 +40,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let _region = creations.region(CreationPhase::Transition, "publish-visual");
         let mut accepted = candidate.request(self.active.render_extent)?;
         let queue = self.queue.clone();
-        let frame = self.replacement_frame(accepted.extent, Some(accepted.lighting))?;
+        let frame = self.source.scene_view(
+            self.world.source(),
+            self.presentation_alpha(),
+            accepted.extent,
+            Some(accepted.lighting),
+        )?;
         let presenter = self.presenter.take();
         let publication = if accepted.needs_staging() {
             accepted.stage(
@@ -53,7 +58,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             )
         } else {
             accepted.refresh(presenter.as_ref(), |scene| {
-                let (view, inherit_rows) = self.refresh_replacement(scene, &queue, &frame)?;
+                let (view, inherit_rows) = self
+                    .refresh_replacement(scene, &queue, &frame)?
+                    .into_parts();
                 if inherit_rows {
                     scene
                         .prepared
@@ -66,7 +73,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.presenter = presenter;
         let contribution_prepared = self.install_scene_publication(publication?);
         let generation = accepted.finish();
-        self.visual_lighting = Some(generation.lighting);
+        self.scene.install_lighting(generation.lighting);
         self.visual_revision = generation.revision;
         if let Some((extent, presenter)) = generation.extent {
             self.active.render_extent = extent;

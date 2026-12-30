@@ -31,7 +31,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let slot = &mut self.active.slots[slot_index];
         let native = slot
             .target
-            .reserve_native(&self.prepared, &self.scene.view)?;
+            .reserve_native(&self.prepared, &self.scene.recipe().view)?;
         let mut segments = Vec::new();
         if let FrameTarget::ThreeD(target) = &mut slot.target {
             target.arm_culling_stats(
