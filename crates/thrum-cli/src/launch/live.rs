@@ -1,5 +1,6 @@
 //! One admission and promotion path for an explicitly reloaded MCP game
 //! and the automatic watcher in thrum run.
+mod data;
 mod receipt;
 mod replay;
 mod save;
@@ -174,12 +175,19 @@ impl Live {
             self.native_effects = None;
             promotion
         } else {
-            let promoted = promote_data(
-                host,
+            let target = match &host.web {
+                Some(page) => data::Target::Web(page),
+                None => data::Target::Native {
+                    shaders: &mut self.native_shaders,
+                    effects: &mut self.native_effects,
+                },
+            };
+            let promoted = data::promote(
                 &self.base,
                 &plan,
-                &mut self.native_shaders,
-                &mut self.native_effects,
+                &host.tools.bridge,
+                &mut host.unconfirmed,
+                target,
             );
             if let (Err(_), Some(held)) = (&promoted, &held) {
                 // The game goes on with what it had, and so does a replay beside it.
@@ -338,89 +346,6 @@ fn promote_code(
     result.direct = built.built.direct;
     host.native = Some(built.built);
     Ok(result)
-}
-
-fn promote_data(
-    host: &mut AgentGame,
-    base: &std::path::Path,
-    plan: &changes::Plan,
-    native_shaders: &mut Option<Value>,
-    native_effects: &mut Option<Value>,
-) -> Result<Promotion> {
-    let check = Instant::now();
-    let shaders = plan
-        .shaders
-        .then(|| catalog::shaders(&base.join("assets"), true))
-        .transpose()?;
-    let effects = plan
-        .effects
-        .then(|| catalog::effects(&base.join("assets"), true))
-        .transpose()?;
-    let check_ms = elapsed(check);
-    let handoff = Instant::now();
-    let bridge = &host.tools.bridge;
-    let waiting = host.web.is_some() && !bridge.page_ready();
-    let mut reply = Value::Null;
-    if plan.content {
-        let write = if plan.world {
-            Write::World
-        } else {
-            Write::Content
-        };
-        let mut notify = || {
-            if waiting {
-                host.unconfirmed.sent(write);
-                Ok(Value::Null)
-            } else {
-                host.unconfirmed
-                    .request(write, bridge, json!({"request":"reload_content"}))
-            }
-        };
-        reply = if let Some(server) = &host.web {
-            server.refresh_content(base, notify)?
-        } else {
-            notify()?
-        };
-    }
-    if let Some(shaders) = shaders {
-        if !waiting {
-            host.unconfirmed.request(
-                Write::Shaders,
-                bridge,
-                json!({"request":"reload_shader","shaders":shaders}),
-            )?;
-        }
-        if let Some(server) = &host.web {
-            server.store_shaders(&shaders)?;
-            host.unconfirmed.sent(Write::Shaders);
-        } else {
-            *native_shaders = Some(serde_json::to_value(shaders)?);
-        }
-    }
-    if let Some(effects) = effects {
-        if !waiting {
-            reply = host.unconfirmed.request(
-                Write::Effects,
-                bridge,
-                json!({"request":"reload_effects","effects":effects}),
-            )?;
-        }
-        if host.web.is_none() {
-            *native_effects = Some(serde_json::to_value(effects)?);
-        }
-    }
-    if waiting {
-        reply = json!({"waiting_for_tab":true});
-    }
-    Ok(Promotion {
-        reply,
-        check_ms,
-        handoff,
-        compile_ms: 0.,
-        checked_by: None,
-        units: Vec::new(),
-        direct: None,
-    })
 }
 
 struct Promotion {

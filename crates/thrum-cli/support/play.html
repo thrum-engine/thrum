@@ -49,15 +49,18 @@ async function devInputs() {
         sessionStorage.setItem("thrumPage", String(page));
         window.thrumNavigation = JSON.stringify({tab, page});
     } catch { /* Storage may be disabled. Editing still works. */ }
-    const [pass, hooks] = await Promise.all([
+    const [pass, hooks, effects] = await Promise.all([
         fetch("./__thrum/pass.json", {cache: "no-store", headers: {Authorization: authorization}}),
         fetch("./__thrum/shaders.json", {cache: "no-store", headers: {Authorization: authorization}}),
+        fetch("./__thrum/effects.json", {cache: "no-store", headers: {Authorization: authorization}}),
         syncContent()
     ]);
     if (!pass.ok) throw new Error("Missing checked rules receipt");
     window.thrumRulesPass = await pass.text();
     if (!hooks.ok) throw new Error("Missing development shaders");
     window.thrumShaders = await hooks.text();
+    if (!effects.ok) throw new Error("Missing development effects");
+    window.thrumEffects = await effects.text();
 }
 const restartPath = "./entry?generation=" + generation;
 const [response, handoff, replay] = await Promise.all([

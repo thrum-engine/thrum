@@ -349,18 +349,57 @@ impl Assets {
         let store = store(folder.as_deref());
         let local =
             folder.and_then(|folder| std::fs::read_to_string(folder.join("catalog.json")).ok());
-        let Some(raw) = embedded.or(local.as_deref()) else {
-            return Ok(Self::default());
+        let catalog = match embedded.or(local.as_deref()) {
+            Some(raw) => Self::read(raw, store)?,
+            None => Self::default(),
         };
-        let catalog = Self::read(raw, store)?;
         #[cfg(all(thrum_play, feature = "dev", target_arch = "wasm32"))]
-        if let Some(hooks) = crate::library::page::shaders() {
+        let catalog = {
             let mut catalog = catalog;
-            catalog.shaders = serde_json::from_str(&hooks)
-                .map_err(|why| Error::invalid("development shaders", why.to_string()))?;
-            return Ok(catalog);
-        }
+            if let Some(hooks) = crate::library::page::shaders() {
+                catalog.shaders = serde_json::from_str(&hooks)
+                    .map_err(|why| Error::invalid("development shaders", why.to_string()))?;
+            }
+            if let Some(saved) = crate::library::page::effects() {
+                catalog.page_effects(&saved)?;
+            }
+            catalog
+        };
         Ok(catalog)
+    }
+
+    fn effect(&mut self, EffectRecord { effect, spec }: EffectRecord) {
+        let id = schema_id(&effect, &[]);
+        #[cfg(feature = "dev")]
+        std::sync::Arc::make_mut(&mut self.picture_names).insert(id, effect);
+        self.effects.insert(id, spec);
+    }
+
+    /// A page starts with its compiled catalog. A saved set supersedes that whole set,
+    /// even if the last edit removed the last effect.
+    #[cfg(any(test, all(thrum_play, feature = "dev", target_arch = "wasm32")))]
+    fn page_effects(&mut self, raw: &str) -> Result<()> {
+        let saved: Option<BTreeMap<String, thrum_schema::effect::EffectSpec>> =
+            serde_json::from_str(raw)
+                .map_err(|why| Error::invalid("development effects", why.to_string()))?;
+        let Some(saved) = saved else {
+            return Ok(());
+        };
+        // A model or sprite can use the same picture name as an effect.
+        #[cfg(feature = "dev")]
+        for id in self.effects.keys() {
+            if !self.frames.contains_key(id)
+                && !self.clips.contains_key(id)
+                && self.models.order().position(*id).is_none()
+            {
+                std::sync::Arc::make_mut(&mut self.picture_names).remove(id);
+            }
+        }
+        self.effects.clear();
+        for (effect, spec) in saved {
+            self.effect(EffectRecord { effect, spec });
+        }
+        Ok(())
     }
 
     pub(crate) fn read(raw: &str, store: Option<PathBuf>) -> Result<Self> {
@@ -387,11 +426,8 @@ impl Assets {
                     assets.shaders.insert(shader, wgsl);
                     continue;
                 }
-                Record::Effect(EffectRecord { effect, spec }) => {
-                    let id = schema_id(&effect, &[]);
-                    #[cfg(feature = "dev")]
-                    std::sync::Arc::make_mut(&mut assets.picture_names).insert(id, effect);
-                    assets.effects.insert(id, spec);
+                Record::Effect(record) => {
+                    assets.effect(record);
                     continue;
                 }
                 Record::Soil { soil } | Record::Level { level: soil } => {
@@ -755,6 +791,48 @@ fn available(_: Option<&PathBuf>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{Assets, Frame, Tile};
+
+    #[cfg(feature = "dev")]
+    #[test]
+    fn removing_an_effect_keeps_the_same_named_model_in_the_picture() -> crate::Result {
+        let catalog = serde_json::json!([
+            {"model":"dust","low":[0,0,0],"high":[1,1,1],"clips":[]},
+            {"effect":"dust","spec":thrum_schema::effect::EffectSpec::default()}
+        ]);
+        let mut assets = Assets::read(&catalog.to_string(), None)?;
+        let dust = assets.models[0].id;
+        assert!(assets.effects.contains_key(&dust));
+        assets.page_effects("{}")?;
+        assert!(assets.effects.is_empty());
+        assert_eq!(
+            assets.picture_names.get(&dust).map(String::as_str),
+            Some("dust")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_reopened_page_prefers_the_saved_effects_even_when_the_last_one_was_removed()
+    -> crate::Result {
+        let spec = thrum_schema::effect::EffectSpec::default();
+        let initial = serde_json::json!([{"effect":"fog","spec":spec}]).to_string();
+        let mut assets = Assets::read(&initial, None)?;
+        let fog = super::schema_id("fog", &[]);
+        let dust = super::schema_id("dust", &[]);
+        assets.page_effects("null")?;
+        assert!(assets.effects.contains_key(&fog));
+        let next = serde_json::json!({"dust":spec}).to_string();
+        assets.page_effects(&next)?;
+        assert!(!assets.effects.contains_key(&fog));
+        assert!(assets.effects.contains_key(&dust));
+        assert!(assets.page_effects(r#"{"dust":1}"#).is_err());
+        assert!(assets.effects.contains_key(&dust));
+        assets.page_effects("{}")?;
+        assert!(assets.effects.is_empty());
+        #[cfg(feature = "dev")]
+        assert!(!assets.picture_names.contains_key(&dust));
+        Ok(())
+    }
 
     #[test]
     fn a_picture_shader_name_in_a_comment_does_not_change_a_surface_file() {

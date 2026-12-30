@@ -26,6 +26,7 @@ use crate::{
 
 mod candidate;
 pub(super) mod dev_entry;
+mod inputs;
 mod loops;
 pub(super) use loops::LOOK;
 
@@ -234,7 +235,7 @@ fn initial(
         .transpose()?;
     if dev {
         let pass = crate::rules::warm::pass(cargo, session.0.parent().expect("game output"))?;
-        candidate::write_inputs(cargo.directory, &root, &pass)?;
+        inputs::write(cargo.directory, &root, &pass)?;
     }
     let initial = Edition {
         pending: None,
@@ -462,17 +463,13 @@ fn respond(
             b"Unexpected local request",
         );
     };
-    if (matches!(
-        path,
-        "/dev"
-            | "/resume"
-            | "/handoff"
-            | "/replay"
-            | "/generation"
-            | "/__thrum/pass.json"
-            | "/__thrum/content.json"
-            | "/__thrum/shaders.json"
-    ) || method == Some("POST"))
+    let input = inputs::Input::requested(path);
+    if (input.is_some()
+        || matches!(
+            path,
+            "/dev" | "/resume" | "/handoff" | "/replay" | "/generation"
+        )
+        || method == Some("POST"))
         && (!headers.authorized || method == Some("POST") && !headers.local_origin)
     {
         return response(
@@ -481,6 +478,10 @@ fn respond(
             "text/plain",
             b"Expected this game's page",
         );
+    }
+    if let (Some("GET"), Some(input)) = (method, input) {
+        let bytes = input.read(edition)?;
+        return response(reader.get_mut(), "200 OK", "application/json", &bytes);
     }
     if method == Some("POST") && matches!(path, "/__thrum/validated" | "/__thrum/outcome") {
         let Some(length) = headers.length.filter(|_| headers.local_origin) else {
@@ -592,18 +593,6 @@ fn serve_page(
     let (mime, body) = match (method, path) {
         (Some("GET"), "/" | "/index.html") => ("text/html", edition.page.as_bytes().to_vec()),
         (Some("GET"), "/generation") => ("text/plain", edition.generation_message().into_bytes()),
-        (Some("GET"), "/__thrum/pass.json") => (
-            "application/json",
-            fs::read(edition.root.join("pass.json"))?,
-        ),
-        (Some("GET"), "/__thrum/shaders.json") => (
-            "application/json",
-            fs::read(edition.root.join("shaders.json"))?,
-        ),
-        (Some("GET"), "/__thrum/content.json") => (
-            "application/json",
-            fs::read(edition.root.join("content.json"))?,
-        ),
         (Some("GET"), file) if file.starts_with("/__thrum/candidate/") => {
             let Some(data) = edition.serve_candidate(file)? else {
                 return response(
@@ -746,4 +735,32 @@ fn reply(
     socket.write_all(header.as_bytes())?;
     socket.write_all(body)?;
     socket.shutdown(Shutdown::Write)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    impl Server {
+        pub(in crate::launch) fn at_rest(root: PathBuf) -> Self {
+            let edition = Edition {
+                pending: None,
+                outcome: None,
+                generation: 1,
+                root,
+                page: String::new(),
+                replay: None,
+                resume: None,
+                handoff: None,
+                latest: None,
+                sound: None,
+            };
+            Self {
+                dev_page: None,
+                address: String::new(),
+                edition: Arc::new(Mutex::new(edition)),
+                stop: Arc::new(AtomicBool::new(false)),
+                thread: None,
+            }
+        }
+    }
 }

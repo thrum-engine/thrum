@@ -19,6 +19,10 @@ pub(crate) fn shaders() -> Option<String> {
     text("thrumShaders")
 }
 
+pub(crate) fn effects() -> Option<String> {
+    text("thrumEffects")
+}
+
 pub(crate) fn navigation() -> Option<serde_json::Value> {
     serde_json::from_str(&text("thrumNavigation")?).ok()
 }

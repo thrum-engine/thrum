@@ -1,22 +1,19 @@
 //! The browser validates the actual new bundle in a short-lived, hidden
 //! document. Its game() and startup checks run without a canvas or device.
 //! The live page is not replaced until that validation has succeeded.
-use super::{Edition, Server, Session, bind, bindgen_snippet};
+use super::{Edition, Server, Session, bind, bindgen_snippet, inputs};
 use crate::fs;
 use crate::{
     Result,
     args::Mode,
-    catalog,
     launch::{changes, game_binary, live},
     rules::Cargo,
     tools_page::Bridge,
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
-    fmt::Write as _,
     io,
-    path::{Path, PathBuf},
+    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -33,40 +30,6 @@ pub(super) struct Pending {
     result: Option<Value>,
 }
 
-fn write_content(base: &Path, root: &Path) -> Result<()> {
-    let mut entries = BTreeMap::new();
-    for file in catalog::files(&base.join("assets/content"))?
-        .into_iter()
-        .filter(|file| file.extension().is_some_and(|ext| ext == "ron"))
-    {
-        let key = file
-            .strip_prefix(base)?
-            .to_str()
-            .ok_or("non-UTF-8 content path")?
-            .replace(std::path::MAIN_SEPARATOR, "/");
-        entries.insert(key, fs::read_to_string(file)?);
-    }
-    if let Ok(scenery) = fs::read(base.join(catalog::SCENERY)) {
-        let mut digits = String::with_capacity(scenery.len() * 2);
-        for byte in scenery {
-            write!(digits, "{byte:02x}")?;
-        }
-        entries.insert(catalog::SCENERY.into(), digits);
-    }
-    fs::write(root.join("content.json"), serde_json::to_vec(&entries)?)?;
-    Ok(())
-}
-
-pub(super) fn write_inputs(base: &Path, root: &Path, pass: &Value) -> Result<()> {
-    write_content(base, root)?;
-    fs::write(
-        root.join("shaders.json"),
-        serde_json::to_vec(&catalog::shaders(&base.join("assets"), true)?)?,
-    )?;
-    fs::write(root.join("pass.json"), serde_json::to_vec(pass)?)?;
-    Ok(())
-}
-
 impl Server {
     pub(in crate::launch) fn serving(&self, number: u64) -> bool {
         self.edition.lock().expect("game server edition").generation == number
@@ -76,38 +39,6 @@ impl Server {
         self.thread
             .as_ref()
             .is_some_and(thread::JoinHandle::is_finished)
-    }
-
-    pub(in crate::launch) fn refresh_content(
-        &self,
-        base: &Path,
-        notify: impl FnOnce() -> Result<Value>,
-    ) -> Result<Value> {
-        let (root, previous) = {
-            let edition = self.edition.lock().expect("game server edition");
-            let previous = fs::read(edition.root.join("content.json"))?;
-            write_content(base, &edition.root)?;
-            (edition.root.clone(), previous)
-        };
-        match notify() {
-            Ok(reply) => Ok(reply),
-            Err(error) => {
-                // A tab opened after the refusal must still get the last
-                // accepted content. Avoid holding the edition during a request.
-                let _guard = self.edition.lock().expect("game server edition");
-                fs::write(root.join("content.json"), previous)?;
-                Err(error)
-            }
-        }
-    }
-
-    pub(in crate::launch) fn store_shaders(&self, hooks: &BTreeMap<String, String>) -> Result<()> {
-        let edition = self.edition.lock().expect("game server edition");
-        fs::write(
-            edition.root.join("shaders.json"),
-            serde_json::to_vec(hooks)?,
-        )?;
-        Ok(())
     }
 
     pub(in crate::launch) fn compile(
@@ -161,7 +92,7 @@ impl Server {
         page.sound = cargo.assets.has_sound();
         let sound = crate::launch::sound_module(cargo, crate::engine::Stage::Making)?
             .map(std::sync::Arc::new);
-        write_inputs(cargo.directory, &root, pass)?;
+        inputs::write(cargo.directory, &root, pass)?;
         let active = bridge.page_ready();
         let handoff = if active {
             self.edition.lock().expect("game server edition").pending = Some(Pending {
