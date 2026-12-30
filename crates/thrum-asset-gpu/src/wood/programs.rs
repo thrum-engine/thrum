@@ -8,8 +8,13 @@ use thrum_render::contribution::{
 };
 use thrum_render::runtime::{PipelineDevice, PipelineInput, RenderPipeline};
 
-use super::pictures::{PICTURE, SIDE, VIEWS};
 use crate::draw::model::{CASTER, Finish, SURFACE};
+
+/// Views along each side of the half sky they are spread over.
+pub(super) const VIEWS: u32 = 6;
+/// Texels along a side of a view.
+pub(super) const SIDE: u32 = 256;
+pub(super) const PICTURE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 const LABEL: &str = "wood";
 const BEND: &str = include_str!("bend.wgsl");
@@ -387,8 +392,8 @@ impl Casters {
                         compilation_options: wgpu::PipelineCompilationOptions::default(),
                         buffers,
                     },
-                    primitive: crate::draw::caster_primitive(shadow),
-                    depth_stencil: Some(crate::draw::caster_depth(shadow)),
+                    primitive: crate::draw::shadow::caster_primitive(shadow),
+                    depth_stencil: Some(crate::draw::shadow::caster_depth(shadow)),
                     multisample: wgpu::MultisampleState::default(),
                     fragment: holes.then(|| wgpu::FragmentState {
                         module,

@@ -2,9 +2,12 @@
 //! moved since.
 
 use glam::{Mat4, Vec3};
-use thrum_render::contribution::{CasterChanges, ShadowBounds, SunLayerKey};
+use thrum_render::contribution::{CasterChanges, ShadowBounds};
 
-use super::{Instance, PoseKey, far};
+use super::poses::{Pose, Poses};
+use crate::records::FarRecord;
+use crate::skin::resident::Resident;
+use std::cell::RefCell;
 
 /// How far a limb travels in one cycle of a gait, in radii of the skin.
 const STRIDE: f32 = 3.0;
@@ -16,25 +19,27 @@ pub(super) struct Cast {
     /// Whether the cascades had it, and not the height map alone.
     near: bool,
     model: Mat4,
-    pose: Option<PoseKey>,
-    palette: Vec<Mat4>,
-    far: Option<far::Record>,
+    pose: Pose,
+    far: Option<FarRecord>,
 }
 
-impl Instance {
-    /// Whether this picture casts it into the main view's cascades.
-    fn casts_near(&self) -> bool {
-        !self.placement.tiers
-            || self
-                .requests
-                .borrow()
-                .casts_any(|key| matches!(key, SunLayerKey::Cascade { slot: None, .. }))
-    }
+/// Borrow the palette only for a body contributed by the near path.
+pub(super) struct Current<'a> {
+    pub(super) bounds: Option<ShadowBounds>,
+    pub(super) near: bool,
+    pub(super) far: Option<FarRecord>,
+    pub(super) poses: &'a RefCell<Poses>,
+}
 
-    pub(crate) fn caster_changes(&self, changes: &mut CasterChanges) {
-        let before = self.cast.borrow();
-        let (was, now) = match (before.bounds, self.caster.get()) {
-            (Some(was), Some(now)) if before.near == self.casts_near() => (was, now),
+impl Cast {
+    pub(super) fn changes(
+        &self,
+        current: &Current<'_>,
+        resident: &Resident,
+        changes: &mut CasterChanges,
+    ) {
+        let (was, now) = match (self.bounds, current.bounds) {
+            (Some(was), Some(now)) if self.near == current.near => (was, now),
             (was, now) => {
                 for bounds in was.into_iter().chain(now) {
                     changes.replaced(bounds);
@@ -43,31 +48,29 @@ impl Instance {
             }
         };
         let bounds = was.union(now);
-        let poses = self.poses.borrow();
-        let radius = self.resident.product.radius();
+        let radius = resident.product.radius();
         let whole = |a: Mat4, b: Mat4| {
             let by = b - a;
             let turned = by.x_axis.length() + by.y_axis.length() + by.z_axis.length();
             by.w_axis.truncate().length() + turned * radius
         };
-        match (before.far, self.far.get()) {
+        match (self.far, current.far) {
             (None, None) => {
-                if before.pose == poses.current.key && before.model == poses.current_model {
+                let poses = current.poses.borrow();
+                let (pose, model) = poses.current();
+                if self.pose.same_sample(pose) && self.model == model {
                     return;
                 }
                 let world = |model: Mat4, palette: &[Mat4]| {
                     palette.iter().map(move |joint| model * *joint).collect()
                 };
-                let then: Vec<_> = world(before.model, &before.palette);
-                let now: Vec<_> = world(poses.current_model, &poses.current.palette);
-                let moved = self
-                    .resident
-                    .limbs()
-                    .moved(then.into_iter(), now.into_iter());
+                let then: Vec<_> = world(self.model, self.pose.palette());
+                let now: Vec<_> = world(model, pose.palette());
+                let moved = resident.limbs().moved(then.into_iter(), now.into_iter());
                 changes.moved(bounds, moved);
             }
             (Some(then), Some(now)) => {
-                let model = |record: &far::Record| Mat4::from_cols_array_2d(&record.model);
+                let model = |record: &FarRecord| Mat4::from_cols_array_2d(&record.model);
                 let phase = (now.phase - then.phase).abs().fract();
                 let stride = if then.clip == now.clip {
                     phase.min(1.0 - phase) * STRIDE
@@ -82,23 +85,19 @@ impl Instance {
         }
     }
 
-    pub(super) fn commit_cast(&self) {
-        let mut cast = self.cast.borrow_mut();
-        let cast = &mut *cast;
-        cast.bounds = self.caster.get();
-        if cast.bounds.is_none() {
+    pub(super) fn commit(&mut self, current: &Current<'_>) {
+        self.bounds = current.bounds;
+        if self.bounds.is_none() {
             return;
         }
-        cast.near = self.casts_near();
-        cast.far = self.far.get();
-        if cast.far.is_some() {
+        self.near = current.near;
+        self.far = current.far;
+        if self.far.is_some() {
             return;
         }
-        let poses = self.poses.borrow();
-        if cast.pose != poses.current.key {
-            cast.palette.clone_from(&poses.current.palette);
-            cast.pose = poses.current.key;
-        }
-        cast.model = poses.current_model;
+        let poses = current.poses.borrow();
+        let (pose, model) = poses.current();
+        self.pose.follow(pose);
+        self.model = model;
     }
 }

@@ -5,16 +5,10 @@
 use thrum_render::memory::MemoryTally;
 use thrum_render::runtime::PipelineDevice;
 
-use super::programs::Bakers;
+use super::programs::{Bakers, PICTURE, SIDE, VIEWS};
 
-/// Views along each side of the half sky they are spread over.
-pub(super) const VIEWS: u32 = 6;
-/// Texels along a side of a view.
-pub(super) const SIDE: u32 = 256;
 /// Sizes of a view, each half the one before.
 const SIZES: u32 = 6;
-pub(super) const PICTURE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-
 /// Colour and share, and the shape: `card.wgsl` says what is in either.
 pub(super) struct Pictures {
     textures: [wgpu::Texture; 2],

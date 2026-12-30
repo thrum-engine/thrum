@@ -2,7 +2,8 @@
 //! resolve its own publication and validate every use. No previous head, demand, mutable row,
 //! placement tint, remote source or font-size decision travels with these products.
 
-use super::{Confirmed, Loader, ResidentSet};
+use super::Loader;
+use super::resident::{Confirmed, Demand, ResidentSet};
 use crate::ray_mesh::RayDemand;
 use thrum_render::{
     device::{DeviceGeneration, DevicePool, PoolLease, ProductSerial},
@@ -94,9 +95,9 @@ impl Residency {
 
     /// The frame just submitted the upload. A prepared, refused or abandoned set never gets here.
     pub(crate) fn publish(&mut self, set: &ResidentSet) -> ProductSerial {
-        let mut products = Loader::confirm(set);
+        let mut products = Confirmed::for_set(set);
         products.head = None;
-        products.demand = super::Demand::default();
+        products.demand = Demand::default();
         products.rows.clear();
         products.fonts.clear();
         products.row_base_colours.clear();

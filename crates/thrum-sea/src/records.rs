@@ -8,7 +8,7 @@ pub(crate) struct Params {
     pub time: [u32; 4],
     pub physical: [f32; 4],
     pub lengths: [f32; 4],
-    pub levels: [[f32; 4]; crate::LEVELS as usize],
+    pub levels: [[f32; 4]; crate::layout::LEVELS as usize],
 }
 
 #[repr(C)]

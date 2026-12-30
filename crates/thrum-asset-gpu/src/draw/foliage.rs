@@ -3,23 +3,23 @@
 
 use std::cell::{Cell, RefCell};
 
-use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
 use thrum_render::{
     binding,
     contribution::{
-        CasterChanges, CasterTargets, ContributionFrame, EffectTime, SceneShadowSurface,
-        SceneSurface, SecondaryShadowCascade, SecondaryViewFrame, ShadowBounds,
+        CasterChanges, CasterTargets, ContributionFrame, SceneShadowSurface, SceneSurface,
+        SecondaryShadowCascade, SecondaryViewFrame, ShadowBounds,
     },
 };
 use wgpu::util::DeviceExt;
 
-use super::{Pipelines as CookedPipelines, caster_depth};
+use super::bindings::MaterialBindings;
+use super::shadow::caster_depth;
 use crate::foliage::{
     Cover, FoliageDetailBand, FoliageInstance, FoliageViewDraws, PlantColours, PlantTier,
     RadialView, TierIndex, TierSource, wind_displacement_bound,
 };
-use crate::{MeshPlacement, load::GpuMesh};
+use crate::{MeshPlacement, load::gpu::GpuMesh};
 
 mod casts;
 #[cfg(test)]
@@ -40,70 +40,20 @@ mod staging_tests;
 #[cfg(test)]
 mod tier_fixture;
 
+use select::StageView;
 pub(super) use select::TierFrame;
-use select::{CasterVolume, StageView};
+pub(crate) mod forward;
+mod records;
+use forward::{
+    ALPHA_CUTOFF, DISSOLVE, ForwardPipelines, WIND, forward_pipeline, forward_source, mask_entry,
+    material_layout_entries, sample_entry, vertices,
+};
+use records::{History, Instance, Sample};
 
-pub(crate) const WIND: &str = include_str!("foliage/wind.wgsl");
-pub(crate) const FORWARD: &str = include_str!("foliage/forward.wgsl");
 const SHADOW: &str = include_str!("foliage/shadow.wgsl");
-/// The tier dissolve, for foliage passes that do not compose the scene's shader.
-pub(super) const DISSOLVE: &str = thrum_render::contribution::PLANT_DISSOLVE_WGSL;
-pub(crate) const ALPHA_CUTOFF: f64 = 0.5;
-const STRIDE: u64 = size_of::<Instance>() as u64;
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub(in crate::draw) struct Instance {
-    pub(in crate::draw) model: [[f32; 4]; 4],
-    pub(in crate::draw) phase: f32,
-    /// The planting's unorm8 RGB in the low three bytes, and [`CORRESPONDS`].
-    pub(in crate::draw) colour_history: u32,
-    /// Unorm16 `[lo, hi, sink, previous sink]`: the tier's coverage interval and its current and
-    /// retained terminal root-sink weights. Two 32-bit words.
-    pub(in crate::draw) cover: [u16; 4],
-}
-
-/// Set in [`Instance::colour_history`] when the previous submitted frame drew the plant.
-const CORRESPONDS: u32 = 1 << 24;
-
-fn colour_history(colour: u32, corresponds: bool) -> u32 {
-    colour | if corresponds { CORRESPONDS } else { 0 }
-}
-
-fn unorm16(value: f32) -> u16 {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "clamped to the unorm16 range before rounding"
-    )]
-    let quantized = (value.clamp(0.0, 1.0) * 65535.0).round() as u16;
-    quantized
-}
-
-impl Instance {
-    /// Build an instance from a bind-time prepared placement without deriving any transform.
-    pub(in crate::draw) fn from_prepared(
-        plant: &spatial::PreparedPlant,
-        corresponds: bool,
-        cover: Cover,
-        previous_sink: f32,
-    ) -> Self {
-        Self {
-            model: plant.model,
-            phase: plant.phase,
-            colour_history: colour_history(plant.colour, corresponds),
-            cover: [
-                unorm16(cover.lo),
-                unorm16(cover.hi),
-                unorm16(cover.sink),
-                unorm16(previous_sink),
-            ],
-        }
-    }
-}
-
 #[cfg(test)]
 mod instance_test_support {
+    use super::records::{colour_history, unorm16};
     use super::*;
     use crate::foliage::plant_phase;
 
@@ -115,7 +65,7 @@ mod instance_test_support {
             previous_sink: f32,
         ) -> Self {
             Self {
-                model: plant.placement().transform,
+                model: MeshPlacement::for_plant(plant).transform,
                 phase: plant_phase(plant.id),
                 colour_history: colour_history(crate::foliage::WHITE, corresponds),
                 cover: [
@@ -127,54 +77,6 @@ mod instance_test_support {
             }
         }
     }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Sample {
-    current: [f32; 4],
-    previous: [f32; 4],
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct History {
-    pub(super) clock: EffectTime,
-    pub(super) value: [f32; 3],
-}
-
-impl History {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "bounded wind clock does not store unbounded time"
-    )]
-    pub(super) fn new(clock: EffectTime, wind: [f32; 2]) -> Self {
-        // Wave rates in WGSL are rational multiples of 0.01 radians/sec. Only wrap at a
-        // common period for all three waves (including 2.8 * 1.65 = 4.62).
-        let period = std::f64::consts::TAU * 100.0;
-        let ticks = clock.tick.saturating_sub(1) as f64 + f64::from(clock.alpha);
-        let seconds = (ticks * clock.tick_duration.as_secs_f64()).rem_euclid(period);
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "wrap bounds the encoded seconds"
-        )]
-        let seconds = seconds as f32;
-        Self {
-            clock,
-            value: [wind[0], wind[1], seconds],
-        }
-    }
-
-    pub(super) fn same_timeline(self, other: Self) -> bool {
-        self.clock.epoch == other.clock.epoch && self.clock.timeline == other.clock.timeline
-    }
-}
-
-/// Forward foliage pipelines for main and secondary views, replaced atomically on material reload.
-#[derive(Clone)]
-pub(crate) struct ForwardPipelines {
-    pub(crate) solid: Option<thrum_render::runtime::RenderPipeline>,
-    pub(crate) cutout: Option<thrum_render::runtime::RenderPipeline>,
-    pub(crate) secondary: Vec<[Option<thrum_render::runtime::RenderPipeline>; 2]>,
 }
 
 pub(super) struct Pipelines {
@@ -203,7 +105,7 @@ pub(super) struct Batch {
     /// frustum, whose cells each cascade then tests against its own caster volume.
     caster_active_count: Cell<u32>,
     /// A shadow-casting impostor batch over the same plants stands in for this geometry in
-    /// the Sun layers too coarse for it (see [`geometry_casts`]).
+    /// the Sun layers too coarse for it (see [`select::geometry_casts`]).
     coarse_by_impostor: Cell<bool>,
     secondary_active_counts: Vec<Cell<u32>>,
     plants: Vec<FoliageInstance>,
@@ -276,137 +178,6 @@ pub(super) fn impostor_lease_indices(config: &crate::CookedConfig) -> Vec<(usize
             (colour, data)
         })
         .collect()
-}
-
-fn mask_entry(slot: u32) -> wgpu::BindGroupLayoutEntry {
-    binding::texture(
-        slot,
-        wgpu::ShaderStages::VERTEX,
-        wgpu::TextureSampleType::Float { filterable: false },
-        wgpu::TextureViewDimension::D2,
-    )
-}
-
-fn sample_entry(slot: u32, stages: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
-    binding::uniform(slot, stages, size_of::<Sample>() as u64)
-}
-
-// Only the coverage replay and the Sun cutout read the wind sample in
-// the fragment stage. A lit plant spends its one fragment uniform on time.
-fn material_layout_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
-    layout_with_wind(wgpu::ShaderStages::VERTEX)
-}
-
-fn layout_with_wind(wind: wgpu::ShaderStages) -> Vec<wgpu::BindGroupLayoutEntry> {
-    let mut entries = Vec::from(binding::scene_material_entries());
-    entries.extend([
-        sample_entry(6, wind),
-        mask_entry(7),
-        binding::uniform(
-            crate::material::CLOCK_BINDING,
-            wgpu::ShaderStages::FRAGMENT,
-            crate::material::CLOCK_BYTES,
-        ),
-    ]);
-    entries
-}
-
-const POSITION: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
-const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
-    wgpu::vertex_attr_array![1 => Snorm16x2, 2 => Float32x2];
-const INSTANCE: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
-    3 => Float32x4,
-    4 => Float32x4,
-    5 => Float32x4,
-    6 => Float32x4,
-    7 => Float32,
-    8 => Uint32,
-    9 => Unorm16x4
-];
-fn vertices() -> [Option<wgpu::VertexBufferLayout<'static>>; 3] {
-    [
-        Some(wgpu::VertexBufferLayout {
-            array_stride: 12,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &POSITION,
-        }),
-        Some(wgpu::VertexBufferLayout {
-            array_stride: 12,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &ATTRIBUTES,
-        }),
-        Some(wgpu::VertexBufferLayout {
-            array_stride: STRIDE,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &INSTANCE,
-        }),
-    ]
-}
-
-/// A plant carries its colour in the varying material index. Read the
-/// batch record first and apply that colour after any cooked hook.
-pub(crate) fn material_reader(scene: &str, material: &str) -> String {
-    format!(
-        "{scene}\nfn fetch_material(input: VertexOutput) -> MaterialRecord {{ return plant_coloured({material}, input); }}"
-    )
-}
-
-/// The one record of a cooked batch's material buffer.
-pub(crate) const BATCH_MATERIAL: &str = "materials[0]";
-
-/// The unhooked plant provider shares the cooked vertex and wind entries.
-pub(crate) fn forward_source(scene: &str, cooked: &str) -> String {
-    let source = material_reader(scene, BATCH_MATERIAL);
-    format!("{source}\n{cooked}\n{WIND}\n{FORWARD}")
-}
-
-/// Build one forward foliage pipeline (solid or cutout, main or secondary). Both the unhooked
-/// built-in path and hooked material reloads use this single descriptor.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches the render pipeline inputs shared by built-in and hooked foliage"
-)]
-pub(crate) fn forward_pipeline(
-    device: &thrum_render::runtime::PipelineDevice,
-    layout: &wgpu::PipelineLayout,
-    module: &wgpu::ShaderModule,
-    label: &'static str,
-    fragment_entry: &'static str,
-    alpha_cutoff: f64,
-    color_formats: &[Option<wgpu::ColorTargetState>],
-    depth: wgpu::DepthStencilState,
-) -> thrum_render::runtime::RenderPipeline {
-    device.render(&wgpu::RenderPipelineDescriptor {
-        label: Some(label),
-        layout: Some(layout),
-        vertex: wgpu::VertexState {
-            module,
-            entry_point: Some("plant_vertex"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &vertices(),
-        },
-        primitive: wgpu::PrimitiveState {
-            cull_mode: None,
-            ..Default::default()
-        },
-        depth_stencil: Some(depth),
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module,
-            entry_point: Some(fragment_entry),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants: &[
-                    ("scene_two_sided_material", 1.0),
-                    ("scene_alpha_cutoff", alpha_cutoff),
-                    ("scene_plant_dissolve", 1.0),
-                ],
-                ..Default::default()
-            },
-            targets: color_formats,
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
 }
 
 impl Pipelines {
@@ -639,7 +410,7 @@ impl Pipelines {
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     buffers: &vertices(),
                 },
-                primitive: super::caster_primitive(&surface),
+                primitive: super::shadow::caster_primitive(&surface),
                 depth_stencil: Some(caster_depth(&surface)),
                 multisample: wgpu::MultisampleState::default(),
                 fragment: entry.map(|entry| wgpu::FragmentState {
@@ -659,7 +430,7 @@ impl Pipelines {
 
     pub(super) fn bind(
         &self,
-        cooked: &CookedPipelines,
+        cooked: &MaterialBindings,
         placement: &MeshPlacement,
         mesh: &GpuMesh,
         material: &[wgpu::BindGroupEntry<'_>; 6],
@@ -702,7 +473,7 @@ impl Pipelines {
                 binding: 7,
                 resource: wgpu::BindingResource::TextureView(mask),
             },
-            cooked.clock.entry(),
+            cooked.clock_entry(),
         ]);
         let forward = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("foliage wind"),
@@ -723,7 +494,11 @@ impl Pipelines {
                 let mut prep =
                     spatial::PreparedPlant::geometry(plant, None).coloured(colours.of(plant.id));
                 let plant_bounds = mesh.caster_box.and_then(|(min, max)| {
-                    super::world_caster_bounds(Mat4::from_cols_array_2d(&prep.model), min, max)
+                    super::shadow::world_caster_bounds(
+                        Mat4::from_cols_array_2d(&prep.model),
+                        min,
+                        max,
+                    )
                 });
                 if let Some(b) = plant_bounds {
                     rest_bounds = Some(rest_bounds.map_or(b, |current| current.union(b)));
@@ -1057,59 +832,21 @@ impl Tiers {
     }
 }
 
-/// Smallest crown, as a fraction of a fitted Sun layer's width, that still casts with full
-/// geometry: 256 texels of the 2048-texel synthetic cascade, the size of one octahedral view
-/// tile in the delivered crown atlas. Below it the paired impostor resolves the crown at its
-/// native tile detail and casts instead. The Sun layers nest around the camera, so a near
-/// crown falls inside every layer; this caster detail level stops the coarse layers
-/// re-drawing its 44k-triangle cutout where the impostor already resolves it.
-pub(super) const GEOMETRY_CASTER_MIN_FRACTION: f32 = 256.0 / 2048.0;
-
-/// Whether a crown of `crown_m` metres casts with geometry into `cascade`.
-pub(super) fn geometry_casts(crown_m: f32, cascade: &impl CasterVolume) -> bool {
-    crown_m >= cascade.lateral_width_m() * GEOMETRY_CASTER_MIN_FRACTION
-}
-
-/// One staged Sun caster: its wind-expanded box and crown height in metres.
-#[derive(Clone, Copy)]
-pub(super) struct Caster {
-    pub(super) bounds: Option<ShadowBounds>,
-    pub(super) crown_m: f32,
-}
-
-impl Caster {
-    pub(super) fn new(bounds: Option<ShadowBounds>, crown_m: f32) -> Self {
-        Self { bounds, crown_m }
-    }
-
-    /// Conservative volume test; a caster without a box is kept. Whether the camera sees where
-    /// the shadow falls does not matter: the map outlives this picture, and the camera may turn.
-    pub(super) fn reaches(self, cascade: &impl CasterVolume) -> bool {
-        self.bounds.is_none_or(|bounds| cascade.overlaps(bounds))
-    }
-}
-
-/// Contiguous instance ranges of `0..count` whose staged casters pass `keep`. Casters out of
-/// step with the staged count fall back to the whole range.
-fn caster_runs<T: Copy>(
-    casters: &[T],
-    count: u32,
-    keep: impl Fn(T) -> bool,
-) -> Vec<std::ops::Range<u32>> {
-    if casters.len() != count as usize {
-        return std::iter::once(0..count).collect();
-    }
-    let mut runs: Vec<std::ops::Range<u32>> = Vec::new();
-    for (i, caster) in (0u32..).zip(casters) {
-        if !keep(*caster) {
-            continue;
-        }
-        match runs.last_mut() {
-            Some(run) if run.end == i => run.end = i + 1,
-            _ => runs.push(i..i + 1),
+/// Pair each shadow-casting geometry detail batch with a shadow-casting impostor batch over
+/// the same plants, so the impostor can cast for it in the coarse Sun layers. Unpaired
+/// geometry keeps casting into every layer it reaches.
+pub(super) fn pair_coarse_casters(geometry: &[Batch], impostors: &[impostor::BoundImpostorBatch]) {
+    for batch in geometry
+        .iter()
+        .filter(|batch| batch.casts_shadows && batch.detail.is_some())
+    {
+        if impostors
+            .iter()
+            .any(|partner| partner.pair_with(&batch.plants))
+        {
+            batch.coarse_by_impostor.set(true);
         }
     }
-    runs
 }
 
 impl Batch {
@@ -1402,9 +1139,11 @@ impl Batch {
 
 #[cfg(test)]
 mod tests {
+    use super::select::caster_runs;
     use super::*;
     use crate::foliage::plant_phase;
     use std::time::Duration;
+    use thrum_render::contribution::EffectTime;
 
     /// Clip volume spanning world x in [0, 20].
     const SLAB: [[f32; 4]; 4] = [

@@ -265,7 +265,7 @@ impl StagingRing {
             .max(COPY_UNIT)
             .next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT))
             .min(device.limits().max_buffer_size);
-        Self(crate::share_device(Ring {
+        Self(crate::device::share_device(Ring {
             #[cfg(feature = "fault-probe")]
             fault,
             device: device.clone(),
@@ -490,7 +490,7 @@ impl StagedUpload {
             .take_while(|(end, _)| *end <= recorded.end)
         {
             if let Some(structure) = mesh.mesh.ray_structure() {
-                let build = structure.build(&mesh.mesh);
+                let build = structure.build(&mesh.mesh.positions, &mesh.mesh.indices);
                 #[cfg(all(feature = "draw-probe", target_os = "macos"))]
                 if let Some(probe) = &self.stream.ray_probe {
                     probe.encode(encoder, mesh.name.clone(), &build);
@@ -608,7 +608,7 @@ impl StagingRing {
 
 /// One piece of source data and where it goes.
 struct MeshBuild {
-    mesh: Arc<crate::load::GpuMesh>,
+    mesh: Arc<crate::load::gpu::GpuMesh>,
     #[cfg(all(feature = "draw-probe", target_os = "macos"))]
     name: String,
 }
@@ -677,7 +677,7 @@ impl StagingPlan {
         }
     }
 
-    pub(crate) fn ray_mesh(&mut self, mesh: Arc<crate::load::GpuMesh>, name: &str) {
+    pub(crate) fn ray_mesh(&mut self, mesh: Arc<crate::load::gpu::GpuMesh>, name: &str) {
         #[cfg(not(all(feature = "draw-probe", target_os = "macos")))]
         let _ = name;
         self.pieces.push(Piece::RayMesh(MeshBuild {
@@ -762,7 +762,7 @@ impl StagingPlan {
         }
         let total = copies.iter().map(|copy| copy.size).sum();
         let chunks = chunk_ends.len();
-        let stream = crate::share_device(Stream {
+        let stream = crate::device::share_device(Stream {
             ray_meshes,
             #[cfg(all(feature = "draw-probe", target_os = "macos"))]
             ray_probe: self.ray_probe,

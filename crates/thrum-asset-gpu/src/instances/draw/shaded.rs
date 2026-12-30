@@ -1,25 +1,13 @@
 //! Copies that wear a game's surface shader.
 
-use std::ops::Range;
 use std::sync::{MutexGuard, PoisonError};
 
-use thrum_render::contribution::{SecondaryShadowCascade, SecondaryViewFrame};
-use thrum_render::hook::Worn;
-use thrum_render::runtime::{PipelineDevice, RenderPipeline};
+use thrum_render::contribution::SecondaryShadowCascade;
+use thrum_render::runtime::RenderPipeline;
 
 use super::{Bound, Geometry, List, Opened, Shape, Wear};
 use crate::draw::model::Finish;
-use crate::shaded::{Form, Programs, Values};
-
-/// How far a hole that grows moves a shadow's edge in a picture, at most, in metres.
-const FRAYS: f32 = 0.05;
-
-/// What the shaders of one list read.
-pub(super) struct Shaded {
-    pub(super) values: Values,
-    /// The rows of the copies beside those values, once anything was drawn.
-    group: Option<crate::shaded::ShadedBindings>,
-}
+use crate::shaded::programs::{Form, Programs};
 
 impl Shape {
     pub(super) fn form(&self) -> Form {
@@ -59,75 +47,6 @@ impl Opened {
     }
 }
 
-impl Shaded {
-    pub(super) fn new(device: &PipelineDevice, queue: &wgpu::Queue) -> Self {
-        Self {
-            values: Values::new(device, queue),
-            group: None,
-        }
-    }
-
-    /// How far a shader moved a copy's shadow since the last picture, where it wore `before`.
-    pub(super) fn sways(&self, programs: &Programs, worn: &Worn, before: Option<&Worn>) -> f32 {
-        let own = programs.casts_its_own(worn.shader);
-        if own && before.is_none_or(|before| self.values.changes(programs, worn, before)) {
-            programs.reach(worn.shader).max(FRAYS)
-        } else {
-            0.0
-        }
-    }
-
-    /// Write what the shaders read in this picture, and bind it beside the copies' `rows`.
-    pub(super) fn write(
-        &mut self,
-        programs: &Programs,
-        rows: &wgpu::Buffer,
-        camera: [f32; 3],
-        views: &[SecondaryViewFrame],
-    ) {
-        let glow = programs.stage.shaders.picture().glow[1];
-        self.values.write_views(views, glow);
-        let other = self.values.write(camera, glow);
-        if other
-            || self
-                .group
-                .as_ref()
-                .is_none_or(|held| !held.matches(programs, rows))
-        {
-            self.group = Some(programs.bind(rows, &self.values));
-        }
-    }
-
-    pub(super) fn bind(&self, pass: &mut wgpu::RenderPass<'_>, view: Option<usize>) {
-        self.group
-            .as_ref()
-            .expect("written with the rows it draws")
-            .bind(pass, view);
-    }
-
-    /// Draw some of the copies of a wear, whose geometry is bound, and count the draws.
-    pub(super) fn draw<'a>(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        view: Option<usize>,
-        (shape, wear): (&Shape, &Wear),
-        copies: &Range<u32>,
-        with: impl Fn(Form, Finish) -> Option<&'a RenderPipeline>,
-    ) -> usize {
-        self.bind(pass, view);
-        let mut draws = 0;
-        for part in &wear.parts {
-            if let Some(pipeline) = with(shape.form(), part.finish) {
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(2, &part.material, &[]);
-                pass.draw_indexed(part.indices.clone(), 0, copies.clone());
-                draws += 1;
-            }
-        }
-        draws
-    }
-}
-
 impl Bound {
     /// Draw the copies of one list whose wear `admits`, each as `with` says.
     fn draw_worn(
@@ -161,9 +80,13 @@ impl Bound {
             let rows = state.lists.slice(range.clone());
             shape.geometry.bind(pass, false, !wear.painted, rows);
             let copies = u32::try_from((range.end - range.start) / 4).unwrap_or(0);
-            draws += shaded.draw(pass, view, (shape, wear), &(0..copies), |form, finish| {
-                with(&programs, (shader, form, finish))
-            });
+            draws += shaded.draw(
+                pass,
+                view,
+                (shape.form(), &wear.parts),
+                &(0..copies),
+                |form, finish| with(&programs, (shader, form, finish)),
+            );
         }
         draws
     }

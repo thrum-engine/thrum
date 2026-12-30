@@ -10,7 +10,6 @@ use std::time::Instant;
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
 
-use thrum_asset::layout::VertexAttributes;
 use thrum_asset::{
     AssetError, ContentHash, FontProduct, Head, Ktx2, Ktx2Format, MeshProduct, ProductKind,
     Products as Source, Profile, RemoteGeneration, SheetProduct,
@@ -21,399 +20,29 @@ use thrum_core::noted::Work;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::CookedSource;
-use crate::mesh_upload::MeshUpload;
 use crate::skin::resident::Resident as SkinResident;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::staging::Progress;
-use crate::staging::{Bytes, Filler, Records, StagedUpload, StagingPlan, StagingRing};
-use crate::{CookedConfig, CookedStats, PlacementProducts, wgpu_format};
+use crate::staging::{Filler, StagedUpload, StagingPlan, StagingRing};
+use crate::{CookedConfig, CookedStats, PlacementProducts};
 use thrum_animation::{RigCatalog, RigKey};
 use thrum_asset::animation::Skin;
 
 mod model;
 mod placement;
-mod remote;
-mod residency;
-pub(crate) use remote::Remote;
-pub(crate) use residency::Residency;
+pub(crate) mod remote;
+pub(crate) mod residency;
 
-pub(crate) use model::{ResidentMaterial, ResidentModel};
-use placement::{DetailUpload, HitColours, OpenedLook, OpenedPlacement};
-
-impl GpuMesh {
-    pub(crate) fn ray_structure(&self) -> Option<&crate::ray_mesh::RayStructure> {
-        self.ray_mesh.as_ref()?.structure()
-    }
-
-    /// The attributes a draw reads: a model wearing its `own` materials may use texture coordinates
-    /// that textures named by a caller do not.
-    pub(crate) fn attributes_for(&self, own: bool) -> &wgpu::Buffer {
-        match &self.material_attributes {
-            Some(attributes) if own => attributes,
-            _ => &self.attributes,
-        }
-    }
-}
-
-/// A mesh resident on the GPU, with one indexed draw per meshlet.
-#[derive(Clone)]
-pub(crate) struct GpuMesh {
-    pub(crate) ray_mesh: Option<crate::ray_mesh::RayMesh>,
-    pub(crate) mapped: bool,
-    pub(crate) positions: wgpu::Buffer,
-    pub(crate) attributes: wgpu::Buffer,
-    /// The attributes a placement of the model's own materials draws with, when their texture
-    /// coordinates are not those in `attributes`.
-    pub(crate) material_attributes: Option<wgpu::Buffer>,
-    /// Meshlet triangles expanded to global vertex indices, meshlet after meshlet.
-    pub(crate) indices: wgpu::Buffer,
-    /// Per meshlet: first index and index count.
-    pub(crate) ranges: Option<wgpu::Buffer>,
-    /// Per meshlet culling bounds.
-    pub(crate) bounds: Option<wgpu::Buffer>,
-    pub(crate) mesh_stage_streams: Option<[wgpu::Buffer; 3]>,
-    pub(crate) mesh_stage_exclusion: Option<&'static str>,
-    pub(crate) meshlet_count: u32,
-    pub(crate) index_count: u32,
-    pub(crate) caster_box: Option<(glam::Vec3, glam::Vec3)>,
-    /// Points whose lowest one, once placed, is the mesh's lowest point: every vertex of a
-    /// mesh of at most [`REST_VERTEX_LIMIT`] vertices, else the corners of `caster_box`.
-    pub(crate) rest_points: Arc<[glam::Vec3]>,
-}
-
-/// Meshes up to this many vertices keep a CPU copy of their positions (at most 768 KiB) so a
-/// resting placement touches the ground exactly; larger ones rest on their bounding box, which
-/// can leave a turned mesh slightly above the ground.
-pub(crate) const REST_VERTEX_LIMIT: usize = 65_536;
-
-/// A sampled 2D texture or 3D volume.
-pub(crate) struct GpuTexture {
-    pub(crate) mapped: bool,
-    pub(crate) texture: wgpu::Texture,
-    pub(crate) view: wgpu::TextureView,
-    pub(crate) sheet: Option<Arc<SheetProduct>>,
-    pub(crate) font: Option<Arc<FontProduct>>,
-    pub(crate) bytes: u64,
-}
-
-/// What a scene asks of the store besides its placements. A set prepared for another demand is
-/// prepared again from the same publication.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Demand {
-    pub(crate) font_scale: u32,
-    /// The models of [`CookedConfig::instances`] to hold, by index, in order.
-    pub(crate) models: Arc<[usize]>,
-}
-
-/// Every product one publication draws.
-#[derive(Clone)]
-pub(crate) struct ResidentSet {
-    hit_colours: HitColours,
-    pub(crate) rows: Vec<(
-        ContentHash,
-        thrum_render::synthetic::mesh_rows::MeshRowGeometry,
-    )>,
-    pub(crate) row_base_colours: Vec<Option<RowBaseColour>>,
-    pub(crate) remote_generation: Option<Arc<RemoteGeneration>>,
-    pub(crate) head: Head,
-    pub(crate) demand: Demand,
-    pub(crate) leased: Vec<(ContentHash, ContentHash, Profile, Arc<GpuTexture>)>,
-    pub(crate) generation: u64,
-    pub(crate) meshes: Vec<ResidentPlacement>,
-    pub(crate) skins: Vec<ResidentSkin>,
-    pub(crate) volume: Option<(ContentHash, Arc<GpuTexture>)>,
-    pub(crate) texture_profile: Option<Profile>,
-    pub(crate) volume_profile: Option<Profile>,
-    pub(crate) staged_mesh_table_bytes: u64,
-}
-
-#[derive(Clone)]
-pub(crate) struct ResidentSkin {
-    hashes: RigKey,
-    products: PlacementProducts,
-    pub(crate) skin: Arc<SkinResident>,
-    pub(crate) look: ResidentLook,
-}
-
-#[derive(Clone)]
-pub(crate) struct ResidentPlacement {
-    products: PlacementProducts,
-    pub(crate) mesh: Arc<GpuMesh>,
-    pub(crate) look: ResidentLook,
-}
-
-/// What a resident placement wears.
-#[derive(Clone)]
-pub(crate) enum ResidentLook {
-    /// The textures its caller named.
-    Named {
-        base_colour: Arc<GpuTexture>,
-        /// The mean of this name's portable pixels, independent of the sampled image.
-        mean: Option<[f32; 3]>,
-        detail: Option<ResidentDetail>,
-        occlusion: Option<ResidentDetail>,
-    },
-    /// The model's own materials.
-    Model(ResidentModel),
-}
-
-impl ResidentLook {
-    /// Every texture this look samples.
-    pub(crate) fn textures(&self) -> impl Iterator<Item = &Arc<GpuTexture>> {
-        let base = match self {
-            Self::Named { base_colour, .. } => Some(base_colour),
-            Self::Model(_) => None,
-        };
-        base.into_iter().chain(self.maps())
-    }
-
-    /// Every texture besides a caller's base colour.
-    pub(crate) fn maps(&self) -> impl Iterator<Item = &Arc<GpuTexture>> {
-        let (details, model) = match self {
-            Self::Named {
-                detail, occlusion, ..
-            } => ([detail.as_ref(), occlusion.as_ref()], None),
-            Self::Model(model) => ([None, None], Some(model)),
-        };
-        details
-            .into_iter()
-            .flatten()
-            .map(|detail| &detail.texture)
-            .chain(model.into_iter().flat_map(ResidentModel::textures))
-    }
-
-    fn colour_format(&self) -> wgpu::TextureFormat {
-        match self {
-            Self::Named { base_colour, .. } => base_colour.texture.format(),
-            Self::Model(model) => model.colour_format(),
-        }
-    }
-
-    /// Keep these textures for a later publication that names the same `products`.
-    fn confirm(&self, products: &PlacementProducts, next: &mut Confirmed) {
-        let mut keep = |hash: ContentHash, detail: &ResidentDetail| {
-            next.textures.insert(hash, Arc::clone(&detail.texture));
-            next.details.insert(hash, detail.clone());
-        };
-        match self {
-            Self::Named {
-                base_colour,
-                detail,
-                occlusion,
-                ..
-            } => {
-                for (product, detail) in [
-                    (products.detail_normal, detail),
-                    (products.occlusion_texture, occlusion),
-                ] {
-                    if let (Some((hash, _)), Some(detail)) = (product, detail) {
-                        keep(hash, detail);
-                    }
-                }
-                next.textures
-                    .insert(products.base_colour, Arc::clone(base_colour));
-            }
-            Self::Model(model) => {
-                for (hash, map) in model.products() {
-                    keep(*hash, map);
-                }
-            }
-        }
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct ResidentDetail {
-    pub(crate) texture: Arc<GpuTexture>,
-    pub(crate) array_view: wgpu::TextureView,
-}
-
-#[derive(Clone)]
-pub(crate) struct RowBaseColour {
-    hash: ContentHash,
-    opaque: ContentHash,
-    pub(crate) texture: Arc<GpuTexture>,
-    pub(crate) array_view: wgpu::TextureView,
-    pub(crate) mean_linear_rgb: Option<[f32; 3]>,
-}
-
-impl ResidentSet {
-    /// Retain the published raster resources when switching off ray demand.
-    pub(crate) fn without_ray_meshes(&self) -> Self {
-        let mut set = self.clone();
-        let mut raster_meshes = HashMap::new();
-        for placed in &mut set.meshes {
-            let mesh = &mut placed.mesh;
-            if mesh.ray_mesh.is_some() {
-                *mesh = Arc::clone(raster_meshes.entry(Arc::as_ptr(mesh)).or_insert_with(|| {
-                    crate::share_device(GpuMesh {
-                        ray_mesh: None,
-                        ..(**mesh).clone()
-                    })
-                }));
-            }
-        }
-        set
-    }
-
-    pub(crate) fn report_mesh_storage(&self, config: &CookedConfig, stats: &mut CookedStats) {
-        stats.mesh_stage_exclusions.clear();
-        stats.mesh_buffer_bytes = 0;
-        stats.mesh_stage_bytes = 0;
-        stats.mesh_stage_vertex_streams = 0;
-        #[cfg(feature = "draw-probe")]
-        stats.ray_mesh_storage.clear();
-        let mut counted = HashSet::new();
-        for (placed, placement) in self.meshes.iter().zip(config.held(&self.demand.models).0) {
-            let mesh = &placed.mesh;
-            if !counted.insert(Arc::as_ptr(mesh)) {
-                continue;
-            }
-            #[cfg(feature = "draw-probe")]
-            stats.ray_mesh_storage.push((
-                placement.mesh.clone(),
-                [
-                    mesh.positions.usage(),
-                    mesh.attributes.usage(),
-                    mesh.indices.usage(),
-                ],
-                mesh.ray_mesh.is_some(),
-            ));
-            if let Some(reason) = mesh.mesh_stage_exclusion {
-                stats
-                    .mesh_stage_exclusions
-                    .push((placement.mesh.clone(), reason));
-            }
-            let stage_bytes = mesh
-                .mesh_stage_streams
-                .iter()
-                .flatten()
-                .map(wgpu::Buffer::size)
-                .sum::<u64>();
-            stats.mesh_stage_bytes += stage_bytes;
-            stats.mesh_stage_vertex_streams += [&mesh.positions, &mesh.attributes]
-                .into_iter()
-                .filter(|buffer| buffer.usage().contains(wgpu::BufferUsages::STORAGE))
-                .count();
-            stats.mesh_buffer_bytes += mesh.positions.size()
-                + mesh.attributes.size()
-                + mesh
-                    .material_attributes
-                    .as_ref()
-                    .map_or(0, wgpu::Buffer::size)
-                + mesh.indices.size()
-                + mesh.ranges.as_ref().map_or(0, wgpu::Buffer::size)
-                + mesh.bounds.as_ref().map_or(0, wgpu::Buffer::size)
-                + stage_bytes;
-        }
-    }
-
-    /// Every resident mesh, texture, volume and lease originated in a file mapping.
-    pub(crate) fn all_mapped(&self) -> bool {
-        self.meshes.iter().all(|placed| {
-            placed.mesh.mapped && placed.look.textures().all(|texture| texture.mapped)
-        }) && self.volume.as_ref().is_none_or(|(_, volume)| volume.mapped)
-            && self.leased.iter().all(|(_, _, _, texture)| texture.mapped)
-            && self
-                .row_base_colours
-                .iter()
-                .flatten()
-                .all(|binding| binding.texture.mapped)
-    }
-
-    /// Resident format of each placement's base colour, rigid then skinned, in placement order.
-    pub(crate) fn base_colour_formats(&self) -> Vec<wgpu::TextureFormat> {
-        let rigid = self.meshes.iter().map(|placed| &placed.look);
-        let skinned = self.skins.iter().map(|skin| &skin.look);
-        rigid
-            .chain(skinned)
-            .map(ResidentLook::colour_format)
-            .collect()
-    }
-
-    /// Each entity row's base colour product and resident format, in row order.
-    pub(crate) fn row_base_colour_report(&self) -> Vec<Option<(ContentHash, wgpu::TextureFormat)>> {
-        self.row_base_colours
-            .iter()
-            .map(|binding| {
-                binding
-                    .as_ref()
-                    .map(|binding| (binding.hash, binding.texture.texture.format()))
-            })
-            .collect()
-    }
-
-    /// Bytes of every distinct texture the set holds: what models wear, and what rows, sprites and
-    /// fonts lease.
-    pub(crate) fn texture_bytes(&self) -> u64 {
-        let mut counted = HashSet::new();
-        self.meshes
-            .iter()
-            .flat_map(|placed| placed.look.textures())
-            .chain(self.skins.iter().flat_map(|skin| skin.look.textures()))
-            .chain(self.leased.iter().map(|(_, _, _, texture)| texture))
-            .chain(
-                self.row_base_colours
-                    .iter()
-                    .flatten()
-                    .map(|bound| &bound.texture),
-            )
-            .chain(self.volume.iter().map(|(_, volume)| volume))
-            .filter(|texture| counted.insert(Arc::as_ptr(texture)))
-            .map(|texture| texture.bytes)
-            .sum()
-    }
-
-    /// Bytes of the distinct base-colour and detail textures the rigid placements sample.
-    pub(crate) fn sampled_texture_bytes(&self) -> u64 {
-        let mut counted = HashSet::new();
-        self.meshes
-            .iter()
-            .flat_map(|placed| placed.look.textures())
-            .filter(|texture| counted.insert(Arc::as_ptr(texture)))
-            .map(|texture| texture.bytes)
-            .sum()
-    }
-
-    /// Record the identity and contents of the same submitted product set.
-    pub(crate) fn report_publication(
-        &self,
-        stats: &mut CookedStats,
-        device_generation: u64,
-        serial: thrum_render::device::ProductSerial,
-    ) {
-        if stats.drawn.is_none() {
-            stats.failures_before_first_draw = stats.failures;
-        }
-        stats.product_serial = Some(serial);
-        stats.drawn_device_generation = Some(device_generation);
-        stats.drawn = Some(self.head.generation);
-        stats.drawn_manifest_hash = Some(self.head.manifest);
-        stats.resident_font_bytes = self
-            .leased
-            .iter()
-            .filter(|(_, _, _, texture)| texture.font.is_some())
-            .map(|(_, _, _, texture)| texture.bytes)
-            .sum();
-
-        stats.drawn_placements.clear();
-        stats
-            .drawn_placements
-            .extend(self.meshes.iter().map(|placed| placed.products));
-        stats
-            .drawn_placements
-            .extend(self.skins.iter().map(|placed| placed.products));
-        let mut counted = HashSet::new();
-        stats.resident_detail_bytes = self
-            .meshes
-            .iter()
-            .flat_map(|placed| placed.look.maps())
-            .chain(self.skins.iter().flat_map(|placed| placed.look.maps()))
-            .filter(|texture| counted.insert(Arc::as_ptr(texture)))
-            .map(|texture| texture.bytes)
-            .sum();
-    }
-}
+pub(crate) mod gpu;
+pub(crate) mod resident;
+mod texture;
+mod upload;
+use gpu::GpuTexture;
+use model::OpenedModel;
+use placement::{OpenedLook, OpenedPlacement};
+use resident::{Confirmed, Demand, ResidentLook, ResidentSet, ResidentSkin, RowBaseColour};
+use texture::{HitColours, OpenedTexture, mean_linear_rgb_from_ktx};
+use upload::{DetailUpload, Target};
 
 /// A set whose destinations exist but whose bytes are still in staging.
 pub(crate) struct PendingSet {
@@ -460,21 +89,6 @@ impl RestoreAttempt {
     }
 }
 
-/// Resources by product hash, only for sets the render thread has confirmed resident.
-#[derive(Default)]
-pub(crate) struct Confirmed {
-    hit_colours: HitColours,
-    rows: HashMap<ContentHash, thrum_render::synthetic::mesh_rows::MeshRowGeometry>,
-    pub(crate) head: Option<Head>,
-    pub(crate) demand: Demand,
-    fonts: HashMap<ContentHash, Arc<GpuTexture>>,
-    row_base_colours: HashMap<ContentHash, RowBaseColour>,
-    meshes: HashMap<ContentHash, Arc<GpuMesh>>,
-    skins: HashMap<RigKey, Arc<SkinResident>>,
-    textures: HashMap<ContentHash, Arc<GpuTexture>>,
-    details: HashMap<ContentHash, ResidentDetail>,
-}
-
 pub(crate) struct Loader {
     pub(crate) rays: crate::ray_mesh::RayDemand,
     #[cfg(all(feature = "draw-probe", target_os = "macos"))]
@@ -497,21 +111,6 @@ struct Opened {
     meshes: Vec<OpenedPlacement>,
     details: HashMap<ContentHash, Option<Ktx2>>,
     volume: Option<(ContentHash, Option<OpenedTexture>)>,
-}
-
-enum OpenedTexture {
-    Image(Ktx2),
-    Sheet(Arc<SheetProduct>),
-    Font(Arc<FontProduct>, Arc<SheetProduct>),
-}
-
-impl OpenedTexture {
-    fn texture(&self) -> &Ktx2 {
-        match self {
-            Self::Image(texture) => texture,
-            Self::Sheet(sheet) | Self::Font(_, sheet) => sheet.texture(),
-        }
-    }
 }
 
 /// Newest-value hand-over from the loader to the render thread.
@@ -563,6 +162,18 @@ pub(crate) fn retire(stats: &Mutex<CookedStats>, stop: &AtomicBool) {
 }
 
 impl Loader {
+    fn target(&self) -> Target<'_> {
+        Target {
+            device: &self.device,
+            choice: &self.choice,
+            stats: &self.stats,
+            rays: self.rays,
+            indirect: self.indirect,
+            mesh_stage_limits: self.mesh_stage_limits.as_ref(),
+            pinned: self.config.pinned.is_some(),
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn run(
         self,
@@ -591,7 +202,7 @@ impl Loader {
             let mut prepare = requested != demand;
             demand = requested;
             while let Ok(set) = resident.try_recv() {
-                confirmed = Self::confirm(&set);
+                confirmed = Confirmed::for_set(&set);
                 // A newer HEAD may have been prepared behind this publication while it
                 // waited to switch. Replan against the resources that actually won.
                 prepare = true;
@@ -635,7 +246,7 @@ impl Loader {
                 let store = watcher.store();
                 let prepared = self
                     .config
-                    .cache
+                    .cache()
                     .publication(head)
                     .manifest(store)
                     .map_err(|error| error.to_string())
@@ -759,25 +370,6 @@ impl Loader {
         }
     }
 
-    /// A typed refusal for a logical name no tried profile supplied. The loader's report keeps
-    /// it, typed, beside the failure text.
-    pub(crate) fn unavailable(
-        &self,
-        reader: &'static str,
-        name: &str,
-        attempts: &[Profile],
-    ) -> AssetError {
-        let unavailable = thrum_asset::Unavailable {
-            reader,
-            name: name.to_owned(),
-            attempts: attempts.to_vec(),
-        };
-        if let Ok(mut stats) = self.stats.lock() {
-            stats.unavailable = Some(unavailable.clone());
-        }
-        AssetError::Unavailable(unavailable)
-    }
-
     /// Note a fetched generation refused because it was chosen for another device generation
     /// or another profile choice. It never publishes, and is not a loader failure.
     pub(crate) fn refuse_choice(&self, choice: Option<&thrum_asset::ProfileChoice>) {
@@ -802,45 +394,6 @@ impl Loader {
             stats.errors.push(reason.to_owned());
             stats.failures += 1;
         });
-    }
-
-    /// Keep exactly the resources the newest resident set uses; older ones retire when the
-    /// render thread drops its last reference after their final submission.
-    pub(crate) fn confirm(set: &ResidentSet) -> Confirmed {
-        let mut next = Confirmed {
-            hit_colours: set.hit_colours.clone(),
-            rows: set.rows.iter().cloned().collect(),
-            head: Some(set.head),
-            demand: set.demand.clone(),
-            ..Confirmed::default()
-        };
-        for placed in &set.meshes {
-            next.meshes
-                .insert(placed.products.mesh, Arc::clone(&placed.mesh));
-            placed.look.confirm(&placed.products, &mut next);
-        }
-        if let Some((hash, volume)) = &set.volume {
-            next.textures.insert(*hash, Arc::clone(volume));
-        }
-        for placed in &set.skins {
-            next.skins
-                .insert(placed.hashes.clone(), Arc::clone(&placed.skin));
-            placed.look.confirm(&placed.products, &mut next);
-        }
-        for binding in set.row_base_colours.iter().flatten() {
-            next.textures
-                .insert(binding.hash, Arc::clone(&binding.texture));
-            next.row_base_colours.insert(binding.hash, binding.clone());
-        }
-        for (hash, _, _, texture) in &set.leased {
-            let cache = if texture.font.is_some() {
-                &mut next.fonts
-            } else {
-                &mut next.textures
-            };
-            cache.insert(*hash, Arc::clone(texture));
-        }
-        next
     }
 
     fn open_texture(
@@ -925,21 +478,24 @@ impl Loader {
         for placement in self.config.held(&demand.models).0 {
             let mesh = source
                 .resolve(&placement.mesh, &[Profile::Portable])
-                .ok_or_else(|| self.unavailable("mesh", &placement.mesh, &[Profile::Portable]))?
+                .ok_or_else(|| {
+                    self.target()
+                        .unavailable("mesh", &placement.mesh, &[Profile::Portable])
+                })?
                 .product;
             if placement.own_materials {
                 let product = MeshProduct::open(source.map(&mesh)?)?;
-                let model = self
-                    .open_model(
-                        source,
-                        &placement.mesh,
-                        &product.materials()?,
-                        product.submeshes(),
-                        [product.indices().len(), product.meshlets().len()],
-                        confirmed,
-                        &mut opened.details,
-                    )
-                    .map_err(|error| named_failure("model", &placement.mesh, error))?;
+                let model = OpenedModel::open(
+                    &self.target(),
+                    source,
+                    &placement.mesh,
+                    &product.materials()?,
+                    product.submeshes(),
+                    [product.indices().len(), product.meshlets().len()],
+                    confirmed,
+                    &mut opened.details,
+                )
+                .map_err(|error| named_failure("model", &placement.mesh, error))?;
                 texture_profile = model.profile.or(texture_profile);
                 let resident =
                     confirmed.meshes.contains_key(&mesh) || (pinned && !seen_meshes.insert(mesh));
@@ -953,7 +509,11 @@ impl Loader {
             let texture = source
                 .resolve(&placement.texture, self.choice.textures())
                 .ok_or_else(|| {
-                    self.unavailable("base colour", &placement.texture, self.choice.textures())
+                    self.target().unavailable(
+                        "base colour",
+                        &placement.texture,
+                        self.choice.textures(),
+                    )
                 })?;
             texture_profile = Some(texture.profile);
             let mesh_product =
@@ -972,7 +532,8 @@ impl Loader {
                 .detail_normal
                 .as_deref()
                 .map(|name| {
-                    self.open_detail(source, name, confirmed, &mut opened.details)
+                    self.target()
+                        .open_detail(source, name, confirmed, &mut opened.details)
                         .map_err(|error| named_failure("detail normal", name, error))
                 })
                 .transpose()?;
@@ -981,7 +542,8 @@ impl Loader {
                 .as_deref()
                 .map(|name| {
                     let details = &mut opened.details;
-                    self.open_map(source, "occlusion", false, name, confirmed, details)
+                    self.target()
+                        .open_map(source, "occlusion", false, name, confirmed, details)
                         .map_err(|error| named_failure("occlusion texture", name, error))
                 })
                 .transpose()?;
@@ -1012,7 +574,8 @@ impl Loader {
             let entry = source
                 .resolve(&placement.name, self.choice.volumes())
                 .ok_or_else(|| {
-                    self.unavailable("volume", &placement.name, self.choice.volumes())
+                    self.target()
+                        .unavailable("volume", &placement.name, self.choice.volumes())
                 })?;
             volume_profile = Some(entry.profile);
             let product =
@@ -1021,10 +584,10 @@ impl Loader {
         }
         for request in &self.config.leased {
             let kind = match request.dimension {
-                wgpu::TextureDimension::D2 if self.config.font_leases.contains(&request.name) => {
+                wgpu::TextureDimension::D2 if self.config.leases_font(&request.name) => {
                     ProductKind::Font
                 }
-                wgpu::TextureDimension::D2 if self.config.sheet_leases.contains(&request.name) => {
+                wgpu::TextureDimension::D2 if self.config.leases_sheet(&request.name) => {
                     ProductKind::SpriteSheet
                 }
                 wgpu::TextureDimension::D2 => ProductKind::Texture,
@@ -1040,7 +603,7 @@ impl Loader {
             };
             let entry = source
                 .resolve(&request.name, profiles)
-                .ok_or_else(|| self.unavailable("lease", &request.name, profiles))?;
+                .ok_or_else(|| self.target().unavailable("lease", &request.name, profiles))?;
             if entry.kind != kind {
                 return Err(AssetError::Io(std::io::Error::other(format!(
                     "lease {}: expected {kind:?}, found {:?}",
@@ -1059,7 +622,7 @@ impl Loader {
                 )))
             })?;
             let portable_hash = source.portable_hash(&request.name).ok_or_else(|| {
-                self.unavailable(
+                self.target().unavailable(
                     "lease portable companion",
                     &request.name,
                     &[Profile::Portable],
@@ -1126,7 +689,8 @@ impl Loader {
                 let hash = source
                     .resolve(name, &[Profile::Portable])
                     .ok_or_else(|| {
-                        self.unavailable("mesh row", name, &[Profile::Portable])
+                        self.target()
+                            .unavailable("mesh row", name, &[Profile::Portable])
                             .to_string()
                     })?
                     .product;
@@ -1161,7 +725,8 @@ impl Loader {
         let mut textures = HashMap::new();
         let mut details = DetailUpload::with_opened(opened.details);
         let (placements, skinned) = self.config.held(&demand.models);
-        set.meshes = self.stage_placements(
+        set.meshes = OpenedPlacement::stage_all(
+            &self.target(),
             &mut plan,
             &placements,
             confirmed,
@@ -1170,8 +735,13 @@ impl Loader {
             &mut textures,
         )?;
         if let Some((hash, product)) = opened.volume {
-            let volume =
-                self.resident_texture(&mut plan, confirmed, &mut textures, hash, product)?;
+            let volume = self.target().resident_texture(
+                &mut plan,
+                confirmed,
+                &mut textures,
+                hash,
+                product,
+            )?;
             set.volume = Some((hash, volume));
         }
         // Reuse placement textures and repeated lease names within this publication too.
@@ -1179,14 +749,14 @@ impl Loader {
             opened.leased.into_iter().zip(&self.config.leased)
         {
             let texture = match product {
-                Some(OpenedTexture::Font(_, _)) => {
-                    crate::share_device(self.stage_texture(&mut plan, product.ok_or("lost font")?))
-                }
-                Some(product) => textures
-                    .get(&hash)
-                    .cloned()
-                    .unwrap_or_else(|| crate::share_device(self.stage_texture(&mut plan, product))),
-                None if self.config.font_leases.contains(&request.name) => {
+                Some(OpenedTexture::Font(_, _)) => crate::device::share_device(
+                    self.target()
+                        .stage_texture(&mut plan, product.ok_or("lost font")?),
+                ),
+                Some(product) => textures.get(&hash).cloned().unwrap_or_else(|| {
+                    crate::device::share_device(self.target().stage_texture(&mut plan, product))
+                }),
+                None if self.config.leases_font(&request.name) => {
                     Arc::clone(confirmed.fonts.get(&hash).ok_or("lost leased font")?)
                 }
                 None => Arc::clone(
@@ -1240,7 +810,7 @@ impl Loader {
             }
         }
         set.skins = self.prepare_skins(
-            &self.config.cache.publication(*head),
+            &self.config.cache().publication(*head),
             source,
             &skinned,
             confirmed,
@@ -1278,6 +848,7 @@ impl Loader {
             )
             .map_err(|error| match error {
                 AssetError::Unavailable(missing) => self
+                    .target()
                     .unavailable(missing.reader, &missing.name, &missing.attempts)
                     .to_string(),
                 error => error.to_string(),
@@ -1290,7 +861,7 @@ impl Loader {
                 let rig = catalog
                     .rig(source, &hashes)
                     .map_err(|error| error.to_string())?;
-                crate::share_device(SkinResident::stage(&self.device, plan, &rig)?)
+                crate::device::share_device(SkinResident::stage(&self.device, plan, &rig)?)
             };
             let (products, look) = self.prepare_skin_look(
                 source,
@@ -1329,7 +900,8 @@ impl Loader {
             let model = skin
                 .materials()
                 .and_then(|table| {
-                    self.open_model(
+                    OpenedModel::open(
+                        &self.target(),
                         source,
                         // A moving model's skin shares the maps of its still mesh.
                         geometry
@@ -1344,7 +916,7 @@ impl Loader {
                     )
                 })
                 .map_err(|error| named_failure("model", &geometry.mesh, error).to_string())?;
-            let model = self.stage_model(plan, confirmed, textures, details, model)?;
+            let model = model.stage(&self.target(), plan, confirmed, textures, details)?;
             return Ok((
                 PlacementProducts::of_model(mesh),
                 ResidentLook::Model(model),
@@ -1352,7 +924,8 @@ impl Loader {
         }
         let profiles = self.choice.textures();
         let entry = source.resolve(&geometry.texture, profiles).ok_or_else(|| {
-            self.unavailable("cooked skin", &geometry.texture, profiles)
+            self.target()
+                .unavailable("cooked skin", &geometry.texture, profiles)
                 .to_string()
         })?;
         if entry.kind != ProductKind::Texture {
@@ -1370,35 +943,44 @@ impl Loader {
                 .map_err(|error| error.to_string())?
         };
         let base_colour =
-            self.resident_texture(plan, confirmed, textures, entry.product, opened)?;
+            self.target()
+                .resident_texture(plan, confirmed, textures, entry.product, opened)?;
         let detail_normal = geometry
             .detail_normal
             .as_deref()
             .map(|name| {
-                self.open_detail(source, name, confirmed, &mut details.opened)
+                self.target()
+                    .open_detail(source, name, confirmed, &mut details.opened)
                     .map_err(|error| format!("detail normal {name}: {error}"))
             })
             .transpose()?;
         let detail = detail_normal
-            .map(|(hash, _)| self.stage_detail(plan, confirmed, textures, details, hash))
+            .map(|(hash, _)| {
+                self.target()
+                    .stage_detail(plan, confirmed, textures, details, hash)
+            })
             .transpose()?;
         let occlusion_texture = geometry
             .occlusion_texture
             .as_deref()
             .map(|name| {
-                self.open_map(
-                    source,
-                    "occlusion",
-                    false,
-                    name,
-                    confirmed,
-                    &mut details.opened,
-                )
-                .map_err(|error| format!("occlusion texture {name}: {error}"))
+                self.target()
+                    .open_map(
+                        source,
+                        "occlusion",
+                        false,
+                        name,
+                        confirmed,
+                        &mut details.opened,
+                    )
+                    .map_err(|error| format!("occlusion texture {name}: {error}"))
             })
             .transpose()?;
         let occlusion = occlusion_texture
-            .map(|(hash, _)| self.stage_detail(plan, confirmed, textures, details, hash))
+            .map(|(hash, _)| {
+                self.target()
+                    .stage_detail(plan, confirmed, textures, details, hash)
+            })
             .transpose()?;
         Ok((
             PlacementProducts {
@@ -1427,10 +1009,14 @@ impl Loader {
     ) -> Result<(RowBaseColour, Profile), AssetError> {
         let entry = source
             .resolve(name, self.choice.textures())
-            .ok_or_else(|| self.unavailable("row base colour", name, self.choice.textures()))?;
-        let portable = source
-            .resolve(name, &[Profile::Portable])
-            .ok_or_else(|| self.unavailable("row opacity companion", name, &[Profile::Portable]))?;
+            .ok_or_else(|| {
+                self.target()
+                    .unavailable("row base colour", name, self.choice.textures())
+            })?;
+        let portable = source.resolve(name, &[Profile::Portable]).ok_or_else(|| {
+            self.target()
+                .unavailable("row opacity companion", name, &[Profile::Portable])
+        })?;
         if entry.kind != ProductKind::Texture || portable.kind != ProductKind::Texture {
             return Err(AssetError::Malformed("expected a 2D colour texture"));
         }
@@ -1478,7 +1064,7 @@ impl Loader {
                 Ktx2::open(source.map(&hash)?)?
             });
             thrum_render::products::check_texture(&self.device, opened.texture(), false, false)?;
-            crate::share_device(self.stage_texture(plan, opened))
+            crate::device::share_device(self.target().stage_texture(plan, opened))
         };
         let gpu = &texture.texture;
         if gpu.dimension() != wgpu::TextureDimension::D2
@@ -1505,207 +1091,6 @@ impl Loader {
         selected.insert((hash, opaque), binding.clone());
         Ok((binding, entry.profile))
     }
-
-    fn buffer(&self, label: &str, size: usize, usage: wgpu::BufferUsages) -> wgpu::Buffer {
-        self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size: (size as u64)
-                .next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
-                .max(16),
-            usage: usage | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        })
-    }
-
-    fn stage_mesh(
-        &self,
-        plan: &mut StagingPlan,
-        mesh: &Arc<MeshProduct>,
-    ) -> Result<GpuMesh, AssetError> {
-        let tables = Arc::new(MeshUpload::new(Arc::clone(mesh))?);
-        plan.mesh_table_bytes += tables.allocated_bytes() as u64;
-        let part = |part| -> Arc<dyn Bytes> {
-            Arc::new(MeshPart {
-                mesh: Arc::clone(mesh),
-                tables: Arc::clone(&tables),
-                part,
-            })
-        };
-        let (positions, attributes, indices, ranges, bounds) = (
-            part(Part::Positions),
-            part(Part::Attributes),
-            part(Part::Indices),
-            part(Part::Ranges),
-            part(Part::Bounds),
-        );
-        let mesh_stage_exclusion = self
-            .mesh_stage_limits
-            .as_ref()
-            .and_then(|limits| crate::mesh_stages::exclusion(mesh, limits));
-        let stage_storage = self.mesh_stage_limits.is_some() && mesh_stage_exclusion.is_none();
-        let meshlet_count = u32::try_from(mesh.meshlets().len()).unwrap_or(u32::MAX);
-        // A main-view fallback can still draw indexed geometry whole when its indirect inputs
-        // would themselves exceed the restricted device's limits.
-        let indirect = self.indirect
-            && self.mesh_stage_limits.as_ref().is_none_or(|limits| {
-                let max_binding = limits
-                    .max_storage_buffer_binding_size
-                    .min(limits.max_buffer_size);
-                [
-                    bounds.bytes().len() as u64,
-                    ranges.bytes().len() as u64,
-                    u64::from(meshlet_count.max(1)) * crate::draw::DRAW_ARGS_BYTES,
-                ]
-                .into_iter()
-                .all(|size| size.max(16) <= max_binding)
-                    && meshlet_count.div_ceil(64) <= limits.max_compute_workgroups_per_dimension
-            });
-        let vertex_usage = wgpu::BufferUsages::VERTEX
-            | if stage_storage {
-                wgpu::BufferUsages::STORAGE
-            } else {
-                wgpu::BufferUsages::empty()
-            };
-        let mesh_stage_streams = stage_storage.then(|| {
-            [
-                ("cooked meshlet table", Part::MeshletTable),
-                ("cooked meshlet vertices", Part::MeshletVertices),
-                ("cooked meshlet triangles", Part::MeshletTriangles),
-            ]
-            .map(|(label, stream)| {
-                let source = part(stream);
-                let buffer = self.buffer(label, source.bytes().len(), wgpu::BufferUsages::STORAGE);
-                plan.buffer(source, buffer.clone());
-                buffer
-            })
-        });
-        let index_count = u32::try_from(tables.indices().len()).unwrap_or(0);
-        let ray_mesh = crate::ray_mesh::RayMesh::new(
-            &self.device,
-            mesh.positions(),
-            tables.indices(),
-            self.rays,
-        )?;
-        let structure = ray_mesh.as_ref().and_then(|mesh| mesh.structure());
-        let ray_usage = structure.map_or(wgpu::BufferUsages::empty(), |_| {
-            wgpu::BufferUsages::BLAS_INPUT
-        });
-        let material_attributes = mesh.material_uvs().map(|uvs| {
-            let attributes = mesh.attributes().iter().zip(uvs);
-            let records: Vec<_> = attributes
-                .map(|(&attributes, &uv)| VertexAttributes { uv, ..attributes })
-                .collect();
-            let records = Records(records);
-            let buffer = self.buffer(
-                "cooked material attributes",
-                records.bytes().len(),
-                wgpu::BufferUsages::VERTEX,
-            );
-            plan.buffer(Arc::new(records), buffer.clone());
-            buffer
-        });
-        let gpu = GpuMesh {
-            ray_mesh,
-            mapped: mesh.is_mapped(),
-            mesh_stage_streams,
-            mesh_stage_exclusion,
-            positions: self.buffer(
-                "cooked positions",
-                positions.bytes().len(),
-                vertex_usage | ray_usage,
-            ),
-            attributes: self.buffer("cooked attributes", attributes.bytes().len(), vertex_usage),
-            material_attributes,
-            indices: self.buffer(
-                "cooked meshlet indices",
-                indices.bytes().len(),
-                wgpu::BufferUsages::INDEX | ray_usage,
-            ),
-            ranges: indirect.then(|| {
-                self.buffer(
-                    "cooked meshlet ranges",
-                    ranges.bytes().len(),
-                    wgpu::BufferUsages::STORAGE,
-                )
-            }),
-            bounds: (indirect || stage_storage).then(|| {
-                self.buffer(
-                    "cooked meshlet bounds",
-                    bounds.bytes().len(),
-                    wgpu::BufferUsages::STORAGE,
-                )
-            }),
-            meshlet_count,
-            index_count,
-            caster_box: caster_box(mesh.positions()),
-            rest_points: rest_points(mesh.positions()),
-        };
-        plan.buffer(positions, gpu.positions.clone());
-        plan.buffer(attributes, gpu.attributes.clone());
-        plan.buffer(indices, gpu.indices.clone());
-        if let Some(buffer) = &gpu.ranges {
-            plan.buffer(ranges, buffer.clone());
-        }
-        if let Some(buffer) = &gpu.bounds {
-            plan.buffer(bounds, buffer.clone());
-        }
-        Ok(gpu)
-    }
-
-    fn stage_texture(&self, plan: &mut StagingPlan, opened: OpenedTexture) -> GpuTexture {
-        let (product, sheet, font) = match opened {
-            OpenedTexture::Image(product) => (Arc::new(product), None, None),
-            OpenedTexture::Sheet(sheet) => (Arc::new(sheet.texture().clone()), Some(sheet), None),
-            OpenedTexture::Font(font, sheet) => {
-                (Arc::new(sheet.texture().clone()), Some(sheet), Some(font))
-            }
-        };
-        let base = product.levels()[0];
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("cooked texture"),
-            size: wgpu::Extent3d {
-                width: base.width,
-                height: base.height,
-                depth_or_array_layers: base.depth.max(product.array_layers()),
-            },
-            mip_level_count: u32::try_from(product.levels().len()).unwrap_or(1),
-            sample_count: 1,
-            dimension: if product.is_3d() {
-                wgpu::TextureDimension::D3
-            } else {
-                wgpu::TextureDimension::D2
-            },
-            format: wgpu_format(product.format()),
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let mapped = product.is_mapped();
-        let dimension = sheet.as_ref().map(|_| wgpu::TextureViewDimension::D2Array);
-        let bytes = product
-            .levels()
-            .iter()
-            .map(|level| {
-                product.format().level_bytes(
-                    level.width,
-                    level.height,
-                    level.depth.max(product.array_layers()),
-                )
-            })
-            .sum();
-        plan.texture(product, texture.clone());
-        let view = texture.create_view(&wgpu::TextureViewDescriptor {
-            dimension,
-            ..Default::default()
-        });
-        GpuTexture {
-            mapped,
-            texture,
-            view,
-            sheet,
-            font,
-            bytes,
-        }
-    }
 }
 
 /// `error` with the binding it belongs to; an unavailable name already carries its own.
@@ -1713,120 +1098,6 @@ fn named_failure(what: &str, name: &str, error: AssetError) -> AssetError {
     match error {
         AssetError::Unavailable(_) => error,
         error => AssetError::Io(std::io::Error::other(format!("{what} {name}: {error}"))),
-    }
-}
-
-pub(super) fn mean_linear_rgb_from_ktx(ktx: &Ktx2) -> Option<[f32; 3]> {
-    let srgb = match ktx.format() {
-        Ktx2Format::Rgba8Srgb => true,
-        Ktx2Format::Rgba8Unorm => false,
-        _ => return None,
-    };
-    let level = ktx.levels().last()?;
-    let data = ktx.level_data(level);
-    let pixels = data.as_chunks::<4>().0;
-    if pixels.is_empty() {
-        return None;
-    }
-    let mut sum = [0.0f64; 3];
-    for pixel in pixels {
-        for channel in 0..3 {
-            let v = f64::from(pixel[channel]) / 255.0;
-            sum[channel] += if srgb { srgb_to_linear(v) } else { v };
-        }
-    }
-    let count = pixels.len() as f64;
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "mean linear RGB channels lie in [0, 1] and fit f32"
-    )]
-    Some([
-        (sum[0] / count) as f32,
-        (sum[1] / count) as f32,
-        (sum[2] / count) as f32,
-    ])
-}
-
-fn srgb_to_linear(c: f64) -> f64 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn rest_points(positions: &[[f32; 3]]) -> Arc<[glam::Vec3]> {
-    if positions.len() <= REST_VERTEX_LIMIT {
-        let points: Arc<[glam::Vec3]> = positions
-            .iter()
-            .map(|&p| glam::Vec3::from_array(p))
-            .collect();
-        if points.iter().all(|point| point.is_finite()) {
-            return points;
-        }
-    }
-    caster_box(positions).map_or_else(
-        || Arc::from([]),
-        |(min, max)| {
-            (0..8)
-                .map(|corner| {
-                    glam::Vec3::new(
-                        if corner & 1 == 0 { min.x } else { max.x },
-                        if corner & 2 == 0 { min.y } else { max.y },
-                        if corner & 4 == 0 { min.z } else { max.z },
-                    )
-                })
-                .collect()
-        },
-    )
-}
-
-fn caster_box(positions: &[[f32; 3]]) -> Option<(glam::Vec3, glam::Vec3)> {
-    let mut min = glam::Vec3::from_array(*positions.first()?);
-    let mut max = min;
-    for &position in positions {
-        let position = glam::Vec3::from_array(position);
-        if !position.is_finite() {
-            return None;
-        }
-        min = min.min(position);
-        max = max.max(position);
-    }
-    Some((min, max))
-}
-
-/// Which array of a mesh a staged buffer reads.
-#[derive(Clone, Copy)]
-enum Part {
-    Positions,
-    Attributes,
-    Indices,
-    Ranges,
-    Bounds,
-    MeshletTable,
-    MeshletVertices,
-    MeshletTriangles,
-}
-
-/// One staged array of a mesh: the product's own bytes, or its expanded meshlet tables.
-struct MeshPart {
-    mesh: Arc<MeshProduct>,
-    tables: Arc<MeshUpload>,
-    part: Part,
-}
-
-impl Bytes for MeshPart {
-    fn bytes(&self) -> &[u8] {
-        match self.part {
-            Part::Positions => bytemuck::cast_slice(self.mesh.positions()),
-            Part::Attributes => bytemuck::cast_slice(self.mesh.attributes()),
-            Part::Indices => bytemuck::cast_slice(self.tables.indices()),
-            Part::Ranges => bytemuck::cast_slice(self.tables.ranges()),
-            Part::Bounds => bytemuck::cast_slice(self.mesh.meshlet_bounds()),
-            Part::MeshletTable => bytemuck::cast_slice(self.mesh.meshlets()),
-            Part::MeshletVertices => bytemuck::cast_slice(self.mesh.meshlet_vertices()),
-            Part::MeshletTriangles => self.mesh.meshlet_triangles(),
-        }
     }
 }
 

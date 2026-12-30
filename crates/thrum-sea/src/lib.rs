@@ -7,7 +7,14 @@ mod filtered;
 mod flow;
 mod forcing;
 pub use forcing::{ForcingError, ForcingField, ForcingPublication, PreparedForcing};
+mod layout;
+pub use layout::{
+    CACHE_SIZE, CacheLevel, LEVELS, LONG_WAVE_CONTRACTION_LIMIT, MAX_QUERIES,
+    MIN_ACTIVE_CACHE_LEVELS, PIXELS, TRANSFORM_SIZE,
+};
+use layout::{PACKED_CHANNELS, pack_dispatch_bands};
 mod prepare;
+pub use prepare::SHADER;
 /// Rain wave layers reconstructed from committed rates and a prepared ring table.
 pub mod rain;
 /// Host record reflection metadata for shader tooling.
@@ -15,6 +22,7 @@ pub mod records;
 mod spec;
 mod upload;
 use spec::declaration;
+pub use upload::UploadBytes;
 
 /// Versioned WGSL evaluator shared by field-cache and body-query pipelines.
 /// Declares `sample_long(point: vec2<f32>, max_k: f32) -> Field`. The consumer
@@ -24,23 +32,45 @@ use spec::declaration;
 pub const LONG_WAVE_EVALUATOR: &str = include_str!("long_waves.wgsl");
 /// Filtered-field packing and mip reduction source for reflection tooling.
 pub const FILTERED_SHADER: &str = filtered::SHADER;
-/// Uniform contraction bound admitted by the bounded GPU long-wave inversion.
-/// The CPU oracle admits sums below one; 0.9 leaves a convergence margin for
-/// the GPU's 256 iterations and metre-scale binary32 residual.
-pub const LONG_WAVE_CONTRACTION_LIMIT: f64 = 0.9;
-/// Complete ambient shader source, for layout and binding reflection tools.
-pub const SHADER: &str = concat!(
-    include_str!("field.wgsl"),
-    "\n",
-    include_str!("dispatch.wgsl"),
-    "\n",
-    include_str!("ambient.wgsl"),
-    "\n",
-    include_str!("long_waves.wgsl")
-);
-
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wind_rain_and_flow_reserve_disjoint_layers() {
+        use super::{filtered, rain};
+        assert_eq!(rain::FIRST_LAYER, 15);
+        assert_eq!(rain::SHARED_LAYERS, 21);
+        for (raining, first, depth) in [(false, 15, 25), (true, 21, 31)] {
+            assert_eq!(filtered::array_layers(raining, false), first);
+            assert_eq!(filtered::flow_first_layer(raining), first);
+            assert_eq!(filtered::array_layers(raining, true), depth);
+        }
+    }
+
+    #[test]
+    fn profile_refusal_precedes_device_work_in_field_order() {
+        use super::{AmbientError, Profile, ProfileField};
+        let mut profile = Profile {
+            transform_size: 1,
+            cascades: 2,
+            cache_levels: 0,
+            choppiness: f64::NAN,
+        };
+        let refused = |requested: Profile, expected| {
+            assert!(
+                matches!(requested.validate(), Err(AmbientError::UnsupportedProfile(field)) if field == expected)
+            );
+        };
+        refused(profile, ProfileField::TransformSize);
+        profile.transform_size = 256;
+        refused(profile, ProfileField::Cascades);
+        profile.cascades = 3;
+        refused(profile, ProfileField::CacheLevels);
+        profile.cache_levels = 8;
+        refused(profile, ProfileField::Choppiness);
+        profile.choppiness = 4.0;
+        profile.validate().expect("upper bound is included");
+    }
+
     #[test]
     fn initial_display_clock_has_no_extra_tick() {
         let mut time = thrum_render::contribution::EffectTime {
@@ -125,38 +155,6 @@ use std::{collections::BTreeMap, sync::Arc};
 use thrum_render::contribution::EffectGraph;
 use thrum_sea_model::Spectrum;
 
-/// Width of the supported physical transform.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the model's fixed 256-square grid fits u32"
-)]
-pub const TRANSFORM_SIZE: u32 = thrum_sea_model::GRID_SIZE as u32;
-
-/// Texel count of one physical cascade.
-pub const PIXELS: u32 = TRANSFORM_SIZE * TRANSFORM_SIZE;
-/// Number of long-wave cache levels.
-pub const LEVELS: u32 = 8;
-/// Minimum visual cache distance, in levels from the finest one.
-pub const MIN_ACTIVE_CACHE_LEVELS: u32 = 6;
-/// Width and height of a cache level.
-pub const CACHE_SIZE: u32 = 128;
-/// Maximum query batch size. Queries and cache use the same shader evaluator.
-pub const MAX_QUERIES: u32 = 4096;
-// Eleven real fields share six complex transforms. The last lane is unused.
-const PACKED_CHANNELS: u32 = 6;
-
-fn pack_dispatch_bands(mask: u32) -> (u32, u32) {
-    let mut indices = 0;
-    let mut count = 0;
-    for band in 0..spec::CASCADES {
-        if mask & (1 << band) != 0 {
-            indices |= band << (2 * count);
-            count += 1;
-        }
-    }
-    (indices, count)
-}
-
 /// Display seconds under C02: committed tick minus one plus interpolation alpha.
 /// Captures supply their own clock. At tick zero the analytic field can be
 /// sampled before zero; alpha one samples exactly zero, without a tick of advance.
@@ -179,23 +177,32 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
-            transform_size: 256,
-            cascades: 3,
+            transform_size: TRANSFORM_SIZE,
+            cascades: layout::CASCADES,
             cache_levels: LEVELS,
             choppiness: 0.1,
         }
     }
 }
 
-/// One snapped, world-addressed cache level. Unresolved components are excluded.
-#[derive(Clone, Copy, Debug)]
-pub struct CacheLevel {
-    /// World x/z of the lower left texel edge, in metres.
-    pub origin: [f64; 2],
-    /// Metres per texel.
-    pub texel: f64,
-    /// Maximum represented wavenumber in radians/metre.
-    pub max_wavenumber: f64,
+impl Profile {
+    fn validate(self) -> Result<(), AmbientError> {
+        if self.transform_size != TRANSFORM_SIZE {
+            return Err(AmbientError::UnsupportedProfile(
+                ProfileField::TransformSize,
+            ));
+        }
+        if self.cascades != layout::CASCADES {
+            return Err(AmbientError::UnsupportedProfile(ProfileField::Cascades));
+        }
+        if self.cache_levels != LEVELS {
+            return Err(AmbientError::UnsupportedProfile(ProfileField::CacheLevels));
+        }
+        if !self.choppiness.is_finite() || !(0.0..=4.0).contains(&self.choppiness) {
+            return Err(AmbientError::UnsupportedProfile(ProfileField::Choppiness));
+        }
+        Ok(())
+    }
 }
 
 /// Prepared generation resources. All products are overwritten, including on capture frames.
@@ -203,39 +210,14 @@ pub struct Ambient {
     filtered: filtered::Filtered,
     flow: Option<flow::Flow>,
     profile: Profile,
-    buffers: BTreeMap<spec::BufferKey, wgpu::Buffer>,
-    passes: BTreeMap<spec::PassKey, prepare::PreparedPass>,
-    specs: Vec<spec::PassSpec>,
-    upload: Vec<u8>,
-    modes: Vec<records::Bin>,
-    cached_cascades: [Vec<thrum_sea_model::Component>; spec::CASCADES as usize],
-    cached_lengths: [f64; spec::CASCADES as usize],
-    modes_initialized: bool,
-    forcing: Option<upload::ForcingUpload>,
-    last_upload: UploadBytes,
+    wind: prepare::Prepared,
+    upload: upload::Upload,
     active_cache_levels: u32,
     dispatch_bands: (u32, u32),
     rebuild_cache: bool,
     submitted_levels: Option<[CacheLevel; LEVELS as usize]>,
     /// Exact world cache addresses for this frame's oracle and consumers.
     pub levels: [CacheLevel; LEVELS as usize],
-}
-
-/// Bytes handed to the queue by the last successful upload, before encoder submission.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct UploadBytes {
-    /// Sum of payload lengths passed to `Queue::write_buffer`.
-    pub total: u64,
-    /// Complete parameter record.
-    pub parameters: u64,
-    /// Static Fourier modes; zero unless the cascade spectrum changed.
-    pub modes: u64,
-    /// Revised Fourier powers; zero when sampling the uploaded publication again.
-    pub powers: u64,
-    /// Time/anchor dependent long-wave records.
-    pub long: u64,
-    /// Active relative query points.
-    pub queries: u64,
 }
 
 /// One actual prepared binding, for graph/shader diagnostic tooling.
@@ -256,19 +238,61 @@ pub struct BindingAccess {
 }
 
 impl Ambient {
+    fn prepare(
+        device: &thrum_render::runtime::PipelineDevice,
+        profile: Profile,
+        rain: bool,
+        live_forcing: bool,
+        flow: Option<(&wgpu::Queue, &thrum_water_model::FlowBands)>,
+    ) -> Result<Self, AmbientError> {
+        use spec::BufferKey;
+        profile.validate()?;
+        let wind = prepare::new(device, rain, live_forcing, flow.is_some())?;
+        let dynamic_size = usize::try_from(wind.buffers[&BufferKey::UploadStaging].size())
+            .expect("bounded upload");
+        let filtered = filtered::Filtered::new(
+            device,
+            &wind.buffers[&BufferKey::Cascades],
+            &wind.buffers[&BufferKey::LongField],
+            &wind.buffers[&BufferKey::Params],
+            rain,
+            flow.is_some(),
+        );
+        let flow = flow.map(|(queue, bands)| {
+            flow::Flow::new(device, queue, bands, rain, &filtered.textures[0], &wind)
+        });
+        Ok(Ambient {
+            filtered,
+            flow,
+            profile,
+            wind,
+            upload: upload::Upload::new(dynamic_size, live_forcing),
+            active_cache_levels: LEVELS,
+            dispatch_bands: pack_dispatch_bands(0b111),
+            rebuild_cache: true,
+            submitted_levels: None,
+            levels: [CacheLevel {
+                origin: [0.0; 2],
+                texel: 1.0,
+                max_wavenumber: std::f64::consts::PI,
+            }; LEVELS as usize],
+        })
+    }
+
     /// Byte accounting from the actual queue-write path; rejected uploads leave it unchanged.
     pub fn upload_bytes(&self) -> UploadBytes {
-        self.last_upload
+        self.upload.bytes()
     }
 
     /// Bindings used to create this generation's bind groups and graph declarations.
     pub fn binding_accesses(&self) -> Vec<BindingAccess> {
-        let resources: BTreeMap<_, _> = spec::resources(self.forcing.is_some())
+        let resources: BTreeMap<_, _> = spec::resources(self.upload.live())
             .iter()
             .enumerate()
             .map(|(i, r)| (r.key, i))
             .collect();
         let mut bindings: Vec<_> = self
+            .wind
             .specs
             .iter()
             .flat_map(|p| {
@@ -282,7 +306,7 @@ impl Ambient {
                 })
             })
             .collect();
-        for pass in self.graph().passes.iter().skip(self.specs.len()) {
+        for pass in self.graph().passes.iter().skip(self.wind.specs.len()) {
             let (entry, slots) = if pass.name == filtered::PACK_PASS {
                 ("pack", &[0, 1, 2, 3, 6][..])
             } else if pass.name.starts_with("sea filtered 0 ") {
@@ -310,7 +334,7 @@ impl Ambient {
         device: &thrum_render::runtime::PipelineDevice,
         profile: Profile,
     ) -> Result<Self, AmbientError> {
-        prepare::new(device, profile, false, false, None)
+        Self::prepare(device, profile, false, false, None)
     }
 
     /// Prepare the ambient wave field with a separate upload for live forcing powers.
@@ -320,7 +344,7 @@ impl Ambient {
         device: &thrum_render::runtime::PipelineDevice,
         profile: Profile,
     ) -> Result<Self, AmbientError> {
-        prepare::new(device, profile, false, true, None)
+        Self::prepare(device, profile, false, true, None)
     }
 
     /// Prepare the ambient fields with four reserved rain planes in the cascade array.
@@ -330,7 +354,7 @@ impl Ambient {
         device: &thrum_render::runtime::PipelineDevice,
         profile: Profile,
     ) -> Result<Self, AmbientError> {
-        prepare::new(device, profile, true, false, None)
+        Self::prepare(device, profile, true, false, None)
     }
 
     /// Prepare river flow bands in the shared wave array. Rain can reserve its own planes.
@@ -343,7 +367,7 @@ impl Ambient {
         rain: bool,
         flow: &thrum_water_model::FlowBands,
     ) -> Result<Self, AmbientError> {
-        prepare::new(device, profile, rain, false, Some((queue, flow)))
+        Self::prepare(device, profile, rain, false, Some((queue, flow)))
     }
 
     /// Base array layer of the two flow bands, when prepared.
@@ -362,7 +386,7 @@ impl Ambient {
     pub fn flow_pass_start(&self) -> Option<usize> {
         self.flow
             .as_ref()
-            .map(|_| self.specs.len() + self.filtered.pass_count())
+            .map(|_| self.wind.specs.len() + self.filtered.pass_count())
     }
 
     /// Active visual cache levels, starting at the finest metre-spaced level.
@@ -398,11 +422,11 @@ impl Ambient {
     /// Whether the recorded view needs this wind or long-cache pass.
     #[must_use]
     pub fn pass_has_work(&self, index: usize) -> bool {
-        match self.specs.get(index).map(|spec| spec.key) {
+        match self.wind.specs.get(index).map(|spec| spec.key) {
             Some(spec::PassKey::Long) => true,
             Some(_) => self.dispatch_bands.1 != 0,
             None => self.filtered.has_work(
-                index - self.specs.len(),
+                index - self.wind.specs.len(),
                 self.dispatch_bands.1,
                 self.rebuild_cache,
             ),
@@ -418,9 +442,9 @@ impl Ambient {
 
     /// Every GPU resource and its bytes, including staging and mip uniforms.
     pub fn resource_bytes(&self) -> Vec<(String, u64)> {
-        let mut resources: Vec<_> = spec::resources(self.forcing.is_some())
+        let mut resources: Vec<_> = spec::resources(self.upload.live())
             .into_iter()
-            .map(|r| (r.name, self.buffers[&r.key].size()))
+            .map(|r| (r.name, self.wind.buffers[&r.key].size()))
             .collect();
         resources.extend(self.filtered.resource_bytes());
         resources.extend(self.flow.iter().flat_map(flow::Flow::bytes));
@@ -429,13 +453,13 @@ impl Ambient {
 
     /// Declare actual hazards, including the filtered textures retained across views.
     pub fn graph(&self) -> EffectGraph {
-        let mut graph = declaration(self.forcing.is_some());
+        let mut graph = declaration(self.upload.live());
         self.filtered.append_graph(&mut graph);
         // The transform and the filtering of its result are one job, with nothing to wait for.
         graph.chain_from(0);
         if let Some(flow) = &self.flow {
             let first = graph.passes.len();
-            flow.append_graph(&mut graph, &self.specs, self.cascade_resource());
+            flow.append_graph(&mut graph, &self.wind.specs, self.cascade_resource());
             graph.chain_from(first);
         }
         graph
@@ -449,9 +473,9 @@ impl Ambient {
             flow.encode(index - start, pass);
             return;
         }
-        if index >= self.specs.len() {
+        if index >= self.wind.specs.len() {
             self.filtered.encode(
-                index - self.specs.len(),
+                index - self.wind.specs.len(),
                 self.active_cache_levels,
                 self.dispatch_bands.1,
                 self.rebuild_cache,
@@ -460,10 +484,10 @@ impl Ambient {
             return;
         }
         // The contribution API supplies a graph ordinal; translate once, then use typed keys.
-        let Some(spec) = self.specs.get(index) else {
+        let Some(spec) = self.wind.specs.get(index) else {
             return;
         };
-        let prepared = &self.passes[&spec.key];
+        let prepared = &self.wind.passes[&spec.key];
         pass.set_pipeline(&prepared.pipeline);
         for (group, binding) in &prepared.groups {
             pass.set_bind_group(group.slot(), binding, &[]);
@@ -490,7 +514,7 @@ impl Ambient {
     /// Read-only lending of cascade displacement/Jacobian, slopes/differentials and velocity.
     /// Each texel is three vec4<f32>, in that order; see the crate README for channels.
     pub fn cascade_buffer(&self) -> &wgpu::Buffer {
-        &self.buffers[&spec::BufferKey::Cascades]
+        &self.wind.buffers[&spec::BufferKey::Cascades]
     }
     /// Full LEAN mip chains, five array planes per cascade or long-cache level.
     /// Planes contain displacement/J, rest derivatives, velocity, slope second
@@ -510,7 +534,7 @@ impl Ambient {
 
     /// The graph resource for the cascade array.
     fn cascade_resource(&self) -> usize {
-        spec::resources(self.forcing.is_some()).len()
+        spec::resources(self.upload.live()).len()
     }
     /// Read-only texture lending for forward-field readback and tooling.
     /// Index zero is the three cascades; index one is the eight cache levels.
@@ -529,7 +553,7 @@ impl Ambient {
     }
     /// Query samples followed by eight row-major 128-square cache levels, three vec4s per sample.
     pub fn long_buffer(&self) -> &wgpu::Buffer {
-        &self.buffers[&spec::BufferKey::LongField]
+        &self.wind.buffers[&spec::BufferKey::LongField]
     }
 
     /// Stage one frame's CPU-owned spectrum at the supplied display time. Copies are encoded in
@@ -545,11 +569,7 @@ impl Ambient {
         anchor: [f64; 2],
         queries: &[[f64; 2]],
     ) -> Result<(), AmbientError> {
-        if self.forcing.is_some() {
-            return Err(AmbientError::InvalidUpload);
-        }
-        upload::frame(
-            self,
+        self.stage(
             queue,
             encoder,
             upload::Waves::Fixed(spectrum),
@@ -563,7 +583,7 @@ impl Ambient {
     /// # Errors
     /// Refuses a non-live field or nonfinite choppiness outside the prepared limits.
     pub fn set_live_choppiness(&mut self, choppiness: f64) -> Result<(), AmbientError> {
-        if self.forcing.is_none() || !(0.0..=4.0).contains(&choppiness) {
+        if !self.upload.live() || !(0.0..=4.0).contains(&choppiness) {
             return Err(AmbientError::UnsupportedProfile(ProfileField::Choppiness));
         }
         self.profile.choppiness = choppiness;
@@ -584,11 +604,7 @@ impl Ambient {
         anchor: [f64; 2],
         queries: &[[f64; 2]],
     ) -> Result<(), AmbientError> {
-        if self.forcing.is_none() {
-            return Err(AmbientError::InvalidUpload);
-        }
-        upload::frame(
-            self,
+        self.stage(
             queue,
             encoder,
             upload::Waves::Live(publication),
@@ -596,5 +612,27 @@ impl Ambient {
             anchor,
             queries,
         )
+    }
+
+    fn stage(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        input: upload::Waves<'_>,
+        time: f64,
+        anchor: [f64; 2],
+        queries: &[[f64; 2]],
+    ) -> Result<(), AmbientError> {
+        let mut target = upload::Target {
+            queue,
+            encoder,
+            buffers: &self.wind.buffers,
+            choppiness: self.profile.choppiness,
+            dispatch_bands: self.dispatch_bands,
+            rebuild_cache: self.rebuild_cache,
+            submitted_levels: self.submitted_levels.as_ref(),
+            levels: &mut self.levels,
+        };
+        self.upload.frame(&mut target, input, time, anchor, queries)
     }
 }

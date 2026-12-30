@@ -13,10 +13,11 @@ use thrum_render::contribution::{
 };
 use thrum_render::runtime::{PipelineDevice, PipelineInput};
 
-use super::{Bound, BoundMesh, IndirectMesh};
+use super::bindings::MaterialBindings;
 use crate::MeshPlacement;
-use crate::load::{ResidentDetail, ResidentMaterial, ResidentModel};
-use crate::material::{MeshSurface, Target};
+use crate::load::gpu::{ResidentDetail, ResidentMaterial, ResidentModel};
+use crate::material::Target;
+use crate::material::surface::MeshSurface;
 
 const LABEL: &str = "cooked model";
 /// What a model's own material is at a pixel, and the light on it.
@@ -137,7 +138,7 @@ struct Module {
 
 impl Module {
     fn new(device: &PipelineDevice, source: String) -> Arc<Self> {
-        crate::share_device(Self {
+        crate::device::share_device(Self {
             device: device.clone(),
             source,
             compiled: OnceLock::new(),
@@ -259,8 +260,8 @@ impl MaskedCaster {
                 }),
             vertex: vertices.entry,
             buffers: vertices.buffers.clone(),
-            primitive: super::caster_primitive(surface),
-            depth: super::caster_depth(surface),
+            primitive: super::shadow::caster_primitive(surface),
+            depth: super::shadow::caster_depth(surface),
             group: material_group(vertices),
             pipeline: OnceLock::new(),
         }
@@ -658,7 +659,7 @@ pub(crate) fn look_record(
     }
 }
 
-impl super::Pipelines {
+impl MaterialBindings {
     /// Bind every part of `model` for copies in up to `room` looks, and the buffer that holds
     /// each material's looks. A painted copy keeps its relief and the outline of its cut-outs.
     pub(crate) fn bind_looks(
@@ -779,7 +780,7 @@ pub(super) fn rigid(surface: &SceneSurface<'_>, target: &Target) -> ModelPipelin
     );
     let instances = stream(
         &INSTANCE,
-        super::INSTANCE_BYTES,
+        crate::records::INSTANCE_BYTES,
         wgpu::VertexStepMode::Instance,
     );
     let secondary = target.secondary_source.as_deref().unwrap_or_default();
@@ -830,59 +831,6 @@ pub(super) fn rigid(surface: &SceneSurface<'_>, target: &Target) -> ModelPipelin
     )
 }
 
-impl BoundMesh {
-    /// Draw this model's parts, from `indirect`'s surviving meshlets when the view culls them.
-    fn draw_parts(
-        &self,
-        parts: &[ModelPart],
-        pass: &mut wgpu::RenderPass<'_>,
-        view: ModelPass<'_>,
-        indirect: Option<&IndirectMesh>,
-    ) {
-        let streams = match view {
-            ModelPass::Forward(_) => [&self.vertex[0], &self.vertex[1], &self.instance],
-            ModelPass::Caster { .. } => [&self.vertex[0], &self.instance, &self.vertex[1]],
-        };
-        for (slot, stream) in (0..).zip(streams) {
-            pass.set_vertex_buffer(slot, stream.slice(..));
-        }
-        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        view.draw(parts, pass, |pass, piece| {
-            if let Some(indirect) = indirect {
-                pass.multi_draw_indexed_indirect(
-                    &indirect.draws,
-                    u64::from(piece.meshlets.start) * super::DRAW_ARGS_BYTES,
-                    piece.meshlets.end - piece.meshlets.start,
-                );
-            } else {
-                pass.draw_indexed(piece.indices.clone(), 0, 0..1);
-            }
-        });
-    }
-}
-
-impl Bound {
-    /// Draw every model `admits` through `view`; `indirect` finds the arguments that view culled.
-    pub(super) fn draw_models(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        view: Option<ModelPass<'_>>,
-        admits: impl Fn(&BoundMesh) -> bool,
-        indirect: impl Fn(&BoundMesh) -> Option<&IndirectMesh>,
-    ) -> usize {
-        let Some(view) = view else { return 0 };
-        let mut drawn = 0;
-        for mesh in self.meshes.iter().filter(|mesh| admits(mesh)) {
-            if let Some(parts) = mesh.look.model() {
-                mesh.draw_parts(parts, pass, view, indirect(mesh));
-                drawn += 1;
-            }
-        }
-        drawn
-    }
-}
-
-/// Mean base colour a ray sees on `model`, each part weighted by its share of the triangles.
 pub(crate) fn reflection_colour(placement: &MeshPlacement, model: &ResidentModel) -> [f32; 3] {
     let mut sum = glam::Vec3::ZERO;
     let mut indices = 0.0;

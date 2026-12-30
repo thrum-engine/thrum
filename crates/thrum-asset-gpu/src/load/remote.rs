@@ -1,6 +1,7 @@
 //! Choose the remote products to draw. Sleeping and uploading must agree about
 //! a retained publication, the device that fetched it and the scene's demand.
-use super::{Confirmed, Demand, Loader, Mailbox, ResidentSet, RestoreAttempt};
+use super::resident::{Confirmed, Demand, ResidentSet};
+use super::{Loader, Mailbox, RestoreAttempt};
 use crate::staging;
 use std::sync::{Arc, atomic::AtomicBool};
 use thrum_asset::{Head, ProfileChoice, RemoteGeneration};
@@ -140,7 +141,7 @@ impl Remote {
     }
 
     pub(crate) fn confirm(&mut self, set: &ResidentSet) {
-        self.confirmed = Loader::confirm(set);
+        self.confirmed = Confirmed::for_set(set);
     }
 
     // Never let an earlier choice diagnostic suppress compatible bytes. After
@@ -229,9 +230,7 @@ impl Remote {
         }
         // Keep the browser's sprite loop moving while a large sheet is staged.
         // The legacy 3D path still fills every free chunk in one call.
-        let limit = if self.loader.config.sheet_leases.is_empty()
-            && self.loader.config.font_leases.is_empty()
-        {
+        let limit = if !self.loader.config.has_sheets() && !self.loader.config.has_fonts() {
             usize::MAX
         } else {
             1

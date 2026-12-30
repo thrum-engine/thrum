@@ -15,10 +15,10 @@ use crate::foliage::{
 };
 
 use super::casts::plant_mark;
-use super::impostor::{ImpostorCaster, ImpostorInstanceGpu, impostor_role};
+use super::records::{ImpostorInstanceGpu, Instance};
+use super::select::{Caster, ImpostorCaster, impostor_role};
 use super::select::{StageView, TierFrame};
 use super::spatial::{PreparedPlant, QueryParams, SparseBoolSet, SparsePlantHistory, SpatialIndex};
-use super::{Caster, Instance};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RadialKey {

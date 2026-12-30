@@ -28,7 +28,16 @@
 #![recursion_limit = "256"]
 #[cfg(not(target_arch = "wasm32"))]
 use thrum_render::contribution::FeatureEffects as _;
+mod config;
+mod device;
 mod draw;
+mod draw_path;
+mod stats;
+pub use config::{CookedConfig, DEFAULT_UPLOAD_BUDGET, FoliageCulling, RigidCulling};
+use device::{IDLE, MAPPED, MAPPING, share_device};
+pub use draw_path::CookedDrawPath;
+use stats::publish_ground;
+pub use stats::{CookedStats, InstanceStats, PlacementProducts, SwapRecord};
 #[cfg(not(target_arch = "wasm32"))]
 mod drawn;
 #[cfg(feature = "fault-probe")]
@@ -36,10 +45,12 @@ mod fault;
 mod instances;
 mod lease;
 #[cfg(feature = "fault-probe")]
-pub use fault::{FaultProbe, LoaderDrain};
-pub use instances::{
-    COPIES, InstanceClip, InstanceClips, InstanceLook, InstancePose, InstanceStats, InstancedModel,
-    ModelInstance, ModelInstances,
+pub use config::LoaderDrain;
+#[cfg(feature = "fault-probe")]
+pub use fault::FaultProbe;
+pub use instances::ModelInstances;
+pub use instances::list::{
+    COPIES, InstanceClip, InstanceClips, InstanceLook, InstancePose, InstancedModel, ModelInstance,
 };
 mod load;
 mod lod;
@@ -71,7 +82,7 @@ use std::time::Instant;
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
 
-use thrum_asset::{ContentHash, Profile, RemoteGeneration};
+use thrum_asset::RemoteGeneration;
 use thrum_render::contribution::{
     CasterChanges, ContributionFrame, ContributionPasses, FeatureEntry, QualityError,
     QualityInvalidation, QualityKnob, QualitySettings, SceneSurface, SecondaryShadowCascade,
@@ -81,12 +92,6 @@ use thrum_render::pick::{PickPass, Thing};
 use thrum_render::solid::Solid;
 
 use ray_mesh::RayDemand;
-
-/// A native loader can pass a device product to the render thread.
-/// Browser handles stay on the one thread that owns the WebGPU device.
-fn share_device<T: wgpu::WasmNotSendSync>(value: T) -> Arc<T> {
-    Arc::new(value)
-}
 
 /// Name of the quality knob that scales every foliage detail range, in percent of the reference
 /// view height ([`CookedConfig::set_foliage_detail_scale`]).
@@ -139,645 +144,18 @@ pub use foliage::{
     derive_placements, plant_phase, projected_height_px, select_detail, select_octahedral_triangle,
     wind_displacement_bound,
 };
-pub use placement::{MeshPlacement, PlacementError, PlacementFault};
+pub use placement::{
+    CookedMaterial, MeshPlacement, PlacementError, PlacementFault, VolumePlacement,
+};
 pub use staging::{COPY_UNIT, STAGING_CHUNKS};
-
-/// ABI revision 2 metallic-roughness factors of one mesh placement. The default is a matte
-/// white dielectric: the cooked texture's own colour, roughness 0.55, metalness 0.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CookedMaterial {
-    /// Linear base-colour factor (multiplies the cooked texture) and alpha, each 0–1.
-    pub base_colour: [f32; 4],
-    /// Perceptual roughness, 0 (mirror) to 1 (chalk).
-    pub roughness: f32,
-    /// Metalness, 0 (stone, wood, paint) to 1 (bare metal).
-    pub metalness: f32,
-}
-
-impl Default for CookedMaterial {
-    fn default() -> Self {
-        Self {
-            base_colour: [1.0; 4],
-            roughness: 0.55,
-            metalness: 0.0,
-        }
-    }
-}
-
-/// A cooked density volume filling the unit cube of `transform`.
-#[derive(Clone, Debug)]
-pub struct VolumePlacement {
-    /// Manifest name of the volume product.
-    pub name: String,
-    /// Column-major object-to-world transform of the unit cube.
-    pub transform: [[f32; 4]; 4],
-    /// Extinction per unit density per unit of object-space length.
-    pub extinction: f32,
-    /// View-ray samples.
-    pub steps: u32,
-    /// Samples toward the Sun per view sample.
-    pub light_steps: u32,
-}
 
 pub use thrum_render::products::{
     CookedSource, RemoteFeed, profile_choice, texture_profiles, volume_profiles, wgpu_format,
 };
 
-/// Whether foliage frustum and caster culling runs, or is bypassed for boundary witnesses.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FoliageCulling {
-    /// Cull foliage against each view and caster volume (the default).
-    #[default]
-    Enabled,
-    /// Diagnostic: draw every foliage instance in every view.
-    Bypassed,
-}
-
-/// Whether rigid placements outside the main view skip their main-view work.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RigidCulling {
-    /// Skip main-view draws and meshlet culls for placements outside the view (the default).
-    #[default]
-    Enabled,
-    /// Diagnostic control: submit every selected rigid placement to the main view.
-    Bypassed,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum FoliageCoverageReplay {
-    Disabled,
-    Enabled,
-}
-
-/// What to load and how fast to upload it. [`CookedConfig::new`] fills in the defaults.
-#[derive(Clone, Debug)]
-pub struct CookedConfig {
-    cache: Arc<thrum_animation::AssetCache>,
-    /// Optional per-run observer for remote product loads.
-    pub notes: thrum_core::noted::Notes,
-    /// Forward path requested for the main view.
-    pub draw_path: CookedDrawPath,
-    /// Diagnostic switch to draw every meshlet through the mesh stages.
-    pub mesh_stage_cull: bool,
-    /// Force validation failure during mesh pipeline preparation in a diagnostic build.
-    #[cfg(feature = "draw-probe")]
-    pub fail_mesh_pipeline: bool,
-    /// Optional diagnostic counter buffer written by the object stage.
-    #[cfg(feature = "draw-probe")]
-    pub mesh_stage_rejections: Option<Arc<Mutex<Option<wgpu::Buffer>>>>,
-    /// Optional aggregate object-stage counters for the Sun's maps.
-    #[cfg(feature = "draw-probe")]
-    pub mesh_stage_shadow_rejections: Option<Arc<Mutex<Option<wgpu::Buffer>>>>,
-    /// Negative control for mesh-stage Sun caster parity.
-    #[cfg(feature = "draw-probe")]
-    pub mesh_stage_shadow_fault: Option<draw_probe::ShadowFault>,
-    /// Entity mesh rows participating in the same publication as every other reader.
-    pub rows: Option<rows::CookedRows>,
-    /// Opt-in one-shot staging fill fault, absent from ordinary builds.
-    #[cfg(feature = "fault-probe")]
-    pub fault: Option<FaultProbe>,
-    #[cfg(feature = "fault-probe")]
-    retired_loaders: Option<Sender<JoinHandle<()>>>,
-    /// Additional sampled products, resident under the same publication and upload budget.
-    pub leased: Vec<LeaseRequest>,
-    foliage_coverage: FoliageCoverageReplay,
-    foliage_detail_scale: f32,
-    foliage_colours: foliage::PlantColours,
-    /// Shared committed wind source for all foliage geometry and impostor batches.
-    pub foliage_wind: Option<FoliageWind>,
-    /// Diagnostic switch that bypasses foliage frustum and caster culling for boundary witnesses.
-    pub foliage_culling: FoliageCulling,
-    /// Diagnostic switch that submits off-camera rigid placements to the main view, as an
-    /// unculled control for the same framing.
-    pub rigid_culling: RigidCulling,
-    /// Far-crown octahedral impostor batches, sharing leased colour/data atlases across views.
-    pub crown_impostors: Vec<CrownImpostorBatch>,
-    sheet_leases: std::collections::BTreeSet<String>,
-    font_leases: std::collections::BTreeSet<String>,
-    font_scale: FontScale,
-    /// Where the cooked products come from: a store folder written by `thrum-cook` (a
-    /// `PathBuf` converts), or a fetched remote feed.
-    pub source: CookedSource,
-    /// Immutable publication admitted by the caller, rather than following store edits.
-    pub pinned: Option<thrum_asset::Head>,
-    /// Meshes to draw, each with its texture, transform and material.
-    pub meshes: Vec<MeshPlacement>,
-    /// Optional surfaces of one or more seam-compatible levels, on the `Auto`, `Indirect` or
-    /// `Direct` path. Only the finest level casts Sun shadows and draws in secondary views.
-    pub mesh_lods: Vec<MeshLod>,
-    /// Ground page identity, neighbours and stitches of each entry of `mesh_lods`, in the same
-    /// order. Empty: each surface is page `index` with no neighbours or stitches.
-    pub ground_layout: Vec<ground::GroundLayout>,
-    /// Portable drawn skins sharing this resident publication.
-    pub skinned: Vec<SkinnedPlacement>,
-    /// Models that a list places afresh for every frame. Its models load with this publication.
-    pub instances: Option<ModelInstances>,
-    /// Skinning path requested for near and mid skinned placements.
-    pub skinning: SkinningRequest,
-    /// Measure main-view skin drawing at a render pass boundary on a diagnostic run.
-    pub isolate_skin_draw: bool,
-    /// A density volume to draw, if any. Default: none.
-    pub volume: Option<VolumePlacement>,
-    /// Bytes of staged copies recorded per frame, which spreads a large publication over
-    /// several frames (at least one copy unit always progresses). Default:
-    /// [`DEFAULT_UPLOAD_BUDGET`].
-    pub upload_budget: u64,
-    /// How often the loader thread checks the store's `HEAD` for a newly cooked generation.
-    /// Default: 20 ms.
-    pub poll_interval: Duration,
-    /// Texture profiles to prefer, best first; formats the device cannot sample are skipped,
-    /// repeats are dropped and Portable stays last. Default: `None`, the device's best.
-    /// A download client takes the same order from [`profile_choice`].
-    pub texture_preference: Option<Vec<Profile>>,
-}
-
-/// Default [`CookedConfig::upload_budget`]: 8 MiB of copies per frame, a small fraction of a
-/// frame on current GPUs.
-pub const DEFAULT_UPLOAD_BUDGET: u64 = 8 << 20;
-
-impl CookedConfig {
-    /// Share a host's device-independent CPU publications through scene and device replacements.
-    pub fn use_cache(&mut self, cache: Arc<thrum_animation::AssetCache>) {
-        self.cache = cache;
-    }
-
-    /// Draw `meshes` from `source`, with no volume and the default upload budget, poll
-    /// interval and texture profiles.
-    pub fn new(source: impl Into<CookedSource>, meshes: Vec<MeshPlacement>) -> Self {
-        Self {
-            draw_path: CookedDrawPath::Auto,
-            mesh_stage_cull: true,
-            #[cfg(feature = "draw-probe")]
-            fail_mesh_pipeline: false,
-            #[cfg(feature = "draw-probe")]
-            mesh_stage_rejections: None,
-            #[cfg(feature = "draw-probe")]
-            mesh_stage_shadow_rejections: None,
-            #[cfg(feature = "draw-probe")]
-            mesh_stage_shadow_fault: None,
-            rows: None,
-            #[cfg(feature = "fault-probe")]
-            fault: None,
-            #[cfg(feature = "fault-probe")]
-            retired_loaders: None,
-            leased: Vec::new(),
-            foliage_coverage: FoliageCoverageReplay::Disabled,
-            foliage_detail_scale: 1.0,
-            foliage_colours: foliage::PlantColours::default(),
-            foliage_wind: None,
-            foliage_culling: FoliageCulling::Enabled,
-            rigid_culling: RigidCulling::Enabled,
-            crown_impostors: Vec::new(),
-            sheet_leases: std::collections::BTreeSet::new(),
-            font_leases: std::collections::BTreeSet::new(),
-            font_scale: FontScale::default(),
-            cache: Arc::default(),
-            notes: thrum_core::noted::Notes::default(),
-            source: source.into(),
-            pinned: None,
-            meshes,
-            mesh_lods: Vec::new(),
-            ground_layout: Vec::new(),
-            skinned: Vec::new(),
-            instances: None,
-            skinning: SkinningRequest::Auto,
-            isolate_skin_draw: false,
-            volume: None,
-            upload_budget: DEFAULT_UPLOAD_BUDGET,
-            poll_interval: Duration::from_millis(20),
-            texture_preference: None,
-        }
-    }
-
-    /// Enable one diagnostic replay to count projected candidates and cutout coverage.
-    /// Keep disabled when measuring steady rendering cost.
-    pub fn observe_foliage_coverage(&mut self) {
-        self.foliage_coverage = FoliageCoverageReplay::Enabled;
-    }
-
-    /// Scale every foliage detail range: a plant is measured against a reference view
-    /// [`FOLIAGE_REFERENCE_HEIGHT_PX`] × `scale` pixels high, so 2 keeps each detail tier out
-    /// to twice the distance and 0.5 to half. The default is 1. Render scale and display
-    /// density never move a plant's boundaries; this explicit setting, and the
-    /// `foliage-detail-percent` quality knob that changes it at runtime, do. A scale that is not
-    /// finite and positive is refused when the cooked contribution is created.
-    pub fn set_foliage_detail_scale(&mut self, scale: f32) {
-        self.foliage_detail_scale = scale;
-    }
-
-    /// The foliage detail scale (see [`Self::set_foliage_detail_scale`]).
-    #[must_use]
-    pub fn foliage_detail_scale(&self) -> f32 {
-        self.foliage_detail_scale
-    }
-
-    /// Give plantings their own colours: a linear RGB factor within 0–1 for each planting ID,
-    /// multiplied once into the base colour of every representation of that plant, in every view.
-    /// Plants keep sharing their batch, and an ID with no colour keeps its material's.
-    ///
-    /// Channels round to eight bits. The factor multiplies whatever a [`MaterialHook`] returns for
-    /// a mesh, and a crown impostor's colour, which no hook sees. It leaves alpha, emission,
-    /// roughness, wind and shadows alone. Colours follow the ID, not the order or batch of the
-    /// plants, so a new configuration can recolour a stand without disturbing its wind.
-    ///
-    /// Calls add up, so each cell of a stand can assign its own plants. An ID that no batch plants
-    /// has no effect.
-    ///
-    /// # Errors
-    /// Refuses an ID that already has a colour and channels that are not finite within 0–1, naming
-    /// the planting. A refused call assigns nothing.
-    ///
-    /// # Examples
-    ///
-    /// A shaded grove, darker toward its middle, and a mixed-age stand:
-    ///
-    /// ```
-    /// use thrum_asset_gpu::{CookedConfig, FoliageBatch, FoliageColourError, FoliageInstance, MeshPlacement};
-    ///
-    /// fn plant(id: u64, x: f32, scale: f32) -> FoliageInstance {
-    ///     FoliageInstance { id, root: [x, 0.0, 0.0], scale, yaw_degrees: 0.0 }
-    /// }
-    ///
-    /// # fn main() -> Result<(), FoliageColourError> {
-    /// let ferns: Vec<_> = (0..8).map(|i| plant(i, i as f32 - 3.5, 1.0)).collect();
-    /// let trees = [plant(100, -6.0, 0.7), plant(101, 6.0, 1.2)];
-    /// let batch = |instances: &[FoliageInstance]| FoliageBatch {
-    ///     wind_mask: "textures/wind".into(),
-    ///     wind: [0.0, 0.0],
-    ///     cutout: true,
-    ///     instances: instances.to_vec(),
-    /// };
-    /// let mut config = CookedConfig::new(
-    ///     std::path::PathBuf::from("cooked"),
-    ///     vec![
-    ///         MeshPlacement::new("meshes/fern", "textures/fern").foliage(batch(&ferns)),
-    ///         MeshPlacement::new("meshes/fir", "textures/fir").foliage(batch(&trees)),
-    ///     ],
-    /// );
-    /// config.set_foliage_colours(ferns.iter().map(|fern| {
-    ///     let light = (fern.root[0].abs() / 4.0).min(1.0);
-    ///     (fern.id, [0.5 + 0.5 * light, 0.65 + 0.35 * light, 0.5 + 0.3 * light])
-    /// }))?;
-    /// config.set_foliage_colours(trees.iter().map(|tree| {
-    ///     let young = tree.scale < 1.0;
-    ///     (tree.id, if young { [1.0, 0.98, 0.6] } else { [0.55, 0.7, 0.65] })
-    /// }))?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn set_foliage_colours(
-        &mut self,
-        colours: impl IntoIterator<Item = (u64, [f32; 3])>,
-    ) -> Result<(), FoliageColourError> {
-        self.foliage_colours.assign(colours)
-    }
-
-    /// Vertical pixels of the reference view foliage detail is measured against.
-    pub(crate) fn foliage_reference_height_px(&self) -> f32 {
-        FOLIAGE_REFERENCE_HEIGHT_PX * self.foliage_detail_scale
-    }
-
-    fn replays_foliage_coverage(&self) -> bool {
-        matches!(self.foliage_coverage, FoliageCoverageReplay::Enabled)
-    }
-
-    /// Request the page array and frame table of one cooked sprite sheet.
-    pub fn lease_sheet(&mut self, name: impl Into<String>) {
-        let name = name.into();
-        if self.sheet_leases.insert(name.clone()) {
-            self.leased.push(LeaseRequest {
-                name,
-                dimension: wgpu::TextureDimension::D2,
-            });
-        }
-    }
-
-    /// Lease the named font's pixel sheet at the interface's requested scale.
-    pub fn lease_font(&mut self, name: impl Into<String>) {
-        let name = name.into();
-        if self.font_leases.insert(name.clone()) {
-            self.leased.push(LeaseRequest {
-                name,
-                dimension: wgpu::TextureDimension::D2,
-            });
-        }
-    }
-
-    /// Shared scale request for this scene's font reader.
-    pub fn font_scale_request(&self) -> FontScale {
-        self.font_scale.clone()
-    }
-
-    fn font_scale(&self) -> u32 {
-        if self.font_leases.is_empty() {
-            0
-        } else {
-            self.font_scale.get()
-        }
-    }
-
-    /// What the scene asks for now.
-    fn demand(&self) -> load::Demand {
-        load::Demand {
-            font_scale: self.font_scale(),
-            models: self
-                .instances
-                .as_ref()
-                .map_or_else(Default::default, ModelInstances::kept),
-        }
-    }
-
-    fn retire_models(&self) {
-        if let Some(list) = &self.instances {
-            list.retire();
-        }
-    }
-
-    /// The placements a set for these models of [`Self::instances`] holds, in its order: every
-    /// fixed one, then those of the models.
-    pub(crate) fn held(&self, models: &[usize]) -> (Vec<&MeshPlacement>, Vec<&SkinnedPlacement>) {
-        let Some(list) = &self.instances else {
-            return (self.meshes.iter().collect(), self.skinned.iter().collect());
-        };
-        let (meshes, still) = self
-            .meshes
-            .split_at(self.meshes.len() - list.models().len());
-        let (skinned, moving) = self
-            .skinned
-            .split_at(self.skinned.len() - list.moving().count());
-        let moving = list
-            .moving()
-            .zip(moving)
-            .filter(|((model, _), _)| models.contains(model))
-            .map(|(_, skin)| skin);
-        (
-            meshes
-                .iter()
-                .chain(models.iter().map(|model| &still[*model]))
-                .collect(),
-            skinned.iter().chain(moving).collect(),
-        )
-    }
-}
-
-/// One publication that became visible.
-#[derive(Clone, Debug)]
-pub struct SwapRecord {
-    /// Every resident mesh, texture, volume and lease originated in a file mapping.
-    /// Reused products retain the provenance observed when they were first staged.
-    pub mapped: bool,
-    /// Published generation.
-    pub generation: u64,
-    /// When the loader saw its `HEAD`.
-    pub head_seen: Instant,
-    /// When the loader posted it; its staging fills in bounded chunks from then on.
-    pub staged: Instant,
-    /// When the render thread recorded its first copy.
-    pub first_copy: Instant,
-    /// When the render thread recorded its last copy and swapped it in.
-    pub swapped: Instant,
-    /// Bytes copied from staging (row padding included).
-    pub uploaded_bytes: u64,
-    /// Frames its copies spanned.
-    pub upload_frames: u32,
-    /// Texture profile drawn.
-    pub texture_profile: Option<Profile>,
-    /// Volume profile drawn.
-    pub volume_profile: Option<Profile>,
-    /// Resident format of each placement's base colour, rigid then skinned, in placement order.
-    pub base_colour_formats: Vec<wgpu::TextureFormat>,
-    /// Each entity row's base colour product and resident format, in row order.
-    pub row_base_colours: Vec<Option<(ContentHash, wgpu::TextureFormat)>>,
-}
-
-/// Selected cooked-mesh recording mechanism for this device generation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CookedDrawPath {
-    /// Select the existing indexed path for the device.
-    Auto,
-    /// GPU meshlet cull and indirect drawing.
-    Indirect,
-    /// One core indexed draw per placement; no meshlet cull resources.
-    Direct,
-    /// GPU object-stage culling and mesh-stage drawing.
-    MeshStages,
-}
-
-impl CookedDrawPath {
-    fn resolve(self, surface: &SceneSurface<'_>) -> (Self, Option<String>) {
-        let indexed = Self::select(surface.downlevel);
-        let why = match self {
-            Self::Auto => return (indexed, None),
-            Self::Direct => return (Self::Direct, None),
-            Self::Indirect if indexed == Self::Direct => Some("device lacks indirect execution"),
-            Self::MeshStages
-                if !surface
-                    .features
-                    .contains(wgpu::Features::EXPERIMENTAL_MESH_SHADER) =>
-            {
-                Some("device did not enable mesh-stages")
-            }
-            Self::MeshStages if surface.recipe != thrum_render::capabilities::Recipe::AppleTile => {
-                Some("recipe is portable")
-            }
-            Self::Indirect | Self::MeshStages => None,
-        };
-        (indexed, why.map(str::to_owned))
-    }
-
-    /// Resolve indexed draws conservatively when the adapter facts are absent.
-    #[must_use]
-    pub fn select(flags: Option<wgpu::DownlevelFlags>) -> Self {
-        if flags.is_some_and(|flags| flags.contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION)) {
-            Self::Indirect
-        } else {
-            Self::Direct
-        }
-    }
-}
-
-/// Products bound for a placement in a submitted cooked publication.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PlacementProducts {
-    /// Content address of the cooked geometry.
-    pub mesh: ContentHash,
-    /// Content address of the base-colour texture. A [`MeshPlacement::model`] wears the materials
-    /// inside its mesh product, so this repeats [`Self::mesh`].
-    pub base_colour: ContentHash,
-    /// Content address and resolved profile of the detail normal. None uses the default slot.
-    pub detail_normal: Option<(ContentHash, Profile)>,
-    /// Content address and resolved profile of the occlusion texture. None uses the default slot.
-    pub occlusion_texture: Option<(ContentHash, Profile)>,
-}
-
-impl PlacementProducts {
-    /// The products of a model that wears its own materials.
-    pub(crate) fn of_model(mesh: ContentHash) -> Self {
-        Self {
-            mesh,
-            base_colour: mesh,
-            detail_normal: None,
-            occlusion_texture: None,
-        }
-    }
-}
-
-/// Shared observations, readable while the contribution belongs to the frame host.
-#[derive(Debug, Default)]
-pub struct CookedStats {
-    /// Animation work recorded by the latest submitted frame.
-    pub animation: AnimationStats,
-    /// What the latest submitted frame drew from [`CookedConfig::instances`].
-    pub instances: Option<InstanceStats>,
-    /// Number of individual cooked mesh structures encoded in submitted frames on this surface.
-    #[cfg(feature = "draw-probe")]
-    pub submitted_ray_builds: usize,
-    /// Distinct drawn meshes and their position, attribute and index usage, and BLAS presence.
-    #[cfg(feature = "draw-probe")]
-    pub ray_mesh_storage: Vec<(String, [wgpu::BufferUsages; 3], bool)>,
-    /// Actual bound draw commands observed at the last resident swap in a probe build.
-    #[cfg(feature = "draw-probe")]
-    pub probe_commands: Vec<String>,
-    /// Actual INDIRECT-usage buffer count and presence of cull/count/readback resources.
-    #[cfg(feature = "draw-probe")]
-    pub probe_resources: (usize, bool),
-    /// Swaps in order.
-    pub swaps: Vec<SwapRecord>,
-    /// The newest loader failures, at most 64 (the previous set stays drawn).
-    pub errors: Vec<String>,
-    /// Typed form of the newest failure that found no product for a logical name in any
-    /// profile tried; its text is also in [`Self::errors`].
-    pub unavailable: Option<thrum_asset::Unavailable>,
-    /// The profile choice of the live device generation's loader, set when it starts.
-    pub profile_choice: Option<thrum_asset::ProfileChoice>,
-    /// Device generation of each fetched generation refused because it was chosen for another
-    /// device generation or another choice (`None`: fetched with no choice). None published.
-    pub refused_choices: Vec<Option<u64>>,
-    /// Loader failures recorded since the contribution started, including any no longer in
-    /// [`Self::errors`]; a reader that remembers it can tell which entries are new.
-    pub failures: u64,
-    /// [`Self::failures`] when the first set swapped in: later ones were refused while a set drew.
-    pub failures_before_first_draw: u64,
-    /// Largest staged-copy bytes recorded in one frame.
-    pub max_frame_copy_bytes: u64,
-    /// How much of the publication on its way has been copied, 0 to 1.
-    pub arriving: Option<f32>,
-    /// Staged-copy bytes recorded in the most recent frame.
-    pub last_frame_copy_bytes: u64,
-    /// Staging bytes the current device generation holds (its chunks, filled or not).
-    pub staging_bytes: u64,
-    /// Most staging bytes held at once, never more than [`STAGING_CHUNKS`] chunks of
-    /// [`CookedConfig::upload_budget`] (at least [`COPY_UNIT`]).
-    pub staging_peak_bytes: u64,
-    /// CPU draw-range tables retained by the staged level set until uploads finish.
-    pub staged_mesh_table_bytes: u64,
-    /// Generation currently drawn.
-    pub drawn: Option<u64>,
-    /// Manifest hash from the same publication as [`Self::drawn`], committed on submission.
-    pub drawn_manifest_hash: Option<ContentHash>,
-    /// Changes on each submitted publication, including same-sized replacements.
-    pub product_serial: Option<thrum_render::device::ProductSerial>,
-    /// Submitted products in placement order (rigid, then skinned), committed with the manifest.
-    pub drawn_placements: Vec<PlacementProducts>,
-    /// Logical mip bytes of distinct detail images in the submitted placement set.
-    /// This is a subtotal, not additional to the draw's sampled texture bytes.
-    pub resident_detail_bytes: u64,
-    /// Bytes of the committed font sheet textures, including their mips.
-    pub resident_font_bytes: u64,
-    /// Device generation on which the drawn content was submitted.
-    pub drawn_device_generation: Option<u64>,
-    /// Path selected at the latest rebuild.
-    pub draw_path: Option<CookedDrawPath>,
-    /// The forward path requested for the main view.
-    pub requested_draw_path: Option<CookedDrawPath>,
-    /// Recipe used to prepare the current contribution.
-    pub recipe: Option<thrum_render::capabilities::Recipe>,
-    /// Why an explicit forward path could not be selected.
-    pub draw_fallback: Option<String>,
-    /// Mesh-stage draws in the latest submitted frame.
-    pub mesh_stage_draws: usize,
-    /// Indexed indirect draws in the latest submitted main forward pass.
-    pub indexed_indirect_draws: usize,
-    /// Indexed direct draws in the latest submitted main forward pass.
-    pub indexed_direct_draws: usize,
-    /// Latest foliage batch counts from a submitted frame, if this scene contains plants.
-    pub foliage_draws: Option<FoliageDraws>,
-    /// Optional raster witness from the current prepared foliage pipeline.
-    pub foliage_coverage: Option<FoliageCoverage>,
-    /// Whether the submitted frame dispatched the cooked compute cull.
-    pub meshlet_compute_cull: bool,
-    /// Placed mesh products excluded by device limits, with the limit that excluded them.
-    pub mesh_stage_exclusions: Vec<(String, &'static str)>,
-    /// Buffer residency of distinct drawn mesh products, including any meshlet storage.
-    pub mesh_buffer_bytes: u64,
-    /// Bytes of additional meshlet storage in distinct drawn mesh products.
-    pub mesh_stage_bytes: u64,
-    /// Logical bytes of the cooked draw resources in the submitted resident set.
-    #[cfg(feature = "draw-probe")]
-    pub draw_residency: draw_probe::DrawResidency,
-    /// Cooked draws issued by the main Sun caster contribution in the latest submission.
-    #[cfg(feature = "draw-probe")]
-    pub sun_caster_draws: Vec<usize>,
-    /// Resident position and attribute buffers with storage usage.
-    pub mesh_stage_vertex_streams: usize,
-    /// Candidate recorded by the latest encoding, including an encoding that was discarded.
-    #[cfg(feature = "draw-probe")]
-    pub recorded_material: Option<u64>,
-    /// Bits of the `cooked_simulation_seconds()` value the latest submitted frame's material
-    /// hooks read.
-    #[cfg(feature = "draw-probe")]
-    pub submitted_clock_bits: u32,
-    /// Slot index and resolved cooked draw path for each view with meshes in the
-    /// most recent submitted frame. A slot can use Direct while the main uses Indirect.
-    pub secondary_draw_paths: Vec<(usize, CookedDrawPath)>,
-    /// Meshlets the GPU cull kept and the meshlets placed, from a recent frame. None on the direct path.
-    pub visible_meshlets: Option<(u32, u32)>,
-    /// Newest generation the loader has staged (drawn or still uploading).
-    pub staged: Option<u64>,
-    /// Latest fully queued mapped-store upload, as (queued generation, drawn base generation).
-    #[cfg(feature = "staging-probe")]
-    pub filled_staging: Option<(u64, Option<u64>)>,
-    /// Frames this contribution recorded into, submitted or not.
-    pub recorded_frames: u64,
-    /// Publication whose last copy this frame recorded, before submission or discard.
-    pub recorded_last_copy: Option<u64>,
-    /// Recorded frames whose encoder was submitted.
-    pub submitted_frames: u64,
-    /// Whether the most recent submitted frame drew its meshes with valid motion history
-    /// (`false` on a new set's first frame, after a rebuild or a view history reset).
-    pub last_frame_history: Option<bool>,
-    /// Primary draw selections from the last successful submission.
-    pub mesh_lods: Vec<MeshLodSample>,
-    /// The ground selection the last successful submission drew, which ground readers pin.
-    /// A discarded frame leaves it unchanged.
-    pub ground_selection: Option<Arc<ground::GroundSelection>>,
-    /// Rigid placements and selected surface levels the latest submitted frame drew in the main
-    /// view. Placements outside the view still cast Sun shadows and draw in secondary views.
-    pub submitted_rigid_meshes: usize,
-    /// Rigid placements and selected surface levels the latest submitted frame left out of the
-    /// main view because their placed bounds miss it.
-    pub culled_rigid_meshes: usize,
-    /// Triangles of [`Self::submitted_rigid_meshes`], before any meshlet culling.
-    pub submitted_rigid_triangles: u64,
-    /// Meshlet cull dispatches the latest submitted frame recorded for the main view. Secondary
-    /// view culls are not included.
-    pub main_meshlet_cull_dispatches: usize,
-    /// Bytes of level-specific instance history records written for the last submitted frame.
-    pub mesh_lod_history_upload_bytes: u64,
-    /// Logical material, instance and texture bytes in the preloaded direct-level set.
-    pub mesh_lod_material_bytes: u64,
-}
-
-/// Record the ground selection a submission accepted for ground readers.
-fn publish_ground(stats: &Mutex<CookedStats>, accepted: Option<Arc<ground::GroundSelection>>) {
-    if let Ok(mut stats) = stats.lock() {
-        stats.ground_selection = accepted;
-    }
-}
-
 /// Loader thread and channels for one device generation.
 struct Live {
-    residency: load::Residency,
+    residency: load::residency::Residency,
     #[cfg(feature = "draw-probe")]
     sun_caster_draws: std::cell::RefCell<Vec<usize>>,
     generation: u64,
@@ -791,10 +169,10 @@ struct Live {
     #[cfg(feature = "fault-probe")]
     retired_loaders: Option<Sender<JoinHandle<()>>>,
     /// Remote feed prepared on the render thread, instead of a loader thread.
-    remote: Option<load::Remote>,
+    remote: Option<load::remote::Remote>,
     /// Newest staged set not yet taken by the render thread.
     mailbox: Arc<load::Mailbox>,
-    resident_tx: Sender<Arc<load::ResidentSet>>,
+    resident_tx: Sender<Arc<load::resident::ResidentSet>>,
     programs: thrum_render::device::PipelineResidency,
     pipelines: Option<Solid<draw::Pipelines>>,
     secondary_views: Vec<thrum_render::contribution::SecondaryViewFrame>,
@@ -809,7 +187,7 @@ struct Live {
     skin_secondary_shadow_draws: std::cell::Cell<usize>,
     secondary_count: usize,
     pending: Option<Pending>,
-    current: Option<(Arc<load::ResidentSet>, Option<Solid<draw::Bound>>)>,
+    current: Option<(Arc<load::resident::ResidentSet>, Option<Solid<draw::Bound>>)>,
     readback: Option<Readback>,
     /// What this frame's encoder recorded, committed only by `submitted`.
     tentative: Option<Tentative>,
@@ -881,10 +259,6 @@ struct Readback {
     /// swap is paired with the set it counted.
     total: u32,
 }
-
-const IDLE: u8 = 0;
-const MAPPING: u8 = 1;
-const MAPPED: u8 = 2;
 
 impl Readback {
     fn new(device: &wgpu::Device) -> Self {
@@ -964,7 +338,7 @@ impl Live {
     fn install_set(
         &mut self,
         config: &CookedConfig,
-        set: Arc<load::ResidentSet>,
+        set: Arc<load::resident::ResidentSet>,
         bound: Option<Solid<draw::Bound>>,
     ) {
         if let Some(rows) = &config.rows
@@ -1071,17 +445,15 @@ impl Live {
             .stage_foliage(bound, &frame, encoder, reference_px);
     }
 
-    /// The material replacement this frame draws instead of the accepted mesh pipeline.
+    /// Stage the copies and skins once all the cameras of this picture are known.
     fn sample_skins(&mut self, frame: &ContributionFrame) {
         self.animation = self.drawn().map_or_else(AnimationStats::default, |bound| {
-            if let Some(instances) = &bound.instances {
-                instances.upload(self.draw_pipelines(), frame, &self.secondary_views);
-            }
             self.draw_pipelines()
-                .sample_skins(bound, frame, &self.secondary_views)
+                .sample_instances_and_skins(bound, frame, &self.secondary_views)
         });
     }
 
+    /// The material replacement this frame draws instead of the accepted mesh pipeline.
     fn mesh_override(&self) -> Option<&material::MeshPipelines> {
         self.tentative
             .filter(|tentative| tentative.material)
@@ -1103,7 +475,7 @@ struct PreparedCooked {
     programs: thrum_render::device::PipelineResidency,
     pipelines: Solid<draw::Pipelines>,
     readback: Option<Readback>,
-    current: Option<(Arc<load::ResidentSet>, Solid<draw::Bound>)>,
+    current: Option<(Arc<load::resident::ResidentSet>, Solid<draw::Bound>)>,
     loader: Option<load::Loader>,
     reuse_live: bool,
     retiring_rays: bool,
@@ -1180,7 +552,7 @@ pub(crate) fn foliage_tier_sources(
 
 /// Refuse a foliage detail scale, crossover, dispersion or crown reference the tiers cannot use.
 fn check_foliage_tiers(config: &CookedConfig) -> Result<(), PlacementError> {
-    let scale = config.foliage_detail_scale;
+    let scale = config.foliage_detail_scale();
     let name = |index: usize| {
         config.meshes.get(index).map_or_else(
             || {
@@ -1268,7 +640,7 @@ impl CookedAssets {
                     || batch
                         .instances
                         .iter()
-                        .any(|plant| plant.placement().check(index).is_err())
+                        .any(|plant| MeshPlacement::for_plant(plant).check(index).is_err())
                 {
                     return Err(PlacementError {
                         index,
@@ -1295,10 +667,11 @@ impl CookedAssets {
                 || batch.instances.len() > 65_536
                 || !x.hypot(z).is_finite()
                 || x.hypot(z) > MAX_WIND_SPEED_MPS
-                || batch
-                    .instances
-                    .iter()
-                    .any(|plant| plant.placement().check(impostor_index).is_err())
+                || batch.instances.iter().any(|plant| {
+                    MeshPlacement::for_plant(plant)
+                        .check(impostor_index)
+                        .is_err()
+                })
             {
                 return Err(PlacementError {
                     index: config.meshes.len() + impostor_index,
@@ -1321,7 +694,7 @@ impl CookedAssets {
             placement.geometry.check(config.meshes.len() + index)?;
         }
         check_foliage_tiers(&config)?;
-        let config_scale = config.foliage_detail_scale;
+        let config_scale = config.foliage_detail_scale();
         if !config.mesh_lods.is_empty() {
             let mut used = vec![false; config.meshes.len()];
             let layout = ground::valid_layout(&config.mesh_lods, &config.ground_layout);
@@ -1491,10 +864,11 @@ impl CookedAssets {
         let posting = Arc::clone(&mailbox);
         let (resident_tx, resident_rx) = channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let residency = load::Residency::new(pool, &loader);
-        let confirmed = current
-            .as_ref()
-            .map_or_else(|| residency.start(), |(set, _)| load::Loader::confirm(set));
+        let residency = load::residency::Residency::new(pool, &loader);
+        let confirmed = current.as_ref().map_or_else(
+            || residency.start(),
+            |(set, _)| load::resident::Confirmed::for_set(set),
+        );
         let mut remote = None;
         let handle = match &self.config.source {
             #[cfg(target_arch = "wasm32")]
@@ -1530,7 +904,12 @@ impl CookedAssets {
                     .drawn_restore
                     .as_ref()
                     .and_then(|(_, source)| source.clone());
-                remote = Some(load::Remote::new(loader, feed.clone(), confirmed, retained));
+                remote = Some(load::remote::Remote::new(
+                    loader,
+                    feed.clone(),
+                    confirmed,
+                    retained,
+                ));
                 None
             }
         };
@@ -1545,7 +924,7 @@ impl CookedAssets {
             stats: Arc::clone(&self.stats),
             loader: handle,
             #[cfg(feature = "fault-probe")]
-            retired_loaders: self.config.retired_loaders.clone(),
+            retired_loaders: self.config.retired_loaders(),
             remote,
             mailbox,
             resident_tx,
@@ -1816,7 +1195,7 @@ impl CookedAssets {
                 live.readback.as_ref().map(|readback| &readback.buffer),
             );
             if retiring_rays {
-                set.report_mesh_storage(&self.config, &mut stats);
+                set.report_mesh_storage(&self.config.held(&set.demand.models).0, &mut stats);
             }
         }
     }
@@ -1828,14 +1207,17 @@ impl CookedAssets {
     }
 }
 
-fn font_stamp(set: &load::ResidentSet) -> Option<thrum_render::sprite::PaintStamp> {
+fn font_stamp(set: &load::resident::ResidentSet) -> Option<thrum_render::sprite::PaintStamp> {
     (set.demand.font_scale != 0).then_some(thrum_render::sprite::PaintStamp {
         head: set.head,
         scale: set.demand.font_scale,
     })
 }
 
-fn font_candidate(requests: &[LeaseRequest], set: &load::ResidentSet) -> Option<FontCandidate> {
+fn font_candidate(
+    requests: &[LeaseRequest],
+    set: &load::resident::ResidentSet,
+) -> Option<FontCandidate> {
     Some(FontCandidate {
         stamp: font_stamp(set)?,
         sheets: requests
@@ -1861,7 +1243,7 @@ fn font_candidate(requests: &[LeaseRequest], set: &load::ResidentSet) -> Option<
 fn offer_leases(
     lease: &ProductLease,
     requests: &[LeaseRequest],
-    set: &load::ResidentSet,
+    set: &load::resident::ResidentSet,
     device_generation: u64,
 ) {
     let products = set
@@ -1922,7 +1304,7 @@ impl CookedAssets {
 /// resident product. A publication retires every camera's previous LOD.
 #[derive(Default)]
 pub struct CookedView {
-    product: std::sync::Weak<load::ResidentSet>,
+    product: std::sync::Weak<load::resident::ResidentSet>,
     bound: Option<Solid<draw::Bound>>,
     secondary: Vec<thrum_render::contribution::SecondaryViewFrame>,
 }
@@ -1935,7 +1317,10 @@ impl thrum_render::contribution::RenderFeature for CookedAssets {
             live.pending.is_none()
                 && live.tentative.is_none()
                 && live.mailbox.settled()
-                && live.remote.as_ref().is_none_or(load::Remote::settled)
+                && live
+                    .remote
+                    .as_ref()
+                    .is_none_or(load::remote::Remote::settled)
                 && self.material.settled()
         })
     }
@@ -2013,7 +1398,7 @@ impl thrum_render::contribution::FeatureDraw for CookedAssets {
                 .set(live.skin_main_draws.get() + skin_draws);
             if let Some(copies) = &bound.instances {
                 let dry = live.draw_pipelines().draws_dry();
-                copies.draw(instances::Camera::Main { dry }, pass);
+                copies.draw(instances::stage::Camera::Main { dry }, pass);
             }
             live.draw_pipelines().end_scene_pass(bound, pass);
         }
@@ -2094,7 +1479,7 @@ impl thrum_render::contribution::FeatureShadows for CookedAssets {
                 skin.draw_receiver(&bound.skins, pass);
             }
             if let Some(copies) = &bound.instances {
-                copies.draw(instances::Camera::Receiver, pass);
+                copies.draw(instances::stage::Camera::Receiver, pass);
             }
             live.draw_pipelines().end_scene_pass(bound, pass);
         }
@@ -2105,7 +1490,7 @@ impl thrum_render::contribution::FeatureShadows for CookedAssets {
         bound
             .skins
             .iter()
-            .filter_map(|skin| skin.caster.get())
+            .filter_map(skin::draw::Instance::caster_bounds)
             .chain(
                 bound
                     .instances
@@ -2138,7 +1523,12 @@ impl thrum_render::contribution::FeatureShadows for CookedAssets {
         let Some(bound) = self.live.as_ref().and_then(Live::drawn) else {
             return;
         };
-        boxes.extend(bound.skins.iter().filter_map(|skin| skin.caster.get()));
+        boxes.extend(
+            bound
+                .skins
+                .iter()
+                .filter_map(skin::draw::Instance::caster_bounds),
+        );
         if let Some(copies) = &bound.instances {
             copies.casters_beyond_rays(boxes);
         }
@@ -2222,7 +1612,7 @@ impl thrum_render::contribution::FeatureCameras for CookedAssets {
                     .set(live.skin_secondary_draws.get() + draws);
             }
             if let Some(copies) = &bound.instances {
-                copies.draw(instances::Camera::Secondary(index), pass);
+                copies.draw(instances::stage::Camera::Secondary(index), pass);
             }
             live.draw_pipelines().end_view_pass(bound, pass, index);
         }
@@ -2468,7 +1858,7 @@ impl FeatureEntry for CookedAssets {
                     frames: 0,
                     bound: None,
                 });
-            if !self.config.font_leases.is_empty() {
+            if self.config.has_fonts() {
                 self.lease.prepare_font(
                     live.pending
                         .as_ref()
@@ -2518,7 +1908,7 @@ impl FeatureEntry for CookedAssets {
             live.pending = None;
         }
         if let Some(pending) = live.pending.as_ref()
-            && !self.config.font_leases.is_empty()
+            && self.config.has_fonts()
         {
             let stamp = font_stamp(&pending.set.set);
             let refusal = self.lease.font_refusal(stamp);
@@ -2829,7 +2219,7 @@ impl FeatureEntry for CookedAssets {
                         live.readback.as_ref().map(|readback| &readback.buffer),
                     );
                 }
-                set.report_mesh_storage(&self.config, &mut stats);
+                set.report_mesh_storage(&self.config.held(&set.demand.models).0, &mut stats);
                 if !self.config.mesh_lods.is_empty()
                     && let Some(bound) = &pending.bound
                 {

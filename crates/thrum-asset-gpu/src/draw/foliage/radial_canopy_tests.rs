@@ -8,8 +8,8 @@
 use glam::{Mat4, Vec3};
 use thrum_render::contribution::ShadowBounds;
 
-use super::Caster;
-use super::impostor::impostor_role;
+use super::select::Caster;
+use super::select::impostor_role;
 use super::select::test_select::{BandedPlants, PlantHistory};
 use super::select::{CasterVolume, StageView, TierFrame, sun_pass_runs};
 use super::tier_fixture::{Ladder, geometry, impostor};
@@ -169,7 +169,7 @@ impl Stand {
         i: usize,
         was_active: bool,
         coarse: bool,
-    ) -> super::impostor::ImpostorRole {
+    ) -> super::select::ImpostorRole {
         let plant = self.ladder.tiers[2 * 3 + IMPOSTOR][i];
         let (px, cover) = v.tiers.cover_and_px(plant, was_active);
         impostor_role((!px.is_nan()).then_some(cover), true, coarse).expect("valid size")

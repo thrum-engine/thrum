@@ -4,11 +4,10 @@
 //! blocks of ground that they stand on or over, once for as long as the level stays as it is.
 use std::{collections::BTreeMap, sync::Arc};
 
-use crate::{
-    feed::{Piece, PieceShape, Walker},
-    gpu::Kit,
-    grass::WALKS,
-};
+use crate::feed::{Piece, PieceShape, Walker};
+
+/// Stretches of walkers' ways that part the grass in one picture.
+pub(crate) const WALKS: usize = 64;
 
 /// How far from a piece the nearest blade stands, in metres.
 const CLEAR: f32 = 0.06;
@@ -71,10 +70,10 @@ pub(crate) struct Among {
 }
 
 impl Among {
-    pub(crate) fn new(kit: &Kit) -> Self {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         use wgpu::BufferUsages as U;
         Self {
-            buffer: kit.device.create_buffer(&wgpu::BufferDescriptor {
+            buffer: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("grass walks and pieces"),
                 size: (AHEAD + size_of::<Row>() as u64).next_power_of_two(),
                 usage: U::STORAGE | U::COPY_DST,
@@ -93,7 +92,8 @@ impl Among {
     /// buffer grew, and has to be bound.
     pub(crate) fn follow(
         &mut self,
-        kit: &Kit,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
         pieces: &Arc<[Piece]>,
         origin: [f32; 2],
         block: f32,
@@ -109,15 +109,14 @@ impl Among {
         let (rows, on) = listed(pieces, origin, block, size);
         self.on = on;
         let bytes: &[u8] = bytemuck::cast_slice(&rows);
-        let grew = crate::gpu::grow(kit, &mut self.buffer, AHEAD + bytes.len() as u64);
-        kit.queue.write_buffer(&self.buffer, AHEAD, bytes);
+        let grew = crate::bindings::grow(device, &mut self.buffer, AHEAD + bytes.len() as u64);
+        queue.write_buffer(&self.buffer, AHEAD, bytes);
         grew
     }
 
     /// Part the grass round these.
-    pub(crate) fn part(&self, kit: &Kit, walks: &[Walker]) {
-        kit.queue
-            .write_buffer(&self.buffer, 0, bytemuck::cast_slice(walks));
+    pub(crate) fn part(&self, queue: &wgpu::Queue, walks: &[Walker]) {
+        queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(walks));
     }
 
     /// The first of the pieces on a block, and how many there are.
@@ -296,8 +295,8 @@ mod tests {
                 label: Some("cut blades"),
                 layout: &program.get_bind_group_layout(0),
                 entries: &[
-                    crate::gpu::bound(0, uniform.as_entire_binding()),
-                    crate::gpu::bound(1, found.as_entire_binding()),
+                    crate::bindings::bound(0, uniform.as_entire_binding()),
+                    crate::bindings::bound(1, found.as_entire_binding()),
                 ],
             });
             let mut encoder =

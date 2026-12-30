@@ -1,4 +1,5 @@
-use super::*;
+use super::programs::{FRAME, source};
+use thrum_render::hook::SurfaceShader;
 use thrum_render::hook::is_taken;
 
 const PLAIN: &str = "fn shade_surface(sample: SurfaceSample) -> Surface { return sample.surface; }";

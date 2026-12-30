@@ -2,7 +2,36 @@
 
 use std::collections::BTreeMap;
 
-use crate::FoliageInstance;
+/// A stable planting with its origin at the root, in world metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FoliageInstance {
+    /// Stable identity used for the wind phase, independent of placement order.
+    pub id: u64,
+    /// Root position in world metres.
+    pub root: [f32; 3],
+    /// Positive uniform scale.
+    pub scale: f32,
+    /// Clockwise turn about vertical, seen from above.
+    pub yaw_degrees: f32,
+}
+
+/// One material and representation shared by the plants in a cooked mesh placement.
+/// Callers group these by spatial cell when a stand spans a large area.
+///
+/// Foliage batches do not support [`crate::MeshPlacement::detail_normal`] (even at zero relief
+/// strength); remove the `detail_normal` binding from batch placements, while keeping it on
+/// rigid placements in the same [`crate::CookedConfig`].
+#[derive(Clone, Debug)]
+pub struct FoliageBatch {
+    /// Manifest name of the paired linear texture. At UV0, R is stem motion and G is tip motion.
+    pub wind_mask: String,
+    /// Fixture's held crosswind along world X and Z in metres per second (maximum 12 m/s).
+    pub wind: [f32; 2],
+    /// Reject alpha below 0.5 in both colour and Sun depth.
+    pub cutout: bool,
+    /// Rooted plants sharing the mesh, material and wind mask.
+    pub instances: Vec<FoliageInstance>,
+}
 
 /// Maximum admitted horizontal wind speed in metres per second.
 pub const MAX_WIND_SPEED_MPS: f32 = 12.0;

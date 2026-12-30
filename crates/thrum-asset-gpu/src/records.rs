@@ -1,6 +1,13 @@
 //! Whole host records written by cooked drawing, with their shader sources for ABI reflection.
 use bytemuck::{Pod, Zeroable};
 
+pub(crate) const CULL_BYTES: usize = size_of::<Cull>();
+pub(crate) const VOLUME_BYTES: usize = size_of::<CookedVolume>();
+pub(crate) const DRAW_ARGS_BYTES: u64 = 20;
+
+/// Model matrix and history flag of one placement.
+pub(crate) const INSTANCE_BYTES: u64 = size_of::<Instance>() as u64;
+
 /// Meshlet cull inputs, column-major matrices.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]

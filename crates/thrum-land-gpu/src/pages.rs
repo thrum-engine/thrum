@@ -6,9 +6,15 @@ use thrum_render::contribution::ShadowBounds;
 
 use crate::{
     casts::Lying,
-    maker::Want,
     select::{Cone, Eye, PATCH, Patch, RING, Selection, select},
 };
+
+/// A page to make: which, and how many texels a cell its picture has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Want {
+    pub(crate) key: PageKey,
+    pub(crate) density: i32,
+}
 
 /// Texels a cell in a page that is painted whole.
 pub(crate) const SHARP: i32 = 4;

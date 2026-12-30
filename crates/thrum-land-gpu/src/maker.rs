@@ -1,15 +1,7 @@
 //! Makes pages beside the picture: on a few threads, or a little in each frame where a page of the
 //! web has one thread.
-use std::sync::Arc;
-
-use thrum_land::{Land, Page, PageKey, spread};
-
-/// A page to make: which, and how many texels a cell its picture has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Want {
-    pub(crate) key: PageKey,
-    pub(crate) density: i32,
-}
+use crate::pages::Want;
+use thrum_land::{Land, Page, spread};
 
 /// Make pages and wait for them.
 pub(crate) fn make_all(
@@ -32,7 +24,9 @@ mod threads {
         thread::JoinHandle,
     };
 
-    use super::{Arc, Land, Page, Want};
+    use crate::pages::Want;
+    use std::sync::Arc;
+    use thrum_land::{Land, Page};
 
     #[derive(Default)]
     struct Orders {
@@ -156,7 +150,9 @@ mod inline {
     use thrum_land::PageWork;
     use web_time::{Duration, Instant};
 
-    use super::{Arc, Land, Page, Want};
+    use crate::pages::Want;
+    use std::sync::Arc;
+    use thrum_land::{Land, Page};
 
     /// How long a frame may be held up for.
     const BUDGET: Duration = Duration::from_millis(3);
@@ -220,7 +216,8 @@ mod inline {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use thrum_land::{Heights, Number, Soil};
+    use std::sync::Arc;
+    use thrum_land::{Heights, Number, PageKey, Soil};
 
     use super::*;
 

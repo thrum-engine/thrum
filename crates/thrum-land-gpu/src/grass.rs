@@ -23,9 +23,9 @@ use thrum_render::{
 };
 
 use crate::{
-    among::Among,
+    among::{Among, WALKS},
+    bindings::{bound, buffer, group, sampler, texture},
     feed::{Air, GrassLook, Piece, Walker},
-    gpu::{Kit, bound, buffer, group, sampler, texture},
     pages::Square,
 };
 
@@ -48,8 +48,6 @@ const RINGS: u32 = 64;
 const TALLY: usize = 64 + 3 * 4 * RINGS as usize;
 /// Bytes one blade takes: `GrassBlade` of `grass.wgsl`.
 const BLADE: u64 = 40;
-/// Stretches of walkers' ways that part the grass in one picture.
-pub(crate) const WALKS: usize = 64;
 /// How tall the tallest blade is, by how tall its soil says that the grass is.
 const TALLEST: f32 = 1.9;
 /// How far from its place in a tile a blade may crowd to its tuft, in metres.
@@ -474,10 +472,10 @@ impl History {
 }
 
 impl Grass {
-    pub(crate) fn new(kit: &Kit) -> Self {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         use wgpu::BufferUsages as U;
         let buffer = |label, size, usage| {
-            kit.device.create_buffer(&wgpu::BufferDescriptor {
+            device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
                 size,
                 usage: usage | U::COPY_DST,
@@ -492,7 +490,7 @@ impl Grass {
                 size_of::<Block>() as u64 * 1_024,
                 U::STORAGE,
             ),
-            among: Among::new(kit),
+            among: Among::new(device),
             jobs: buffer("grass jobs", 16, U::STORAGE | U::INDIRECT),
             bunches: buffer("grass bunches", u64::from(BUNCHES) * BUNCH, U::STORAGE),
             tally: buffer("grass tally", TALLY as u64, U::STORAGE),
@@ -517,10 +515,9 @@ impl Grass {
     }
 
     /// Bind other buffers of the ground.
-    pub(crate) fn bind(&mut self, kit: &Kit, under: &Under<'_>) {
-        let growers = &kit.growers;
+    pub(crate) fn bind(&mut self, device: &wgpu::Device, growers: &Growers, under: &Under<'_>) {
         let group = |label, layout, entries: &[wgpu::BindGroupEntry<'_>]| {
-            kit.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
                 layout,
                 entries,
@@ -581,7 +578,12 @@ impl Grass {
     }
 
     /// Write what a picture looks for grass on. It is true where a buffer grew, and has to be bound.
-    pub(crate) fn write(&mut self, kit: &Kit, field: &Field<'_>) -> bool {
+    pub(crate) fn write(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        field: &Field<'_>,
+    ) -> bool {
         let frame = field.frame;
         // A tile is about a metre, and a power of two of the ground's cells or of a cell's parts.
         let cells = field.cell.recip().log2().round().exp2().min(2.0);
@@ -612,7 +614,8 @@ impl Grass {
         self.blooms = field.blooms;
         self.blows = Blows::from(field.air);
         let mut grew = self.among.follow(
-            kit,
+            device,
+            queue,
             field.pieces,
             field.origin,
             side * whole(BLOCK),
@@ -659,13 +662,12 @@ impl Grass {
             wider: written.wider,
             padding: 0.0,
         };
-        let queue = &kit.queue;
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&written));
-        self.among.part(kit, walks);
+        self.among.part(queue, walks);
         queue.write_buffer(&self.jobs, 0, bytemuck::cast_slice(&[0_u32, 1, 1, 0]));
         queue.write_buffer(&self.tally, 0, &[0; TALLY]);
         let bytes: &[u8] = bytemuck::cast_slice(&blocks);
-        grew |= crate::gpu::grow(kit, &mut self.blocks, bytes.len() as u64);
+        grew |= crate::bindings::grow(device, &mut self.blocks, bytes.len() as u64);
         queue.write_buffer(&self.blocks, 0, bytes);
         grew || self.groups.is_none()
     }
@@ -674,11 +676,10 @@ impl Grass {
         self.count > 0
     }
 
-    pub(crate) fn encode(&self, kit: &Kit, pass: &mut wgpu::ComputePass<'_>) {
+    pub(crate) fn encode(&self, growers: &Growers, pass: &mut wgpu::ComputePass<'_>) {
         let Some(groups) = self.groups.as_ref().filter(|_| self.count > 0) else {
             return;
         };
-        let growers = &kit.growers;
         pass.set_bind_group(0, &groups.frame, &[]);
         pass.set_bind_group(1, &groups.ground, &[]);
         pass.set_bind_group(2, &groups.tiles, &[]);

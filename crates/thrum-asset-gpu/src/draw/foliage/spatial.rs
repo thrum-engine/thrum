@@ -35,7 +35,7 @@ impl PreparedPlant {
         rest_box: Option<ShadowBounds>,
     ) -> Self {
         Self {
-            model: plant.placement().transform,
+            model: crate::MeshPlacement::for_plant(plant).transform,
             phase: plant_phase(plant.id),
             colour: WHITE,
             scale: plant.scale,
@@ -52,7 +52,7 @@ impl PreparedPlant {
         rest_box: ShadowBounds,
     ) -> Self {
         Self {
-            model: plant.placement().transform,
+            model: crate::MeshPlacement::for_plant(plant).transform,
             phase: plant_phase(plant.id),
             colour: WHITE,
             scale: plant.scale,

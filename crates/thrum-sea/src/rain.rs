@@ -15,7 +15,7 @@ const TILES_PER_PATCH: usize = (TILES * TILES) as usize;
 const HEADS: usize = 3 * TILES_PER_PATCH + 1;
 pub(super) const LAYERS: u32 = 6;
 /// First of the three rain field and moment pairs in the ambient cascade array.
-pub const FIRST_LAYER: u32 = super::filtered::CASCADE_PLANES;
+pub const FIRST_LAYER: u32 = crate::layout::CASCADE_PLANES;
 /// Total layers of the cascade array with rain enabled.
 pub const SHARED_LAYERS: u32 = FIRST_LAYER + LAYERS;
 /// Base mip of the wind cascades when they share the larger rain array.

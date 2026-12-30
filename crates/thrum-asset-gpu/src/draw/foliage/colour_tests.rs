@@ -13,13 +13,14 @@ use crate::foliage::{
     PlantColours, RadialView, WHITE, foliage_cull_volume,
 };
 
-use super::impostor::{ImpostorInstanceGpu, impostor_rest_box};
+use super::forward::{BATCH_MATERIAL, forward_source};
+use super::impostor::impostor_rest_box;
+use super::records::{ImpostorInstanceGpu, Instance};
 use super::select::{StageView, TierFrame};
 use super::spatial::PreparedPlant;
 use super::stage_state::{GeometryStageState, ImpostorStageState};
 use super::staging_tests::{EXTENT, camera_vp, plant_box, test_crown_table};
 use super::tier_fixture::{Ladder, geometry, impostor};
-use super::{BATCH_MATERIAL, Instance, forward_source};
 
 /// One staged plant: its root's X, its instance colour and its phase bits.
 type Staged = (f32, u32, u32);

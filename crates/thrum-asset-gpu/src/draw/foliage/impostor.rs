@@ -13,31 +13,20 @@ use thrum_render::{
     },
 };
 
-use super::History;
-use crate::draw::{Pipelines as CookedPipelines, caster_depth};
+use super::records::{History, IMPOSTOR_CUTOFF, ImpostorInstanceGpu};
+use super::select::{ImpostorCaster, caster_runs, geometry_casts};
+use crate::draw::bindings::MaterialBindings;
+use crate::draw::shadow::caster_depth;
 use crate::foliage::{
-    Cover, CrownImpostorBatch, CrownViewTable, FoliageInstance, FoliageViewDraws, MAX_CROWN_VIEWS,
+    CrownImpostorBatch, CrownViewTable, FoliageInstance, FoliageViewDraws, MAX_CROWN_VIEWS,
     PlantColours, PlantTier, TierIndex, wind_displacement_bound,
 };
 
 pub(super) const IMPOSTOR_WGSL: &str = include_str!("impostor.wgsl");
 pub(super) const IMPOSTOR_SECONDARY_WGSL: &str = include_str!("impostor_secondary.wgsl");
 const IMPOSTOR_SHADOW_WGSL: &str = include_str!("impostor_shadow.wgsl");
-const ALPHA_CUTOFF: f32 = 0.5;
 /// The billboard's half-width as a multiple of the crown's half extent (`impostor*.wgsl`).
 const BILLBOARD_RADIUS: f32 = 1.35;
-
-/// A tier's coverage interval as two unorm16 halves of one word: `lo` low, `hi` high, as WGSL's
-/// `unpack2x16unorm` reads it.
-fn pack_cover(cover: Cover) -> u32 {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "clamped to the unorm16 range before rounding"
-    )]
-    let unorm = |v: f32| (v.clamp(0.0, 1.0) * 65535.0).round() as u32;
-    unorm(cover.lo) | (unorm(cover.hi) << 16)
-}
 
 /// World box enclosing an impostor's billboard in every view and light direction at rest: the
 /// yaw-rotated, scaled pivot with the camera-facing quad's corner reach `√2 × 1.35 × half
@@ -47,7 +36,7 @@ pub(in crate::draw) fn impostor_rest_box(
     pivot: [f32; 3],
     half_extent: f32,
 ) -> Option<ShadowBounds> {
-    let model = Mat4::from_cols_array_2d(&plant.placement().transform);
+    let model = Mat4::from_cols_array_2d(&crate::MeshPlacement::for_plant(plant).transform);
     let c = model.transform_point3(Vec3::from_array(pivot));
     let r = std::f32::consts::SQRT_2 * BILLBOARD_RADIUS * half_extent * plant.scale;
     ShadowBounds::new(
@@ -74,49 +63,6 @@ struct ImpostorTableGpu {
     current_wind: [f32; 4],
     previous_wind: [f32; 4],
     views: [ImpostorViewEntryGpu; MAX_CROWN_VIEWS],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub(in crate::draw) struct ImpostorInstanceGpu {
-    pub(in crate::draw) model0: [f32; 4],
-    pub(in crate::draw) model1: [f32; 4],
-    pub(in crate::draw) model2: [f32; 4],
-    pub(in crate::draw) model3: [f32; 4],
-    pub(in crate::draw) phase_flags: [f32; 4],
-    pub(in crate::draw) view_indices: [u32; 4],
-    /// Three view weights, then the planting's packed 24-bit colour as a whole number, which
-    /// `f32` holds exactly.
-    pub(in crate::draw) view_weights: [f32; 4],
-}
-
-impl ImpostorInstanceGpu {
-    pub(in crate::draw) fn from_prepared(
-        plant: &super::spatial::PreparedPlant,
-        tri: [u32; 3],
-        weights: [f32; 3],
-        history_valid: bool,
-        cover: Cover,
-    ) -> Self {
-        Self {
-            model0: plant.model[0],
-            model1: plant.model[1],
-            model2: plant.model[2],
-            model3: plant.model[3],
-            phase_flags: [
-                plant.phase,
-                f32::from(u8::from(history_valid)),
-                ALPHA_CUTOFF,
-                plant.scale,
-            ],
-            view_indices: [tri[0], tri[1], tri[2], pack_cover(cover)],
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "a 24-bit colour is exact in f32"
-            )]
-            view_weights: [weights[0], weights[1], weights[2], plant.colour as f32],
-        }
-    }
 }
 
 const INSTANCE_STRIDE: u64 = size_of::<ImpostorInstanceGpu>() as u64;
@@ -334,7 +280,7 @@ impl ImpostorPipelines {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("crown impostor Sun caster"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{}\n{IMPOSTOR_SHADOW_WGSL}", super::DISSOLVE).into(),
+                format!("{}\n{IMPOSTOR_SHADOW_WGSL}", super::forward::DISSOLVE).into(),
             ),
         });
         [false, true].map(|dissolve| {
@@ -351,7 +297,7 @@ impl ImpostorPipelines {
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     buffers: &instance_layout(),
                 },
-                primitive: crate::draw::caster_primitive(&surface),
+                primitive: crate::draw::shadow::caster_primitive(&surface),
                 depth_stencil: Some(caster_depth(&surface)),
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
@@ -371,7 +317,7 @@ impl ImpostorPipelines {
 
     pub(in crate::draw) fn bind(
         &self,
-        cooked: &CookedPipelines,
+        cooked: &MaterialBindings,
         batch: &CrownImpostorBatch,
         colour_view: &wgpu::TextureView,
         data_view: &wgpu::TextureView,
@@ -548,17 +494,16 @@ impl ImpostorPipelines {
         let stage = batch.stage.borrow();
         let casters = &stage.shadow_boxes;
         let runs = [false, true].map(|dissolving| {
-            super::caster_runs(casters, count, |caster: ImpostorCaster| {
+            caster_runs(casters, count, |caster: ImpostorCaster| {
                 let drawn = main.map_or(!caster.coarse, |cascade| {
                     caster.caster.reaches(cascade)
-                        && (!caster.coarse
-                            || !super::geometry_casts(caster.caster.crown_m, cascade))
+                        && (!caster.coarse || !geometry_casts(caster.caster.crown_m, cascade))
                 });
                 let geometry_here = caster.partner
                     && !caster.coarse
                     && main.is_none_or(|cascade| {
                         !batch.coarse_for_geometry.get()
-                            || super::geometry_casts(caster.caster.crown_m, cascade)
+                            || geometry_casts(caster.caster.crown_m, cascade)
                     });
                 drawn && geometry_here == dissolving
             })
@@ -578,7 +523,7 @@ impl ImpostorPipelines {
                     (c.coarse || c.partner)
                         && c.caster.reaches(cascade)
                         && (!batch.coarse_for_geometry.get()
-                            || super::geometry_casts(c.caster.crown_m, cascade))
+                            || geometry_casts(c.caster.crown_m, cascade))
                 })
                 .count();
             batch
@@ -605,67 +550,6 @@ impl ImpostorPipelines {
         }
         self.sun_draws.set(self.sun_draws.get() + 1);
         true
-    }
-}
-
-/// One staged impostor Sun caster.
-#[derive(Clone, Copy)]
-pub(in crate::draw) struct ImpostorCaster {
-    pub(in crate::draw) caster: super::Caster,
-    /// Stands in for a geometry-band crown in the coarse Sun layers only.
-    pub(in crate::draw) coarse: bool,
-    /// A shadow-casting geometry tier of the plant dissolves with this impostor.
-    pub(in crate::draw) partner: bool,
-}
-
-/// What an impostor batch does with one plant in one main-view frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::draw) struct ImpostorRole {
-    /// The impostor tier admitted the plant: its retained hysteresis, in view or not.
-    pub(in crate::draw) admitted: bool,
-    /// Staged as a Sun caster.
-    pub(in crate::draw) casts: bool,
-    /// Cast only in the coarse Sun layers, standing in for a paired geometry crown above the band.
-    pub(in crate::draw) coarse: bool,
-}
-
-/// Decide one plant's impostor role from its tier cover (`None` when its projected size is
-/// invalid, which neither draws nor casts).
-pub(in crate::draw) fn impostor_role(
-    cover: Option<Cover>,
-    casts_shadows: bool,
-    coarse_for_geometry: bool,
-) -> Option<ImpostorRole> {
-    let admitted = cover?.admitted;
-    let coarse = !admitted && casts_shadows && coarse_for_geometry;
-    Some(ImpostorRole {
-        admitted,
-        casts: casts_shadows && (admitted || coarse),
-        coarse,
-    })
-}
-
-/// Pair each shadow-casting geometry detail batch with a shadow-casting impostor batch over
-/// the same plants, so the impostor can cast for it in the coarse Sun layers. Unpaired
-/// geometry keeps casting into every layer it reaches.
-pub(in crate::draw) fn pair_coarse_casters(
-    geometry: &[super::Batch],
-    impostors: &[BoundImpostorBatch],
-) {
-    let same = |a: &[FoliageInstance], b: &[FoliageInstance]| {
-        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.id == b.id)
-    };
-    for batch in geometry
-        .iter()
-        .filter(|batch| batch.casts_shadows && batch.detail.is_some())
-    {
-        if let Some(partner) = impostors
-            .iter()
-            .find(|imp| imp.casts_shadows && same(&imp.plants, &batch.plants))
-        {
-            batch.coarse_by_impostor.set(true);
-            partner.coarse_for_geometry.set(true);
-        }
     }
 }
 
@@ -707,6 +591,17 @@ pub(in crate::draw) struct BoundImpostorBatch {
 }
 
 impl BoundImpostorBatch {
+    /// Let a geometry batch with exactly these plant IDs use this batch in coarse Sun layers.
+    pub(super) fn pair_with(&self, plants: &[FoliageInstance]) -> bool {
+        let matches = self.casts_shadows
+            && self.plants.len() == plants.len()
+            && self.plants.iter().zip(plants).all(|(a, b)| a.id == b.id);
+        if matches {
+            self.coarse_for_geometry.set(true);
+        }
+        matches
+    }
+
     /// Plants and tier source, for the publication's tier index.
     pub(in crate::draw) fn tier_input(&self) -> (&[FoliageInstance], crate::foliage::TierSource) {
         (
@@ -998,7 +893,7 @@ fn build_table_gpu(
             colour_factor[2],
             roughness,
         ],
-        current_wind: encode(current.value, ALPHA_CUTOFF),
+        current_wind: encode(current.value, IMPOSTOR_CUTOFF),
         previous_wind: previous.map_or([0.0; 4], |past| encode(past.value, 1.0)),
         views,
     }
@@ -1012,7 +907,7 @@ mod tests {
     fn foliage_materials_fit_the_forward_reservation() {
         use binding::StageBindings;
         let counts = [
-            super::super::material_layout_entries(),
+            super::super::forward::material_layout_entries(),
             forward_layout_entries(),
         ]
         .map(|group| StageBindings::count([group.as_slice()], wgpu::ShaderStages::FRAGMENT));

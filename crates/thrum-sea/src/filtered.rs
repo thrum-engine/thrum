@@ -1,4 +1,5 @@
 //! Filterable forward fields. The CPU/query buffers remain independent oracle products.
+use crate::layout::{CASCADE_PLANES, FLOW_LAYERS, PLANES};
 use thrum_render::binding;
 use thrum_render::{
     contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass},
@@ -14,8 +15,19 @@ pub(super) const SHADER: &str = concat!(
     include_str!("filtered.wgsl")
 );
 pub(super) const PACK_PASS: &str = "sea filtered pack";
-pub(super) const PLANES: u32 = 5;
-pub(super) const CASCADE_PLANES: u32 = super::spec::CASCADES * PLANES;
+/// Rain shares the wind array. Flow, when present, follows both.
+pub(super) const fn flow_first_layer(rain: bool) -> u32 {
+    if rain {
+        crate::rain::SHARED_LAYERS
+    } else {
+        CASCADE_PLANES
+    }
+}
+
+/// The same depth must be admitted, allocated and bound.
+pub(super) const fn array_layers(rain: bool, flow: bool) -> u32 {
+    flow_first_layer(rain) + if flow { FLOW_LAYERS } else { 0 }
+}
 pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const USAGE: wgpu::TextureUsages = wgpu::TextureUsages::STORAGE_BINDING
     .union(wgpu::TextureUsages::TEXTURE_BINDING)
@@ -50,10 +62,10 @@ impl Filtered {
         let textures = std::array::from_fn(|i| {
             let (width, layers) = match i {
                 0 => (
-                    256_u32 << cascade_mip,
-                    super::flow::first_layer(rain) + if flow { super::flow::LAYERS } else { 0 },
+                    crate::layout::TRANSFORM_SIZE << cascade_mip,
+                    array_layers(rain, flow),
                 ),
-                _ => (128_u32, 8 * PLANES),
+                _ => (crate::layout::CACHE_SIZE, crate::layout::LEVELS * PLANES),
             };
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("sea filtered fields"),

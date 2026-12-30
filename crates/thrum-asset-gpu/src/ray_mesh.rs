@@ -143,15 +143,19 @@ impl RayStructure {
         })
     }
 
-    pub(crate) fn build<'a>(&'a self, mesh: &'a crate::load::GpuMesh) -> wgpu::BlasBuildEntry<'a> {
+    pub(crate) fn build<'a>(
+        &'a self,
+        positions: &'a wgpu::Buffer,
+        indices: &'a wgpu::Buffer,
+    ) -> wgpu::BlasBuildEntry<'a> {
         wgpu::BlasBuildEntry {
             blas: &self.blas,
             geometry: wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry {
                 size: &self.size,
-                vertex_buffer: &mesh.positions,
+                vertex_buffer: positions,
                 first_vertex: 0,
                 vertex_stride: 12,
-                index_buffer: Some(&mesh.indices),
+                index_buffer: Some(indices),
                 first_index: Some(0),
                 transform_buffer: None,
                 transform_buffer_offset: None,

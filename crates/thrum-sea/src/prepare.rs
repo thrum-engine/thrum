@@ -1,13 +1,30 @@
-use crate::AmbientError;
-use crate::{Ambient, CacheLevel, LEVELS, Profile, TRANSFORM_SIZE, spec};
+//! Device admission and one set of bound wind passes for this generation.
+use crate::{AmbientError, layout::TRANSFORM_SIZE, spec};
 use spec::BufferKey;
 use std::collections::BTreeMap;
 use thrum_render::binding;
 use thrum_render::runtime::PipelineDevice;
 
+/// Complete ambient shader source, for layout and binding reflection tools.
+pub const SHADER: &str = concat!(
+    include_str!("field.wgsl"),
+    "\n",
+    include_str!("dispatch.wgsl"),
+    "\n",
+    include_str!("ambient.wgsl"),
+    "\n",
+    include_str!("long_waves.wgsl")
+);
+
+pub(super) struct Prepared {
+    pub(super) buffers: BTreeMap<BufferKey, wgpu::Buffer>,
+    pub(super) passes: BTreeMap<spec::PassKey, PreparedPass>,
+    pub(super) specs: Vec<spec::PassSpec>,
+}
+
 pub(super) struct PreparedPass {
-    pub pipeline: thrum_render::runtime::ComputePipeline,
-    pub groups: BTreeMap<spec::GroupKey, wgpu::BindGroup>,
+    pub(super) pipeline: thrum_render::runtime::ComputePipeline,
+    pub(super) groups: BTreeMap<spec::GroupKey, wgpu::BindGroup>,
 }
 
 #[expect(
@@ -49,41 +66,14 @@ fn prepare_buffers(
 
 pub(super) fn new(
     device: &PipelineDevice,
-    profile: Profile,
     rain: bool,
     live_forcing: bool,
-    flow: Option<(&wgpu::Queue, &thrum_water_model::FlowBands)>,
-) -> Result<Ambient, AmbientError> {
-    if profile.transform_size != TRANSFORM_SIZE {
-        return Err(AmbientError::UnsupportedProfile(
-            crate::ProfileField::TransformSize,
-        ));
-    }
-    if profile.cascades != spec::CASCADES {
-        return Err(AmbientError::UnsupportedProfile(
-            crate::ProfileField::Cascades,
-        ));
-    }
-    if profile.cache_levels != LEVELS {
-        return Err(AmbientError::UnsupportedProfile(
-            crate::ProfileField::CacheLevels,
-        ));
-    }
-    if !profile.choppiness.is_finite() || !(0.0..=4.0).contains(&profile.choppiness) {
-        return Err(AmbientError::UnsupportedProfile(
-            crate::ProfileField::Choppiness,
-        ));
-    }
+    flow: bool,
+) -> Result<Prepared, AmbientError> {
     let limits = device.limits();
     if (rain && limits.max_texture_dimension_2d < crate::rain::SIZE)
-        || ((rain || flow.is_some())
-            && limits.max_texture_array_layers
-                < crate::flow::first_layer(rain)
-                    + if flow.is_some() {
-                        crate::flow::LAYERS
-                    } else {
-                        0
-                    })
+        || ((rain || flow)
+            && limits.max_texture_array_layers < crate::filtered::array_layers(rain, flow))
     {
         return Err(AmbientError::DeviceLimit {
             resource: "shared wave layer array".into(),
@@ -131,7 +121,7 @@ pub(super) fn new(
     let buffers = prepare_buffers(device, resources)?;
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("sea ambient"),
-        source: wgpu::ShaderSource::Wgsl(crate::SHADER.into()),
+        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
     });
     let specs = spec::passes(live_forcing);
     let mut passes = BTreeMap::new();
@@ -207,50 +197,9 @@ pub(super) fn new(
             .clone();
         passes.insert(pass.key, PreparedPass { pipeline, groups });
     }
-    let dynamic_size =
-        usize::try_from(buffers[&BufferKey::UploadStaging].size()).expect("bounded upload");
-    let filtered = crate::filtered::Filtered::new(
-        device,
-        &buffers[&BufferKey::Cascades],
-        &buffers[&BufferKey::LongField],
-        &buffers[&BufferKey::Params],
-        rain,
-        flow.is_some(),
-    );
-    let flow = flow.map(|(queue, bands)| {
-        crate::flow::Flow::new(
-            device,
-            queue,
-            bands,
-            rain,
-            &filtered.textures[0],
-            &buffers,
-            &passes,
-            &specs,
-        )
-    });
-    Ok(Ambient {
-        filtered,
-        flow,
-        profile,
+    Ok(Prepared {
         buffers,
         passes,
         specs,
-        upload: Vec::with_capacity(dynamic_size),
-        modes: vec![bytemuck::Zeroable::zeroed(); (spec::CASCADES * crate::PIXELS) as usize],
-        cached_cascades: std::array::from_fn(|_| Vec::new()),
-        cached_lengths: [0.0; spec::CASCADES as usize],
-        modes_initialized: false,
-        forcing: live_forcing.then(crate::upload::ForcingUpload::default),
-        last_upload: crate::UploadBytes::default(),
-        active_cache_levels: LEVELS,
-        dispatch_bands: crate::pack_dispatch_bands(0b111),
-        rebuild_cache: true,
-        submitted_levels: None,
-        levels: [CacheLevel {
-            origin: [0.0; 2],
-            texel: 1.0,
-            max_wavenumber: std::f64::consts::PI,
-        }; LEVELS as usize],
     })
 }

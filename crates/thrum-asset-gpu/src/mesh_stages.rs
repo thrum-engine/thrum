@@ -4,15 +4,14 @@ use thrum_render::binding;
 use thrum_render::contribution::{CasterTargets, SceneShadowSurface, SceneSurface};
 use thrum_render::runtime::PipelineDevice;
 
-use crate::material::{MeshSurface, Target};
+use crate::material::Target;
+pub(crate) mod forward;
+#[cfg(feature = "draw-probe")]
+use forward::CULL_OUTCOMES;
+use forward::{Forward, GROUP, NO_REJECTION_REPORT, VIEW_BINDING};
 
-const GROUP: u32 = 4;
-const VIEW_BINDING: u32 = 9;
 const RUN: u32 = 64;
 const STAGES: wgpu::ShaderStages = wgpu::ShaderStages::TASK.union(wgpu::ShaderStages::MESH);
-const NO_REJECTION_REPORT: &str = "fn cooked_report_rejection(_reason: u32) {}";
-#[cfg(feature = "draw-probe")]
-const CULL_OUTCOMES: u64 = 8; // Kept, six clip planes, normal cone.
 #[cfg(feature = "draw-probe")]
 const CULL_WITNESS_BYTES: u64 = CULL_OUTCOMES * size_of::<u32>() as u64;
 
@@ -29,7 +28,7 @@ pub(crate) fn prepare(
         wgpu::ErrorFilter::Validation,
     ]
     .map(|filter| surface.device.push_error_scope(filter));
-    let layout = Layout::new(surface, &target.rigid_material, config);
+    let (layout, program) = Layout::prepare(surface, &target.rigid_material, config);
     #[cfg(feature = "draw-probe")]
     let entry = if config.fail_mesh_pipeline {
         "missing_mesh_entry"
@@ -38,11 +37,11 @@ pub(crate) fn prepare(
     };
     #[cfg(not(feature = "draw-probe"))]
     let entry = "cooked_mesh";
-    let pipeline = layout.compile(surface.device, &target.main, source, entry);
+    let pipeline = program.compile(surface.device, &target.main, source, entry);
     let receiver = target
         .receiver
         .as_ref()
-        .map(|target| layout.compile(surface.device, target, source, "cooked_mesh"));
+        .map(|target| program.compile(surface.device, target, source, "cooked_mesh"));
     // A lamp's faces are drawn without mesh stages.
     let shadow = CasterTargets::without_lamps(surface, |shadow| {
         layout.compile_shadow(surface.device, shadow, config)
@@ -63,6 +62,7 @@ pub(crate) fn prepare(
     }
     failure.map_or(
         Ok(Prepared {
+            program,
             layout,
             forward: pipeline,
             receiver,
@@ -73,6 +73,7 @@ pub(crate) fn prepare(
 }
 
 pub(crate) struct Prepared {
+    pub(crate) program: Forward,
     pub(crate) layout: Layout,
     pub(crate) forward: thrum_render::runtime::RenderPipeline,
     pub(crate) receiver: Option<thrum_render::runtime::RenderPipeline>,
@@ -131,10 +132,8 @@ pub(crate) fn exclusion(
     None
 }
 
-#[derive(Clone)]
 pub(crate) struct Layout {
     group: wgpu::BindGroupLayout,
-    pipeline: thrum_render::runtime::PipelineInput<wgpu::PipelineLayout>,
     view: wgpu::Buffer,
     view_size: Option<wgpu::BufferSize>,
     #[cfg(feature = "draw-probe")]
@@ -144,11 +143,11 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
-    fn new(
+    fn prepare(
         surface: &SceneSurface<'_>,
         material: &wgpu::BindGroupLayout,
         config: &crate::CookedConfig,
-    ) -> Self {
+    ) -> (Self, Forward) {
         let stream_entries: [_; 7] = std::array::from_fn(|i| {
             let binding = u32::try_from(i).expect("mesh group binding fits u32");
             match i {
@@ -198,73 +197,21 @@ impl Layout {
                 ],
                 immediate_size: 0,
             });
-        Self {
-            group: group.into_raw(),
+        let program = Forward {
             pipeline,
+            #[cfg(feature = "draw-probe")]
+            report_rejections: rejections.is_some(),
+        };
+        let layout = Self {
+            group: group.into_raw(),
             view: surface.mesh_view_uniform.buffer.clone(),
             view_size: surface.mesh_view_uniform.size,
             #[cfg(feature = "draw-probe")]
             rejections,
             #[cfg(feature = "draw-probe")]
             shadow_rejections,
-        }
-    }
-
-    pub(crate) fn compile(
-        &self,
-        device: &PipelineDevice,
-        target: &MeshSurface,
-        source: &str,
-        mesh_entry: &str,
-    ) -> thrum_render::runtime::RenderPipeline {
-        let report = NO_REJECTION_REPORT;
-        #[cfg(feature = "draw-probe")]
-        let report = if self.rejections.is_some() && !target.receiver {
-            &format!(
-                "@group(4) @binding(7) var<storage, read_write> counts: array<atomic<u32>, {CULL_OUTCOMES}>;
-                 fn cooked_report_rejection(reason: u32) {{ atomicAdd(&counts[reason], 1u); }}"
-            )
-        } else {
-            report
         };
-        // ViewRecord belongs to the composed renderer shader. The alias
-        // uses the renderer's existing uniform, without a cooked upload ABI.
-        let shader = format!(
-            "enable wgpu_mesh_shader;\n{source}
-             @group({GROUP}) @binding({VIEW_BINDING}) var<uniform> mesh_view: ViewRecord;\n{}\n{}\n{}\n{report}",
-            include_str!("meshlet_cull.wgsl"),
-            include_str!("mesh_stage_streams.wgsl"),
-            include_str!("mesh_stages.wgsl"),
-        );
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("cooked mesh stages"),
-            source: wgpu::ShaderSource::Wgsl(shader.into()),
-        });
-        device.mesh(&wgpu::MeshPipelineDescriptor {
-            label: Some("cooked mesh stages"),
-            layout: Some(&self.pipeline),
-            task: Some(wgpu::TaskState {
-                module: &module,
-                entry_point: Some("cooked_object"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            mesh: wgpu::MeshState {
-                module: &module,
-                entry_point: Some(mesh_entry),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some(target.fragment_entry),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &target.color_formats,
-            }),
-            primitive: crate::material::cooked_primitive(),
-            depth_stencil: Some(target.depth()),
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        })
+        (layout, program)
     }
 
     fn compile_shadow(
@@ -305,7 +252,7 @@ impl Layout {
                 "\n",
             )
         );
-        let primitive = crate::draw::caster_primitive(surface);
+        let primitive = crate::draw::shadow::caster_primitive(surface);
         #[cfg(not(feature = "draw-probe"))]
         let _ = config;
         #[cfg(feature = "draw-probe")]
@@ -342,7 +289,7 @@ impl Layout {
             },
             fragment: None,
             primitive,
-            depth_stencil: Some(crate::draw::caster_depth(surface)),
+            depth_stencil: Some(crate::draw::shadow::caster_depth(surface)),
             multisample: wgpu::MultisampleState::default(),
             multiview: None,
             cache: None,

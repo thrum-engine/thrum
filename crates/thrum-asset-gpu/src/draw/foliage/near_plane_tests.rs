@@ -4,7 +4,7 @@
 use glam::{Mat4, Vec3, Vec4};
 use thrum_render::contribution::ShadowBounds;
 
-use super::Instance;
+use super::records::Instance;
 use super::select::test_select::{BandedPlants, PlantHistory};
 use super::select::{CasterVolume, StageView, sun_pass_runs, view_shadow_count};
 use super::tier_fixture::{Ladder, geometry, impostor};
@@ -62,8 +62,8 @@ fn mesh_box(plant: &FoliageInstance) -> Option<ShadowBounds> {
         (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
         |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))),
     );
-    crate::draw::world_caster_bounds(
-        Mat4::from_cols_array_2d(&plant.placement().transform),
+    crate::draw::shadow::world_caster_bounds(
+        Mat4::from_cols_array_2d(&crate::MeshPlacement::for_plant(plant).transform),
         min,
         max,
     )
@@ -239,7 +239,7 @@ impl Track {
 fn assert_is(instance: &Instance, plant: &FoliageInstance, what: &str) {
     assert_eq!(
         instance.model,
-        plant.placement().transform,
+        crate::MeshPlacement::for_plant(plant).transform,
         "{what}: transform"
     );
     assert_eq!(
@@ -533,7 +533,8 @@ fn foliage_near_plane_casters_add_only_the_restored_plant() {
     let missed = Layer::over(20.0, 20.0, 2.0);
     let coarse = Layer::over(0.0, 0.0, 40.0);
     assert!(
-        super::geometry_casts(CROWN_M, &fine) && !super::geometry_casts(CROWN_M, &coarse),
+        super::select::geometry_casts(CROWN_M, &fine)
+            && !super::select::geometry_casts(CROWN_M, &coarse),
         "fixture layers must straddle the geometry caster size"
     );
     let depth = -0.06;

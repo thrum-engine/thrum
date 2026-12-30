@@ -16,7 +16,7 @@ use thrum_render::runtime::{FrameError, RenderPipeline};
 use thrum_render::synthetic::surfaces::ShadedRow;
 use thrum_render::timing::{ContributedPass, PassOwners};
 
-use super::{Form, LABEL, Programs, Values};
+use super::programs::{Form, LABEL, Programs, Samples, ShadedBindings, Values};
 use crate::draw::model::Finish;
 
 const OWNER: &str = "surface shaders";
@@ -46,7 +46,7 @@ struct Held {
     rows: wgpu::Buffer,
     /// The first row of each shape in turn, for a draw to begin at any of them.
     firsts: wgpu::Buffer,
-    bindings: super::ShadedBindings,
+    bindings: ShadedBindings,
     data: Vec<[f32; 4]>,
 }
 
@@ -82,7 +82,7 @@ impl Placed {
 }
 
 fn rows_buffer(programs: &Programs, shapes: usize) -> [wgpu::Buffer; 2] {
-    let device = &programs.device;
+    let device = programs.device();
     let rows = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(LABEL),
         size: shapes as u64 * u64::from(ROWS) * 16,
@@ -120,7 +120,7 @@ impl Held {
         pass.set_bind_group(2, &stage.materials.get(), &[]);
         self.bindings.bind(pass, view);
         pass.set_vertex_buffer(0, self.firsts.slice(..));
-        pass.set_index_buffer(self.bindings.mesh[1].slice(..), wgpu::IndexFormat::Uint32);
+        self.bindings.bind_indices(pass);
     }
 }
 
@@ -137,9 +137,10 @@ impl ShadedShapes {
             let transform = Mat4::from_cols_array_2d(&row.transform);
             let reach = held.programs.reach(row.worn.shader);
             let [low, high] = row.mesh_box.map(Vec3::from_array);
-            let filled = crate::draw::world_box(transform, low, high).and_then(|(low, high)| {
-                ShadowBounds::new((low - reach).to_array(), (high + reach).to_array())
-            });
+            let filled =
+                crate::draw::shadow::world_box(transform, low, high).and_then(|(low, high)| {
+                    ShadowBounds::new((low - reach).to_array(), (high + reach).to_array())
+                });
             let Some(bounds) = filled else { continue };
             self.placed.push(Placed {
                 bounds,
@@ -264,7 +265,7 @@ fn places(range: Range<usize>) -> Range<u32> {
 /// Logical rows, transforms and shader samples for one camera's surface pass.
 #[derive(Default)]
 pub struct ShapeView {
-    samples: super::Samples,
+    samples: Samples,
     asked: Vec<ShadedRow>,
     placed: Vec<Placed>,
     before: HashMap<u32, Was>,
@@ -290,7 +291,7 @@ impl thrum_render::contribution::RenderFeature for ShadedShapes {
     fn exchange_view(&mut self, view: &mut Self::ViewState) {
         use std::mem::swap;
         if let Some(held) = &mut self.held {
-            swap(&mut held.values.samples, &mut view.samples);
+            held.values.exchange(&mut view.samples);
         }
         swap(&mut self.asked, &mut view.asked);
         swap(&mut self.placed, &mut view.placed);
@@ -436,7 +437,7 @@ impl FeatureEntry for ShadedShapes {
         let mut tally = MemoryTally::default();
         if let Some(held) = &self.held {
             tally.buffer("rows", &held.rows);
-            tally.buffer("values", &held.values.buffer);
+            tally.buffer("values", held.values.buffer());
         }
         vec![tally.finish(OWNER, None)]
     }
@@ -469,10 +470,10 @@ impl FeatureEntry for ShadedShapes {
             let shapes = self.placed.len().next_power_of_two();
             [held.rows, held.firsts] = rows_buffer(&held.programs, shapes);
             let firsts: Vec<u32> = (0..).step_by(ROWS as usize).take(shapes).collect();
-            let queue = &held.values.queue;
+            let queue = held.values.queue();
             queue.write_buffer(&held.firsts, 0, bytemuck::cast_slice(&firsts));
         }
-        held.values.queue.write_buffer(&held.rows, 0, bytes);
+        held.values.queue().write_buffer(&held.rows, 0, bytes);
         let glow = held.programs.stage.shaders.picture().glow[0];
         if held.values.write(frame.camera, glow)
             || !held.bindings.matches(&held.programs, &held.rows)

@@ -200,7 +200,7 @@ impl CookedRows {
 
     pub(crate) fn prepare_publication(
         &self,
-        set: &crate::load::ResidentSet,
+        set: &crate::load::resident::ResidentSet,
         current: &[(ContentHash, MeshRowGeometry)],
     ) -> Result<(), MeshRowError> {
         let geometry = set
@@ -256,7 +256,7 @@ impl CookedRows {
         &self,
         slots: Vec<thrum_render::synthetic::SyntheticMeshChoice>,
     ) -> Arc<thrum_render::synthetic::SyntheticMeshes> {
-        crate::share_device(thrum_render::synthetic::SyntheticMeshes {
+        crate::device::share_device(thrum_render::synthetic::SyntheticMeshes {
             meshes: self
                 .initial
                 .iter()

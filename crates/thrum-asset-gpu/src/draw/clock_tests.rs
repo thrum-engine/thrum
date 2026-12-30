@@ -4,7 +4,7 @@ use std::{cell::Cell, time::Duration};
 
 use thrum_render::contribution::EffectTime;
 
-use super::{simulation_seconds, stage_clock};
+use super::bindings::{simulation_seconds, stage_clock};
 
 fn at(tick: u64, step_ms: u64) -> EffectTime {
     EffectTime {

@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use glam::{Mat4, Vec3, Vec4};
 use thrum_asset::animation::SkinVertex;
@@ -19,18 +19,22 @@ use thrum_render::hook::Worn;
 use thrum_render::pick::{PickPass, Thing};
 use thrum_render::runtime::{PipelineDevice, PipelineInput, RenderPipeline};
 
-use super::{
-    BoundInstances, COPIES, Camera, InstanceClip, InstanceClips, InstanceLook, InstancePose,
-    InstanceStats, Lent, ModelInstances, Picture, Shared, Stage,
+use super::list::{
+    self, COPIES, InstanceClip, InstanceClips, InstanceLook, InstancePose, InstancedModel, Lent,
+    Picture, Shared,
 };
+use super::stage::{BoundInstances, Camera, Stage};
+use super::streams::{ATTRIBUTES, POSITIONS, ROW_STREAM, SKIN};
+use crate::InstanceStats;
 use crate::MeshPlacement;
-use crate::draw::Pipelines;
+use crate::draw::bindings::MaterialBindings;
 use crate::draw::model::{
     CasterVertices, ModelPart, ModelPass, ModelPipelines, Source, Surfaces, Vertices,
 };
-use crate::load::{GpuMesh, ResidentLook, ResidentModel, ResidentSet};
+use crate::load::gpu::{GpuMesh, ResidentModel};
+use crate::load::resident::{ResidentLook, ResidentSet};
 use crate::material::Target;
-use crate::shaded::Programs;
+use crate::shaded::programs::Programs;
 use crate::skin::resident::Resident;
 
 /// One row of a frame's storage: of a matrix, or four options by their bits.
@@ -46,27 +50,6 @@ const COPY_ROWS: usize = 7;
 /// Rows of one joint.
 const JOINT_ROWS: usize = 3;
 const ROW_BYTES: u64 = size_of::<Row>() as u64;
-
-pub(crate) const ROW_STREAM: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-    array_stride: 4,
-    step_mode: wgpu::VertexStepMode::Instance,
-    attributes: &wgpu::vertex_attr_array![7 => Uint32],
-};
-pub(crate) const POSITIONS: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-    array_stride: 12,
-    step_mode: wgpu::VertexStepMode::Vertex,
-    attributes: &wgpu::vertex_attr_array![0 => Float32x3],
-};
-pub(crate) const ATTRIBUTES: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-    array_stride: 12,
-    step_mode: wgpu::VertexStepMode::Vertex,
-    attributes: &wgpu::vertex_attr_array![1 => Snorm16x2, 2 => Float32x2],
-};
-pub(crate) const SKIN: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-    array_stride: size_of::<SkinVertex>() as u64,
-    step_mode: wgpu::VertexStepMode::Vertex,
-    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Uint32x4, 4 => Float32x4],
-};
 
 /// WGSL of the shaded vertices, after a scene source.
 fn forward_source() -> String {
@@ -137,7 +120,7 @@ pub(super) fn open(surface: &SceneSurface<'_>, target: &Target) -> Box<dyn Stage
         vec![Some(SKIN), Some(ROW_STREAM)],
         vec![Some(SKIN), Some(ROW_STREAM)],
     );
-    Box::new(crate::share_device(Opened {
+    Box::new(crate::device::share_device(Opened {
         device: wgpu::Device::clone(device),
         queue: surface.queue.clone(),
         rows: rows.into_raw(),
@@ -170,8 +153,8 @@ fn solid_caster(
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             buffers,
         },
-        primitive: crate::draw::caster_primitive(surface),
-        depth_stencil: Some(crate::draw::caster_depth(surface)),
+        primitive: crate::draw::shadow::caster_primitive(surface),
+        depth_stencil: Some(crate::draw::shadow::caster_depth(surface)),
         multisample: wgpu::MultisampleState::default(),
         fragment: None,
         multiview_mask: None,
@@ -264,9 +247,10 @@ fn models(
 impl Stage for Arc<Opened> {
     fn bind(
         &self,
-        draw: &Pipelines,
+        draw: &MaterialBindings,
         set: &ResidentSet,
-        list: &ModelInstances,
+        models: &[InstancedModel],
+        shared: &Arc<Shared>,
     ) -> Box<dyn BoundInstances> {
         let shape = |geometry, look: &ResidentLook| {
             let ResidentLook::Model(model) = look else {
@@ -282,11 +266,10 @@ impl Stage for Arc<Opened> {
         };
         let kept = &set.demand.models;
         let mut meshes = set.meshes[set.meshes.len() - kept.len()..].iter();
-        let moving = list.moving().filter(|(model, _)| kept.contains(model));
+        let moving = list::moving(models).filter(|(model, _)| kept.contains(model));
         let moving = moving.count();
         let mut skins = set.skins[set.skins.len() - moving..].iter();
-        let shapes: Vec<Shapes> = list
-            .models
+        let shapes: Vec<Shapes> = models
             .iter()
             .enumerate()
             .map(|(index, model)| {
@@ -335,7 +318,7 @@ impl Stage for Arc<Opened> {
         Box::new(Bound {
             loans: lent.collect(),
             opened: Arc::clone(self),
-            shared: Arc::clone(&list.shared),
+            shared: Arc::clone(shared),
             state: RefCell::new(State::new(self, shapes)),
         })
     }
@@ -394,15 +377,15 @@ struct Copied {
     by_lamp: bool,
     /// Other surfaces' rays meet it.
     traced: bool,
-    /// See [`ModelInstance::of_carrier`](super::ModelInstance::of_carrier).
+    /// See [`ModelInstance::of_carrier`](crate::ModelInstance::of_carrier).
     of_carrier: bool,
-    /// See [`ModelInstance::stands`](super::ModelInstance::stands).
+    /// See [`ModelInstance::stands`](crate::ModelInstance::stands).
     stands: bool,
 }
 
 impl Shape {
     /// Which of its wears a copy belongs to.
-    fn wear(&mut self, draw: &Pipelines, sort: (bool, Option<usize>)) -> usize {
+    fn wear(&mut self, draw: &MaterialBindings, sort: (bool, Option<usize>)) -> usize {
         let known = self
             .wears
             .iter()
@@ -421,7 +404,7 @@ impl Shape {
 
 impl Wear {
     fn new(
-        draw: &Pipelines,
+        draw: &MaterialBindings,
         model: &ResidentModel,
         (painted, shader): (bool, Option<usize>),
     ) -> Self {
@@ -459,7 +442,7 @@ impl Wear {
     }
 
     /// Write this frame's looks when they are not those the buffers hold.
-    fn write(&mut self, draw: &Pipelines, queue: &wgpu::Queue, model: &ResidentModel) {
+    fn write(&mut self, draw: &MaterialBindings, queue: &wgpu::Queue, model: &ResidentModel) {
         if self.looks.len() > self.room {
             self.room = self.looks.len().next_power_of_two();
             (self.parts, self.records) = draw.bind_looks(model, self.painted, self.room);
@@ -564,7 +547,7 @@ struct State {
     bounds: Option<ShadowBounds>,
     stats: InstanceStats,
     /// What surface shaders read, where copies may wear one.
-    shaded: Option<shaded::Shaded>,
+    shaded: Option<inputs::Shaded>,
 }
 
 struct Bound {
@@ -647,7 +630,7 @@ impl State {
         let shaded = opened
             .shaded
             .is_some()
-            .then(|| shaded::Shaded::new(&opened.site, &opened.queue));
+            .then(|| inputs::Shaded::new(&opened.site, &opened.queue));
         Self {
             shaded,
             shapes,
@@ -680,7 +663,7 @@ impl State {
     fn collect(
         &mut self,
         list: &Picture,
-        (draw, programs): (&Pipelines, Option<&Programs>),
+        (draw, programs): (&MaterialBindings, Option<&Programs>),
         frame: &ContributionFrame,
         views: &[SecondaryViewFrame],
     ) {
@@ -700,7 +683,7 @@ impl State {
             }
         }
         if let (Some(shaded), Some(programs)) = (&mut self.shaded, programs) {
-            shaded.values.begin(&programs.stage.shaders);
+            shaded.begin(programs);
         }
         let main = Frustum::new(frame.view_proj);
         let others: Vec<_> = views
@@ -818,10 +801,9 @@ impl State {
                 let values = match (&mut self.shaded, programs, &worn) {
                     (Some(shaded), Some(programs), Some(worn)) => {
                         let last = old.and_then(|old| old.worn);
-                        was.sways = shaded.sways(programs, worn, last.as_ref());
-                        shaded
-                            .values
-                            .row(&programs.stage.shaders, worn, last.as_ref())
+                        let (sways, row) = shaded.sample(programs, worn, last.as_ref());
+                        was.sways = sways;
+                        row
                     }
                     _ => 0,
                 };
@@ -1058,11 +1040,11 @@ impl Geometry {
         match self {
             Self::Still(mesh) => {
                 let (low, high) = mesh.caster_box?;
-                crate::draw::world_box(transform, low, high)
+                crate::draw::shadow::world_box(transform, low, high)
             }
             Self::Moving(skin) | Self::Worn(skin) => {
                 let half = Vec3::splat(skin.product.radius().max(reach));
-                crate::draw::world_box(transform, -half, half)
+                crate::draw::shadow::world_box(transform, -half, half)
             }
         }
     }
@@ -1183,9 +1165,13 @@ impl Bound {
                 shape.geometry.bind(pass, false, !wear.painted, rows);
                 for run in seen.chunk_by(|one, next| one + 1 == *next) {
                     let copies = run[0]..run[run.len() - 1] + 1;
-                    draws += shaded.draw(pass, None, (shape, wear), &copies, |form, finish| {
-                        programs.cast(Some(face), (shader, form, finish))
-                    });
+                    draws += shaded.draw(
+                        pass,
+                        None,
+                        (shape.form(), &wear.parts),
+                        &copies,
+                        |form, finish| programs.cast(Some(face), (shader, form, finish)),
+                    );
                 }
                 continue;
             }
@@ -1212,21 +1198,17 @@ impl Bound {
 
 impl BoundInstances for Bound {
     fn publish(&self, models: Arc<[usize]>, device: &thrum_render::capabilities::DeviceGeneration) {
-        self.shared.publish(super::Publication {
-            device: device.clone(),
-            models,
-            loans: Arc::clone(&self.loans),
-        });
+        self.shared
+            .publish(device.clone(), models, Arc::clone(&self.loans));
     }
 
-    fn upload(&self, draw: &Pipelines, frame: &ContributionFrame, views: &[SecondaryViewFrame]) {
-        let list = Arc::clone(
-            &self
-                .shared
-                .list
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
+    fn upload(
+        &self,
+        draw: &MaterialBindings,
+        frame: &ContributionFrame,
+        views: &[SecondaryViewFrame],
+    ) {
+        let list = self.shared.picture();
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
         let mut programs = self.opened.programs();
@@ -1434,21 +1416,18 @@ impl BoundInstances for Bound {
     fn submitted(&self, history_advanced: bool) {
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
-        *self
-            .shared
-            .stats
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = state.stats;
+        self.shared.set_stats(state.stats);
         if history_advanced {
             std::mem::swap(&mut state.now, &mut state.before);
             if let Some(shaded) = &mut state.shaded {
-                shaded.values.submitted();
+                shaded.submitted();
             }
         }
     }
 }
 
 mod casts;
+mod inputs;
 mod shaded;
 #[cfg(test)]
 mod tests;

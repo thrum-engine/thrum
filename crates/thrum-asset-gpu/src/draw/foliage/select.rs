@@ -13,8 +13,99 @@ use thrum_render::contribution::{
     ContributionFrame, SecondaryShadowCascade, SecondaryViewRecord, ShadowBounds,
 };
 
-use super::{Caster, caster_runs, geometry_casts};
 use crate::foliage::{Cover, PlantTier, RadialView, TierIndex, foliage_cull_volume};
+
+/// Smallest crown, as a fraction of a fitted Sun layer's width, that still casts with full
+/// geometry: 256 texels of the 2048-texel synthetic cascade, the size of one octahedral view
+/// tile in the delivered crown atlas. Below it the paired impostor resolves the crown at its
+/// native tile detail and casts instead. The Sun layers nest around the camera, so a near
+/// crown falls inside every layer; this caster detail level stops the coarse layers
+/// re-drawing its 44k-triangle cutout where the impostor already resolves it.
+pub(super) const GEOMETRY_CASTER_MIN_FRACTION: f32 = 256.0 / 2048.0;
+
+/// Whether a crown of `crown_m` metres casts with geometry into `cascade`.
+pub(super) fn geometry_casts(crown_m: f32, cascade: &impl CasterVolume) -> bool {
+    crown_m >= cascade.lateral_width_m() * GEOMETRY_CASTER_MIN_FRACTION
+}
+
+/// One staged Sun caster: its wind-expanded box and crown height in metres.
+#[derive(Clone, Copy)]
+pub(in crate::draw) struct Caster {
+    pub(super) bounds: Option<ShadowBounds>,
+    pub(super) crown_m: f32,
+}
+
+impl Caster {
+    pub(super) fn new(bounds: Option<ShadowBounds>, crown_m: f32) -> Self {
+        Self { bounds, crown_m }
+    }
+
+    /// Conservative volume test; a caster without a box is kept. Whether the camera sees where
+    /// the shadow falls does not matter: the map outlives this picture, and the camera may turn.
+    pub(super) fn reaches(self, cascade: &impl CasterVolume) -> bool {
+        self.bounds.is_none_or(|bounds| cascade.overlaps(bounds))
+    }
+}
+
+/// Contiguous instance ranges of `0..count` whose staged casters pass `keep`. Casters out of
+/// step with the staged count fall back to the whole range.
+pub(super) fn caster_runs<T: Copy>(
+    casters: &[T],
+    count: u32,
+    keep: impl Fn(T) -> bool,
+) -> Vec<Range<u32>> {
+    if casters.len() != count as usize {
+        return std::iter::once(0..count).collect();
+    }
+    let mut runs: Vec<Range<u32>> = Vec::new();
+    for (i, caster) in (0u32..).zip(casters) {
+        if !keep(*caster) {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(run) if run.end == i => run.end = i + 1,
+            _ => runs.push(i..i + 1),
+        }
+    }
+    runs
+}
+
+/// One staged impostor Sun caster.
+#[derive(Clone, Copy)]
+pub(in crate::draw) struct ImpostorCaster {
+    pub(in crate::draw) caster: Caster,
+    /// Stands in for a geometry-band crown in the coarse Sun layers only.
+    pub(in crate::draw) coarse: bool,
+    /// A shadow-casting geometry tier of the plant dissolves with this impostor.
+    pub(in crate::draw) partner: bool,
+}
+
+/// What an impostor batch does with one plant in one main-view frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::draw) struct ImpostorRole {
+    /// The impostor tier admitted the plant: its retained hysteresis, in view or not.
+    pub(in crate::draw) admitted: bool,
+    /// Staged as a Sun caster.
+    pub(in crate::draw) casts: bool,
+    /// Cast only in the coarse Sun layers, standing in for a paired geometry crown above the band.
+    pub(in crate::draw) coarse: bool,
+}
+
+/// Decide one plant's impostor role from its tier cover (`None` when its projected size is
+/// invalid, which neither draws nor casts).
+pub(in crate::draw) fn impostor_role(
+    cover: Option<Cover>,
+    casts_shadows: bool,
+    coarse_for_geometry: bool,
+) -> Option<ImpostorRole> {
+    let admitted = cover?.admitted;
+    let coarse = !admitted && casts_shadows && coarse_for_geometry;
+    Some(ImpostorRole {
+        admitted,
+        casts: casts_shadows && (admitted || coarse),
+        coarse,
+    })
+}
 
 /// The main view's culling volume: its unjittered clip volume, padded for its render extent.
 pub(in crate::draw) fn main_cull(frame: &ContributionFrame) -> [[f32; 4]; 4] {
@@ -140,8 +231,9 @@ pub(super) fn view_shadow_count(
 pub(super) mod test_select {
     use thrum_render::contribution::ShadowBounds;
 
+    use super::Caster;
     use super::{StageView, WHOLE_SHARE};
-    use crate::draw::foliage::{Caster, Instance};
+    use crate::draw::foliage::records::Instance;
     use crate::foliage::{Cover, FoliageInstance, PlantTier};
 
     /// The plants of one geometry batch as exhaustive tests read them.

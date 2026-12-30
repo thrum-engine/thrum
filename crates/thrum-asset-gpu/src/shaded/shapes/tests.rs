@@ -98,10 +98,10 @@ fn shade_surface(sample: SurfaceSample) -> Surface { return sample.surface; }";
         // The last transform always belongs to slot 1. Its high word names
         // the pair of current and previous shader values read by the vertex.
         let row = held.data.last().unwrap()[0].to_bits() >> 16;
-        let width = super::super::VALUES;
+        let (data, width, before) = super::super::programs::inspection::recorded(values);
         let offset = usize::try_from(row).unwrap() * width + width / 2;
-        let old = f32::from_ne_bytes(values.data[offset..offset + 4].try_into().unwrap());
-        let previous = values.samples.pictures[1].time;
+        let old = f32::from_ne_bytes(data[offset..offset + 4].try_into().unwrap());
+        let previous = before.time;
         shapes.submitted(commit);
         (previous, old)
     };

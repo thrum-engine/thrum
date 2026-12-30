@@ -67,7 +67,7 @@ Meshlets are tested against the view and by a cone that says all their triangles
 The iOS simulator uses the direct path. `RenderWorld::new` takes the selected `DeviceContext` and its queue.
 To test the fallback, remove indirect execution with `DeviceContext::without_indirect_execution` and inspect
 `CookedStats::draw_path`. Under `Auto`, `draw_fallback` stays empty. An explicit request records the reason when
-the device cannot satisfy it. See [the selection code](../../../crates/thrum-asset-gpu/src/lib.rs).
+the device cannot satisfy it. See [the selection code](../../../crates/thrum-asset-gpu/src/draw_path.rs).
 
 These also lost as the fallback:
 

@@ -73,7 +73,10 @@ impl Bound {
     }
 
     fn live_casters(&self) -> impl Iterator<Item = ShadowBounds> {
-        let skins = self.skins.iter().filter_map(|skin| skin.caster.get());
+        let skins = self
+            .skins
+            .iter()
+            .filter_map(crate::skin::draw::Instance::caster_bounds);
         let copies = self
             .instances
             .iter()

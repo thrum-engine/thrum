@@ -384,6 +384,18 @@ mod tests {
             "flow_bands_gpu::submitted_depth_tracks_running_water_in_calm"
         );
 
+        // The layout and filtering decisions affect both the running water
+        // and the ambient sea. Check each moved producer in isolation.
+        let both = shared.select(&[
+            "crates/thrum-sea/src/flow.rs".to_owned(),
+            "crates/thrum-sea/src/lib.rs".to_owned(),
+        ]);
+        assert_eq!(both.workspace.len(), 2);
+        for source in ["filtered.rs", "layout.rs"] {
+            let one = shared.select(&[format!("crates/thrum-sea/src/{source}")]);
+            assert_eq!(one.workspace, both.workspace, "{source}");
+        }
+
         // Docs-only and thrum-core-only edits select zero cases.
         let docs = shared.select(&[
             "README.md".to_owned(),

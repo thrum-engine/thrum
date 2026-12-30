@@ -7,6 +7,9 @@ use thrum_render::{
 };
 
 use crate::{
+    bindings::{
+        ABREAST, PAIR, PLAIN, TEXEL, bound, buffer, compute, group, grow, sampler, texture, written,
+    },
     feed::{MadeSoil, Pictures, SoilLook, SoilPictures},
     grass::{Drawers, Field, Grass, Growers, Seen, Under},
     making::{Making, pair_view},
@@ -20,7 +23,6 @@ const SOILS: usize = 128;
 const PAINT_MIPS: u32 = 4;
 /// Texels along a side of a painted page.
 const PAINT_SIDE: u32 = Paint::side(SHARP).cast_unsigned();
-pub(crate) const PAIR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Bytes a pass's numbers have to begin at a multiple of.
 const ALIGN: u64 = 256;
 
@@ -82,8 +84,6 @@ impl Soil {
     }
 }
 
-/// Bytes a texel to paint takes: its soils, its normal and its height.
-pub(crate) const TEXEL: u64 = 12;
 /// Bytes of texels that are kept room for between one page and the next.
 const SOURCES_KEPT: u64 = 4 << 20;
 
@@ -120,73 +120,7 @@ pub(crate) struct PaintPlace {
     pub(crate) side: u32,
 }
 
-pub(crate) const fn buffer(
-    binding: u32,
-    stages: wgpu::ShaderStages,
-    uniform: bool,
-) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: stages,
-        ty: wgpu::BindingType::Buffer {
-            ty: if uniform {
-                wgpu::BufferBindingType::Uniform
-            } else {
-                wgpu::BufferBindingType::Storage { read_only: true }
-            },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
-}
-
-pub(crate) const fn texture(
-    binding: u32,
-    stages: wgpu::ShaderStages,
-    sample_type: wgpu::TextureSampleType,
-) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: stages,
-        ty: wgpu::BindingType::Texture {
-            sample_type,
-            view_dimension: wgpu::TextureViewDimension::D2Array,
-            multisampled: false,
-        },
-        count: None,
-    }
-}
-
-pub(crate) const fn sampler(
-    binding: u32,
-    stages: wgpu::ShaderStages,
-) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: stages,
-        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-        count: None,
-    }
-}
-
-pub(crate) const fn written(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::StorageTexture {
-            access: wgpu::StorageTextureAccess::WriteOnly,
-            format: PAIR,
-            view_dimension: wgpu::TextureViewDimension::D2Array,
-        },
-        count: None,
-    }
-}
-
 const FILTERED: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { filterable: true };
-pub(crate) const PLAIN: wgpu::TextureSampleType =
-    wgpu::TextureSampleType::Float { filterable: false };
-
 /// The shape of a ground. Its frame is the one uniform buffer that a ground adds to those a fragment
 /// of the scene has, and the light step leaves one free for that in Chrome. So the table of soils is a
 /// storage buffer, and what grass is drawn by lies in the frame.
@@ -269,18 +203,6 @@ pub(crate) struct Programs {
 pub(crate) struct Mirrored {
     pub(crate) forward: RenderPipeline,
     pub(crate) caster: Option<RenderPipeline>,
-}
-
-/// Pages whose heights lie side by side in one layer, so that all of a land's fit the layers there are.
-const ABREAST: u32 = 2;
-
-/// Which group the ground's own entries are bound to, for the programs that share them, and where a
-/// page's heights are.
-pub(crate) fn group(at: u32) -> String {
-    let side = Page::SIDE;
-    format!(
-        "const GROUND = {at}u;\nconst GROUND_ABREAST = {ABREAST}u;\nconst GROUND_SIDE = {side};\n"
-    )
 }
 
 /// WGSL weather helpers for grass blades and terrain turf when the scene supplies `rain_wetted`.
@@ -695,34 +617,6 @@ fn painter(device: &PipelineDevice, bindings: &Bindings) -> ComputePipeline {
     )
 }
 
-/// A program that computes.
-pub(crate) fn compute(
-    device: &PipelineDevice,
-    label: &str,
-    source: String,
-    layouts: &[&wgpu::BindGroupLayout],
-    entry: &str,
-) -> ComputePipeline {
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(source.into()),
-    });
-    let layouts: Vec<_> = layouts.iter().copied().map(Some).collect();
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some(label),
-        bind_group_layouts: &layouts,
-        immediate_size: 0,
-    });
-    device.compute(&wgpu::ComputePipelineDescriptor {
-        label: Some(label),
-        layout: Some(&layout),
-        module: &module,
-        entry_point: Some(entry),
-        compilation_options: wgpu::PipelineCompilationOptions::default(),
-        cache: None,
-    })
-}
-
 /// What lasts as long as the device.
 pub(crate) struct Kit {
     pub(crate) device: PipelineDevice,
@@ -904,13 +798,6 @@ impl Soils {
     }
 }
 
-pub(crate) const fn bound(
-    binding: u32,
-    resource: wgpu::BindingResource<'_>,
-) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry { binding, resource }
-}
-
 fn soil_entries<'a>(
     table: &'a wgpu::Buffer,
     pictures: &'a wgpu::TextureView,
@@ -1040,8 +927,8 @@ impl Store {
 
     /// Look for the grass of a picture on this land.
     pub(crate) fn grow(&mut self, kit: &Kit, soils: &Soils, field: &Field<'_>) {
-        let grass = self.grass.get_or_insert_with(|| Grass::new(kit));
-        if grass.write(kit, field) {
+        let grass = self.grass.get_or_insert_with(|| Grass::new(&kit.device));
+        if grass.write(&kit.device, &kit.queue, field) {
             self.rebind(kit, soils);
         }
     }
@@ -1125,12 +1012,12 @@ impl Store {
     ) {
         kit.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(frame));
-        if grow(kit, &mut self.cones, cones.len() as u64) {
+        if grow(&kit.device, &mut self.cones, cones.len() as u64) {
             self.rebind(kit, soils);
         }
         kit.queue.write_buffer(&self.cones, 0, cones);
         let squares: &[u8] = bytemuck::cast_slice(squares);
-        grow(kit, &mut self.squares, squares.len() as u64);
+        grow(&kit.device, &mut self.squares, squares.len() as u64);
         kit.queue.write_buffer(&self.squares, 0, squares);
     }
 
@@ -1158,8 +1045,8 @@ impl Store {
             places.extend_from_slice(bytemuck::bytes_of(place));
             places.resize(places.len().next_multiple_of(align), 0);
         }
-        grow(kit, &mut self.sources, sources.len() as u64);
-        grow(kit, &mut self.places, places.len() as u64);
+        grow(&kit.device, &mut self.sources, sources.len() as u64);
+        grow(&kit.device, &mut self.places, places.len() as u64);
         kit.queue.write_buffer(&self.sources, 0, &sources);
         kit.queue.write_buffer(&self.places, 0, &places);
     }
@@ -1241,20 +1128,6 @@ fn sources(device: &wgpu::Device) -> wgpu::Buffer {
     })
 }
 
-/// Replace a buffer that is too small for so many bytes. It is true when the buffer is another one.
-pub(crate) fn grow(kit: &Kit, buffer: &mut wgpu::Buffer, bytes: u64) -> bool {
-    if bytes <= buffer.size() {
-        return false;
-    }
-    *buffer = kit.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("ground"),
-        size: bytes.next_power_of_two(),
-        usage: buffer.usage(),
-        mapped_at_creation: false,
-    });
-    true
-}
-
 fn groups(
     kit: &Kit,
     soils: &Soils,
@@ -1275,7 +1148,7 @@ fn groups(
             sampler: &kit.pictured,
             near: &near,
         };
-        grass.bind(kit, &under);
+        grass.bind(&kit.device, &kit.growers, &under);
     }
     let shape = [
         bound(0, frame.as_entire_binding()),

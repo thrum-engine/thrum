@@ -48,7 +48,7 @@ Birds do not fly yet.
 | What the rules say of all that, read for a screen; things on their way into a hand and out of it; feet as they come down | `figures/acting.rs`, `hands.rs`, `tread.rs` |
 | `Ragdoll`; its limbs for one step; the pose of who lies, and of who gets up | `crates/thrum-game/src/physics3d/ragdoll.rs`, `crates/thrum-dynamics3d/src/limbs.rs`, `thrum-animation/src/fallen.rs`, `rise.rs` |
 | The steps of the last eight seconds, for the `figure` tool | `figures/lately.rs`, `crates/thrum-game/src/game/dev/people.rs` |
-| Skinned copies in joints that the caller gives | `crates/thrum-asset-gpu/src/instances.rs`, `InstancePose::Joints` |
+| Skinned copies in joints that the caller gives | `crates/thrum-asset-gpu/src/instances/list.rs`, `InstancePose::Joints` |
 | Children drawn where their parent is drawn | `crates/thrum-game/src/frame/standing.rs` |
 | The course that three people walk, turns from standing, a lift, a deck, a ladder and jumps, with no window | `crates/thrum-cli/tests/figures.rs`, `figures/people.rs`, `figures/turns.rs`, `figures/rides.rs`, and `acts.rs`, `arms.rs` and `falls.rs` for what they do; the people are written by `tests/fixtures/people/people.py` |
 

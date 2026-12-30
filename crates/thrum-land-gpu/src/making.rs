@@ -6,8 +6,8 @@ use thrum_render::{
 use wgpu::ShaderStages as S;
 
 use crate::{
+    bindings::{PAIR, PLAIN, TEXEL, bound, buffer, compute, texture, written},
     feed::{Pictures, SheetPicture, SoilPictures},
-    gpu::{PAIR, PLAIN, TEXEL, bound, buffer, compute, texture, written},
 };
 
 /// Mips of a soil's picture, the last of which is one pixel.

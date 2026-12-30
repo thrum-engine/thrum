@@ -1,9 +1,11 @@
 //! One typed resource/pass description drives allocation, binding, dispatch and graph access.
-use crate::{CACHE_SIZE, LEVELS, MAX_QUERIES, PACKED_CHANNELS, PIXELS, TRANSFORM_SIZE, records};
+use crate::layout::{
+    CACHE_SIZE, CASCADES, LEVELS, MAX_QUERIES, PACKED_CHANNELS, PIXELS, TRANSFORM_SIZE,
+};
+use crate::records;
 use thrum_render::contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass};
 use thrum_render::graph::{AccessKind, ResourceDescriptor, ResourceScope};
 
-pub(super) const CASCADES: u32 = 3;
 pub(super) const MAX_LONG: usize = 192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

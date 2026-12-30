@@ -12,11 +12,13 @@ use thrum_render::contribution::{
     ContributionFrame, EffectTime, QualityInvalidation, SecondaryViewFrame, ShadowBounds,
 };
 
+use super::Tiers;
+use super::forward::DISSOLVE;
 use super::impostor::impostor_rest_box;
+use super::records::Instance;
 use super::select::test_select::{BandedPlants, PlantHistory};
 use super::select::{StageView, main_cull, secondary_cull};
 use super::tier_fixture::{Ladder, geometry, impostor};
-use super::{DISSOLVE, Instance, Tiers};
 use crate::foliage::{
     DetailThresholds, FoliageDetailBand, FoliageInstance, TierSource, foliage_cull_volume,
 };
@@ -276,8 +278,8 @@ fn stage_main(
             let seen = rest.is_some_and(|b| b.overlaps_clip(cull));
             staged.impostors.push((
                 cover.admitted,
-                super::unorm16(cover.lo),
-                super::unorm16(cover.hi),
+                super::records::unorm16(cover.lo),
+                super::records::unorm16(cover.hi),
                 seen,
             ));
         }
@@ -473,7 +475,7 @@ fn foliage_scale_stability_impostor_boxes_reach_the_yawed_billboard_corners() {
             yaw_degrees: yaw,
         };
         let rest = impostor_rest_box(&plant, pivot, half).expect("box");
-        let model = Mat4::from_cols_array_2d(&plant.placement().transform);
+        let model = Mat4::from_cols_array_2d(&crate::MeshPlacement::for_plant(&plant).transform);
         let centre = model.transform_point3(Vec3::from_array(pivot));
         let reach = 1.35 * half * plant.scale;
         // An exact axis-aligned clip volume 0.1 mm around a point: the box reaches it iff it

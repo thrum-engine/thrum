@@ -15,6 +15,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use thrum_render::contribution::FeatureEffects as _;
 mod among;
+mod bindings;
 mod casts;
 mod feed;
 mod gpu;
@@ -48,8 +49,8 @@ use casts::Cast;
 use feed::Asked;
 use gpu::{CORNERS, Frame, Kit, PaintPlace, Programs, Soils, Store, WALL};
 use grass::Field;
-use maker::{Maker, Want, make_all};
-use pages::{Drawn, Pages, SHARP, float};
+use maker::{Maker, make_all};
+use pages::{Drawn, Pages, SHARP, Want, float};
 use rays::{Rays, Tracer};
 use select::{Eye, RING, START};
 
@@ -740,7 +741,7 @@ impl FeatureEntry for Ground {
             live.store
                 .encode_paint(kit, &live.soils, &live.painting, pass);
             if let Some(grass) = live.store.grass() {
-                grass.encode(kit, pass);
+                grass.encode(&kit.growers, pass);
             }
         }
     }

@@ -74,6 +74,8 @@ use std::time::Instant;
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
 
+pub(crate) mod surface;
+use surface::{MeshSurface, cooked_primitive, rigid_material_entries};
 mod error;
 pub use error::MaterialReadError;
 use thrum_render::contribution::{SceneSurface, material_hook_point};
@@ -313,89 +315,12 @@ pub(crate) struct Target {
     pub(crate) main: MeshSurface,
     pub(crate) receiver: Option<MeshSurface>,
     pub(crate) secondary: Vec<MeshSurface>,
-    pub(crate) stages: Option<crate::mesh_stages::Layout>,
+    pub(crate) stages: Option<crate::mesh_stages::forward::Forward>,
     /// Scene group 2 extended with the cooked clock: every rigid mesh pipeline, hooked or not,
     /// binds its material through this one layout, so a promoted hook keeps the bound groups.
     pub(crate) rigid_material: thrum_render::runtime::PipelineInput<wgpu::BindGroupLayout>,
     /// Active foliage forward variants, present only when the scene has foliage batches.
     pub(crate) foliage: Option<FoliageTarget>,
-}
-
-/// The binding of the cooked clock in the rigid material group, after the scene's six entries,
-/// foliage's sample and mask (6, 7), the volume's (8 to 10) and foliage coverage (11).
-pub(crate) const CLOCK_BINDING: u32 = 12;
-/// One `vec4<f32>` uniform; x holds the committed simulation seconds.
-pub(crate) const CLOCK_BYTES: u64 = 16;
-
-/// Scene material entries plus the cooked clock, read only by hooked fragments.
-pub(crate) fn rigid_material_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
-    let mut entries = Vec::from(thrum_render::binding::scene_material_entries());
-    entries.push(thrum_render::binding::uniform(
-        CLOCK_BINDING,
-        wgpu::ShaderStages::FRAGMENT,
-        CLOCK_BYTES,
-    ));
-    entries
-}
-
-#[derive(Clone)]
-pub(crate) struct MeshSurface {
-    pub(crate) layout: thrum_render::runtime::PipelineInput<wgpu::PipelineLayout>,
-    pub(crate) fragment_entry: &'static str,
-    pub(crate) color_formats: Vec<Option<wgpu::ColorTargetState>>,
-    pub(crate) depth_format: wgpu::TextureFormat,
-    pub(crate) receiver: bool,
-}
-
-impl MeshSurface {
-    /// This surface for pipelines with their own `layout`.
-    pub(crate) fn with_layout(
-        &self,
-        layout: thrum_render::runtime::PipelineInput<wgpu::PipelineLayout>,
-    ) -> Self {
-        Self {
-            layout,
-            ..self.clone()
-        }
-    }
-
-    pub(crate) fn depth(&self) -> wgpu::DepthStencilState {
-        wgpu::DepthStencilState {
-            format: self.depth_format,
-            depth_write_enabled: Some(!self.receiver),
-            depth_compare: Some(if self.receiver {
-                wgpu::CompareFunction::Equal
-            } else {
-                wgpu::CompareFunction::Greater
-            }),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }
-    }
-
-    fn new(
-        layout: thrum_render::runtime::PipelineInput<wgpu::PipelineLayout>,
-        fragment_entry: &'static str,
-        colors: &[wgpu::TextureFormat],
-        depth_format: wgpu::TextureFormat,
-    ) -> Self {
-        Self {
-            layout,
-            fragment_entry,
-            color_formats: colors
-                .iter()
-                .map(|&format| {
-                    Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })
-                })
-                .collect(),
-            depth_format,
-            receiver: false,
-        }
-    }
 }
 
 /// Pair each scene forward entry with the cooked entry of the same view and shadow kind.
@@ -557,7 +482,7 @@ pub(crate) struct MeshPipelines {
     pub(crate) receiver_stages: Option<thrum_render::runtime::RenderPipeline>,
     pub(crate) secondary: Vec<thrum_render::runtime::RenderPipeline>,
     pub(crate) stages: Option<thrum_render::runtime::RenderPipeline>,
-    pub(crate) foliage: Option<crate::draw::foliage::ForwardPipelines>,
+    pub(crate) foliage: Option<crate::draw::foliage::forward::ForwardPipelines>,
 }
 
 #[derive(Clone)]
@@ -615,13 +540,6 @@ impl Target {
     }
 }
 
-pub(crate) fn cooked_primitive() -> wgpu::PrimitiveState {
-    wgpu::PrimitiveState {
-        cull_mode: Some(wgpu::Face::Back),
-        ..Default::default()
-    }
-}
-
 /// The hooked shader source and where the hook starts in it.
 struct Combined {
     text: String,
@@ -674,7 +592,7 @@ pub(crate) fn mesh_pipeline(
                     attributes: &wgpu::vertex_attr_array![1 => Snorm16x2, 2 => Float32x2],
                 }),
                 Some(wgpu::VertexBufferLayout {
-                    array_stride: crate::draw::INSTANCE_BYTES,
+                    array_stride: crate::records::INSTANCE_BYTES,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &model_attributes,
                 }),
@@ -734,14 +652,17 @@ fn combine_foliage(
     hook: &str,
 ) -> Result<Combined, thrum_render::contribution::HookPointError> {
     material_hook_point(scene_source)?;
-    let hooked = format!("{WRAPPER}({}, input)", crate::draw::foliage::BATCH_MATERIAL);
-    let mut text = crate::draw::foliage::material_reader(scene_source, &hooked);
+    let hooked = format!(
+        "{WRAPPER}({}, input)",
+        crate::draw::foliage::forward::BATCH_MATERIAL
+    );
+    let mut text = crate::draw::foliage::forward::material_reader(scene_source, &hooked);
     text.push('\n');
     text.push_str(crate::records::COOKED_SHADER);
     text.push('\n');
-    text.push_str(crate::draw::foliage::WIND);
+    text.push_str(crate::draw::foliage::forward::WIND);
     text.push('\n');
-    text.push_str(crate::draw::foliage::FORWARD);
+    text.push_str(crate::draw::foliage::forward::FORWARD);
     text.push('\n');
     text.push_str(include_str!("material.wgsl"));
     let hook_offset = text.len();
@@ -1070,7 +991,7 @@ impl Candidate {
         foliage: &FoliageTarget,
         main_source: &Combined,
         sec_sources: Vec<Combined>,
-    ) -> crate::draw::foliage::ForwardPipelines {
+    ) -> crate::draw::foliage::forward::ForwardPipelines {
         let main_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let main_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("foliage material hook"),
@@ -1086,7 +1007,7 @@ impl Candidate {
 
         let solid = foliage.solid.then(|| {
             let s = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let p = crate::draw::foliage::forward_pipeline(
+            let p = crate::draw::foliage::forward::forward_pipeline(
                 device,
                 &foliage.main.layout,
                 &main_module,
@@ -1104,13 +1025,13 @@ impl Candidate {
         });
         let cutout = foliage.cutout.then(|| {
             let s = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let p = crate::draw::foliage::forward_pipeline(
+            let p = crate::draw::foliage::forward::forward_pipeline(
                 device,
                 &foliage.main.layout,
                 &main_module,
                 "foliage hooked cutouts",
                 foliage.main.fragment_entry,
-                crate::draw::foliage::ALPHA_CUTOFF,
+                crate::draw::foliage::forward::ALPHA_CUTOFF,
                 &foliage.main.color_formats,
                 foliage.main.depth(),
             );
@@ -1139,7 +1060,7 @@ impl Candidate {
             });
             let sec_solid = foliage.solid.then(|| {
                 let s = device.push_error_scope(wgpu::ErrorFilter::Validation);
-                let p = crate::draw::foliage::forward_pipeline(
+                let p = crate::draw::foliage::forward::forward_pipeline(
                     device,
                     &sec_surface.layout,
                     &sec_module,
@@ -1160,13 +1081,13 @@ impl Candidate {
             });
             let sec_cutout = foliage.cutout.then(|| {
                 let s = device.push_error_scope(wgpu::ErrorFilter::Validation);
-                let p = crate::draw::foliage::forward_pipeline(
+                let p = crate::draw::foliage::forward::forward_pipeline(
                     device,
                     &sec_surface.layout,
                     &sec_module,
                     "foliage secondary hooked cutouts",
                     sec_surface.fragment_entry,
-                    crate::draw::foliage::ALPHA_CUTOFF,
+                    crate::draw::foliage::forward::ALPHA_CUTOFF,
                     &sec_surface.color_formats,
                     sec_surface.depth(),
                 );
@@ -1182,7 +1103,7 @@ impl Candidate {
             sec_pipelines.push([sec_solid, sec_cutout]);
         }
 
-        crate::draw::foliage::ForwardPipelines {
+        crate::draw::foliage::forward::ForwardPipelines {
             solid,
             cutout,
             secondary: sec_pipelines,
@@ -1611,7 +1532,7 @@ impl fmt::Debug for MaterialReload {
 
 impl MaterialReload {
     pub(crate) fn new() -> Self {
-        Self(crate::share_device(Mutex::new(State::default())))
+        Self(crate::device::share_device(Mutex::new(State::default())))
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {

@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 use thrum_render::contribution::{CasterChanges, ShadowBounds};
 
-use super::History;
+use super::records::History;
 use crate::foliage::{Cover, MAX_DISPLACEMENT_PER_MPS, wind_displacement_bound};
 
 /// How fast a leaf moves for each metre per second of wind, as a root mean square over the waves

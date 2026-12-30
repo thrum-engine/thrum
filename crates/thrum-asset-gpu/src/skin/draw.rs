@@ -1,18 +1,20 @@
 mod casts;
-pub(crate) mod far;
+mod far;
+mod poses;
 mod requests;
+use poses::{Header, PaletteJoint, Poses, presented};
+use requests::Visible;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use thrum_animation::Tier;
 
-use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Quat, Vec3, Vec4};
+use glam::{Mat4, Quat, Vec3};
 use thrum_asset::animation::SkinVertex;
 use thrum_render::{
     binding,
     contribution::{
-        CasterTargets, ContributionFrame, SceneShadowSurface, SceneSurface, SecondaryShadowCascade,
-        SecondaryViewFrame, ShadowBounds,
+        CasterChanges, CasterTargets, ContributionFrame, SceneShadowSurface, SceneSurface,
+        SecondaryShadowCascade, SecondaryViewFrame, ShadowBounds, SunLayerKey,
     },
     runtime::PipelineDevice,
 };
@@ -26,7 +28,6 @@ use crate::draw::model::{
     CasterVertices, Look, ModelPart, ModelPass, ModelPipelines, Source, Surfaces, Vertices,
 };
 
-const LABEL: &str = "cooked skin";
 pub(crate) const COST_PASS: &str = "skinned draw";
 const DEFORM: &str = include_str!("deform.wgsl");
 const COMPUTE: &str = include_str!("compute.wgsl");
@@ -34,21 +35,6 @@ const FORWARD: &str = include_str!("forward.wgsl");
 const PRESKINNED_FORWARD: &str = include_str!("preskinned_forward.wgsl");
 const SHADOW: &str = include_str!("shadow.wgsl");
 const PRESKINNED_SHADOW: &str = include_str!("preskinned_shadow.wgsl");
-
-#[repr(C)]
-#[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
-struct Header {
-    current_model: [[f32; 4]; 4],
-    history_model: [[f32; 4]; 4],
-    flags: [u32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct PaletteJoint {
-    current: [[f32; 4]; 4],
-    previous: [[f32; 4]; 4],
-}
 
 struct ComputeSkin {
     layout: wgpu::BindGroupLayout,
@@ -92,7 +78,17 @@ impl ComputeSkin {
 pub(crate) struct Pipelines {
     selection: SkinningSelection,
     compute: Option<ComputeSkin>,
-    far: Option<far::Far>,
+    far: Option<Far>,
+    near: Passes,
+}
+
+struct Far {
+    render: Box<Passes>,
+    selector: far::Selector,
+}
+
+/// The draws for one vertex path, with no compute or tier selection state.
+struct Passes {
     layout: wgpu::BindGroupLayout,
     main: thrum_render::runtime::RenderPipeline,
     dry: Option<thrum_render::runtime::RenderPipeline>,
@@ -131,21 +127,20 @@ impl Pipelines {
             targets,
             translucent,
             models,
-            selection,
         };
         let preskinned = selection.path == SkinningPath::ComputeOnce;
-        let mut result = Self::build(&scene, false, preskinned);
-        if preskinned {
-            result.compute = Some(ComputeSkin::new(surface.device));
+        let near = Passes::build(&scene, false, preskinned);
+        let compute = preskinned.then(|| ComputeSkin::new(surface.device));
+        let far = tiers.then(|| Far {
+            render: Box::new(Passes::build(&scene, true, false)),
+            selector: far::Selector::new(surface.device, surface.downlevel),
+        });
+        Self {
+            selection,
+            compute,
+            far,
+            near,
         }
-        if tiers {
-            result.far = Some(far::Far::new(
-                surface.device,
-                Self::build(&scene, true, false),
-                surface.downlevel,
-            ));
-        }
-        result
     }
 
     pub(crate) const fn selection(&self) -> SkinningSelection {
@@ -188,14 +183,15 @@ impl Pipelines {
         }
         dispatched
     }
+}
 
+impl Passes {
     fn build(scene: &SkinnedScene<'_>, textured: bool, preskinned: bool) -> Self {
         let &SkinnedScene {
             surface,
             targets,
             translucent,
             models,
-            selection,
         } = scene;
         let device = surface.device;
         let mut entries = vec![binding::storage(4, wgpu::ShaderStages::VERTEX, true, 0)];
@@ -208,7 +204,7 @@ impl Pipelines {
             ));
         }
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some(LABEL),
+            label: Some(super::DRAW_LABEL),
             entries: &entries,
         });
         let groups = [
@@ -218,7 +214,7 @@ impl Pipelines {
             Some(&layout),
         ];
         let main_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(LABEL),
+            label: Some(super::DRAW_LABEL),
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
@@ -275,7 +271,7 @@ impl Pipelines {
                 let sec_source = view.shader_config.with_transmission(translucent).source();
                 let pipeline_layout =
                     device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                        label: Some(LABEL),
+                        label: Some(super::DRAW_LABEL),
                         bind_group_layouts: &[
                             Some(view.view_layout),
                             Some(view.light_layout),
@@ -361,9 +357,6 @@ impl Pipelines {
             )
         });
         Self {
-            selection,
-            compute: None,
-            far: None,
             layout: layout.into_raw(),
             main,
             dry,
@@ -372,16 +365,6 @@ impl Pipelines {
             shadow,
             secondary_shadow,
             models: models.map(Box::new),
-        }
-    }
-
-    /// Compile what `parts` need now, at the frame boundary that binds them.
-    pub(crate) fn prepare_models(&self, parts: &[ModelPart], tiers: bool) {
-        let far = self.far.as_ref().filter(|_| tiers);
-        for pipelines in std::iter::once(self).chain(far.map(|far| &*far.render)) {
-            if let Some(models) = &pipelines.models {
-                models.prepare(parts);
-            }
         }
     }
 
@@ -427,6 +410,164 @@ impl Pipelines {
                 .map(|models| models.caster(index, cascade, named)),
         })
     }
+}
+
+impl Pipelines {
+    pub(crate) fn bind_far(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        instances: &mut [Instance],
+    ) {
+        let Some(far) = &self.far else { return };
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for (i, item) in instances.iter().enumerate() {
+            if !item.placement.tiers
+                || item
+                    .resident
+                    .locomotion
+                    .as_ref()
+                    .and_then(|r| r.set().pose_texture())
+                    .is_none()
+            {
+                continue;
+            }
+            let g = &item.placement.geometry;
+            if let Some(group) = groups.iter_mut().find(|group| {
+                let other = &instances[group[0]];
+                let h = &other.placement.geometry;
+                Arc::ptr_eq(&item.resident, &other.resident)
+                    && g.own_materials == h.own_materials
+                    && g.texture == h.texture
+                    && g.detail_normal == h.detail_normal
+                    && g.occlusion_texture == h.occlusion_texture
+                    && g.occlusion.to_bits() == h.occlusion.to_bits()
+                    && g.transmission.to_bits() == h.transmission.to_bits()
+                    && g.transmission_colour.map(f32::to_bits)
+                        == h.transmission_colour.map(f32::to_bits)
+                    && g.material == h.material
+            }) {
+                group.push(i);
+            } else {
+                groups.push(vec![i]);
+            }
+        }
+        for members in groups {
+            let first = members[0];
+
+            let skin = &instances[first];
+            let batch = far::Batch::new(
+                device,
+                queue,
+                &far.selector,
+                members,
+                &skin.resident,
+                &skin.look,
+            );
+            instances[first].batch = Some(RefCell::new(batch));
+        }
+    }
+
+    pub(crate) fn stage_far(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        instances: &[Instance],
+        frame: &ContributionFrame,
+        views: &[SecondaryViewFrame],
+        stats: &mut AnimationStats,
+    ) {
+        if let Some(far) = &self.far {
+            let stage = far::Stage {
+                device,
+                queue,
+                selector: &far.selector,
+                layout: &far.render.layout,
+                frame,
+                views,
+            };
+            let member = |index: usize| {
+                let skin = &instances[index];
+                far::Member {
+                    record: skin.far.get(),
+                    requests: &skin.requests,
+                }
+            };
+            for instance in instances {
+                if let Some(batch) = &instance.batch {
+                    batch.borrow_mut().stage(
+                        &stage,
+                        instance.resident.product.radius(),
+                        member,
+                        stats,
+                    );
+                }
+            }
+        }
+    }
+
+    pub(crate) fn select_far(&self, instances: &[Instance], pass: &mut wgpu::ComputePass<'_>) {
+        if let Some(far) = &self.far {
+            far.selector
+                .select(instances.iter().filter_map(|i| i.batch.as_ref()), pass);
+        }
+    }
+
+    fn draw_far(
+        &self,
+        instances: &[Instance],
+        pass: &mut wgpu::RenderPass<'_>,
+        view: far::View,
+        drawer: impl FnOnce(&Passes) -> Option<SkinPass<'_>>,
+    ) -> usize {
+        let Some(drawer) = self.far.as_ref().and_then(|far| drawer(&far.render)) else {
+            return 0;
+        };
+        let mut draws = 0;
+        for instance in instances {
+            let Some(batch) = &instance.batch else {
+                continue;
+            };
+            let batch = batch.borrow();
+            let Some(active) = batch.active(view) else {
+                continue;
+            };
+            let camera = matches!(view, far::View::Camera(_));
+            active.bind(pass, if camera { 3 } else { 1 });
+            let own = instance.look.model().is_some();
+            pass.set_vertex_buffer(0, instance.resident.vertices_for(own).slice(..));
+            pass.set_index_buffer(
+                instance.resident.indices.slice(..),
+                wgpu::IndexFormat::Uint32,
+            );
+            let draw = |pass: &mut wgpu::RenderPass<'_>, index: usize| active.draw(pass, index);
+            match &instance.look {
+                Look::Named(material) => {
+                    pass.set_pipeline(drawer.named);
+                    if camera {
+                        pass.set_bind_group(2, material, &[]);
+                    }
+                    draw(pass, 0);
+                }
+                Look::Model(parts) => {
+                    if let Some(model) = drawer.model {
+                        model.draw_apart(parts, pass, draw);
+                    }
+                }
+            }
+            draws += 1;
+        }
+        draws
+    }
+    /// Compile what `parts` need now, at the frame boundary that binds them.
+    pub(crate) fn prepare_models(&self, parts: &[ModelPart], tiers: bool) {
+        let far = self.far.as_ref().filter(|_| tiers);
+        for pipelines in std::iter::once(&self.near).chain(far.map(|far| &*far.render)) {
+            if let Some(models) = &pipelines.models {
+                models.prepare(parts);
+            }
+        }
+    }
 
     pub(crate) fn draw(
         &self,
@@ -434,7 +575,7 @@ impl Pipelines {
         pass: &mut wgpu::RenderPass<'_>,
         dry: bool,
     ) -> usize {
-        let near = Self::draw_colour(self.camera(dry), instances, pass, None);
+        let near = Self::draw_colour(self.near.camera(dry), instances, pass, None);
         let _ = self.draw_far(instances, pass, far::View::Camera(None), |p| {
             Some(p.camera(dry))
         });
@@ -442,13 +583,13 @@ impl Pipelines {
     }
 
     pub(crate) fn draw_receiver(&self, instances: &[Instance], pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(view) = self.ambient_receiver() {
+        if let Some(view) = self.near.ambient_receiver() {
             let _ = Self::draw_colour(view, instances, pass, None);
             let _ = self.draw_far(
                 instances,
                 pass,
                 far::View::Camera(None),
-                Self::ambient_receiver,
+                Passes::ambient_receiver,
             );
         }
     }
@@ -459,7 +600,7 @@ impl Pipelines {
         pass: &mut wgpu::RenderPass<'_>,
         index: usize,
     ) -> usize {
-        if let Some(view) = self.secondary_camera(index) {
+        if let Some(view) = self.near.secondary_camera(index) {
             let near = Self::draw_colour(view, instances, pass, Some(index));
             let _ = self.draw_far(instances, pass, far::View::Camera(Some(index)), |p| {
                 p.secondary_camera(index)
@@ -489,11 +630,11 @@ impl Pipelines {
         secondary: Option<usize>,
         cascade: Option<&SecondaryShadowCascade>,
     ) -> usize {
-        let key = cascade.map_or(thrum_render::contribution::SunLayerKey::Height, |c| c.key);
+        let key = cascade.map_or(SunLayerKey::Height, |c| c.key);
         let far = self.draw_far(instances, pass, far::View::Sun(key), |p| {
             p.casters(secondary, cascade)
         });
-        let Some(view) = self.casters(secondary, cascade) else {
+        let Some(view) = self.near.casters(secondary, cascade) else {
             return 0;
         };
         far + view.draw(instances, pass, 1, |instance| {
@@ -556,7 +697,6 @@ struct SkinnedScene<'a> {
     targets: &'a crate::material::Target,
     translucent: bool,
     models: bool,
-    selection: SkinningSelection,
 }
 
 const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Uint32x4, 4 => Float32x4];
@@ -633,18 +773,18 @@ fn forward(
     preskinned: bool,
     device: &PipelineDevice,
     layout: &wgpu::PipelineLayout,
-    target: &crate::material::MeshSurface,
+    target: &crate::material::surface::MeshSurface,
     source: &str,
     fragment_entry: &str,
 ) -> thrum_render::runtime::RenderPipeline {
     let source = format!("{source}\n{}", vertex_source(textured, preskinned));
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(LABEL),
+        label: Some(super::DRAW_LABEL),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     let buffer_layout = vertex_buffer(preskinned);
     device.render(&wgpu::RenderPipelineDescriptor {
-        label: Some(LABEL),
+        label: Some(super::DRAW_LABEL),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: &module,
@@ -674,12 +814,12 @@ fn caster(
     preskinned: bool,
 ) -> thrum_render::runtime::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some(LABEL),
+        label: Some(super::DRAW_LABEL),
         bind_group_layouts: &[Some(surface.view_layout), Some(palette)],
         immediate_size: 0,
     });
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(LABEL),
+        label: Some(super::DRAW_LABEL),
         source: wgpu::ShaderSource::Wgsl(caster_source(textured, preskinned).into()),
     });
     let buffer_layout = if preskinned {
@@ -688,7 +828,7 @@ fn caster(
         vertex_layout()
     };
     device.render(&wgpu::RenderPipelineDescriptor {
-        label: Some(LABEL),
+        label: Some(super::DRAW_LABEL),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &module,
@@ -696,120 +836,13 @@ fn caster(
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             buffers: &[Some(buffer_layout)],
         },
-        primitive: crate::draw::caster_primitive(surface),
-        depth_stencil: Some(crate::draw::caster_depth(surface)),
+        primitive: crate::draw::shadow::caster_primitive(surface),
+        depth_stencil: Some(crate::draw::shadow::caster_depth(surface)),
         multisample: wgpu::MultisampleState::default(),
         fragment: None,
         multiview_mask: None,
         cache: None,
     })
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Visible {
-    main: bool,
-    secondary: u64,
-}
-
-impl Visible {
-    fn in_view(self, index: usize) -> bool {
-        u32::try_from(index)
-            .ok()
-            .and_then(|i| self.secondary.checked_shr(i))
-            .unwrap_or(0)
-            & 1
-            != 0
-    }
-
-    fn select(
-        frame: &ContributionFrame,
-        views: &[SecondaryViewFrame],
-        centre: Vec3,
-        r: f32,
-    ) -> Self {
-        let main = in_frustum(frame.view_proj, centre, r);
-        let mut secondary = 0;
-        for view in views {
-            let record = view.record;
-            if record.options[0] != 0.0
-                && Vec4::from(record.clip_plane).dot(centre.extend(1.0)) < -r
-            {
-                continue;
-            }
-            if in_frustum(record.view_proj, centre, r) {
-                secondary |= 1_u64
-                    .checked_shl(u32::try_from(view.index).unwrap_or(u32::MAX))
-                    .unwrap_or(0);
-            }
-        }
-        Self { main, secondary }
-    }
-}
-
-/// The published tick and fraction `locomoted` shows on `frame`.
-fn presented(locomoted: &super::Locomoted, frame: &ContributionFrame) -> (u64, f32) {
-    locomoted
-        .clock
-        .as_ref()
-        .map_or((frame.time.tick, frame.time.alpha), |clock| {
-            clock(frame.time)
-        })
-}
-
-fn in_frustum(matrix: [[f32; 4]; 4], centre: Vec3, r: f32) -> bool {
-    let rows = Mat4::from_cols_array_2d(&matrix)
-        .transpose()
-        .to_cols_array_2d()
-        .map(Vec4::from);
-    let [x, y, z, w] = rows;
-    [w + x, w - x, w + y, w - y, z, w - z]
-        .iter()
-        .all(|plane| plane.dot(centre.extend(1.0)) >= -r * plane.truncate().length())
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct PoseKey {
-    clip_index: usize,
-    seconds_bits: u32,
-    clip_loop: bool,
-    from: Option<(usize, u32, bool)>,
-    blend_bits: u32,
-    reach: [Option<[u32; 9]>; crate::MAX_LIMB_REACHES],
-    model_bits: Option<[u32; 16]>,
-    /// Published tick and presentation fraction of a pose from committed motion.
-    tier: Tier,
-    motion: Option<(u64, u32)>,
-}
-
-type Committed = Box<dyn Fn(u64) -> thrum_animation::Published + Send + Sync>;
-
-/// A placement posed from committed motion: its body and the pose storage it samples into.
-#[derive(Default)]
-struct Moved {
-    animator: Option<(thrum_animation::Animator<Committed>, u32)>,
-    playback: Option<(u64, u32, thrum_animation::Playback)>,
-    mid: thrum_animation::MidPose,
-    pose: thrum_animation::Pose,
-}
-
-#[derive(Default)]
-struct Pose {
-    key: Option<PoseKey>,
-    palette: Vec<Mat4>,
-}
-
-#[derive(Default)]
-struct Poses {
-    current: Pose,
-    history: Pose,
-    current_model: Mat4,
-    history_model: Mat4,
-    history_selected: bool,
-    global: Vec<Mat4>,
-    upload: Vec<PaletteJoint>,
-    uploaded_key: Option<(PoseKey, PoseKey)>,
-    header: Option<Header>,
-    moved: Moved,
 }
 
 pub(crate) struct Instance {
@@ -823,12 +856,12 @@ pub(crate) struct Instance {
     compute_group: Option<wgpu::BindGroup>,
     poses: RefCell<Poses>,
     batch: Option<RefCell<far::Batch>>,
-    pub(crate) far: Cell<Option<far::Record>>,
+    far: Cell<Option<crate::records::FarRecord>>,
     requests: RefCell<requests::Requests>,
     shadow_only: Cell<Option<Tier>>,
     submitted_shadow_only: Cell<Option<Tier>>,
     visible: Cell<Visible>,
-    pub(crate) caster: Cell<Option<ShadowBounds>>,
+    caster: Cell<Option<ShadowBounds>>,
     cast: RefCell<casts::Cast>,
 }
 
@@ -843,14 +876,14 @@ impl Instance {
         let size = size_of::<Header>()
             + resident.product.skeleton().joints().len() * size_of::<PaletteJoint>();
         let storage = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(LABEL),
+            label: Some(super::DRAW_LABEL),
             size: size as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(LABEL),
-            layout: &pipelines.layout,
+            label: Some(super::DRAW_LABEL),
+            layout: &pipelines.near.layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 4,
                 resource: storage.as_entire_binding(),
@@ -921,6 +954,16 @@ impl Instance {
         }
     }
 
+    pub(crate) fn caster_bounds(&self) -> Option<ShadowBounds> {
+        self.caster.get()
+    }
+
+    /// This placement was posed from the distant rows this picture.
+    pub(crate) fn sampled_far(&self) -> bool {
+        self.far.get().is_some()
+    }
+
+    /// This placement owns a selection batch for the distant rows, including other placements.
     pub(crate) fn selects_far(&self) -> bool {
         self.batch
             .as_ref()
@@ -1011,28 +1054,6 @@ impl Instance {
         Some(tier)
     }
 
-    fn stage_record(
-        &self,
-        source: &super::Locomoted,
-        rig: &thrum_animation::Locomotion,
-        model: Mat4,
-        frame: &ContributionFrame,
-    ) {
-        let mut poses = self.poses.borrow_mut();
-        let phase = poses.moved.phase(source, rig, self.base_model, frame);
-        let clip = &rig.set().loops()[phase.clip];
-        self.far.set(Some(far::Record {
-            model: model.to_cols_array_2d(),
-            clip: [
-                clip.first,
-                clip.frames,
-                u32::from(clip.role() == thrum_asset::animation::LoopRole::Once),
-            ],
-            phase: phase.phase,
-            views: [0; 4],
-        }));
-    }
-
     pub(crate) fn sample(
         &self,
         queue: &wgpu::Queue,
@@ -1098,7 +1119,13 @@ impl Instance {
         let centre = model.w_axis.truncate();
         if let Some((source, rig)) = locomotion {
             if tier == Tier::Far && rig.set().pose_texture().is_some() {
-                self.stage_record(source, rig, model, frame);
+                self.far.set(Some(self.poses.borrow_mut().record(
+                    self.base_model,
+                    source,
+                    rig,
+                    model,
+                    frame,
+                )));
                 stats.far_instances += 1;
                 return;
             }
@@ -1110,239 +1137,58 @@ impl Instance {
         }
         let distance = centre.distance(Vec3::from(frame.camera));
         let far = distance > self.placement.far_distance;
-        let quantize = |clip_index: usize, raw_seconds: f32, looping: bool| {
-            let clip = product
-                .clips()
-                .get(clip_index)
-                .map_or_else(|| product.clip(), |clip| &**clip);
-            let duration = clip.duration();
-            let t = if looping {
-                raw_seconds.rem_euclid(duration)
-            } else {
-                raw_seconds.clamp(0.0, duration)
-            };
-            if far { (t * 12.0).floor() / 12.0 } else { t }
-        };
-        let seconds = quantize(sample.clip_index, sample.clip_seconds, sample.clip_loop);
-        let blend_from = sample.blend_from.map(|from| {
-            let from_t = quantize(from.clip_index, from.seconds, from.looping);
-            (from.clip_index, from_t, from.looping)
-        });
-        let blend = if far {
-            (sample.blend.clamp(0.0, 1.0) * 12.0).round() / 12.0
-        } else {
-            sample.blend.clamp(0.0, 1.0)
-        };
-        let mut poses = self.poses.borrow_mut();
-        let Poses {
-            current,
-            global,
-            moved,
-            ..
-        } = &mut *poses;
-        let key = PoseKey {
-            clip_index: sample.clip_index,
-            seconds_bits: seconds.to_bits(),
-            clip_loop: sample.clip_loop,
-            from: blend_from.map(|(i, t, l)| (i, t.to_bits(), l)),
-            blend_bits: blend.to_bits(),
-            // Far poses hold between 12 Hz updates and skip limb placement.
-            reach: if far {
-                [None; crate::MAX_LIMB_REACHES]
-            } else {
-                sample.reach.map(|reach| reach.map(|r| r.key()))
+        self.poses.borrow_mut().sample(
+            &poses::Admitted {
+                frame,
+                product,
+                sample: &sample,
+                locomotion,
+                model,
+                base_model: self.base_model,
+                tier,
+                reaches,
+                far,
+                may_continue: visible.main && !frame.history_reset,
             },
-            model_bits: if far || !reaches {
-                None
-            } else {
-                Some(model.to_cols_array().map(f32::to_bits))
-            },
-            tier,
-            motion: locomotion.map(|(locomoted, _)| {
-                let (tick, alpha) = presented(locomoted, frame);
-                (tick, alpha.to_bits())
-            }),
-        };
-        if let Some((locomoted, rig)) = locomotion {
-            if current.key != Some(key) {
-                let joints = product.skeleton().joints();
-                let (tick, alpha) = presented(locomoted, frame);
-                if tier == Tier::Near {
-                    self.moved(moved, locomoted, rig, frame);
-                    let (animator, _) = moved.animator.as_mut().expect("advanced body");
-                    let (_, report) = animator.sample(tick, alpha, &mut moved.pose);
-                    stats.locomotion_poses += report.locomotion_poses as usize;
-                    stats.legs_solved += report.legs_solved as usize;
-                    stats.ground_queries += report.ground_queries as usize;
-                } else {
-                    let phase = moved.phase(locomoted, rig, self.base_model, frame);
-                    stats.locomotion_poses +=
-                        moved.mid.interpolate(rig, phase, &mut moved.pose) as usize;
-                }
-                current.palette.clear();
-                current
-                    .palette
-                    .extend(
-                        moved
-                            .pose
-                            .model
-                            .iter()
-                            .zip(joints.iter())
-                            .map(|(global, joint)| {
-                                *global * Mat4::from_cols_array_2d(&joint.inverse_bind)
-                            }),
-                    );
-                current.key = Some(key);
-                stats.sampled_joints += current.palette.len();
-            }
-        } else if current.key != Some(key) {
-            if let Some((from_clip, from_seconds, from_loop)) = blend_from {
-                product.sample_clips(
-                    from_clip,
-                    from_seconds,
-                    from_loop,
-                    sample.clip_index,
-                    seconds,
-                    sample.clip_loop,
-                    blend,
-                    global,
-                    &mut current.palette,
-                );
-            } else {
-                product.sample_clip_from_rest(
-                    sample.clip_index,
-                    seconds,
-                    sample.clip_loop,
-                    blend,
-                    global,
-                    &mut current.palette,
-                );
-            }
-            if !far {
-                sample.apply_reach(product, model, global, &mut current.palette);
-            }
-            current.key = Some(key);
-            stats.sampled_joints += current.palette.len();
-        }
-        poses.current_model = model;
-        self.upload(
             queue,
-            &mut poses,
-            &key,
-            visible.main && !frame.history_reset,
+            &self.storage,
             stats,
         );
     }
 
-    /// Advance the body only after admission. The body is made on first use, and again if the tick length changes.
-    fn moved(
-        &self,
-        moved: &mut Moved,
-        locomoted: &super::Locomoted,
-        locomotion: &Arc<thrum_animation::Locomotion>,
-        frame: &ContributionFrame,
-    ) {
-        let dt = frame.time.tick_duration.as_secs_f32();
-        if moved
-            .animator
-            .as_ref()
-            .is_none_or(|(_, bits)| *bits != dt.to_bits())
-        {
-            let committed = Arc::clone(&locomoted.committed);
-            let source: Committed = Box::new(move |tick| committed(tick));
-            let animator = thrum_animation::Animator::new(
-                Arc::clone(locomotion),
-                locomoted.entity,
-                self.base_model,
-                dt,
-                locomoted.start,
-                source,
-            );
-            let animator = match &locomoted.ground {
-                Some(ground) => animator.on_ground(Arc::clone(ground)),
-                None => animator,
-            };
-            moved.animator = Some((animator, dt.to_bits()));
+    /// Whether this picture casts it into the main view's cascades.
+    fn casts_near(&self) -> bool {
+        !self.placement.tiers
+            || self
+                .requests
+                .borrow()
+                .casts_any(|key| matches!(key, SunLayerKey::Cascade { slot: None, .. }))
+    }
+
+    fn current_cast(&self) -> casts::Current<'_> {
+        let bounds = self.caster.get();
+        casts::Current {
+            bounds,
+            near: bounds.is_some() && self.casts_near(),
+            far: self.far.get(),
+            poses: &self.poses,
         }
     }
 
-    fn upload(
-        &self,
-        queue: &wgpu::Queue,
-        poses: &mut Poses,
-        key: &PoseKey,
-        may_continue: bool,
-        stats: &mut AnimationStats,
-    ) {
-        let valid = may_continue
-            && poses.history_selected
-            && poses.history.key.is_some_and(|old| old.tier == key.tier);
-        let header = Header {
-            current_model: poses.current_model.to_cols_array_2d(),
-            history_model: if valid {
-                poses.history_model
-            } else {
-                poses.current_model
-            }
-            .to_cols_array_2d(),
-            flags: [u32::from(valid), 0, 0, 0],
-        };
-        if poses.header != Some(header) {
-            queue.write_buffer(&self.storage, 0, bytemuck::bytes_of(&header));
-            poses.header = Some(header);
-        }
-        let key = *key;
-        let old_key = if valid {
-            poses.history.key.unwrap_or(key)
-        } else {
-            key
-        };
-        if poses.uploaded_key != Some((key, old_key)) {
-            let old = if valid {
-                &poses.history.palette
-            } else {
-                &poses.current.palette
-            };
-            poses.upload.clear();
-            poses
-                .upload
-                .extend(
-                    poses
-                        .current
-                        .palette
-                        .iter()
-                        .zip(old)
-                        .map(|(current, previous)| PaletteJoint {
-                            current: current.to_cols_array_2d(),
-                            previous: previous.to_cols_array_2d(),
-                        }),
-                );
-            let bytes = bytemuck::cast_slice(&poses.upload);
-            queue.write_buffer(&self.storage, size_of::<Header>() as u64, bytes);
-            stats.palette_bytes += bytes.len() as u64;
-            poses.uploaded_key = Some((key, old_key));
-        }
+    pub(crate) fn caster_changes(&self, changes: &mut CasterChanges) {
+        self.cast
+            .borrow()
+            .changes(&self.current_cast(), &self.resident, changes);
     }
 
     pub(crate) fn submitted(&self, advanced: bool) {
         self.submitted_shadow_only.set(self.shadow_only.get());
-        self.commit_cast();
+        self.cast.borrow_mut().commit(&self.current_cast());
         self.requests.borrow_mut().submitted(advanced);
-        if !advanced {
-            return;
-        }
-        let mut poses = self.poses.borrow_mut();
-        poses.history_selected = self.visible.get().main && self.far.get().is_none();
-        if poses.history_selected {
-            let Poses {
-                current, history, ..
-            } = &mut *poses;
-            // Keep the sampled current palette in place for repeated or held frames.
-            if history.key != current.key {
-                history.palette.clone_from(&current.palette);
-                history.key = current.key;
-            }
-            poses.history_model = poses.current_model;
+        if advanced {
+            self.poses
+                .borrow_mut()
+                .submitted(self.visible.get().main && self.far.get().is_none());
         }
     }
 }

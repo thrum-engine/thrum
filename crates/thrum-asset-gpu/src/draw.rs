@@ -2,8 +2,7 @@
 
 use thrum_render::binding;
 use thrum_render::contribution::{
-    CasterTargets, ContributionFrame, SceneShadowSurface, SceneSurface, SecondaryShadowCascade,
-    ShadowBounds,
+    CasterTargets, ContributionFrame, SceneSurface, SecondaryShadowCascade, ShadowBounds,
 };
 
 use std::cell::{Cell, RefCell};
@@ -12,14 +11,16 @@ use std::time::Instant;
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
 
-use crate::load::{ResidentLook, ResidentSet};
+use crate::load::resident::{ResidentLook, ResidentSet};
 use crate::material::{MeshPipelines, Target};
 use crate::{CookedDrawPath, CookedMaterial, MeshPlacement, VolumePlacement};
 
-const CULL_BYTES: usize = size_of::<crate::records::Cull>();
-const VOLUME_BYTES: usize = size_of::<crate::records::CookedVolume>();
-pub(crate) const DRAW_ARGS_BYTES: u64 = 20;
-
+use crate::records::{CULL_BYTES, DRAW_ARGS_BYTES, INSTANCE_BYTES, VOLUME_BYTES};
+pub(crate) mod shadow;
+use shadow::{shadow_pipeline, world_box};
+pub(crate) mod bindings;
+mod secondary_cull;
+use bindings::MaterialBindings;
 mod casts;
 pub(crate) mod foliage;
 mod main_view;
@@ -28,21 +29,20 @@ mod scene_group;
 mod secondary;
 use main_view::MainView;
 pub(crate) use main_view::RigidMainView;
-use model::{Look, ModelPass, ModelPipelines};
-use secondary::SecondaryCull;
+use model::{Look, ModelPart, ModelPass, ModelPipelines};
+use secondary_cull::SecondaryCull;
 
 /// Pipelines and fixed resources for one scene surface.
 pub(crate) struct Pipelines {
     #[cfg(feature = "draw-probe")]
     probe: Option<crate::draw_probe::Probe>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    materials: MaterialBindings,
     mesh: MeshPipelines,
     /// Built only when the configuration places a model that wears its own materials.
     models: Option<Box<ModelPipelines>>,
     pub(crate) skin: Option<crate::skin::draw::Pipelines>,
     /// Built only for a configuration with a list of models placed afresh each frame.
-    instances: Option<Box<dyn crate::instances::Stage>>,
+    instances: Option<Box<dyn crate::instances::stage::Stage>>,
     #[cfg(target_os = "macos")]
     measure_skin: bool,
     foliage: Option<foliage::Pipelines>,
@@ -62,23 +62,18 @@ pub(crate) struct Pipelines {
     /// Compiled only when the configuration places a volume.
     volume: Option<thrum_render::runtime::RenderPipeline>,
     volume_layout: wgpu::BindGroupLayout,
-    material_layout: wgpu::BindGroupLayout,
     rigid_material_layout: wgpu::BindGroupLayout,
-    clock: Clock,
-    scene_groups: scene_group::SceneGroups,
     cull: Option<(
         thrum_render::runtime::ComputePipeline,
         wgpu::BindGroupLayout,
     )>,
-    defaults: [wgpu::TextureView; 3],
-    sampler: wgpu::Sampler,
     volume_sampler: wgpu::Sampler,
 }
 
 /// Per-set GPU bindings, rebuilt whenever the set or the surface changes.
 pub(crate) struct Bound {
     pub(crate) skins: Vec<crate::skin::draw::Instance>,
-    pub(crate) instances: Option<Box<dyn crate::instances::BoundInstances>>,
+    pub(crate) instances: Option<Box<dyn crate::instances::stage::BoundInstances>>,
     meshes: Vec<BoundMesh>,
     lods: Vec<crate::MeshLod>,
     /// Stitches of each surface in `lods`, re-addressed to bound meshes.
@@ -501,9 +496,6 @@ fn bound_stitches(
     stitches
 }
 
-/// Model matrix and history flag of one placement.
-pub(crate) const INSTANCE_BYTES: u64 = size_of::<crate::records::Instance>() as u64;
-
 /// The ABI revision 2 material record of one placement: its base factor times the
 /// cooked base-colour texture, its roughness and metalness, no emission, and its material
 /// occlusion.
@@ -596,11 +588,13 @@ impl Pipelines {
         });
         let mut mesh = target.meshes(&module, secondary_source.as_deref());
         let mut stage_shadow = None;
+        let mut stage_layout = None;
         if config.draw_path == CookedDrawPath::MeshStages && fallback.is_none() {
             match crate::mesh_stages::prepare(surface, target, &source, config) {
                 Ok(prepared) => {
                     mesh.receiver_stages = prepared.receiver;
-                    target.stages = Some(prepared.layout);
+                    target.stages = Some(prepared.program);
+                    stage_layout = Some(prepared.layout);
                     mesh.stages = Some(prepared.forward);
                     stage_shadow = Some(prepared.shadow);
                 }
@@ -739,8 +733,6 @@ impl Pipelines {
         Self {
             #[cfg(feature = "draw-probe")]
             probe: None,
-            device: wgpu::Device::clone(device),
-            queue: surface.queue.clone(),
             mesh,
             models: config
                 .meshes
@@ -766,7 +758,7 @@ impl Pipelines {
             foliage_wind: config.foliage_wind.clone(),
             foliage_culling_bypassed: config.foliage_culling == crate::FoliageCulling::Bypassed,
             wetness: surface.wetness.cloned(),
-            stage_layout: target.stages.clone(),
+            stage_layout,
             stage_cull: config.mesh_stage_cull,
             indexed_path,
             secondary_shadows: surface
@@ -783,13 +775,9 @@ impl Pipelines {
             shadow: CasterTargets::new(surface, |shadow| shadow_pipeline(device, shadow)),
             volume,
             volume_layout: volume_layout.into_raw(),
-            material_layout: surface.material_layout.clone(),
             rigid_material_layout: wgpu::BindGroupLayout::clone(&target.rigid_material),
-            clock: Clock::new(device),
-            scene_groups: scene_group::SceneGroups::new(surface, &defaults, &sampler),
+            materials: MaterialBindings::new(surface, defaults, sampler),
             cull: cull.map(|(pipeline, layout)| (pipeline, layout.into_raw())),
-            defaults,
-            sampler,
             volume_sampler,
         }
     }
@@ -798,7 +786,7 @@ impl Pipelines {
     /// layout at index 2, so later contributions on the scene's pipeline layout draw.
     pub(crate) fn end_scene_pass(&self, bound: &Bound, pass: &mut wgpu::RenderPass<'_>) {
         if bound.binds_material() {
-            pass.set_bind_group(2, self.scene_groups.main(), &[]);
+            pass.set_bind_group(2, self.materials.scene_groups.main(), &[]);
         }
     }
 
@@ -810,7 +798,7 @@ impl Pipelines {
         index: usize,
     ) {
         if bound.binds_material()
-            && let Some(group) = self.scene_groups.view(index)
+            && let Some(group) = self.materials.scene_groups.view(index)
         {
             pass.set_bind_group(2, group, &[]);
         }
@@ -818,13 +806,13 @@ impl Pipelines {
 
     /// Stage this frame's committed simulation seconds for every rigid material group.
     pub(crate) fn write_clock(&self, time: &thrum_render::contribution::EffectTime) {
-        self.clock.write(&self.queue, time);
+        self.materials.write_clock(time);
     }
 
     /// The clock bits staged for the frame being recorded or last submitted.
     #[cfg(feature = "draw-probe")]
     pub(crate) fn clock_bits(&self) -> u32 {
-        self.clock.staged.get()
+        self.materials.clock_bits()
     }
 
     pub(crate) fn uses_mesh_stages(&self) -> bool {
@@ -844,30 +832,22 @@ impl Pipelines {
         self.mesh = mesh;
     }
 
-    fn buffer(&self, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
-        self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size,
-            usage: usage | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        })
-    }
-
     fn material_resources(
         &self,
-        texture: &crate::load::GpuTexture,
+        texture: &crate::load::gpu::GpuTexture,
         record: &crate::records::Material,
     ) -> (wgpu::Buffer, wgpu::TextureView) {
         let base = texture.texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-        let material_buffer = self.buffer(
+        let material_buffer = self.materials.buffer(
             "cooked material",
             thrum_render::abi::MATERIAL_BYTES as u64,
             wgpu::BufferUsages::STORAGE,
         );
-        self.queue
+        self.materials
+            .queue
             .write_buffer(&material_buffer, 0, bytemuck::bytes_of(record));
         (material_buffer, base)
     }
@@ -894,15 +874,17 @@ impl Pipelines {
             },
             wgpu::BindGroupEntry {
                 binding: 3,
-                resource: wgpu::BindingResource::TextureView(orm.unwrap_or(&self.defaults[1])),
+                resource: wgpu::BindingResource::TextureView(
+                    orm.unwrap_or(&self.materials.defaults[1]),
+                ),
             },
             wgpu::BindGroupEntry {
                 binding: 4,
-                resource: wgpu::BindingResource::TextureView(&self.defaults[2]),
+                resource: wgpu::BindingResource::TextureView(&self.materials.defaults[2]),
             },
             wgpu::BindGroupEntry {
                 binding: 5,
-                resource: wgpu::BindingResource::Sampler(&self.sampler),
+                resource: wgpu::BindingResource::Sampler(&self.materials.sampler),
             },
         ]
     }
@@ -935,7 +917,7 @@ impl Pipelines {
                     })
             })
             .map(|_| {
-                self.buffer(
+                self.materials.buffer(
                     "cooked visible meshlets",
                     4,
                     wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
@@ -962,11 +944,11 @@ impl Pipelines {
                 let mesh = &placed.mesh;
                 let (look, material_bytes, reflection_colour) = match &placed.look {
                     ResidentLook::Model(resident) => {
-                        let (parts, bytes) = self.bind_model(
+                        let (parts, bytes) = self.materials.bind_model(
                             placement,
                             resident,
                             &self.rigid_material_layout,
-                            Some(&self.clock.entry()),
+                            Some(&self.materials.clock_entry()),
                         );
                         if let Some(models) = &self.models {
                             models.prepare(&parts);
@@ -984,18 +966,18 @@ impl Pipelines {
                             self.material_resources(base_colour, &material_record(placement));
                         let normal = detail
                             .as_ref()
-                            .map_or(&self.defaults[0], |detail| &detail.array_view);
+                            .map_or(&self.materials.defaults[0], |detail| &detail.array_view);
                         let orm = occlusion.as_ref().map(|occlusion| &occlusion.array_view);
                         let material = self.material_entries(&material_buffer, &base, normal, orm);
                         if let Some(lease) = self.foliage_leases[placement_index] {
                             let mask = &set.leased[lease].3.view;
                             let batch = self.foliage.as_ref().expect("foliage pipelines").bind(
-                                self,
+                                &self.materials,
                                 placement,
                                 mesh,
                                 &material,
                                 [mask, &base_colour.view],
-                                &config.foliage_colours,
+                                config.foliage_colours(),
                             );
                             if let Some(bounds) = batch.caster_bounds() {
                                 shadow_bounds =
@@ -1005,12 +987,15 @@ impl Pipelines {
                             return None;
                         }
                         let mut material = Vec::from(material);
-                        material.push(self.clock.entry());
-                        let material = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some("cooked material"),
-                            layout: &self.rigid_material_layout,
-                            entries: &material,
-                        });
+                        material.push(self.materials.clock_entry());
+                        let material =
+                            self.materials
+                                .device
+                                .create_bind_group(&wgpu::BindGroupDescriptor {
+                                    label: Some("cooked material"),
+                                    layout: &self.rigid_material_layout,
+                                    entries: &material,
+                                });
                         let mean = glam::Vec3::from(mean.unwrap_or([1.0; 3]));
                         let [red, green, blue, _] = placement.material.base_colour;
                         (
@@ -1028,7 +1013,7 @@ impl Pipelines {
                     .as_ref()
                     .filter(|_| !placement.own_materials)
                     .zip(mesh.mesh_stage_streams.as_ref());
-                let instance = self.buffer(
+                let instance = self.materials.buffer(
                     "cooked instance",
                     INSTANCE_BYTES,
                     wgpu::BufferUsages::VERTEX
@@ -1039,7 +1024,7 @@ impl Pipelines {
                         },
                 );
                 // History flag (byte 64) starts at zero: the first submitted frame has no history.
-                self.queue.write_buffer(
+                self.materials.queue.write_buffer(
                     &instance,
                     0,
                     bytemuck::bytes_of(&crate::records::Instance {
@@ -1060,7 +1045,7 @@ impl Pipelines {
                     .map(|((_, layout), visible)| self.bind_cull(mesh, layout, 4, visible));
                 let stage = layout.map(|(layout, streams)| {
                     layout.bind(
-                        &self.device,
+                        &self.materials.device,
                         [
                             &instance,
                             mesh.bounds
@@ -1108,7 +1093,12 @@ impl Pipelines {
                     ray_mask: if placement.casts_shadows { 0b11 } else { 0b10 },
                     #[cfg(feature = "draw-probe")]
                     probe: self.probe.as_ref().and_then(|probe| {
-                        probe.bind(&self.device, &self.queue, placement_index, mesh.index_count)
+                        probe.bind(
+                            &self.materials.device,
+                            &self.materials.queue,
+                            placement_index,
+                            mesh.index_count,
+                        )
                     }),
                     look,
                     material_bytes,
@@ -1160,7 +1150,7 @@ impl Pipelines {
         let foliage_staging = Cell::new(crate::FoliageStagingStats {
             bind_cpu_ns: u64::try_from(bind_start.elapsed().as_nanos()).unwrap_or(u64::MAX),
             prepared_bytes,
-            colour_bytes: config.foliage_colours.bytes(),
+            colour_bytes: config.foliage_colours().bytes(),
             index_bytes,
             gpu_instance_buffer_bytes,
             ..Default::default()
@@ -1171,7 +1161,7 @@ impl Pipelines {
                 .instances
                 .as_ref()
                 .zip(config.instances.as_ref())
-                .map(|(stage, list)| stage.bind(self, set, list)),
+                .map(|(stage, list)| list.bind(stage.as_ref(), &self.materials, set)),
             meshes,
             lods: bound_lods(lods, &slots),
             stitches: bound_stitches(config, &slots),
@@ -1214,7 +1204,7 @@ impl Pipelines {
             if counted_leases.insert(data_lease) {
                 resident_atlas_bytes += set.leased[data_lease].3.bytes;
             }
-            let material_buffer = self.buffer(
+            let material_buffer = self.materials.buffer(
                 "crown impostor material",
                 size_of::<crate::records::Material>() as u64,
                 wgpu::BufferUsages::STORAGE,
@@ -1224,22 +1214,23 @@ impl Pipelines {
                 roughness: batch_cfg.roughness,
                 metalness: 0.0,
             });
-            self.queue
+            self.materials
+                .queue
                 .write_buffer(&material_buffer, 0, bytemuck::bytes_of(&record));
             let bound_impostor = impostor_pipelines.bind(
-                self,
+                &self.materials,
                 batch_cfg,
                 &set.leased[colour_lease].3.view,
                 &set.leased[data_lease].3.view,
                 &material_buffer,
-                &config.foliage_colours,
+                config.foliage_colours(),
             );
             if let Some(bounds) = bound_impostor.caster_bounds() {
                 *shadow_bounds = Some(shadow_bounds.map_or(bounds, |old| old.union(bounds)));
             }
             impostors.push(bound_impostor);
         }
-        foliage::impostor::pair_coarse_casters(geometry, &impostors);
+        foliage::pair_coarse_casters(geometry, &impostors);
         (impostors, resident_atlas_bytes)
     }
 
@@ -1257,10 +1248,10 @@ impl Pipelines {
                 .map(|(placed, placement)| {
                     let look = match &placed.look {
                         ResidentLook::Model(resident) => {
-                            let (parts, _) = self.bind_model(
+                            let (parts, _) = self.materials.bind_model(
                                 &placement.geometry,
                                 resident,
-                                &self.material_layout,
+                                &self.materials.material_layout,
                                 None,
                             );
                             pipelines.prepare_models(&parts, placement.tiers);
@@ -1274,7 +1265,7 @@ impl Pipelines {
                         } => {
                             let normal = detail
                                 .as_ref()
-                                .map_or(&self.defaults[0], |detail| &detail.array_view);
+                                .map_or(&self.materials.defaults[0], |detail| &detail.array_view);
                             let orm = occlusion.as_ref().map(|occlusion| &occlusion.array_view);
                             let (material, _) = self.bind_material_record(
                                 base_colour,
@@ -1286,7 +1277,7 @@ impl Pipelines {
                         }
                     };
                     crate::skin::draw::Instance::new(
-                        &self.device,
+                        &self.materials.device,
                         pipelines,
                         std::sync::Arc::clone(&placed.skin),
                         placement.clone(),
@@ -1294,33 +1285,43 @@ impl Pipelines {
                     )
                 })
                 .collect();
-            crate::skin::draw::far::bind(&self.device, &self.queue, pipelines, &mut instances);
+            pipelines.bind_far(
+                &self.materials.device,
+                &self.materials.queue,
+                &mut instances,
+            );
             instances
         })
     }
 
     fn bind_material_record(
         &self,
-        texture: &crate::load::GpuTexture,
+        texture: &crate::load::gpu::GpuTexture,
         normal: &wgpu::TextureView,
         orm: Option<&wgpu::TextureView>,
         record: &crate::records::Material,
     ) -> (wgpu::BindGroup, wgpu::Buffer) {
         let (material_buffer, base) = self.material_resources(texture, record);
-        let material = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("cooked material"),
-            layout: &self.material_layout,
-            entries: &self.material_entries(&material_buffer, &base, normal, orm),
-        });
+        let material = self
+            .materials
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("cooked material"),
+                layout: &self.materials.material_layout,
+                entries: &self.material_entries(&material_buffer, &base, normal, orm),
+            });
         (material, material_buffer)
     }
 
-    pub(crate) fn sample_skins(
+    pub(crate) fn sample_instances_and_skins(
         &self,
         bound: &Bound,
         frame: &ContributionFrame,
         views: &[thrum_render::contribution::SecondaryViewFrame],
     ) -> crate::AnimationStats {
+        if let Some(instances) = &bound.instances {
+            instances.upload(&self.materials, frame, views);
+        }
         if bound.skins.is_empty() {
             return crate::AnimationStats::default();
         }
@@ -1334,8 +1335,8 @@ impl Pipelines {
         for skin in &bound.skins {
             let before = stats.locomotion_poses;
             let bytes = stats.palette_bytes;
-            skin.sample(&self.queue, frame, views, casters, &mut stats);
-            if skin.far.get().is_some() {
+            skin.sample(&self.materials.queue, frame, views, casters, &mut stats);
+            if skin.sampled_far() {
                 stats.far_poses +=
                     u64::try_from(stats.locomotion_poses - before).unwrap_or(u64::MAX);
                 stats.far_palette_bytes += stats.palette_bytes - bytes;
@@ -1346,8 +1347,8 @@ impl Pipelines {
             stats.skinning_path = Some(selection.path);
             stats.skinning_fallback = selection.reason;
             skin.stage_far(
-                &self.device,
-                &self.queue,
+                &self.materials.device,
+                &self.materials.queue,
                 &bound.skins,
                 frame,
                 views,
@@ -1381,17 +1382,17 @@ impl Pipelines {
 
     fn bind_cull(
         &self,
-        mesh: &crate::load::GpuMesh,
+        mesh: &crate::load::gpu::GpuMesh,
         layout: &wgpu::BindGroupLayout,
         extra_binding: u32,
         extra: &wgpu::Buffer,
     ) -> IndirectMesh {
-        let cull_uniform = self.buffer(
+        let cull_uniform = self.materials.buffer(
             "cooked cull",
             CULL_BYTES as u64,
             wgpu::BufferUsages::UNIFORM,
         );
-        let draws = self.buffer(
+        let draws = self.materials.buffer(
             "cooked meshlet draws",
             u64::from(mesh.meshlet_count.max(1)) * DRAW_ARGS_BYTES,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT,
@@ -1412,11 +1413,14 @@ impl Pipelines {
             binding: bindings[i],
             resource: inputs[i].as_entire_binding(),
         });
-        let cull = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("cooked meshlet cull"),
-            layout,
-            entries: &entries,
-        });
+        let cull = self
+            .materials
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("cooked meshlet cull"),
+                layout,
+                entries: &entries,
+            });
         IndirectMesh {
             cull,
             cull_uniform,
@@ -1426,13 +1430,13 @@ impl Pipelines {
 
     fn bind_volume(
         &self,
-        texture: &crate::load::GpuTexture,
+        texture: &crate::load::gpu::GpuTexture,
         placement: &VolumePlacement,
     ) -> (wgpu::BindGroup, wgpu::Buffer) {
         let view = texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let uniform = self.buffer(
+        let uniform = self.materials.buffer(
             "cooked volume",
             VOLUME_BYTES as u64,
             wgpu::BufferUsages::UNIFORM,
@@ -1448,26 +1452,30 @@ impl Pipelines {
                 0.0,
             ],
         };
-        self.queue
+        self.materials
+            .queue
             .write_buffer(&uniform, 0, bytemuck::bytes_of(&record));
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("cooked volume"),
-            layout: &self.volume_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 8,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 9,
-                    resource: wgpu::BindingResource::Sampler(&self.volume_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 10,
-                    resource: uniform.as_entire_binding(),
-                },
-            ],
-        });
+        let group = self
+            .materials
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("cooked volume"),
+                layout: &self.volume_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: wgpu::BindingResource::Sampler(&self.volume_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 10,
+                        resource: uniform.as_entire_binding(),
+                    },
+                ],
+            });
         (group, uniform)
     }
 
@@ -1498,10 +1506,24 @@ impl Pipelines {
             .project_main(frame, reference_height_px, &mut stats);
         bound.tiers.with_main(|tiers| {
             for batch in &bound.foliage {
-                batch.stage(&self.queue, frame, tiers, live_wind, bypass, &mut stats);
+                batch.stage(
+                    &self.materials.queue,
+                    frame,
+                    tiers,
+                    live_wind,
+                    bypass,
+                    &mut stats,
+                );
             }
             for batch in &bound.impostors {
-                batch.stage(&self.queue, frame, tiers, live_wind, bypass, &mut stats);
+                batch.stage(
+                    &self.materials.queue,
+                    frame,
+                    tiers,
+                    live_wind,
+                    bypass,
+                    &mut stats,
+                );
             }
         });
         stats.staging_cpu_ns = stats
@@ -1535,10 +1557,24 @@ impl Pipelines {
             .project_secondary(views, reference_height_px, &mut stats);
         bound.tiers.with_secondary(|tiers| {
             for batch in &bound.foliage {
-                batch.stage_secondary(&self.queue, views, tiers, live_wind, bypass, &mut stats);
+                batch.stage_secondary(
+                    &self.materials.queue,
+                    views,
+                    tiers,
+                    live_wind,
+                    bypass,
+                    &mut stats,
+                );
             }
             for batch in &bound.impostors {
-                batch.stage_secondary(&self.queue, views, tiers, live_wind, bypass, &mut stats);
+                batch.stage_secondary(
+                    &self.materials.queue,
+                    views,
+                    tiers,
+                    live_wind,
+                    bypass,
+                    &mut stats,
+                );
             }
         });
         stats.staging_cpu_ns = stats
@@ -1587,7 +1623,7 @@ impl Pipelines {
                 all &= valid;
             }
             if mesh.view.history.get() != valid {
-                self.queue.write_buffer(
+                self.materials.queue.write_buffer(
                     &mesh.instance,
                     0,
                     bytemuck::bytes_of(&crate::records::Instance {
@@ -1649,7 +1685,8 @@ impl Pipelines {
             camera_scale: [x, y, z, mesh.max_scale],
             counts: [mesh.meshlets, 0, 0, 0],
         };
-        self.queue
+        self.materials
+            .queue
             .write_buffer(&indirect.cull_uniform, 0, bytemuck::bytes_of(&record));
         pass.set_bind_group(0, &indirect.cull, &[]);
         pass.dispatch_workgroups(mesh.meshlets.div_ceil(64), 1, 1);
@@ -1683,6 +1720,7 @@ impl Pipelines {
             .flat_map(|_| &self.impostor_leases)
             .flat_map(|&(colour, data)| [colour, data]);
         let textures = self
+            .materials
             .defaults
             .iter()
             .map(wgpu::TextureView::texture)
@@ -1935,6 +1973,59 @@ impl Pipelines {
 }
 
 impl BoundMesh {
+    /// Draw this model's parts, from `indirect`'s surviving meshlets when the view culls them.
+    fn draw_parts(
+        &self,
+        parts: &[ModelPart],
+        pass: &mut wgpu::RenderPass<'_>,
+        view: ModelPass<'_>,
+        indirect: Option<&IndirectMesh>,
+    ) {
+        let streams = match view {
+            ModelPass::Forward(_) => [&self.vertex[0], &self.vertex[1], &self.instance],
+            ModelPass::Caster { .. } => [&self.vertex[0], &self.instance, &self.vertex[1]],
+        };
+        for (slot, stream) in (0..).zip(streams) {
+            pass.set_vertex_buffer(slot, stream.slice(..));
+        }
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        view.draw(parts, pass, |pass, piece| {
+            if let Some(indirect) = indirect {
+                pass.multi_draw_indexed_indirect(
+                    &indirect.draws,
+                    u64::from(piece.meshlets.start) * DRAW_ARGS_BYTES,
+                    piece.meshlets.end - piece.meshlets.start,
+                );
+            } else {
+                pass.draw_indexed(piece.indices.clone(), 0, 0..1);
+            }
+        });
+    }
+}
+
+impl Bound {
+    /// Draw every model `admits` through `view`; `indirect` finds the arguments that view culled.
+    fn draw_models(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: Option<ModelPass<'_>>,
+        admits: impl Fn(&BoundMesh) -> bool,
+        indirect: impl Fn(&BoundMesh) -> Option<&IndirectMesh>,
+    ) -> usize {
+        let Some(view) = view else { return 0 };
+        let mut drawn = 0;
+        for mesh in self.meshes.iter().filter(|mesh| admits(mesh)) {
+            if let Some(parts) = mesh.look.model() {
+                mesh.draw_parts(parts, pass, view, indirect(mesh));
+                drawn += 1;
+            }
+        }
+        drawn
+    }
+}
+
+/// Mean base colour a ray sees on `model`, each part weighted by its share of the triangles.
+impl BoundMesh {
     fn bind_draw(&self, pass: &mut wgpu::RenderPass<'_>, material: &wgpu::BindGroup) {
         pass.set_bind_group(2, material, &[]);
         pass.set_vertex_buffer(0, self.vertex[0].slice(..));
@@ -1950,166 +2041,6 @@ impl BoundMesh {
             pass.draw_indexed(0..self.index_count, 0, 0..1);
         }
     }
-}
-
-fn world_caster_bounds(
-    model: glam::Mat4,
-    min: glam::Vec3,
-    max: glam::Vec3,
-) -> Option<ShadowBounds> {
-    let (low, high) = world_box(model, min, max)?;
-    ShadowBounds::new(low.to_array(), high.to_array())
-}
-
-/// World-space axis-aligned box of a placed local box, or `None` if a corner is not finite.
-pub(crate) fn world_box(
-    model: glam::Mat4,
-    min: glam::Vec3,
-    max: glam::Vec3,
-) -> Option<(glam::Vec3, glam::Vec3)> {
-    let mut low = glam::Vec3::splat(f32::INFINITY);
-    let mut high = glam::Vec3::splat(f32::NEG_INFINITY);
-    for corner in 0..8 {
-        let local = glam::Vec3::new(
-            if corner & 1 == 0 { min.x } else { max.x },
-            if corner & 2 == 0 { min.y } else { max.y },
-            if corner & 4 == 0 { min.z } else { max.z },
-        );
-        let world = model.transform_point3(local);
-        if !world.is_finite() {
-            return None;
-        }
-        low = low.min(world);
-        high = high.max(world);
-    }
-    Some((low, high))
-}
-
-fn shadow_pipeline(
-    device: &thrum_render::runtime::PipelineDevice,
-    surface: &SceneShadowSurface<'_>,
-) -> thrum_render::runtime::RenderPipeline {
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("cooked Sun casters"),
-        bind_group_layouts: &[Some(surface.view_layout)],
-        immediate_size: 0,
-    });
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("cooked Sun casters"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("shadow.wgsl").into()),
-    });
-    device.render(&wgpu::RenderPipelineDescriptor {
-        label: Some("cooked Sun casters"),
-        layout: Some(&layout),
-        vertex: wgpu::VertexState {
-            module: &module,
-            entry_point: Some("vertex"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[
-                Some(wgpu::VertexBufferLayout {
-                    array_stride: 12,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3],
-                }),
-                Some(wgpu::VertexBufferLayout {
-                    array_stride: INSTANCE_BYTES,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4],
-                }),
-            ],
-        },
-        primitive: caster_primitive(surface),
-        depth_stencil: Some(caster_depth(surface)),
-        multisample: wgpu::MultisampleState::default(),
-        fragment: None,
-        multiview_mask: None,
-        cache: None,
-    })
-}
-
-pub(crate) fn caster_primitive(surface: &SceneShadowSurface<'_>) -> wgpu::PrimitiveState {
-    // At low Sun the terrain's Sun-facing faces are grazing slivers. The
-    // faces aimed away from the Sun must also rasterize to close the caster.
-    wgpu::PrimitiveState {
-        cull_mode: None,
-        unclipped_depth: surface.unclipped_depth,
-        ..Default::default()
-    }
-}
-
-pub(crate) fn caster_depth(surface: &SceneShadowSurface<'_>) -> wgpu::DepthStencilState {
-    wgpu::DepthStencilState {
-        format: surface.depth_format,
-        depth_write_enabled: Some(true),
-        depth_compare: Some(wgpu::CompareFunction::Greater),
-        stencil: wgpu::StencilState::default(),
-        bias: wgpu::DepthBiasState::default(),
-    }
-}
-
-/// The committed world time that material hooks read through `cooked_simulation_seconds()`.
-///
-/// One uniform per prepared generation is shared by every rigid placement, main and secondary
-/// view and hook variant. The value is a function of the frame's committed endpoint alone, so a
-/// discarded, captured or repeated recording stages either the same bits or bits the next
-/// recording replaces before its own submission: queue writes land in order at submission.
-pub(crate) struct Clock {
-    buffer: wgpu::Buffer,
-    /// The bits last staged, so a held endpoint uploads nothing.
-    staged: Cell<u32>,
-}
-
-impl Clock {
-    fn new(device: &wgpu::Device) -> Self {
-        // Created zeroed, which is the value at tick zero.
-        Self {
-            buffer: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("cooked clock"),
-                size: crate::material::CLOCK_BYTES,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            staged: Cell::new(0),
-        }
-    }
-
-    fn entry(&self) -> wgpu::BindGroupEntry<'_> {
-        wgpu::BindGroupEntry {
-            binding: crate::material::CLOCK_BINDING,
-            resource: self.buffer.as_entire_binding(),
-        }
-    }
-
-    fn write(&self, queue: &wgpu::Queue, time: &thrum_render::contribution::EffectTime) {
-        if let Some(record) = stage_clock(&self.staged, time) {
-            queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&record));
-        }
-    }
-}
-
-/// The record to upload for `time`, or `None` when `staged` already holds its bits.
-pub(crate) fn stage_clock(
-    staged: &Cell<u32>,
-    time: &thrum_render::contribution::EffectTime,
-) -> Option<[f32; 4]> {
-    let seconds = simulation_seconds(time);
-    let bits = seconds.to_bits();
-    if staged.get() == bits {
-        return None;
-    }
-    staged.set(bits);
-    Some([seconds, 0.0, 0.0, 0.0])
-}
-
-/// Seconds at the committed endpoint: source tick times tick duration in f64, rounded once to
-/// f32. Alpha, display phase, epoch, timeline and capture never enter it.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    reason = "the clock contract rounds the exact f64 product once to the shader's f32"
-)]
-pub(crate) fn simulation_seconds(time: &thrum_render::contribution::EffectTime) -> f32 {
-    (time.tick as f64 * time.tick_duration.as_secs_f64()) as f32
 }
 
 #[cfg(test)]

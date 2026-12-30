@@ -1,7 +1,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn shared_images_keep_the_hit_colour_of_each_portable_product() {
-    use super::{HitColours, Source};
+    use crate::load::texture::HitColours;
+    use thrum_asset::Products as Source;
     use thrum_asset::{AssetStore, ContentHash, Profile};
     use thrum_cook::{CookConfig, Cooker, Durability, Quality, demo};
 
@@ -40,7 +41,7 @@ fn shared_images_keep_the_hit_colour_of_each_portable_product() {
         .unwrap();
     assert!(red[0] > red[2]);
     assert!(blue[2] > blue[0]);
-    assert!(!now.0.contains_key(&sampled));
+    assert_eq!(now.colour(&sampled), None);
 
     // The portable product can change while the sampled texture stays.
     std::fs::copy(textures.join("blue.png"), textures.join("red.png")).unwrap();

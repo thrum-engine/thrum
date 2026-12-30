@@ -10,11 +10,11 @@ use thrum_asset::layout::VertexAttributes;
 use thrum_render::memory::MemoryTally;
 use thrum_render::runtime::{PipelineDevice, PipelineInput};
 
-use super::pictures::{Pictures, SIDE, VIEWS};
-use super::programs::{self, Bakers, Own};
+use super::pictures::Pictures;
+use super::programs::{self, Bakers, Own, SIDE, VIEWS};
 use super::stand;
 use crate::draw::model::{Finish, look_record, own_sampler};
-use crate::load::{GpuMesh, ResidentModel};
+use crate::load::gpu::{GpuMesh, ResidentModel};
 use crate::{InstanceLook, records::Material};
 
 /// How much of the light on one side of a leaf comes through to the other, and in what colour.

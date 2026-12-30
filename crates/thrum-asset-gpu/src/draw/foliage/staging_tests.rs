@@ -13,12 +13,13 @@ use crate::foliage::{
     foliage_cull_volume, plant_phase, select_octahedral_triangle, wind_displacement_bound,
 };
 
-use super::impostor::{ImpostorInstanceGpu, impostor_rest_box, impostor_role};
+use super::impostor::impostor_rest_box;
+use super::records::{ImpostorInstanceGpu, Instance};
 use super::select::test_select::PlantHistory;
+use super::select::{Caster, impostor_role};
 use super::select::{StageView, TierFrame};
 use super::spatial::PreparedPlant;
 use super::stage_state::{GeometryStageState, ImpostorStageState};
-use super::{Caster, Instance};
 
 pub(super) const EXTENT: [f32; 2] = [1280.0, 720.0];
 const REF_H: f32 = FOLIAGE_REFERENCE_HEIGHT_PX;
@@ -118,9 +119,13 @@ pub(super) fn test_crown_table() -> Arc<CrownViewTable> {
 }
 
 pub(super) fn plant_box(plant: &FoliageInstance) -> ShadowBounds {
-    let model = Mat4::from_cols_array_2d(&plant.placement().transform);
-    crate::draw::world_caster_bounds(model, Vec3::new(-1.6, 0.0, -1.6), Vec3::new(1.6, 9.0, 1.6))
-        .expect("finite box")
+    let model = Mat4::from_cols_array_2d(&crate::MeshPlacement::for_plant(plant).transform);
+    crate::draw::shadow::world_caster_bounds(
+        model,
+        Vec3::new(-1.6, 0.0, -1.6),
+        Vec3::new(1.6, 9.0, 1.6),
+    )
+    .expect("finite box")
 }
 
 /// Independent reference that derives every plant's placement directly from `(root, scale, yaw)`
@@ -210,7 +215,7 @@ impl ReferenceOracle {
     ) -> Instance {
         let u = |v: f32| (v.clamp(0.0, 1.0) * 65535.0).round() as u16;
         Instance {
-            model: plant.placement().transform,
+            model: crate::MeshPlacement::for_plant(plant).transform,
             phase: plant_phase(plant.id),
             colour_history: (self.colour)(plant.id) | u32::from(corresponds) << 24,
             cover: [u(cover.lo), u(cover.hi), u(cover.sink), u(previous_sink)],
@@ -230,7 +235,7 @@ impl ReferenceOracle {
         cover: Cover,
     ) -> ImpostorInstanceGpu {
         let (tri, weights) = select_octahedral_triangle(&self.table, toward, plant.yaw_degrees);
-        let model = Mat4::from_cols_array_2d(&plant.placement().transform);
+        let model = Mat4::from_cols_array_2d(&crate::MeshPlacement::for_plant(plant).transform);
         let u = |v: f32| (v.clamp(0.0, 1.0) * 65535.0).round() as u32;
         let packed = u(cover.lo) | (u(cover.hi) << 16);
         ImpostorInstanceGpu {

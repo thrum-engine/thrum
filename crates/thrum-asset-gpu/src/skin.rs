@@ -8,6 +8,7 @@ use thrum_render::contribution::EffectTime;
 
 use crate::MeshPlacement;
 
+const DRAW_LABEL: &str = "cooked skin";
 pub(crate) mod draw;
 mod limbs;
 pub(crate) mod resident;

@@ -614,7 +614,7 @@ impl Wood {
                 if let Some(programs) = &self.programs {
                     programs.prepare(&resident.finishes());
                 }
-                crate::share_device(resident)
+                crate::device::share_device(resident)
             });
             self.counted += 1;
             self.live

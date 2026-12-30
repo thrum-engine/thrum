@@ -1,7 +1,61 @@
 //! One decision per camera or Sun layer, made before advancing a body.
-use super::{ContributionFrame, Mat4, SecondaryViewFrame, ShadowBounds, Vec3, Visible};
+use glam::{Mat4, Vec3, Vec4};
 use thrum_animation::{Tier, TierState};
-use thrum_render::contribution::{SunLayerKey, SunLayers};
+use thrum_render::contribution::{
+    ContributionFrame, SecondaryViewFrame, ShadowBounds, SunLayerKey, SunLayers,
+};
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Visible {
+    pub(super) main: bool,
+    pub(super) secondary: u64,
+}
+
+impl Visible {
+    pub(super) fn in_view(self, index: usize) -> bool {
+        u32::try_from(index)
+            .ok()
+            .and_then(|i| self.secondary.checked_shr(i))
+            .unwrap_or(0)
+            & 1
+            != 0
+    }
+
+    pub(super) fn select(
+        frame: &ContributionFrame,
+        views: &[SecondaryViewFrame],
+        centre: Vec3,
+        r: f32,
+    ) -> Self {
+        let main = in_frustum(frame.view_proj, centre, r);
+        let mut secondary = 0;
+        for view in views {
+            let record = view.record;
+            if record.options[0] != 0.0
+                && Vec4::from(record.clip_plane).dot(centre.extend(1.0)) < -r
+            {
+                continue;
+            }
+            if in_frustum(record.view_proj, centre, r) {
+                secondary |= 1_u64
+                    .checked_shl(u32::try_from(view.index).unwrap_or(u32::MAX))
+                    .unwrap_or(0);
+            }
+        }
+        Self { main, secondary }
+    }
+}
+
+fn in_frustum(matrix: [[f32; 4]; 4], centre: Vec3, r: f32) -> bool {
+    let rows = Mat4::from_cols_array_2d(&matrix)
+        .transpose()
+        .to_cols_array_2d()
+        .map(Vec4::from);
+    let [x, y, z, w] = rows;
+    [w + x, w - x, w + y, w - y, z, w - z]
+        .iter()
+        .all(|plane| plane.dot(centre.extend(1.0)) >= -r * plane.truncate().length())
+}
 
 const CAMERA_MAIN: u64 = 0;
 
@@ -148,47 +202,6 @@ impl Requests {
 
     pub(super) fn has_shadow(&self) -> bool {
         !self.shadows.is_empty()
-    }
-}
-
-impl super::Moved {
-    pub(super) fn phase(
-        &mut self,
-        source: &super::super::Locomoted,
-        rig: &thrum_animation::Locomotion,
-        base: Mat4,
-        frame: &ContributionFrame,
-    ) -> thrum_animation::ClipPhase {
-        let (tick, alpha) = super::presented(source, frame);
-        let dt = frame.time.tick_duration.as_secs_f32();
-        let end = tick + 1;
-        if self
-            .playback
-            .as_ref()
-            .is_some_and(|(at, bits, _)| *at > end || *bits != dt.to_bits())
-        {
-            self.playback = None;
-        }
-        let (at, _, playback) = self.playback.get_or_insert_with(|| {
-            let start = source.start;
-            (
-                start,
-                dt.to_bits(),
-                thrum_animation::Playback::new(
-                    rig,
-                    source.entity,
-                    base,
-                    dt,
-                    start,
-                    (source.committed)(start),
-                ),
-            )
-        });
-        while *at < end {
-            *at += 1;
-            playback.advance(rig, (source.committed)(*at));
-        }
-        playback.sample(rig, alpha)
     }
 }
 

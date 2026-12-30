@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::pages::{GroundPages, ResidentPage, VariantIndex};
-use super::{GroundSelection, PageKey};
+use super::selection::{GroundSelection, PageKey};
 
 /// Relative tolerance of the inclusive point-in-face test, so closed edges and shared vertices
 /// count for every face that meets them.

@@ -10,8 +10,8 @@ use std::{
 
 use thrum_render::{binding, contribution::SceneSurface};
 
-use super::{ALPHA_CUTOFF, layout_with_wind, vertices};
-use crate::{IDLE, MAPPED, MAPPING};
+use super::forward::{ALPHA_CUTOFF, layout_with_wind, vertices};
+use crate::device::{IDLE, MAPPED, MAPPING};
 
 const MAX_WIDTH: u32 = 1920;
 const MAX_HEIGHT: u32 = 1080;

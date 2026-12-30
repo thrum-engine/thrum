@@ -429,7 +429,9 @@ fn validate_class(
         }
     };
     let foliage = crate::records::COOKED_SHADER;
-    unhooked(&crate::draw::foliage::forward_source(scene, foliage));
+    unhooked(&crate::draw::foliage::forward::forward_source(
+        scene, foliage,
+    ));
     for detail in [false, true] {
         let composed = cooked_scene(scene, detail, *secondary);
         unhooked(&composed);

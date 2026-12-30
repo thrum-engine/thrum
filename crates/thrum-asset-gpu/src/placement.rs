@@ -2,7 +2,42 @@
 
 use std::fmt;
 
-use crate::CookedMaterial;
+/// ABI revision 2 metallic-roughness factors of one mesh placement. The default is a matte
+/// white dielectric: the cooked texture's own colour, roughness 0.55, metalness 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CookedMaterial {
+    /// Linear base-colour factor (multiplies the cooked texture) and alpha, each 0–1.
+    pub base_colour: [f32; 4],
+    /// Perceptual roughness, 0 (mirror) to 1 (chalk).
+    pub roughness: f32,
+    /// Metalness, 0 (stone, wood, paint) to 1 (bare metal).
+    pub metalness: f32,
+}
+
+impl Default for CookedMaterial {
+    fn default() -> Self {
+        Self {
+            base_colour: [1.0; 4],
+            roughness: 0.55,
+            metalness: 0.0,
+        }
+    }
+}
+
+/// A cooked density volume filling the unit cube of `transform`.
+#[derive(Clone, Debug)]
+pub struct VolumePlacement {
+    /// Manifest name of the volume product.
+    pub name: String,
+    /// Column-major object-to-world transform of the unit cube.
+    pub transform: [[f32; 4]; 4],
+    /// Extinction per unit density per unit of object-space length.
+    pub extinction: f32,
+    /// View-ray samples.
+    pub steps: u32,
+    /// Samples toward the Sun per view sample.
+    pub light_steps: u32,
+}
 
 /// Relative tolerance of the rigid-transform check: axis lengths and right angles may differ
 /// by this fraction of the scale, which absorbs `f32` rounding in hand-built matrices.
@@ -107,6 +142,14 @@ pub struct MeshPlacement {
 }
 
 impl MeshPlacement {
+    /// The uniform transform used to validate and stage a rooted plant.
+    pub(crate) fn for_plant(plant: &crate::FoliageInstance) -> Self {
+        Self::new("", "")
+            .scale(plant.scale)
+            .yaw_degrees(plant.yaw_degrees)
+            .at(plant.root)
+    }
+
     /// The model called `name` as its author made it, at the world origin, unrotated, at scale 1.
     ///
     /// `name` is the glTF file's path under the cooked folder without the extension, such as

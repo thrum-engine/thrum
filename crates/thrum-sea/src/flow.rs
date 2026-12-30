@@ -13,22 +13,18 @@ use thrum_sea_model::LOOP_SECONDS;
 use thrum_water_model::FlowBands;
 
 use crate::{
-    PACKED_CHANNELS, PIXELS, TRANSFORM_SIZE,
-    filtered::{CASCADE_PLANES, FORMAT, PLANES},
-    prepare::PreparedPass,
+    filtered::{FORMAT, flow_first_layer},
+    layout::{
+        FLOW_BANDS, FLOW_LAYERS, PACKED_CHANNELS, PIXELS, TRANSFORM_SIZE, pack_dispatch_bands,
+    },
+    prepare::Prepared,
     records::{Bin, Field, Params},
     spec::{self, BufferKey, PassKey, PassSpec},
     upload::{lattice_mode, loop_fraction},
 };
 
-const BANDS: u32 = 2;
-pub(super) const LAYERS: u32 = BANDS * PLANES;
 const MIPS: u32 = TRANSFORM_SIZE.ilog2() + 1;
 const PASS: &str = "river flow bands";
-
-pub(super) const fn first_layer(rain: bool) -> u32 {
-    CASCADE_PLANES + if rain { crate::rain::LAYERS } else { 0 }
-}
 
 struct Dispatch {
     pipeline: thrum_render::runtime::ComputePipeline,
@@ -55,13 +51,11 @@ impl Flow {
         bands: &FlowBands,
         rain: bool,
         texture: &wgpu::Texture,
-        wind: &BTreeMap<BufferKey, wgpu::Buffer>,
-        pipelines: &BTreeMap<PassKey, PreparedPass>,
-        specs: &[PassSpec],
+        wind: &Prepared,
     ) -> Self {
         let profile = bands.profile();
         let scratch_bytes =
-            u64::from(BANDS * PACKED_CHANNELS * PIXELS) * size_of::<[f32; 2]>() as u64;
+            u64::from(FLOW_BANDS * PACKED_CHANNELS * PIXELS) * size_of::<[f32; 2]>() as u64;
         let entries = [
             (
                 BufferKey::Params,
@@ -72,13 +66,13 @@ impl Flow {
             (
                 BufferKey::Modes,
                 "river flow spectrum",
-                u64::from(BANDS * PIXELS) * size_of::<Bin>() as u64,
+                u64::from(FLOW_BANDS * PIXELS) * size_of::<Bin>() as u64,
                 wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             ),
             (
                 BufferKey::Cascades,
                 "river flow lattice",
-                u64::from(BANDS * PIXELS) * size_of::<Field>() as u64,
+                u64::from(FLOW_BANDS * PIXELS) * size_of::<Field>() as u64,
                 wgpu::BufferUsages::STORAGE,
             ),
             (
@@ -118,9 +112,9 @@ impl Flow {
                 )
             })
             .collect();
-        let mut modes = vec![Bin::zeroed(); (BANDS * PIXELS) as usize];
+        let mut modes = vec![Bin::zeroed(); (FLOW_BANDS * PIXELS) as usize];
         let mut params = Params::zeroed();
-        params.time[3] = crate::pack_dispatch_bands(0b011).0;
+        params.time[3] = pack_dispatch_bands(0b011).0;
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -140,11 +134,12 @@ impl Flow {
             bytemuck::cast_slice(&modes),
         );
 
-        let transforms = specs
+        let transforms = wind
+            .specs
             .iter()
             .filter(|s| s.key != PassKey::Long)
             .map(|s| {
-                let pipeline = pipelines[&s.key].pipeline.clone();
+                let pipeline = wind.passes[&s.key].pipeline.clone();
                 let entries: Vec<_> = s
                     .bindings
                     .iter()
@@ -152,7 +147,7 @@ impl Flow {
                         binding: b.slot,
                         resource: bindings
                             .get(&b.buffer)
-                            .unwrap_or_else(|| &wind[&b.buffer])
+                            .unwrap_or_else(|| &wind.buffers[&b.buffer])
                             .as_entire_binding(),
                     })
                     .collect();
@@ -163,9 +158,9 @@ impl Flow {
                 });
                 let counts = match s.key {
                     PassKey::Rows | PassKey::Columns => {
-                        [TRANSFORM_SIZE, BANDS * PACKED_CHANNELS, 1]
+                        [TRANSFORM_SIZE, FLOW_BANDS * PACKED_CHANNELS, 1]
                     }
-                    _ => [(BANDS * PIXELS).div_ceil(64), 1, 1],
+                    _ => [(FLOW_BANDS * PIXELS).div_ceil(64), 1, 1],
                 };
                 Dispatch {
                     pipeline,
@@ -174,7 +169,7 @@ impl Flow {
                 }
             })
             .collect();
-        let first = first_layer(rain);
+        let first = flow_first_layer(rain);
         let mip = if rain {
             u32::from(crate::rain::WIND_BASE_MIP)
         } else {
@@ -231,7 +226,7 @@ impl Flow {
         let start = u64::from((mip + self.mip) * self.layers + self.first);
         EffectAccess {
             resource,
-            range: start..start + u64::from(LAYERS),
+            range: start..start + u64::from(FLOW_LAYERS),
             kind,
             view: Some(wgpu::TextureViewDimension::D2Array),
             history: None,
@@ -381,7 +376,7 @@ fn pyramid(
             base_mip_level: mip + base_mip,
             mip_level_count: Some(1),
             base_array_layer: first,
-            array_layer_count: Some(LAYERS),
+            array_layer_count: Some(FLOW_LAYERS),
             ..Default::default()
         })
     };
@@ -427,7 +422,7 @@ fn pyramid(
             Dispatch {
                 pipeline: pipeline.clone(),
                 group,
-                counts: [groups, groups, LAYERS],
+                counts: [groups, groups, FLOW_LAYERS],
             }
         })
         .collect()
