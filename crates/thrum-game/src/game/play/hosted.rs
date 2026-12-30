@@ -184,7 +184,7 @@ struct FocusOnOpen;
 /// No rule or published callback holds a window, command queue or device.
 pub(super) struct LiveHost {
     #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(super) shader_trial: Option<thrum_render::live_shaders::LiveShaders>,
+    shader_trial: Option<thrum_render::live_shaders::LiveShaders>,
     assembly: Option<prepare::SceneAssembly>,
     /// Optional hardware a 3D game's look draws with, asked for when its device opens.
     app: thrum_app::HostApp,
@@ -464,6 +464,12 @@ impl LiveHost {
             self.costs = Some(Vec::new());
         }
         rows
+    }
+
+    /// Share the trial's shader session with the renderer for this launch.
+    #[cfg(all(feature = "dev", target_os = "macos"))]
+    pub(super) fn use_shader_trial(&mut self, shaders: &thrum_render::live_shaders::LiveShaders) {
+        self.shader_trial = Some(shaders.clone());
     }
 
     /// Read the shell's gamepad route each frame and send it the game's rumble.

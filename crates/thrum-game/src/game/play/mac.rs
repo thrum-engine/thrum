@@ -325,7 +325,7 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
     )));
     #[cfg(feature = "dev")]
     if options.shader_edits.is_some() {
-        hosted.shader_trial = Some(options.shaders.clone());
+        hosted.use_shader_trial(&options.shaders);
     }
     let mut hosted = match ended(
         offscreen(hosted, &mut options),
