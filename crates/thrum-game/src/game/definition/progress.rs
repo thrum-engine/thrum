@@ -5,7 +5,11 @@ use crate::definition::profile;
 use crate::{
     Data, Error, Loaded, PerPlayer, Player, Players, Resource, Result, SaveType, Slot,
     data::value::{Value, ValueRef},
-    definition::{resources::Resources, restore::initial, save::SlotBytes},
+    definition::{
+        resources::{ResourceLayout, Resources},
+        restore::initial,
+        save::SlotBytes,
+    },
     player::Roster,
 };
 use std::{any::TypeId, collections::BTreeSet, sync::Arc};
@@ -34,6 +38,7 @@ pub(in crate::game) struct Persisted {
     saves: TypeId,
     spatial: bool,
     name: &'static str,
+    reserve: fn(&mut ResourceLayout) -> Result,
     initial: InitialValue,
     confirmed: ConfirmedValue,
     /// Put the value of the player on this machine into their solo world.
@@ -52,6 +57,7 @@ pub(in crate::game) struct Persisted {
 pub(in crate::game) fn check_progress<'a>(
     persisted: &[Persisted],
     resources: impl Iterator<Item = &'a ValueRef>,
+    mut globals: ResourceLayout,
 ) -> Result {
     if persisted.is_empty() {
         return Ok(());
@@ -71,6 +77,7 @@ pub(in crate::game) fn check_progress<'a>(
                 "duplicate saved slot or world resource",
             ));
         }
+        (entry.reserve)(&mut globals)?;
     }
     Ok(())
 }
@@ -110,6 +117,11 @@ impl Persisted {
                 TypeId::of::<T>()
             } else {
                 TypeId::of::<PerPlayer<T>>()
+            },
+            reserve: if owner == Owner::Game {
+                ResourceLayout::reserve::<T>
+            } else {
+                ResourceLayout::reserve::<PerPlayer<T>>
             },
             saves: TypeId::of::<T>(),
             spatial: crate::data::needs_spatial_set::<T>() || T::__needs_spatial_set(),

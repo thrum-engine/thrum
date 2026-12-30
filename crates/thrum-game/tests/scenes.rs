@@ -951,3 +951,104 @@ fn then_run_requests_the_next_scene_after_the_final_rule() -> Result {
     assert_eq!(game.digest(), digest);
     Ok(())
 }
+
+#[test]
+fn different_resource_types_must_not_share_an_image_slot() {
+    fn refused(game: Game) {
+        let Err(error) = game.test() else {
+            panic!("different resources can exchange values at restore");
+        };
+        assert!(error.to_string().contains("two resource types"), "{error}");
+    }
+
+    #[derive(Save, Default)]
+    struct State(u32);
+    type Left = State;
+    {
+        #[derive(Save, Default)]
+        struct State(u32);
+        type Right = State;
+        #[derive(Scene)]
+        struct Arena;
+
+        refused(
+            Game::new("global tie")
+                .resource(Left::default())
+                .resource(Right::default())
+                .scene(|_: &mut Scene| {}),
+        );
+        // Reusing Right's slot on entry to Arena used to exchange the two
+        // values when the same game reopened the recording from Arena.
+        refused(
+            Game::new("scene tie")
+                .scene(|scene: &mut Scene| scene.resource(Right::default()))
+                .scene(|scene: &mut Scene<Arena>| {
+                    scene.resource(Left::default());
+                    scene.resource(Right::default());
+                }),
+        );
+        refused(
+            Game::new("progress tie")
+                .resource(Left::default())
+                .saved::<Right>(Slot::new("right"))
+                .scene(|_: &mut Scene| {}),
+        );
+        refused(
+            Game::new("profile tie")
+                .profile::<Left>(Slot::new("left"))
+                .profile::<Right>(Slot::new("right"))
+                .scene(|_: &mut Scene| {}),
+        );
+    }
+}
+
+#[test]
+fn a_scene_can_shadow_a_global_resource_through_a_reload() -> Result {
+    #[derive(Resource)]
+    struct Score(u32);
+    #[derive(Scene)]
+    struct Arena;
+    let build = || {
+        Game::new("shadow")
+            .resource(Score(7))
+            .resource(Score(17))
+            .scene(|_: &mut Scene| {})
+            .scene(|scene: &mut Scene<Arena>| {
+                scene.resource(Score(29));
+                scene.resource(Score(31));
+            })
+    };
+    let mut game = build().test()?;
+    game.go_to(Arena)?;
+    assert_eq!(game.resource::<Score>()?.0, 31);
+    game.set_resource(Score(91))?;
+    game.step()?;
+    let (mut restored, kept, _, _, _) =
+        build().__start_for_reload(&game.__take_reload_handoff()?)?;
+    assert!(kept);
+    assert_eq!(restored.resource::<Score>()?.0, 91);
+    assert_eq!(restored.digest(), game.digest());
+    restored.go_to(())?;
+    assert_eq!(restored.resource::<Score>()?.0, 17);
+    Ok(())
+}
+
+#[test]
+fn the_same_portable_key_can_belong_to_different_resource_scopes() -> Result {
+    #[derive(Resource)]
+    struct State(u32);
+    type Global = State;
+    let global = State(17);
+    {
+        #[derive(Resource)]
+        struct State(u32);
+        let mut game = Game::new("separate slots")
+            .resource(global)
+            .scene(|scene: &mut Scene| scene.resource(State(29)))
+            .test()?;
+        game.step()?;
+        assert_eq!(game.resource::<Global>()?.0, 17);
+        assert_eq!(game.resource::<State>()?.0, 29);
+    }
+    Ok(())
+}

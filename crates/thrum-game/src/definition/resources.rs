@@ -1,8 +1,13 @@
 //! Declared resource values. Writers keep the only queues of recyclable
 //! allocations. A snapshot holds the value and the proof of its last check.
-use crate::{Data, Error, Result, data::value::Value};
+use crate::{
+    Data, Error, Result,
+    data::value::{Value, ValueRef},
+};
 use std::{
     any::{Any, TypeId},
+    borrow::Cow,
+    collections::BTreeMap,
     sync::Arc,
 };
 use thrum_core::profile::{Digest, StateDecode, StateDecodeError, StateEncode, StateReader};
@@ -155,11 +160,70 @@ impl crate::ids::Epoch {
         }
     }
 
-    fn name(self, value: &dyn Value) -> std::borrow::Cow<'static, str> {
+    fn name(self, value: &dyn Value) -> Cow<'static, str> {
         match self {
-            Self::Canonical => std::borrow::Cow::Borrowed(value.name()),
+            Self::Canonical => Cow::Borrowed(value.name()),
             Self::Original => crate::names::presented(value.label()),
         }
+    }
+}
+
+/// A world image identifies resources by slot order, schema and locality.
+/// A reused slot from an earlier scene can win a tie in a different order
+/// from the layout built for restore. Check globals and each scene separately.
+pub(crate) struct ResourceLayout {
+    epoch: crate::ids::Epoch,
+    slots: BTreeMap<(Cow<'static, str>, u128), TypeId>,
+}
+
+impl ResourceLayout {
+    pub(crate) fn declared(epoch: crate::ids::Epoch, values: &[ValueRef]) -> Result<Self> {
+        let mut layout = Self {
+            epoch,
+            slots: BTreeMap::new(),
+        };
+        for value in values {
+            let value = value.as_ref();
+            layout.claim(
+                value.id(),
+                value.label(),
+                epoch.name(value),
+                epoch.schema(value),
+            )?;
+        }
+        Ok(layout)
+    }
+
+    /// Check the type installed by a saved slot before opening any file.
+    pub(crate) fn reserve<T: Data>(&mut self) -> Result {
+        let label = crate::names::registered::<T>();
+        let (name, schema) = match self.epoch {
+            crate::ids::Epoch::Canonical => (Cow::Borrowed(T::SCHEMA), T::SCHEMA_ID),
+            crate::ids::Epoch::Original => (crate::names::presented(label), T::FORMER_SCHEMA_ID),
+        };
+        self.claim(TypeId::of::<T>(), label, name, schema)
+    }
+
+    fn claim(
+        &mut self,
+        kind: TypeId,
+        label: &'static str,
+        name: Cow<'static, str>,
+        schema: u128,
+    ) -> Result {
+        if self
+            .slots
+            .insert((name, schema), kind)
+            .is_some_and(|known| known != kind)
+        {
+            return Err(Error::refused(
+                "T0200",
+                label,
+                "two resource types share the same world image slot",
+                "Give the resources distinct type names or declare them in different modules.",
+            ));
+        }
+        Ok(())
     }
 }
 

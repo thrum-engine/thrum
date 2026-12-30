@@ -15,6 +15,7 @@ mod program;
 use crate::game::{Multiplayer, multiplayer};
 use crate::{
     Error, Result,
+    definition::resources::ResourceLayout,
     execution::program::Program,
     frame::{FrameTable, ViewerScreen},
     game::host::scene::definition::Definition,
@@ -116,6 +117,7 @@ impl Game {
         settings.into_iter().collect::<Result<()>>()?;
         for (_, scene) in &scenes {
             scene.plan.tiles.validate()?;
+            ResourceLayout::declared(epoch, &scene.plan.resources)?;
             if scene.camera.is_some_and(crate::Camera2d::follows_level) && !scene.plan.has_level() {
                 return Err(Error::refused(
                     "T0214",
@@ -132,6 +134,7 @@ impl Game {
             resources
                 .iter()
                 .chain(scenes.iter().flat_map(|(_, scene)| &scene.plan.resources)),
+            ResourceLayout::declared(epoch, &resources)?,
         )?;
         let characters = scenes
             .iter()
