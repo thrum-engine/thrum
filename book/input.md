@@ -11,9 +11,18 @@ screen sends to the rules. It ends with offers, the choices a rule deals to a pl
 
 ## Bind keys to an action
 
-Derive `Actions` on a struct to declare an action map. Each field is one action, and its
-`#[bind(...)]` attribute lists the sources that drive it. The field's type says what kind of value
-it holds.
+Derive `Actions` on a struct to declare an action map. Each field is one action. Its type says what
+kind of value it holds. List all the devices that drive it in one `#[bind(...)]`. For example,
+`#[bind(Key::Space, Pad::SOUTH)]` lets either device make the player jump.
+
+Recordings identify each action by its map’s full Rust name and its field name. Many rules can
+read the same map. Give different maps distinct names or put them in different modules. If you
+declare two local `Walk` types in separate blocks of one function, both can have the same recorded
+name. Thrum refuses that game so a saved press can only reach the intended control.
+
+A shared `Actions` map can also carry a value supplied by the game. Give that field a single
+`#[sent]` without arguments. Only a shared map can carry these values. Every field of a
+`LocalActions` map needs a device binding.
 
 ```rust
 use thrum::prelude::*;
@@ -24,11 +33,10 @@ struct Walk {
     direction: Stick,
     #[bind(Key::Space, Pad::SOUTH, Touch::button("Jump"))]
     jump: Button,
-    #[bind(Keys::A_D, Pad::LEFT_STICK_X)]
-    lean: Axis,
 }
 
 fn arena(scene: &mut Scene) {
+    scene.camera(Camera2d::fit_height(10.0));
     scene.players().spawn(hero).control(walk);
 }
 
@@ -41,6 +49,16 @@ fn walk(at: &mut Transform2d, input: &Walk, tick: Tick) {
     if input.jump.pressed {
         at.position.y += Num::ONE;
     }
+}
+
+#[test]
+fn jump_moves_the_first_player_one_unit() -> Result {
+    let mut game = Game::new("Jump").scene(arena).test()?;
+    game.press(Walk::JUMP);
+    game.step()?;
+    let player = game.character(Player::FIRST)?;
+    assert_eq!(game.get::<Transform2d>(player)?.position.y, Num::ONE);
+    Ok(())
 }
 ```
 
@@ -57,7 +75,8 @@ Notice:
   idle and pushed positions, and `Stick::toward` makes one from any direction.
 - `scene.players().control(walk)` runs `walk` once for each player's character and hands it that
   player's map. See [Write your first rule](rules.md).
-- Every field needs a binding. A field with no `#[bind(...)]` is the compile error T0231.
+- Use one source per field. Repeating `#[bind(...)]` or combining it with `#[sent]` gives T0231.
+  Put several devices in the same binding, as `jump` does above.
 
 The sources a binding can name:
 
@@ -80,6 +99,20 @@ The sources a binding can name:
 `Key` is a real type, and so is `Pad`. `Keys`, `Mouse` and `Touch` are names only a binding uses.
 A source that isn't in this table is the compile error T0244, which names the nearest one that is. So is
 one that fills another kind of action, such as `Keys::WASD` on a `Button`.
+
+### Fit the shared maps in one tick
+
+All the shared maps for one player together have 48 bits for buttons and axes and 256 bytes for
+other values. One bit marks a fresh sample. A `Stick` takes 32 bits, an `Axis` 16, a `Pull` 8 and
+a `Button` 3. So `Walk` above uses 36 bits. Another axis would take it to 52 and the game would
+refuse the maps with T0233. Keep menu controls in [local maps](#keep-menu-keys-on-the-screen).
+
+A bound `Heading` or `Zoom` takes four bytes and an `Aim` takes eight. Each `#[sent]` field gets
+its own space after the bound fields in its map. If the maps fit only with the original sizes for
+materials, Thrum keeps those sizes. A material with extra shader values must still fit its field.
+For example, two consecutive `#[sent]` fields of types `Option<[Material; 3]>` and `u32` get
+223 and 4 bytes in that layout. The second keeps its four bytes even when the first is `None`.
+A value too big for its own space gives T0233. Sending a palette index instead keeps the choice small.
 
 ## Read every player's actions in a rule
 
@@ -476,8 +509,6 @@ use thrum::prelude::*;
 struct Run {
     #[bind(Keys::WASD, Touch::stick())]
     direction: Stick,
-    #[bind(Keys::A_D, Touch::drag_x())]
-    swerve: Axis,
     #[bind(Key::Space, Touch::button("Jump"))]
     jump: Button,
     #[bind(Mouse::LEFT, Touch::tap())]
@@ -490,7 +521,6 @@ fn arena(scene: &mut Scene) {
 
 fn run(at: &mut Transform2d, input: &Run, tick: Tick) {
     at.position += input.direction * (Num::from(5) * tick.dt());
-    at.position.x += input.swerve * tick.dt();
 }
 ```
 
@@ -498,7 +528,9 @@ Notice:
 
 - `Touch::stick()` is a thumb stick that appears where the player touches the left half of the
   screen. `Touch::stick_x()` reads only its sideways axis, for an `Axis`.
-- `Touch::drag_x()` is a sideways drag anywhere, for an `Axis`. `Touch::look_x()` is a sideways
+- For a game that only moves sideways, replace the stick with an `Axis` bound to
+  `#[bind(Keys::A_D, Touch::drag_x())]`. A sideways drag anywhere steers it.
+  `Touch::look_x()` is a sideways
   drag on the half of the screen without the stick, for a `Heading`, and `Touch::look()` is a drag any
   way there, for an `Aim`.
 - `Touch::button("Jump")` draws a button with that label. `Touch::tap()` is a tap that no button or
@@ -797,8 +829,13 @@ Notice:
 - `outbox.send` returns a `Delivery`. `Delivery::Queued` means it will be offered to the game.
   `Delivery::Closed` means the link closed, the command failed its data checks, or no rule in the game
   reads that command type. For example, sending `Shop::Buy` needs a rule with `Commands<Shop>`.
-- Keep each command within 256 encoded bytes. Give distinct command types distinct recorded names.
-  The game checks both when it compiles the rules, so a replay can find the same command you sent.
+- Give command types distinct names or put them in separate modules. Do the same for offer cards.
+  Two local types called `Pair` in different functions of one module can have the same schema.
+  The game checks that it can tell them apart when it compiles the rules.
+- Each command has its own 256-byte limit, separate from the shared maps. A command type that
+  cannot fit even with the original material sizes gives T0231 when the game checks its rules.
+  Three plain materials still fit. If their shader fields put a particular command over the limit,
+  `send` returns `Delivery::Closed`.
 - `commands.read()` yields each command with the `Player` who sent it, in admission order, and takes
   them: a second read in the same rule is empty.
 - The rule checks the purse again. The button's `enabled` is only what this screen saw; the rule

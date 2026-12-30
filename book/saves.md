@@ -2,8 +2,8 @@
 
 A game keeps three kinds of thing between runs. A run save holds where a run stood, so the player can
 continue it. Player progress, such as a best score, changes during play and is written as it changes.
-A recording holds every input of a run, so the run can be played again exactly. All three work the
-same on the Mac, in Chrome and in a test.
+A recording holds the inputs of a run so you can play it again. You can make one on the Mac
+or in a test and replay it in Chrome too.
 
 ## Choose what a save keeps
 
@@ -12,8 +12,16 @@ SDK's numbers and clocks, your own `Data` types, lists and fixed arrays. The der
 `SaveType`, which carries the save's version and its size limit, 64 KiB unless you say
 `#[save(max_kib = n)]`.
 
+Give each save type a distinct name. If both the race and the workshop use a `Checkpoint`,
+put the types in separate modules, such as `race::Checkpoint` and `workshop::Checkpoint`.
+Two declarations in separate blocks of the same function can have the same recorded name.
+Thrum checks the names when it builds the game. A restore must use the type you registered.
+
 A save lives in a `Slot`. `Slot::AUTO` is the default run slot; name another with `Slot::new`, using
-1 to 64 letters, digits, underscores or hyphens.
+1 to 64 ASCII letters, digits, underscores or hyphens. Use one spelling throughout the game.
+Slot names ignore case. An old `Best.save` keeps its spelling when you write to `best`.
+If `Best.save` and `best.save` both exist, the game refuses to choose between them.
+Keep copies of both and put only the one you want back in the slot folder.
 
 ```rust
 use thrum::prelude::*;
@@ -198,10 +206,9 @@ Notice that the title scene `accepts` the play scene: a screen may only start th
 scene accepts. If an entry rule refuses the save, the game stays where it was and the slot's status
 reads `Failed`.
 
-A save is written while play goes on, on the Mac, on iPhone and in Chrome, so its status reads
-`Writing` for a moment. If the same slot is saved again meanwhile, the last save wins. A game that stops
-part way through leaves the old save or the new one, never half of either, and quitting waits for the
-write.
+On the Mac, on iPhone and in Chrome, play goes on while a save is `Writing`. If several saves
+are waiting for the same slot, the last one wins. If a write fails, check the
+reason in `Failed`. In Chrome, wait for `Written` before closing the tab.
 
 ## Keep the things in a level
 
@@ -210,6 +217,7 @@ A save can keep every spawned copy of some prefabs, such as the coins left in a 
 you name. On entry, `Entities::respawn` puts them back, replacing the coins the scene spawned.
 
 ```rust
+// src/lib.rs
 use thrum::prelude::*;
 
 prefabs! {
@@ -255,6 +263,10 @@ Progress is not a run save: it lives in the world as a resource, and the game wr
 committed tick changes it. `Game::saved::<T>(slot)` makes one shared resource that persists, such as a
 table of records. `Game::profile::<T>(slot)` gives each player their own, as a `PerPlayer<T>`
 resource that rules index by `Player`. Both types need `Default`, which an empty slot starts from.
+
+Give each its own slot. A checkpoint that tries to write to a progress slot gets
+`SaveStatus::Failed`. `Game::saved` already provides `T` in each scene and `Game::profile`
+provides `PerPlayer<T>`. Remove any `scene.resource` that supplies the same resource.
 
 ```rust
 use thrum::prelude::*;
@@ -307,15 +319,18 @@ the match gave them.
 
 ## Change what a save holds
 
-A later build may need a different layout. Keep the old type, give the new one a higher version and
-say which type it replaces; the game then converts an old slot with your `From`. A `validate`
-function refuses a value that can't be right, such as progress no one could have earned.
+Suppose the `Best` above now needs to count runs. Keep the old field named `wave` in
+`BestV1`. Replacing it with a tuple field changes the layout, so the old slot would fail to
+open before `From` ran. Give the new type a higher version and name the type it replaces.
+The `validate` function checks the result of the conversion.
 
 ```rust
 use thrum::prelude::*;
 
 #[derive(Save, Default)]
-pub struct BestV1(pub u32);
+pub struct BestV1 {
+    pub wave: u32,
+}
 
 #[derive(Save, Default)]
 #[save(version = 2, from = BestV1, validate = Best::check)]
@@ -326,7 +341,7 @@ pub struct Best {
 
 impl From<BestV1> for Best {
     fn from(old: BestV1) -> Self {
-        Self { wave: old.0, runs: 0 }
+        Self { wave: old.wave, runs: 0 }
     }
 }
 
@@ -339,20 +354,52 @@ impl Best {
         }
     }
 }
+
+#[test]
+fn the_previous_best_still_counts() -> Result {
+    #[derive(Save)]
+    struct Previous {
+        wave: u32,
+    }
+
+    let game = Game::new("Waves")
+        .profile::<Best>(Slot::new("best"))
+        .scene(|_: &mut Scene| {})
+        .test_setup()
+        .with_profile(Previous { wave: 17 })
+        .start()?;
+    assert_eq!(game.profile::<Best>(Player::FIRST)?, &Best { wave: 17, runs: 0 });
+    Ok(())
+}
 ```
 
 Keep save types and their conversions in the rules module, so every later build carries the whole
-chain.
+chain. Make `max_kib` large enough for the old saves too. The game checks the size before it runs
+the conversion. Test a real [slot from the old build](#test-a-save) as well.
+
+An `Id<T>` keeps the key of a [content record](rules.md#read-records-from-content-files).
+Loading it gives you today's record for that key. Removing the record can make a slot unreadable
+even when the fields still match.
 
 A save is known by the names and types of its fields, in order. Raise the version when you add, remove,
 rename, reorder or retype one, in the save or in a `Data` type inside it. You can edit a comment, an
 attribute or a field's visibility, and rename or move the save type itself, and old slots still open. A
 `Data` type inside it can move, but keeps its name.
 
-Slots written by a Thrum older than this rule carry an identity that covered comments and the type's module
-too. They still open while the save type reads as it did, where it did, when they were written, and the game writes a progress slot again
-the new way when it opens it. So open an old game's saves once with the new Thrum before you edit its save
-types.
+Older slots can include the module of a content type named by `Id<T>`. Still older ones
+also depended on comments and the save type's module. Keep those declarations where they
+were for the first run with the new engine. Moving the content type first can leave the
+old slot unreadable.
+
+Keep a copy of the old slots with the old build. Try the upgrade on
+[a copy of the slot folder](run.md#keep-saves-in-another-folder). A save containing `Id<T>`
+can get a new header even when its values and version stay the same. An older build may
+no longer read it.
+
+Open the old game with the new engine and confirm a tick for the player whose progress
+you want to keep. `Game::saved` and `Game::profile` can then write the new layout. Opening
+an explicit checkpoint leaves its bytes alone. Load it and save it again before moving
+the types. Wait for `Written` and check that the upgraded slot opens.
 
 ## A slot the game can't read
 
@@ -376,7 +423,9 @@ the name. To have that progress back, quit the game and give the file its first 
 A test keeps its slots in memory. `test_setup` puts a value in a slot before the game starts:
 `with_save` for a run save, `with_saved` and `with_profile` for progress. `slot` reads a slot back,
 `save_status` reports its last write, `save` runs a capture without writing, and `restore` enters a
-scene with a save the way Continue does.
+scene with a save the way Continue does. Let the current scene accept the destination, even
+when they are the same scene. Check the result in the world and on the slot. A refused
+restore can return `Ok(())` and report `SaveStatus::Failed` on `Slot::AUTO`.
 
 ```rust
 use thrum::prelude::*;
@@ -408,14 +457,19 @@ fn game() -> Game {
     Game::new("Waves")
         .resource(Run::default())
         .save(capture)
-        .scene(|scene: &mut Scene<Play>| scene.on_enter(resume))
+        .scene(|scene: &mut Scene<Play>| {
+            scene.accepts::<Play>();
+            scene.on_enter(resume);
+        })
 }
 
 #[test]
 fn continue_brings_the_wave_back() -> Result {
     let mut game = game().test_setup().with_save(Slot::AUTO, Checkpoint { wave: 4 }).start()?;
-    assert!(matches!(game.slot::<Checkpoint>(Slot::AUTO), Loaded::Ready(Checkpoint { wave: 4 })));
-    game.restore(Play, Checkpoint { wave: 4 })?;
+    let Loaded::Ready(save) = game.slot::<Checkpoint>(Slot::AUTO) else {
+        panic!("the checkpoint should open");
+    };
+    game.restore(Play, save)?;
     assert_eq!(game.resource::<Run>()?.wave, 4);
     assert_eq!(game.save::<Checkpoint>()?.wave, 4);
     assert_eq!(game.save_status(Slot::AUTO), SaveStatus::Idle);
@@ -448,7 +502,8 @@ A recording keeps every input the rules admitted and a digest of the world at ea
 Replaying it under the same rules must give the same digests, so a recording reproduces a bug exactly
 and proves a fix. Recording needs rules that passed `thrum check`; `thrum run` runs the check itself.
 
-Record solo play on the Mac, then replay it on the Mac or in Chrome:
+Record solo play on the Mac, then replay it on the Mac or in Chrome. Choose a fresh file
+name for `--record`. It replaces any existing recording at that path.
 
 ```sh
 thrum run --mac --record roof.run
@@ -461,34 +516,51 @@ recording started. A replay reads the recording's starting slots and never write
 To start watching later in a long replay on the Mac, add `--replay-start <tick>` after the replay:
 `thrum run --replay roof.run --replay-start 1800` jumps to committed tick 1800.
 
-A recording is written tick by tick, so one from a game that was stopped still opens: it plays up to the last
-whole tick, prints `T0904`, and `Recording::cut_off` says so. If the disk fills while a game records, the
-recording ends there with `T0905` and play goes on. A recording made by an older Thrum opens as before.
+On the Mac, `--record` writes a header and then one tick at a time. If the game stops in the
+middle of a tick, the complete header and earlier ticks can still play. The game prints
+`T0904` and `Recording::cut_off` says so. If the disk fills while a game records, the
+recording ends there with `T0905` and play goes on. A final input written in full before the game
+stopped can play once even if there is no digest to check for it.
+
+Fresh games now use stable engine type names in their world digests. This is digest epoch 2.
+A recording from before that change uses its original digest calculation, whether it starts at
+scene entry or from a world saved partway through a run. Keep the digests in that recording.
+If a test compares a fresh game to an old number, check the game state before updating that
+expectation. A change of digest epoch alone needs no change to a save slot or its version.
 
 In a test, `Game::play_recording` replays a file and returns the `TestGame` at its last tick. Under
-the rules that recorded it, it checks the digest at every tick and refuses at the first difference.
-After a rule change, the same inputs show what the new rules do with them. A replay or recording in
-a test needs the game's own `game()`, which declares its rules module with `rules_module!`, and a
-passing `thrum check`: without the module it is refused with `T0209`, and without the check with
-`T0211`. Start recording before the test changes the world. The short `game()` below stands in for
-yours.
+the rules that recorded it, it checks the starting world and each recorded digest and refuses at
+the first difference. After a rules change it can play compatible inputs under the new rules
+without expecting the old digests. When the file names its actions, replay looks them up by name.
+If the recording pressed an action you removed, it stops at that tick and names the missing action.
+Keep the [command readers](input.md#send-a-command-from-the-screen) too. Moving your command type to another
+module can change its recorded name.
+
+Use your game's `rules_module!` in the test. Without it, recording and replay give `T0209`.
+Run `thrum check` before playing. For a test that starts at a later tick, see
+[where the recording starts](testing.md#record-a-tests-run).
 
 ```rust
+// src/lib.rs
 use thrum::prelude::*;
 use thrum::Recording;
 
-#[derive(Resource, Default)]
-pub struct Score(pub u32);
+mod rules {
+    use thrum::prelude::*;
 
-fn game() -> Game {
-    Game::new("Roof").resource(Score::default()).scene(|_: &mut Scene| {})
+    #[derive(Resource, Default)]
+    pub struct Score(pub u32);
+
+    pub fn count(mut score: ResMut<'_, Score>) {
+        score.0 += 1;
+    }
 }
 
-#[test]
-fn the_roof_run_still_scores() -> Result {
-    let game = game().play_recording("tests/roof.run")?;
-    assert!(game.resource::<Score>()?.0 > 0);
-    Ok(())
+pub fn game() -> Game {
+    Game::new("Roof")
+        .add(rules_module!(crate::rules))
+        .resource(rules::Score::default())
+        .scene(|scene: &mut Scene| scene.rules(rules::count))
 }
 
 #[test]
@@ -497,17 +569,17 @@ fn a_recorded_test_replays() -> Result {
     played.start_recording()?;
     played.step_ticks(30)?;
     let run: Recording = played.finish_recording().expect("recording");
-    let (last_tick, _digest) = run.digests().last().expect("a tick");
+    let (last_tick, digest) = run.digests().last().expect("a tick");
     assert_eq!(last_tick, 30);
-    let file = std::env::temp_dir().join("thirty.run");
-    run.write(&file)?;
-    let replayed = game().play_run(Recording::read(&file)?)?;
-    assert_eq!(replayed.committed_tick(), 30);
+    let replayed = game().play_run(run)?;
+    assert_eq!(replayed.digest(), digest);
+    assert_eq!(replayed.resource::<rules::Score>()?.0, 30);
     Ok(())
 }
 ```
 
-Notice that `start_recording` records a test's own run, `finish_recording` returns it as a `Recording`,
-and `play_run` replays one held in memory. `write` and `read` move a recording to and from a file.
+`play_run` takes the recording in memory. To keep it for another test, use `run.write("roof.run")?`
+before calling `play_run`. Choose a fresh file name here too. A later test can use
+`game().play_recording("roof.run")?` or read the recording itself with `Recording::read("roof.run")?`.
 
 [Tune a running game](tools.md)

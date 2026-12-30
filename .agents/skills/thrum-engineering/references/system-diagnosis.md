@@ -61,9 +61,10 @@ changing frequency needs an integrated phase. Detail is resolved, filtered or st
 ## Trace an edit through a reload
 
 Change a local library’s `include_str!` from one file to another without touching its manifest.
-Edit each file separately. Only the new file should wake the game. Compare the compiler’s dependency
-list with [the watched paths](../../../../crates/thrum-cli/src/direct/files.rs). A decision to call
-Cargo helps only after the watcher wakes.
+Choose files with no other readers. After a successful build, edit each separately. Only the new file
+should wake the game. Compare [the source scan](../../../../crates/thrum-cli/src/direct/files.rs)
+with [the compiler’s report](../../../../crates/thrum-cli/src/direct/reported.rs). For an input chosen
+by a macro, check [which paths the watcher installed](../../../../crates/thrum-cli/src/launch/changes/reported.rs).
 
 If the [edition](../../../../crates/thrum-cli/src/launch/live/save.rs) changed, check which updates
 the game received. Let the host accept a write and lose the final status reply. Revert the file.
@@ -71,7 +72,12 @@ the game received. Let the host accept a write and lose the final status reply. 
 The first reload should repair it and the second should send nothing.
 
 ```sh
-./dev cargo test --offline --locked --package thrum-cli --no-default-features --test it change_and_see::receipt::
+# Receipt decisions in the CLI library
+./dev cargo test --offline --locked --package thrum-cli --no-default-features --lib \
+  launch::live::receipt::tests::only_a_complete_receipt_settles_successful_or_uncertain_writes -- --exact
+# Installed values on macOS
+./dev cargo test --offline --locked --package thrum-cli --no-default-features --test it \
+  change_and_see::receipt::a_revert_reaches_the_game_after_a_partly_delivered_data_save -- --exact
 ```
 
 ## Check whether observation changes the result

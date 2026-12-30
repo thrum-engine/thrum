@@ -19,6 +19,7 @@ BOOK_FILES = ("README.md", "llms.txt", "llms-full.txt", "reference-only.toml")
 # The features whose public names the book teaches. `pinned-metal` and `default` add none.
 FEATURES = ("play", "ui", "sound", "multiplayer", "dev")
 TITLE = "Thrum"
+REFERENCE = "# Reference"
 SUMMARY = (
     "Thrum is a Rust game engine. A game is a Rust crate that depends on the `thrum` SDK and is "
     "built, run, checked, tested and shipped with the `thrum` command, on the Mac, in Chrome and "
@@ -53,7 +54,8 @@ def reference_only():
 
 @cache
 def sdk_document():
-    return sdk_surface.document(sdk_surface.ENGINE, features=("--features", ",".join(FEATURES)))
+    return sdk_surface.document(sdk_surface.ENGINE, features=("--features", ",".join(FEATURES)),
+                                check_links=True)
 
 
 def _hidden(entry):
@@ -84,10 +86,13 @@ def public_items(document):
                 continue
             target = payload["id"] if kind == "use" else child
             target_entry = entries.get(target)
-            if target_entry is not None and _kind(target_entry) == "module":
-                walk(target, f"{prefix}{name}::")
-                continue
             if target is None or (target_entry is not None and _hidden(target_entry)):
+                continue
+            if target_entry is not None and _kind(target_entry) == "module":
+                # A public macro and a private module can share a name.
+                # Rustdoc records the use in each namespace.
+                if target_entry["visibility"] == "public":
+                    walk(target, f"{prefix}{name}::")
                 continue
             path = prefix + name
             if target not in found or len(path.split("::")) < len(found[target][0].split("::")):
@@ -111,13 +116,12 @@ def tool_surface(lines=()):
     """The tool's commands, flags, templates, chapters and MCP schemas, and why it refuses each
     of `lines` (argument lists without the leading `thrum`)."""
     # With the features that `./dev quick` builds with, so that the engine is not compiled again for this.
-    built = subprocess.run(
-        ["cargo", "build", "--quiet", "--locked", "--offline", "-p", "thrum-cli", "-p", "dev-features",
+    built = sdk_surface.cargo(
+        ["build", "--quiet", "--locked", "--offline", "-p", "thrum-cli", "-p", "dev-features",
          "--features", "dev-features/lines", "--example", "book_surface",
          "--message-format=json-render-diagnostics"],
-        cwd=ROOT, text=True, check=True, stdout=subprocess.PIPE,
     )
-    program = next(event["executable"] for event in map(json.loads, built.stdout.splitlines())
+    program = next(event["executable"] for event in map(json.loads, built.splitlines())
                    if event.get("executable") and event["target"]["name"] == "book_surface")
     result = subprocess.run([program], cwd=ROOT, input=json.dumps([list(line) for line in lines]), text=True,
                             check=True, stdout=subprocess.PIPE)
@@ -342,9 +346,15 @@ class Renderer:
         """The public methods, associated items and implemented traits of a type or trait."""
         kind, body = next(iter(entry["inner"].items()))
         members, traits = [], set()
+
+        def visible(member):
+            return not _hidden(member) and not member["name"].startswith("__")
+
         if kind == "trait":
             for child in body["items"]:
-                members.append((self.entries[child], ""))
+                member = self.entries[child]
+                if visible(member):
+                    members.append((member, ""))
             return members, traits
         for impl_id in body.get("impls", []):
             impl = self.entries[impl_id]["inner"]["impl"]
@@ -357,8 +367,7 @@ class Renderer:
                 continue
             for child in impl["items"]:
                 member = self.entries.get(child)
-                if member and member["visibility"] == "public" and not _hidden(member) \
-                        and not member["name"].startswith("__"):
+                if member and member["visibility"] == "public" and visible(member):
                     members.append((member, "pub "))
         return members, traits
 
@@ -399,7 +408,7 @@ def _docs(text):
 def reference(document):
     """Each public item's signature, doc comment and example, then its members'."""
     renderer = Renderer(document)
-    out = ["# Reference", "",
+    out = [REFERENCE, "",
            f"Every public item of the `thrum` SDK with the features {', '.join(FEATURES)}, "
            "by name, with its signature and documentation.", ""]
     for path, item, export in public_items(document):
@@ -438,14 +447,27 @@ def llms_index(contents=None):
     return "\n".join(lines) + "\n"
 
 
-def llms_full(document=None, pages=None):
-    """Every chapter in the book's order, then the reference."""
+def chapter_text(pages=None):
+    """The part of the installed book available without compiling the SDK."""
     if pages is None:
         pages = [(BOOK / file).read_text() for file in chapter_files()]
     parts = [f"# {TITLE}\n\n> {SUMMARY}\n"]
     parts += [page.rstrip() + "\n" for page in pages]
-    parts.append(reference(sdk_document() if document is None else document))
-    return "\n".join(parts)
+    return "\n".join(parts) + "\n"
+
+
+def llms_full(document=None, pages=None):
+    """Every chapter in the book's order, then the reference."""
+    return chapter_text(pages) + reference(sdk_document() if document is None else document)
+
+
+def stale_chapters():
+    """Catch edits and deletions before the full check builds the reference."""
+    changed = stale({"llms.txt": llms_index()})
+    full = BOOK / "llms-full.txt"
+    if not full.is_file() or not full.read_text().startswith(chapter_text() + REFERENCE + "\n"):
+        changed.append(full.name)
+    return changed
 
 
 def generated():

@@ -23,10 +23,12 @@ Convert a boundary you are already changing.
 
 ## Data shared with WGSL
 
-- A record a shader reads is a `#[repr(C)]` struct deriving `bytemuck::Pod` and `Zeroable`, written whole with
-  `bytemuck::bytes_of`, as in `crates/thrum-asset/src/layout.rs`.
-- A test parses the WGSL with `wgpu::naga` and checks the struct's size and offsets against Rust. Copy the one at the end
-  of `crates/thrum-render/src/synthetic/view.rs`.
+- The renderer declares [`ViewRecord`](../../../../crates/thrum-render/src/records.rs) with `#[repr(C)]`,
+  `bytemuck::Pod` and `Zeroable`. [The writer](../../../../crates/thrum-render/src/synthetic/view_uniform.rs)
+  uploads the whole record with `bytemuck::bytes_of`.
+- [The packing test](../../../../crates/thrum-render/src/synthetic/view.rs) checks the bytes against
+  [the WGSL declaration](../../../../crates/thrum-render/src/records/view.wgsl) using
+  [`records::packed`](../../../../crates/thrum-test-support/src/records.rs).
 - A WGSL struct that several shaders use is declared once and included.
 - Each buffer has one writer.
 - A constant both sides use is generated into a prelude from the Rust value, as `Profile::shader` does in
@@ -68,8 +70,10 @@ the [generation’s pipeline creation code](../../../../crates/thrum-render/src/
 
 ## Tests
 
-- Unit tests go in `#[cfg(test)] mod tests;`, with the body in `foo/tests.rs` once it passes a screen or two. `tests/`
-  tests the public API. Support shared by several test files is a normal module, `tests/support/`.
+- Keep small unit tests beside their owner. When they grow, declare `#[cfg(test)] mod tests;`
+  in the parent and put the cases in its private child. See [the device](../../../../crates/thrum-render/src/capabilities/device.rs)
+  and [the loss cases](../../../../crates/thrum-render/src/capabilities/device/tests.rs). Exercise the public API
+  from `tests/` and share setup in `tests/support/`.
 - In `thrum-game`, `prefabs!` and `ids!` run at program startup, even when written inside one test.
   The `shared-test-declaration` check directs those fixtures to a separate game or a
   [scoped declaration](../../../../crates/thrum-game/tests/save_compat.rs). Run an unrelated game in the same
@@ -349,6 +353,9 @@ pub(crate) fn reserve_timestamp_sets<const N: usize>(
 `RenderView` carries a particular camera's temporal state. The primary camera
 advances in `commit_submitted_view`. Check [`render_pane`](../../../../crates/thrum-render/src/runtime/panes.rs)
 for the other players and [monitors](../../../../crates/thrum-render/src/runtime/monitors.rs) too.
+A skipped window can retry the same frame number. Pass the queue's answer back to the caller
+as a `#[must_use]` result. [Refuse one submission](../../../../crates/thrum-render/src/runtime/tests/device/view_history/admission.rs)
+and allow the next. A camera may keep its previous picture. A window needs every player's pane.
 
 ```rust
 // From crates/thrum-render/src/runtime.rs

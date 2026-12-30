@@ -193,7 +193,8 @@ thrum run --slot-directory fresh-saves
 ## Record a run and replay it
 
 `--record <file>` records solo play on the Mac and `--replay <file>` plays it back on the Mac or in
-Chrome. On the Mac, `--replay-start <tick>` after the replay jumps to that committed tick first.
+Chrome. Give `--record` a fresh file name. It replaces any recording at that path.
+On the Mac, `--replay-start <tick>` after the replay jumps to that committed tick first.
 
 ```sh
 thrum run --mac --record roof.run

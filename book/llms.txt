@@ -44,7 +44,7 @@
 - [Compare two versions of a game](compare.md): What a save changed, the same turn again, turns kept as motion, and two versions side by side.
 - [Find out why it did that](why.md): Trace a tick through the controls, the rules and the screen, and read what a frame or a pixel is made of.
 - [Play the same game alone or together](multiplayer.md): Make a game multiplayer: seats, players, a lobby and the portable rules.
-- [Play together at one screen](together.md): Several people at one Mac or page: who holds which pad, the picture they share and a lobby of your own.
+- [Play together at one screen](together.md): Share a picture or give each of up to four local players a view.
 - [Invite friends to a match](invites.md): A match service, invite codes and links, and what the lobby says when it refuses.
 - [Give a game sound](sound.md): Sounds, echoes, music that follows play, stand-ins for recordings, and hearing what a player hears.
 - [Ship a game and host its matches](ship.md): Export for the Mac, the web and the iPhone, and host matches for players.

@@ -390,7 +390,7 @@ fn a_question_is_answered_yes_or_no() {
         ("particles in 3D", true, "Draw3d::burst"),
         ("ambient occlusion", true, "Contact"),
         ("does the sky have volumetric clouds?", true, "Weather"),
-        ("split screen for two players", false, "Split::shared"),
+        ("split screen for two players", true, "Split::per_player"),
         ("RigidBody3D", true, "Body3d"),
         ("HingeJoint2D", false, "3D"),
         ("ragdolls", true, "Ragdoll"),
@@ -403,14 +403,15 @@ fn a_question_is_answered_yes_or_no() {
         ("sliders", true, "ui.slider"),
         ("camera zoom", true, "Camera2d::zoom"),
         ("opening doors", true, "Door3d"),
-        ("splitscreen", false, "Split::shared"),
-        ("two cameras", false, "One camera"),
+        ("splitscreen", true, "Split::per_player"),
+        ("two cameras", true, "View3d"),
         ("rain", true, "Weather::rainy"),
         ("snow", true, "Weather::snowy"),
         ("freezing water", true, "Weather::freezing"),
         ("hail", false, "Weather"),
         ("nav mesh in 2D", false, "Space2d"),
-        ("moving water level", false, "stands still"),
+        ("moving water level", true, "LevelMut3d::set_height"),
+        ("portal", false, "View3d"),
         // No row speaks of it, and the SDK has it.
         ("physics substeps", true, "Physics2d::substeps"),
     ] {
@@ -442,8 +443,8 @@ fn a_yes_hides_neither_a_no_nor_a_word_it_does_not_answer() {
         text.starts_with("In part.") && !text.contains("Yes."),
         "{text}"
     );
-    // What nearly has the name of a missing thing is shown beside what there is.
-    let level = answers("water level");
+    // A rule can raise a lake, while a simulation of tides is a separate request.
+    let level = answers("water level with a tide");
     let built: Vec<_> = level.rows.iter().map(|(want, _)| want.built()).collect();
     assert_eq!(built, [true, false], "{:?}", level.rows);
     // There are buttons and there is animation, and nobody says that a button may be animated.

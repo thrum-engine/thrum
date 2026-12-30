@@ -60,7 +60,9 @@ fn game() -> Game {
 #[test]
 fn a_second_is_thirty_ticks() -> Result {
     let mut game = game().test()?;
-    game.step()?;
+    let first: thrum::StepReport = game.step_report()?;
+    assert_eq!(first.committed, 1);
+    assert!(first.output_warnings.is_empty());
     game.step_ticks(9)?;
     game.step_for(seconds(2))?;
     assert_eq!(game.resource::<Clock>()?.ticks, 70);
@@ -68,6 +70,10 @@ fn a_second_is_thirty_ticks() -> Result {
     Ok(())
 }
 ```
+
+Use `step_report` when you also care about what happened after the tick. Its `StepReport` tells you
+which tick committed. If a save could not be written, `output_warnings` tells you why. The clock
+has already advanced. A second call would play the next tick.
 
 Notice that the test returns `Result`, the SDK's `Result<(), Error>`, so `?` ends it with the
 refusal's message. A rule runs once for each tick, so the count follows the tick rate the game set.
@@ -214,7 +220,7 @@ blocks the game.
 | `events::<E>()` | The events sent since the last read. |
 | `in_scene::<S>()`, `scene::<S>()`, `phase::<P>()` | The running scene and phase. |
 | `players()`, `character(player)` | The seated players and each player's character. |
-| `digest()` | One number for the whole world, equal when two worlds are equal. |
+| `digest()` | One number for the whole world. Equal worlds give the same number within the same [digest epoch](saves.md#record-a-run-and-replay-it). |
 
 ```rust
 use thrum::prelude::*;
@@ -393,17 +399,24 @@ Where the recording starts depends on what the test did first:
   there.
 
 ```rust
+// src/lib.rs
 use thrum::prelude::*;
 use thrum::Recording;
+use rules::{Shore, Summit};
 
-#[derive(Scene, Default)]
-pub struct Shore;
+mod rules {
+    use thrum::prelude::*;
 
-#[derive(Scene, Default)]
-pub struct Summit;
+    #[derive(Scene, Default)]
+    pub struct Shore;
 
-fn game() -> Game {
+    #[derive(Scene, Default)]
+    pub struct Summit;
+}
+
+pub fn game() -> Game {
     Game::new("Climb")
+        .add(rules_module!(crate::rules))
         .scene(|_: &mut Scene<Shore>| {})
         .scene(|_: &mut Scene<Summit>| {})
 }
@@ -418,6 +431,8 @@ fn the_summit_run_is_kept() -> Result {
     let run: Recording = played.finish_recording().expect("recording");
     assert_eq!(run.first_tick(), 30);
     run.write("summit.thrum-rec")?;
+    let replayed = game().play_run(Recording::read("summit.thrum-rec")?)?;
+    assert_eq!(replayed.digest(), played.digest());
     Ok(())
 }
 ```
@@ -447,7 +462,7 @@ known by its function's name. This is a whole game, the scenario first and then 
 
 ```rust
 // src/lib.rs
-use thrum::{Playtest, TestGame, prelude::*};
+use thrum::{BotTurn, Playtest, prelude::*};
 
 mod rules;
 
@@ -456,24 +471,24 @@ use rules::{Helm, Pilot, Rock, Trip};
 /// Someone who sees a rock when it is close, and steps out of its way.
 fn dodge(test: &mut Playtest) {
     test.lasts(seconds(30));
-    test.bot(|game, random| {
-        let ship = place(game, game.character(Player::FIRST)?)?;
-        let sees = random.between(num(2.0), num(4.0));
+    test.turn(|mut turn| {
+        let ship = place(&turn, turn.character(Player::FIRST)?)?;
+        let sees = turn.random().between(num(2.0), num(4.0));
         let mut steer = -(ship.x / 3).clamp(num(-1.0), num(1.0));
-        for rock in game.find::<With<Rock>>() {
-            let away = ship - place(game, rock)?;
+        for rock in turn.find::<With<Rock>>() {
+            let away = ship - place(&turn, rock)?;
             if away.length() < sees {
                 steer = if away.x < 0 { num(-1.0) } else { num(1.0) };
             }
         }
-        game.steer(Pilot::STEER, steer);
+        turn.controls().steer(Pilot::STEER, steer);
         Ok(())
     });
     test.number("hits", |game| Ok(game.resource::<Trip>()?.hits)).less_is_better();
 }
 
-fn place(game: &TestGame, entity: Entity) -> Result<Vec2> {
-    Ok(game.get::<Transform2d>(entity)?.position)
+fn place(turn: &BotTurn<'_>, entity: Entity) -> Result<Vec2> {
+    Ok(turn.get::<Transform2d>(entity)?.position)
 }
 
 pub fn game() -> Game {
@@ -558,10 +573,11 @@ fn fall(
 Run `thrum playtest --compare helm.speed=3,6` in it, and a slow ship turns out to be hit six times as
 often.
 
-Notice that the bot is a player and no more. It is called before every tick, reads the game as a test
-does, and works the controls with `press`, `hold`, `release` and `steer`. A bot that changes the world
-itself is refused, because nobody could play that turn again. It draws its hesitations from the
-`Random` it is given, which follows the play's seed and leaves the world's own chances alone.
+Before each tick, `turn` gives the bot a `BotTurn`. It can read the rocks and the ship and choose
+what the player does through `controls()`. It cannot move the ship by writing its position. The
+rules do that, so a recording of the controls can play the dodge again. The bot draws how far it
+sees from `turn.random()`. This `Random` follows the play's seed and leaves the world's own chances
+alone.
 
 A play is over when its `goal` is reached, when something you name with `ends_when` holds, when the time
 in `lasts` is up, or when a rule refuses or panics. Read what matters with these:

@@ -99,6 +99,11 @@ screen time, then the same tick on a different timeline. Per-picture input must 
 Pose history must follow the new timeline on the second. For multiple eyes, vary only the view and distinguish
 [shared scene work from per-view history](../../../../crates/thrum-render/src/runtime.rs) in the counters.
 
+For [pipeline reuse](../../../../crates/thrum-render/src/runtime/tests/device/creation.rs), count a
+named pipeline on a cold draw, the next preparation and a preparation after eviction. Look for an
+increase, no increase and another increase. Check the pass list or pixels too. Forgetting the draw
+would also save a build. Report shader module creation separately.
+
 When reusing a published value, hold one old reader while two newer values retire. Check what every reader
 sees and count the writes. For `Arc`, only a successful `get_mut` proves that neither a strong reader nor a
 weak observer can see a write to that allocation.

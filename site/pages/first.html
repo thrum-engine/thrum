@@ -25,11 +25,11 @@ Use: `Camera3d::shake`, `Camera2d::shake`
     fn thunder(mut camera: thrum::Screen&lt;thrum::Camera3d&gt;) { camera.shake(0.2); }
 Read: thrum docs feel#kick-the-camera</code></pre></dd>
 <dt>And it says so when it can’t</dt>
-<dd><pre><code>$$ thrum describe capabilities split screen
-<strong>No.</strong> Not built: split screen.
-Instead: Everybody shares one picture that keeps them in view:
-         `Split::shared()`, `Camera3d::keeping_us_in_view()`
-Read: thrum docs together</code></pre></dd>
+<dd><pre><code>$$ thrum describe capabilities portal
+<strong>No.</strong> Not built: portal.
+Instead: A named `View3d` supplies the picture on an in-world screen or mirror
+Read: thrum docs scenes3d#show-another-camera-on-a-monitor</code></pre></dd>
+
 </dl>
 </section>
 

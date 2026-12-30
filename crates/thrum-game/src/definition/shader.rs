@@ -2,7 +2,7 @@
 //!
 //! A shader file may declare one struct named `Inputs` of up to sixteen `f32`, `vec2<f32>`,
 //! `vec3<f32>` or `vec4<f32>` fields. The tool writes a typed [`ShaderInput`] constant for each
-//! field into the game's catalog, beside the shader's own [`ShaderAsset`](crate::ShaderAsset),
+//! field into the game's catalog, beside the shader's own [`ShaderAsset`],
 //! so a misspelt field or a value of the wrong type does not compile. A frame function sets a
 //! value through `Screen<ShaderInputs>`:
 //!
@@ -154,7 +154,7 @@ pub const fn shader_input<T: ShaderValue>(
 }
 
 impl<T: ShaderValue> ShaderInput<T> {
-    /// The shader's name, as its [`ShaderAsset`](crate::ShaderAsset) names it.
+    /// The shader's name, as its [`ShaderAsset`] names it.
     ///
     /// ```
     /// # mod art { pub mod dusk { pub const LEVEL: thrum::ShaderInput<f32> = thrum::__derive::shader_input("dusk", "level"); } }

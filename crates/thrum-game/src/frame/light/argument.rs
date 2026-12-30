@@ -98,7 +98,7 @@ impl ShownLight<'_> {
 impl crate::Draw2d<'_> {
     /// Draw a light that is no entity at a world place, for this picture: a muzzle flash, a
     /// strike of lightning. It lights only a lit scene, and counts toward the scene's
-    /// [`Lighting2d::lights`].
+    /// [`Lighting2d::lights`](crate::Lighting2d::lights).
     ///
     /// ```
     /// use thrum::prelude::*;

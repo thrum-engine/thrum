@@ -53,6 +53,10 @@ for (player, pause) in self.screens.active_mut().gather_submissions() {
 }
 ```
 
+When a setting appears after players are seated, give it to current viewers and keep the default
+for the next arrival. Exercise the reverse edit too. [The particle tests](../../../../crates/thrum-game/src/game/screen/tests.rs)
+add the first effect with two viewers and remove the last effect while its particles are visible.
+
 A new reader should work after the session is dropped. Keep that proof in the
 [viewer test](../../../../crates/thrum-game/src/game/event_tests.rs) when moving the drawing loop.
 
@@ -60,6 +64,11 @@ A new reader should work after the session is dropped. Keep that proof in the
 That rules out adding an exclusive borrow. The [presenter](../../../../crates/thrum-game/src/presentation/driver.rs)
 draws from those inputs. Keep the [test harness](../../../../crates/thrum-game/src/game/host/screen/harness.rs)
 separate so a test convenience cannot become a dependency of the drawing loop.
+
+Check the Rust type before turning a request into a stored name. Let one ordered registration supply the
+type, its published name and its position in a match packet. See [command readers](../../../../crates/thrum-game/src/input/command.rs).
+Two block-local declarations can have identical compiler names. Check the published name for uniqueness
+after collecting repeated uses of the same type. Never persist a Rust `TypeId`.
 
 Keep the same Rust type on both sides of a transfer. In [exchange_view](../../../../crates/thrum-render/src/synthetic/view_storage.rs)
 the active and parked eyes are both `ViewStorage`. A new field must be initialized in both constructors

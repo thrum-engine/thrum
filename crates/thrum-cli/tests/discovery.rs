@@ -210,6 +210,7 @@ fn docs_and_describe_answer_the_same_over_mcp() {
             ("describe", json!({"name": "two cameras"})),
             ("describe", json!({"section": "capabilities", "name": " "})),
             ("describe", json!({"name": "hail"})),
+            ("describe", json!({"name": "two windows"})),
         ],
     );
     for (index, reply) in replies.iter().enumerate() {
@@ -227,16 +228,26 @@ fn docs_and_describe_answer_the_same_over_mcp() {
     assert!(told(0)["text"].as_str().unwrap().contains("Game::scene"));
     assert!(told(1)["results"].as_array().unwrap().len() > 3);
     assert!(told(3)["capabilities"]["not_built"].is_array());
-    let no = &told(4)["capabilities"][0];
-    assert_eq!(no["answer"], "no");
-    assert!(no["instead"].as_str().unwrap().contains("Split::shared"));
+    let split = &told(4)["capabilities"][0];
+    assert_eq!(split["answer"], "yes");
+    assert!(split["use"].as_str().unwrap().contains("Split::per_player"));
     let yes = &told(5)["capabilities"][0];
     assert_eq!(yes["answer"], "yes");
     assert!(yes["example"].as_str().unwrap().contains("draw.burst("));
     // Words alone are a question, and none of them is the list to choose from.
-    assert_eq!(told(7)["capabilities"][0]["answer"], "no");
+    let cameras = &told(7)["capabilities"][0];
+    assert_eq!(cameras["answer"], "yes");
+    assert!(cameras["use"].as_str().unwrap().contains("View3d"));
     assert!(told(8)["capabilities"]["tasks"].is_object());
     assert_eq!(told(9)["capabilities"][0]["not_built"], "hail");
+    let windows = &told(10)["capabilities"][0];
+    assert_eq!(windows["answer"], "no");
+    assert!(
+        windows["instead"]
+            .as_str()
+            .unwrap()
+            .contains("single window")
+    );
     assert!(told(6)["input_schema"]["properties"]["marker"].is_object());
     let (_, line, _) = thrum(&["docs", "T0305", "--message-format", "json"]);
     let line: Value = serde_json::from_str(&line).unwrap();

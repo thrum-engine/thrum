@@ -41,7 +41,7 @@ fixtures and generated includes in the owning crate. Expose data another crate n
 | A new window or browser behaviour | Start with [HostApp](../../../crates/thrum-app/src/host.rs) and the [submission lease](../../../crates/thrum-app/src/ios_lease.rs). Keep platform policy out of rules. |
 | A live control | [The screen](../../../crates/thrum-game/src/frame/input.rs) identifies whose devices can speak. [Linked controls](../../../crates/thrum-game/src/game/dev/actions.rs) apply edits to that sample. [Reload](../../../crates/thrum-game/src/game/dev/holds.rs) restores a hold when the tool attaches. |
 | A game-facing change | Keep `Game::run` and `Game::test` in the same `thrum-game` crate. Exercise the public SDK in `examples/starter`, `examples/stones` or `examples/lighthouse`. `tests/v1-game` holds frozen fixtures. |
-| An edit to a running game | [Follow the edit](references/system-diagnosis.md#trace-an-edit-through-a-reload) from the files Rust reads to the [edition](../../../crates/thrum-cli/src/launch/changes.rs) and the [writes the game confirmed](../../../crates/thrum-cli/src/launch/live/receipt.rs). |
+| An edit to a running game | [Follow the edit](references/system-diagnosis.md#trace-an-edit-through-a-reload) from the files Rust reads to the [edition](../../../crates/thrum-cli/src/launch/changes.rs) and the [writes still awaiting confirmation](../../../crates/thrum-cli/src/launch/live/receipt.rs). |
 | A CLI change | Follow the command in `thrum-cli` through the [precompiled sets](../../../crates/thrum-engine/engine.rs) and [profile checks](../../../scripts/cargo_profiles.py). The CLI and headless simulation must build without a renderer. |
 
 ## Guard the change
@@ -51,7 +51,8 @@ fixtures and generated includes in the owning crate. Expose data another crate n
 2. Keep the game dependency order from identity and definitions through simulation, session, presentation
    and host. In the renderer, capabilities and graph contracts precede resources, lighting, features and
    the runtime. Every engine crate checks for cycles. Follow an import through its re-exports to
-   the declaration in [the module map](../../../scripts/rust_imports.py).
+   the declaration in [the module map](../../../scripts/rust_imports.py). If several files implement
+   the same type, follow calls through `self` too. Which of them may change the same field?
 3. Run `./dev quick`. It checks unchanged neighbours and the affected isolated feature cases. After removing
    findings run `python3 scripts/shape_rules.py tighten` and review the paths. Keep module cycles, reverse
    imports, runtime registries and live-world reads by presenters at zero.
@@ -67,14 +68,14 @@ fixtures and generated includes in the owning crate. Expose data another crate n
 | Job | Adopted shape | Reference |
 |---|---|---|
 | Errors | One enum per public boundary, with `Display` and `std::error::Error`, a doc line per variant, and `source()` for wrapped errors. No `Result<_, String>` in a `pub fn` | `crates/thrum-asset/src/error.rs` |
-| Data shared with WGSL | A `#[repr(C)]` `bytemuck::Pod` struct written whole, and a naga test that checks the WGSL struct's size and offsets | `crates/thrum-asset/src/layout.rs`; test in `crates/thrum-render/src/synthetic/view.rs` |
+| Data shared with WGSL | A `#[repr(C)]` `bytemuck::Pod` struct written whole, and a naga test that checks the WGSL struct's size and offsets | [`ViewRecord`](../../../crates/thrum-render/src/records.rs) and [its packing test](../../../crates/thrum-render/src/synthetic/view.rs) |
 | Constants shared with WGSL | Generated into a WGSL prelude from the Rust value | `Profile::shader` in `crates/thrum-render/src/atmosphere/spectrum.rs` |
 | Skipping dear work for some pixels | The test that skips it first reads every slope (`dpdx`, `dpdy`) the work needs. Metal moves slopes that only the skipped work reads into the branch, and the edges of shapes are then shaded at random | `faces_sun` in `crates/thrum-render/src/synthetic.wgsl` |
 | A pixel's choice among cases | A `switch` whose cases fill one variable that the function returns after it. In Chrome on a Mac a case that returns slows the whole program, at pixels that never reach it too: a lamplit room's surfaces took 8.4 ms and not 4.5 | `laid_look` in `crates/thrum-render/src/synthetic/laid/laid.wgsl` |
 | Pipelines | Use the current generation’s `PipelineDevice` to create render and compute pipelines | [Pipeline entry points](../../../crates/thrum-render/src/device/pipeline.rs) |
 | Pass names | A named `const PASS: &str` in the owning module, used by the graph, timing and benches | `crates/thrum-render/src/visibility.rs` |
 | Device request | `DeviceRecipe` selects the profile, applies restrictions, and returns the device, capability record and fault watch | `crates/thrum-render/src/capabilities/device.rs` |
-| Modules | Keep the interface in `foo.rs` and declare its private children in `foo/`. Group code that changes for the same reason. | [A module and its children](../../../crates/thrum-game/src/game/play/hosted.rs) |
+| Modules | Group code that changes for the same reason. Declare the child in its parent and limit access to its callers. | [The screen](../../../crates/thrum-game/src/game/screen.rs) exposes [the published view](../../../crates/thrum-game/src/game/screen/published.rs) within `crate::game`. |
 
 **Writing a test.** [Patterns' Tests](references/patterns.md#tests) has the layout and GPU test admission.
 - Prove a behaviour on [the smallest world](references/patterns.md#the-smallest-world) that shows it, and test

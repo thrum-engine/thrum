@@ -48,7 +48,7 @@ impl Material {
     }
 
     /// The materials in an asset's own file, their colours multiplied by this one. White leaves
-    /// them as they are, which is how [`Model::new`] starts. Roughness and glow stay the file's.
+    /// them as they are, which is how [`Model::new`](crate::Model::new) starts. Roughness and glow stay the file's.
     /// A built-in shape has no materials of its own, and is matte.
     ///
     /// ```

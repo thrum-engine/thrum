@@ -78,8 +78,8 @@ A Rust compile error in the game is printed as rustc prints it, under the
 command that built the game. One of them is worth knowing: `conflicting
 implementations of trait PartialEq` means that a Thrum derive brings the trait
 already. `Component`, `Resource`, `Event`, `Scene`, `Phase`, `Command`, `Save`
-and `Data` each bring `Clone`, `PartialEq` and `Debug`, and `Component` brings
-`Copy` too.
+and `Data` each bring `Clone`, `PartialEq` and `Debug`. `Component` adds `Copy`
+unless you write `#[component(shared)]` for a [component that owns a model or car](rules.md#keep-state-in-components-and-resources).
 
 ## Codes
 
@@ -91,7 +91,7 @@ and `Data` each bring `Clone`, `PartialEq` and `Debug`, and `Component` brings
 | T0102 | A rule or a frame function takes something that is not a parameter of it, or `Params` is derived on the wrong shape. The message names the parameter. | Take `Ui` and other screen parameters in a `scene.each_frame` function. Give a `Params` struct one lifetime, and every borrow in it that lifetime ([rules](rules.md#bundle-parameters-a-rule-needs)). |
 | T0103 | The first scene has no default value. | Derive `Default` on it, or register a scene that has one first. |
 | T0110 | A prefab spawn lacks components the prefab requires. | Supply them with `Prefab::with` or `.with` before spawning ([prefabs](prefabs.md)). |
-| T0200 | The tick rate is zero or too high. | Use a positive rate of at most a billion ticks a second. |
+| T0200 | The tick rate is out of range, or two world types share a stable identity. | For a rate error, use a positive rate of at most a billion ticks a second. If the message names a component or two resources in one scope, give the types different names or put them in separate modules. |
 | T0201 | A rule or a frame function reads a resource the world does not have. | Register it with `Game::resource` or `scene.resource` ([rules](rules.md)). |
 | T0202 | A rule takes the same component twice and one access writes. | Drop the duplicate access. |
 | T0203 | Two parameters of one rule reach the same data and one writes. | Drop one, or use one parameter for both. |
@@ -117,9 +117,9 @@ and `Data` each bring `Clone`, `PartialEq` and `Debug`, and `Component` brings
 | T0223 | The game seats people at one machine in a way its scenes don't bear out: more than four or none, with no scene that says what a player is, or a scene that shares its picture while the game seats one. | Correct the number in `LocalPlayers::up_to(..)`, add `scene.players()`, or add `.local_players(..)` to the game ([play together](together.md)). |
 | T0224 | A game with `.halves_of_the_keyboard()` has an action that somebody at one half can't do: it has no key there, or it is a look. The message names the action and the half. | Bind a key in each half, or leave the halves out ([two on one keyboard](together.md#two-on-one-keyboard)). |
 | T0230 | A rule reads an action map that does not derive `Actions`. | Derive `Actions` for shared input. Read a `LocalActions` map only in a frame function ([input](input.md)). |
-| T0231 | An action map field has no input source or the map is not a plain struct, or a command is larger than the command size limit. | Add `#[bind(..)]` or `#[sent]` to each named field, or send less in one command ([input](input.md)). |
+| T0231 | An action field has a missing, repeated or invalid source, the map lacks named fields, or a command exceeds its size limit. | List all devices in one `#[bind(..)]` per field. Use `#[hold]` only on a `Button`. For a game-supplied value in a shared map use `#[sent]` alone. Shorten an oversized command ([input](input.md)). |
 | T0232 | A rule writes a component only the SDK may write, such as `Player`. | Store the player's identity in a component of the game's own. |
-| T0233 | The action maps need more input than one input frame holds. | Use fewer or smaller actions. |
+| T0233 | The action maps exceed one frame or a sent value exceeds its field's room. | Use fewer or smaller actions. A material with shader fields can need more space than the original palette allowed. |
 | T0234 | A control function's character lacks a component it reads. | Spawn or possess a character that has it ([multiplayer](multiplayer.md)). |
 | T0235 | A parameter that needs a player's character is on an ordinary rule. | Use it on a `scene.players()` control or spawn line. |
 | T0236 | Two parameters reach the same character component and one writes. | Drop one access. |
@@ -155,7 +155,7 @@ and `Data` each bring `Clone`, `PartialEq` and `Debug`, and `Component` brings
 | T0316 | Settings or controls can't be written, or the browser keeps nothing for the page. | Free some disk space, or allow the page to store data. |
 | T0317 | A level shows more tiles than the scene can draw. | Show fewer tiles at once or raise `Game::max_entities`. |
 | T0318 | A rule, a frame function or `game()` does not come back. | Find the loop in it whose end never comes, and [save the correction](#when-a-rule-fails-hangs-or-crashes). |
-| T0401 | A rule returned `Error::invalid` for one of its values, or a recording is played in a world that begins otherwise than the recorded one did. | Correct the value the message names. For a recording, bring back the level file, the models and the settings that it was made with, or record it again. |
+| T0401 | A rule returned `Error::invalid`, the game cannot tell two recorded types or settings groups apart, or replay found a different world. | Follow the message. Correct the invalid value. For a name or schema conflict, give each type a distinct name or module. For a replay mismatch, restore the original level, models and settings or record a new run. |
 
 ### In a test: T05
 

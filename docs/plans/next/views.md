@@ -1,6 +1,6 @@
 # More than one local player in a match
 
-[Playing together](../../../book/together.md) gives two to four local players a
+[Playing together](../../../book/together.md#give-each-player-a-view) gives two to four local players a
 shared picture or a pane each. The next question is how a second local person joins an online match.
 
 ## What is true now
@@ -12,7 +12,7 @@ A menu can take one player's controls while a neighbour plays on. The first play
 A rewind must clear pending requests, shake and kick for every viewer. A correction that only replaces
 the event baseline keeps the effects already being shown.
 
-A [monitor](../../../book/scenes3d.md) is a camera, without a seat or a
+A [monitor](../../../book/scenes3d.md#show-another-camera-on-a-monitor) is a camera, without a seat or a
 second copy of the game. [Comparing two versions](../../../book/compare.md#play-two-versions-side-by-side)
 takes two runs. Keep input, histories and responses separate even when both runs use the same device.
 

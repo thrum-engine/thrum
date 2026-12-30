@@ -10,7 +10,7 @@ validates and no chapter names an engine crate. `--compile` compiles every Rust 
 Llms: llms.txt and llms-full.txt are fresh, and each template's AGENTS.md sends an agent to them.
 """
 import argparse
-import copy
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 
 import sdk_book
 from sdk_book import BOOK, ROOT
@@ -75,6 +76,103 @@ def unplaced_pages(names, chapters):
 
 
 class Book(unittest.TestCase):
+    def test_chapter_changes_are_visible_without_building_the_reference(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(sdk_book, "BOOK", Path(work)), \
+                patch.object(sdk_book, "sdk_document", side_effect=AssertionError("text check compiled the SDK")):
+            book = Path(work)
+            contents = book / "README.md"
+            chapter = book / "one.md"
+            contents.write_text("- [One](one.md): The first chapter.\n")
+            chapter.write_text("First.\n")
+            (book / "llms.txt").write_text(sdk_book.llms_index())
+            (book / "llms-full.txt").write_text(sdk_book.chapter_text() + "# Reference\n")
+            self.assertEqual(sdk_book.stale_chapters(), [])
+            chapter.write_text("Second.\n")
+            self.assertEqual(sdk_book.stale_chapters(), ["llms-full.txt"])
+            contents.write_text("")
+            self.assertEqual(sdk_book.stale_chapters(), ["llms.txt", "llms-full.txt"])
+            (book / "llms.txt").write_text(sdk_book.llms_index())
+            self.assertEqual(sdk_book.stale_chapters(), ["llms-full.txt"])
+
+    def test_named_game_examples_have_to_run_once(self):
+        chapter = [("testing.md", "")]
+        first = "test the_summit_run_is_kept ... ok\n"
+        second = "test game::rocks_fall_on_a_ship_that_stays ... ok\n"
+        confirm_examples(chapter, first + second)
+        for incomplete in ("running 0 tests\n", first, first + first + second,
+                           first + second.replace("ok", "ignored")):
+            with self.assertRaisesRegex(CompileFailure, r"book/testing\.md"):
+                confirm_examples(chapter, incomplete)
+
+    def test_a_second_game_on_a_page_keeps_the_first_and_gets_its_own_rules(self):
+        def block(path, text):
+            return f"```rust\n// src/{path}.rs\n{text}\n```\n"
+
+        first = block("lib", "mod rules {}")
+        second = block("lib", "mod rules;")
+        rules = block("rules", "pub fn move_ship() {}")
+        _, games, _ = example_sources([("games.md", first + second + rules)])
+        a, b = games.values()
+        self.assertEqual(list(a), ["lib"])
+        self.assertIn("mod rules {}", a["lib"][1])
+        self.assertEqual(list(b), ["lib", "rules"])
+        self.assertIn("mod rules;", b["lib"][1])
+        self.assertIn("fn move_ship", b["rules"][1])
+        for bad in (rules, second + rules + rules):
+            with self.assertRaisesRegex(CompileFailure, r"games\.md.*src/rules"):
+                example_sources([("games.md", bad)])
+
+    def test_startup_registration_blocks_run_in_their_own_crate(self):
+        # `ids!`, `prefabs!` and `__scenery!` register process-wide startup hooks,
+        # so keeping them out of the shared library crate avoids polluting other tests.
+        page = (
+            "```rust\nids! { const BAT: Id<Enemy> = \"bat\"; }\n```\n"
+            "```rust\n#[test]\nfn sibling_test() {}\n```\n"
+        )
+        modules, games, _ = example_sources([("rules.md", page)])
+        self.assertEqual(len(modules), 1)
+        self.assertIn("sibling_test", modules[0])
+        self.assertEqual(list(games), ["rules_0"])
+        self.assertIn("const BAT", games["rules_0"]["lib"][1])
+
+    def test_a_prelude_macro_does_not_export_the_private_module_of_the_same_name(self):
+        def module(name, visibility, children):
+            return {"name": name, "visibility": visibility, "inner": {"module": {"items": children}}}
+
+        def export(name, target):
+            return {"visibility": "public", "inner": {"use": {"name": name, "id": target, "is_glob": False}}}
+
+        # Rustdoc records two uses for `pub use crate::ids`. A game can
+        # call ids! but cannot walk through the crate-visible module.
+        entries = {
+            "1": module("thrum", "public", [2]),
+            "2": module("prelude", "public", [3, 4, 5]),
+            "3": export("ids", 6),
+            "4": export("ids", 7),
+            "5": export("examples", 8),
+            "6": module("ids", "crate", [9]),
+            "7": {"name": "ids", "visibility": "public", "inner": {"macro": ""}},
+            "8": module("visible", "public", [10]),
+            "9": {"name": "schema_id", "visibility": "public", "inner": {"function": {}}},
+            "10": {"name": "guide", "visibility": "public", "inner": {"function": {}}},
+        }
+        paths = {path for path, _, _ in sdk_book.public_items({"root": 1, "index": entries})}
+        self.assertEqual(paths, {"prelude::ids", "prelude::examples::guide"})
+
+    def test_trait_members_keep_default_visibility_but_exclude_derive_hooks(self):
+        # A trait's ordinary methods have default visibility in rustdoc JSON.
+        trait = {"name": "Score", "visibility": "public", "inner": {"trait": {"items": [3, 4, 5]}}}
+        entries = {
+            "1": {"inner": {"module": {"items": [2]}}},
+            "2": trait,
+            "3": {"name": "points", "visibility": "default"},
+            "4": {"name": "decode", "visibility": "default", "attrs": [{"other": "#[doc(hidden)]"}]},
+            "5": {"name": "__write", "visibility": "default"},
+        }
+        renderer = sdk_book.Renderer({"root": 1, "index": entries, "paths": {}})
+        members, _ = renderer.members(trait)
+        self.assertEqual([(member["name"], prefix) for member, prefix in members], [("points", "")])
+
     def test_standalone_book(self):
         chapters = sdk_book.chapter_files()
         self.assertTrue(chapters, "book/README.md lists no chapters")
@@ -115,6 +213,37 @@ class Book(unittest.TestCase):
         read = set(re.findall(r"\bevent\.(\w+)", copied))
         self.assertTrue(read)
         self.assertLessEqual(read, set(re.findall(r"^    pub (\w+):", landed, re.M)))
+
+    def test_sdk_uses_the_named_compiler_even_with_another_cargo_first(self):
+        surface = sdk_book.sdk_surface
+        supplied = {"PATH": "another-toolchain", "RUSTDOC": "rules-rustdoc"}
+        with patch.object(surface, "compiler_directory", return_value=ROOT / "pinned"), \
+                patch.object(subprocess, "run") as run:
+            surface.cargo(["metadata"], env=supplied)
+            actual = run.call_args.kwargs["env"]
+            self.assertEqual(actual["PATH"].split(os.pathsep), [str(ROOT / "pinned"), "another-toolchain"])
+            self.assertEqual(actual["RUSTDOC"], "rules-rustdoc")
+            self.assertEqual(supplied["PATH"], "another-toolchain")
+
+    def test_reference_checks_rust_links_in_the_documented_configuration(self):
+        from unittest import mock
+        surface = sdk_book.sdk_surface
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / "doc"
+            folder.mkdir()
+            (folder / "thrum_game.json").write_text(json.dumps({"format_version": surface.RUSTDOC_FORMAT}))
+            metadata = {"target_directory": work, "packages": [{
+                "name": ENGINE, "targets": [{"name": "thrum_game", "kind": ["lib"]}],
+            }]}
+            with mock.patch.object(surface, "cargo", return_value=json.dumps(metadata)) as run, \
+                    mock.patch.object(surface, "rustdoc_wrapper", return_value="rustdoc"):
+                sdk_book.sdk_document.__wrapped__()
+                args = run.call_args.args[0]
+                self.assertEqual(args[0], "rustdoc")
+                for lint in ("broken_intra_doc_links", "redundant_explicit_links"):
+                    self.assertIn(f"--deny=rustdoc::{lint}", args[args.index("--") + 1:])
+                surface.document(ENGINE)
+                self.assertNotIn("--deny=rustdoc::broken_intra_doc_links", run.call_args.args[0])
 
     def test_interface_and_sound_chapters(self):
         for name, count in (("interface.md", 11), ("menus.md", 11)):
@@ -314,9 +443,8 @@ def mcp_errors(calls, tools):
 
 def engine_crates():
     """The crates a game never names. An example is no part of the engine, and has a word for its name."""
-    metadata = json.loads(subprocess.run(
-        ["cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1"],
-        cwd=ROOT, text=True, check=True, stdout=subprocess.PIPE).stdout)
+    metadata = json.loads(sdk_book.sdk_surface.cargo(
+        ["metadata", "--locked", "--offline", "--no-deps", "--format-version", "1"]))
     allowed = {ENGINE, "thrum-cli"}
     names = {package["name"] for package in metadata["packages"]
              if not {"examples", "tests"} & set(Path(package["manifest_path"]).relative_to(ROOT).parts)} - allowed
@@ -451,23 +579,27 @@ class Llms(unittest.TestCase):
         contents = sdk_book.chapters()
         contents[0] = (contents[0][0], contents[0][1], "A planted description.")
         self.assertEqual(sdk_book.stale({"llms.txt": sdk_book.llms_index(contents)}), ["llms.txt"])
-        # A renamed public item and a changed doc comment.
-        for change in ("rename", "docs"):
-            planted = copy.deepcopy(document)
-            entry = next(value for value in planted["index"].values()
-                         if value["name"] == "Game" and "struct" in value["inner"] and not value["crate_id"])
-            if change == "rename":
-                for value in planted["index"].values():
-                    if value["inner"].get("use", {}).get("name") == "Game":
-                        value["inner"]["use"]["name"] = "PlantedGame"
-                entry["name"] = "PlantedGame"
-                needle = "thrum::PlantedGame"
-            else:
-                entry["docs"] = "A planted doc comment."
-                needle = "A planted doc comment."
-            text = sdk_book.llms_full(planted)
+        # Change only the Game entry and its re-exports. The full index
+        # also contains the private items and dependency graph.
+        entries = document["index"].values()
+        game = next(value for value in entries
+                    if value["name"] == "Game" and "struct" in value["inner"] and not value["crate_id"])
+
+        def check_change(needle):
+            text = sdk_book.llms_full(document)
             self.assertIn(needle, text)
-            self.assertEqual(sdk_book.stale({"llms-full.txt": text}), ["llms-full.txt"], change)
+            self.assertEqual(sdk_book.stale({"llms-full.txt": text}), ["llms-full.txt"])
+
+        with ExitStack() as edits:
+            edits.enter_context(patch.dict(game, name="PlantedGame"))
+            for entry in entries:
+                export = entry["inner"].get("use", {})
+                if export.get("name") == "Game":
+                    edits.enter_context(patch.dict(export, name="PlantedGame"))
+            check_change("thrum::PlantedGame")
+        with patch.dict(game, docs="A planted doc comment."):
+            check_change("A planted doc comment.")
+        self.assertEqual(sdk_book.llms_full(document), fresh["llms-full.txt"])
 
     def test_template_agents_open_with_the_book(self):
         text = (ROOT / "crates/thrum-cli/templates/AGENTS.md").read_text()
@@ -486,8 +618,71 @@ class CompileFailure(Exception):
 
 
 PROGRAM = re.compile(r"^fn main\(\)", re.M)
+STARTUP_MACRO = re.compile(r"\b(?:ids|prefabs|__scenery|__at_startup)!")
 # Put after a block that is a whole program, inside its module.
 RUNS = "\n#[test]\nfn the_program_runs() -> impl std::process::Termination {\n    main()\n}\n"
+
+
+def example_sources(chapter_pages, programs=False):
+    """Each src/lib.rs starts a game. Its following src/rules.rs belongs to that game."""
+    modules, projects, places = [], {}, []
+    line = 2
+    for name, text in chapter_pages:
+        stem = Path(name).stem.replace("-", "_")
+        project = None
+        for index, (language, source) in enumerate(BLOCK.findall(text)):
+            if language == "rust":
+                if programs and not PROGRAM.search(source):
+                    continue
+                if match := re.match(r"^// src/(lib|rules)\.rs\n", source):
+                    part = match[1]
+                    if part == "lib":
+                        key = f"{stem}_{index}"
+                        if key in projects:
+                            raise CompileFailure(f"book/{name}: repeated project {key}")
+                        project = projects[key] = {}
+                    elif project is None or part in project:
+                        raise CompileFailure(f"book/{name}: each src/rules.rs needs its own preceding src/lib.rs")
+                    project[part] = (name, source)
+                else:
+                    if "mod art;" in source:
+                        catalog = ROOT / "tests" / "fixtures" / "sdk-guides" / stem / "art.rs"
+                        source = source.replace("mod art;", f'#[path = "{catalog}"] mod art;')
+                    source += RUNS if programs else ""
+                    if STARTUP_MACRO.search(source):
+                        key = f"{stem}_{index}"
+                        if key in projects:
+                            raise CompileFailure(f"book/{name}: repeated project {key}")
+                        projects[key] = {"lib": (name, source)}
+                        continue
+                    module = f"// {name}\nmod {stem}_{index} {{\n{source}\n}}\n"
+                    places.append((line, line + module.count("\n"), name))
+                    line += module.count("\n") + 1
+                    modules.append(module)
+            elif language == "toml":
+                tomllib.loads(source)
+    return modules, projects, places
+
+
+# These cases each call real game code outside a main function. Cargo
+# also exits successfully when no matching example made it into a crate.
+BOOK_CASES = {
+    "saves.md": ("the_previous_best_still_counts", "continue_brings_the_wave_back", "a_recorded_test_replays"),
+    "testing.md": ("the_summit_run_is_kept", "rocks_fall_on_a_ship_that_stays"),
+    "rules.md": ("two_wheels_share_one_model",),
+    "input.md": ("jump_moves_the_first_player_one_unit", "a_shot_follows_the_look",
+                 "the_mouse_and_the_stick_turn_the_look", "the_wheel_comes_nearer", "boost_rumbles_the_pad"),
+    "cars.md": ("it_is_at_a_hundred_in_four_seconds",),
+    "together.md": ("a_friend_joins_and_runs_the_other_way",),
+}
+
+
+def confirm_examples(chapter_pages, output):
+    passed = re.findall(r"^test (?:\w+::)*(\w+) \.\.\. ok$", output, re.M)
+    for name, _ in chapter_pages:
+        for case in BOOK_CASES.get(name, ()):
+            if passed.count(case) != 1:
+                raise CompileFailure(f"book/{name}: expected {case} to pass once, saw {passed.count(case)}")
 
 
 def compile_blocks(chapter_pages=None, run=False, programs=False):
@@ -496,31 +691,10 @@ def compile_blocks(chapter_pages=None, run=False, programs=False):
     With `run`, run the blocks' tests instead of only compiling them, and print their output.
     With `programs`, run each block that has a main, and nothing else.
 
-    A block labelled `// src/lib.rs` or `// src/rules.rs` joins its chapter's example crate. A
-    failure names the page of each block the compiler refused.
+    A failure names the page of each block the compiler refused.
     """
-    chapter_pages = pages() if chapter_pages is None else chapter_pages
-    modules, projects, places = [], {}, []
-    line = 2
-    for name, text in chapter_pages:
-        stem = Path(name).stem.replace("-", "_")
-        for index, (language, source) in enumerate(BLOCK.findall(text)):
-            if language == "rust":
-                if programs and not PROGRAM.search(source):
-                    continue
-                if match := re.match(r"^// src/(lib|rules)\.rs\n", source):
-                    projects.setdefault(stem, {})[match[1]] = (name, source)
-                else:
-                    if "mod art;" in source:
-                        catalog = ROOT / "tests" / "fixtures" / "sdk-guides" / stem / "art.rs"
-                        source = source.replace("mod art;", f'#[path = "{catalog}"] mod art;')
-                    source += RUNS if programs else ""
-                    module = f"// {name}\nmod {stem}_{index} {{\n{source}\n}}\n"
-                    places.append((line, line + module.count("\n"), name))
-                    line += module.count("\n") + 1
-                    modules.append(module)
-            elif language == "toml":
-                tomllib.loads(source)
+    chapter_pages = list(pages() if chapter_pages is None else chapter_pages)
+    modules, projects, places = example_sources(chapter_pages, programs)
     if programs and not modules:
         raise CompileFailure("no Rust block of the book has a main: is a program written another way now?")
     scratch = ROOT / "tmp" / "sdk-guides"
@@ -547,9 +721,12 @@ def compile_blocks(chapter_pages=None, run=False, programs=False):
         target = os.environ.get("CARGO_TARGET_DIR", ROOT / "target")
         result = subprocess.run(
             command + ["--target-dir", target, "--manifest-path", work / "Cargo.toml"],
-            cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            cwd=ROOT, env=sdk_book.sdk_surface.compiler_environment(), text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if run or programs:
             print(result.stdout)
+        if run and not result.returncode:
+            confirm_examples(chapter_pages, result.stdout)
         if result.returncode:
             errors = []
             for found in re.finditer(r"^(\S+?):(\d+):\d+: (error.*)$", result.stdout, re.M):
@@ -560,7 +737,7 @@ def compile_blocks(chapter_pages=None, run=False, programs=False):
                                  for filename, (name, _) in sources.items()
                                  if file.endswith(f"{stem}/{filename}.rs")), file)
                 errors.append(f"book/{page}: {message}")
-            what = "does not compile against the SDK" if errors or not programs else "does not run"
+            what = "does not compile against the SDK" if errors or not (programs or run) else "does not run"
             raise CompileFailure(f"a Rust block in the book {what}:\n"
                                  + "\n".join(errors or [result.stdout[-4000:]]))
 
@@ -579,11 +756,13 @@ if __name__ == "__main__":
         try:
             if args.programs:
                 compile_blocks(programs=True)
-            else:
+            if args.run:
                 compile_blocks([(name, (BOOK / name).read_text()) for name in args.run], run=True)
         except CompileFailure as failure:
             raise SystemExit(str(failure))
         raise SystemExit(0)
+    if stale := sdk_book.stale_chapters():
+        raise SystemExit(f"Book chapters changed in {', '.join(stale)}. Run python3 scripts/sdk_book.py write")
     if args.page:
         try:
             compile_blocks([(name, (BOOK / name).read_text()) for name in args.page])

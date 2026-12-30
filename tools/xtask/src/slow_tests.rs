@@ -63,7 +63,7 @@ const TIERS: &[(&str, &str)] = &[
         "pages",
         "exported games in Chrome: a flat one, and one with a model, listened to",
     ),
-    ("book", "the programs of the book that have a main, run"),
+    ("book", "the book’s programs and runnable game tests"),
     (
         "starter",
         "good and bad edits saved into the starter as it draws",
@@ -115,7 +115,22 @@ fn run_tier(root: &Path, tier: &str, only: &[String]) -> Result<Judged, Box<dyn 
         "pages" => command(&python_executable(), &["scripts/exported_pages.py"]),
         "book" => command(
             &python_executable(),
-            &["scripts/test_sdk_guides.py", "--programs"],
+            &[
+                "scripts/test_sdk_guides.py",
+                "--programs",
+                "--run",
+                "testing.md",
+                "--run",
+                "saves.md",
+                "--run",
+                "input.md",
+                "--run",
+                "rules.md",
+                "--run",
+                "cars.md",
+                "--run",
+                "together.md",
+            ],
         ),
         "starter" => command(
             &python_executable(),

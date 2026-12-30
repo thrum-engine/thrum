@@ -212,6 +212,9 @@ shows its section first.
 | reconnect, disconnect, rejoin, dropped player | `Away`, `PlayerAway`, `PlayerBack` | [Play the same game alone or together](multiplayer.md) |
 | peer to peer, P2P, listen server | `thrum run --host`: one player's machine is the host | [Play the same game alone or together](multiplayer.md) |
 | local player, my character, own player, own character, which player am I | `Me::character`, `Me::player` | [Make a 3D game feel good](feel.md#kick-the-camera) |
+| split screen, a viewport for each player, split view, split-screen multiplayer, SubViewport | `Split::per_player()` | [Play together at one screen](together.md#give-each-player-a-view) |
+| second camera, picture in picture, security camera, monitor, mirror, two cameras, multiple cameras, several cameras, more cameras, another camera, extra camera, rear view mirror, SubViewport camera | `View3d`, `Material::monitor`, `Material::window_onto` | [Make a 3D scene](scenes3d.md#show-another-camera-on-a-monitor) |
+| changing water level, rising water, moving water level, water level that rises, lake level, water level | `LevelMut3d::set_height` | [Weather, lakes and rivers](outdoors.md#raise-or-lower-a-lake) |
 | couch co-op, local multiplayer, drop-in, second controller, same screen, shared screen, two players on one keyboard, hot seat | `LocalPlayers`, `LocalSeats` | [Play together at one screen](together.md) |
 | UI scale, text size, bigger text | `Theme::scale`, and the player's own `Accessibility` | [Make menus and pages](menus.md#give-the-game-its-options-menu) |
 | button, buttons, UI button, menu button, clickable button, menu navigation with a pad, focus | `Ui::button` | [Make menus and pages](menus.md#make-a-menu-of-your-own) |

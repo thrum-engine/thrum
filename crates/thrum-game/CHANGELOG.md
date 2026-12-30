@@ -7,6 +7,37 @@ which `thrum docs` prints, teaches what is in it.
 
 <!-- No release has the rest of this section. It tells games that named a commit, before there was a version, what to change. -->
 
+- `Model` and `Car` now need an explicit clone to keep two copies. Read `model.collider()`
+  before moving the model into a spawn. To keep using the old value, clone it first, as in
+  `*car = car.clone().grip(0.9)`. Put `#[component(shared)]` below `#[derive(Component)]` on a
+  wrapper that owns either value. Generic code that copies a component needs `T: Component + Copy`.
+- Keep `Query<&mut Transform2d>` and `Single<&mut Transform3d>` as written. They now lend
+  `&mut Moving2d` and `&mut Moving3d`. A control or helper that calls `follow` or `teleport`
+  takes the moving type. Read the fields as before, call `at.pose()` to copy the transform and
+  `at.replace(pose)` to replace it. See [movement](../../book/levels.md) and [3D movement](../../book/levels3d.md).
+- `each_frame` accepts functions and closures that implement `Fn + Send + Sync`. Move changing
+  screen state from captures into `Screen<T>`. In a
+  [parameter group](../../book/rules.md#bundle-parameters-a-rule-needs) with lifetime `'t`,
+  write `Frame<'t>`. Ordinary function parameters can still say `Frame`.
+- List all devices for an action in one `#[bind(..)]` or use `#[sent]` alone in a shared map.
+  A command needs a `Commands<T>` reader in the game. Check for `Delivery::Queued` before
+  expecting the command to run. See [input sizes](../../book/input.md#fit-the-shared-maps-in-one-tick).
+- Include `GivesWay::Views` in exhaustive matches. It comes first in `GivesWay::STANDARD`,
+  which now has ten entries. `Model::as_box` and `Car::to_hundred` now borrow their receivers.
+  Call `as_box` at run time, outside a `const fn`.
+- Give distinct scenes, saves, commands, offers, resources, shared settings and action maps their
+  own names or modules.
+  Local declarations in separate functions can share a schema. The game now refuses ambiguous
+  registrations that could direct a saved value to another reader. Multiple rules can still
+  read the same type.
+- Upgrade all peers together for games with shared settings. The match checks each group's
+  name and schema in declaration order before anyone joins.
+- Fresh worlds use digest epoch 2. Existing [recordings](../../book/saves.md#record-a-run-and-replay-it)
+  keep their original digests. This alone needs no save conversion.
+- Before moving a content type used in `Id<T>`, [upgrade the slots](../../book/saves.md#change-what-a-save-holds)
+  while the old declarations are still in place. Keep copies for the old build.
+  Use one slot name per purpose, ignoring case. Give checkpoints their own slots.
+  Remove any scene resource that duplicates a saved resource or a player profile.
 - `cargo install thrum-cli` brings a small `thrum` that starts the tool of the version a game names. `thrum-engine = "=0.2.0"` in
   `Cargo.toml` names it: change the number and run any `thrum` command to move, and change it back to go back. The versions
   stay side by side, and what you used once works offline. See
@@ -246,8 +277,8 @@ which `thrum docs` prints, teaches what is in it.
   rules ask what is near, in sight or underfoot. `Ground::on` makes flat ground solid, `Terrain` is
   rolling ground from rows of heights, and a placed `Model` is solid by its real shape. See
   [the 3D chapter](../../book/levels3d.md).
-- `Transform3d` gains `follow`, `turn_y` and `moved`, and `Vec3` gains `UP` and `cross`. A 3D
-  `teleport` is a cut in the picture, as a 2D one is.
+- `Transform3d` gains `turn_y` and `moved`, and `Vec3` gains `UP` and `cross`. Use `Moving3d::follow`
+  for a move. `Moving3d::teleport` cuts to the new position as `Moving2d::teleport` does.
 - `TestGame::level3d` reads the committed 3D level.
 - A repeat `thrum run`, `serve` or `check` of an unchanged game compiles nothing: the rules check
   no longer changes what the game's build is keyed on, so Cargo finds every unit fresh.

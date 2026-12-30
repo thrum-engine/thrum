@@ -173,7 +173,7 @@ const WHOLE_CONE: f32 = 0.6;
 ///
 /// It is world state: a rule lights it, moves it and puts it out, the same on every machine, and
 /// saves keep it. A frame function dresses it for one picture through `Shown<Light3d>`, for a
-/// flicker. A 2D scene has [`Light2d`](crate::Light2d) instead.
+/// flicker. A 2D scene has [`Light2d`] instead.
 ///
 /// ```
 /// use thrum::prelude::*;
@@ -250,7 +250,7 @@ impl Light3d {
     }
 
     /// A lamp that shines the way its entity faces, in a cone `angle` wide between its sides.
-    /// Turn it with [`Transform3d::facing`]. The same lumens in a narrower cone are brighter. An
+    /// Turn it with [`Transform3d::facing`](crate::Transform3d::facing). The same lumens in a narrower cone are brighter. An
     /// [`Angle`] counts less than a whole turn, so 360 degrees is no cone at all: for light all
     /// round use [`point`](Self::point).
     ///

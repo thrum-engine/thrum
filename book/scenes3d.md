@@ -305,6 +305,36 @@ fn valley(scene: &mut Scene) {
 fn keep_score() {}
 ```
 
+### Show another camera on a monitor
+
+Put a camera over the back door and a monitor at the desk. Give them the same `ViewName`.
+The `Transform3d` places the camera. The direction in `toward` is local to it. Here the monitor
+shows a fresh picture at most ten times a second, even when the player looks around faster.
+
+```rust
+use thrum::prelude::*;
+
+const DOOR: ViewName = ViewName::new("back door");
+
+fn watch(mut entities: Entities) {
+    let camera = View3d::new(DOOR).toward(vec3(0, -2, -5)).every(seconds(0.1));
+    entities.spawn((Transform3d::at(0, 3, 8), camera));
+
+    let monitor = Model::cuboid(0.8, 0.45, 0.03).material(Material::monitor(DOOR));
+    entities.spawn((Transform3d::at(0, 1.4, -2), monitor));
+}
+
+fn game() -> Game {
+    Game::new("Night watch").component::<View3d>().scene(|scene: &mut Scene| {
+        scene.camera(Camera3d::default());
+        scene.on_enter(watch);
+    })
+}
+```
+
+`component::<View3d>()` makes the camera available for drawing even when no rule reads it.
+To show the same door at a second desk, give the second monitor `Material::monitor(DOOR)` too.
+
 ## Light
 
 `scene.sky` lights a scene, from a clear noon to a night of stars, and `Light3d` puts lamps in it.

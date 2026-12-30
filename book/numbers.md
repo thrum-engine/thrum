@@ -360,8 +360,9 @@ Notice:
 - A `List` reads like a slice: index it, iterate it, `len`, `is_empty`, `pop`, `clear`, `retain`.
 - Choose `N` for the most the game ever needs. A fixed array `[T; N]` and `Option<T>` are world data
   too.
-- A `List` can be kept in a resource, a scene, content or a save. Components must be `Copy`, which a
-  `List` is not, so give a component a fixed array instead.
+- A `List` fits in a resource, a scene, content or a save. To keep one on an entity,
+  use [`#[component(shared)]`](rules.md#keep-state-in-components-and-resources).
+  For a component that needs `Copy`, give it a fixed array of copyable values.
 
 Spatial questions, such as the nearest enemy or what a moving body hit, are answered by the level's
 space, taught in [Levels and character moves in 2D](levels.md).

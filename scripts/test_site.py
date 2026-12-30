@@ -69,7 +69,7 @@ class StoryTests(unittest.TestCase):
 
     def test_an_answer_that_the_first_page_quotes_still_stands_in_the_book(self):
         page = html.unescape((SITE / "pages/first.html").read_text())
-        for asked, chapter in (("split screen", "not-built.md"), ("camera shake", "howto.md")):
+        for asked, chapter in (("portal", "not-built.md"), ("camera shake", "howto.md")):
             self.assertIn(f"thrum describe capabilities {asked}", page)
             row = next(line for line in (ROOT / "book" / chapter).read_text().splitlines() if line.startswith("| ") and asked in line)
             for name in re.findall(r"`([^`]+)`", row):

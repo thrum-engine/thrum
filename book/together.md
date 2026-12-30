@@ -1,7 +1,7 @@
 # Play together at one screen
 
 Up to four people play at one Mac or page. Each has a device of their own and a player in your world, by
-the same rules as [a match](multiplayer.md), and all of them look at one picture.
+the same rules as [a match](multiplayer.md). They can share one picture or each have their own view.
 
 ```rust
 use thrum::prelude::*;
@@ -47,8 +47,8 @@ Notice:
   lists them, `Joined` and `PlayerLeft` tell of them, and a recording holds what each of them did.
 - `LocalPlayers::up_to(4)` is how many may play here. Without the line one person plays, whatever is
   plugged in, and Start is an ordinary button.
-- `scene.split(Split::shared())` says that everybody shares the picture, from one camera. The window
-  cannot be split into a part for each yet.
+- `scene.split(Split::shared())` keeps everyone together. Use [a view for each player](#give-each-player-a-view)
+  if they can head in different directions.
 - **A game with `.multiplayer(..)` needs no line of its own** when an action takes a pad and no camera
   turns with a player's look: as many can sit here as its match has seats. `.local_players(..)` says
   otherwise. While a machine is in a match with others it has one seat.
@@ -92,6 +92,26 @@ In the picture they share:
   whose it is, for the title of your cards.
 - `scene.pause_menu(PauseMenu::new())` is everybody's too. Any of them opens it and works it, and the controls and
   options they change are this machine's.
+
+## Give each player a view
+
+For a race where the leader can leave the others behind, change the scene to use
+`Split::per_player()`. Set the camera for one racer. Each local player gets a pane of the same
+window and the same race. In a frame function `Me` identifies the person looking at that pane.
+
+```rust
+use thrum::prelude::*;
+
+fn race(scene: &mut Scene) {
+    scene.split(Split::per_player());
+    scene.camera(Camera2d::fit(24.0, 14.0));
+}
+```
+
+Rules run once for the world. The frame functions run once per local player, in seat order.
+Use `me.character()` to find whoever that pane follows and `Screen<T>` for its own camera or menu
+state. The first player handles match and save requests. To check a split, join a second pad and
+make only the second player open a menu. Check which character still responds to a press.
 
 ## Two on one keyboard
 
@@ -178,13 +198,12 @@ fn couch(mut ui: Ui, mut seats: LocalSeats) {
 
 ## Test it
 
-A test plugs pads in and works each by itself. Nobody has a pad until something on it is pressed.
+Give the scene a camera so its pictures include the card for a missing pad. Step the game to
+sample the controls, then advance the screen to read what the players saw. A pad belongs to
+somebody once they press a button on it.
 
 ```rust
 use thrum::prelude::*;
-
-#[derive(Component)]
-struct Runner;
 
 #[derive(Actions)]
 struct Run {
@@ -194,12 +213,14 @@ struct Run {
 
 fn game() -> Game {
     Game::new("Two").local_players(LocalPlayers::up_to(2)).scene(|scene: &mut Scene| {
+        scene.split(Split::per_player());
+        scene.camera(Camera2d::fit(24.0, 14.0));
         scene.players().spawn(runner).control(run);
     })
 }
 
 fn runner() -> impl Spawn {
-    (Runner, Transform2d::at(0, 0))
+    (Transform2d::at(0, 0), Shape2d::circle(0.5))
 }
 
 fn run(at: &mut Transform2d, run: &Run) {
@@ -225,8 +246,10 @@ fn a_friend_joins_and_runs_the_other_way() -> Result {
     assert!(theirs.position.x < 0 && mine.position.x > 0);
 
     game.unplug(pad);
+    game.step()?;
     game.screen().advance(seconds(0.02))?;
     assert!(game.screen().has_text("Player 2 has no pad"));
+    assert_eq!(game.players().count(), 2);
     Ok(())
 }
 ```

@@ -70,7 +70,8 @@ mod art;
 fn oak(at: Vec3, autumn: bool) -> impl Spawn {
     let leaves = if autumn { Color::hex(0xffb060) } else { Color::WHITE };
     let oak = Model::new(art::OAK).standing().height(6).material(Material::own(leaves));
-    (Transform3d::at(at.x, at.y, at.z), oak, oak.collider())
+    let collider = oak.collider();
+    (Transform3d::at(at.x, at.y, at.z), oak, collider)
 }
 ```
 

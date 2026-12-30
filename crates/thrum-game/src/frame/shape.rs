@@ -27,13 +27,13 @@ const MIN_RING_SEGMENTS: u32 = 12;
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub enum DrawnShapeKind {
-    /// A filled rectangle drawn with [`Draw2d::rect`].
+    /// A filled rectangle drawn with [`Draw2d::rect`](crate::Draw2d::rect).
     ///
     /// ```
     /// assert_eq!(thrum::DrawnShapeKind::Rect, thrum::DrawnShapeKind::Rect);
     /// ```
     Rect,
-    /// A straight line drawn with [`Draw2d::line`], ending at `to`.
+    /// A straight line drawn with [`Draw2d::line`](crate::Draw2d::line), ending at `to`.
     ///
     /// ```
     /// let kind = thrum::DrawnShapeKind::Line { to: thrum::vec2(2, 0) };
@@ -48,7 +48,7 @@ pub enum DrawnShapeKind {
         /// ```
         to: Vec2,
     },
-    /// A line through a sequence of points drawn with [`Draw2d::polyline`].
+    /// A line through a sequence of points drawn with [`Draw2d::polyline`](crate::Draw2d::polyline).
     ///
     /// ```
     /// let kind = thrum::DrawnShapeKind::Polyline { points: vec![thrum::Vec2::ZERO] };
@@ -63,19 +63,19 @@ pub enum DrawnShapeKind {
         /// ```
         points: Vec<Vec2>,
     },
-    /// A filled disc drawn with [`Draw2d::circle`].
+    /// A filled disc drawn with [`Draw2d::circle`](crate::Draw2d::circle).
     ///
     /// ```
     /// assert_eq!(thrum::DrawnShapeKind::Circle, thrum::DrawnShapeKind::Circle);
     /// ```
     Circle,
-    /// A circle's outline drawn with [`Draw2d::ring`].
+    /// A circle's outline drawn with [`Draw2d::ring`](crate::Draw2d::ring).
     ///
     /// ```
     /// assert_eq!(thrum::DrawnShapeKind::Ring, thrum::DrawnShapeKind::Ring);
     /// ```
     Ring,
-    /// A [`Shape2d`] drawn with [`Draw2d::shape`].
+    /// A [`Shape2d`] drawn with [`Draw2d::shape`](crate::Draw2d::shape).
     ///
     /// ```
     /// let kind = thrum::DrawnShapeKind::Shape(thrum::Shape2d::circle(1));

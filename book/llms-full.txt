@@ -24,6 +24,9 @@ about 180 MB, and 100 MB more if you do not have the Rust this engine was compil
 
 ## Move to another version
 
+Keep a copy of your saves before upgrading. Changing the version back selects the older engine.
+It cannot undo a [save conversion](saves.md#change-what-a-save-holds).
+
 One line in a game's `Cargo.toml` names the engine:
 
 ```toml
@@ -41,7 +44,7 @@ the commands, `thrum docs` and the engine always agree.
 |---|---|
 | `0.2.0` and `0.2.1` | Your code compiles, your saves load and your cooked art is still good |
 | `0.2` and `0.3` | [The changelog](#read-what-changed) names what changed, what to write instead, and any save that no longer loads |
-| Any two versions | Recordings and online matches need the same version on every side |
+| Any two versions | Use the same version on every side of an online match. Keep the original engine for reproducing a run. See [replaying older recordings](saves.md#record-a-run-and-replay-it). |
 
 ### Read what changed
 
@@ -752,9 +755,28 @@ and how rules are ordered.
 
 A rule changes only what it names in its parameters. Data that belongs to one thing, such as a ship's
 fuel, is a component on that thing's entity. Data that belongs to the whole game or scene, such as the
-score, is a resource. Each derive brings `Clone`, `PartialEq` and `Debug`, and `Component` brings `Copy` too; a
-`Resource` or a [`Data`](errors.md) type says `Copy` itself, because it may hold a list. Keeping all changing state in components and resources is what lets the SDK rewind,
+score, is a resource. Keeping changing state in components and resources lets the SDK rewind,
 replay and save a game.
+
+Each derive brings `Clone`, `PartialEq` and `Debug`. A `Component` also gets `Copy` by default.
+If it owns a `Model` or a `Car`, put `#[component(shared)]` just below `#[derive(Component)]`.
+Use `.clone()` when you need a second owner. A `Resource` or [`Data`](errors.md) type can derive
+`Copy` separately if all its fields support it.
+
+```rust
+use thrum::{Component, Model};
+
+#[derive(Component)]
+#[component(shared)]
+struct Wheel(Model);
+
+#[test]
+fn two_wheels_share_one_model() {
+    let left = Wheel(Model::ring(0.5, 0.1));
+    let right = left.clone();
+    assert_eq!(left, right);
+}
+```
 
 ```rust
 use thrum::prelude::*;
@@ -1064,17 +1086,36 @@ struct Health(i32);
 struct Mine<'t> {
     me: Me,
     healths: Query<'t, &'t Health>,
+    frame: Frame<'t>,
 }
 
 fn status(mine: Mine<'_>, mut ui: Ui<'_>) {
     if let Some(health) = mine.healths.get(mine.me.character()) {
-        ui.top_left(|ui| ui.text(format!("Health {}", health.0)));
+        let elapsed = mine.frame.seconds();
+        ui.top_left(|ui| ui.text(format!("Health {} at {elapsed:.1} s", health.0)));
     }
 }
 ```
 
 `Me` is the player at this screen, so a rule cannot take it, nor can a struct that a rule takes. A rule that
 runs for one player's character writes `me: Entity`.
+
+A `Frame` lasts for that picture. The field in `Mine<'t>` uses the same lifetime. To keep the
+time for later, store the `f32` from `frame.seconds()`.
+
+A closure passed to `each_frame` can borrow the same captured data for several viewers.
+Keep a changing counter in `Screen` so each viewer counts their own pictures.
+
+```rust
+use thrum::prelude::*;
+
+fn count_pictures(scene: &mut Scene) {
+    scene.each_frame(|mut count: Screen<'_, u32>, mut ui: Ui<'_>| {
+        *count += 1;
+        ui.top_right(|ui| ui.text(format!("Picture {}", *count)));
+    });
+}
+```
 
 ## Tell later rules what happened
 
@@ -1455,9 +1496,18 @@ screen sends to the rules. It ends with offers, the choices a rule deals to a pl
 
 ## Bind keys to an action
 
-Derive `Actions` on a struct to declare an action map. Each field is one action, and its
-`#[bind(...)]` attribute lists the sources that drive it. The field's type says what kind of value
-it holds.
+Derive `Actions` on a struct to declare an action map. Each field is one action. Its type says what
+kind of value it holds. List all the devices that drive it in one `#[bind(...)]`. For example,
+`#[bind(Key::Space, Pad::SOUTH)]` lets either device make the player jump.
+
+Recordings identify each action by its map’s full Rust name and its field name. Many rules can
+read the same map. Give different maps distinct names or put them in different modules. If you
+declare two local `Walk` types in separate blocks of one function, both can have the same recorded
+name. Thrum refuses that game so a saved press can only reach the intended control.
+
+A shared `Actions` map can also carry a value supplied by the game. Give that field a single
+`#[sent]` without arguments. Only a shared map can carry these values. Every field of a
+`LocalActions` map needs a device binding.
 
 ```rust
 use thrum::prelude::*;
@@ -1468,11 +1518,10 @@ struct Walk {
     direction: Stick,
     #[bind(Key::Space, Pad::SOUTH, Touch::button("Jump"))]
     jump: Button,
-    #[bind(Keys::A_D, Pad::LEFT_STICK_X)]
-    lean: Axis,
 }
 
 fn arena(scene: &mut Scene) {
+    scene.camera(Camera2d::fit_height(10.0));
     scene.players().spawn(hero).control(walk);
 }
 
@@ -1485,6 +1534,16 @@ fn walk(at: &mut Transform2d, input: &Walk, tick: Tick) {
     if input.jump.pressed {
         at.position.y += Num::ONE;
     }
+}
+
+#[test]
+fn jump_moves_the_first_player_one_unit() -> Result {
+    let mut game = Game::new("Jump").scene(arena).test()?;
+    game.press(Walk::JUMP);
+    game.step()?;
+    let player = game.character(Player::FIRST)?;
+    assert_eq!(game.get::<Transform2d>(player)?.position.y, Num::ONE);
+    Ok(())
 }
 ```
 
@@ -1501,7 +1560,8 @@ Notice:
   idle and pushed positions, and `Stick::toward` makes one from any direction.
 - `scene.players().control(walk)` runs `walk` once for each player's character and hands it that
   player's map. See [Write your first rule](rules.md).
-- Every field needs a binding. A field with no `#[bind(...)]` is the compile error T0231.
+- Use one source per field. Repeating `#[bind(...)]` or combining it with `#[sent]` gives T0231.
+  Put several devices in the same binding, as `jump` does above.
 
 The sources a binding can name:
 
@@ -1524,6 +1584,20 @@ The sources a binding can name:
 `Key` is a real type, and so is `Pad`. `Keys`, `Mouse` and `Touch` are names only a binding uses.
 A source that isn't in this table is the compile error T0244, which names the nearest one that is. So is
 one that fills another kind of action, such as `Keys::WASD` on a `Button`.
+
+### Fit the shared maps in one tick
+
+All the shared maps for one player together have 48 bits for buttons and axes and 256 bytes for
+other values. One bit marks a fresh sample. A `Stick` takes 32 bits, an `Axis` 16, a `Pull` 8 and
+a `Button` 3. So `Walk` above uses 36 bits. Another axis would take it to 52 and the game would
+refuse the maps with T0233. Keep menu controls in [local maps](#keep-menu-keys-on-the-screen).
+
+A bound `Heading` or `Zoom` takes four bytes and an `Aim` takes eight. Each `#[sent]` field gets
+its own space after the bound fields in its map. If the maps fit only with the original sizes for
+materials, Thrum keeps those sizes. A material with extra shader values must still fit its field.
+For example, two consecutive `#[sent]` fields of types `Option<[Material; 3]>` and `u32` get
+223 and 4 bytes in that layout. The second keeps its four bytes even when the first is `None`.
+A value too big for its own space gives T0233. Sending a palette index instead keeps the choice small.
 
 ## Read every player's actions in a rule
 
@@ -1920,8 +1994,6 @@ use thrum::prelude::*;
 struct Run {
     #[bind(Keys::WASD, Touch::stick())]
     direction: Stick,
-    #[bind(Keys::A_D, Touch::drag_x())]
-    swerve: Axis,
     #[bind(Key::Space, Touch::button("Jump"))]
     jump: Button,
     #[bind(Mouse::LEFT, Touch::tap())]
@@ -1934,7 +2006,6 @@ fn arena(scene: &mut Scene) {
 
 fn run(at: &mut Transform2d, input: &Run, tick: Tick) {
     at.position += input.direction * (Num::from(5) * tick.dt());
-    at.position.x += input.swerve * tick.dt();
 }
 ```
 
@@ -1942,7 +2013,9 @@ Notice:
 
 - `Touch::stick()` is a thumb stick that appears where the player touches the left half of the
   screen. `Touch::stick_x()` reads only its sideways axis, for an `Axis`.
-- `Touch::drag_x()` is a sideways drag anywhere, for an `Axis`. `Touch::look_x()` is a sideways
+- For a game that only moves sideways, replace the stick with an `Axis` bound to
+  `#[bind(Keys::A_D, Touch::drag_x())]`. A sideways drag anywhere steers it.
+  `Touch::look_x()` is a sideways
   drag on the half of the screen without the stick, for a `Heading`, and `Touch::look()` is a drag any
   way there, for an `Aim`.
 - `Touch::button("Jump")` draws a button with that label. `Touch::tap()` is a tap that no button or
@@ -2239,13 +2312,21 @@ Notice:
 
 - `#[derive(Command)]` makes a portable value, like `#[derive(Data)]`, that a screen may send.
 - `outbox.send` returns a `Delivery`. `Delivery::Queued` means it will be offered to the game.
-  `Delivery::Closed` means it cannot be sent: a match's link has closed, or the value encodes to more
-  than 256 bytes.
+  `Delivery::Closed` means the link closed, the command failed its data checks, or no rule in the game
+  reads that command type. For example, sending `Shop::Buy` needs a rule with `Commands<Shop>`.
+- Give command types distinct names or put them in separate modules. Do the same for offer cards.
+  Two local types called `Pair` in different functions of one module can have the same schema.
+  The game checks that it can tell them apart when it compiles the rules.
+- Each command has its own 256-byte limit, separate from the shared maps. A command type that
+  cannot fit even with the original material sizes gives T0231 when the game checks its rules.
+  Three plain materials still fit. If their shader fields put a particular command over the limit,
+  `send` returns `Delivery::Closed`.
 - `commands.read()` yields each command with the `Player` who sent it, in admission order, and takes
   them: a second read in the same rule is empty.
 - The rule checks the purse again. The button's `enabled` is only what this screen saw; the rule
   decides with the world as it is at the tick.
 - A test sends a command as the first player with `game.send(Shop::Buy { item: 1 })`.
+  Check for `Delivery::Queued` before stepping. A full input queue also returns `Delivery::Closed`.
 
 ## Deal each player a hand of choices
 
@@ -4262,6 +4343,36 @@ fn valley(scene: &mut Scene) {
 fn keep_score() {}
 ```
 
+### Show another camera on a monitor
+
+Put a camera over the back door and a monitor at the desk. Give them the same `ViewName`.
+The `Transform3d` places the camera. The direction in `toward` is local to it. Here the monitor
+shows a fresh picture at most ten times a second, even when the player looks around faster.
+
+```rust
+use thrum::prelude::*;
+
+const DOOR: ViewName = ViewName::new("back door");
+
+fn watch(mut entities: Entities) {
+    let camera = View3d::new(DOOR).toward(vec3(0, -2, -5)).every(seconds(0.1));
+    entities.spawn((Transform3d::at(0, 3, 8), camera));
+
+    let monitor = Model::cuboid(0.8, 0.45, 0.03).material(Material::monitor(DOOR));
+    entities.spawn((Transform3d::at(0, 1.4, -2), monitor));
+}
+
+fn game() -> Game {
+    Game::new("Night watch").component::<View3d>().scene(|scene: &mut Scene| {
+        scene.camera(Camera3d::default());
+        scene.on_enter(watch);
+    })
+}
+```
+
+`component::<View3d>()` makes the camera available for drawing even when no rule reads it.
+To show the same door at a second desk, give the second monitor `Material::monitor(DOOR)` too.
+
 ## Light
 
 `scene.sky` lights a scene, from a clear noon to a night of stars, and `Light3d` puts lamps in it.
@@ -4532,7 +4643,8 @@ mod art;
 fn oak(at: Vec3, autumn: bool) -> impl Spawn {
     let leaves = if autumn { Color::hex(0xffb060) } else { Color::WHITE };
     let oak = Model::new(art::OAK).standing().height(6).material(Material::own(leaves));
-    (Transform3d::at(at.x, at.y, at.z), oak, oak.collider())
+    let collider = oak.collider();
+    (Transform3d::at(at.x, at.y, at.z), oak, collider)
 }
 ```
 
@@ -7075,7 +7187,7 @@ struct Racer {
 
 fn grass(mut cars: Query<(&mut Car, &mut Body3d, &Racer)>) {
     for (car, body, racer) in &mut cars {
-        *car = car.grip(if racer.off_the_road { 0.9 } else { 1.6 });
+        *car = car.clone().grip(if racer.off_the_road { 0.9 } else { 1.6 });
         if racer.off_the_road {
             let slows = body.velocity() * num(-0.35);
             body.accelerate(slows);
@@ -7700,7 +7812,8 @@ which forces a locked one too. It asks `is_open()`, which means that somebody ca
 His mood may change it: `*walker = walker.forces_doors(seconds(1.5))` while he hunts, and `.opens_doors(seconds(0.4))`
 when he is calm.
 
-`going()` is `AtDoor(door)` while he stands there. When a door stays shut he goes round it for twelve seconds, or until
+`going()` is `AtDoor(door)` while he stands there. He can start towards a moving door before he fits through.
+He crosses only once there is room for his width and height. When a door stays shut he goes round it for twelve seconds, or until
 it is unlocked. If there is no other way, or he has found every one shut, `going()` is `NoWay` and the terminal says which
 door it is: *Entity 3 finds no way to (0, 0, -4): door entity 1 on the way there stays shut.*
 
@@ -7711,7 +7824,8 @@ door it is: *Entity 3 finds no way to (0, 0, -4): door entity 1 on the way there
 | `DoorUse` | When |
 |---|---|
 | `Reached` | A walker stands before it and is about to open it |
-| `Opened`, `Shut` | It leaves its frame, and is back in it |
+| `Opened` | The opening starts. The leaf can wait for a person to step aside. A solid that stops the first movement delays this event |
+| `Shut` | The leaf is back in its frame |
 | `Locked` | Somebody tried it, and it is locked |
 | `Struck` | Somebody who forces it beats on it |
 | `Burst` | It flies open |
@@ -7962,7 +8076,8 @@ thrum run --slot-directory fresh-saves
 ## Record a run and replay it
 
 `--record <file>` records solo play on the Mac and `--replay <file>` plays it back on the Mac or in
-Chrome. On the Mac, `--replay-start <tick>` after the replay jumps to that committed tick first.
+Chrome. Give `--record` a fresh file name. It replaces any recording at that path.
+On the Mac, `--replay-start <tick>` after the replay jumps to that committed tick first.
 
 ```sh
 thrum run --mac --record roof.run
@@ -8062,7 +8177,9 @@ fn game() -> Game {
 #[test]
 fn a_second_is_thirty_ticks() -> Result {
     let mut game = game().test()?;
-    game.step()?;
+    let first: thrum::StepReport = game.step_report()?;
+    assert_eq!(first.committed, 1);
+    assert!(first.output_warnings.is_empty());
     game.step_ticks(9)?;
     game.step_for(seconds(2))?;
     assert_eq!(game.resource::<Clock>()?.ticks, 70);
@@ -8070,6 +8187,10 @@ fn a_second_is_thirty_ticks() -> Result {
     Ok(())
 }
 ```
+
+Use `step_report` when you also care about what happened after the tick. Its `StepReport` tells you
+which tick committed. If a save could not be written, `output_warnings` tells you why. The clock
+has already advanced. A second call would play the next tick.
 
 Notice that the test returns `Result`, the SDK's `Result<(), Error>`, so `?` ends it with the
 refusal's message. A rule runs once for each tick, so the count follows the tick rate the game set.
@@ -8216,7 +8337,7 @@ blocks the game.
 | `events::<E>()` | The events sent since the last read. |
 | `in_scene::<S>()`, `scene::<S>()`, `phase::<P>()` | The running scene and phase. |
 | `players()`, `character(player)` | The seated players and each player's character. |
-| `digest()` | One number for the whole world, equal when two worlds are equal. |
+| `digest()` | One number for the whole world. Equal worlds give the same number within the same [digest epoch](saves.md#record-a-run-and-replay-it). |
 
 ```rust
 use thrum::prelude::*;
@@ -8395,17 +8516,24 @@ Where the recording starts depends on what the test did first:
   there.
 
 ```rust
+// src/lib.rs
 use thrum::prelude::*;
 use thrum::Recording;
+use rules::{Shore, Summit};
 
-#[derive(Scene, Default)]
-pub struct Shore;
+mod rules {
+    use thrum::prelude::*;
 
-#[derive(Scene, Default)]
-pub struct Summit;
+    #[derive(Scene, Default)]
+    pub struct Shore;
 
-fn game() -> Game {
+    #[derive(Scene, Default)]
+    pub struct Summit;
+}
+
+pub fn game() -> Game {
     Game::new("Climb")
+        .add(rules_module!(crate::rules))
         .scene(|_: &mut Scene<Shore>| {})
         .scene(|_: &mut Scene<Summit>| {})
 }
@@ -8420,6 +8548,8 @@ fn the_summit_run_is_kept() -> Result {
     let run: Recording = played.finish_recording().expect("recording");
     assert_eq!(run.first_tick(), 30);
     run.write("summit.thrum-rec")?;
+    let replayed = game().play_run(Recording::read("summit.thrum-rec")?)?;
+    assert_eq!(replayed.digest(), played.digest());
     Ok(())
 }
 ```
@@ -8449,7 +8579,7 @@ known by its function's name. This is a whole game, the scenario first and then 
 
 ```rust
 // src/lib.rs
-use thrum::{Playtest, TestGame, prelude::*};
+use thrum::{BotTurn, Playtest, prelude::*};
 
 mod rules;
 
@@ -8458,24 +8588,24 @@ use rules::{Helm, Pilot, Rock, Trip};
 /// Someone who sees a rock when it is close, and steps out of its way.
 fn dodge(test: &mut Playtest) {
     test.lasts(seconds(30));
-    test.bot(|game, random| {
-        let ship = place(game, game.character(Player::FIRST)?)?;
-        let sees = random.between(num(2.0), num(4.0));
+    test.turn(|mut turn| {
+        let ship = place(&turn, turn.character(Player::FIRST)?)?;
+        let sees = turn.random().between(num(2.0), num(4.0));
         let mut steer = -(ship.x / 3).clamp(num(-1.0), num(1.0));
-        for rock in game.find::<With<Rock>>() {
-            let away = ship - place(game, rock)?;
+        for rock in turn.find::<With<Rock>>() {
+            let away = ship - place(&turn, rock)?;
             if away.length() < sees {
                 steer = if away.x < 0 { num(-1.0) } else { num(1.0) };
             }
         }
-        game.steer(Pilot::STEER, steer);
+        turn.controls().steer(Pilot::STEER, steer);
         Ok(())
     });
     test.number("hits", |game| Ok(game.resource::<Trip>()?.hits)).less_is_better();
 }
 
-fn place(game: &TestGame, entity: Entity) -> Result<Vec2> {
-    Ok(game.get::<Transform2d>(entity)?.position)
+fn place(turn: &BotTurn<'_>, entity: Entity) -> Result<Vec2> {
+    Ok(turn.get::<Transform2d>(entity)?.position)
 }
 
 pub fn game() -> Game {
@@ -8560,10 +8690,11 @@ fn fall(
 Run `thrum playtest --compare helm.speed=3,6` in it, and a slow ship turns out to be hit six times as
 often.
 
-Notice that the bot is a player and no more. It is called before every tick, reads the game as a test
-does, and works the controls with `press`, `hold`, `release` and `steer`. A bot that changes the world
-itself is refused, because nobody could play that turn again. It draws its hesitations from the
-`Random` it is given, which follows the play's seed and leaves the world's own chances alone.
+Before each tick, `turn` gives the bot a `BotTurn`. It can read the rocks and the ship and choose
+what the player does through `controls()`. It cannot move the ship by writing its position. The
+rules do that, so a recording of the controls can play the dodge again. The bot draws how far it
+sees from `turn.random()`. This `Random` follows the play's seed and leaves the world's own chances
+alone.
 
 A play is over when its `goal` is reached, when something you name with `ends_when` holds, when the time
 in `lasts` is up, or when a rule refuses or panics. Read what matters with these:
@@ -11226,6 +11357,7 @@ and come back when there is room.
 
 | `GivesWay` | What a player sees |
 | --- | --- |
+| `Views` | Cameras shown on surfaces in the world update less often. |
 | `Size` | The picture is drawn at 85, 75 and then 67 parts of a hundred of the screen's size in each direction and rebuilt to fit it. It is a little softer in motion. It never goes lower. |
 | `Outdoors` | Grass has fewer and wider blades. A tree shows by its picture a little nearer. The edge of a cloud is a little softer while the camera turns. |
 | `Water` | Foam and the ripples of a current follow in small steps, and the net of light on the bed is softer and ends sooner. |
@@ -11579,6 +11711,24 @@ fn puddle(at: impl Into<GroundPoint>) -> Water {
 
 `.shore(SoilAsset::SAND)` on the terrain is the soil under the water and along its edge. Where there is no water there
 is no shore, so a hollow without a lake keeps its grass.
+
+## Raise or lower a lake
+
+Keep the `LevelPiece` returned by `level.pour`. A rule can set that lake's height without
+rebuilding the terrain. The next rule sees the new shore. For example, a sluice can lower a
+reservoir to a height of −1.5 metres.
+
+```rust
+use thrum::prelude::*;
+
+fn lower(mut level: LevelMut3d, reservoir: LevelPiece) {
+    level.set_height(reservoir, -1.5);
+}
+```
+
+Each of up to 64 lakes has its own height. A surface at or below the bottom leaves a dry lake.
+The tick refuses a height at or above the brim, a river or a missing piece. Use `level.water`
+to check the depth at a point after the change.
 
 ## Run a river
 
@@ -12311,8 +12461,8 @@ is on the screen.
 
 A game keeps three kinds of thing between runs. A run save holds where a run stood, so the player can
 continue it. Player progress, such as a best score, changes during play and is written as it changes.
-A recording holds every input of a run, so the run can be played again exactly. All three work the
-same on the Mac, in Chrome and in a test.
+A recording holds the inputs of a run so you can play it again. You can make one on the Mac
+or in a test and replay it in Chrome too.
 
 ## Choose what a save keeps
 
@@ -12321,8 +12471,16 @@ SDK's numbers and clocks, your own `Data` types, lists and fixed arrays. The der
 `SaveType`, which carries the save's version and its size limit, 64 KiB unless you say
 `#[save(max_kib = n)]`.
 
+Give each save type a distinct name. If both the race and the workshop use a `Checkpoint`,
+put the types in separate modules, such as `race::Checkpoint` and `workshop::Checkpoint`.
+Two declarations in separate blocks of the same function can have the same recorded name.
+Thrum checks the names when it builds the game. A restore must use the type you registered.
+
 A save lives in a `Slot`. `Slot::AUTO` is the default run slot; name another with `Slot::new`, using
-1 to 64 letters, digits, underscores or hyphens.
+1 to 64 ASCII letters, digits, underscores or hyphens. Use one spelling throughout the game.
+Slot names ignore case. An old `Best.save` keeps its spelling when you write to `best`.
+If `Best.save` and `best.save` both exist, the game refuses to choose between them.
+Keep copies of both and put only the one you want back in the slot folder.
 
 ```rust
 use thrum::prelude::*;
@@ -12507,10 +12665,9 @@ Notice that the title scene `accepts` the play scene: a screen may only start th
 scene accepts. If an entry rule refuses the save, the game stays where it was and the slot's status
 reads `Failed`.
 
-A save is written while play goes on, on the Mac, on iPhone and in Chrome, so its status reads
-`Writing` for a moment. If the same slot is saved again meanwhile, the last save wins. A game that stops
-part way through leaves the old save or the new one, never half of either, and quitting waits for the
-write.
+On the Mac, on iPhone and in Chrome, play goes on while a save is `Writing`. If several saves
+are waiting for the same slot, the last one wins. If a write fails, check the
+reason in `Failed`. In Chrome, wait for `Written` before closing the tab.
 
 ## Keep the things in a level
 
@@ -12519,6 +12676,7 @@ A save can keep every spawned copy of some prefabs, such as the coins left in a 
 you name. On entry, `Entities::respawn` puts them back, replacing the coins the scene spawned.
 
 ```rust
+// src/lib.rs
 use thrum::prelude::*;
 
 prefabs! {
@@ -12564,6 +12722,10 @@ Progress is not a run save: it lives in the world as a resource, and the game wr
 committed tick changes it. `Game::saved::<T>(slot)` makes one shared resource that persists, such as a
 table of records. `Game::profile::<T>(slot)` gives each player their own, as a `PerPlayer<T>`
 resource that rules index by `Player`. Both types need `Default`, which an empty slot starts from.
+
+Give each its own slot. A checkpoint that tries to write to a progress slot gets
+`SaveStatus::Failed`. `Game::saved` already provides `T` in each scene and `Game::profile`
+provides `PerPlayer<T>`. Remove any `scene.resource` that supplies the same resource.
 
 ```rust
 use thrum::prelude::*;
@@ -12616,15 +12778,18 @@ the match gave them.
 
 ## Change what a save holds
 
-A later build may need a different layout. Keep the old type, give the new one a higher version and
-say which type it replaces; the game then converts an old slot with your `From`. A `validate`
-function refuses a value that can't be right, such as progress no one could have earned.
+Suppose the `Best` above now needs to count runs. Keep the old field named `wave` in
+`BestV1`. Replacing it with a tuple field changes the layout, so the old slot would fail to
+open before `From` ran. Give the new type a higher version and name the type it replaces.
+The `validate` function checks the result of the conversion.
 
 ```rust
 use thrum::prelude::*;
 
 #[derive(Save, Default)]
-pub struct BestV1(pub u32);
+pub struct BestV1 {
+    pub wave: u32,
+}
 
 #[derive(Save, Default)]
 #[save(version = 2, from = BestV1, validate = Best::check)]
@@ -12635,7 +12800,7 @@ pub struct Best {
 
 impl From<BestV1> for Best {
     fn from(old: BestV1) -> Self {
-        Self { wave: old.0, runs: 0 }
+        Self { wave: old.wave, runs: 0 }
     }
 }
 
@@ -12648,20 +12813,52 @@ impl Best {
         }
     }
 }
+
+#[test]
+fn the_previous_best_still_counts() -> Result {
+    #[derive(Save)]
+    struct Previous {
+        wave: u32,
+    }
+
+    let game = Game::new("Waves")
+        .profile::<Best>(Slot::new("best"))
+        .scene(|_: &mut Scene| {})
+        .test_setup()
+        .with_profile(Previous { wave: 17 })
+        .start()?;
+    assert_eq!(game.profile::<Best>(Player::FIRST)?, &Best { wave: 17, runs: 0 });
+    Ok(())
+}
 ```
 
 Keep save types and their conversions in the rules module, so every later build carries the whole
-chain.
+chain. Make `max_kib` large enough for the old saves too. The game checks the size before it runs
+the conversion. Test a real [slot from the old build](#test-a-save) as well.
+
+An `Id<T>` keeps the key of a [content record](rules.md#read-records-from-content-files).
+Loading it gives you today's record for that key. Removing the record can make a slot unreadable
+even when the fields still match.
 
 A save is known by the names and types of its fields, in order. Raise the version when you add, remove,
 rename, reorder or retype one, in the save or in a `Data` type inside it. You can edit a comment, an
 attribute or a field's visibility, and rename or move the save type itself, and old slots still open. A
 `Data` type inside it can move, but keeps its name.
 
-Slots written by a Thrum older than this rule carry an identity that covered comments and the type's module
-too. They still open while the save type reads as it did, where it did, when they were written, and the game writes a progress slot again
-the new way when it opens it. So open an old game's saves once with the new Thrum before you edit its save
-types.
+Older slots can include the module of a content type named by `Id<T>`. Still older ones
+also depended on comments and the save type's module. Keep those declarations where they
+were for the first run with the new engine. Moving the content type first can leave the
+old slot unreadable.
+
+Keep a copy of the old slots with the old build. Try the upgrade on
+[a copy of the slot folder](run.md#keep-saves-in-another-folder). A save containing `Id<T>`
+can get a new header even when its values and version stay the same. An older build may
+no longer read it.
+
+Open the old game with the new engine and confirm a tick for the player whose progress
+you want to keep. `Game::saved` and `Game::profile` can then write the new layout. Opening
+an explicit checkpoint leaves its bytes alone. Load it and save it again before moving
+the types. Wait for `Written` and check that the upgraded slot opens.
 
 ## A slot the game can't read
 
@@ -12685,7 +12882,9 @@ the name. To have that progress back, quit the game and give the file its first 
 A test keeps its slots in memory. `test_setup` puts a value in a slot before the game starts:
 `with_save` for a run save, `with_saved` and `with_profile` for progress. `slot` reads a slot back,
 `save_status` reports its last write, `save` runs a capture without writing, and `restore` enters a
-scene with a save the way Continue does.
+scene with a save the way Continue does. Let the current scene accept the destination, even
+when they are the same scene. Check the result in the world and on the slot. A refused
+restore can return `Ok(())` and report `SaveStatus::Failed` on `Slot::AUTO`.
 
 ```rust
 use thrum::prelude::*;
@@ -12717,14 +12916,19 @@ fn game() -> Game {
     Game::new("Waves")
         .resource(Run::default())
         .save(capture)
-        .scene(|scene: &mut Scene<Play>| scene.on_enter(resume))
+        .scene(|scene: &mut Scene<Play>| {
+            scene.accepts::<Play>();
+            scene.on_enter(resume);
+        })
 }
 
 #[test]
 fn continue_brings_the_wave_back() -> Result {
     let mut game = game().test_setup().with_save(Slot::AUTO, Checkpoint { wave: 4 }).start()?;
-    assert!(matches!(game.slot::<Checkpoint>(Slot::AUTO), Loaded::Ready(Checkpoint { wave: 4 })));
-    game.restore(Play, Checkpoint { wave: 4 })?;
+    let Loaded::Ready(save) = game.slot::<Checkpoint>(Slot::AUTO) else {
+        panic!("the checkpoint should open");
+    };
+    game.restore(Play, save)?;
     assert_eq!(game.resource::<Run>()?.wave, 4);
     assert_eq!(game.save::<Checkpoint>()?.wave, 4);
     assert_eq!(game.save_status(Slot::AUTO), SaveStatus::Idle);
@@ -12757,7 +12961,8 @@ A recording keeps every input the rules admitted and a digest of the world at ea
 Replaying it under the same rules must give the same digests, so a recording reproduces a bug exactly
 and proves a fix. Recording needs rules that passed `thrum check`; `thrum run` runs the check itself.
 
-Record solo play on the Mac, then replay it on the Mac or in Chrome:
+Record solo play on the Mac, then replay it on the Mac or in Chrome. Choose a fresh file
+name for `--record`. It replaces any existing recording at that path.
 
 ```sh
 thrum run --mac --record roof.run
@@ -12770,34 +12975,51 @@ recording started. A replay reads the recording's starting slots and never write
 To start watching later in a long replay on the Mac, add `--replay-start <tick>` after the replay:
 `thrum run --replay roof.run --replay-start 1800` jumps to committed tick 1800.
 
-A recording is written tick by tick, so one from a game that was stopped still opens: it plays up to the last
-whole tick, prints `T0904`, and `Recording::cut_off` says so. If the disk fills while a game records, the
-recording ends there with `T0905` and play goes on. A recording made by an older Thrum opens as before.
+On the Mac, `--record` writes a header and then one tick at a time. If the game stops in the
+middle of a tick, the complete header and earlier ticks can still play. The game prints
+`T0904` and `Recording::cut_off` says so. If the disk fills while a game records, the
+recording ends there with `T0905` and play goes on. A final input written in full before the game
+stopped can play once even if there is no digest to check for it.
+
+Fresh games now use stable engine type names in their world digests. This is digest epoch 2.
+A recording from before that change uses its original digest calculation, whether it starts at
+scene entry or from a world saved partway through a run. Keep the digests in that recording.
+If a test compares a fresh game to an old number, check the game state before updating that
+expectation. A change of digest epoch alone needs no change to a save slot or its version.
 
 In a test, `Game::play_recording` replays a file and returns the `TestGame` at its last tick. Under
-the rules that recorded it, it checks the digest at every tick and refuses at the first difference.
-After a rule change, the same inputs show what the new rules do with them. A replay or recording in
-a test needs the game's own `game()`, which declares its rules module with `rules_module!`, and a
-passing `thrum check`: without the module it is refused with `T0209`, and without the check with
-`T0211`. Start recording before the test changes the world. The short `game()` below stands in for
-yours.
+the rules that recorded it, it checks the starting world and each recorded digest and refuses at
+the first difference. After a rules change it can play compatible inputs under the new rules
+without expecting the old digests. When the file names its actions, replay looks them up by name.
+If the recording pressed an action you removed, it stops at that tick and names the missing action.
+Keep the [command readers](input.md#send-a-command-from-the-screen) too. Moving your command type to another
+module can change its recorded name.
+
+Use your game's `rules_module!` in the test. Without it, recording and replay give `T0209`.
+Run `thrum check` before playing. For a test that starts at a later tick, see
+[where the recording starts](testing.md#record-a-tests-run).
 
 ```rust
+// src/lib.rs
 use thrum::prelude::*;
 use thrum::Recording;
 
-#[derive(Resource, Default)]
-pub struct Score(pub u32);
+mod rules {
+    use thrum::prelude::*;
 
-fn game() -> Game {
-    Game::new("Roof").resource(Score::default()).scene(|_: &mut Scene| {})
+    #[derive(Resource, Default)]
+    pub struct Score(pub u32);
+
+    pub fn count(mut score: ResMut<'_, Score>) {
+        score.0 += 1;
+    }
 }
 
-#[test]
-fn the_roof_run_still_scores() -> Result {
-    let game = game().play_recording("tests/roof.run")?;
-    assert!(game.resource::<Score>()?.0 > 0);
-    Ok(())
+pub fn game() -> Game {
+    Game::new("Roof")
+        .add(rules_module!(crate::rules))
+        .resource(rules::Score::default())
+        .scene(|scene: &mut Scene| scene.rules(rules::count))
 }
 
 #[test]
@@ -12806,18 +13028,18 @@ fn a_recorded_test_replays() -> Result {
     played.start_recording()?;
     played.step_ticks(30)?;
     let run: Recording = played.finish_recording().expect("recording");
-    let (last_tick, _digest) = run.digests().last().expect("a tick");
+    let (last_tick, digest) = run.digests().last().expect("a tick");
     assert_eq!(last_tick, 30);
-    let file = std::env::temp_dir().join("thirty.run");
-    run.write(&file)?;
-    let replayed = game().play_run(Recording::read(&file)?)?;
-    assert_eq!(replayed.committed_tick(), 30);
+    let replayed = game().play_run(run)?;
+    assert_eq!(replayed.digest(), digest);
+    assert_eq!(replayed.resource::<rules::Score>()?.0, 30);
     Ok(())
 }
 ```
 
-Notice that `start_recording` records a test's own run, `finish_recording` returns it as a `Recording`,
-and `play_run` replays one held in memory. `write` and `read` move a recording to and from a file.
+`play_run` takes the recording in memory. To keep it for another test, use `run.write("roof.run")?`
+before calling `play_run`. Choose a fresh file name here too. A later test can use
+`game().play_recording("roof.run")?` or read the recording itself with `Recording::read("roof.run")?`.
 
 [Tune a running game](tools.md)
 
@@ -14140,7 +14362,11 @@ You can also open a Mac lobby already hosting.
 thrum run --mac --host
 ```
 
-To join from the command line, run one of these commands from the same game build. Set `TICKET`
+Use the same game build on every machine. For example, each machine must register the same
+shared settings in the same order. Otherwise, a request to change music on one machine might
+change voices on another. The match checks these groups before admitting a player.
+
+To join from the command line, run one of these commands. Set `TICKET`
 to the entire string printed by the host.
 
 ```sh
@@ -14794,7 +15020,7 @@ fn predicted(table: &mut TestMatch, peer: Peer) -> Result {
 # Play together at one screen
 
 Up to four people play at one Mac or page. Each has a device of their own and a player in your world, by
-the same rules as [a match](multiplayer.md), and all of them look at one picture.
+the same rules as [a match](multiplayer.md). They can share one picture or each have their own view.
 
 ```rust
 use thrum::prelude::*;
@@ -14840,8 +15066,8 @@ Notice:
   lists them, `Joined` and `PlayerLeft` tell of them, and a recording holds what each of them did.
 - `LocalPlayers::up_to(4)` is how many may play here. Without the line one person plays, whatever is
   plugged in, and Start is an ordinary button.
-- `scene.split(Split::shared())` says that everybody shares the picture, from one camera. The window
-  cannot be split into a part for each yet.
+- `scene.split(Split::shared())` keeps everyone together. Use [a view for each player](#give-each-player-a-view)
+  if they can head in different directions.
 - **A game with `.multiplayer(..)` needs no line of its own** when an action takes a pad and no camera
   turns with a player's look: as many can sit here as its match has seats. `.local_players(..)` says
   otherwise. While a machine is in a match with others it has one seat.
@@ -14885,6 +15111,26 @@ In the picture they share:
   whose it is, for the title of your cards.
 - `scene.pause_menu(PauseMenu::new())` is everybody's too. Any of them opens it and works it, and the controls and
   options they change are this machine's.
+
+## Give each player a view
+
+For a race where the leader can leave the others behind, change the scene to use
+`Split::per_player()`. Set the camera for one racer. Each local player gets a pane of the same
+window and the same race. In a frame function `Me` identifies the person looking at that pane.
+
+```rust
+use thrum::prelude::*;
+
+fn race(scene: &mut Scene) {
+    scene.split(Split::per_player());
+    scene.camera(Camera2d::fit(24.0, 14.0));
+}
+```
+
+Rules run once for the world. The frame functions run once per local player, in seat order.
+Use `me.character()` to find whoever that pane follows and `Screen<T>` for its own camera or menu
+state. The first player handles match and save requests. To check a split, join a second pad and
+make only the second player open a menu. Check which character still responds to a press.
 
 ## Two on one keyboard
 
@@ -14971,13 +15217,12 @@ fn couch(mut ui: Ui, mut seats: LocalSeats) {
 
 ## Test it
 
-A test plugs pads in and works each by itself. Nobody has a pad until something on it is pressed.
+Give the scene a camera so its pictures include the card for a missing pad. Step the game to
+sample the controls, then advance the screen to read what the players saw. A pad belongs to
+somebody once they press a button on it.
 
 ```rust
 use thrum::prelude::*;
-
-#[derive(Component)]
-struct Runner;
 
 #[derive(Actions)]
 struct Run {
@@ -14987,12 +15232,14 @@ struct Run {
 
 fn game() -> Game {
     Game::new("Two").local_players(LocalPlayers::up_to(2)).scene(|scene: &mut Scene| {
+        scene.split(Split::per_player());
+        scene.camera(Camera2d::fit(24.0, 14.0));
         scene.players().spawn(runner).control(run);
     })
 }
 
 fn runner() -> impl Spawn {
-    (Runner, Transform2d::at(0, 0))
+    (Transform2d::at(0, 0), Shape2d::circle(0.5))
 }
 
 fn run(at: &mut Transform2d, run: &Run) {
@@ -15018,8 +15265,10 @@ fn a_friend_joins_and_runs_the_other_way() -> Result {
     assert!(theirs.position.x < 0 && mine.position.x > 0);
 
     game.unplug(pad);
+    game.step()?;
     game.screen().advance(seconds(0.02))?;
     assert!(game.screen().has_text("Player 2 has no pad"));
+    assert_eq!(game.players().count(), 2);
     Ok(())
 }
 ```
@@ -15806,6 +16055,10 @@ folder, and replaces the one from your last export of that kind. Name another fo
 example `thrum export --web --out ../site/games/swarm`. A new game's `.gitignore` already leaves `export/`
 out of Git.
 
+A replacement checks the game, target and contents of the old export. If the contents changed or an older tool left
+no record of them, the new export keeps the previous folder beside it and tells you where. Files added while an
+export is being built stop the replacement, so you can move them first.
+
 | Command | What you get | What you do with it |
 |---|---|---|
 | `thrum export --mac` | `<game>.app`, with the game and its cooked store inside | Double-click it. Copy it to another folder or another of your Macs |
@@ -16311,8 +16564,9 @@ Notice:
 - A `List` reads like a slice: index it, iterate it, `len`, `is_empty`, `pop`, `clear`, `retain`.
 - Choose `N` for the most the game ever needs. A fixed array `[T; N]` and `Option<T>` are world data
   too.
-- A `List` can be kept in a resource, a scene, content or a save. Components must be `Copy`, which a
-  `List` is not, so give a component a fixed array instead.
+- A `List` fits in a resource, a scene, content or a save. To keep one on an entity,
+  use [`#[component(shared)]`](rules.md#keep-state-in-components-and-resources).
+  For a component that needs `Copy`, give it a fixed array of copyable values.
 
 Spatial questions, such as the nearest enemy or what a moving body hit, are answered by the level's
 space, taught in [Levels and character moves in 2D](levels.md).
@@ -16533,6 +16787,9 @@ shows its section first.
 | reconnect, disconnect, rejoin, dropped player | `Away`, `PlayerAway`, `PlayerBack` | [Play the same game alone or together](multiplayer.md) |
 | peer to peer, P2P, listen server | `thrum run --host`: one player's machine is the host | [Play the same game alone or together](multiplayer.md) |
 | local player, my character, own player, own character, which player am I | `Me::character`, `Me::player` | [Make a 3D game feel good](feel.md#kick-the-camera) |
+| split screen, a viewport for each player, split view, split-screen multiplayer, SubViewport | `Split::per_player()` | [Play together at one screen](together.md#give-each-player-a-view) |
+| second camera, picture in picture, security camera, monitor, mirror, two cameras, multiple cameras, several cameras, more cameras, another camera, extra camera, rear view mirror, SubViewport camera | `View3d`, `Material::monitor`, `Material::window_onto` | [Make a 3D scene](scenes3d.md#show-another-camera-on-a-monitor) |
+| changing water level, rising water, moving water level, water level that rises, lake level, water level | `LevelMut3d::set_height` | [Weather, lakes and rivers](outdoors.md#raise-or-lower-a-lake) |
 | couch co-op, local multiplayer, drop-in, second controller, same screen, shared screen, two players on one keyboard, hot seat | `LocalPlayers`, `LocalSeats` | [Play together at one screen](together.md) |
 | UI scale, text size, bigger text | `Theme::scale`, and the player's own `Accessibility` | [Make menus and pages](menus.md#give-the-game-its-options-menu) |
 | button, buttons, UI button, menu button, clickable button, menu navigation with a pad, focus | `Ui::button` | [Make menus and pages](menus.md#make-a-menu-of-your-own) |
@@ -16703,7 +16960,7 @@ instead. [How do I](howto.md) lists what is there. Ask about both at once, in an
 
 ```sh
 thrum describe capabilities split screen
-thrum describe capabilities water you can swim in
+thrum describe capabilities portal
 ```
 
 The answer is *yes*, with what to use and a line of code, or *no*, with a row of this page. A yes *in part* names the
@@ -16716,9 +16973,8 @@ function: a [rule](multiplayer.md#what-rules-may-not-use) reads no network, file
 
 | Not built | What there is instead | Chapter |
 |---|---|---|
-| split screen, a viewport for each player, SubViewport | Everybody shares one picture that keeps them in view: `Split::shared()`, `Camera3d::keeping_us_in_view()` | [Play together at one screen](together.md) |
-| second window, two windows, multiple windows, second monitor, multiple monitors, transparent window, borderless window, always on top | One window with one picture | [Run on the Mac, in Chrome and on the simulator](run.md) |
-| render texture, render to texture, second camera, picture in picture, security camera, portal, mirror, two cameras, multiple cameras, several cameras, more cameras, another camera, extra camera, rear view mirror, SubViewport camera | One camera a scene. Smooth floors reflect by themselves. `ui.map` draws a map from above | [Light a 3D scene](light3d.md#the-look) |
+| second window, two windows, multiple windows, second monitor, multiple monitors, transparent window, borderless window, always on top | A single window can show a separate view for each local player | [Run on the Mac, in Chrome and on the simulator](run.md) |
+| portal, recursive mirror, arbitrary render target | A named `View3d` supplies the picture on an in-world screen or mirror | [Make a 3D scene](scenes3d.md#show-another-camera-on-a-monitor) |
 | virtual reality, VR, OpenXR, headset, augmented reality, AR, ARKit, WebXR | Nothing | [Run on the Mac, in Chrome and on the simulator](run.md) |
 | isometric, isometric view, isometric game, isometric camera, orthographic camera, orthographic projection, orthographic, orthographic view | In 3D a high `Camera3d::pitch` from far off with a narrow `Camera3d::fov` comes near it | [Make a 3D scene](scenes3d.md#cameras) |
 | depth of field, bokeh, motion blur, lens flare, anamorphic, blur, blurred background, focus pull | `Lens` darkens, grains, bends and dazzles the picture | [Make a 3D game feel good](feel.md#look-through-a-lens) |
@@ -16741,7 +16997,7 @@ function: a [rule](multiplayer.md#what-rules-may-not-use) reads no network, file
 | vegetation painting, foliage brush, SpeedTree | `level.plant` scatters trees and bushes of your own models by a rule, and grass stands on a `Soil` | [Plant a wood](worlds.md#plant-a-wood) |
 | hail, tornado | `Weather` has rain, snow, blizzards, thunderstorms, lightning, fog, and dust storms | [Weather, lakes and rivers](outdoors.md#choose-the-weather) |
 | ocean, sea, ocean waves, breaking waves, beach, waterfall, underwater, underwater view, wave, waves, water waves, surf | Lakes and rivers with `Water::lake` and `Water::river` | [Weather, lakes and rivers](outdoors.md#pour-a-lake) |
-| changing water level, flood, tide, fluid simulation, liquid, pouring liquid, lava, rising water, moving water level, water level that rises, sinking | A lake's brim stands still. Pour another by loading the level again | [Weather, lakes and rivers](outdoors.md) |
+| tide, flood simulation, fluid simulation, liquid, pouring liquid, lava, sinking | `LevelMut3d::set_height` moves the surface of an existing lake inside its banks. Rivers keep their course | [Weather, lakes and rivers](outdoors.md#raise-or-lower-a-lake) |
 | sprites in 3D, billboard, 2.5D, 3D text, words painted on a wall | Particles always face the eye. `ui.over` keeps words, bars and pictures over a thing of the world, and walls can hide them | [Show a game's interface](interface.md#put-names-over-heads) |
 | mesh from code, procedural mesh, ArrayMesh, mesh builder, CSG, boolean | Shapes turned with `Model::lathe` or drawn along points with `Model::pipe` and `Model::band`, and a `Terrain::shaped` ground. Write a mesh of your own to a `.glb` in `assets/` | [Make things without an artist](shapes.md) |
 | y sort, depth sorting by foot, shadow in 2D, 2D shadow, LightOccluder2D, sprite mask, stencil, clipping mask, clipping, overflow | `Sprite::layer` sets who is in front. Lamps in 2D pass through everything | [Light a 2D scene at night](lights.md) |
@@ -16923,8 +17179,8 @@ A Rust compile error in the game is printed as rustc prints it, under the
 command that built the game. One of them is worth knowing: `conflicting
 implementations of trait PartialEq` means that a Thrum derive brings the trait
 already. `Component`, `Resource`, `Event`, `Scene`, `Phase`, `Command`, `Save`
-and `Data` each bring `Clone`, `PartialEq` and `Debug`, and `Component` brings
-`Copy` too.
+and `Data` each bring `Clone`, `PartialEq` and `Debug`. `Component` adds `Copy`
+unless you write `#[component(shared)]` for a [component that owns a model or car](rules.md#keep-state-in-components-and-resources).
 
 ## Codes
 
@@ -16936,7 +17192,7 @@ and `Data` each bring `Clone`, `PartialEq` and `Debug`, and `Component` brings
 | T0102 | A rule or a frame function takes something that is not a parameter of it, or `Params` is derived on the wrong shape. The message names the parameter. | Take `Ui` and other screen parameters in a `scene.each_frame` function. Give a `Params` struct one lifetime, and every borrow in it that lifetime ([rules](rules.md#bundle-parameters-a-rule-needs)). |
 | T0103 | The first scene has no default value. | Derive `Default` on it, or register a scene that has one first. |
 | T0110 | A prefab spawn lacks components the prefab requires. | Supply them with `Prefab::with` or `.with` before spawning ([prefabs](prefabs.md)). |
-| T0200 | The tick rate is zero or too high. | Use a positive rate of at most a billion ticks a second. |
+| T0200 | The tick rate is out of range, or two world types share a stable identity. | For a rate error, use a positive rate of at most a billion ticks a second. If the message names a component or two resources in one scope, give the types different names or put them in separate modules. |
 | T0201 | A rule or a frame function reads a resource the world does not have. | Register it with `Game::resource` or `scene.resource` ([rules](rules.md)). |
 | T0202 | A rule takes the same component twice and one access writes. | Drop the duplicate access. |
 | T0203 | Two parameters of one rule reach the same data and one writes. | Drop one, or use one parameter for both. |
@@ -16962,9 +17218,9 @@ and `Data` each bring `Clone`, `PartialEq` and `Debug`, and `Component` brings
 | T0223 | The game seats people at one machine in a way its scenes don't bear out: more than four or none, with no scene that says what a player is, or a scene that shares its picture while the game seats one. | Correct the number in `LocalPlayers::up_to(..)`, add `scene.players()`, or add `.local_players(..)` to the game ([play together](together.md)). |
 | T0224 | A game with `.halves_of_the_keyboard()` has an action that somebody at one half can't do: it has no key there, or it is a look. The message names the action and the half. | Bind a key in each half, or leave the halves out ([two on one keyboard](together.md#two-on-one-keyboard)). |
 | T0230 | A rule reads an action map that does not derive `Actions`. | Derive `Actions` for shared input. Read a `LocalActions` map only in a frame function ([input](input.md)). |
-| T0231 | An action map field has no input source or the map is not a plain struct, or a command is larger than the command size limit. | Add `#[bind(..)]` or `#[sent]` to each named field, or send less in one command ([input](input.md)). |
+| T0231 | An action field has a missing, repeated or invalid source, the map lacks named fields, or a command exceeds its size limit. | List all devices in one `#[bind(..)]` per field. Use `#[hold]` only on a `Button`. For a game-supplied value in a shared map use `#[sent]` alone. Shorten an oversized command ([input](input.md)). |
 | T0232 | A rule writes a component only the SDK may write, such as `Player`. | Store the player's identity in a component of the game's own. |
-| T0233 | The action maps need more input than one input frame holds. | Use fewer or smaller actions. |
+| T0233 | The action maps exceed one frame or a sent value exceeds its field's room. | Use fewer or smaller actions. A material with shader fields can need more space than the original palette allowed. |
 | T0234 | A control function's character lacks a component it reads. | Spawn or possess a character that has it ([multiplayer](multiplayer.md)). |
 | T0235 | A parameter that needs a player's character is on an ordinary rule. | Use it on a `scene.players()` control or spawn line. |
 | T0236 | Two parameters reach the same character component and one writes. | Drop one access. |
@@ -17000,7 +17256,7 @@ and `Data` each bring `Clone`, `PartialEq` and `Debug`, and `Component` brings
 | T0316 | Settings or controls can't be written, or the browser keeps nothing for the page. | Free some disk space, or allow the page to store data. |
 | T0317 | A level shows more tiles than the scene can draw. | Show fewer tiles at once or raise `Game::max_entities`. |
 | T0318 | A rule, a frame function or `game()` does not come back. | Find the loop in it whose end never comes, and [save the correction](#when-a-rule-fails-hangs-or-crashes). |
-| T0401 | A rule returned `Error::invalid` for one of its values, or a recording is played in a world that begins otherwise than the recorded one did. | Correct the value the message names. For a recording, bring back the level file, the models and the settings that it was made with, or record it again. |
+| T0401 | A rule returned `Error::invalid`, the game cannot tell two recorded types or settings groups apart, or replay found a different world. | Follow the message. Correct the invalid value. For a name or schema conflict, give each type a distinct name or module. For a replay mismatch, restore the original level, models and settings or record a new run. |
 
 ### In a test: T05
 
@@ -17356,156 +17612,6 @@ A map of actions shared with deterministic rules.
 use thrum::{Actions, Stick};
 #[derive(Actions)] struct Steer { #[bind(Keys::WASD)] walk: Stick }
 assert_eq!(Steer::default().walk, Stick::ZERO);
-```
-
-### `Actions::AXIS_BITS`
-
-```rust
-const AXIS_BITS: usize
-```
-
-```rust
-fn bits<A: ::thrum::Actions>() -> usize { A::AXIS_BITS }
-```
-
-### `Actions::ACTION_BYTES`
-
-```rust
-const ACTION_BYTES: usize
-```
-
-```rust
-fn bytes<A: ::thrum::Actions>() -> usize { A::ACTION_BYTES }
-```
-
-### `Actions::SLOTS`
-
-```rust
-const SLOTS: &'static [(&'static str, u128, usize, usize)]
-```
-
-Each shared field in the order a frame holds them: its name, the identity of its value, and
-the axis bits and action bytes it takes.
-
-```rust
-fn fields<A: ::thrum::Actions>() -> usize { A::SLOTS.len() }
-```
-
-### `Actions::dev_kinds`
-
-```rust
-fn dev_kinds() -> &'static [(&'static str, &'static str)]
-```
-
-Each bound field and what it is: `button`, `axis`, `stick` or `heading`.
-
-### `Actions::dev_control`
-
-```rust
-fn dev_control(&mut self, field: &str, _: &ActionEdit, _: Option<&DeviceInput<'_>>) -> Result<ActionEdit>
-```
-
-### `Actions::WIRE_SCHEMA`
-
-```rust
-const WIRE_SCHEMA: u128
-```
-
-Stable sampled wire layout, independent of local device bindings.
-
-```rust
-fn wire_schema<A: thrum::Actions>() -> u128 { A::WIRE_SCHEMA }
-```
-
-### `Actions::pack`
-
-```rust
-fn pack(&self, output: &mut Cursor<'_>)
-```
-
-Write the sampled fields in declaration order.
-
-```rust
-fn write<A: ::thrum::Actions>(value: &A, cursor: &mut thrum::__derive::InputCursor<'_>) {
-    value.pack(cursor);
-}
-```
-
-### `Actions::unpack`
-
-```rust
-fn unpack(&mut self, input: &mut Cursor<'_>)
-```
-
-Read the sampled fields in declaration order.
-
-```rust
-fn read<A: ::thrum::Actions>(value: &mut A, cursor: &mut thrum::__derive::InputCursor<'_>) {
-    value.unpack(cursor);
-}
-```
-
-### `Actions::admit`
-
-```rust
-fn admit(&mut self, sample: &Self, last: &mut Self, admission: Admission)
-```
-
-Derive this tick's fields from a complete, repeated or idle sample.
-
-```rust
-fn apply<A: ::thrum::Actions>(value: &mut A, sample: &A, last: &mut A) {
-    value.admit(sample, last, thrum::__derive::InputAdmission::Sample);
-}
-```
-
-### `Actions::finish_sample`
-
-```rust
-fn finish_sample(&mut self)
-```
-
-Let go of the harness's one-tick presses.
-
-```rust
-fn release<A: ::thrum::Actions>(value: &mut A) { value.finish_sample(); }
-```
-
-### `Actions::resume_sample`
-
-```rust
-fn resume_sample(&mut self, admitted: &Self, last: &Self)
-```
-
-Continue sampling from a restored input baseline.
-
-```rust
-fn restore<A: ::thrum::Actions>(value: &mut A, admitted: &A, last: &A) { value.resume_sample(admitted, last); }
-```
-
-### `Actions::combine_controls`
-
-```rust
-fn combine_controls(&mut self, controls: &Self)
-```
-
-Add a test's own controls to a sample of the screen's devices, as one more device bound to
-each action.
-
-```rust
-fn add<A: ::thrum::Actions>(sample: &mut A, controls: &A) { sample.combine_controls(controls); }
-```
-
-### `Actions::changed_by_a_press`
-
-```rust
-fn changed_by_a_press(&self) -> bool
-```
-
-Whether one of its buttons went down or up this tick.
-
-```rust
-fn pressed<A: ::thrum::Actions>(value: &A) -> bool { value.changed_by_a_press() }
 ```
 
 ## `thrum::Actions`
@@ -22106,30 +22212,6 @@ use thrum::prelude::*;
 struct Enemy { speed: Num }
 ```
 
-### `ContentType::SCHEMA`
-
-```rust
-const SCHEMA: u128
-```
-
-```rust
-use thrum::prelude::*;
-#[derive(Content)] struct Enemy;
-assert_ne!(<Enemy as thrum::ContentType>::SCHEMA, 0);
-```
-
-### `ContentType::validate`
-
-```rust
-fn validate(&self, _: &Catalog) -> Result
-```
-
-```rust
-use thrum::prelude::*;
-#[derive(Content)] struct Enemy;
-assert!(thrum::ContentType::validate(&Enemy, &thrum::__derive::ContentCatalog::default()).is_ok());
-```
-
 ## `thrum::Cooldown`
 
 ```rust
@@ -22227,258 +22309,6 @@ use thrum::Data;
 #[derive(Data)]
 struct Points(u32);
 assert_eq!(Points(4), Points(4).clone());
-```
-
-### `Data::SCHEMA`
-
-```rust
-const SCHEMA: &'static str
-```
-
-Stable identity of the type and its field declaration.
-```rust
-use thrum::Data;
-assert_ne!(u32::SCHEMA, i32::SCHEMA);
-```
-
-### `Data::SPATIAL`
-
-```rust
-const SPATIAL: bool
-```
-
-A declaration that can only be compiled with the 3D simulation.
-This capability follows fields independently of the schema and wire layout.
-```rust
-use thrum::Data;
-assert!(<Option<thrum::Body3d>>::SPATIAL);
-```
-
-### `Data::SCHEMA_ID`
-
-```rust
-const SCHEMA_ID: u128
-```
-
-Fingerprint of the declaration and the resolved field schemas.
-```rust
-use thrum::Data;
-assert_ne!(<[u32; 2]>::SCHEMA_ID, <[u32; 3]>::SCHEMA_ID);
-```
-
-### `Data::FORMER_SCHEMA`
-
-```rust
-const FORMER_SCHEMA: &'static str
-```
-
-Legacy declaration used only to read a save from before durable layouts.
-```rust
-assert!(!<thrum::Num as thrum::Data>::FORMER_SCHEMA.is_empty());
-```
-
-### `Data::FORMER_SCHEMA_ID`
-
-```rust
-const FORMER_SCHEMA_ID: u128
-```
-
-Legacy field identity for `SaveType::FORMER_LAYOUT` and epoch 1 playback.
-```rust
-assert_ne!(<thrum::Num as thrum::Data>::FORMER_SCHEMA_ID, 0);
-```
-
-### `Data::SAVED_ID`
-
-```rust
-const SAVED_ID: u128
-```
-
-Identity of the value in a player's save or a recording: its fields' names and types, whatever else
-their declaration says.
-```rust
-use thrum::prelude::*;
-#[derive(Data)] struct Best { score: u32 }
-mod later { use thrum::prelude::*; #[derive(Data)] pub struct Best { /** Points. */ pub score: u32 } }
-assert_ne!(Best::SCHEMA_ID, later::Best::SCHEMA_ID);
-assert_eq!(Best::SAVED_ID, later::Best::SAVED_ID);
-```
-
-### `Data::MAX_ENCODED_BYTES`
-
-```rust
-const MAX_ENCODED_BYTES: usize
-```
-
-Maximum bytes in the portable representation, if bounded.
-```rust
-use thrum::Data;
-assert_eq!(u32::MAX_ENCODED_BYTES, 4);
-```
-
-### `Data::same_encoding`
-
-```rust
-fn same_encoding(&self, other: &Self) -> bool
-```
-
-Compare the field values as represented in the world encoding.
-```rust
-use thrum::{Data, Num};
-assert!(!Num::ZERO.same_encoding(&-Num::ZERO));
-```
-
-### `Data::write`
-
-```rust
-fn write(&self, writer: &mut DataWriter<'_, '_>)
-```
-
-Write canonical field values using the SDK's derive machinery.
-```rust
-use thrum::{Data, __derive::DataWriter};
-fn write_score(writer: &mut DataWriter<'_, '_>) {
-    7_u16.write(writer);
-}
-```
-
-### `Data::read`
-
-```rust
-fn read(reader: &mut DataReader<'_, '_>) -> Result<Self, InvalidData>
-```
-
-Read canonical field values using the SDK's derive machinery.
-
-#### Errors
-
-The encoded fields are incomplete or invalid.
-```rust
-use thrum::{Data, __derive::{DataReader, InvalidData}};
-fn read_score(reader: &mut DataReader<'_, '_>) -> Result<u16, InvalidData> {
-    u16::read(reader)
-}
-```
-
-### `Data::dev_read`
-
-```rust
-fn dev_read(&self) -> FieldValue
-```
-
-### `Data::dev_read_in`
-
-```rust
-fn dev_read_in(&self, _: &LayerNames) -> FieldValue
-```
-
-The same value as displayed in one running game. Leaf values need no names.
-
-### `Data::dev_field`
-
-```rust
-fn dev_field(&self, field: &[String], layers: &LayerNames) -> Result<FieldValue>
-```
-
-### `Data::dev_edit`
-
-```rust
-fn dev_edit(&mut self, field: &[String], value: &FieldValue, content: &mut EditNames<'_>) -> Result
-```
-
-### `Data::dev_decode`
-
-```rust
-fn dev_decode(_: &FieldValue, _: &mut EditNames<'_>) -> Result<Self>
-```
-
-### `Data::dev_shape`
-
-```rust
-fn dev_shape() -> FieldValue
-```
-
-The shape of what `dev_read` returns: a type name, or an object of field shapes.
-
-### `Data::TRACKS_PLAYERS`
-
-```rust
-const TRACKS_PLAYERS: bool
-```
-
-Whether this value contains seats that follow the current roster.
-The derive propagates this bit through nested fields.
-```rust
-use thrum::{Data, PerPlayer};
-assert!(<Option<PerPlayer<u32>> as Data>::TRACKS_PLAYERS);
-```
-
-### `Data::update_players`
-
-```rust
-fn update_players(&mut self, _players: Players<'_>, _new_tick: bool)
-```
-
-Synchronize seat-indexed resource fields with the current roster.
-
-```rust
-use thrum::{Data, PerPlayer, Players};
-fn update(tally: &mut PerPlayer<u32>, players: Players<'_>) { tally.update_players(players, true); }
-```
-
-### `Data::provided`
-
-```rust
-fn provided() -> Option<Self>
-```
-
-The value of a resource that comes with the SDK's rule that takes it.
-
-```rust
-use thrum::{Data, Num};
-assert!(Num::provided().is_none());
-```
-
-### `Data::rigid`
-
-```rust
-fn rigid() -> Option<&'static Hooks>
-```
-
-How a rigid body meets the collider and transform beside it. None for other values.
-
-```rust
-use thrum::{Body2d, Data, Num};
-assert!(Body2d::rigid().is_some() && Num::rigid().is_none());
-```
-
-### `Data::describe_control`
-
-```rust
-fn describe_control(name: &str, list: &mut ParameterList)
-```
-
-Describe a shared reference in a control function.
-
-```rust
-use thrum::{Data, Transform2d, __derive::ParameterList};
-Transform2d::describe_control("position", &mut ParameterList::default());
-```
-
-### `Data::read_control`
-
-```rust
-fn read_control(context: &ReadContext<'_>) -> Result<Self>
-```
-
-Copy a shared control argument into that invocation's scratch.
-
-#### Errors
-A component or input map required by the control function is absent.
-
-```rust
-use thrum::{Data, Result, Transform2d, __derive::ReadContext};
-fn position(context: &ReadContext<'_>) -> Result<Transform2d> { Transform2d::read_control(context) }
 ```
 
 ## `thrum::Data`
@@ -22707,7 +22537,7 @@ pub struct Door3d {
 ```
 
 A door: the entity is its leaf, spawned where it stands shut, with a box for a [`Collider3d`] and a
-[`Model`] of the same size. [`step`] moves the leaf from then on. Whoever has a [`Walker3d`] opens it
+[`Model`] of the same size. [`step`](crate::doors3d::step) moves the leaf from then on. Whoever has a [`Walker3d`] opens it
 by himself, and a rule opens it for a player.
 
 Two leaves whose free ends meet when they are shut are one double door: they open, shut and lock
@@ -22974,7 +22804,7 @@ pub fn place(&self) -> Vec3
 ```
 
 The middle of the doorway at the height of its handle, where it is heard and a prompt is shown.
-It is known once [`step`] has run.
+It is known once [`step`](crate::doors3d::step) has run.
 ```rust
 use thrum::prelude::*;
 fn creaks(door: &Door3d, mut audio: Audio) { audio.play(SoundAsset::new("sounds/door")).at(door.place()); }
@@ -23107,7 +22937,7 @@ pub fn light(&mut self, light: Light2d, at: Vec2) -> LightDraw<'_>
 
 Draw a light that is no entity at a world place, for this picture: a muzzle flash, a
 strike of lightning. It lights only a lit scene, and counts toward the scene's
-[`Lighting2d::lights`].
+[`Lighting2d::lights`](crate::Lighting2d::lights).
 
 ```rust
 use thrum::prelude::*;
@@ -23283,6 +23113,64 @@ fn flash(shots: Events<Shot>, mut draw: Draw3d) {
 }
 ```
 
+### `Draw3d::burst`
+
+```rust
+pub fn burst(&mut self, effect: EffectAsset, at: impl Into<Spot3d>) -> BurstDraw3d<'_>
+```
+
+Throw the particles of an effect once. They go ahead from a spot on an entity and up from a
+plain place, unless [`BurstDraw3d::toward`] says another way.
+
+An effect with no file under `assets/effects/` shows one soft dot for a moment.
+
+```rust
+use thrum::prelude::*;
+const DUST: EffectAsset = EffectAsset::new("effects/dust");
+fn land(mut draw: Draw3d) { draw.burst(DUST, vec3(0, 0, -4)).scale(1.5); }
+```
+
+### `Draw3d::emit`
+
+```rust
+pub fn emit(&mut self, effect: EffectAsset, at: impl Into<Spot3d>) -> EmitDraw3d<'_>
+```
+
+Keep a stream of an effect's particles going for as long as this is asked in each picture.
+Those alive live out their lives when it is no longer asked.
+
+Each entity's spot has a stream of its own. Plain places asked from one line of code need a
+[`EmitDraw3d::key`] each.
+
+```rust
+use thrum::prelude::*;
+#[derive(Component)] struct Chimney;
+const SMOKE: EffectAsset = EffectAsset::new("effects/smoke");
+fn smoke(chimneys: Query<Entity, With<Chimney>>, mut draw: Draw3d) {
+    for chimney in &chimneys {
+        draw.emit(SMOKE, Spot3d::on(chimney, [0.0, 2.0, 0.0])).toward(Vec3::UP);
+    }
+}
+```
+
+### `Draw3d::light`
+
+```rust
+pub fn light(&mut self, light: Light3d, at: impl Into<Spot3d>) -> LightDraw3d<'_>
+```
+
+Draw a light that is no entity, for this picture: a muzzle flash, a spark. It stays on its
+spot as that moves. A picture shows eight of them on top of the scene's own lamps, the
+strongest first.
+
+```rust
+use thrum::prelude::*;
+fn blast(mut draw: Draw3d, at: Vec3) {
+    let flash = Light3d::point(Color::rgb(1.0, 0.7, 0.4), 12).lumens(40_000);
+    draw.light(flash, at).lasting(seconds(0.05));
+}
+```
+
 ### `Draw3d::decal`
 
 ```rust
@@ -23349,64 +23237,6 @@ fn trails(rockets: Query<Entity, With<Rocket>>, mut draw: Draw3d) {
     for rocket in &rockets {
         draw.trail(Spot3d::on(rocket, [0.0, 0.0, 0.4])).width(0.12).lasting(seconds(0.6));
     }
-}
-```
-
-### `Draw3d::burst`
-
-```rust
-pub fn burst(&mut self, effect: EffectAsset, at: impl Into<Spot3d>) -> BurstDraw3d<'_>
-```
-
-Throw the particles of an effect once. They go ahead from a spot on an entity and up from a
-plain place, unless [`BurstDraw3d::toward`] says another way.
-
-An effect with no file under `assets/effects/` shows one soft dot for a moment.
-
-```rust
-use thrum::prelude::*;
-const DUST: EffectAsset = EffectAsset::new("effects/dust");
-fn land(mut draw: Draw3d) { draw.burst(DUST, vec3(0, 0, -4)).scale(1.5); }
-```
-
-### `Draw3d::emit`
-
-```rust
-pub fn emit(&mut self, effect: EffectAsset, at: impl Into<Spot3d>) -> EmitDraw3d<'_>
-```
-
-Keep a stream of an effect's particles going for as long as this is asked in each picture.
-Those alive live out their lives when it is no longer asked.
-
-Each entity's spot has a stream of its own. Plain places asked from one line of code need a
-[`EmitDraw3d::key`] each.
-
-```rust
-use thrum::prelude::*;
-#[derive(Component)] struct Chimney;
-const SMOKE: EffectAsset = EffectAsset::new("effects/smoke");
-fn smoke(chimneys: Query<Entity, With<Chimney>>, mut draw: Draw3d) {
-    for chimney in &chimneys {
-        draw.emit(SMOKE, Spot3d::on(chimney, [0.0, 2.0, 0.0])).toward(Vec3::UP);
-    }
-}
-```
-
-### `Draw3d::light`
-
-```rust
-pub fn light(&mut self, light: Light3d, at: impl Into<Spot3d>) -> LightDraw3d<'_>
-```
-
-Draw a light that is no entity, for this picture: a muzzle flash, a spark. It stays on its
-spot as that moves. A picture shows eight of them on top of the scene's own lamps, the
-strongest first.
-
-```rust
-use thrum::prelude::*;
-fn blast(mut draw: Draw3d, at: Vec3) {
-    let flash = Light3d::point(Color::rgb(1.0, 0.7, 0.4), 12).lumens(40_000);
-    draw.light(flash, at).lasting(seconds(0.05));
 }
 ```
 
@@ -23850,7 +23680,7 @@ fn vents(mut draw: Draw3d) {
 ## `thrum::Entities`
 
 ```rust
-pub struct Entities<'t>(_, _);
+pub struct Entities<'t>(_, _, _);
 ```
 
 Spawn, despawn, insert and remove at the end of a rule.
@@ -24605,7 +24435,7 @@ fn carried_by(look: &thrum::FigureLook) -> usize { look.planted().count() }
 ## `thrum::Filter`
 
 ```rust
-pub trait Filter: Filter
+pub trait Filter: Select
 ```
 
 A component presence filter.
@@ -25156,161 +24986,6 @@ A game described in Rust, ready to start in a test.
 let game: Game = Game::new("Example").scene(|_: &mut Scene| {});
 ```
 
-### `Game::multiplayer`
-
-```rust
-pub fn multiplayer(self, options: Multiplayer) -> Self
-```
-
-Register the options used when playing in a match.
-
-```rust
-use thrum::{Game, Multiplayer, Scene};
-let _ = Game::new("Arena").scene(|_: &mut Scene| {})
-    .multiplayer(Multiplayer::players(1..=2));
-```
-
-### `Game::playtest`
-
-```rust
-pub fn playtest<F>(self, scenario: F) -> Self where F: Fn(&mut Playtest) + Send + Sync + 'static
-```
-
-Register a scenario for `thrum playtest`, which plays it over many seeds and says what
-happened. It is known by its function's name. A shipped game contains none of it.
-
-```rust
-use thrum::{Playtest, prelude::*};
-fn rooftops(test: &mut Playtest) { test.lasts(seconds(30)); }
-let _game = Game::new("Skylark").scene(|_: &mut Scene| {}).playtest(rooftops);
-```
-
-### `Game::trace_input`
-
-```rust
-pub fn trace_input(self, run: Recording, tick: u64, input: Option<&str>, viewport: [u32; 2]) -> Result<String>
-```
-
-Explain a recorded tick as JSON. An unmatched probe replaces the local
-device sample in an isolated replay. The original recording is unchanged.
-
-```rust
-fn inspect(game: thrum::Game, run: thrum::Recording) -> thrum::Result<String> {
-    game.trace_input(run, 1, Some("key:Space"), [960, 540])
-}
-```
-#### Errors
-The recording, requested tick, viewport or probe is invalid, or the game refused the step.
-
-### `Game::play_recording`
-
-```rust
-pub fn play_recording(self, file: impl AsRef<Path>) -> Result<TestGame>
-```
-
-Replay a file under the current rules and return the game at its ending committed tick.
-
-```rust
-fn replay(game: thrum::Game) -> thrum::Result<thrum::TestGame> {
-    game.play_recording("roof.run")
-}
-```
-#### Errors
-The rules are not checkable, the file is invalid, an input is no longer compatible,
-or identical rules diverge from the recording.
-
-### `Game::play_run`
-
-```rust
-pub fn play_run(self, run: Recording) -> Result<TestGame>
-```
-
-Replay an in-memory recording under the current rules.
-
-```rust
-fn replay(game: thrum::Game, run: thrum::Recording) -> thrum::Result<thrum::TestGame> {
-    game.play_run(run)
-}
-```
-#### Errors
-The rules are not checkable, an input is no longer compatible, or identical rules diverge.
-
-### `Game::run`
-
-```rust
-pub fn run(self) -> Result
-```
-
-Play the game through the platform's normal shell.
-
-```rust
-use thrum::{Game, Scene};
-let sketch = Game::new("Rockfall").scene(|_: &mut Scene| {});
-assert!(sketch.run().is_err());
-```
-
-#### Errors
-The compiled rules have no passing check or the game cannot start on the current platform.
-
-### `Game::saved`
-
-```rust
-pub fn saved<T: SaveType + Resource + Default>(self, slot: Slot) -> Self
-```
-
-Read a game resource from this slot at startup and persist committed changes.
-
-```rust
-use thrum::prelude::*;
-#[derive(Save, Default)] struct Records(u32);
-let _game = Game::new("Ship").saved::<Records>(Slot::new("records"));
-```
-
-### `Game::profile`
-
-```rust
-pub fn profile<T: SaveType + Resource + Default>(self, slot: Slot) -> Self
-```
-
-Register each player's own progress as a `PerPlayer<T>` game resource.
-
-```rust
-use thrum::prelude::*;
-#[derive(Save, Default)] struct Best(u32);
-let _game = Game::new("Ship").profile::<Best>(Slot::new("progress"));
-```
-
-### `Game::save`
-
-```rust
-pub fn save<T: SaveType, M>(self, capture: impl ReadFunction<M, T>) -> Self
-```
-
-Register the read-only capture for one save type.
-
-```rust
-use thrum::prelude::*;
-#[derive(Save)] struct Checkpoint(u32);
-fn capture() -> Checkpoint { Checkpoint(2) }
-let _game = Game::new("Ship").save(capture);
-```
-
-### `Game::save_if`
-
-```rust
-pub fn save_if<T: SaveType, M, N>(self, capture: impl ReadFunction<M, T>, condition: impl ReadFunction<N, bool>) -> Self
-```
-
-Register a capture with a shared condition for rule and frame requests.
-
-```rust
-use thrum::prelude::*;
-#[derive(Save)] struct Checkpoint(u32);
-fn capture() -> Checkpoint { Checkpoint(2) }
-fn allowed() -> bool { true }
-let _game = Game::new("Ship").save_if(capture, allowed);
-```
-
 ### `Game::dev_key`
 
 ```rust
@@ -25583,6 +25258,161 @@ Set the number of ticks per simulated second.
 ```rust
 let _builder = builder.tick_rate(30);
 ```
+
+### `Game::multiplayer`
+
+```rust
+pub fn multiplayer(self, options: Multiplayer) -> Self
+```
+
+Register the options used when playing in a match.
+
+```rust
+use thrum::{Game, Multiplayer, Scene};
+let _ = Game::new("Arena").scene(|_: &mut Scene| {})
+    .multiplayer(Multiplayer::players(1..=2));
+```
+
+### `Game::playtest`
+
+```rust
+pub fn playtest<F>(self, scenario: F) -> Self where F: Fn(&mut Playtest) + Send + Sync + 'static
+```
+
+Register a scenario for `thrum playtest`, which plays it over many seeds and says what
+happened. It is known by its function's name. A shipped game contains none of it.
+
+```rust
+use thrum::{Playtest, prelude::*};
+fn rooftops(test: &mut Playtest) { test.lasts(seconds(30)); }
+let _game = Game::new("Skylark").scene(|_: &mut Scene| {}).playtest(rooftops);
+```
+
+### `Game::play_recording`
+
+```rust
+pub fn play_recording(self, file: impl AsRef<Path>) -> Result<TestGame>
+```
+
+Replay a file under the current rules and return the game at its ending committed tick.
+
+```rust
+fn replay(game: thrum::Game) -> thrum::Result<thrum::TestGame> {
+    game.play_recording("roof.run")
+}
+```
+#### Errors
+The rules are not checkable, the file is invalid, an input is no longer compatible,
+or identical rules diverge from the recording.
+
+### `Game::play_run`
+
+```rust
+pub fn play_run(self, run: Recording) -> Result<TestGame>
+```
+
+Replay an in-memory recording under the current rules.
+
+```rust
+fn replay(game: thrum::Game, run: thrum::Recording) -> thrum::Result<thrum::TestGame> {
+    game.play_run(run)
+}
+```
+#### Errors
+The rules are not checkable, an input is no longer compatible, or identical rules diverge.
+
+### `Game::saved`
+
+```rust
+pub fn saved<T: SaveType + Resource + Default>(self, slot: Slot) -> Self
+```
+
+Read a game resource from this slot at startup and persist committed changes.
+
+```rust
+use thrum::prelude::*;
+#[derive(Save, Default)] struct Records(u32);
+let _game = Game::new("Ship").saved::<Records>(Slot::new("records"));
+```
+
+### `Game::profile`
+
+```rust
+pub fn profile<T: SaveType + Resource + Default>(self, slot: Slot) -> Self
+```
+
+Register each player's own progress as a `PerPlayer<T>` game resource.
+
+```rust
+use thrum::prelude::*;
+#[derive(Save, Default)] struct Best(u32);
+let _game = Game::new("Ship").profile::<Best>(Slot::new("progress"));
+```
+
+### `Game::save`
+
+```rust
+pub fn save<T: SaveType, M>(self, capture: impl ReadFunction<M, T>) -> Self
+```
+
+Register the read-only capture for one save type.
+
+```rust
+use thrum::prelude::*;
+#[derive(Save)] struct Checkpoint(u32);
+fn capture() -> Checkpoint { Checkpoint(2) }
+let _game = Game::new("Ship").save(capture);
+```
+
+### `Game::save_if`
+
+```rust
+pub fn save_if<T: SaveType, M, N>(self, capture: impl ReadFunction<M, T>, condition: impl ReadFunction<N, bool>) -> Self
+```
+
+Register a capture with a shared condition for rule and frame requests.
+
+```rust
+use thrum::prelude::*;
+#[derive(Save)] struct Checkpoint(u32);
+fn capture() -> Checkpoint { Checkpoint(2) }
+fn allowed() -> bool { true }
+let _game = Game::new("Ship").save_if(capture, allowed);
+```
+
+### `Game::trace_input`
+
+```rust
+pub fn trace_input(self, run: Recording, tick: u64, input: Option<&str>, viewport: [u32; 2]) -> Result<String>
+```
+
+Explain a recorded tick as JSON. An unmatched probe replaces the local
+device sample in an isolated replay. The original recording is unchanged.
+
+```rust
+fn inspect(game: thrum::Game, run: thrum::Recording) -> thrum::Result<String> {
+    game.trace_input(run, 1, Some("key:Space"), [960, 540])
+}
+```
+#### Errors
+The recording, requested tick, viewport or probe is invalid, or the game refused the step.
+
+### `Game::run`
+
+```rust
+pub fn run(self) -> Result
+```
+
+Play the game through the platform's normal shell.
+
+```rust
+use thrum::{Game, Scene};
+let sketch = Game::new("Rockfall").scene(|_: &mut Scene| {});
+assert!(sketch.run().is_err());
+```
+
+#### Errors
+The compiled rules have no passing check or the game cannot start on the current platform.
 
 ## `thrum::GivesWay`
 
@@ -27269,6 +27099,18 @@ assert_eq!(WALLS, Layer::new("walls"));
 
 Implements `Clone`, `Copy`, `Data`, `Debug`, `Eq`, `From<Layer>`, `Ord`, `PartialEq`, `PartialOrd`.
 
+### `Layer::new`
+
+```rust
+pub const fn new(name: &str) -> Self
+```
+
+Name a collision layer.
+```rust
+use thrum::prelude::*;
+assert_ne!(Layer::new("walls"), Layer::new("coins"));
+```
+
 ### `Layer::friction`
 
 ```rust
@@ -27297,18 +27139,6 @@ const WALLS: Layer = Layer::new("walls");
 fn cushion(mut level: LevelMut2d) {
     level.add_rect(Rect::centered(vec2(0, 0), 8, 0.4), WALLS.bounce(0.8));
 }
-```
-
-### `Layer::new`
-
-```rust
-pub const fn new(name: &str) -> Self
-```
-
-Name a collision layer.
-```rust
-use thrum::prelude::*;
-assert_ne!(Layer::new("walls"), Layer::new("coins"));
 ```
 
 ## `thrum::Layers`
@@ -27660,6 +27490,27 @@ fn walk(level: Level3d, mover: Single<(&mut Transform3d, &Collider3d)>, tick: Ti
 
 Implements `Clone`, `Copy`, `TrivialClone`.
 
+### `Level3d::water`
+
+```rust
+pub fn water(&self, place: impl Into<GroundPoint>) -> Option<WaterAt>
+```
+
+The water at a place, or nothing on dry land. What is above or under the surface makes no
+difference.
+
+```rust
+use thrum::prelude::*;
+fn drift(level: Level3d, mut leaves: Query<&mut Transform3d, With<Player>>, tick: Tick) {
+    for at in &mut leaves {
+        if let Some(water) = level.water(at.position) {
+            at.position += water.flow * tick.dt();
+            at.position.y = water.height;
+        }
+    }
+}
+```
+
 ### `Level3d::scatter`
 
 ```rust
@@ -27698,27 +27549,6 @@ use thrum::prelude::*;
 fn drown(level: Level3d, weather: Res<Weather>, mut fires: Query<(&Transform3d, &mut Fire)>, tick: Tick) {
     for (at, mut fire) in &mut fires {
         if level.open_sky(at.position) { fire.heat -= weather.rain_now() / 100 * tick.dt(); }
-    }
-}
-```
-
-### `Level3d::water`
-
-```rust
-pub fn water(&self, place: impl Into<GroundPoint>) -> Option<WaterAt>
-```
-
-The water at a place, or nothing on dry land. What is above or under the surface makes no
-difference.
-
-```rust
-use thrum::prelude::*;
-fn drift(level: Level3d, mut leaves: Query<&mut Transform3d, With<Player>>, tick: Tick) {
-    for at in &mut leaves {
-        if let Some(water) = level.water(at.position) {
-            at.position += water.flow * tick.dt();
-            at.position.y = water.height;
-        }
     }
 }
 ```
@@ -27965,18 +27795,6 @@ fn village(scene: &mut Scene) { scene.camera(OVERVIEW); }
 
 Implements `Clone`, `Copy`, `Debug`, `From<LevelCamera>`, `TrivialClone`.
 
-### `LevelCamera::new`
-
-```rust
-pub const fn new(level: &'static str, name: &'static str) -> Self
-```
-
-Name a camera of a level file. The catalog writes this.
-
-```rust
-const OVERVIEW: thrum::LevelCamera = thrum::LevelCamera::new("village", "Overview");
-```
-
 ### `LevelCamera::camera`
 
 ```rust
@@ -27989,6 +27807,18 @@ The camera where the file has it, looking where it looks there.
 use thrum::prelude::*;
 const OVERVIEW: LevelCamera = LevelCamera::new("village", "Overview");
 fn wide(scene: &mut Scene) { scene.camera(OVERVIEW.camera().fov(70.0)); }
+```
+
+### `LevelCamera::new`
+
+```rust
+pub const fn new(level: &'static str, name: &'static str) -> Self
+```
+
+Name a camera of a level file. The catalog writes this.
+
+```rust
+const OVERVIEW: thrum::LevelCamera = thrum::LevelCamera::new("village", "Overview");
 ```
 
 ## `thrum::LevelFile`
@@ -28235,25 +28065,6 @@ fn build(mut level: LevelMut3d) {
 }
 ```
 
-### `LevelMut3d::plant`
-
-```rust
-pub fn plant(&mut self, plants: Plants) -> LevelPiece
-```
-
-Scatter plants over the terrain, all as one piece. They keep off every other solid piece that
-stands by now, so plant after the cabin. Nothing added or removed later moves one, but water
-poured over them takes them away. A level needs a [`Terrain`] for them to stand on.
-
-```rust
-use thrum::prelude::*;
-const GROUND: Layer = Layer::new("ground");
-fn grow(mut level: LevelMut3d) {
-    let pine = Model::cone(1.6, 7).standing().material(Color::hex(0x2f5d3a));
-    level.plant(Plants::of(pine).apart(7).solid(0.3, GROUND));
-}
-```
-
 ### `LevelMut3d::set_height`
 
 ```rust
@@ -28288,6 +28099,25 @@ const GROUND: Layer = Layer::new("ground");
 fn build(mut level: LevelMut3d) {
     level.load(&Terrain::flat(128), GROUND);
     level.pour(Water::lake((0, 0)).dug(20, 3));
+}
+```
+
+### `LevelMut3d::plant`
+
+```rust
+pub fn plant(&mut self, plants: Plants) -> LevelPiece
+```
+
+Scatter plants over the terrain, all as one piece. They keep off every other solid piece that
+stands by now, so plant after the cabin. Nothing added or removed later moves one, but water
+poured over them takes them away. A level needs a [`Terrain`](crate::Terrain) for them to stand on.
+
+```rust
+use thrum::prelude::*;
+const GROUND: Layer = Layer::new("ground");
+fn grow(mut level: LevelMut3d) {
+    let pine = Model::cone(1.6, 7).standing().material(Color::hex(0x2f5d3a));
+    level.plant(Plants::of(pine).apart(7).solid(0.3, GROUND));
 }
 ```
 
@@ -28456,7 +28286,7 @@ pub fn cone(color: Color, radius: impl Into<Num>, angle: Angle) -> Self
 ```
 
 A cone of light reaching `radius` world units, `angle` wide between its sides. It points
-along its entity's turn, or along a drawn light's [`LightDraw::turn`]. Its sides are as
+along its entity's turn, or along a drawn light's [`LightDraw::turn`](crate::LightDraw::turn). Its sides are as
 soft as its end.
 
 ```rust
@@ -28503,12 +28333,12 @@ A lamp on an entity, at its `Transform3d`. It lights what is round it, or what i
 for a [`cone`](Self::cone), and fades to nothing at its reach.
 
 Its brightness is in lumens, as on a bulb's box: a candle gives 12, a household bulb 800 and a
-street lamp 5,000. On an entity that also shows a [`Model`], the light leaves the whole model, so
+street lamp 5,000. On an entity that also shows a [`Model`](crate::Model), the light leaves the whole model, so
 the model does not shade it.
 
 It is world state: a rule lights it, moves it and puts it out, the same on every machine, and
 saves keep it. A frame function dresses it for one picture through `Shown<Light3d>`, for a
-flicker. A 2D scene has [`Light2d`](crate::Light2d) instead.
+flicker. A 2D scene has [`Light2d`] instead.
 
 ```rust
 use thrum::prelude::*;
@@ -28556,7 +28386,7 @@ pub fn cone(color: Color, reach: impl Into<Num>, angle: Angle) -> Self
 ```
 
 A lamp that shines the way its entity faces, in a cone `angle` wide between its sides.
-Turn it with [`Transform3d::facing`]. The same lumens in a narrower cone are brighter. An
+Turn it with [`Transform3d::facing`](crate::Transform3d::facing). The same lumens in a narrower cone are brighter. An
 [`Angle`] counts less than a whole turn, so 360 degrees is no cone at all: for light all
 round use [`point`](Self::point).
 
@@ -28575,7 +28405,7 @@ let _ceiling = (
 pub fn glow(reach: impl Into<Num>) -> Self
 ```
 
-A lamp in the colour of the [`Model`] on the same entity. The two are one thing: a tint of
+A lamp in the colour of the [`Model`](crate::Model) on the same entity. The two are one thing: a tint of
 the model colours the light, and dimming or hiding the light dims the model's glow too.
 
 ```rust
@@ -30251,6 +30081,85 @@ let _wet_stone = Material::matte(Color::hex(0x55585c)).roughness(0.3);
 
 Implements `Clone`, `Copy`, `Data`, `Debug`, `From<Color>`, `From<Material>`, `From<SoilAsset>`, `PartialEq`.
 
+### `Material::matte`
+
+```rust
+pub fn matte(color: Color) -> Self
+```
+
+A dull surface, such as cloth, soil or painted wood.
+
+```rust
+let _clay = thrum::Material::matte(thrum::Color::hex(0xb5651d));
+```
+
+### `Material::own`
+
+```rust
+pub fn own(color: Color) -> Self
+```
+
+The materials in an asset's own file, their colours multiplied by this one. White leaves
+them as they are, which is how [`Model::new`](crate::Model::new) starts. Roughness and glow stay the file's.
+A built-in shape has no materials of its own, and is matte.
+
+```rust
+use thrum::prelude::*;
+let _blue_flag = Model::new(FLAG).material(Material::own(Color::BLUE));
+```
+
+### `Material::metal`
+
+```rust
+pub fn metal(color: Color) -> Self
+```
+
+A polished metal, which reflects the sky and the Sun in its own colour.
+
+```rust
+let _coin = thrum::Material::metal(thrum::Color::GOLD);
+```
+
+### `Material::glowing`
+
+```rust
+pub fn glowing(color: Color) -> Self
+```
+
+A surface that shines with its own colour by day and by night. Give its entity a
+[`Light3d::glow`](crate::Light3d::glow) to light what is round it.
+
+```rust
+let _lamp = thrum::Material::glowing(thrum::Color::hex(0xffd58a));
+```
+
+### `Material::roughness`
+
+```rust
+pub fn roughness(self, roughness: impl Into<Num>) -> Self
+```
+
+Set how rough the surface is, from polished at 0 to chalk at 1.
+
+```rust
+use thrum::prelude::*;
+let _worn_steel = Material::metal(Color::GREY).roughness(0.6);
+```
+
+### `Material::glow`
+
+```rust
+pub fn glow(self, amount: impl Into<Num>) -> Self
+```
+
+Set how strongly the surface shines with its own colour: 0 not at all, 1 as
+[`glowing`](Self::glowing) does, and more for a brighter one.
+
+```rust
+use thrum::prelude::*;
+let _embers = Material::matte(Color::hex(0x7a2410)).glow(0.3);
+```
+
 ### `Material::shaded`
 
 ```rust
@@ -30540,85 +30449,6 @@ use thrum::prelude::*;
 let _mirror = Material::window_onto(ViewName::new("rear"));
 ```
 
-### `Material::matte`
-
-```rust
-pub fn matte(color: Color) -> Self
-```
-
-A dull surface, such as cloth, soil or painted wood.
-
-```rust
-let _clay = thrum::Material::matte(thrum::Color::hex(0xb5651d));
-```
-
-### `Material::own`
-
-```rust
-pub fn own(color: Color) -> Self
-```
-
-The materials in an asset's own file, their colours multiplied by this one. White leaves
-them as they are, which is how [`Model::new`] starts. Roughness and glow stay the file's.
-A built-in shape has no materials of its own, and is matte.
-
-```rust
-use thrum::prelude::*;
-let _blue_flag = Model::new(FLAG).material(Material::own(Color::BLUE));
-```
-
-### `Material::metal`
-
-```rust
-pub fn metal(color: Color) -> Self
-```
-
-A polished metal, which reflects the sky and the Sun in its own colour.
-
-```rust
-let _coin = thrum::Material::metal(thrum::Color::GOLD);
-```
-
-### `Material::glowing`
-
-```rust
-pub fn glowing(color: Color) -> Self
-```
-
-A surface that shines with its own colour by day and by night. Give its entity a
-[`Light3d::glow`](crate::Light3d::glow) to light what is round it.
-
-```rust
-let _lamp = thrum::Material::glowing(thrum::Color::hex(0xffd58a));
-```
-
-### `Material::roughness`
-
-```rust
-pub fn roughness(self, roughness: impl Into<Num>) -> Self
-```
-
-Set how rough the surface is, from polished at 0 to chalk at 1.
-
-```rust
-use thrum::prelude::*;
-let _worn_steel = Material::metal(Color::GREY).roughness(0.6);
-```
-
-### `Material::glow`
-
-```rust
-pub fn glow(self, amount: impl Into<Num>) -> Self
-```
-
-Set how strongly the surface shines with its own colour: 0 not at all, 1 as
-[`glowing`](Self::glowing) does, and more for a brighter one.
-
-```rust
-use thrum::prelude::*;
-let _embers = Material::matte(Color::hex(0x7a2410)).glow(0.3);
-```
-
 ## `thrum::Me`
 
 ```rust
@@ -30740,7 +30570,7 @@ fn stage(mut entities: Entities) {
 }
 ```
 
-Implements `Clone`, `Component`, `Data`, `Debug`, `PartialEq`.
+Implements `Clone`, `Component`, `Data`, `Debug`, `From<&Model>`, `PartialEq`.
 
 ### `Model::ring`
 
@@ -31096,8 +30926,8 @@ pub fn play(&mut self, play: impl Into<Play>, tick: Tick)
 
 Play a clip from this tick on, blending out of the clip before it. A clip that plays
 already goes on, at a new speed if that changed, so a rule can say in every tick what
-should play. One played [`once`](ModelClip::once) holds its end for the same reason: play it
-again with [`restart`](ModelClip::restart).
+should play. One played [`once`](crate::ModelClip::once) holds its end for the same reason: play it
+again with [`restart`](crate::ModelClip::restart).
 
 ```rust
 use thrum::prelude::*;
@@ -31131,7 +30961,7 @@ fn park(cart: &mut thrum::Model) { cart.rest(); }
 pub fn finished(&self, tick: Tick) -> bool
 ```
 
-Whether a clip played [`once`](ModelClip::once) has come to its end.
+Whether a clip played [`once`](crate::ModelClip::once) has come to its end.
 
 ```rust
 use thrum::prelude::*;
@@ -32415,94 +32245,6 @@ let game: thrum::NewGame = Game::new("Example");
 let _game = game.scene(|_: &mut Scene| {});
 ```
 
-### `NewGame::lobby`
-
-```rust
-pub fn lobby(self, lobby: StandardLobby) -> Game
-```
-
-Install the standard lobby as the first scene.
-
-```rust
-use thrum::prelude::*;
-#[derive(Scene)] struct Arena;
-let _game = Game::new("Swarm").lobby(Lobby::standard().starts(Arena))
-    .scene(|_: &mut Scene<Arena>| {});
-```
-
-### `NewGame::multiplayer`
-
-```rust
-pub fn multiplayer(self, options: Multiplayer) -> Self
-```
-
-Register the options used when playing in a match.
-
-```rust
-use thrum::{Game, Multiplayer, Scene};
-let _ = Game::new("Arena").multiplayer(Multiplayer::players(1..=2))
-    .scene(|_: &mut Scene| {});
-```
-
-### `NewGame::saved`
-
-```rust
-pub fn saved<T: SaveType + Resource + Default>(self, slot: Slot) -> Self
-```
-
-Read a game resource from this slot at startup and persist committed changes.
-
-```rust
-use thrum::prelude::*;
-#[derive(Save, Default)] struct Records(u32);
-let _game = Game::new("Ship").saved::<Records>(Slot::new("records"));
-```
-
-### `NewGame::profile`
-
-```rust
-pub fn profile<T: SaveType + Resource + Default>(self, slot: Slot) -> Self
-```
-
-Register each player's own progress as a `PerPlayer<T>` game resource.
-
-```rust
-use thrum::prelude::*;
-#[derive(Save, Default)] struct Best(u32);
-let _game = Game::new("Ship").profile::<Best>(Slot::new("progress"));
-```
-
-### `NewGame::save`
-
-```rust
-pub fn save<T: SaveType, M>(self, capture: impl ReadFunction<M, T>) -> Self
-```
-
-Register the read-only capture for one save type.
-
-```rust
-use thrum::prelude::*;
-#[derive(Save)] struct Checkpoint(u32);
-fn capture() -> Checkpoint { Checkpoint(2) }
-let _game = Game::new("Ship").save(capture);
-```
-
-### `NewGame::save_if`
-
-```rust
-pub fn save_if<T: SaveType, M, N>(self, capture: impl ReadFunction<M, T>, condition: impl ReadFunction<N, bool>) -> Self
-```
-
-Register a capture with a shared condition for rule and frame requests.
-
-```rust
-use thrum::prelude::*;
-#[derive(Save)] struct Checkpoint(u32);
-fn capture() -> Checkpoint { Checkpoint(2) }
-fn allowed() -> bool { true }
-let _game = Game::new("Ship").save_if(capture, allowed);
-```
-
 ### `NewGame::local_players`
 
 ```rust
@@ -32686,6 +32428,94 @@ Set the number of ticks per simulated second.
 let _builder = builder.tick_rate(30);
 ```
 
+### `NewGame::lobby`
+
+```rust
+pub fn lobby(self, lobby: StandardLobby) -> Game
+```
+
+Install the standard lobby as the first scene.
+
+```rust
+use thrum::prelude::*;
+#[derive(Scene)] struct Arena;
+let _game = Game::new("Swarm").lobby(Lobby::standard().starts(Arena))
+    .scene(|_: &mut Scene<Arena>| {});
+```
+
+### `NewGame::multiplayer`
+
+```rust
+pub fn multiplayer(self, options: Multiplayer) -> Self
+```
+
+Register the options used when playing in a match.
+
+```rust
+use thrum::{Game, Multiplayer, Scene};
+let _ = Game::new("Arena").multiplayer(Multiplayer::players(1..=2))
+    .scene(|_: &mut Scene| {});
+```
+
+### `NewGame::saved`
+
+```rust
+pub fn saved<T: SaveType + Resource + Default>(self, slot: Slot) -> Self
+```
+
+Read a game resource from this slot at startup and persist committed changes.
+
+```rust
+use thrum::prelude::*;
+#[derive(Save, Default)] struct Records(u32);
+let _game = Game::new("Ship").saved::<Records>(Slot::new("records"));
+```
+
+### `NewGame::profile`
+
+```rust
+pub fn profile<T: SaveType + Resource + Default>(self, slot: Slot) -> Self
+```
+
+Register each player's own progress as a `PerPlayer<T>` game resource.
+
+```rust
+use thrum::prelude::*;
+#[derive(Save, Default)] struct Best(u32);
+let _game = Game::new("Ship").profile::<Best>(Slot::new("progress"));
+```
+
+### `NewGame::save`
+
+```rust
+pub fn save<T: SaveType, M>(self, capture: impl ReadFunction<M, T>) -> Self
+```
+
+Register the read-only capture for one save type.
+
+```rust
+use thrum::prelude::*;
+#[derive(Save)] struct Checkpoint(u32);
+fn capture() -> Checkpoint { Checkpoint(2) }
+let _game = Game::new("Ship").save(capture);
+```
+
+### `NewGame::save_if`
+
+```rust
+pub fn save_if<T: SaveType, M, N>(self, capture: impl ReadFunction<M, T>, condition: impl ReadFunction<N, bool>) -> Self
+```
+
+Register a capture with a shared condition for rule and frame requests.
+
+```rust
+use thrum::prelude::*;
+#[derive(Save)] struct Checkpoint(u32);
+fn capture() -> Checkpoint { Checkpoint(2) }
+fn allowed() -> bool { true }
+let _game = Game::new("Ship").save_if(capture, allowed);
+```
+
 ## `thrum::Noise`
 
 ```rust
@@ -32752,8 +32582,8 @@ fn height(x: Num, z: Num) -> Num { LAND.ridges(x, z, 1_500) * 200 }
 pub struct Noises3d(_);
 ```
 
-The noises that nobody has heard yet. A rule makes one, and whoever has [`Senses3d`] and is near enough
-hears it in the walkers' [`step`](super::step), through walls too.
+The noises that nobody has heard yet. A rule makes one, and whoever has [`Senses3d`](crate::Senses3d) and is near enough
+hears it in the walkers' [`step`](crate::walkers3d::step), through walls too.
 ```rust
 use thrum::prelude::*;
 const GROUND: Layer = Layer::new("ground");
@@ -32839,8 +32669,8 @@ pub struct Noticed3d {
 }
 ```
 
-Somebody or something that was noticed, from [`Senses3d::sees`], [`Senses3d::lost`] and
-[`Senses3d::heard`]. Give the whole of it to an order of a [`Walker3d`](crate::Walker3d), as in
+Somebody or something that was noticed, from [`Senses3d::sees`](crate::Senses3d::sees), [`Senses3d::lost`](crate::Senses3d::lost) and
+[`Senses3d::heard`](crate::Senses3d::heard). Give the whole of it to an order of a [`Walker3d`](crate::Walker3d), as in
 `walker.search(noise, 3)`, and he does not forget it on the way there.
 ```rust
 use thrum::prelude::*;
@@ -33081,6 +32911,19 @@ Define a question for one player, each player, or a vote.
 let _ = thrum::Offer::to(thrum::Player::FIRST).choices([1_u32, 2]);
 ```
 
+### `Offer::choices_with`
+
+```rust
+pub fn choices_with<M, I: IntoIterator<Item = T> + 'static>(self, callable: impl ReadFunction<M, I> + 'static) -> Self
+```
+
+Deal the choices by name when a player's hand reaches the front.
+
+```rust
+fn cards() -> [u32; 2] { [2, 1] }
+let _ = thrum::Offer::to_each_player().choices_with(cards);
+```
+
 ### `Offer::to`
 
 ```rust
@@ -33127,19 +32970,6 @@ Set choices when the question opens.
 
 ```rust
 let _ = thrum::Offer::to_all().choices([2_u32, 1]);
-```
-
-### `Offer::choices_with`
-
-```rust
-pub fn choices_with<M, I: IntoIterator<Item = T> + 'static>(self, callable: impl ReadFunction<M, I> + 'static) -> Self
-```
-
-Deal the choices by name when a player's hand reaches the front.
-
-```rust
-fn cards() -> [u32; 2] { [2, 1] }
-let _ = thrum::Offer::to_each_player().choices_with(cards);
 ```
 
 ### `Offer::expires`
@@ -33302,7 +33132,7 @@ The options of this screen's player: each part of them for a menu of your own, a
 the game's.
 
 Each part draws its rows, their values and a way back to the defaults in the `ui` it is given.
-What the player changes is kept on their machine. A scene with a [`PauseMenu`] has all of it
+What the player changes is kept on their machine. A scene with a [`PauseMenu`](crate::PauseMenu) has all of it
 without this.
 
 ```rust
@@ -33323,7 +33153,7 @@ fn sound_page(mut ui: Ui, mut options: Options) {
 pub fn open(&mut self)
 ```
 
-Open the options in this scene's [`PauseMenu`], which goes back to what the scene shows.
+Open the options in this scene's [`PauseMenu`](crate::PauseMenu), which goes back to what the scene shows.
 
 ```rust
 use thrum::prelude::*;
@@ -33338,7 +33168,7 @@ fn title(mut ui: Ui, mut options: Options) {
 pub fn is_open(&self) -> bool
 ```
 
-Whether the scene's [`PauseMenu`] is open, its options or the pause itself.
+Whether the scene's [`PauseMenu`](crate::PauseMenu) is open, its options or the pause itself.
 
 ```rust
 use thrum::prelude::*;
@@ -33437,7 +33267,7 @@ pub enum OptionsPart {
 }
 ```
 
-A part of the options a finished game offers, for [`PauseMenu::without`].
+A part of the options a finished game offers, for [`PauseMenu::without`](crate::PauseMenu::without).
 
 ```rust
 use thrum::{OptionsPart, PauseMenu};
@@ -33449,7 +33279,9 @@ Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`, `StructuralPartialEq`, `
 ## `thrum::Outbox`
 
 ```rust
-pub struct Outbox<'a>(_);
+pub struct Outbox<'a> {
+    /* private fields */
+}
 ```
 
 The screen's queue of commands waiting to be admitted.
@@ -33465,7 +33297,8 @@ fn send(mut outbox: thrum::Outbox) { let _ = outbox.send(Buy(12)); }
 pub fn send<T: Command>(&mut self, command: T) -> Delivery
 ```
 
-Queue a value after this player's earlier commands.
+Queue a value after this player's earlier commands. At least one rule
+in the game must read `Commands<T>` for this type.
 
 ```rust
 #[derive(thrum::Command)] struct Buy(u16);
@@ -34672,20 +34505,6 @@ Data naming one phase of a scene.
 enum Stage { Play, Finished }
 ```
 
-### `PhaseType::__plain`
-
-```rust
-fn __plain() -> Vec<Self>
-```
-
-Every value that needs no fields, which a scene of this type has from the start.
-
-```rust
-use thrum::{Phase, PhaseType};
-#[derive(Phase)] enum Stage { Rest, Wave(u32) }
-assert_eq!(Stage::__plain(), [Stage::Rest]);
-```
-
 ## `thrum::Physics2d`
 
 ```rust
@@ -34939,7 +34758,7 @@ pub struct Plants {
 }
 ```
 
-One plant to [scatter](LevelMut3d::plant) over a level's [`Terrain`]: a tree, a bush or a stone.
+One plant to [scatter](crate::LevelMut3d::plant) over a level's [`Terrain`]: a tree, a bush or a stone.
 
 They vary in size and in the way they face. They stay out of water and a metre from it, off slopes
 over 30 degrees, and off every solid piece that stands when they are planted. Those of a second
@@ -35774,7 +35593,7 @@ pub struct Playtest {
 
 One play of a scenario: where it starts, who plays, when it ends and what is worth reading.
 
-A scenario is an ordinary function that a game registers with [`Game::playtest`]. The tool's
+A scenario is an ordinary function that a game registers with [`Game::playtest`](crate::Game::playtest). The tool's
 `thrum playtest` calls it afresh for every seed. A shipped game never plays one.
 
 ```rust
@@ -37700,26 +37519,10 @@ fn add<M>(scene: &mut Scene, rules: impl Rules<M>) {
 add(&mut Scene::default(), (|| {}, || {}));
 ```
 
-### `Rules::into_rules`
-
-```rust
-fn into_rules(self, out: &mut Vec<Rule>)
-```
-
-Build the ordered list of registered rules.
-```rust
-use thrum::Rules;
-let mut rules = Vec::new();
-(|| {}, || {}).into_rules(&mut rules);
-assert_eq!(rules.len(), 2);
-```
-
 ## `thrum::RulesModule`
 
 ```rust
-pub struct RulesModule {
-    /* private fields */
-}
+pub type RulesModule = Declaration<fn() -> Game>;
 ```
 
 The module whose named functions a checked game may register.
@@ -37732,8 +37535,6 @@ let _game = Game::new("Checked").add(rules_module!(crate::rules))
     .scene(|scene: &mut Scene| scene.rules(rules::step));
 }
 ```
-
-Implements `Clone`, `Copy`, `TrivialClone`.
 
 ## `thrum::Rumble`
 
@@ -37849,131 +37650,6 @@ The portable data declared by a derived save.
 
 ```rust
 #[derive(thrum::Save)] struct Best(u32);
-```
-
-### `SaveType::LAYOUT`
-
-```rust
-const LAYOUT: u128
-```
-
-The layout identity written in a slot header.
-```rust
-fn layout<T: thrum::SaveType>() -> u128 { T::LAYOUT }
-```
-
-### `SaveType::FORMER_LAYOUT`
-
-```rust
-const FORMER_LAYOUT: u128
-```
-
-The layout this type's slots carried when it still covered how the fields are declared: comments,
-attributes and visibility. A slot that has it is read.
-```rust
-fn former<T: thrum::SaveType>() -> u128 { T::FORMER_LAYOUT }
-```
-
-### `SaveType::__write`
-
-```rust
-fn __write(&self, writer: &mut DataWriter<'_, '_>) -> Result
-```
-
-Encode this version’s payload.
-```rust
-fn encode<T: thrum::SaveType>(value: &T, out: &mut thrum::__derive::DataWriter<'_, '_>) -> thrum::Result {
-    value.__write(out)
-}
-```
-
-### `SaveType::__check`
-
-```rust
-fn __check(&self, check: &SaveCheck<'_>) -> Result
-```
-
-Check the decoded value against the receiving game.
-```rust
-fn check<T: thrum::SaveType>(value: &T, game: &thrum::__derive::SaveCheck<'_>) -> thrum::Result {
-    value.__check(game)
-}
-```
-
-### `SaveType::__kept`
-
-```rust
-fn __kept(&self, _: &mut Respawn) -> Result
-```
-
-Prepare the kept entities in this slot value.
-```rust
-fn gather<T: thrum::SaveType>(value: &T) -> thrum::Result {
-    value.__kept(&mut thrum::__derive::Respawn::default())
-}
-```
-
-### `SaveType::__kept_columns`
-
-```rust
-fn __kept_columns(_: &mut Vec<Column>)
-```
-
-Declare the component columns read by this capture.
-```rust
-fn columns<T: thrum::SaveType>() -> usize {
-    let mut columns = Vec::new();
-    T::__kept_columns(&mut columns);
-    columns.len()
-}
-```
-
-### `SaveType::VERSION`
-
-```rust
-const VERSION: u32
-```
-
-The version that writes this value.
-```rust
-#[derive(thrum::Save)] struct Checkpoint(u32);
-assert_eq!(<Checkpoint as thrum::SaveType>::VERSION, 1);
-```
-
-### `SaveType::MAX_BYTES`
-
-```rust
-const MAX_BYTES: usize
-```
-
-The largest permitted payload, excluding the slot header.
-```rust
-#[derive(thrum::Save)] #[save(max_kib = 2)] struct Checkpoint(u32);
-assert_eq!(<Checkpoint as thrum::SaveType>::MAX_BYTES, 2048);
-```
-
-### `SaveType::__validate`
-
-```rust
-fn __validate(&self) -> Result
-```
-
-Run the authored value validator.
-```rust
-fn validate<T: thrum::SaveType>(value: &T) -> thrum::Result { value.__validate() }
-```
-
-### `SaveType::__decode`
-
-```rust
-fn __decode(header: SaveHeader, bytes: &[u8], reader: &mut DataReader<'_, '_>) -> Result<Self>
-```
-
-Decode the payload from its stored version.
-```rust
-fn decode<T: thrum::SaveType>(header: thrum::__derive::SaveHeader, bytes: &[u8], reader: &mut thrum::__derive::DataReader<'_, '_>) -> thrum::Result<T> {
-    T::__decode(header, bytes, reader)
-}
 ```
 
 ## `thrum::Saves`
@@ -38674,37 +38350,6 @@ use thrum::Scene;
 struct Play;
 ```
 
-### `SceneType::__authored`
-
-```rust
-fn __authored(input: &str) -> Result<Self>
-```
-
-Decode an authored scene value.
-
-```rust
-use thrum::{Scene, SceneType};
-#[derive(Scene, Default)] struct Play;
-let _ = Play::__authored("Play").unwrap();
-```
-
-#### Errors
-The value has fields that cannot be read or the input is malformed.
-
-### `SceneType::__fields`
-
-```rust
-fn __fields() -> Vec<AuthoredField>
-```
-
-The fields an authored value has.
-
-```rust
-use thrum::{Scene, SceneType};
-#[derive(Scene, Default)] struct Play;
-assert!(Play::__fields().is_empty());
-```
-
 ## `thrum::Scenes`
 
 ```rust
@@ -38817,7 +38462,9 @@ let _game = Game::new("Room").scene(|scene: &mut Scene| {
 ## `thrum::Screen`
 
 ```rust
-pub struct Screen<'t, T>(_, _);
+pub struct Screen<'t, T> {
+    /* private fields */
+}
 ```
 
 A value belonging to one screen and shared by its frame functions.
@@ -39284,7 +38931,7 @@ Implements `Clone`, `Copy`, `Debug`.
 pub const fn shader(self) -> &'static str
 ```
 
-The shader's name, as its [`ShaderAsset`](crate::ShaderAsset) names it.
+The shader's name, as its [`ShaderAsset`] names it.
 
 ```rust
 use art::dusk::LEVEL;
@@ -39400,32 +39047,6 @@ How many `f32`s the field holds.
 
 ```rust
 assert_eq!(<f32 as thrum::ShaderValue>::COMPONENTS, 1);
-```
-
-### `ShaderValue::to_components`
-
-```rust
-fn to_components(self) -> [f32; 4]
-```
-
-The value as four `f32`s, the unused ones zero.
-
-```rust
-use thrum::ShaderValue;
-assert_eq!([1.0_f32, 2.0].to_components(), [1.0, 2.0, 0.0, 0.0]);
-```
-
-### `ShaderValue::from_components`
-
-```rust
-fn from_components(components: [f32; 4]) -> Self
-```
-
-The value from its first `COMPONENTS` of four `f32`s.
-
-```rust
-use thrum::ShaderValue;
-assert_eq!(<[f32; 2]>::from_components([1.0, 2.0, 3.0, 4.0]), [1.0, 2.0]);
 ```
 
 ## `thrum::Shape2d`
@@ -41183,67 +40804,6 @@ fn hill() -> Terrain {
 
 Implements `Clone`, `Debug`, `PartialEq`, `StructuralPartialEq`.
 
-### `Soil::grass`
-
-```rust
-pub fn grass(self, height: impl Into<Num>) -> Self
-```
-
-Let grass so many metres tall stand on it, or none with 0. [`SoilAsset::GRASS`] has 0.4 m
-until it is told otherwise, and any other soil has none.
-
-Its blades are as green as the soil they stand on, or as meadow grass where that is not
-green. The wind of the scene's [`Weather`](crate::Weather) bends them, and they part round
-whatever walks through. No rule can feel them.
-
-```rust
-use thrum::prelude::*;
-let _hay = Soil::new(SoilAsset::GRASS).grass(0.9);
-let _lawn = Soil::new(SoilAsset::GRASS).grass(0);
-let _dune = Soil::new(SoilAsset::SAND).above(4, 9).grass(0.6).thick(0.2);
-```
-
-### `Soil::thick`
-
-```rust
-pub fn thick(self, share: impl Into<Num>) -> Self
-```
-
-Say how thick its grass stands, from 0 to 1 for a meadow as thick as there is. It is 1 until
-then.
-
-```rust
-use thrum::prelude::*;
-let _heath = Soil::new(SoilAsset::GRASS).thick(0.3);
-```
-
-### `Soil::dry`
-
-```rust
-pub fn dry(self, share: impl Into<Num>) -> Self
-```
-
-Say how much of its grass is dead straw, from 0 in spring to 1 at the end of a dry summer.
-It is 0.2 until then.
-
-```rust
-use thrum::prelude::*;
-let _savanna = Soil::new(SoilAsset::GRASS).grass(0.8).dry(0.9);
-```
-
-### `Soil::flowers`
-
-```rust
-pub fn flowers(self, colour: impl Into<Color>, on_a_square_metre: impl Into<Num>) -> Self
-```
-
-Let flowers of a colour stand in its grass, so many on a square metre and up to 60.
-
-```rust
-use thrum::prelude::*;
-let _spring = Soil::new(SoilAsset::GRASS).flowers(Color::hex(0xf2c91d), 8);
-```
-
 ### `Soil::new`
 
 ```rust
@@ -41335,6 +40895,67 @@ Say how many metres of ground its picture covers. It is 2.5 m until then.
 ```rust
 use thrum::prelude::*;
 let _coarse = Soil::new(SoilAsset::ROCK).repeats(4);
+```
+
+### `Soil::grass`
+
+```rust
+pub fn grass(self, height: impl Into<Num>) -> Self
+```
+
+Let grass so many metres tall stand on it, or none with 0. [`SoilAsset::GRASS`] has 0.4 m
+until it is told otherwise, and any other soil has none.
+
+Its blades are as green as the soil they stand on, or as meadow grass where that is not
+green. The wind of the scene's [`Weather`](crate::Weather) bends them, and they part round
+whatever walks through. No rule can feel them.
+
+```rust
+use thrum::prelude::*;
+let _hay = Soil::new(SoilAsset::GRASS).grass(0.9);
+let _lawn = Soil::new(SoilAsset::GRASS).grass(0);
+let _dune = Soil::new(SoilAsset::SAND).above(4, 9).grass(0.6).thick(0.2);
+```
+
+### `Soil::thick`
+
+```rust
+pub fn thick(self, share: impl Into<Num>) -> Self
+```
+
+Say how thick its grass stands, from 0 to 1 for a meadow as thick as there is. It is 1 until
+then.
+
+```rust
+use thrum::prelude::*;
+let _heath = Soil::new(SoilAsset::GRASS).thick(0.3);
+```
+
+### `Soil::dry`
+
+```rust
+pub fn dry(self, share: impl Into<Num>) -> Self
+```
+
+Say how much of its grass is dead straw, from 0 in spring to 1 at the end of a dry summer.
+It is 0.2 until then.
+
+```rust
+use thrum::prelude::*;
+let _savanna = Soil::new(SoilAsset::GRASS).grass(0.8).dry(0.9);
+```
+
+### `Soil::flowers`
+
+```rust
+pub fn flowers(self, colour: impl Into<Color>, on_a_square_metre: impl Into<Num>) -> Self
+```
+
+Let flowers of a colour stand in its grass, so many on a square metre and up to 60.
+
+```rust
+use thrum::prelude::*;
+let _spring = Soil::new(SoilAsset::GRASS).flowers(Color::hex(0xf2c91d), 8);
 ```
 
 ## `thrum::SoilAsset`
@@ -41675,6 +41296,21 @@ fn nearby(space: Space2d) -> usize { space.within(Vec2::ZERO, 8).count() }
 
 Implements `Clone`, `Copy`, `TrivialClone`.
 
+### `Space2d::move_shape`
+
+```rust
+pub fn move_shape(&self, from: Vec2, shape: &Collider2d, step: Vec2) -> Move2d<'t>
+```
+
+Move a character against fixed collision and current colliders.
+
+```rust
+use thrum::prelude::*;
+fn move_on_platforms(space: Space2d, shape: &Collider2d, me: Entity) -> Vec2 {
+    space.move_shape(Vec2::ZERO, shape, vec2(1, 0)).except(me).on(Layer::new("platforms")).position
+}
+```
+
 ### `Space2d::touching`
 
 ```rust
@@ -41757,21 +41393,6 @@ Read an entity's path over the current tick.
 ```rust
 use thrum::prelude::*;
 fn displacement(space: Space2d, hero: Entity) -> Vec2 { space.motion_of(hero).delta() }
-```
-
-### `Space2d::move_shape`
-
-```rust
-pub fn move_shape(&self, from: Vec2, shape: &Collider2d, step: Vec2) -> Move2d<'t>
-```
-
-Move a character against fixed collision and current colliders.
-
-```rust
-use thrum::prelude::*;
-fn move_on_platforms(space: Space2d, shape: &Collider2d, me: Entity) -> Vec2 {
-    space.move_shape(Vec2::ZERO, shape, vec2(1, 0)).except(me).on(Layer::new("platforms")).position
-}
 ```
 
 ### `Space2d::cells`
@@ -43015,6 +42636,23 @@ fn enter(valleys: Content<Valley>, mut level: LevelMut3d) {
 
 Implements `Clone`, `Debug`, `From<Terrain>`, `PartialEq`.
 
+### `Terrain::on`
+
+```rust
+pub fn on(self, layer: impl Into<SolidLayer>) -> Ground
+```
+
+Make this a scene's ground, solid on a layer.
+
+```rust
+use thrum::prelude::*;
+const GROUND: Layer = Layer::new("ground");
+fn height(x: Num, z: Num) -> Num { (x + z) / 10 }
+fn slope(scene: &mut Scene) {
+    scene.ground(Terrain::shaped(256, 1, height).on(GROUND));
+}
+```
+
 ### `Terrain::from_heights`
 
 ```rust
@@ -43130,23 +42768,6 @@ use thrum::prelude::*;
 let _beach = Terrain::flat(128).material(SoilAsset::GRASS).shore(SoilAsset::SAND);
 ```
 
-### `Terrain::on`
-
-```rust
-pub fn on(self, layer: impl Into<SolidLayer>) -> Ground
-```
-
-Make this a scene's ground, solid on a layer.
-
-```rust
-use thrum::prelude::*;
-const GROUND: Layer = Layer::new("ground");
-fn height(x: Num, z: Num) -> Num { (x + z) / 10 }
-fn slope(scene: &mut Scene) {
-    scene.ground(Terrain::shaped(256, 1, height).on(GROUND));
-}
-```
-
 ## `thrum::TestGame`
 
 ```rust
@@ -43160,6 +42781,22 @@ The headless game harness, stepped by a test without a window.
 ```rust
 let _: &mut thrum::TestGame = &mut game;
 game.step().unwrap();
+```
+
+### `TestGame::send`
+
+```rust
+pub fn send(&mut self, command: impl Command) -> Delivery
+```
+
+Queue a command from the solo player for the next committed tick.
+Check for `Delivery::Queued` before stepping. A full queue or a command
+type with no reader in this game returns `Delivery::Closed`.
+
+```rust
+use thrum::prelude::*;
+#[derive(Command)] struct Buy(u16);
+fn buy(game: &mut thrum::TestGame) { let _ = game.send(Buy(12)); }
 ```
 
 ### `TestGame::step_report`
@@ -43265,382 +42902,6 @@ Lose a number of consecutive frames from the first player.
 
 ```rust
 game.stall_input(2);
-```
-
-### `TestGame::listen`
-
-```rust
-pub fn listen(&mut self) -> Result
-```
-
-Hear the game from now on, without a loudspeaker and faster than it lasts. Every tick is then
-followed by a picture, whose frame functions play their sounds, and [`TestGame::heard`] says
-what a player would have heard. Asked again, it forgets what was heard so far.
-
-The recordings are the game's own, as `thrum check --cook` or any run last cooked them.
-
-```rust
-use thrum::prelude::*;
-const VOICE: SoundAsset = SoundAsset::new("sounds/voice");
-fn the_voice_is_heard_through_the_music() -> thrum::Result {
-    let mut game = game().test()?;
-    game.listen()?;
-    game.step_for(seconds(10))?;
-    let heard = game.heard();
-    assert!(heard.of(VOICE).came_through() > 0.6, "{heard}");
-    Ok(())
-}
-```
-
-#### Errors
-The game has no sounds, or they are not cooked.
-
-### `TestGame::heard`
-
-```rust
-pub fn heard(&self) -> Heard
-```
-
-What a player would have heard since [`TestGame::listen`]. All of it is kept, some 25 MB for
-each minute.
-
-```rust
-use thrum::prelude::*;
-fn loud_enough(game: &thrum::TestGame) -> bool { game.heard().loudness() > -30.0 }
-```
-
-#### Panics
-The game was not listened to.
-
-### `TestGame::start`
-
-```rust
-pub fn start(&mut self) -> Result
-```
-
-Press Start in the standard lobby. The scene request is admitted on the match clock.
-
-#### Errors
-The local screen is not allowed to start this match, or the lobby is not running.
-
-```rust
-fn start(game: &mut thrum::TestGame) -> thrum::Result { game.start() }
-```
-
-### `TestGame::continue_saved`
-
-```rust
-pub fn continue_saved(&mut self) -> Result
-```
-
-Press Continue in a lobby with a compatible host checkpoint.
-
-#### Errors
-The local player cannot start the match or the lobby has no usable save.
-
-```rust
-fn resume(game: &mut thrum::TestGame) -> thrum::Result { game.continue_saved() }
-```
-
-### `TestGame::set_setup`
-
-```rust
-pub fn set_setup(&mut self, setup: impl Resource) -> Result
-```
-
-Send a new host setup value through the lobby's ordered input path.
-
-#### Errors
-The local player does not control the lobby, or the value is invalid.
-
-```rust
-use thrum::{TestGame, prelude::*};
-#[derive(Resource)] struct Setup(u32);
-fn edit(game: &mut TestGame) -> Result { game.set_setup(Setup(3)) }
-```
-
-### `TestGame::shown`
-
-```rust
-pub fn shown<P: MatchPose>(&self, entity: Entity) -> Result<P>
-```
-
-Read the local picture pose. The replica uses SESSION's controller
-endpoints for its own character and the committed endpoints otherwise.
-
-#### Errors
-The entity has no transform of the requested dimension.
-
-```rust
-fn pose(game: &thrum::TestGame, hero: thrum::Entity) -> thrum::Result<thrum::Pose3d> {
-    game.shown(hero)
-}
-```
-
-### `TestGame::my_player`
-
-```rust
-pub fn my_player(&self) -> Result<Player>
-```
-
-Return the local player, even while the seat has no character.
-
-#### Errors
-The local match player has not entered or the host has no screen.
-
-```rust
-fn mine(game: &thrum::TestGame) -> thrum::Result<thrum::Player> { game.my_player() }
-```
-
-### `TestGame::my_character`
-
-```rust
-pub fn my_character(&self) -> Result<Entity>
-```
-
-Return the local player's current character. This needs the `multiplayer` feature; a game
-for one player asks for `character(Player::FIRST)`.
-
-#### Errors
-The local player has not entered or has no character.
-
-```rust
-fn mine(game: &thrum::TestGame) -> thrum::Result<thrum::Entity> { game.my_character() }
-```
-
-### `TestGame::send`
-
-```rust
-pub fn send(&mut self, command: impl Command) -> Delivery
-```
-
-Admit a command from the solo player at the next committed tick.
-
-```rust
-use thrum::prelude::*;
-#[derive(Command)] struct Buy(u16);
-fn buy(game: &mut thrum::TestGame) { let _ = game.send(Buy(12)); }
-```
-
-### `TestGame::start_recording`
-
-```rust
-pub fn start_recording(&mut self) -> Result
-```
-
-Record admitted inputs from this point of the game.
-
-A recording begun at the game's entry starts from its seed and first scene. One begun
-after the test changed the world, or after it stepped, starts from an image of the world
-as it is now, and its first tick is this one.
-
-```rust
-fn start(game: &mut thrum::TestGame) -> thrum::Result { game.start_recording() }
-```
-#### Errors
-The rules are not checkable or the world cannot be written as an image.
-
-### `TestGame::finish_recording`
-
-```rust
-pub const fn finish_recording(&mut self) -> Option<Recording>
-```
-
-Finish recording and return its committed history.
-
-```rust
-fn finish(game: &mut thrum::TestGame) -> Option<thrum::Recording> {
-    game.finish_recording()
-}
-```
-
-### `TestGame::committed_tick`
-
-```rust
-pub fn committed_tick(&self) -> u64
-```
-
-The number of commits since this world started, including ticks committed during pause.
-
-```rust
-let game = thrum::Game::new("Ship").scene(|_: &mut thrum::Scene| {}).test()?;
-assert_eq!(game.committed_tick(), 0);
-```
-
-### `TestGame::slot`
-
-```rust
-pub fn slot<T: SaveType>(&self, slot: Slot) -> Loaded<T>
-```
-
-Read a slot through the same version chain as the running game.
-
-```rust
-use thrum::prelude::*;
-#[derive(Save)] struct Checkpoint(u32);
-fn look(game: &thrum::TestGame) -> Loaded<Checkpoint> { game.slot(Slot::AUTO) }
-```
-
-### `TestGame::save_bytes`
-
-```rust
-pub fn save_bytes(&self, slot: Slot) -> Result<Option<Vec<u8>>>
-```
-
-Read the encoded bytes of a test slot for a compatibility fixture.
-
-```rust
-use thrum::prelude::*;
-let game = Game::new("Ship").scene(|_: &mut Scene| {}).test()?;
-assert_eq!(game.save_bytes(Slot::AUTO)?, None);
-```
-#### Errors
-The slot name or the file could not be read.
-
-### `TestGame::saved`
-
-```rust
-pub fn saved<T: SaveType + Resource>(&self) -> Result<&T>
-```
-
-Read a saved game resource from the committed world.
-
-```rust
-use thrum::prelude::*;
-#[derive(Save)] struct Points(u32);
-fn points(game: &thrum::TestGame) -> Result<&Points> { game.saved() }
-```
-#### Errors
-The resource is not active.
-
-### `TestGame::profile`
-
-```rust
-pub fn profile<T: SaveType + Resource + Default>(&self, player: Player) -> Result<&T>
-```
-
-Read the committed profile for one player's stay.
-
-```rust
-use thrum::prelude::*;
-#[derive(Save, Default)] struct Best(u32);
-fn best(game: &thrum::TestGame) -> Result<&Best> { game.profile(Player::FIRST) }
-```
-#### Errors
-The profile is not registered, or the stay is not present.
-
-### `TestGame::save`
-
-```rust
-pub fn save<T: SaveType>(&mut self) -> Result<T>
-```
-
-Take a read-only capture at the current committed tick, without writing a slot.
-
-```rust
-use thrum::prelude::*;
-#[derive(Save)] struct Checkpoint(u32);
-fn capture() -> Checkpoint { Checkpoint(2) }
-let mut game = Game::new("Ship").save(capture).scene(|_: &mut Scene| {}).test()?;
-assert_eq!(game.save::<Checkpoint>()?.0, 2);
-```
-#### Errors
-The save type has no capture or a capture parameter is unavailable.
-
-### `TestGame::restore`
-
-```rust
-pub fn restore<T: SaveType>(&mut self, scene: impl SceneType, save: T) -> Result
-```
-
-Admit a typed save into a scene by stepping the same restore input used in play.
-
-```rust
-use thrum::prelude::*;
-#[derive(Save)] struct Checkpoint(u32);
-#[derive(Scene, Default)] struct Arena;
-fn resume(game: &mut thrum::TestGame) -> Result { game.restore(Arena, Checkpoint(9)) }
-```
-#### Errors
-The save cannot be encoded or an ordinary rule refuses a tick.
-A refused restore is reported on the slot without failing its tick.
-
-### `TestGame::save_status`
-
-```rust
-pub fn save_status(&self, slot: Slot) -> SaveStatus
-```
-
-Read the last save or restore failure for a slot.
-
-```rust
-fn save_status(game: &thrum::TestGame) -> thrum::SaveStatus { game.save_status(thrum::Slot::AUTO) }
-```
-
-### `TestGame::screen`
-
-```rust
-pub fn screen(&mut self) -> TestScreen<'_>
-```
-
-Get the first player's screen in this test.
-
-```rust
-use thrum::prelude::*;
-let mut game = Game::new("Room").scene(|_: &mut Scene| {}).test().unwrap();
-game.screen().advance(seconds(0.02)).unwrap();
-```
-
-### `TestGame::plug_in_pad`
-
-```rust
-pub fn plug_in_pad(&mut self) -> PadId
-```
-
-Plug one more pad into this machine. Nobody plays with it until something on it is pressed.
-
-```rust
-use thrum::prelude::*;
-fn two_play(game: fn() -> Game) -> Result {
-    let mut game = game().test()?;
-    let pad = game.plug_in_pad();
-    for button in [Pad::START, Pad::SOUTH] {
-        game.pad(pad).press(button);
-        game.step()?;
-    }
-    assert_eq!(game.players().count(), 2);
-    Ok(())
-}
-```
-
-### `TestGame::unplug`
-
-```rust
-pub fn unplug(&mut self, pad: PadId)
-```
-
-Pull a pad out, or let its battery die.
-
-```rust
-use thrum::prelude::*;
-let mut game = Game::new("Room").scene(|_: &mut Scene| {}).test().unwrap();
-let pad = game.plug_in_pad();
-game.unplug(pad);
-```
-
-### `TestGame::pad`
-
-```rust
-pub fn pad(&mut self, pad: PadId) -> TestPad<'_>
-```
-
-Work a pad that [`plug_in_pad`](Self::plug_in_pad) plugged in.
-
-```rust
-use thrum::prelude::*;
-let mut game = Game::new("Room").scene(|_: &mut Scene| {}).test().unwrap();
-let pad = game.plug_in_pad();
-game.pad(pad).press(Pad::SOUTH);
 ```
 
 ### `TestGame::level2d`
@@ -44290,6 +43551,368 @@ directly. Each call draws as that function's first run at this tick.
 
 #### Panics
 Only if an internal harness invariant is broken.
+
+### `TestGame::plug_in_pad`
+
+```rust
+pub fn plug_in_pad(&mut self) -> PadId
+```
+
+Plug one more pad into this machine. Nobody plays with it until something on it is pressed.
+
+```rust
+use thrum::prelude::*;
+fn two_play(game: fn() -> Game) -> Result {
+    let mut game = game().test()?;
+    let pad = game.plug_in_pad();
+    for button in [Pad::START, Pad::SOUTH] {
+        game.pad(pad).press(button);
+        game.step()?;
+    }
+    assert_eq!(game.players().count(), 2);
+    Ok(())
+}
+```
+
+### `TestGame::unplug`
+
+```rust
+pub fn unplug(&mut self, pad: PadId)
+```
+
+Pull a pad out, or let its battery die.
+
+```rust
+use thrum::prelude::*;
+let mut game = Game::new("Room").scene(|_: &mut Scene| {}).test().unwrap();
+let pad = game.plug_in_pad();
+game.unplug(pad);
+```
+
+### `TestGame::pad`
+
+```rust
+pub fn pad(&mut self, pad: PadId) -> TestPad<'_>
+```
+
+Work a pad that [`plug_in_pad`](Self::plug_in_pad) plugged in.
+
+```rust
+use thrum::prelude::*;
+let mut game = Game::new("Room").scene(|_: &mut Scene| {}).test().unwrap();
+let pad = game.plug_in_pad();
+game.pad(pad).press(Pad::SOUTH);
+```
+
+### `TestGame::listen`
+
+```rust
+pub fn listen(&mut self) -> Result
+```
+
+Hear the game from now on, without a loudspeaker and faster than it lasts. Every tick is then
+followed by a picture, whose frame functions play their sounds, and [`TestGame::heard`] says
+what a player would have heard. Asked again, it forgets what was heard so far.
+
+The recordings are the game's own, as `thrum check --cook` or any run last cooked them.
+
+```rust
+use thrum::prelude::*;
+const VOICE: SoundAsset = SoundAsset::new("sounds/voice");
+fn the_voice_is_heard_through_the_music() -> thrum::Result {
+    let mut game = game().test()?;
+    game.listen()?;
+    game.step_for(seconds(10))?;
+    let heard = game.heard();
+    assert!(heard.of(VOICE).came_through() > 0.6, "{heard}");
+    Ok(())
+}
+```
+
+#### Errors
+The game has no sounds, or they are not cooked.
+
+### `TestGame::heard`
+
+```rust
+pub fn heard(&self) -> Heard
+```
+
+What a player would have heard since [`TestGame::listen`]. All of it is kept, some 25 MB for
+each minute.
+
+```rust
+use thrum::prelude::*;
+fn loud_enough(game: &thrum::TestGame) -> bool { game.heard().loudness() > -30.0 }
+```
+
+#### Panics
+The game was not listened to.
+
+### `TestGame::start`
+
+```rust
+pub fn start(&mut self) -> Result
+```
+
+Press Start in the standard lobby. The scene request is admitted on the match clock.
+
+#### Errors
+The local screen is not allowed to start this match, or the lobby is not running.
+
+```rust
+fn start(game: &mut thrum::TestGame) -> thrum::Result { game.start() }
+```
+
+### `TestGame::continue_saved`
+
+```rust
+pub fn continue_saved(&mut self) -> Result
+```
+
+Press Continue in a lobby with a compatible host checkpoint.
+
+#### Errors
+The local player cannot start the match or the lobby has no usable save.
+
+```rust
+fn resume(game: &mut thrum::TestGame) -> thrum::Result { game.continue_saved() }
+```
+
+### `TestGame::set_setup`
+
+```rust
+pub fn set_setup(&mut self, setup: impl Resource) -> Result
+```
+
+Send a new host setup value through the lobby's ordered input path.
+
+#### Errors
+The local player does not control the lobby, or the value is invalid.
+
+```rust
+use thrum::{TestGame, prelude::*};
+#[derive(Resource)] struct Setup(u32);
+fn edit(game: &mut TestGame) -> Result { game.set_setup(Setup(3)) }
+```
+
+### `TestGame::shown`
+
+```rust
+pub fn shown<P: MatchPose>(&self, entity: Entity) -> Result<P>
+```
+
+Read the local picture pose. The replica uses SESSION's controller
+endpoints for its own character and the committed endpoints otherwise.
+
+#### Errors
+The entity has no transform of the requested dimension.
+
+```rust
+fn pose(game: &thrum::TestGame, hero: thrum::Entity) -> thrum::Result<thrum::Pose3d> {
+    game.shown(hero)
+}
+```
+
+### `TestGame::my_player`
+
+```rust
+pub fn my_player(&self) -> Result<Player>
+```
+
+Return the local player, even while the seat has no character.
+
+#### Errors
+The local match player has not entered or the host has no screen.
+
+```rust
+fn mine(game: &thrum::TestGame) -> thrum::Result<thrum::Player> { game.my_player() }
+```
+
+### `TestGame::my_character`
+
+```rust
+pub fn my_character(&self) -> Result<Entity>
+```
+
+Return the local player's current character. This needs the `multiplayer` feature; a game
+for one player asks for `character(Player::FIRST)`.
+
+#### Errors
+The local player has not entered or has no character.
+
+```rust
+fn mine(game: &thrum::TestGame) -> thrum::Result<thrum::Entity> { game.my_character() }
+```
+
+### `TestGame::start_recording`
+
+```rust
+pub fn start_recording(&mut self) -> Result
+```
+
+Record admitted inputs from this point of the game.
+
+A recording begun at the game's entry starts from its seed and first scene. One begun
+after the test changed the world, or after it stepped, starts from an image of the world
+as it is now, and its first tick is this one.
+
+```rust
+fn start(game: &mut thrum::TestGame) -> thrum::Result { game.start_recording() }
+```
+#### Errors
+The rules are not checkable or the world cannot be written as an image.
+
+### `TestGame::finish_recording`
+
+```rust
+pub const fn finish_recording(&mut self) -> Option<Recording>
+```
+
+Finish recording and return its committed history.
+
+```rust
+fn finish(game: &mut thrum::TestGame) -> Option<thrum::Recording> {
+    game.finish_recording()
+}
+```
+
+### `TestGame::committed_tick`
+
+```rust
+pub fn committed_tick(&self) -> u64
+```
+
+The number of commits since this world started, including ticks committed during pause.
+
+```rust
+let game = thrum::Game::new("Ship").scene(|_: &mut thrum::Scene| {}).test()?;
+assert_eq!(game.committed_tick(), 0);
+```
+
+### `TestGame::slot`
+
+```rust
+pub fn slot<T: SaveType>(&self, slot: Slot) -> Loaded<T>
+```
+
+Read a slot through the same version chain as the running game.
+
+```rust
+use thrum::prelude::*;
+#[derive(Save)] struct Checkpoint(u32);
+fn look(game: &thrum::TestGame) -> Loaded<Checkpoint> { game.slot(Slot::AUTO) }
+```
+
+### `TestGame::save_bytes`
+
+```rust
+pub fn save_bytes(&self, slot: Slot) -> Result<Option<Vec<u8>>>
+```
+
+Read the encoded bytes of a test slot for a compatibility fixture.
+
+```rust
+use thrum::prelude::*;
+let game = Game::new("Ship").scene(|_: &mut Scene| {}).test()?;
+assert_eq!(game.save_bytes(Slot::AUTO)?, None);
+```
+#### Errors
+The slot name or the file could not be read.
+
+### `TestGame::saved`
+
+```rust
+pub fn saved<T: SaveType + Resource>(&self) -> Result<&T>
+```
+
+Read a saved game resource from the committed world.
+
+```rust
+use thrum::prelude::*;
+#[derive(Save)] struct Points(u32);
+fn points(game: &thrum::TestGame) -> Result<&Points> { game.saved() }
+```
+#### Errors
+The resource is not active.
+
+### `TestGame::profile`
+
+```rust
+pub fn profile<T: SaveType + Resource + Default>(&self, player: Player) -> Result<&T>
+```
+
+Read the committed profile for one player's stay.
+
+```rust
+use thrum::prelude::*;
+#[derive(Save, Default)] struct Best(u32);
+fn best(game: &thrum::TestGame) -> Result<&Best> { game.profile(Player::FIRST) }
+```
+#### Errors
+The profile is not registered, or the stay is not present.
+
+### `TestGame::save`
+
+```rust
+pub fn save<T: SaveType>(&mut self) -> Result<T>
+```
+
+Take a read-only capture at the current committed tick, without writing a slot.
+
+```rust
+use thrum::prelude::*;
+#[derive(Save)] struct Checkpoint(u32);
+fn capture() -> Checkpoint { Checkpoint(2) }
+let mut game = Game::new("Ship").save(capture).scene(|_: &mut Scene| {}).test()?;
+assert_eq!(game.save::<Checkpoint>()?.0, 2);
+```
+#### Errors
+The save type has no capture or a capture parameter is unavailable.
+
+### `TestGame::restore`
+
+```rust
+pub fn restore<T: SaveType>(&mut self, scene: impl SceneType, save: T) -> Result
+```
+
+Admit a typed save into a scene by stepping the same restore input used in play.
+
+```rust
+use thrum::prelude::*;
+#[derive(Save)] struct Checkpoint(u32);
+#[derive(Scene, Default)] struct Arena;
+fn resume(game: &mut thrum::TestGame) -> Result { game.restore(Arena, Checkpoint(9)) }
+```
+#### Errors
+The save cannot be encoded or an ordinary rule refuses a tick.
+A refused restore is reported on the slot without failing its tick.
+
+### `TestGame::save_status`
+
+```rust
+pub fn save_status(&self, slot: Slot) -> SaveStatus
+```
+
+Read the last save or restore failure for a slot.
+
+```rust
+fn save_status(game: &thrum::TestGame) -> thrum::SaveStatus { game.save_status(thrum::Slot::AUTO) }
+```
+
+### `TestGame::screen`
+
+```rust
+pub fn screen(&mut self) -> TestScreen<'_>
+```
+
+Get the first player's screen in this test.
+
+```rust
+use thrum::prelude::*;
+let mut game = Game::new("Room").scene(|_: &mut Scene| {}).test().unwrap();
+game.screen().advance(seconds(0.02)).unwrap();
+```
 
 ## `thrum::TestMatch`
 
@@ -44983,7 +44606,7 @@ fn never_skates(game: &mut thrum::TestGame, hero: Entity) -> Result {
 pub fn cloth(&mut self, entity: Entity, part: ClothPart) -> Option<ClothLook>
 ```
 
-Read how a cloth of an entity's [`Model`] hung in the last picture. `None`
+Read how a cloth of an entity's [`Model`](crate::Model) hung in the last picture. `None`
 before a picture, and for one that follows the bones: far from the camera, or while a clip
 has the whole body.
 
@@ -46272,21 +45895,77 @@ let setup: thrum::TestSetup = Game::new("Example").scene(|_: &mut Scene| {}).tes
 let _game = setup.seed(17).start().unwrap();
 ```
 
-### `TestSetup::trace_input`
+### `TestSetup::with_content`
 
 ```rust
-pub fn trace_input(self, run: Recording, tick: u64, input: Option<&str>, viewport: [u32; 2]) -> Result<String>
+pub fn with_content<T: ContentType>(self, name: impl Into<String>, value: T) -> Self
 ```
 
-Trace a recorded input with this test setup's in-memory content fixtures.
+Add an authored record in memory for a windowless test.
 
 ```rust
-fn inspect(setup: thrum::TestSetup, run: thrum::Recording) -> thrum::Result<String> {
-    setup.trace_input(run, 1, None, [640, 480])
-}
+use thrum::prelude::*;
+#[derive(Content)] struct Enemy { speed: Num }
+let game = Game::new("Arena").scene(|_: &mut Scene| {}).test_setup()
+    .with_content("bat", Enemy { speed: num(4.0) }).start().unwrap();
+assert_eq!(game.content(test_id::<Enemy>("bat")).unwrap().speed, 4);
+```
+
+### `TestSetup::history_ticks`
+
+```rust
+pub fn history_ticks(self, count: NonZeroUsize) -> Self
+```
+
+Retain this many ticks for rewinding and replay in the test.
+
+```rust
+use std::num::NonZeroUsize;
+use thrum::{Game, Scene};
+let setup = Game::new("Arena").scene(|_: &mut Scene| {}).test_setup();
+let _game = setup.history_ticks(NonZeroUsize::new(8).unwrap()).start().unwrap();
+```
+
+### `TestSetup::seed`
+
+```rust
+pub fn seed(self, seed: u64) -> Self
+```
+
+Choose the seed used by Random in this test.
+
+```rust
+let _game = Game::new("Example").scene(|_: &mut Scene| {})
+    .test_setup().seed(17).start().unwrap();
+```
+
+### `TestSetup::settings_file`
+
+```rust
+pub fn settings_file(self, path: impl Into<PathBuf>) -> Self
+```
+
+Use an isolated machine settings file for the windowless game.
+
+```rust
+let setup = Game::new("Arena").scene(|_: &mut Scene| {}).test_setup();
+let _setup = setup.settings_file("settings.json");
+```
+
+### `TestSetup::start`
+
+```rust
+pub fn start(self) -> Result<TestGame>
+```
+
+Start this test with the configured fixtures.
+
+```rust
+let setup = Game::new("Example").scene(|_: &mut Scene| {}).test_setup();
+let _game = setup.start().unwrap();
 ```
 #### Errors
-The game cannot replay the recording or the tick or probe is invalid.
+The description or its initial scene is invalid.
 
 ### `TestSetup::play_recording`
 
@@ -46363,77 +46042,21 @@ let _setup = Game::new("Ship").profile::<Best>(Slot::new("best"))
     .scene(|_: &mut Scene| {}).test_setup().with_profile(Best(2));
 ```
 
-### `TestSetup::with_content`
+### `TestSetup::trace_input`
 
 ```rust
-pub fn with_content<T: ContentType>(self, name: impl Into<String>, value: T) -> Self
+pub fn trace_input(self, run: Recording, tick: u64, input: Option<&str>, viewport: [u32; 2]) -> Result<String>
 ```
 
-Add an authored record in memory for a windowless test.
+Trace a recorded input with this test setup's in-memory content fixtures.
 
 ```rust
-use thrum::prelude::*;
-#[derive(Content)] struct Enemy { speed: Num }
-let game = Game::new("Arena").scene(|_: &mut Scene| {}).test_setup()
-    .with_content("bat", Enemy { speed: num(4.0) }).start().unwrap();
-assert_eq!(game.content(test_id::<Enemy>("bat")).unwrap().speed, 4);
-```
-
-### `TestSetup::history_ticks`
-
-```rust
-pub fn history_ticks(self, count: NonZeroUsize) -> Self
-```
-
-Retain this many ticks for rewinding and replay in the test.
-
-```rust
-use std::num::NonZeroUsize;
-use thrum::{Game, Scene};
-let setup = Game::new("Arena").scene(|_: &mut Scene| {}).test_setup();
-let _game = setup.history_ticks(NonZeroUsize::new(8).unwrap()).start().unwrap();
-```
-
-### `TestSetup::seed`
-
-```rust
-pub fn seed(self, seed: u64) -> Self
-```
-
-Choose the seed used by Random in this test.
-
-```rust
-let _game = Game::new("Example").scene(|_: &mut Scene| {})
-    .test_setup().seed(17).start().unwrap();
-```
-
-### `TestSetup::settings_file`
-
-```rust
-pub fn settings_file(self, path: impl Into<PathBuf>) -> Self
-```
-
-Use an isolated machine settings file for the windowless game.
-
-```rust
-let setup = Game::new("Arena").scene(|_: &mut Scene| {}).test_setup();
-let _setup = setup.settings_file("settings.json");
-```
-
-### `TestSetup::start`
-
-```rust
-pub fn start(self) -> Result<TestGame>
-```
-
-Start this test with the configured fixtures.
-
-```rust
-let setup = Game::new("Example").scene(|_: &mut Scene| {}).test_setup();
-let _game = setup.start().unwrap();
+fn inspect(setup: thrum::TestSetup, run: thrum::Recording) -> thrum::Result<String> {
+    setup.trace_input(run, 1, None, [640, 480])
+}
 ```
 #### Errors
-The description or its initial scene is invalid.
+The game cannot replay the recording or the tick or probe is invalid.
 
 ## `thrum::Tether3d`
 
@@ -48001,18 +47624,6 @@ fn menu(mut ui: Ui, mut subtitles: Screen<Subtitles>) {
 }
 ```
 
-### `Ui::bar`
-
-```rust
-pub fn bar(&mut self, fraction: f32) -> BarView<'a>
-```
-
-Place a progress bar in the current group.
-
-```rust
-fn show(mut ui: thrum::Ui) { ui.bar(0.5); }
-```
-
 ### `Ui::ease`
 
 ```rust
@@ -48048,6 +47659,18 @@ fn title(mut ui: Ui) {
     let new = ui.arriving("title");
     ui.at([0.5, 0.2], |ui| ui.banner("Rollaway")).alpha(new).offset([0.0, 24.0 * (new - 1.0)]);
 }
+```
+
+### `Ui::bar`
+
+```rust
+pub fn bar(&mut self, fraction: f32) -> BarView<'a>
+```
+
+Place a progress bar in the current group.
+
+```rust
+fn show(mut ui: thrum::Ui) { ui.bar(0.5); }
 ```
 
 ### `Ui::field`
@@ -49310,7 +48933,7 @@ pub struct Walker3d {
 ```
 
 Somebody who finds his own way: a guard, a shopper, a deer. He stands on the ground with an upright
-[`Collider3d::capsule`] and goes where a rule tells him once [`step`] is among the scene's rules.
+[`Collider3d::capsule`](crate::Collider3d::capsule) and goes where a rule tells him once [`step`](crate::walkers3d::step) is among the scene's rules.
 
 An order stands until another is given. The same word again is the same order, and only its goal
 moves, so a rule gives its orders every tick.
@@ -49415,39 +49038,6 @@ Have it shut doors behind it, unless somebody comes after it.
 ```rust
 use thrum::prelude::*;
 let _butler = Walker3d::new().shuts_doors();
-```
-
-### `Walker3d::walk_round`
-
-```rust
-pub fn walk_round(&mut self, marks: Mark, rest: Seconds)
-```
-
-Walk from one of these marks to the next, in the order they were set, and rest at each for a time,
-looking about. It begins at the nearest, and later where it left off.
-```rust
-use thrum::prelude::*;
-const POST: Mark = Mark::new("post");
-fn patrol(mut guards: Query<&mut Walker3d>) {
-    for walker in &mut guards { walker.walk_round(POST, seconds(2)); }
-}
-```
-
-### `Walker3d::search`
-
-```rust
-pub fn search(&mut self, place: impl Into<Goal3d>, within: impl Into<Num>)
-```
-
-Go to a place and look about there, and then round the corners that can be walked to within so
-many metres of it, until another order. It begins anew when the place moves farther off than that.
-```rust
-use thrum::prelude::*;
-fn look_into(mut guards: Query<(&mut Walker3d, &Senses3d)>) {
-    for (walker, senses) in &mut guards {
-        if let Some(noise) = senses.heard() { walker.search(noise, 3); }
-    }
-}
 ```
 
 ### `Walker3d::new`
@@ -49675,6 +49265,39 @@ use thrum::prelude::*;
 assert!(!Walker3d::new().is_running());
 ```
 
+### `Walker3d::walk_round`
+
+```rust
+pub fn walk_round(&mut self, marks: Mark, rest: Seconds)
+```
+
+Walk from one of these marks to the next, in the order they were set, and rest at each for a time,
+looking about. It begins at the nearest, and later where it left off.
+```rust
+use thrum::prelude::*;
+const POST: Mark = Mark::new("post");
+fn patrol(mut guards: Query<&mut Walker3d>) {
+    for walker in &mut guards { walker.walk_round(POST, seconds(2)); }
+}
+```
+
+### `Walker3d::search`
+
+```rust
+pub fn search(&mut self, place: impl Into<Goal3d>, within: impl Into<Num>)
+```
+
+Go to a place and look about there, and then round the corners that can be walked to within so
+many metres of it, until another order. It begins anew when the place moves farther off than that.
+```rust
+use thrum::prelude::*;
+fn look_into(mut guards: Query<(&mut Walker3d, &Senses3d)>) {
+    for (walker, senses) in &mut guards {
+        if let Some(noise) = senses.heard() { walker.search(noise, 3); }
+    }
+}
+```
+
 ## `thrum::Walkers3d`
 
 ```rust
@@ -49713,7 +49336,7 @@ pub struct Water {
 }
 ```
 
-A lake or a river to [`pour`](LevelMut3d::pour) into a level that has a
+A lake or a river to [`pour`](crate::LevelMut3d::pour) into a level that has a
 [`Terrain`](crate::Terrain).
 
 A content record holds one as `Lake(at: (0, 60))` or `River(along: [(6, -120), (0, 20)], width: 6)`.
@@ -49821,7 +49444,7 @@ pub struct WaterAt {
 }
 ```
 
-The water at a place, from [`Level3d::water`].
+The water at a place, from [`Level3d::water`](crate::Level3d::water).
 
 ```rust
 use thrum::prelude::*;
@@ -49878,82 +49501,6 @@ assert_eq!(game.resource::<Weather>().unwrap().rain_now(), 30);
 ```
 
 Implements `Clone`, `Copy`, `Data`, `Debug`, `PartialEq`, `Resource`.
-
-### `Weather::strike_lightning`
-
-```rust
-pub fn strike_lightning(&mut self, at: Vec3)
-```
-
-Trigger an immediate deterministic cloud-to-ground lightning strike at `at`.
-
-```rust
-use thrum::prelude::*;
-let mut weather = Weather::thunderstorm();
-weather.strike_lightning(vec3(15, 0, -50));
-assert!(weather.lightning_now().is_some());
-```
-
-### `Weather::lightning_now`
-
-```rust
-pub fn lightning_now(&self) -> Option<LightningStrike>
-```
-
-The active lightning strike or sheet flash at this tick, if one is flashing.
-
-```rust
-use thrum::Weather;
-assert!(Weather::fair().lightning_now().is_none());
-```
-
-### `Weather::call_thunderhead`
-
-```rust
-pub fn call_thunderhead(&mut self, over: Vec3, grows: Seconds)
-```
-
-Call up a thunderhead over a place: a cloud four kilometres high that grows there over a
-time, rides away on the clouds' wind, stands ten minutes and thins away in five. It is there
-in any weather, for every player, and under it it is dark and it rains. A closed deck hides the
-cloud and goes dark where it stands.
-
-The clouds' wind is twice the wind at the ground, so one that is to come overhead is called
-up against the wind. There is one at a time: while it is in the sky, calling another changes
-nothing, so a rule may say this every tick.
-```rust
-use thrum::prelude::*;
-fn omen(mut weather: ResMut<Weather>) {
-    weather.call_thunderhead(vec3(-6000, 0, -3000), seconds(90));
-}
-```
-
-### `Weather::thunderhead`
-
-```rust
-pub fn thunderhead(&self) -> Option<Thunderhead>
-```
-
-The thunderhead in the sky, if a rule called one up and it has not thinned away.
-```rust
-use thrum::prelude::*;
-fn near(weather: Res<Weather>) -> bool {
-    weather.thunderhead().is_some_and(|cloud| cloud.position.length() < 4000)
-}
-```
-
-### `Weather::rain_at`
-
-```rust
-pub fn rain_at(&self, point: Vec3) -> Num
-```
-
-How hard it rains at a place, in millimetres an hour: the weather's rain, and a
-thunderhead's under its middle once it has nearly grown.
-```rust
-use thrum::prelude::*;
-fn soaked(weather: Res<Weather>, at: Vec3) -> bool { weather.rain_at(at) > 20 }
-```
 
 ### `Weather::clear`
 
@@ -50562,6 +50109,82 @@ use thrum::prelude::*;
 fn grip(weather: Res<Weather>) -> Num { Num::ONE - weather.wetness_now() * 0.4 }
 ```
 
+### `Weather::call_thunderhead`
+
+```rust
+pub fn call_thunderhead(&mut self, over: Vec3, grows: Seconds)
+```
+
+Call up a thunderhead over a place: a cloud four kilometres high that grows there over a
+time, rides away on the clouds' wind, stands ten minutes and thins away in five. It is there
+in any weather, for every player, and under it it is dark and it rains. A closed deck hides the
+cloud and goes dark where it stands.
+
+The clouds' wind is twice the wind at the ground, so one that is to come overhead is called
+up against the wind. There is one at a time: while it is in the sky, calling another changes
+nothing, so a rule may say this every tick.
+```rust
+use thrum::prelude::*;
+fn omen(mut weather: ResMut<Weather>) {
+    weather.call_thunderhead(vec3(-6000, 0, -3000), seconds(90));
+}
+```
+
+### `Weather::thunderhead`
+
+```rust
+pub fn thunderhead(&self) -> Option<Thunderhead>
+```
+
+The thunderhead in the sky, if a rule called one up and it has not thinned away.
+```rust
+use thrum::prelude::*;
+fn near(weather: Res<Weather>) -> bool {
+    weather.thunderhead().is_some_and(|cloud| cloud.position.length() < 4000)
+}
+```
+
+### `Weather::rain_at`
+
+```rust
+pub fn rain_at(&self, point: Vec3) -> Num
+```
+
+How hard it rains at a place, in millimetres an hour: the weather's rain, and a
+thunderhead's under its middle once it has nearly grown.
+```rust
+use thrum::prelude::*;
+fn soaked(weather: Res<Weather>, at: Vec3) -> bool { weather.rain_at(at) > 20 }
+```
+
+### `Weather::strike_lightning`
+
+```rust
+pub fn strike_lightning(&mut self, at: Vec3)
+```
+
+Trigger an immediate deterministic cloud-to-ground lightning strike at `at`.
+
+```rust
+use thrum::prelude::*;
+let mut weather = Weather::thunderstorm();
+weather.strike_lightning(vec3(15, 0, -50));
+assert!(weather.lightning_now().is_some());
+```
+
+### `Weather::lightning_now`
+
+```rust
+pub fn lightning_now(&self) -> Option<LightningStrike>
+```
+
+The active lightning strike or sheet flash at this tick, if one is flashing.
+
+```rust
+use thrum::Weather;
+assert!(Weather::fair().lightning_now().is_none());
+```
+
 ## `thrum::WeatherDetail`
 
 ```rust
@@ -51070,18 +50693,6 @@ let bird = game.spawn(BIRD.at(2, 3)).unwrap();
 assert!(game.alive(bird));
 ```
 
-## `thrum::prelude::ids::schema_id`
-
-```rust
-pub const fn schema_id(declaration: &str, fields: &[u128]) -> u128
-```
-
-Compose a portable schema fingerprint from a declaration and its field schemas.
-```rust
-use thrum::{Data, __derive::schema_id};
-assert_ne!(schema_id("Score", &[u32::SCHEMA_ID]), schema_id("Score", &[u64::SCHEMA_ID]));
-```
-
 ## `thrum::rules_module`
 
 ```rust
@@ -51116,7 +50727,7 @@ assert_eq!(seconds(0), Seconds::ZERO);
 pub struct Place(_);
 ```
 
-Where a mark goes: a [`Vec2`] or a [`Vec3`], a `[f32; 2]` or a `[f32; 3]`, or a transform. In a 3D game a
+Where a mark goes: a [`Vec2`](crate::Vec2) or a [`Vec3`](crate::Vec3), a `[f32; 2]` or a `[f32; 3]`, or a transform. In a 3D game a
 place with two numbers lies on the ground, as a [`Collider2d`](crate::Collider2d) does.
 ```rust
 use thrum::{sketch::Place, vec2, vec3};
@@ -51169,6 +50780,7 @@ fn aim(eye: Vec2, target: Vec2) { sketch::line(eye, target, "aims"); }
 pub fn point(at: impl Into<Place>, name: impl Display)
 ```
 
+What a mark looks like.
 Mark a place.
 ```rust
 use thrum::prelude::*;

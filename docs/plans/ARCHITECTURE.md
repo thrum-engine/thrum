@@ -50,7 +50,9 @@ In `thrum-render` the order runs from ABI and capabilities to graph, resources, 
 features and the runtime host. [DeviceContext](../../crates/thrum-render/src/capabilities/context.rs)
 owns the generation. [RenderWorld](../../crates/thrum-render/src/runtime.rs) shares scene data. Its
 `RenderView` retains one camera's history and flight targets. Reuse resources only within the right
-generation and lifetime. Keep an unsubmitted picture out of temporal history.
+generation and lifetime. Keep an unsubmitted picture out of temporal history. The
+[device pool](../../crates/thrum-render/src/device/pool.rs) can lend a submitted pipeline to
+another scene. The scene keeps its own bindings and a camera keeps its own previous frame.
 
 ## Making games
 
@@ -103,7 +105,7 @@ generation and lifetime. Keep an unsubmitted picture out of temporal history.
 | Clouds and mist | `thrum-clouds`, `thrum-cloud-model` | [CLOUDS](CLOUDS/DESIGN.md) |
 | Waves on open water | `thrum-sea`, `thrum-sea-model` | [SEA](SEA/DESIGN.md) |
 | Every body of water: drawn, floated on, foaming, seen from beneath | `thrum-water`, `thrum-water-model` | [WATERS](WATERS/DESIGN.md) |
-| Lakes and rivers that a game pours into a level: where they stand and run | `thrum`, in `src/level3d/` | [the world outside](next/world.md#water) |
+| Lakes and rivers that a game pours into a level: where they stand and run | `thrum-game` keeps [the request](../../crates/thrum-game/src/level3d/water.rs) and [the survey](../../crates/thrum-game/src/level3d/survey.rs) | [the world outside](next/world.md#water) |
 | Rivers | `thrum-river-model`, `thrum-water` | [RIVERS](RIVERS/DESIGN.md) |
 | Rain, wet ground and puddles | `thrum-rain-model`, `thrum-water` | [PUDDLES](PUDDLES/DESIGN.md) |
 
@@ -112,7 +114,7 @@ generation and lifetime. Keep an unsubmitted picture out of temporal history.
 | Job | Crates | Design |
 |---|---|---|
 | Takes, markers and comparison | `thrum-review` | [PLAY-REVIEW](PLAY-REVIEW/DESIGN.md) |
-| Thousands of plays with no window | `thrum`, `thrum-cli`, `thrum-playtest` | [headless trials](PLAY-REVIEW/DESIGN.md#headless-trials) |
+| Thousands of plays with no window | [`thrum-game` trial worker](../../crates/thrum-game/src/game/host/playtest/worker.rs), `thrum-cli`, `thrum-playtest` | [headless trials](PLAY-REVIEW/DESIGN.md#headless-trials) |
 | Pictures and motion with nobody at the screen | `thrum-render`, `thrum-app` | [CAPTURE](../CAPTURE.md) |
 | Costs and paired timing | `thrum-bench`, `scripts/paired_timing.py` | [PAIRED-TIMING](../PAIRED-TIMING.md) |
 | Writing a test, and running the checks | `thrum-test-support`, `thrum-fixtures`, `tools/xtask` | [CONTRIBUTING](../../CONTRIBUTING.md), [GATE-TIME](GATE-TIME/DESIGN.md) |

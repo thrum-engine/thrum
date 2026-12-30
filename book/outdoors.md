@@ -284,6 +284,24 @@ fn puddle(at: impl Into<GroundPoint>) -> Water {
 `.shore(SoilAsset::SAND)` on the terrain is the soil under the water and along its edge. Where there is no water there
 is no shore, so a hollow without a lake keeps its grass.
 
+## Raise or lower a lake
+
+Keep the `LevelPiece` returned by `level.pour`. A rule can set that lake's height without
+rebuilding the terrain. The next rule sees the new shore. For example, a sluice can lower a
+reservoir to a height of −1.5 metres.
+
+```rust
+use thrum::prelude::*;
+
+fn lower(mut level: LevelMut3d, reservoir: LevelPiece) {
+    level.set_height(reservoir, -1.5);
+}
+```
+
+Each of up to 64 lakes has its own height. A surface at or below the bottom leaves a dry lake.
+The tick refuses a height at or above the brim, a river or a missing piece. Use `level.water`
+to check the depth at a point after the change.
+
 ## Run a river
 
 A river is the line it follows, from its source to its end. You give the course and not the height.

@@ -17,8 +17,8 @@ nine ambitions has come.*
 - **One set of rules serves every way of playing.** Compile a game once and give each run its own world and session.
   Rules run in written order with `Num`. A picture reads the published pair and uses `f32`. The host can lend a
   heavy solo tick to a worker while the players look around. [Where each decision lives](ARCHITECTURE.md).
-- **Two to four people can [split the window](../../book/together.md).** They play in the
-  same world. Each has a camera, menu and listener. A [camera in the world](../../book/scenes3d.md)
+- **Two to four people can [split the window](../../book/together.md#give-each-player-a-view).** They play in the
+  same world. Each has a camera, menu and listener. A [camera in the world](../../book/scenes3d.md#show-another-camera-on-a-monitor)
   can supply several monitors in the scene.
 
 - **2D games are in good shape.** The public crate `thrum` covers rules, levels, bodies, lights, sound, saves, online play,
@@ -43,7 +43,7 @@ nine ambitions has come.*
   and one lamp in the player's hand lights a dark house. It holds an even rate by itself, and says which part of the
   picture gave way.
 - **A storm changes the light, the ground and the water.** Rain falls through open sky and stops at shelter.
-  Wind drives snow and runoff. Ice forms at the shore. A rule can [raise or lower a lake](../../book/outdoors.md)
+  Wind drives snow and runoff. Ice forms at the shore. A rule can [raise or lower a lake](../../book/outdoors.md#raise-or-lower-a-lake)
   and the next rule sees the new shore. A guest joining later gets the same levels. Try `examples/weather-battery`
   for a cabin, a snow bank and a storm at night. A game can ship weather and water independently.
 - **The [water battery](../CAPTURE.md#visual-battery) follows 40 journeys on Metal and in Chrome.** A boat pitches as it

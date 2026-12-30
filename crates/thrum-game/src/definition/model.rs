@@ -243,8 +243,8 @@ impl Model {
 
     /// Play a clip from this tick on, blending out of the clip before it. A clip that plays
     /// already goes on, at a new speed if that changed, so a rule can say in every tick what
-    /// should play. One played [`once`](ModelClip::once) holds its end for the same reason: play it
-    /// again with [`restart`](ModelClip::restart).
+    /// should play. One played [`once`](crate::ModelClip::once) holds its end for the same reason: play it
+    /// again with [`restart`](crate::ModelClip::restart).
     ///
     /// ```
     /// use thrum::prelude::*;
@@ -274,7 +274,7 @@ impl Model {
         self.played = None;
     }
 
-    /// Whether a clip played [`once`](ModelClip::once) has come to its end.
+    /// Whether a clip played [`once`](crate::ModelClip::once) has come to its end.
     ///
     /// ```
     /// use thrum::prelude::*;

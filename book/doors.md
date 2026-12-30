@@ -102,7 +102,8 @@ which forces a locked one too. It asks `is_open()`, which means that somebody ca
 His mood may change it: `*walker = walker.forces_doors(seconds(1.5))` while he hunts, and `.opens_doors(seconds(0.4))`
 when he is calm.
 
-`going()` is `AtDoor(door)` while he stands there. When a door stays shut he goes round it for twelve seconds, or until
+`going()` is `AtDoor(door)` while he stands there. He can start towards a moving door before he fits through.
+He crosses only once there is room for his width and height. When a door stays shut he goes round it for twelve seconds, or until
 it is unlocked. If there is no other way, or he has found every one shut, `going()` is `NoWay` and the terminal says which
 door it is: *Entity 3 finds no way to (0, 0, -4): door entity 1 on the way there stays shut.*
 
@@ -113,7 +114,8 @@ door it is: *Entity 3 finds no way to (0, 0, -4): door entity 1 on the way there
 | `DoorUse` | When |
 |---|---|
 | `Reached` | A walker stands before it and is about to open it |
-| `Opened`, `Shut` | It leaves its frame, and is back in it |
+| `Opened` | The opening starts. The leaf can wait for a person to step aside. A solid that stops the first movement delays this event |
+| `Shut` | The leaf is back in its frame |
 | `Locked` | Somebody tried it, and it is locked |
 | `Struck` | Somebody who forces it beats on it |
 | `Burst` | It flies open |

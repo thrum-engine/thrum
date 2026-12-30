@@ -31,7 +31,11 @@ You can also open a Mac lobby already hosting.
 thrum run --mac --host
 ```
 
-To join from the command line, run one of these commands from the same game build. Set `TICKET`
+Use the same game build on every machine. For example, each machine must register the same
+shared settings in the same order. Otherwise, a request to change music on one machine might
+change voices on another. The match checks these groups before admitting a player.
+
+To join from the command line, run one of these commands. Set `TICKET`
 to the entire string printed by the host.
 
 ```sh

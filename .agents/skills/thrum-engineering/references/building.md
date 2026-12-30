@@ -49,6 +49,18 @@ printf '%s\n' crates/thrum-cli/tests/fixtures/page-features.tsv | ./dev selectio
 Look for `test_repo_check.py` in the script suites. Its [feature assertions](../../../../scripts/test_repo_check.py)
 must still catch a missing `pinned-metal` when the table and `Fit::features` agree on the wrong set.
 
+When a replay changes, check [the registered sizes](../../../../.config/architecture.toml)
+against [the retained runs](../../../../scripts/retained_traces.py). Run the omission test before
+starting a device. Compare the first changed tick with the earlier build before replacing any record.
+
+```sh
+python3 scripts/test_repo_check.py RetainedTraces
+```
+
+The [short patrol](../../../../tests/walkers3d-sdk/tests/it.rs) checks door releases through tick 360.
+It cannot catch a change at the far end of a double door minutes later. Run the full registered
+timeline when changing movement. A count of completed trips can agree while individual ticks differ.
+
 For a worked Rust example, copy a short section from the owner or its test. Start the block with `// From`
 and the repository path. If setup and the assertion live apart, show [two short excerpts](patterns.md#logic-without-a-device).
 `./dev check-docs` compares each excerpt with its source. Use prose for the steps between them.
@@ -105,8 +117,9 @@ items about pacing.
 
 - **Timing:** `benches/` (divan, `=0.1.21`) with a stored baseline.
 - **Allocation:** a counting-allocator test, such as `tests/v1-game/tests/frame_alloc.rs`.
-- **Parsers of untrusted bytes** (wire input, a remote product store): a fuzz target. None exists yet, so the first
-  sets the pattern.
+- **Parsers of untrusted bytes** have bounded fuzz targets for
+  [wire input](../../../../crates/thrum-network/examples/fuzz_input_batch.rs) and
+  [cooked products](../../../../crates/thrum-asset/examples/fuzz_products.rs).
 - **Devices, frame time and visuals:** only runs on the targets in `docs/TARGETS.md` (this M3 Max, Chrome and the
   iPhone simulator). The simulator shows function, never speed. A Mac standing in for an iPhone is labelled
   `proxy:iphone`.

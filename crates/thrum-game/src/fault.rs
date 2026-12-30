@@ -1,6 +1,6 @@
 //! What the game's own code is at, and what to say when it fails there.
 //!
-//! A rule and a frame function run inside [`run`], which knows their name and their tick. Whatever goes
+//! A rule and a frame function run inside [`invoke`], which knows their name and their tick. Whatever goes
 //! wrong in one becomes an [`Error`] that names both, the line of the game that failed and the entity in
 //! hand, so that every place that shows an error says the same.
 //!

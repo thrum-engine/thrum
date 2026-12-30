@@ -5,7 +5,7 @@ instead. [How do I](howto.md) lists what is there. Ask about both at once, in an
 
 ```sh
 thrum describe capabilities split screen
-thrum describe capabilities water you can swim in
+thrum describe capabilities portal
 ```
 
 The answer is *yes*, with what to use and a line of code, or *no*, with a row of this page. A yes *in part* names the
@@ -18,9 +18,8 @@ function: a [rule](multiplayer.md#what-rules-may-not-use) reads no network, file
 
 | Not built | What there is instead | Chapter |
 |---|---|---|
-| split screen, a viewport for each player, SubViewport | Everybody shares one picture that keeps them in view: `Split::shared()`, `Camera3d::keeping_us_in_view()` | [Play together at one screen](together.md) |
-| second window, two windows, multiple windows, second monitor, multiple monitors, transparent window, borderless window, always on top | One window with one picture | [Run on the Mac, in Chrome and on the simulator](run.md) |
-| render texture, render to texture, second camera, picture in picture, security camera, portal, mirror, two cameras, multiple cameras, several cameras, more cameras, another camera, extra camera, rear view mirror, SubViewport camera | One camera a scene. Smooth floors reflect by themselves. `ui.map` draws a map from above | [Light a 3D scene](light3d.md#the-look) |
+| second window, two windows, multiple windows, second monitor, multiple monitors, transparent window, borderless window, always on top | A single window can show a separate view for each local player | [Run on the Mac, in Chrome and on the simulator](run.md) |
+| portal, recursive mirror, arbitrary render target | A named `View3d` supplies the picture on an in-world screen or mirror | [Make a 3D scene](scenes3d.md#show-another-camera-on-a-monitor) |
 | virtual reality, VR, OpenXR, headset, augmented reality, AR, ARKit, WebXR | Nothing | [Run on the Mac, in Chrome and on the simulator](run.md) |
 | isometric, isometric view, isometric game, isometric camera, orthographic camera, orthographic projection, orthographic, orthographic view | In 3D a high `Camera3d::pitch` from far off with a narrow `Camera3d::fov` comes near it | [Make a 3D scene](scenes3d.md#cameras) |
 | depth of field, bokeh, motion blur, lens flare, anamorphic, blur, blurred background, focus pull | `Lens` darkens, grains, bends and dazzles the picture | [Make a 3D game feel good](feel.md#look-through-a-lens) |
@@ -43,7 +42,7 @@ function: a [rule](multiplayer.md#what-rules-may-not-use) reads no network, file
 | vegetation painting, foliage brush, SpeedTree | `level.plant` scatters trees and bushes of your own models by a rule, and grass stands on a `Soil` | [Plant a wood](worlds.md#plant-a-wood) |
 | hail, tornado | `Weather` has rain, snow, blizzards, thunderstorms, lightning, fog, and dust storms | [Weather, lakes and rivers](outdoors.md#choose-the-weather) |
 | ocean, sea, ocean waves, breaking waves, beach, waterfall, underwater, underwater view, wave, waves, water waves, surf | Lakes and rivers with `Water::lake` and `Water::river` | [Weather, lakes and rivers](outdoors.md#pour-a-lake) |
-| changing water level, flood, tide, fluid simulation, liquid, pouring liquid, lava, rising water, moving water level, water level that rises, sinking | A lake's brim stands still. Pour another by loading the level again | [Weather, lakes and rivers](outdoors.md) |
+| tide, flood simulation, fluid simulation, liquid, pouring liquid, lava, sinking | `LevelMut3d::set_height` moves the surface of an existing lake inside its banks. Rivers keep their course | [Weather, lakes and rivers](outdoors.md#raise-or-lower-a-lake) |
 | sprites in 3D, billboard, 2.5D, 3D text, words painted on a wall | Particles always face the eye. `ui.over` keeps words, bars and pictures over a thing of the world, and walls can hide them | [Show a game's interface](interface.md#put-names-over-heads) |
 | mesh from code, procedural mesh, ArrayMesh, mesh builder, CSG, boolean | Shapes turned with `Model::lathe` or drawn along points with `Model::pipe` and `Model::band`, and a `Terrain::shaped` ground. Write a mesh of your own to a `.glb` in `assets/` | [Make things without an artist](shapes.md) |
 | y sort, depth sorting by foot, shadow in 2D, 2D shadow, LightOccluder2D, sprite mask, stencil, clipping mask, clipping, overflow | `Sprite::layer` sets who is in front. Lamps in 2D pass through everything | [Light a 2D scene at night](lights.md) |

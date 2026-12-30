@@ -34,9 +34,28 @@ and how rules are ordered.
 
 A rule changes only what it names in its parameters. Data that belongs to one thing, such as a ship's
 fuel, is a component on that thing's entity. Data that belongs to the whole game or scene, such as the
-score, is a resource. Each derive brings `Clone`, `PartialEq` and `Debug`, and `Component` brings `Copy` too; a
-`Resource` or a [`Data`](errors.md) type says `Copy` itself, because it may hold a list. Keeping all changing state in components and resources is what lets the SDK rewind,
+score, is a resource. Keeping changing state in components and resources lets the SDK rewind,
 replay and save a game.
+
+Each derive brings `Clone`, `PartialEq` and `Debug`. A `Component` also gets `Copy` by default.
+If it owns a `Model` or a `Car`, put `#[component(shared)]` just below `#[derive(Component)]`.
+Use `.clone()` when you need a second owner. A `Resource` or [`Data`](errors.md) type can derive
+`Copy` separately if all its fields support it.
+
+```rust
+use thrum::{Component, Model};
+
+#[derive(Component)]
+#[component(shared)]
+struct Wheel(Model);
+
+#[test]
+fn two_wheels_share_one_model() {
+    let left = Wheel(Model::ring(0.5, 0.1));
+    let right = left.clone();
+    assert_eq!(left, right);
+}
+```
 
 ```rust
 use thrum::prelude::*;
@@ -346,17 +365,36 @@ struct Health(i32);
 struct Mine<'t> {
     me: Me,
     healths: Query<'t, &'t Health>,
+    frame: Frame<'t>,
 }
 
 fn status(mine: Mine<'_>, mut ui: Ui<'_>) {
     if let Some(health) = mine.healths.get(mine.me.character()) {
-        ui.top_left(|ui| ui.text(format!("Health {}", health.0)));
+        let elapsed = mine.frame.seconds();
+        ui.top_left(|ui| ui.text(format!("Health {} at {elapsed:.1} s", health.0)));
     }
 }
 ```
 
 `Me` is the player at this screen, so a rule cannot take it, nor can a struct that a rule takes. A rule that
 runs for one player's character writes `me: Entity`.
+
+A `Frame` lasts for that picture. The field in `Mine<'t>` uses the same lifetime. To keep the
+time for later, store the `f32` from `frame.seconds()`.
+
+A closure passed to `each_frame` can borrow the same captured data for several viewers.
+Keep a changing counter in `Screen` so each viewer counts their own pictures.
+
+```rust
+use thrum::prelude::*;
+
+fn count_pictures(scene: &mut Scene) {
+    scene.each_frame(|mut count: Screen<'_, u32>, mut ui: Ui<'_>| {
+        *count += 1;
+        ui.top_right(|ui| ui.text(format!("Picture {}", *count)));
+    });
+}
+```
 
 ## Tell later rules what happened
 

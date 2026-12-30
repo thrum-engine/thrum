@@ -80,7 +80,7 @@ struct Racer {
 
 fn grass(mut cars: Query<(&mut Car, &mut Body3d, &Racer)>) {
     for (car, body, racer) in &mut cars {
-        *car = car.grip(if racer.off_the_road { 0.9 } else { 1.6 });
+        *car = car.clone().grip(if racer.off_the_road { 0.9 } else { 1.6 });
         if racer.off_the_road {
             let slows = body.velocity() * num(-0.35);
             body.accelerate(slows);

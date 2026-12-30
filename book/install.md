@@ -20,6 +20,9 @@ about 180 MB, and 100 MB more if you do not have the Rust this engine was compil
 
 ## Move to another version
 
+Keep a copy of your saves before upgrading. Changing the version back selects the older engine.
+It cannot undo a [save conversion](saves.md#change-what-a-save-holds).
+
 One line in a game's `Cargo.toml` names the engine:
 
 ```toml
@@ -37,7 +40,7 @@ the commands, `thrum docs` and the engine always agree.
 |---|---|
 | `0.2.0` and `0.2.1` | Your code compiles, your saves load and your cooked art is still good |
 | `0.2` and `0.3` | [The changelog](#read-what-changed) names what changed, what to write instead, and any save that no longer loads |
-| Any two versions | Recordings and online matches need the same version on every side |
+| Any two versions | Use the same version on every side of an online match. Keep the original engine for reproducing a run. See [replaying older recordings](saves.md#record-a-run-and-replay-it). |
 
 ### Read what changed
 

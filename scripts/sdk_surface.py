@@ -11,6 +11,8 @@ import re
 import subprocess
 import tempfile
 
+import rust_compiler
+
 ROOT = Path(__file__).resolve().parents[1]
 # The engine's own package. Games name another, crates/thrum-engine, by whatever name .config/release.toml gives it.
 ENGINE = "thrum-game"
@@ -56,9 +58,22 @@ def lost(before, after):
     return said
 
 
+@cache
+def compiler_directory():
+    return rust_compiler.rustc().parent
+
+
+def compiler_environment(env=None):
+    """Use the same Cargo, rustc and rustdoc as ./dev when called directly."""
+    tools = compiler_directory()
+    child = dict(os.environ if env is None else env)
+    child["PATH"] = os.pathsep.join((str(tools), child.get("PATH", os.defpath)))
+    return child
+
+
 def cargo(arguments, directory=ROOT, *, env=None):
     result = subprocess.run(
-        ["cargo", *arguments], cwd=directory, env=env, check=True,
+        ["cargo", *arguments], cwd=directory, env=compiler_environment(env), check=True,
         text=True, stdout=subprocess.PIPE,
     )
     return result.stdout
@@ -74,11 +89,11 @@ def rustdoc_wrapper():
     program = Path(work.name) / ("rules-rustdoc.exe" if os.name == "nt" else "rules-rustdoc")
     source = ROOT / "crates" / "thrum-cli" / "support" / "rules-rustdoc.rs"
     subprocess.run([os.environ.get("RUSTC", "rustc"), "--edition=2024", source, "-o", program],
-                   check=True)
+                   env=compiler_environment(), check=True)
     return program
 
 
-def document(crate, directory=ROOT, target=None, *, features=()):
+def document(crate, directory=ROOT, target=None, *, features=(), check_links=False):
     metadata = json.loads(cargo(["metadata", "--locked", "--offline", "--format-version", "1",
                                  "--no-deps", *features], directory))
     package = next(p for p in metadata["packages"] if p["name"] == crate)
@@ -94,9 +109,13 @@ def document(crate, directory=ROOT, target=None, *, features=()):
     env = dict(os.environ, RUSTDOC=str(rustdoc_wrapper()),
                THRUM_RULES_RUSTDOC=os.environ.get("RUSTDOC") or "rustdoc",
                THRUM_RULES_BOOTSTRAP=name.replace("-", "_"))
+    # Check the complete SDK once, when writing its reference. Feature
+    # projections and the outside-game fixtures have their own surface.
+    links = ("--deny=rustdoc::broken_intra_doc_links",
+             "--deny=rustdoc::redundant_explicit_links") if check_links else ()
     cargo(["rustdoc", "--locked", "--offline", "-p", crate, *features, *selection, "--",
            "-Z", "unstable-options", "--output-format", "json",
-           "--document-private-items", "--document-hidden-items"], directory,
+           "--document-private-items", "--document-hidden-items", *links], directory,
           env=env)
     with (Path(metadata["target_directory"]) / "doc" / f'{name.replace("-", "_")}.json').open() as source:
         # A game reaches the engine's own crate as `thrum`.

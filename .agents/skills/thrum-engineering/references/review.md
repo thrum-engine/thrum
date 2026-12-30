@@ -35,6 +35,12 @@ play and the digest after settlement. [The worker tests](../../../../crates/thru
 show the two observations. With a second player, check both the queued pause and which controller accepts
 the next press. One can be right while the other is wrong.
 
+When a typed value crosses a recording or a match, give two local types the same full name and layout.
+Have one rule add 1 and the other add 10. Trigger only the second. Compare live play, ordinary replay and
+[a carried turn](../../../../crates/thrum-game/src/game/host/carried.rs). Reject ambiguous declarations.
+With only the first [save type](../../../../crates/thrum-game/src/game/save/tests.rs) registered, restoring
+the second must leave the count unchanged and report the failure. Two readers of one type should still work.
+
 For [live inspection](../../../../crates/thrum-game/src/game/dev/entity_tests.rs), reuse a component
 name from the reply as a group filter. Try `Meter<Heart>`, then put a second `Heart` in another module.
 Give two games the same first entity ID with different values. Retire one entity and reuse its slot.
@@ -66,6 +72,11 @@ Two endpoints can agree on the wrong result. [The delayed setting test](../../..
 changes walk from 2 to 6, then run from 3 to 9 before the first reply. Check for `(6, 9)` in addition to
 checking that the peers and replay agree. A whole-group replacement can leave everyone at `(2, 9)`.
 
+[Keep both resources and their defaults](../../../../crates/thrum-game/src/game/host/matches/tests/baseline.rs).
+Give one build a control for music and the other a control for voices. The peers must refuse the match
+before play. The slot on the wire counts [editable groups](../../../../crates/thrum-game/src/settings.rs).
+A resource with no control takes no slot.
+
 [Replay](../../../../crates/thrum-game/src/game/host/recording.rs) owns its input. The developer's
 [carried turn](../../../../crates/thrum-game/src/game/host/carried.rs) can combine recorded and live
 requests. [Fill the queue](../../../../crates/thrum-game/src/game/recording/tests/command_identity.rs)
@@ -93,6 +104,7 @@ Then check which requests have a reply and which still await admission.
 | Host checkpoints and guest progress | Give each machine a different local slot, predict ahead, then repair. | The [guest keeps its own slot](../../../../crates/thrum-game/src/game/host/matches/tests/saves.rs). Only the host writes the checkpoint. Compare the [guest’s saved profile](../../../../crates/thrum-game/src/game/host/matches/harness/tests/profiles.rs) with the confirmed tick, even when prediction was correct. |
 | A timed hold and the network clock | Hold a button and steer for 12 ticks. Pause after three, poll a guest four times without advancing time, then try one late poll. | Count [accepted frames](../../../../crates/thrum-game/src/game/host/matches/drive.rs). Idle polls spend zero, each accepted frame spends one eligible tick and a refused frame spends none. The rules must see 12 active ticks. |
 | A keyboard and a linked tool | [On both host and guest](../../../../crates/thrum-game/src/game/host/matches/harness/tests/linked.rs), hold an unrelated key during a linked button and axis edit. Repeat with the bound key. | Count each action in the rule. The unrelated key must leave all 12 ticks intact. The bound key must stay down after the tool lets go. |
+| The player and an inspector at the same size | [Read a pixel through the jitter sequence](../../../../crates/thrum-render/src/runtime/tests/device/view_history.rs), then change the inspector's scene. | The player's next submission must follow its own previous frame. Reject a replacement that would switch the display's owner. |
 | Two scenes with matching camera IDs | [Offer one scene the other's parked camera](../../../../crates/thrum-render/src/synthetic/history_gpu/tests.rs). | Require the expected error. Both worlds must still accept their original targets, including the parked eye after it returns. |
 | Two loads of one scene | Install a new feature with the same passes, then try a detached old extent. | The replacement must survive. Both cameras need a view. |
 | An incremental cook and a cold cook | Change a level's external vertex buffer without editing the model file. | Compare product bytes, diagnostics and the version that a reader could acquire. |

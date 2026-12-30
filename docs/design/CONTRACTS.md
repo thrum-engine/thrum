@@ -185,6 +185,16 @@ The network admits ordered input to the match, while the session owns save and r
   temporary graph resources by flight slot. A different in-flight slot cannot overwrite them. Drain
   pending work before retiring a scene. Refuse an extent prepared for a displaced owner, even when the
   replacement declares the same passes.
+- **The offscreen inspector owns its cameras.** The [MCP host](../../crates/thrum-game/src/game/play/mac/dev_session.rs)
+  opens its own renderer. [Its views](../../crates/thrum-render/src/history.rs) use the inspected seat's
+  appearance and separate temporal histories, even at the same size on the same device. Keep this identity
+  through a scene change and a diagnostic draw. [Pixel attribution](../../crates/thrum-game/src/game/play/hosted/pixel.rs)
+  can run the inspector's own presentation callbacks. Never run it on a player's display.
+- **Submission makes a prepared product available to other scenes.** A device can keep
+  [pipelines](../../crates/thrum-render/src/device/reuse.rs) with complete descriptors and
+  [cloud textures](../../crates/thrum-clouds/src/noise_product.rs) baked from the same recipe.
+  A candidate can use its own work before submission. Discarding it gives another scene no claim
+  on that work. Replacing the device closes the old generation even if the driver reported no loss.
 - **Each feature declares its complete contract.** `RenderFeature` separates shared work from its
   associated `ViewState`. Name every `FeatureCapabilities` field. A flat `FeatureTable` admits one
   member per exclusive role, including water. A refused post must leave the accepted entry available.
@@ -218,6 +228,10 @@ The network admits ordered input to the match, while the session owns save and r
   motion and picking. A compacted draw row can move. In `ids[3]` the low 23 bits are the motion
   generation, with zero inactive. The next eight select the audience. Bit 31 identifies the canonical
   part. A GPU token can wrap. Keep the 64-bit simulation generation for C01.
+- **A pixel belongs to the view that drew it.** Keep the [row descriptions](../../crates/thrum-game/src/game/play/hosted/picked.rs)
+  for that request. A successful answer must match the request and its source tick, timeline and
+  epoch. Describe the old picture even after a slot is reused. Check whether the entity is still
+  live before offering a mark.
 - **Portable ceilings apply independently to each shader stage.** Sum the declarations across groups
   and array entries. Admit at most 12 uniform buffers, 16 sampled textures, 8 storage buffers and
   16 samplers. Select typed source modules before assembly. Check the combined program with Naga
@@ -419,7 +433,10 @@ The network admits ordered input to the match, while the session owns save and r
   because rules are exact (C01), and its cost does not grow with the number of entities. Sending changed state to each
   player lost: it needs a second description of the world and grows with it ([sessions](../plans/SESSION/DESIGN.md)).
 - **Joining needs the same rules.** A peer whose protocol or rule set differs is refused before it plays. A joiner gets
-  a world image, then the sets since.
+  a world image, then the sets since. An edit names a position among the
+  [shared settings](../../crates/thrum-game/src/settings.rs). Include their names and schemas in
+  declaration order in the match identity. Two games can hold the same resources and give
+  different ones controls.
 - **A mismatch is repaired whole.** Every 30 ticks, by default, a peer reports its world digest. If it differs, the host
   records which parts did and sends a new image. After three repairs with no steady minute between them the peer is
   closed, because an image will not cure its fault. Limits counted in ticks last as long at every tick rate.
