@@ -73,7 +73,11 @@ impl FrameArgument for Bindings<'_> {
         context: &'a FrameContext<'_>,
         _: &EventCursor,
     ) -> Result<Bindings<'a>> {
-        Ok(Bindings::new(context.input, context.seats.seating.halves()))
+        Ok(Bindings::new(
+            context.input,
+            context.seats.seating.halves(),
+            context.choices,
+        ))
     }
 }
 
@@ -86,6 +90,6 @@ impl FrameArgument for Rumble<'_> {
         context: &'a FrameContext<'_>,
         _: &EventCursor,
     ) -> Result<Rumble<'a>> {
-        Ok(Rumble::new(context.input, context.player))
+        Ok(Rumble::new(context.input, context.player, context.choices))
     }
 }

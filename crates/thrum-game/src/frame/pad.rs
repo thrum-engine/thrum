@@ -40,6 +40,7 @@ pub use crate::input::{
 /// }
 /// ```
 pub struct Bindings<'a> {
+    choices: &'a super::choices::ChoiceDraft,
     input: &'a ScreenInput,
     halves: bool,
 }
@@ -78,7 +79,7 @@ impl Bindings<'_> {
             return;
         }
         let key = field_key(crate::names::registered::<A>(), field.name);
-        let mut remap = self.input.remap.borrow_mut();
+        let mut remap = self.choices.controls(self.input);
         remap.bind(key, field, (input.device(), input.source()), self.halves);
     }
 
@@ -88,7 +89,7 @@ impl Bindings<'_> {
     /// fn defaults(mut bindings: thrum::Bindings) { bindings.reset(); }
     /// ```
     pub fn reset(&mut self) {
-        self.input.remap.borrow_mut().reset();
+        self.choices.controls(self.input).reset();
     }
 
     /// The key or pad button an action shows in a prompt, for the device the player last used.
@@ -196,22 +197,24 @@ impl Bindings<'_> {
     ) {
         if let Some(field) = field_of(action) {
             let key = field_key(crate::names::registered::<A>(), field.name);
-            self.input.set_look(&key, field.bindings, edit);
+            self.input
+                .set_look(self.choices, &key, field.bindings, edit);
         }
     }
 }
 
 impl ScreenInput {
     /// Change how one look turns for this player.
-    pub(crate) fn set_look(
+    pub(super) fn set_look(
         &self,
+        choices: &super::choices::ChoiceDraft,
         key: &str,
         bindings: &[&str],
         edit: impl FnOnce(&mut LookSetting),
     ) {
         // Continue from the heading the player sees now, so a change turns only what moves after it.
         let (now, raw) = self.heading_parts(key, bindings);
-        let mut remap = self.remap.borrow_mut();
+        let mut remap = choices.controls(self);
         let mut look = remap.look(key).cloned().unwrap_or(LookSetting {
             field: key.to_owned(),
             sensitivity: 1.0,
@@ -232,8 +235,16 @@ impl ScreenInput {
 }
 
 impl<'a> Bindings<'a> {
-    pub(super) fn new(input: &'a ScreenInput, halves: bool) -> Self {
-        Self { input, halves }
+    pub(super) fn new(
+        input: &'a ScreenInput,
+        halves: bool,
+        choices: &'a super::choices::ChoiceDraft,
+    ) -> Self {
+        Self {
+            choices,
+            input,
+            halves,
+        }
     }
 }
 
@@ -243,6 +254,7 @@ impl<'a> Bindings<'a> {
 /// fn landed(mut rumble: thrum::Rumble) { rumble.pulse(0.6, 0.15); }
 /// ```
 pub struct Rumble<'a> {
+    choices: &'a super::choices::ChoiceDraft,
     input: &'a ScreenInput,
     first: crate::Player,
     /// Whose pad it is, or nobody who plays at this machine.
@@ -283,6 +295,7 @@ impl Rumble<'_> {
         {
             return;
         }
+        self.choices.pads(self.input);
         input.remap.borrow_mut().rumble.push(RumblePulse {
             strength: strength.min(1.0),
             seconds: seconds.min(5.0),
@@ -301,8 +314,13 @@ impl Rumble<'_> {
 }
 
 impl<'a> Rumble<'a> {
-    pub(super) fn new(input: &'a ScreenInput, first: crate::Player) -> Self {
+    pub(super) fn new(
+        input: &'a ScreenInput,
+        first: crate::Player,
+        choices: &'a super::choices::ChoiceDraft,
+    ) -> Self {
         Self {
+            choices,
             input,
             first,
             of: Some(input),

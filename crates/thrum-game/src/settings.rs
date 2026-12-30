@@ -855,6 +855,10 @@ impl Local {
         (self.initialize)()
     }
 
+    pub(crate) fn snapshot(self, value: &dyn Any) -> Box<dyn Any + Send> {
+        (self.snapshot)(value)
+    }
+
     /// Change a value of it that a frame function holds.
     pub(crate) fn change(self, value: &mut dyn Any, field: &str, to: SettingValue) -> Result {
         (self.edit)(value, field, to)
@@ -1054,7 +1058,7 @@ impl Chosen<'_> {
         let local = self
             .local
             .iter()
-            .map(|entry| (entry.setting.snapshot)(entry.value.as_ref()));
+            .map(|entry| entry.setting.snapshot(entry.value.as_ref()));
         let shared = self
             .shared
             .iter()

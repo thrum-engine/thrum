@@ -56,6 +56,144 @@ fn closes(game: &mut TestGame, key: Key) -> bool {
     count(game) != before
 }
 
+#[cfg(all(feature = "dev", panic = "unwind"))]
+#[test]
+fn a_rejected_callback_cannot_replace_the_bindings_that_survive_a_restart() -> Result {
+    fn choose(mut bindings: Bindings<'_>) {
+        bindings.rebind(Menu::CLOSE, Key::Q);
+    }
+
+    fn fail(mut bindings: Bindings<'_>) {
+        bindings.reset();
+        bindings.rebind(Menu::CLOSE, Key::W);
+        assert!(std::hint::black_box(false), "reject this edit");
+    }
+
+    let folder = Scratch::new("refused-control");
+    let mut game = Game::new("Remapped")
+        .scene(|scene: &mut Scene| scene.each_frame((choose, fail)))
+        .test()?;
+    game.use_choices_in(folder.path())?;
+    game.screens.active_mut().primary_mut().left_out = Some(Vec::new());
+    game.draw_sample(0.01, Some(1.0), None)?;
+    assert!(game.screens.active().primary().stopped.is_some());
+    drop(game);
+
+    let mut restored = opened(folder.path());
+    assert_eq!(
+        [closes(&mut restored, Key::Q), closes(&mut restored, Key::W)],
+        [true, false]
+    );
+    Ok(())
+}
+
+#[cfg(all(feature = "dev", panic = "unwind"))]
+#[test]
+fn a_rejected_callback_cannot_replace_the_local_choice_that_survives_a_restart() -> Result {
+    fn choose(mut view: Screen<'_, View>) {
+        view.shake = false;
+    }
+
+    fn fail(mut view: Screen<'_, View>) {
+        view.shake = true;
+        assert!(std::hint::black_box(false), "reject this edit");
+    }
+
+    let folder = Scratch::new("refused-choice");
+    let mut game = Game::new("Remapped")
+        .local_options::<View>()
+        .scene(|scene: &mut Scene| scene.each_frame((choose, fail)))
+        .test()?;
+    game.use_choices_in(folder.path())?;
+    game.screens.active_mut().primary_mut().left_out = Some(Vec::new());
+    game.draw_sample(0.01, Some(1.0), None)?;
+    assert!(game.screens.active().primary().stopped.is_some());
+    drop(game);
+
+    let mut restored = opened(folder.path());
+    let panel = restored.screen().settings_panel()?;
+    assert_eq!(panel.value("view.shake"), Some(false.into()));
+    Ok(())
+}
+
+#[cfg(all(feature = "dev", panic = "unwind"))]
+#[test]
+fn a_rejected_callback_cannot_add_a_pulse_to_the_players_pad() -> Result {
+    fn land(mut rumble: Rumble<'_>) {
+        rumble.pulse(0.25, 0.125);
+    }
+    fn fail(mut rumble: Rumble<'_>) {
+        rumble.pulse(1.0, 0.5);
+        assert!(std::hint::black_box(false), "reject this pulse");
+    }
+    let mut game = Game::new("Landing")
+        .scene(|scene: &mut Scene| scene.each_frame((land, fail)))
+        .test()?;
+    game.screen().pad_connected(true);
+    game.screens.active_mut().primary_mut().left_out = Some(Vec::new());
+    game.draw_sample(0.01, Some(1.0), None)?;
+    assert!(game.screens.active().primary().stopped.is_some());
+    assert_eq!(
+        game.screen().rumbles(),
+        [crate::RumblePulse {
+            strength: 0.25,
+            seconds: 0.125
+        }]
+    );
+    Ok(())
+}
+
+#[cfg(all(feature = "dev", panic = "unwind"))]
+#[test]
+fn a_rejected_callback_cannot_add_a_pulse_to_a_friends_pad() -> Result {
+    fn pawn() -> impl Spawn {
+        (Transform2d::ORIGIN,)
+    }
+    fn land(seats: LocalSeats<'_>, mut rumble: Rumble<'_>) {
+        if let Some(friend) = seats.iter().nth(1) {
+            rumble.of(friend.player()).pulse(0.5, 0.125);
+        }
+    }
+    fn fail(seats: LocalSeats<'_>, mut rumble: Rumble<'_>) {
+        if let Some(friend) = seats.iter().nth(1) {
+            rumble.of(friend.player()).pulse(1.0, 0.5);
+            assert!(std::hint::black_box(false), "reject this pulse");
+        }
+    }
+
+    let mut game = Game::new("Friends")
+        .local_players(LocalPlayers::up_to(2))
+        .scene(|scene: &mut Scene| {
+            scene.players().spawn(pawn);
+            scene.each_frame((land, fail));
+        })
+        .test()?;
+    game.screens.active_mut().primary_mut().left_out = Some(Vec::new());
+    let first = game.plug_in_pad();
+    game.pad(first).press(Pad::SOUTH);
+    game.step()?;
+    game.screen().advance(seconds(0.016))?;
+    let second = game.plug_in_pad();
+    for button in [Pad::START, Pad::SOUTH] {
+        game.pad(second).press(button);
+        game.step()?;
+        game.screen().advance(seconds(0.016))?;
+        if game.screens.active().primary().stopped.is_some() {
+            break;
+        }
+    }
+    assert!(game.screens.active().primary().stopped.is_some());
+    assert_eq!(game.pad(first).rumbles(), []);
+    assert_eq!(
+        game.pad(second).rumbles(),
+        [crate::RumblePulse {
+            strength: 0.5,
+            seconds: 0.125
+        }]
+    );
+    Ok(())
+}
+
 #[test]
 fn remapped_controls_and_settings_survive_a_restart() {
     let folder = Scratch::new("choices");

@@ -134,6 +134,7 @@ enum Level {
 /// ```
 pub struct Options<'a> {
     screens: &'a Values,
+    choices: &'a super::choices::ChoiceDraft,
     input: &'a ScreenInput,
     seats: &'a Seats,
     interface: &'a RefCell<Interface>,
@@ -156,6 +157,7 @@ struct Rows {
 impl<'a> Options<'a> {
     fn of(context: &'a FrameContext<'_>) -> Self {
         Self {
+            choices: context.choices,
             screens: context.screens,
             input: context.input,
             seats: context.seats,
@@ -432,6 +434,7 @@ impl<'a> Options<'a> {
         let changed = split(key).and_then(|(_, field)| match owner {
             Owner::Local(local) => {
                 let mut held = self.screens[&local.kind].borrow_mut();
+                self.choices.local(local, &**held);
                 local.change(&mut **held, field, value)
             }
             Owner::Shared(shared) => {
@@ -450,9 +453,8 @@ impl<'a> Options<'a> {
     /// The button that puts one part back to the defaults.
     fn put_back(&self, ui: &mut Ui<'_>, part: OptionsPart) {
         if part == OptionsPart::Controls {
-            let mut remap = self.input.remap.borrow_mut();
-            if defaults_button(ui, !remap.is_plain()) {
-                remap.reset();
+            if defaults_button(ui, !self.input.remap.borrow().is_plain()) {
+                self.choices.controls(self.input).reset();
             }
         } else {
             self.back_to_defaults(ui, &self.listed(part));
@@ -500,7 +502,7 @@ impl<'a> Options<'a> {
                 Caught::Bound(device, source) => {
                     let field = rows.iter().find(|row| row.key == waiting.key);
                     if let Some(row) = field {
-                        let mut remap = self.input.remap.borrow_mut();
+                        let mut remap = self.choices.controls(self.input);
                         let halves = self.seats.seating.halves();
                         remap.bind(row.key.clone(), &row.field, (device, source), halves);
                     }
@@ -546,7 +548,8 @@ impl<'a> Options<'a> {
             (look.sensitivity, look.invert_x, look.invert_y)
         });
         let change = |edit: &dyn Fn(&mut LookSetting)| {
-            self.input.set_look(&row.key, row.field.bindings, edit);
+            self.input
+                .set_look(self.choices, &row.key, row.field.bindings, edit);
         };
         #[expect(
             clippy::cast_possible_truncation,

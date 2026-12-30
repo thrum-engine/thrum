@@ -2,6 +2,7 @@ pub(crate) mod actions;
 pub(crate) mod aim;
 mod button;
 pub(crate) mod camera3d;
+mod choices;
 pub(crate) mod cloth;
 mod commands;
 mod controls;
@@ -80,10 +81,12 @@ pub use clock::{Frame, FrameTime};
 /// ```
 /// fn toggle(mut menu: thrum::Screen<bool>) { *menu = !*menu; }
 /// ```
-pub struct Screen<'t, T>(
-    RefMut<'t, T>,
-    #[cfg(feature = "dev")] Option<&'t HandlerTrace>,
-);
+pub struct Screen<'t, T> {
+    value: RefMut<'t, T>,
+    choice: Option<choices::LocalWrite<'t, T>>,
+    #[cfg(feature = "dev")]
+    trace: Option<&'t HandlerTrace>,
+}
 
 #[cfg(feature = "dev")]
 use input::HandlerTrace;
@@ -92,20 +95,23 @@ impl<T> Deref for Screen<'_, T> {
     type Target = T;
 
     fn deref(&self) -> &T {
-        &self.0
+        &self.value
     }
 }
 
 impl<T> DerefMut for Screen<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
+        if let Some(choice) = self.choice.take() {
+            choice.remember(&self.value);
+        }
         #[cfg(feature = "dev")]
-        if let Some(trace) = self.1 {
+        if let Some(trace) = self.trace {
             trace
                 .lock()
                 .expect("frame trace")
                 .push(serde_json::json!({"screen_write":crate::names::type_name::<T>()}));
         }
-        &mut self.0
+        &mut self.value
     }
 }
 
@@ -352,6 +358,7 @@ pub struct FrameContext<'a> {
     pub(crate) predicted_events: &'a crate::game::multiplayer::prediction::ScreenEmissions,
     pub(crate) pose_cuts: &'a std::collections::HashSet<crate::Entity>,
     pub(crate) screens: &'a Values,
+    choices: &'a choices::ChoiceDraft,
     pub(crate) requested_pause: &'a std::cell::Cell<Option<bool>>,
     tool_hold: Option<bool>,
     pub(crate) player: crate::Player,
@@ -794,18 +801,18 @@ impl<T: Default + Send + 'static> FrameArgument for Screen<'_, T> {
         _: &EventCursor,
     ) -> Result<Screen<'a, T>> {
         let name = crate::names::type_name::<T>();
-        let value = context.screens[&std::any::TypeId::of::<T>()]
-            .try_borrow_mut()
-            .map_err(|_| {
-                Error::invalid(name, "this frame function already takes this screen value")
-            })?;
-        Ok(Screen(
-            RefMut::map(value, |value| {
+        let kind = std::any::TypeId::of::<T>();
+        let value = context.screens[&kind].try_borrow_mut().map_err(|_| {
+            Error::invalid(name, "this frame function already takes this screen value")
+        })?;
+        Ok(Screen {
+            value: RefMut::map(value, |value| {
                 value.downcast_mut().expect("typed screen value")
             }),
+            choice: context.choices.on_write(context.offered.local),
             #[cfg(feature = "dev")]
-            context.trace,
-        ))
+            trace: context.trace,
+        })
     }
 }
 
@@ -1538,6 +1545,7 @@ impl ViewerScreen {
                 predicted_events: &self.predicted_events,
                 pose_cuts: &self.pending_pose_cuts,
                 screens: &self.values,
+                choices: &draft.choices,
                 requested_pause: &self.submission.requested_pause,
                 tool_hold,
                 requested_scene: &self.submission.requested_scene,
@@ -1625,6 +1633,7 @@ impl ViewerScreen {
 /// queues and the previous values of requests it can replace. On refusal neither the
 /// next callback nor the session sees any part of the attempted request.
 struct CallbackDraft {
+    choices: choices::ChoiceDraft,
     commands: usize,
     replies: usize,
     saves: usize,
@@ -1641,6 +1650,7 @@ struct CallbackDraft {
 impl CallbackDraft {
     fn begin(screen: &mut ViewerScreen) -> Self {
         Self {
+            choices: choices::ChoiceDraft::default(),
             commands: screen.submission.outbox.get_mut().len(),
             replies: screen.submission.replies.get_mut().len(),
             saves: screen.submission.save_requests.get_mut().len(),
@@ -1656,6 +1666,9 @@ impl CallbackDraft {
     }
 
     fn rollback(self, screen: &mut ViewerScreen) {
+        for (kind, before) in self.choices.rollback(&mut screen.input) {
+            drop(screen.values[&kind].replace(before));
+        }
         screen.submission.outbox.get_mut().truncate(self.commands);
         screen.submission.replies.get_mut().truncate(self.replies);
         screen
