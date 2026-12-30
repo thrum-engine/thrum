@@ -37,6 +37,16 @@ pub trait ContentField: Send + Sync + Sized + 'static {
         false
     }
 
+    /// Does this record require the spatial SDK even without a 3D camera?
+    ///
+    /// ```
+    /// use thrum::__derive::ContentField;
+    /// assert!(Option::<thrum::Terrain>::declares_spatial(&mut Vec::new()));
+    /// ```
+    fn declares_spatial(path: &mut Vec<TypeId>) -> bool {
+        Self::declares_water(path)
+    }
+
     ///
     /// ```
     /// use thrum::__derive::{ContentField, ContentInput};

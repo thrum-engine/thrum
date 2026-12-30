@@ -36,7 +36,8 @@ where
     I: IntoIterator<Item = T> + 'static,
 {
     fn collect(self, deals: &mut Vec<Deal>) {
-        let source = self.schedule();
+        let mut source = self.schedule();
+        source.signature.include_data::<T>();
         deals.push(Deal {
             registration: source
                 .identity

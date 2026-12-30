@@ -251,11 +251,12 @@ impl GlyphSpawn {
     fn new<O: Spawn>(source: Invocation<O>, prefab: Option<u128>) -> Self {
         let Invocation {
             name,
-            signature,
+            mut signature,
             stream,
             identity,
             invoke,
         } = source;
+        signature.include_spatial(O::needs_spatial_set());
         let invoke = Invocation {
             name,
             signature,

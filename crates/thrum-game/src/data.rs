@@ -17,6 +17,11 @@ pub(crate) const fn engine_schema(name: &'static str) -> &'static str {
     name
 }
 
+/// Export looks through the type even when the game supplies no values.
+pub(crate) fn needs_spatial_set<T: Data>() -> bool {
+    T::SPATIAL || T::__spatial_content(&mut Vec::new())
+}
+
 /// A value with a deterministic world representation.
 /// ```
 /// use thrum::Data;
@@ -38,7 +43,7 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     #[doc(hidden)]
     const SCHEMA: &'static str;
 
-    /// A declaration that can only be compiled with the 3D simulation.
+    /// A direct field that needs the 3D simulation, before following content IDs.
     /// This capability follows fields independently of the schema and wire layout.
     /// ```
     /// use thrum::Data;
@@ -46,6 +51,17 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     /// ```
     #[doc(hidden)]
     const SPATIAL: bool = false;
+
+    /// Follow content IDs in the declaration, including absent fields. A record
+    /// can lead back to itself, so keep its active path across data fields.
+    /// ```
+    /// use thrum::Data;
+    /// assert!(!u32::__spatial_content(&mut Vec::new()));
+    /// ```
+    #[doc(hidden)]
+    fn __spatial_content(_: &mut Vec<std::any::TypeId>) -> bool {
+        false
+    }
 
     /// Fingerprint of the declaration and the resolved field schemas.
     /// ```
@@ -711,6 +727,10 @@ impl<T: Data> Data for Option<T> {
     const SAVED_WITH_CONTENT_PATHS: u128 = schema_id(Self::SCHEMA, &[T::SAVED_WITH_CONTENT_PATHS]);
     const MAX_ENCODED_BYTES: usize = 1_usize.saturating_add(T::MAX_ENCODED_BYTES);
 
+    fn __spatial_content(path: &mut Vec<std::any::TypeId>) -> bool {
+        T::__spatial_content(path)
+    }
+
     fn same_encoding(&self, other: &Self) -> bool {
         match (self, other) {
             (Some(left), Some(right)) => left.same_encoding(right),
@@ -816,6 +836,10 @@ impl<T: Data, const N: usize> Data for [T; N] {
         schema_id(Self::SCHEMA, &[N as u128, T::SAVED_WITH_CONTENT_PATHS]);
     const MAX_ENCODED_BYTES: usize = N.saturating_mul(T::MAX_ENCODED_BYTES);
 
+    fn __spatial_content(path: &mut Vec<std::any::TypeId>) -> bool {
+        T::__spatial_content(path)
+    }
+
     fn same_encoding(&self, other: &Self) -> bool {
         self.iter()
             .zip(other)
@@ -917,6 +941,10 @@ macro_rules! tuple_data {
             const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::FORMER_SCHEMA_ID,)+]);
             const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::SAVED_ID,)+]);
             const SAVED_WITH_CONTENT_PATHS: u128 = schema_id(Self::SCHEMA, &[$($ty::SAVED_WITH_CONTENT_PATHS,)+]);
+
+            fn __spatial_content(path: &mut Vec<std::any::TypeId>) -> bool {
+                false $(|| $ty::__spatial_content(path))+
+            }
 
             fn same_encoding(&self, other: &Self) -> bool {
                 true $(&& self.$index.same_encoding(&other.$index))+

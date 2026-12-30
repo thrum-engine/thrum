@@ -206,6 +206,7 @@ impl SpawnCallback {
             invoke,
         } = function;
         let mut structural = ParameterList(signature);
+        structural.0.include_spatial(O::needs_spatial_set());
         structural.writer::<crate::rule::access::EntityWrites>("character landing");
         let signature = structural.0;
         let callback = Invocation {

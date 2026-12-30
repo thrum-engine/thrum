@@ -287,6 +287,10 @@ impl<T: Data, const N: usize> Data for List<T, N> {
         schema_id(Self::SCHEMA, &[T::SAVED_WITH_CONTENT_PATHS, N as u128]);
     const MAX_ENCODED_BYTES: usize = 8_usize.saturating_add(T::MAX_ENCODED_BYTES.saturating_mul(N));
 
+    fn __spatial_content(path: &mut Vec<std::any::TypeId>) -> bool {
+        T::__spatial_content(path)
+    }
+
     fn same_encoding(&self, other: &Self) -> bool {
         self.len == other.len
             && self

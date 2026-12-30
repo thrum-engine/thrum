@@ -157,6 +157,10 @@ impl<T: ContentType> Data for Id<T> {
     const SAVED_WITH_CONTENT_PATHS: u128 = Self::SCHEMA_ID;
     const MAX_ENCODED_BYTES: usize = 16;
 
+    fn __spatial_content(path: &mut Vec<TypeId>) -> bool {
+        T::declares_spatial(path)
+    }
+
     fn same_encoding(&self, other: &Self) -> bool {
         self == other
     }
@@ -233,6 +237,7 @@ impl IdDeclaration {
             constant,
             kind: TypeId::of::<T>,
             water: || T::declares_water(&mut Vec::new()),
+            spatial: || T::declares_spatial(&mut Vec::new()),
         }
     }
 
@@ -467,6 +472,7 @@ impl Catalog {
 
 pub(crate) struct Source {
     pub(crate) water: bool,
+    pub(crate) spatial: bool,
     folder: PathBuf,
     #[cfg(all(target_os = "macos", thrum_play, feature = "dev"))]
     trace_records: Option<Arc<BTreeMap<String, String>>>,
@@ -491,6 +497,7 @@ impl Source {
             trace_records: None,
             load: load::<T>,
             water: T::declares_water(&mut Vec::new()),
+            spatial: T::declares_spatial(&mut Vec::new()),
             id: TypeId::of::<T>(),
             name: crate::names::registered::<T>(),
             #[cfg(feature = "multiplayer")]

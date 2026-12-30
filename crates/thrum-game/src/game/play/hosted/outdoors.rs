@@ -268,17 +268,36 @@ mod tests {
 
     #[test]
     fn drawing_a_wood_needs_only_play() {
-        let mut scene = SyntheticScene::grid(1).expect("a scene");
-        let game = Game::new("Wood")
-            .scene(|scene: &mut Scene| {
-                scene.on_enter(|mut level: LevelMut3d<'_>| {
-                    level.load(&Terrain::flat(64), Layer::new("ground"));
-                    level.plant(Plants::of(Model::cone(2, 7)).apart(20));
-                });
-            })
-            .test()
-            .expect("a game");
-        super::prepare(game.published_view(), &mut scene).expect("a wood");
+        use thrum_render::contribution::{FeatureSlot, FeatureTable, RenderFeature, ViewSupport};
+
+        for planted in [false, true] {
+            let mut scene = SyntheticScene::grid(1).expect("a scene");
+            let game = Game::new("Wood")
+                .scene(move |scene: &mut Scene| {
+                    scene.on_enter(move |mut level: LevelMut3d<'_>| {
+                        level.load(&Terrain::flat(64), Layer::new("ground"));
+                        if planted {
+                            level.plant(Plants::of(Model::cone(2, 7)).apart(20));
+                        }
+                    });
+                })
+                .test()
+                .expect("a game");
+            let (_, parts) = super::prepare(game.published_view(), &mut scene).expect("a wood");
+            // Both levels reserve the role. Only the planted one should install a drawer.
+            let mut table = FeatureTable::default();
+            table.push_place(parts.wood);
+            assert_eq!(table.position(FeatureSlot::Woods), Some(0));
+            let feature = table.capabilities();
+            let views = if planted {
+                ViewSupport::Secondary
+            } else {
+                ViewSupport::Primary
+            };
+            assert_eq!(feature.views, views);
+            assert_eq!(feature.shadows.sun(), planted);
+            assert_eq!(feature.shadows.lamp(), planted);
+        }
     }
 
     #[cfg(not(all(feature = "weather", feature = "water")))]

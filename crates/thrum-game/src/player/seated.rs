@@ -38,6 +38,10 @@ impl<T: Data> Data for Seated<T> {
         <[Option<T>; FIRST_SEATS] as Data>::SAVED_WITH_CONTENT_PATHS;
     const MAX_ENCODED_BYTES: usize = <[Option<T>; SEAT_COUNT] as Data>::MAX_ENCODED_BYTES;
 
+    fn __spatial_content(path: &mut Vec<std::any::TypeId>) -> bool {
+        T::__spatial_content(path)
+    }
+
     fn same_encoding(&self, other: &Self) -> bool {
         self.0.same_encoding(&other.0)
     }

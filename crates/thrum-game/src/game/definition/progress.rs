@@ -32,6 +32,7 @@ pub(in crate::game) struct Persisted {
     kind: TypeId,
     /// The save type itself, which `kind` holds for each player in a profile.
     saves: TypeId,
+    spatial: bool,
     name: &'static str,
     initial: InitialValue,
     confirmed: ConfirmedValue,
@@ -80,6 +81,10 @@ pub(in crate::game) fn profiles(persisted: &[Persisted]) -> Vec<profile::Spec> {
 }
 
 impl Persisted {
+    pub(in crate::game) const fn has_spatial_data(&self) -> bool {
+        self.spatial
+    }
+
     pub(in crate::game) const fn kind(&self) -> TypeId {
         self.kind
     }
@@ -107,6 +112,7 @@ impl Persisted {
                 TypeId::of::<PerPlayer<T>>()
             },
             saves: TypeId::of::<T>(),
+            spatial: crate::data::needs_spatial_set::<T>() || T::__needs_spatial_set(),
             name: crate::names::registered::<T>(),
             initial,
             confirmed,

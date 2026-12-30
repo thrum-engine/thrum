@@ -141,6 +141,8 @@ pub(crate) struct Signature(
     pub(crate) Vec<Parameter>,
     pub(crate) Vec<crate::input::command::CommandReader>,
     pub(crate) Vec<crate::data::image::ValueReader>,
+    // The exported SDK must also provide types used outside component columns.
+    bool,
 );
 
 pub(crate) fn character_only(name: &str) -> Error {
@@ -160,6 +162,32 @@ pub(crate) struct LevelWrites;
 pub(crate) struct Level3dWrites;
 
 impl Signature {
+    /// Record a declared type even when the game never supplies a value.
+    pub(crate) fn include_data<T: crate::Data>(&mut self) {
+        self.3 |= crate::data::needs_spatial_set::<T>();
+    }
+
+    pub(crate) fn include_save<T: crate::definition::save::SaveType>(&mut self) {
+        self.3 |= T::__needs_spatial_set();
+    }
+
+    /// Choosing a web SDK does not request the simulation's spatial index.
+    pub(crate) fn has_spatial_data(&self) -> bool {
+        self.3
+            || self
+                .columns()
+                .into_iter()
+                .any(|(column, _)| column.needs_spatial_set())
+    }
+
+    pub(crate) fn include_spatial(&mut self, spatial: bool) {
+        self.3 |= spatial;
+    }
+
+    pub(crate) fn needs_spatial_set(&self) -> bool {
+        self.uses_space3d() || self.has_spatial_data()
+    }
+
     pub(crate) fn edits_entities(&self) -> bool {
         self.has_writer::<EntityWrites>()
     }

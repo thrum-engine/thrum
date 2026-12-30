@@ -79,6 +79,23 @@ impl Slot {
 /// ```
 pub trait SaveType: Clone + std::fmt::Debug + PartialEq + Send + Sync + 'static {
     #[doc(hidden)]
+    /// Direct spatial data in this value or its migrations, before following content IDs.
+    /// ```
+    /// fn spatial<T: thrum::SaveType>() -> bool { T::__SPATIAL }
+    /// ```
+    const __SPATIAL: bool = false;
+
+    #[doc(hidden)]
+    /// Include the records named by this layout and every older layout it can read.
+    /// ```
+    /// #[derive(thrum::Save)] struct Best(u32);
+    /// assert!(!<Best as thrum::SaveType>::__needs_spatial_set());
+    /// ```
+    fn __needs_spatial_set() -> bool {
+        Self::__SPATIAL
+    }
+
+    #[doc(hidden)]
     /// The layout identity written in a slot header.
     /// ```
     /// fn layout<T: thrum::SaveType>() -> u128 { T::LAYOUT }

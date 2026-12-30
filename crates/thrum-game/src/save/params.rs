@@ -93,8 +93,7 @@ unsafe impl<T: SaveType> Param for Restored<'_, T> {
     type Item<'a> = Restored<'a, T>;
 
     fn describe(_: &str, list: &mut ParameterList) {
-        #[cfg(not(feature = "multiplayer"))]
-        let _ = list;
+        list.0.include_save::<T>();
         #[cfg(feature = "multiplayer")]
         list.confirmed_only("Restored");
     }

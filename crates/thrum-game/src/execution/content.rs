@@ -14,6 +14,7 @@ unsafe impl<T: ContentType> Param for Content<'_, T> {
     type Item<'t> = Content<'t, T>;
 
     fn describe(_: &str, list: &mut ParameterList) {
+        list.0.include_spatial(T::declares_spatial(&mut Vec::new()));
         list.content::<T>();
     }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {

@@ -55,11 +55,22 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         },
     );
     let validate = validate.map_or_else(|| quote!(Ok(())), |f| quote!(#f(self)));
-    let (data, [layout, with_paths, former], write, read, check, columns, kept) = codec(input)?;
+    let previous_spatial = from
+        .as_ref()
+        .map(|old| quote!(|| <#old as ::thrum::SaveType>::__SPATIAL));
+    let previous_content = from
+        .as_ref()
+        .map(|old| quote!(|| <#old as ::thrum::SaveType>::__needs_spatial_set()));
+    let (data, [layout, with_paths, former, spatial, content], write, read, check, columns, kept) =
+        codec(input)?;
     Ok(quote! {
         #data
         const _: () = { #previous };
         impl ::thrum::SaveType for #name {
+            const __SPATIAL: bool = #spatial #previous_spatial;
+            fn __needs_spatial_set() -> bool {
+                <Self as ::thrum::SaveType>::__SPATIAL || #content #previous_content
+            }
             const VERSION: u32 = #version;
             const MAX_BYTES: usize = #max;
             const LAYOUT: u128 = #layout;
@@ -91,7 +102,7 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
 
 type Codec = (
     TokenStream,
-    [TokenStream; 3],
+    [TokenStream; 5],
     TokenStream,
     TokenStream,
     TokenStream,
@@ -112,6 +123,8 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
         let mut schemas = Vec::new();
         let mut with_paths = Vec::new();
         let mut former = Vec::new();
+        let mut spatial = Vec::new();
+        let mut content = Vec::new();
         let mut write = TokenStream::new();
         let mut read = Vec::new();
         let mut check = TokenStream::new();
@@ -124,6 +137,8 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
                 schemas.push(quote!(<#ty>::__LAYOUT));
                 with_paths.push(quote!(<#ty>::__LAYOUT_WITH_CONTENT_PATHS));
                 former.push(quote!(<#ty>::__FORMER_LAYOUT));
+                spatial.push(quote!(<#ty>::__SPATIAL));
+                content.push(quote!(<#ty>::__spatial_content(&mut ::std::vec::Vec::new())));
                 write.extend(quote!(self.#member.__write(stringify!(#member), writer)?;));
                 read.push(quote!(<#ty>::__read(stringify!(#member), reader)?));
                 links.extend(quote!(self.#member.__links(&mut family);));
@@ -134,6 +149,10 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
                 schemas.push(quote!(<#ty as ::thrum::Data>::SAVED_ID));
                 with_paths.push(quote!(<#ty as ::thrum::Data>::SAVED_WITH_CONTENT_PATHS));
                 former.push(quote!(<#ty as ::thrum::Data>::FORMER_SCHEMA_ID));
+                spatial.push(quote!(<#ty as ::thrum::Data>::SPATIAL));
+                content.push(
+                    quote!(<#ty as ::thrum::Data>::__spatial_content(&mut ::std::vec::Vec::new())),
+                );
                 write.extend(quote!(::thrum::Data::write(&self.#member, writer);));
                 read.push(
                     quote!(::thrum::__derive::read_save_data::<#ty>(reader, stringify!(#member))?),
@@ -150,6 +169,8 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
                 quote!(::thrum::__derive::schema_id(#shape, &[#(#schemas),*])),
                 quote!(::thrum::__derive::schema_id(#shape, &[#(#with_paths),*])),
                 quote!(::thrum::__derive::schema_id(concat!(module_path!(), "::", stringify!(#name), stringify!(#fields)), &[#(#former),*])),
+                quote!(false #( || #spatial )*),
+                quote!(false #( || #content )*),
             ],
             quote!({ #write Ok(()) }),
             quote!(Ok(#decoded)),
@@ -169,6 +190,10 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
                 quote!(::thrum::__derive::schema_id(#shape, &[#(<#types as ::thrum::Data>::SAVED_ID),*])),
                 quote!(::thrum::__derive::schema_id(#shape, &[#(<#types as ::thrum::Data>::SAVED_WITH_CONTENT_PATHS),*])),
                 quote!(<Self as ::thrum::Data>::FORMER_SCHEMA_ID),
+                quote!(<Self as ::thrum::Data>::SPATIAL),
+                quote!(<Self as ::thrum::Data>::__spatial_content(
+                    &mut ::std::vec::Vec::new()
+                )),
             ],
             quote!({
                 ::thrum::Data::write(self, writer);

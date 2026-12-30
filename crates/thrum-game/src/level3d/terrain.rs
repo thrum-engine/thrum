@@ -580,6 +580,10 @@ impl fmt::Debug for Terrain {
 }
 
 impl ContentField for Terrain {
+    fn declares_spatial(_: &mut Vec<std::any::TypeId>) -> bool {
+        true
+    }
+
     fn decode(input: ContentInput<'_>) -> Result<Self> {
         let shape = ContentShape::Named(&["cell", "heights"]);
         let fields = input.clone().fields("Terrain", shape)?;

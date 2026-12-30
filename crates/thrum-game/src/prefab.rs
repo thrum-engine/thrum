@@ -37,6 +37,14 @@ use crate::{
 pub trait Spawn: SpawnValue + Sized + 'static {}
 
 pub(crate) trait SpawnValue: Send + Sync {
+    /// Export checks a spawn's type before there is an entity to inspect.
+    fn needs_spatial_set() -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn Any;
     fn fill(&self, writer: &mut EntityWriter<'_>)
     -> core::result::Result<(), RegisteredWorldError>;
@@ -73,6 +81,7 @@ macro_rules! bundle {
     ($(($($ty:ident $index:tt),+)),+ $(,)?) => {$(
         impl<$($ty: WritableComponent),+> Spawn for ($($ty,)+) {}
         impl<$($ty: WritableComponent),+> SpawnValue for ($($ty,)+) {
+            fn needs_spatial_set() -> bool { Self::fields_need_spatial_set() }
             fn as_any_mut(&mut self) -> &mut dyn Any { self }
             fn fill(&self, writer: &mut EntityWriter<'_>) -> core::result::Result<(), RegisteredWorldError> {
                 $(add(writer, self.$index.clone())?;)+
@@ -125,6 +134,10 @@ impl<N: Data> Data for Prefab<N> {
     const FORMER_SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[N::FORMER_SCHEMA_ID]);
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[N::SAVED_ID]);
     const SAVED_WITH_CONTENT_PATHS: u128 = schema_id(Self::SCHEMA, &[N::SAVED_WITH_CONTENT_PATHS]);
+
+    fn __spatial_content(path: &mut Vec<TypeId>) -> bool {
+        N::__spatial_content(path)
+    }
 
     fn same_encoding(&self, other: &Self) -> bool {
         self == other
@@ -482,16 +495,23 @@ pub trait Bundle: Fields {}
 impl<T: Spawn + Fields> Bundle for T {}
 
 pub(crate) trait Fields: Send + Sync + 'static {
+    fn fields_need_spatial_set() -> bool;
     const TYPES: &'static [InputType];
     fn fields(&self, add: &mut dyn FnMut(&dyn Field));
     fn field_columns(add: &mut dyn FnMut(Column));
 }
 impl Fields for () {
+    fn fields_need_spatial_set() -> bool {
+        false
+    }
     const TYPES: &'static [InputType] = &[];
     fn fields(&self, _: &mut dyn FnMut(&dyn Field)) {}
     fn field_columns(_: &mut dyn FnMut(Column)) {}
 }
 impl<T: WritableComponent> Fields for T {
+    fn fields_need_spatial_set() -> bool {
+        crate::data::needs_spatial_set::<Self>()
+    }
     const TYPES: &'static [InputType] = &[InputType::of::<T>()];
     fn fields(&self, add: &mut dyn FnMut(&dyn Field)) {
         add(&Stored(self.clone()));
@@ -505,6 +525,7 @@ macro_rules! fields {
         impl<$($ty: WritableComponent),+> NonEmptyFields for ($($ty,)+) {}
         impl<N: NonEmptyFields, $($ty: WritableComponent),+> Supplies<N, ($($ty,)+)> for Required<N, ($($ty,)+)> {}
         impl<$($ty: WritableComponent),+> Fields for ($($ty,)+) {
+            fn fields_need_spatial_set() -> bool { crate::data::needs_spatial_set::<Self>() }
             const TYPES: &'static [InputType] = &[$(InputType::of::<$ty>()),+];
             fn fields(&self, add: &mut dyn FnMut(&dyn Field)) {
                 $(self.$index.fields(add);)+
@@ -949,6 +970,9 @@ impl<N: Fields, I: Fields, A: SpawnEdits, P: 'static> Spawn for PrefabSpawn<N, I
 }
 
 impl<N: Fields, I: Fields, A: SpawnEdits, P: 'static> SpawnValue for PrefabSpawn<N, I, A, P> {
+    fn needs_spatial_set() -> bool {
+        N::fields_need_spatial_set() || I::fields_need_spatial_set() || A::edits_need_spatial_set()
+    }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
@@ -1036,6 +1060,9 @@ pub trait SpawnEdits: Decorations {}
 impl<T: Decorations> SpawnEdits for T {}
 
 pub(crate) trait Decorations: Send + Sync + 'static {
+    fn edits_need_spatial_set() -> bool {
+        false
+    }
     const INPUTS: &'static InputTypes = &InputTypes {
         earlier: None,
         fields: &[],
@@ -1059,6 +1086,9 @@ struct Tweak<T, F> {
 struct OwnChild<S>(S);
 
 impl<P: Decorations, E: Decorations> Decorations for Then<P, E> {
+    fn edits_need_spatial_set() -> bool {
+        P::edits_need_spatial_set() || E::edits_need_spatial_set()
+    }
     const INPUTS: &'static InputTypes = &InputTypes {
         earlier: Some(P::INPUTS),
         fields: E::INPUTS.fields,
@@ -1077,6 +1107,9 @@ impl<P: Decorations, E: Decorations> Decorations for Then<P, E> {
 }
 
 impl<T: Fields> Decorations for Set<T> {
+    fn edits_need_spatial_set() -> bool {
+        T::fields_need_spatial_set()
+    }
     const INPUTS: &'static InputTypes = &InputTypes {
         earlier: None,
         fields: T::TYPES,
@@ -1094,6 +1127,9 @@ impl<T: Fields> Decorations for Set<T> {
 }
 
 impl<T: Component, F: Fn(&mut T) + Send + Sync + 'static> Decorations for Tweak<T, F> {
+    fn edits_need_spatial_set() -> bool {
+        crate::data::needs_spatial_set::<T>()
+    }
     fn patch(&self, builder: &mut dyn SpawnPatches) -> Result {
         builder.tweak(self)
     }
@@ -1126,19 +1162,24 @@ impl<T: Component, F: Fn(&mut T)> FieldTweak for Tweak<T, F> {
 }
 
 impl<S: Spawn> Decorations for OwnChild<S> {
+    fn edits_need_spatial_set() -> bool {
+        S::needs_spatial_set()
+    }
     fn children(&self, add: &mut dyn FnMut(&dyn SpawnValue) -> Result) -> Result {
         add(&self.0)
     }
 }
 
 pub(crate) struct Child {
+    spatial: bool,
     pub(crate) part: Option<Part>,
     pub(crate) spawn: Box<dyn SpawnValue>,
 }
 
 impl Child {
-    fn new(part: Option<Part>, spawn: impl Spawn) -> Self {
+    fn new<S: Spawn>(part: Option<Part>, spawn: S) -> Self {
         Self {
+            spatial: S::needs_spatial_set(),
             part,
             spawn: Box::new(spawn),
         }
@@ -1239,20 +1280,15 @@ pub(crate) struct Authored {
 
 impl Authored {
     #[cfg(not(thrum_flat))]
-    pub(crate) fn uses_column(&self, matches: impl Fn(Column) -> bool) -> bool {
-        let mut found = false;
-        let mut check = |column| found |= matches(column);
-        (self.required)(&mut check);
-        for change in &self.definition.changes {
-            check(match change {
-                Change::Set(field) => field.column(),
-                Change::Tweak(column, _) => *column,
-            });
-        }
-        for child in &self.definition.children {
-            child.spawn.columns(&mut check);
-        }
-        found
+    pub(crate) fn needs_spatial_set(&self) -> bool {
+        let mut required = false;
+        (self.required)(&mut |column| required |= column.needs_spatial_set());
+        required
+            || self.definition.changes.iter().any(|change| match change {
+                Change::Set(field) => field.column().needs_spatial_set(),
+                Change::Tweak(column, _) => column.needs_spatial_set(),
+            })
+            || self.definition.children.iter().any(|child| child.spatial)
     }
 
     pub(crate) fn new<N: Fields>(name: Prefab<N>, definition: PrefabDef) -> Self {

@@ -14,6 +14,7 @@ pub struct IdDeclaration {
     pub(crate) constant: &'static str,
     pub(crate) kind: fn() -> TypeId,
     pub(crate) water: fn() -> bool,
+    pub(crate) spatial: fn() -> bool,
 }
 
 impl IdDeclaration {

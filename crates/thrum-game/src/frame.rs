@@ -640,7 +640,7 @@ impl<T: Data> FrameArgument for Res<'_, T> {
     type Item<'a> = Res<'a, T>;
 
     fn needs(needs: &mut Vec<Need>) {
-        needs.push(Need::of::<T>(NeedKind::Resource));
+        needs.push(Need::data::<T>(NeedKind::Resource));
     }
 
     fn item<'a>(
@@ -664,10 +664,7 @@ impl<T: Data> FrameArgument for Option<Res<'_, T>> {
     type Item<'a> = Option<Res<'a, T>>;
 
     fn needs(needs: &mut Vec<Need>) {
-        needs.push(Need {
-            optional: true,
-            ..Need::of::<T>(NeedKind::Resource)
-        });
+        needs.push(Need::optional::<T>(NeedKind::Resource));
     }
 
     fn item<'a>(
@@ -698,6 +695,10 @@ impl<P: crate::PhaseType> FrameArgument for Option<crate::Phase<'_, P>> {
     type Scratch = crate::execution::phase::PhaseRequests<P>;
     type Item<'a> = Option<crate::Phase<'a, P>>;
 
+    fn needs(needs: &mut Vec<Need>) {
+        needs.push(Need::optional::<P>(NeedKind::Phase));
+    }
+
     fn item<'a>(
         scratch: &'a mut Self::Scratch,
         context: &'a FrameContext<'_>,
@@ -712,7 +713,7 @@ impl<P: crate::PhaseType> FrameArgument for crate::Phase<'_, P> {
     type Item<'a> = crate::Phase<'a, P>;
 
     fn needs(needs: &mut Vec<Need>) {
-        needs.push(Need::of::<P>(NeedKind::Phase));
+        needs.push(Need::data::<P>(NeedKind::Phase));
     }
 
     fn item<'a>(
@@ -729,7 +730,10 @@ impl<T: crate::ContentType> FrameArgument for crate::Content<'_, T> {
     type Item<'a> = crate::Content<'a, T>;
 
     fn needs(needs: &mut Vec<Need>) {
-        needs.push(Need::of::<T>(NeedKind::Content));
+        needs.push(Need {
+            spatial: T::declares_spatial(&mut Vec::new()),
+            ..Need::of::<T>(NeedKind::Content)
+        });
     }
 
     fn item<'a>(
@@ -811,7 +815,7 @@ impl<E: Event> FrameArgument for Events<'_, E> {
     const READS_EVENTS: bool = true;
 
     fn needs(needs: &mut Vec<Need>) {
-        needs.push(Need::of::<E>(NeedKind::Event));
+        needs.push(Need::data::<E>(NeedKind::Event));
     }
 
     fn item<'a>(

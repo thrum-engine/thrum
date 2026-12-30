@@ -11,6 +11,7 @@ use crate::input::bindings::InputContext;
 pub struct Need {
     /// Whether a scene without it is refused.
     pub(crate) optional: bool,
+    pub(crate) spatial: bool,
     pub(crate) kind: NeedKind,
     pub(crate) id: std::any::TypeId,
     pub(crate) name: &'static str,
@@ -37,10 +38,25 @@ pub(crate) enum NeedKind {
 }
 
 impl Need {
+    pub(crate) fn data<T: crate::Data>(kind: NeedKind) -> Self {
+        Self {
+            spatial: crate::data::needs_spatial_set::<T>(),
+            ..Self::of::<T>(kind)
+        }
+    }
+
+    pub(crate) fn optional<T: crate::Data>(kind: NeedKind) -> Self {
+        Self {
+            optional: true,
+            ..Self::data::<T>(kind)
+        }
+    }
+
     pub(crate) fn of<T: ?Sized + 'static>(kind: NeedKind) -> Self {
         Self {
             kind,
             optional: false,
+            spatial: false,
             id: std::any::TypeId::of::<T>(),
             name: crate::names::registered::<T>(),
         }

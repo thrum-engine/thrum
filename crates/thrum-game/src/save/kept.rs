@@ -191,6 +191,22 @@ impl<N> Kept<N> {
 #[expect(private_bounds, reason = "only SDK component bundles can be kept")]
 impl<N: Data + Fields> Kept<N> {
     #[doc(hidden)]
+    /// Whether the kept components need the spatial SDK.
+    /// ```
+    /// assert!(!thrum::Kept::<thrum::Transform2d>::__SPATIAL);
+    /// ```
+    pub const __SPATIAL: bool = N::SPATIAL;
+
+    #[doc(hidden)]
+    /// Content IDs reachable through the kept components.
+    /// ```
+    /// assert!(!thrum::Kept::<thrum::Transform2d>::__spatial_content(&mut Vec::new()));
+    /// ```
+    pub fn __spatial_content(path: &mut Vec<TypeId>) -> bool {
+        N::__spatial_content(path)
+    }
+
+    #[doc(hidden)]
     /// The wire layout of a kept field.
     /// ```
     /// assert_ne!(thrum::Kept::<thrum::Transform2d>::__LAYOUT, 0);

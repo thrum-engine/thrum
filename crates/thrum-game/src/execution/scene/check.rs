@@ -43,8 +43,11 @@ pub(crate) fn rules_and_signatures(scene: &Plan) -> Vec<(&'static str, &Signatur
     all
 }
 
-pub(crate) fn uses_space3d(scene: &Plan) -> bool {
-    signatures(scene).any(Signature::uses_space3d)
+/// Tile callbacks are registered separately and can name types absent from the rules.
+pub(crate) fn needs_spatial_set(scene: &Plan) -> bool {
+    signatures(scene)
+        .chain(scene.tiles.callbacks().map(|spawn| &spawn.invoke.signature))
+        .any(Signature::needs_spatial_set)
 }
 
 pub(crate) fn signatures(scene: &Plan) -> impl Iterator<Item = &Signature> {

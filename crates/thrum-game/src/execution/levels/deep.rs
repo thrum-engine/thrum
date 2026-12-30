@@ -21,7 +21,10 @@ unsafe impl Param for Level3d<'_> {
     type State = Level3dLoan;
     type Item<'t> = Level3d<'t>;
 
-    fn describe(_: &str, _: &mut ParameterList) {}
+    fn describe(_: &str, list: &mut ParameterList) {
+        // Reading the compiled level needs the spatial SDK but no live spatial index.
+        list.0.include_spatial(true);
+    }
     fn read(_: &mut Self::State, _: &ReadContext<'_>) -> Result {
         Ok(())
     }

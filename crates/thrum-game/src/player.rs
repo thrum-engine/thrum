@@ -769,6 +769,10 @@ impl<T: Data + Default> Data for PerPlayer<T> {
     const SAVED_WITH_CONTENT_PATHS: u128 =
         crate::__derive::schema_id(Self::SCHEMA, &[T::SAVED_WITH_CONTENT_PATHS, 2]);
 
+    fn __spatial_content(path: &mut Vec<std::any::TypeId>) -> bool {
+        T::__spatial_content(path)
+    }
+
     fn same_encoding(&self, other: &Self) -> bool {
         let alike = |left: &(Option<Player>, T), right: &(Option<Player>, T)| {
             left.0 == right.0 && left.1.same_encoding(&right.1)

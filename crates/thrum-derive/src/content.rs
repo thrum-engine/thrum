@@ -41,9 +41,13 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
             let members = super::members(&data.fields);
             for member in &members {
                 let field = quote!(#member).to_string();
-                bind.push(quote!(check.field(#field, |check| self.#member.check(check))?;));
-                references
-                    .push(quote!(check.field(#field, |check| self.#member.references(check))?;));
+                // A user field may also have an inherent method called check.
+                bind.push(quote!(check.field(#field, |check| {
+                    ::thrum::__derive::ContentField::check(&mut self.#member, check)
+                })?;));
+                references.push(quote!(check.field(#field, |check| {
+                    ::thrum::__derive::ContentField::references(&self.#member, check)
+                })?;));
             }
             let convert = super::construct(
                 quote!(Self),
@@ -92,7 +96,9 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
                     let pattern = pattern(quote!(Self::#variant_name));
                     let visits = members.iter().zip(&names).map(|(member, name)| {
                         let field = quote!(#member).to_string();
-                        quote!(check.field(#field, |check| #name.#method(check))?;)
+                        quote!(check.field(#field, |check| {
+                            ::thrum::__derive::ContentField::#method(#name, check)
+                        })?;)
                     });
                     quote!(#pattern => check.field(#variant_label, |check| {
                         #(#visits)*
@@ -124,18 +130,26 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
             }
         }
     });
-    Ok(quote! {
-        impl ::thrum::__derive::ContentField for #name {
-            fn declares_water(path: &mut ::std::vec::Vec<::core::any::TypeId>) -> bool {
+    // A record can refer back to itself through an ID or a collection.
+    let declarations = ["declares_water", "declares_spatial"].map(|method| {
+        let method = format_ident!("{method}");
+        let fields = &types;
+        quote! {
+            fn #method(path: &mut ::std::vec::Vec<::core::any::TypeId>) -> bool {
                 let id = ::core::any::TypeId::of::<Self>();
                 if path.contains(&id) {
                     return false;
                 }
                 path.push(id);
-                let found = false #(|| <#types as ::thrum::__derive::ContentField>::declares_water(path))*;
+                let found = false #(|| <#fields as ::thrum::__derive::ContentField>::#method(path))*;
                 path.pop();
                 found
             }
+        }
+    });
+    Ok(quote! {
+        impl ::thrum::__derive::ContentField for #name {
+            #(#declarations)*
 
             fn decode(input: ::thrum::__derive::ContentInput<'_>) -> ::thrum::Result<Self> {
                 #decode

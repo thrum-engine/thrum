@@ -51,36 +51,36 @@ mod tests {
     use super::{PictureOptions, WindowState};
     use crate::prelude::*;
 
-    #[derive(crate::Actions)]
-    struct Walk {
-        #[bind(Keys::WASD, Keys::ARROWS, Pad::LEFT_STICK)]
-        go: Stick,
-        #[bind(Key::Space, Pad::SOUTH)]
-        #[label("Jump, or climb what is in front")]
-        jump: Button,
-        #[bind(Key::Q, Pad::WEST)]
-        #[hold]
-        run: Button,
-        #[bind(Mouse::look(), Pad::RIGHT_STICK)]
-        look: Aim,
-    }
-
-    #[expect(clippy::needless_pass_by_value, reason = "the engine supplies it")]
-    fn walk(input: Inputs<'_, Walk>) {
-        let walk = input.of(Player::FIRST);
-        let _ = (walk.go, walk.jump, walk.run, walk.look);
-    }
-
-    fn ring(mut audio: Audio<'_>, mut camera: Screen<'_, Camera3d>, frame: Frame<'_>) {
-        if frame.seconds() > 1000.0 {
-            audio.play(SoundAsset::new("sounds/bell"));
-            camera.shake(0.1);
-        }
-    }
-
     #[cfg(thrum_ui)]
     #[test]
     fn every_page_has_room_for_its_words_on_every_screen_at_every_size() {
+        #[derive(crate::Actions)]
+        struct Walk {
+            #[bind(Keys::WASD, Keys::ARROWS, Pad::LEFT_STICK)]
+            go: Stick,
+            #[bind(Key::Space, Pad::SOUTH)]
+            #[label("Jump, or climb what is in front")]
+            jump: Button,
+            #[bind(Key::Q, Pad::WEST)]
+            #[hold]
+            run: Button,
+            #[bind(Mouse::look(), Pad::RIGHT_STICK)]
+            look: Aim,
+        }
+
+        #[expect(clippy::needless_pass_by_value, reason = "the engine supplies it")]
+        fn walk(input: Inputs<'_, Walk>) {
+            let walk = input.of(Player::FIRST);
+            let _ = (walk.go, walk.jump, walk.run, walk.look);
+        }
+
+        fn ring(mut audio: Audio<'_>, mut camera: Screen<'_, Camera3d>, frame: Frame<'_>) {
+            if frame.seconds() > 1000.0 {
+                audio.play(SoundAsset::new("sounds/bell"));
+                camera.shake(0.1);
+            }
+        }
+
         let mut game = Game::new("Room")
             .scene(|scene: &mut Scene| {
                 scene.camera(Camera3d::default());

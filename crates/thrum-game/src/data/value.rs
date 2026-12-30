@@ -93,7 +93,7 @@ impl<T: Data> Value for T {
         self.dev_edit(field, value, content)
     }
     fn spatial(&self) -> bool {
-        T::SPATIAL
+        crate::data::needs_spatial_set::<T>()
     }
     fn schema(&self) -> u128 {
         T::SCHEMA_ID

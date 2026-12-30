@@ -31,6 +31,15 @@ pub(in crate::game) struct Captured {
 }
 
 impl Capture {
+    pub(in crate::game) fn needs_spatial_set(&self) -> bool {
+        self.columns.iter().any(Column::needs_spatial_set)
+            || self.reader.signature.needs_spatial_set()
+            || self
+                .condition
+                .as_ref()
+                .is_some_and(|read| read.signature.needs_spatial_set())
+    }
+
     /// What the capture and its condition read.
     pub(in crate::game) fn signatures(&self) -> Vec<crate::rule::access::Signature> {
         let reader = self.reader.signature.clone();
@@ -44,11 +53,12 @@ impl Capture {
     pub(in crate::game) fn new<M, T: SaveType>(capture: impl ReadFunction<M, T>) -> Self {
         let Invocation {
             name,
-            signature,
+            mut signature,
             stream,
             identity,
             invoke: captured,
         } = capture.schedule();
+        signature.include_save::<T>();
         let mut columns = Vec::new();
         T::__kept_columns(&mut columns);
         Self {

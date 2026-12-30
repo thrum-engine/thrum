@@ -223,6 +223,10 @@ impl<T: ContentField> ContentField for Option<T> {
         T::declares_water(path)
     }
 
+    fn declares_spatial(path: &mut Vec<TypeId>) -> bool {
+        T::declares_spatial(path)
+    }
+
     fn sample() -> Option<String> {
         Some(T::sample().map_or("None".into(), |some| format!("Some({some})")))
     }
@@ -241,6 +245,10 @@ impl<T: ContentField> ContentField for Option<T> {
 impl<T: ContentField> ContentField for Vec<T> {
     fn declares_water(path: &mut Vec<TypeId>) -> bool {
         T::declares_water(path)
+    }
+
+    fn declares_spatial(path: &mut Vec<TypeId>) -> bool {
+        T::declares_spatial(path)
     }
 
     fn sample() -> Option<String> {
@@ -266,6 +274,10 @@ impl<T: ContentField, const N: usize> ContentField for [T; N] {
         T::declares_water(path)
     }
 
+    fn declares_spatial(path: &mut Vec<TypeId>) -> bool {
+        T::declares_spatial(path)
+    }
+
     fn sample() -> Option<String> {
         Some(format!("[{}]", vec![T::sample()?; N].join(", ")))
     }
@@ -289,6 +301,10 @@ macro_rules! tuple_fields {
         impl<$($ty: ContentField),+> ContentField for ($($ty,)+) {
             fn declares_water(path: &mut Vec<TypeId>) -> bool {
                 false $(|| $ty::declares_water(path))+
+            }
+
+            fn declares_spatial(path: &mut Vec<TypeId>) -> bool {
+                false $(|| $ty::declares_spatial(path))+
             }
 
             fn sample() -> Option<String> {
@@ -328,6 +344,14 @@ tuple_fields!(
 );
 
 impl<T: ContentType> ContentField for Id<T> {
+    fn declares_water(path: &mut Vec<TypeId>) -> bool {
+        T::declares_water(path)
+    }
+
+    fn declares_spatial(path: &mut Vec<TypeId>) -> bool {
+        T::declares_spatial(path)
+    }
+
     fn decode(input: ContentInput<'_>) -> Result<Self> {
         let name: String = input.parse()?;
         let id = Self::new(&name);
@@ -345,6 +369,10 @@ impl<T: ContentType> ContentField for Id<T> {
 }
 
 impl<N: crate::prefab::Fields + crate::Data> ContentField for crate::Prefab<N> {
+    fn declares_spatial(path: &mut Vec<TypeId>) -> bool {
+        N::SPATIAL || N::__spatial_content(path)
+    }
+
     fn decode(input: ContentInput<'_>) -> Result<Self> {
         let name: String = input.parse()?;
         let names = input
@@ -370,6 +398,10 @@ impl ContentField for Tilemap {
 impl<T: ContentField, const N: usize> ContentField for crate::List<T, N> {
     fn declares_water(path: &mut Vec<TypeId>) -> bool {
         T::declares_water(path)
+    }
+
+    fn declares_spatial(path: &mut Vec<TypeId>) -> bool {
+        T::declares_spatial(path)
     }
 
     fn sample() -> Option<String> {

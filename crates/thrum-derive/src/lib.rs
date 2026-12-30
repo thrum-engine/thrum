@@ -981,6 +981,9 @@ fn expand_data(input: &DeriveInput, marker: Option<&str>) -> syn::Result<Tokens>
                 #(let size = #variant_sizes; if size > largest { largest = size; })*
                 largest.saturating_add(#tag)
             };
+            fn __spatial_content(path: &mut ::std::vec::Vec<::core::any::TypeId>) -> bool {
+                false #(|| <#field_types as ::thrum::Data>::__spatial_content(path))*
+            }
             fn same_encoding(&self, other: &Self) -> bool {
                 #same_encoding
             }

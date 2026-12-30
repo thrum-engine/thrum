@@ -14,6 +14,7 @@ use std::{any::TypeId, sync::Arc};
 pub(in crate::game) struct Continue {
     slot: Slot,
     decoder: Decoder,
+    spatial: bool,
     columns: Vec<Column>,
     pub(in crate::game) selector: Option<Selector>,
 }
@@ -25,9 +26,14 @@ impl Continue {
         Self {
             slot,
             decoder: Decoder::of::<T>(),
+            spatial: T::__needs_spatial_set() || columns.iter().any(Column::needs_spatial_set),
             columns,
             selector: None,
         }
+    }
+
+    pub(in crate::game) const fn needs_spatial_set(&self) -> bool {
+        self.spatial
     }
 
     pub(in crate::game) fn select<T, S, F>(slot: Slot, function: F) -> Self

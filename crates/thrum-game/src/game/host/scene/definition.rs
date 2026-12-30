@@ -12,6 +12,8 @@ use std::any::TypeId;
 #[derive(Default)]
 pub(crate) struct Definition {
     pub(crate) plan: Plan,
+    /// Types carried by a scene or its phases can require the spatial SDK even in a 2D game.
+    pub(super) spatial_data: bool,
     /// How people at one machine share the picture, if the scene says.
     pub(crate) split: Option<crate::Split>,
     pub(crate) frames: Vec<FrameCallback>,
@@ -48,13 +50,14 @@ impl Definition {
 
     pub(crate) fn needs_spatial(&self) -> bool {
         self.is_3d()
+            || self.spatial_data
             || !self.models.is_empty()
             || self
                 .frames
                 .iter()
                 .flat_map(|frame| &frame.needs)
-                .any(|need| need.kind == NeedKind::Deep)
-            || check::uses_space3d(&self.plan)
+                .any(|need| need.spatial || need.kind == NeedKind::Deep)
+            || check::needs_spatial_set(&self.plan)
     }
 
     pub(crate) fn declares_weather(&self, shared: &[ValueRef]) -> bool {

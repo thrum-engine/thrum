@@ -274,6 +274,7 @@ unsafe impl<T: Command> Param for Commands<'_, T> {
     type Item<'a> = Commands<'a, T>;
 
     fn describe(name: &str, list: &mut ParameterList) {
+        list.0.include_data::<T>();
         list.writer::<CommandRead<T>>(name);
         list.0.2.push(crate::data::image::ValueReader::of::<T>(
             crate::data::image::ValueKind::Command,
@@ -331,6 +332,7 @@ unsafe impl<T: Data> Param for Offers<'_, T> {
     type State = OfferScratch<T>;
     type Item<'a> = Offers<'a, T>;
     fn describe(name: &str, list: &mut ParameterList) {
+        list.0.include_data::<T>();
         list.writer::<OfferBook>(name);
         list.0.2.push(crate::data::image::ValueReader::of::<T>(
             crate::data::image::ValueKind::Offer,

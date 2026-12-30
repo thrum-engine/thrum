@@ -25,7 +25,7 @@ impl<T: Data> FrameArgument for MyOffer<'_, T> {
     type Scratch = ();
     type Item<'a> = MyOffer<'a, T>;
     fn needs(needs: &mut Vec<crate::frame::Need>) {
-        needs.push(crate::frame::Need::of::<T>(crate::frame::NeedKind::Offer));
+        needs.push(crate::frame::Need::data::<T>(crate::frame::NeedKind::Offer));
     }
 
     fn item<'a>(

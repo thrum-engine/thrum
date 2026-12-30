@@ -595,6 +595,13 @@ impl<S: SceneType> Scene<S> {
                 .bind_files(labels, scenery, &mut self.definition.models);
         }
         self.definition.plan.complete_steps()?;
+        self.definition.spatial_data = crate::data::needs_spatial_set::<S>()
+            || self
+                .definition
+                .plan
+                .phase_values
+                .iter()
+                .any(|value| value.spatial());
         let names = SceneNames {
             id: TypeId::of::<S>(),
             schema: S::SCHEMA_ID,

@@ -50,7 +50,7 @@ pub struct Column {
     pub(crate) name: &'static str,
     pub(crate) keep: fn(&Bindings, &WorldRead<'_>, Handle) -> Option<crate::data::value::ValueRef>,
     pub(crate) stage: fn(usize) -> Box<dyn StagedColumn>,
-    pub(crate) spatial: bool,
+    spatial: fn() -> bool,
     pub(crate) schema_name: &'static str,
     schema: fn(crate::ids::Epoch) -> ComponentSchemaId,
     #[cfg(feature = "dev")]
@@ -65,6 +65,10 @@ pub struct Column {
 }
 
 impl Column {
+    pub(crate) fn needs_spatial_set(&self) -> bool {
+        (self.spatial)()
+    }
+
     pub(crate) fn schema_id(self, epoch: crate::ids::Epoch) -> u128 {
         (self.schema)(epoch).0
     }
@@ -107,7 +111,7 @@ impl Column {
                 crate::data::value::check_value(&next)?;
                 Ok(std::sync::Arc::new(next))
             },
-            spatial: T::SPATIAL,
+            spatial: crate::data::needs_spatial_set::<T>,
             schema_name: T::SCHEMA,
             schema: |epoch| {
                 ComponentSchemaId(match epoch {

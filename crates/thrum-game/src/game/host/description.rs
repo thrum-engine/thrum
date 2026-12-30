@@ -408,14 +408,14 @@ impl Description {
         let scenes = || self.scenes.iter().flatten().map(|(_, scene)| scene);
         let weather = scenes().any(|scene| scene.declares_weather(&self.resources));
         #[cfg(not(thrum_flat))]
+        let ids = crate::library::ids(self.library_set);
+        #[cfg(not(thrum_flat))]
         let water = self
             .rules_module
             .and_then(|rules| rules.water)
             .unwrap_or_else(|| scenes().any(Definition::can_edit_level))
             || self.content.iter().any(|source| source.water)
-            || crate::library::ids(self.library_set)
-                .iter()
-                .any(|id| (id.water)());
+            || ids.iter().any(|id| (id.water)());
         #[cfg(not(thrum_flat))]
         let water = water
             || scenes()
@@ -425,7 +425,10 @@ impl Description {
         let water = false;
         let spatial = water || weather || scenes().any(Definition::needs_spatial);
         #[cfg(not(thrum_flat))]
-        let spatial = spatial || self.spatial_values();
+        let spatial = spatial
+            || self.spatial_values()
+            || self.content.iter().any(|source| source.spatial)
+            || ids.iter().any(|id| (id.spatial)());
         PageNeeds {
             spatial,
             weather,
@@ -435,21 +438,28 @@ impl Description {
 
     #[cfg(not(thrum_flat))]
     fn spatial_values(&self) -> bool {
-        let column = |c: Column| c.spatial;
+        #[cfg(feature = "multiplayer")]
+        if self
+            .lobby_checkpoint
+            .as_ref()
+            .is_some_and(multiplayer::lobby::Continue::needs_spatial_set)
+        {
+            return true;
+        }
         let resource = |v: &ValueRef| v.spatial();
-        self.columns.iter().copied().any(column)
+        self.columns.iter().any(Column::needs_spatial_set)
             || self.resources.iter().any(resource)
-            || self.prefabs.iter().any(|prefab| prefab.uses_column(column))
+            || self.persisted.iter().any(save::Persisted::has_spatial_data)
+            || self.captures.iter().any(save::Capture::needs_spatial_set)
+            || self.prefabs.iter().any(Authored::needs_spatial_set)
             || self.scenes.iter().flatten().any(|(_, scene)| {
                 !scene.plan.files.is_empty()
                     || scene.plan.resources.iter().any(resource)
                     || scene
                         .frames
                         .iter()
-                        .flat_map(|frame| frame.columns.iter().copied())
-                        .any(column)
-                    || crate::execution::scene::check::signatures(&scene.plan)
-                        .any(|rule| rule.columns().into_iter().any(|(c, _)| column(c)))
+                        .flat_map(|frame| frame.columns.iter())
+                        .any(Column::needs_spatial_set)
             })
     }
 

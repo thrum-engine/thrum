@@ -55,6 +55,7 @@ impl ParameterList {
     }
 
     pub(crate) fn resource<T: Data>(&mut self, name: &str, write: bool) {
+        self.0.include_data::<T>();
         self.0.0.push(Parameter::Exclusive(
             name.to_owned(),
             Exclusive {
@@ -90,6 +91,7 @@ impl ParameterList {
     }
 
     pub(crate) fn event_writer<E: Event>(&mut self, name: &str) {
+        self.0.include_data::<E>();
         self.exclusive_writer::<E>(name, Kind::EventWriter);
     }
 
@@ -847,6 +849,7 @@ unsafe impl<E: Event> Param for Events<'_, E> {
     fn describe(name: &str, list: &mut ParameterList) {
         #[cfg(feature = "multiplayer")]
         list.confirmed_only("Events");
+        list.0.include_data::<E>();
         list.0.0.push(Parameter::Events(
             name.to_owned(),
             TypeId::of::<E>(),

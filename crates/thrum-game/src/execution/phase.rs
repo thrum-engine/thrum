@@ -368,8 +368,10 @@ impl<P: PhaseType> ReadOnly for Phase<'_, P> {}
 unsafe impl<P: PhaseType> Param for Option<Phase<'_, P>> {
     type State = PhaseRequests<P>;
     type Item<'t> = Option<Phase<'t, P>>;
-    // A scene without the phase has nothing to answer for, so there is nothing to declare.
-    fn describe(_: &str, _: &mut ParameterList) {}
+    // The page still needs the type when the scene has no phase.
+    fn describe(_: &str, list: &mut ParameterList) {
+        list.0.include_data::<P>();
+    }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
         phase_read(state, context);
         Ok(())
