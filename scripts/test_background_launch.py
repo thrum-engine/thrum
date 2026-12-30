@@ -2,7 +2,7 @@
 """CPU tests for the shared virtual display: scripts/background_launch.py leases, scripts/display_host.py
 and the helper in scripts/virtual_display.m. No test creates a display: the host's display child, its
 display-list query, the boot time and the ColorSync reading are replaced by fakes, each test has a state
-folder of its own, and the real helper creates none."""
+folder of its own, and the lease helper simulates its display-sleep assertion."""
 
 import atexit
 from contextlib import ExitStack, redirect_stderr
@@ -239,14 +239,39 @@ _HELPER = {}
 COMPILED = "TEST_COMPILED_HELPER"
 
 
+# Exercise the real watchdog with the display and its power assertion both simulated.
+# The separate policy test builds the production helper and asks only for its policy.
+LEASE_FIXTURE = """
+#import <IOKit/pwr_mgt/IOPMLib.h>
+static IOReturn simulate_assertion(CFStringRef type, IOPMAssertionLevel level, CFStringRef name,
+                                   IOPMAssertionID *assertion) {
+    if (!CFEqual(type, kIOPMAssertionTypeNoDisplaySleep) || level != kIOPMAssertionLevelOn ||
+        !CFEqual(name, CFSTR("Thrum shared display lease"))) abort();
+    *assertion = 1;
+    return kIOReturnSuccess;
+}
+#define IOPMAssertionCreateWithName simulate_assertion
+#import "virtual_display.m"
+"""
+
+
 def helper_binary():
-    """The real helper, compiled once. It creates no display."""
-    if COMPILED in os.environ:
-        return Path(os.environ[COMPILED])
+    """Check both the suite's helper and any helper handed to a worker before its first lease."""
     if "binary" not in _HELPER:
-        directory = tempfile.mkdtemp(prefix="wp10-helper-")
-        atexit.register(shutil.rmtree, directory, True)
-        _HELPER["binary"] = background_launch._compile_helper(directory)
+        if COMPILED in os.environ:
+            binary = Path(os.environ[COMPILED])
+        else:
+            directory = tempfile.mkdtemp(prefix="wp10-helper-")
+            atexit.register(shutil.rmtree, directory, True)
+            binary = Path(directory) / "virtual-display"
+            subprocess.run(["/usr/bin/clang", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Werror",
+                            "-framework", "AppKit", "-framework", "CoreGraphics", "-framework", "ColorSync",
+                            "-iquote", SCRIPTS_DIR, "-x", "objective-c", "-", "-o", binary],
+                           input=LEASE_FIXTURE, text=True, check=True)
+        imports = subprocess.check_output(["/usr/bin/nm", "-u", binary], text=True)
+        if not imports.strip() or "IOPM" in imports:
+            raise RuntimeError("Could not rule out live power-management calls in the test helper")
+        _HELPER["binary"] = binary
     return _HELPER["binary"]
 
 
@@ -2082,6 +2107,11 @@ class SleepAssertionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             binary = background_launch._compile_helper(tmp)
             policy = json.loads(subprocess.check_output([binary, "policy"], text=True))
+            if not drop:
+                # A worker given the real binary must refuse it before trying a lease.
+                with mock.patch.dict(_HELPER, clear=True), mock.patch.dict(os.environ, {COMPILED: str(binary)}):
+                    with self.assertRaisesRegex(RuntimeError, "power-management"):
+                        helper_binary()
         self.assertEqual(policy["sleep_assertion"], not drop)
         source = (SCRIPTS_DIR / "virtual_display.m").read_text()
         self.assertIn('@"sleep_assertion": @(kHoldsSleepAssertion)', source)
