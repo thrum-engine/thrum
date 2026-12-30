@@ -17,7 +17,7 @@ pub(crate) struct Program<S> {
     #[cfg(feature = "dev")]
     pub(crate) layers: crate::ids::layer::LayerNames,
     pub(crate) content: Arc<crate::content::Catalog>,
-    pub(crate) save_decoders: Vec<super::restore::Decoder>,
+    pub(crate) save_decoders: super::restore::Decoders,
     #[cfg(feature = "multiplayer")]
     pub(crate) continue_scene: Option<super::lobby::Selector>,
     #[cfg(feature = "multiplayer")]

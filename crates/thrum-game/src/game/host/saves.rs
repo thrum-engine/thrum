@@ -496,9 +496,13 @@ impl TestGame {
             let bytes = storage
                 .checkpoint(save.slot)
                 .and_then(|()| storage.slot_bytes(save.slot));
-            self.session
-                .saves_mut()
-                .queue_restore(intent.from, intent.target, save, bytes);
+            self.session.saves_mut().queue_restore(
+                intent.from,
+                intent.target,
+                save,
+                &self.definition.program().save_decoders,
+                bytes,
+            );
         } else {
             self.session.controls_mut().inputs.scene = Some(intent.target);
         }
@@ -540,6 +544,7 @@ impl TestGame {
             None,
             Arc::new(scene),
             SaveRequest::for_type::<T>(Slot::AUTO),
+            &self.definition.program().save_decoders,
             Ok(Some(bytes)),
         );
         while self.session.saves().restoring() {

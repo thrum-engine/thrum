@@ -171,8 +171,9 @@ impl Identity {
             self.declaration(setup.name);
             self.data(&setup.schema);
         }
-        self.number(program.save_decoders.len());
-        for decoder in &program.save_decoders {
+        let decoders = program.save_decoders.ordered();
+        self.number(decoders.len());
+        for decoder in decoders {
             self.declaration(decoder.name);
             self.field(&decoder.layout.to_le_bytes());
             self.number(decoder.max);

@@ -4,7 +4,7 @@ use crate::{
     Error, Result, SaveType,
     definition::{
         registration::RuleSource,
-        restore::{Decoder, RestoredValue},
+        restore::{Decoder, Decoders, RestoredValue},
         save::SlotBytes,
     },
     execution::{Invocation, ReadFunction},
@@ -12,8 +12,6 @@ use crate::{
 };
 use std::{any::TypeId, sync::Arc};
 pub(in crate::game) struct Capture {
-    kind: TypeId,
-    name: &'static str,
     reader: Arc<Invocation<Captured>>,
     condition: Option<Arc<Invocation<bool>>>,
     decoder: Decoder,
@@ -62,8 +60,6 @@ impl Capture {
         let mut columns = Vec::new();
         T::__kept_columns(&mut columns);
         Self {
-            kind: TypeId::of::<T>(),
-            name: crate::names::registered::<T>(),
             columns,
             reader: Arc::new(Invocation {
                 name,
@@ -110,7 +106,7 @@ pub(in crate::game) fn check_captures(
     captures: &[Capture],
     module: Option<RuleSource>,
     columns: &mut Vec<Column>,
-) -> Result<Vec<Decoder>> {
+) -> Result<Decoders> {
     fn check<O>(
         callback: &Invocation<O>,
         module: Option<RuleSource>,
@@ -129,16 +125,11 @@ pub(in crate::game) fn check_captures(
         }
         Ok(())
     }
-    let mut decoders = Vec::new();
+    let mut decoders = Decoders::default();
     for capture in captures {
-        if captures
-            .iter()
-            .filter(|other| other.kind == capture.kind)
-            .count()
-            != 1
-        {
+        if !decoders.register(capture.decoder)? {
             return Err(Error::invalid(
-                capture.name,
+                capture.decoder.name,
                 "each save type has exactly one capture",
             ));
         }
@@ -151,7 +142,6 @@ pub(in crate::game) fn check_captures(
                 columns.push(column);
             }
         }
-        decoders.push(capture.decoder);
     }
     Ok(decoders)
 }
@@ -162,7 +152,7 @@ impl Capture {
         self
     }
     pub(in crate::game) fn kind(&self) -> TypeId {
-        self.kind
+        self.decoder.kind()
     }
     pub(in crate::game) fn condition(&self) -> Option<Arc<Invocation<bool>>> {
         self.condition.clone()

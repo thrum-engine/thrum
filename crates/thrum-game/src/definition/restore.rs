@@ -45,6 +45,7 @@ pub(crate) fn initial<T: SaveType + Resource + Default>(
 
 #[derive(Clone, Copy)]
 pub(crate) struct Decoder {
+    kind: TypeId,
     pub(crate) name: &'static str,
     #[cfg(feature = "multiplayer")]
     pub(crate) layout: u128,
@@ -58,8 +59,13 @@ pub(crate) struct Decoder {
 }
 
 impl Decoder {
+    pub(crate) const fn kind(self) -> TypeId {
+        self.kind
+    }
+
     pub(crate) fn of<T: SaveType>() -> Self {
         Self {
+            kind: TypeId::of::<T>(),
             name: registered::<T>(),
             #[cfg(feature = "multiplayer")]
             layout: T::LAYOUT,
@@ -78,5 +84,50 @@ impl Decoder {
                 _ => Err(Error::invalid(type_name::<T>(), "save is unavailable")),
             },
         }
+    }
+}
+
+/// Captures and the lobby describe one ordered set of saves. Live requests
+/// use the Rust type, recordings the published name and matches the index.
+#[derive(Default)]
+pub(crate) struct Decoders(Vec<Decoder>);
+
+impl Decoders {
+    /// A lobby may continue a type already registered by a capture.
+    /// Return whether this call added its position on the wire.
+    pub(crate) fn register(&mut self, decoder: Decoder) -> Result<bool> {
+        if self.for_type(decoder.kind).is_some() {
+            return Ok(false);
+        }
+        let name = crate::names::presented(decoder.name);
+        if self.named(&name).is_some() {
+            return Err(Error::invalid(
+                name,
+                "two save types record with this name. Give the saves distinct names.",
+            ));
+        }
+        self.0.push(decoder);
+        Ok(true)
+    }
+
+    pub(crate) fn for_type(&self, kind: TypeId) -> Option<Decoder> {
+        self.0.iter().find(|entry| entry.kind == kind).copied()
+    }
+
+    pub(crate) fn named(&self, name: &str) -> Option<Decoder> {
+        self.0
+            .iter()
+            .find(|entry| crate::names::presented(entry.name) == name)
+            .copied()
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(crate) fn ordered(&self) -> &[Decoder] {
+        &self.0
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(crate) fn wire(&self) -> impl Iterator<Item = (&'static str, usize)> + '_ {
+        self.0.iter().map(|decoder| (decoder.name, decoder.max))
     }
 }

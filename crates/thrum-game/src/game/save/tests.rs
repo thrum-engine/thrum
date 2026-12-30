@@ -597,3 +597,67 @@ fn failed_successor_keeps_the_last_durable_checkpoint_even_before_poll() {
         bytes(&Checkpoint { wave: 4 })
     );
 }
+
+#[test]
+fn a_typed_restore_cannot_choose_a_different_save_with_the_same_name() -> Result {
+    #[derive(Scene, Default)]
+    struct Gate;
+    #[derive(Resource, Default)]
+    struct Tally(u32);
+    let (first, show_first, first_name) = {
+        #[derive(Save)]
+        struct Pair(u32);
+        fn save_first() -> Pair {
+            Pair(1)
+        }
+        #[expect(
+            clippy::needless_pass_by_value,
+            reason = "rule inputs are passed by value"
+        )]
+        fn read_first(value: Restored<'_, Pair>, mut tally: ResMut<'_, Tally>) {
+            if let Some(point) = value.get() {
+                tally.0 += point.0;
+            }
+        }
+        (save_first, read_first, crate::names::type_name::<Pair>())
+    };
+    let (second, show_second, issued) = {
+        #[derive(Save)]
+        struct Pair(u32);
+        fn save_second() -> Pair {
+            Pair(2)
+        }
+        #[expect(
+            clippy::needless_pass_by_value,
+            reason = "rule inputs are passed by value"
+        )]
+        fn read_second(value: Restored<'_, Pair>, mut tally: ResMut<'_, Tally>) {
+            if let Some(point) = value.get() {
+                tally.0 += point.0 * 10;
+            }
+        }
+        assert_eq!(first_name, crate::names::type_name::<Pair>());
+        (save_second, read_second, Pair)
+    };
+    let base = || Game::new("Snapshots").resource(Tally::default());
+    let enter = move |scene: &mut Scene<Gate>| {
+        scene.accepts::<Gate>();
+        scene.on_enter((show_first, show_second));
+    };
+    let Err(error) = base().save(first).save(second).scene(enter).test() else {
+        panic!("one checkpoint name resolved to two save types");
+    };
+    assert!(error.to_string().contains("Pair"), "{error}");
+
+    let mut other = base().save(first).scene(enter).test()?;
+    other.restore(Gate, issued(7))?;
+    assert_eq!(other.resource::<Tally>()?.0, 0);
+    assert!(
+        matches!(other.save_status(Slot::AUTO), SaveStatus::Failed(reason) if reason.contains("Pair"))
+    );
+
+    let mut game = base().save(second).scene(enter).test()?;
+    game.restore(Gate, issued(7))?;
+    assert_eq!(game.resource::<Tally>()?.0, 70);
+    Ok(())
+}

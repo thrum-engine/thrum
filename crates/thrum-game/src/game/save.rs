@@ -23,7 +23,7 @@ use super::definition::progress::Owner;
 pub(super) use super::definition::progress::profiles;
 pub(super) use super::definition::progress::{Persisted, check_progress};
 mod capture;
-use crate::definition::restore::SaveRequest;
+use crate::definition::restore::{Decoders, SaveRequest};
 use crate::run::assembly::PIECE_BYTES;
 pub(super) use capture::{Capture, Captured, check_captures};
 #[derive(Default)]
@@ -646,10 +646,23 @@ pub(crate) use crate::input::orders::RestorePiece as Piece;
 
 struct Transfer {
     from: Option<Player>,
-    save: SaveRequest,
+    name: String,
+    slot: Slot,
     scene: ValueRef,
     bytes: SlotBytes,
     offset: usize,
+}
+
+impl Transfer {
+    fn piece(&self, end: usize) -> Piece {
+        Piece {
+            name: self.name.clone(),
+            slot: self.slot.name().into(),
+            total: self.bytes.0.len(),
+            offset: self.offset,
+            bytes: self.bytes.0[self.offset..end].to_vec(),
+        }
+    }
 }
 
 pub(super) struct SaveCoordinator {
@@ -696,15 +709,8 @@ impl SaveCoordinator {
             return;
         }
         let total = transfer.bytes.0.len();
-        let offset = transfer.offset;
-        let end = offset.saturating_add(len).min(total);
-        input.restore = Some(Piece {
-            name: crate::names::presented(transfer.save.name).into_owned(),
-            slot: transfer.save.slot.name().into(),
-            total,
-            offset,
-            bytes: transfer.bytes.0[offset..end].to_vec(),
-        });
+        let end = transfer.offset.saturating_add(len).min(total);
+        input.restore = Some(transfer.piece(end));
         if end == total {
             input.scene = Some(Arc::clone(&transfer.scene));
             *restore = None;
@@ -729,8 +735,8 @@ impl SaveCoordinator {
         if actions.len() + 2 > thrum_network::input_batch::MAX_ACTIONS {
             return;
         }
-        let name = restore.save.slot.name();
-        if restore.bytes.0.is_empty() || restore.save.slot.check().is_err() {
+        let name = restore.slot.name();
+        if restore.bytes.0.is_empty() || restore.slot.check().is_err() {
             self.storage
                 .fail(name, "empty checkpoint or invalid slot name");
             self.restore = None;
@@ -762,23 +768,11 @@ impl SaveCoordinator {
         if count == 0 {
             return;
         }
-        let offset = restore.offset;
-        let end = offset + count;
-        let piece = Piece {
-            name: crate::names::presented(restore.save.name).into_owned(),
-            slot: name.into(),
-            total: restore.bytes.0.len(),
-            offset,
-            bytes: restore.bytes.0[offset..end].to_vec(),
-        };
-        let Some(action) = Sample::restore_piece(
-            &piece,
-            piece_budget,
-            program
-                .save_decoders
-                .iter()
-                .map(|decoder| (decoder.name, decoder.max)),
-        ) else {
+        let end = restore.offset + count;
+        let piece = restore.piece(end);
+        let Some(action) =
+            Sample::restore_piece(&piece, piece_budget, program.save_decoders.wire())
+        else {
             self.storage
                 .fail(name, "restore type or piece does not fit a match action");
             self.restore = None;
@@ -798,13 +792,25 @@ impl SaveCoordinator {
         from: Option<Player>,
         scene: ValueRef,
         save: SaveRequest,
+        decoders: &Decoders,
         bytes: Result<Option<SlotBytes>>,
     ) {
         match bytes {
             Ok(Some(bytes)) => {
+                let Some(decoder) = decoders.for_type(save.kind) else {
+                    self.storage.fail(
+                        save.slot.name(),
+                        format!(
+                            "{} has no registered capture",
+                            crate::names::presented(save.name)
+                        ),
+                    );
+                    return;
+                };
                 self.restore = Some(Transfer {
                     from,
-                    save,
+                    name: crate::names::presented(decoder.name).into_owned(),
+                    slot: save.slot,
                     scene,
                     bytes,
                     offset: 0,

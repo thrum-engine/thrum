@@ -644,17 +644,13 @@ impl Program {
             call.candidate.state.restoring = None;
         }
         if let Some(piece) = &authority.inputs.restore {
-            let decoder = self
-                .save_decoders
-                .iter()
-                .find(|decoder| crate::names::presented(decoder.name) == piece.name)
-                .ok_or_else(|| {
-                    Error::invalid(&piece.name, "save type has no registered capture")
-                })?;
+            let decoder = self.save_decoders.named(&piece.name).ok_or_else(|| {
+                Error::invalid(&piece.name, "save type has no registered capture")
+            })?;
             let payload = crate::run::assembly::Assembly::admit(
                 &mut call.candidate.state.restoring,
                 piece,
-                *decoder,
+                decoder,
             )?;
             if let Some(payload) = payload {
                 if authority.inputs.scene.is_none() {

@@ -509,12 +509,7 @@ impl crate::TestGame {
     ) {
         let program = self.definition.program();
         if input.restore.is_none() {
-            input.restore = action.admitted_restore_piece(
-                program
-                    .save_decoders
-                    .iter()
-                    .map(|decoder| (decoder.name, decoder.max)),
-            );
+            input.restore = action.admitted_restore_piece(program.save_decoders.wire());
         }
         if input.scene.is_none()
             && input

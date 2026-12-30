@@ -220,7 +220,7 @@ impl Game {
         #[cfg(feature = "multiplayer")]
         if let Some(checkpoint) = &lobby_checkpoint {
             checkpoint.check(rules_module.map(RulesModule::source))?;
-            checkpoint.register(&mut decoders, &mut columns);
+            checkpoint.register(&mut decoders, &mut columns)?;
         }
 
         let deep = scenes.iter().any(Definition::is_3d);

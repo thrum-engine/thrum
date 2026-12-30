@@ -468,7 +468,7 @@ impl Program {
                 epoch,
                 command_readers,
                 image_readers,
-                save_decoders: Vec::new(),
+                save_decoders: crate::definition::restore::Decoders::default(),
                 #[cfg(feature = "multiplayer")]
                 continue_scene: None,
                 #[cfg(feature = "multiplayer")]

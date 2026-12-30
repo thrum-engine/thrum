@@ -44,6 +44,7 @@ pub(crate) fn read_checkpoint(
     let decoder = authority
         .program
         .save_decoders
+        .ordered()
         .iter()
         .find(|&&decoder| checkpoint.matches(decoder))
         .ok_or_else(missing)?;

@@ -1,6 +1,8 @@
 //! Assemble one ordered restore before admitting it to the live world.
 use crate::{
-    Error, Result, definition::restore::Decoder, input::orders::RestorePiece as Piece,
+    Error, Result,
+    definition::restore::{Decoder, Decoders},
+    input::orders::RestorePiece as Piece,
     save::SlotBytes,
 };
 use std::sync::Arc;
@@ -59,17 +61,13 @@ impl Assembly {
 
     pub(crate) fn read_image(
         reader: &mut thrum_core::profile::StateReader<'_>,
-        decoders: &[Decoder],
+        decoders: &Decoders,
     ) -> std::result::Result<Self, thrum_core::profile::StateDecodeError> {
         use crate::data::image::{read_count, read_index, text};
         use thrum_core::profile::StateDecodeError;
         let name = text(reader)?;
         let slot = text(reader)?;
-        let max = decoders
-            .iter()
-            .find(|entry| crate::names::presented(entry.name) == name)
-            .ok_or(StateDecodeError::Invalid)?
-            .max;
+        let max = decoders.named(name).ok_or(StateDecodeError::Invalid)?.max;
         let total = read_index(reader)?;
         if total > max {
             return Err(StateDecodeError::Limit);

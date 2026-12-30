@@ -5,7 +5,7 @@ use crate::{
     data::value::{Value, ValueRef},
     definition::{
         lobby::{Selector, SetupWire},
-        restore::Decoder,
+        restore::{Decoder, Decoders},
     },
     names::registered,
     rule::access::Column,
@@ -75,15 +75,18 @@ impl Continue {
         )
     }
 
-    pub(in crate::game) fn register(&self, decoders: &mut Vec<Decoder>, columns: &mut Vec<Column>) {
-        if !decoders.iter().any(|known| known.name == self.decoder.name) {
-            decoders.push(self.decoder);
-        }
+    pub(in crate::game) fn register(
+        &self,
+        decoders: &mut Decoders,
+        columns: &mut Vec<Column>,
+    ) -> Result {
+        decoders.register(self.decoder)?;
         for &column in &self.columns {
             if !columns.iter().any(|known| known.key == column.key) {
                 columns.push(column);
             }
         }
+        Ok(())
     }
 
     pub(in crate::game) fn source(&self) -> (Slot, Decoder) {
