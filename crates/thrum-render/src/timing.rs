@@ -768,15 +768,9 @@ impl GpuTimings {
         }
         let counts = max_passes.map(|passes| passes.checked_mul(2).unwrap_or(0));
         let device = capabilities.device();
-        let reservations = if capabilities.adapter().backend == wgpu::Backend::Metal {
-            capabilities
-                .queries
-                .claim::<N>()
-                .ok_or(TimingError::TimestampQuerySetsExhausted)?
-                .map(Some)
-        } else {
-            std::array::from_fn(|_| None)
-        };
+        let reservations = capabilities
+            .reserve_timestamp_sets::<N>()
+            .ok_or(TimingError::TimestampQuerySetsExhausted)?;
         let mut reservations = reservations.into_iter();
         let queries = query_sets::allocate(
             device,
@@ -786,7 +780,7 @@ impl GpuTimings {
                 feature = "creation-counters",
                 any(target_os = "macos", target_os = "ios")
             ))]
-            capabilities.timestamp_probe.as_ref(),
+            capabilities.timestamp_probe(),
         )?;
         let mut capacities = max_passes.into_iter();
         Ok(queries.map(|query| Self {

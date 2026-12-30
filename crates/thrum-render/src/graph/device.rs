@@ -15,7 +15,7 @@ impl FrameGraph {
         }
         #[cfg(feature = "test-support")]
         Self {
-            audit: Some(capabilities.graphs.clone()),
+            audit: Some(capabilities.graph_audit()),
             ..Self::default()
         }
     }

@@ -708,7 +708,7 @@ impl PreparedSynthetic {
             None
         };
         #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-        let copy_heights = capabilities.observe_ray_preparation;
+        let copy_heights = capabilities.observes_ray_preparation();
         #[cfg(not(all(feature = "creation-counters", target_os = "macos")))]
         let copy_heights = false;
         let air_shadow = shadow
@@ -819,7 +819,7 @@ impl PreparedSynthetic {
                 })
             });
         #[cfg(feature = "creation-counters")]
-        let fail_traced_pipeline = traced_forward && capabilities.fail_traced_pipeline;
+        let fail_traced_pipeline = traced_forward && capabilities.rejects_traced_shader();
         #[cfg(not(feature = "creation-counters"))]
         let fail_traced_pipeline = false;
         let translucent = live_materials.translucent();
@@ -1248,13 +1248,14 @@ impl PreparedSynthetic {
             pipeline_error = scope.pop().await.or(pipeline_error);
         }
         #[cfg(feature = "creation-counters")]
-        if (global_illumination.ray_provider)
-            .is_some_and(|provider| capabilities.fails_probes_by.contains(&provider))
+        if global_illumination
+            .ray_provider
+            .is_some_and(|provider| capabilities.rejects_probe_volume(provider))
         {
             return Err(RenderError::RayPreparation);
         }
         #[cfg(feature = "creation-counters")]
-        if traced_forward && capabilities.fail_traced_pipeline_internal {
+        if traced_forward && capabilities.rejects_traced_link() {
             let description = String::from("injected native traced pipeline linkage failure");
             pipeline_error = Some(wgpu::Error::Internal {
                 source: Box::new(std::io::Error::other(description.clone())),

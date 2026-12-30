@@ -264,7 +264,7 @@ impl SceneStructure {
             #[cfg(all(feature = "creation-counters", target_os = "macos"))]
             probe: retained.map_or_else(
                 || {
-                    (capabilities.observe_ray_preparation
+                    (capabilities.observes_ray_preparation()
                         && device.features().contains(wgpu::Features::TIMESTAMP_QUERY))
                     .then(|| RayBuildProbe::new(device))
                 },

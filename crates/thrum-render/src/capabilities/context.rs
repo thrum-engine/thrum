@@ -65,14 +65,14 @@ pub struct DeviceContext {
         feature = "creation-counters",
         any(target_os = "macos", target_os = "ios")
     ))]
-    pub(crate) timestamp_probe: Option<crate::device::timestamp::TimestampProbe>,
+    timestamp_probe: Option<crate::device::timestamp::TimestampProbe>,
     #[cfg(feature = "test-support")]
-    pub(crate) graphs: crate::device::audit::GraphAudit,
+    graphs: crate::device::audit::GraphAudit,
     /// The generation's pipeline creation authority, minted once here and
     /// shared by every clone of this record.
     site: PipelineDevice,
     pool: crate::device::DevicePool,
-    pub(crate) queries: crate::device::queries::QueryBudget,
+    queries: crate::device::queries::QueryBudget,
     generation: u64,
     admitted: crate::device::DeviceCapabilities,
     recipe: Result<Recipe, RecipeError>,
@@ -81,14 +81,20 @@ pub struct DeviceContext {
     ray_failure: Arc<Mutex<RayFailure>>,
     reconstructor: Reconstructor,
     hardware: Vec<HardwareSelection>,
-    #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-    pub(crate) observe_ray_preparation: bool,
     #[cfg(feature = "creation-counters")]
-    pub(crate) fail_traced_pipeline: bool,
-    #[cfg(feature = "creation-counters")]
-    pub(crate) fail_traced_pipeline_internal: bool,
-    #[cfg(feature = "creation-counters")]
-    pub(crate) fails_probes_by: &'static [RayProvider],
+    ray_probe: RayPreparationProbe,
+}
+
+/// A context clone can carry its own preparation experiment. Device users
+/// can observe those choices but cannot change a different clone's setup.
+#[cfg(feature = "creation-counters")]
+#[derive(Clone, Debug, Default)]
+struct RayPreparationProbe {
+    #[cfg(target_os = "macos")]
+    observe: bool,
+    reject_shader: bool,
+    reject_link: bool,
+    reject_providers: &'static [RayProvider],
 }
 
 impl DeviceContext {
@@ -109,6 +115,51 @@ impl DeviceContext {
     #[must_use]
     pub fn surface_graph_compiles(&self) -> crate::device::audit::SurfaceGraphCompiles {
         self.graphs.read()
+    }
+
+    /// Only Metal budgets the number of simultaneous timestamp query sets.
+    /// A world reserves its entire set here, before creating any GPU object.
+    pub(crate) fn reserve_timestamp_sets<const N: usize>(
+        &self,
+    ) -> Option<[Option<crate::device::queries::QuerySlot>; N]> {
+        if self.adapter().backend == wgpu::Backend::Metal {
+            self.queries.claim::<N>().map(|sets| sets.map(Some))
+        } else {
+            Some(std::array::from_fn(|_| None))
+        }
+    }
+
+    #[cfg(all(
+        feature = "creation-counters",
+        any(target_os = "macos", target_os = "ios")
+    ))]
+    pub(crate) fn timestamp_probe(&self) -> Option<&crate::device::timestamp::TimestampProbe> {
+        self.timestamp_probe.as_ref()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn graph_audit(&self) -> crate::device::audit::GraphAudit {
+        self.graphs.clone()
+    }
+
+    #[cfg(all(feature = "creation-counters", target_os = "macos"))]
+    pub(crate) fn observes_ray_preparation(&self) -> bool {
+        self.ray_probe.observe
+    }
+
+    #[cfg(feature = "creation-counters")]
+    pub(crate) fn rejects_traced_shader(&self) -> bool {
+        self.ray_probe.reject_shader
+    }
+
+    #[cfg(feature = "creation-counters")]
+    pub(crate) fn rejects_traced_link(&self) -> bool {
+        self.ray_probe.reject_link
+    }
+
+    #[cfg(feature = "creation-counters")]
+    pub(crate) fn rejects_probe_volume(&self, provider: RayProvider) -> bool {
+        self.ray_probe.reject_providers.contains(&provider)
     }
 
     /// Hardware facts used for portable layout and format selection.
@@ -275,14 +326,8 @@ impl DeviceContext {
             ),
             generation,
             hardware: Vec::new(),
-            #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-            observe_ray_preparation: false,
             #[cfg(feature = "creation-counters")]
-            fail_traced_pipeline: false,
-            #[cfg(feature = "creation-counters")]
-            fail_traced_pipeline_internal: false,
-            #[cfg(feature = "creation-counters")]
-            fails_probes_by: &[],
+            ray_probe: RayPreparationProbe::default(),
         }
     }
 
@@ -410,7 +455,7 @@ impl DeviceContext {
     #[cfg(feature = "creation-counters")]
     #[must_use]
     pub fn with_traced_pipeline_failure(mut self) -> Self {
-        self.fail_traced_pipeline = true;
+        self.ray_probe.reject_shader = true;
         self
     }
 
@@ -418,7 +463,7 @@ impl DeviceContext {
     #[cfg(feature = "creation-counters")]
     #[must_use]
     pub fn with_traced_pipeline_internal_failure(mut self) -> Self {
-        self.fail_traced_pipeline_internal = true;
+        self.ray_probe.reject_link = true;
         self
     }
 
@@ -427,7 +472,7 @@ impl DeviceContext {
     #[cfg(feature = "creation-counters")]
     #[must_use]
     pub fn with_failing_probe_volumes(mut self, providers: &'static [RayProvider]) -> Self {
-        self.fails_probes_by = providers;
+        self.ray_probe.reject_providers = providers;
         self
     }
 
@@ -540,7 +585,7 @@ impl DeviceContext {
     #[cfg(all(feature = "creation-counters", target_os = "macos"))]
     #[must_use]
     pub fn with_ray_preparation_observation(mut self) -> Self {
-        self.observe_ray_preparation = true;
+        self.ray_probe.observe = true;
         self
     }
 
