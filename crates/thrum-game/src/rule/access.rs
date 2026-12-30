@@ -254,7 +254,7 @@ impl Signature {
         self.0.iter().any(|parameter| {
             matches!(
                 parameter,
-                Parameter::Query(..) | Parameter::Family | Parameter::Space | Parameter::Space3d
+                Parameter::Query(..) | Parameter::Family | Parameter::Space
             )
         }) || crate::level::edits(self)
             || crate::run::edits::contains_entities(self)

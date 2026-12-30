@@ -817,6 +817,11 @@ impl Program {
                 registry.follow(column.key);
             }
         }
+        #[cfg(not(thrum_flat))]
+        if scenes.iter().any(|scene| scene.space3d) {
+            registry.follow(Column::of::<crate::Collider3d>().key);
+            registry.follow(Column::of::<Transform3d>().key);
+        }
         Ok(registry)
     }
 
@@ -1917,7 +1922,9 @@ impl Program {
         let space3d = call.candidate.state.environment.space3d;
         if has_roster_edits || space3d || call.candidate.state.environment.space_cell.is_some() {
             let world = call.world.read();
-            call.candidate.list_entities(&world);
+            if has_roster_edits || call.candidate.state.environment.space_cell.is_some() {
+                call.candidate.list_entities(&world);
+            }
             if call.candidate.state.environment.space_cell.is_some() {
                 call.candidate
                     .derived
@@ -1947,7 +1954,6 @@ impl Program {
                     .begin(
                         &world,
                         &call.slot.bindings,
-                        &candidate.entities,
                         &candidate.state.hierarchy.tree,
                         candidate.state.environment.level3d.clone(),
                     );

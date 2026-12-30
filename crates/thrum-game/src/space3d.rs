@@ -21,7 +21,7 @@ use crate::{
         access::{Bindings, Parameter},
         params::{Context, Param, ParameterList, ReadContext, ReadOnly},
     },
-    runtime::{LiveDirectory, Requests},
+    runtime::Requests,
     space::path,
     transform::Transform,
 };
@@ -31,6 +31,7 @@ pub(crate) mod coordinates;
 mod hull;
 mod movement;
 mod query;
+mod standing;
 
 pub use collider::Collider3d;
 pub(crate) use collider::{MAX_PARTS, Part, Solid};
@@ -84,8 +85,11 @@ impl Body {
 }
 
 /// Colliders in spawn order.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 struct Rows {
+    seen: Option<standing::Seen>,
+    visits: usize,
+    rebuilds: usize,
     bodies: Vec<Body>,
     parts: Vec<Part>,
     /// The first collider no query can use, and why.
@@ -94,6 +98,7 @@ struct Rows {
 
 impl Rows {
     fn clear(&mut self) {
+        self.seen = None;
         self.bodies.clear();
         self.parts.clear();
         self.fault = None;
@@ -111,10 +116,22 @@ impl Rows {
     }
 }
 
+#[derive(Default)]
+enum ShapeChange {
+    #[default]
+    None,
+    /// New assignments may put every shape back in the same slot.
+    Reassigned,
+    /// A shape in an existing slot is known to have changed.
+    Replaced,
+}
+
 /// One half of a layer: what blocks a move, or what a move passes through.
 #[derive(Default)]
 struct Shapes {
     index: ColliderIndex,
+    change: ShapeChange,
+    comparisons: usize,
     next: Vec<Collider>,
     /// The body each slot belongs to, by its place in the rows.
     owners: Vec<u32>,
@@ -124,9 +141,11 @@ impl Shapes {
     fn clear(&mut self) {
         self.next.clear();
         self.owners.clear();
+        self.change = ShapeChange::Reassigned;
     }
 
     fn add(&mut self, body: u32, shape: thrum_sim3d::Shape) {
+        self.change = ShapeChange::Reassigned;
         self.next.push(Collider {
             slot: u32::try_from(self.owners.len()).expect("eight parts an entity"),
             shape,
@@ -134,12 +153,34 @@ impl Shapes {
         self.owners.push(body);
     }
 
-    /// Index the shapes added since the last clear, if they differ from those indexed.
+    fn replace(&mut self, index: usize, body: &Body, parts: &[Part]) {
+        let first = self
+            .owners
+            .partition_point(|&owner| (owner as usize) < index);
+        for (slot, part) in self.next[first..first + parts.len()].iter_mut().zip(parts) {
+            let shape = part.placed(body.pose);
+            if slot.shape != shape {
+                slot.shape = shape;
+                self.change = ShapeChange::Replaced;
+            }
+        }
+    }
+
+    /// Keep a solid index untouched when only a sensor moved, and vice versa.
     fn settle(&mut self) -> std::result::Result<bool, BuildError> {
-        if self.index.colliders() == self.next {
-            return Ok(false);
+        match self.change {
+            ShapeChange::None => return Ok(false),
+            ShapeChange::Reassigned => {
+                self.comparisons = self.comparisons.saturating_add(1);
+                if self.index.colliders() == self.next {
+                    self.change = ShapeChange::None;
+                    return Ok(false);
+                }
+            }
+            ShapeChange::Replaced => {}
         }
         self.index.build(&self.next)?;
+        self.change = ShapeChange::None;
         Ok(true)
     }
 
@@ -165,6 +206,29 @@ impl LayerRows {
     fn halves(&self) -> [&Shapes; 2] {
         [&self.solid, &self.sensors]
     }
+
+    fn half(&mut self, sensor: bool) -> &mut Shapes {
+        if sensor {
+            &mut self.sensors
+        } else {
+            &mut self.solid
+        }
+    }
+
+    fn settle(&mut self, rows: &Rows) -> Result<u64> {
+        let mut built = false;
+        for half in [&mut self.solid, &mut self.sensors] {
+            built |= half.settle().map_err(|error| {
+                let (BuildError::SlotOrder(slot)
+                | BuildError::Triangle(slot)
+                | BuildError::InvalidShape(slot, _)) = error;
+                let owner = half.owners[slot as usize] as usize;
+                collider_error(rows.bodies[owner].entity, error.to_string())
+            })?;
+        }
+        self.builds += u64::from(built);
+        Ok(u64::from(built))
+    }
 }
 
 #[derive(Default)]
@@ -178,10 +242,9 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    /// Take new rows, leaving the old ones in their place, and index the layers they change.
-    fn update(&mut self, next: &mut Rows) -> Result {
+    /// Assign new layer slots in spawn order when membership or layout changes.
+    fn rebuild(&mut self) -> Result {
         self.needs_sync = true;
-        std::mem::swap(&mut self.rows, next);
         for layer in self.layers.values_mut() {
             layer.solid.clear();
             layer.sensors.clear();
@@ -190,11 +253,7 @@ impl Snapshot {
         for (index, body) in self.rows.bodies.iter().enumerate() {
             let layer = self.layers.entry(body.layer).or_default();
             layer.compound |= body.parts.len() > 1;
-            let half = if body.sensor {
-                &mut layer.sensors
-            } else {
-                &mut layer.solid
-            };
+            let half = layer.half(body.sensor);
             for part in self.rows.parts(body) {
                 half.add(
                     u32::try_from(index).expect("one row per entity"),
@@ -203,18 +262,29 @@ impl Snapshot {
             }
         }
         for layer in self.layers.values_mut() {
-            let mut built = false;
-            for half in [&mut layer.solid, &mut layer.sensors] {
-                built |= half.settle().map_err(|error| {
-                    let (BuildError::SlotOrder(slot)
-                    | BuildError::Triangle(slot)
-                    | BuildError::InvalidShape(slot, _)) = error;
-                    let owner = half.owners[slot as usize] as usize;
-                    collider_error(self.rows.bodies[owner].entity, error.to_string())
-                })?;
-            }
-            layer.builds += u64::from(built);
-            self.builds += u64::from(built);
+            self.builds += layer.settle(&self.rows)?;
+        }
+        self.needs_sync = false;
+        Ok(())
+    }
+
+    /// The order of bodies and of each half's slots still holds. Replace
+    /// just the moved shapes, then index each affected layer once.
+    fn adjust(&mut self, changed: &[usize], layers: &mut Vec<Layer>) -> Result {
+        self.needs_sync = true;
+        layers.clear();
+        for &index in changed {
+            let body = &self.rows.bodies[index];
+            let layer = self.layers.get_mut(&body.layer).expect("existing layer");
+            let half = layer.half(body.sensor);
+            half.replace(index, body, self.rows.parts(body));
+            layers.push(body.layer);
+        }
+        layers.sort_unstable();
+        layers.dedup();
+        for key in layers {
+            let layer = self.layers.get_mut(key).expect("affected layer");
+            self.builds += layer.settle(&self.rows)?;
         }
         self.needs_sync = false;
         Ok(())
@@ -227,7 +297,7 @@ pub(crate) struct SpaceRows {
     motion: Arc<MotionRows>,
     current: Arc<Snapshot>,
     paths: Arc<path::Paths<Vec3>>,
-    rows: Rows,
+    tracker: standing::Tracker,
 }
 
 #[derive(Clone, Default)]
@@ -290,12 +360,11 @@ impl SpaceRows {
         &mut self,
         world: &WorldRead<'_>,
         bindings: &Bindings,
-        entities: &LiveDirectory,
         tree: &Tree,
         level: level3d::Held,
     ) {
         let motion = reuse(&mut self.motion);
-        collect(world, bindings, entities, tree, &mut motion.start);
+        self.tracker.begin(world, bindings, tree, &mut motion.start);
         motion.births.clear();
         motion.level = level;
     }
@@ -319,37 +388,7 @@ impl SpaceRows {
     }
 
     fn update(&mut self, context: &ReadContext<'_>) -> Result {
-        let world = context.world.expect("space snapshot before rule loans");
-        collect(
-            world,
-            context.bindings,
-            context.entities,
-            &context.candidate.state.hierarchy.tree,
-            &mut self.rows,
-        );
-        if self.current.needs_sync || self.current.rows != self.rows {
-            if let Some((entity, reason)) = self.rows.fault.take() {
-                return Err(collider_error(entity, reason));
-            }
-            reuse(&mut self.current).update(&mut self.rows)?;
-        }
-        Ok(())
-    }
-}
-
-fn collect(
-    world: &WorldRead<'_>,
-    bindings: &Bindings,
-    entities: &[(Entity, Handle)],
-    tree: &Tree,
-    out: &mut Rows,
-) {
-    let columns = SpaceColumns::new(world, bindings, tree);
-    out.clear();
-    for &(entity, handle) in entities {
-        if let Some(body) = columns.body(entity, handle, out) {
-            out.bodies.push(body);
-        }
+        self.tracker.current(context, &mut self.current)
     }
 }
 
