@@ -15,6 +15,7 @@ pub(crate) trait Stage: wgpu::WasmNotSend {
     fn bind(
         &self,
         materials: &crate::draw::bindings::MaterialBindings,
+        site: &thrum_render::runtime::PipelineDevice,
         set: &ResidentSet,
         models: &[InstancedModel],
         shared: &Arc<Shared>,

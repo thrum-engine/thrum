@@ -102,7 +102,7 @@ const STAND: f32 = 10.0 * SPACING;
 const FLAGS: f32 = 13.0 * SPACING;
 
 /// A green card whose right half is cut away, in front of a wall, and a sign that shines orange.
-fn stand() -> ModelWriter {
+pub(super) fn stand() -> ModelWriter {
     let mut model = ModelWriter::default();
     let half = model
         .texture(8, 8, |x, _| [40, 180, 40, if x < 4 { 255 } else { 0 }])

@@ -560,11 +560,11 @@ impl Pipelines {
         draws
     }
     /// Compile what `parts` need now, at the frame boundary that binds them.
-    pub(crate) fn prepare_models(&self, parts: &[ModelPart], tiers: bool) {
+    pub(crate) fn prepare_models(&self, site: &PipelineDevice, parts: &[ModelPart], tiers: bool) {
         let far = self.far.as_ref().filter(|_| tiers);
         for pipelines in std::iter::once(&self.near).chain(far.map(|far| &*far.render)) {
             if let Some(models) = &pipelines.models {
-                models.prepare(parts);
+                models.prepare(site, parts);
             }
         }
     }

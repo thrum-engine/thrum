@@ -609,6 +609,81 @@ fn replacing_a_device_retires_borrowed_models_with_their_resident_set() {
     });
 }
 
+/// A scene can learn a different finish long after the first set drew.
+/// Observe both borrowing a late discovery and discovering it late again.
+pub(super) fn late_cutout(queue: &wgpu::Queue, caps: &thrum_render::capabilities::DeviceContext) {
+    caps.pool().trim(0);
+    let scratch = Scratch::new("late-cutout");
+    let store = cooked(&scratch, |source| {
+        let mut panel = ModelWriter::default();
+        let paint = panel
+            .material(r#"{"pbrMetallicRoughness":{"metallicFactor":0}}"#)
+            .expect("paint");
+        panel.part(
+            Part::panel([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            Some(paint),
+        );
+        panel.write_glb(&source.join("panel.glb")).expect("panel");
+        super::model_materials::stand()
+            .write_glb(&source.join("stand.glb"))
+            .expect("stand");
+    });
+    let visit = |late| {
+        let list = ModelInstances::new(
+            ["panel", "stand"]
+                .map(|name| InstancedModel {
+                    name: name.into(),
+                    clips: Vec::new(),
+                    walks: false,
+                    cloths: Vec::new(),
+                })
+                .into(),
+        );
+        if late {
+            list.keep([0]);
+        }
+        let mut config = CookedConfig::new(store.root().to_path_buf(), Vec::new());
+        config.instances = Some(list.clone());
+        list.show(vec![copy([0.0; 3], OWN, None)]);
+        let mut scene = Models::open(queue, caps, [EXPOSURE, SUN_LUX], config);
+        let before = scene.pipeline_creations();
+        if late {
+            assert_eq!(list.resident().as_deref(), Some([0].as_slice()));
+            list.keep([0, 1]);
+            let started = std::time::Instant::now();
+            while list.resident().as_deref() != Some([0, 1].as_slice()) {
+                assert!(started.elapsed().as_secs() < 30, "{:?}", list.resident());
+                scene.first_picture([0.0; 3], 4.0);
+            }
+        }
+        list.show(vec![ModelInstance {
+            model: 1,
+            key: 2,
+            ..copy([0.0; 3], OWN, None)
+        }]);
+        let card = scene.picture([0.0; 3], 4.0);
+        let leaf = card.at([-0.5, 0.0, 0.0]);
+        let hole = card.at([0.5, 0.6, 0.0]);
+        assert!(leaf[1] > leaf[0] * 1.5, "green card: {leaf:?}");
+        assert!(
+            (hole[0] - hole[1]).abs() < 8.0 && hole[0] > 60.0,
+            "wall behind card: {hole:?}"
+        );
+        (before, scene.pipeline_creations())
+    };
+    let cold = visit(true);
+    let early = visit(false);
+    let late = visit(true);
+    if cfg!(feature = "draw-probe") {
+        assert!(
+            cold.0.zip(cold.1).is_some_and(|(first, last)| last > first),
+            "cold cutout should build a new finish: {cold:?}"
+        );
+        assert_eq!(early.1, Some(0), "the first late finish was published");
+        assert_eq!(late.1, Some(0), "a later bind can borrow that finish");
+    }
+}
+
 #[test]
 fn returning_to_a_scene_reuses_only_submitted_models_on_this_device() {
     let Some(Opened {

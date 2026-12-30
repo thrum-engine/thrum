@@ -210,6 +210,12 @@ struct Pending {
 }
 
 impl Pending {
+    /// A discarded switch keeps its bindings and private pipelines for the retry.
+    fn bind_once(&mut self, pipelines: &draw::Pipelines, config: &CookedConfig) {
+        self.bound
+            .get_or_insert_with(|| Solid::new(pipelines.bind_set(&self.set.set, config)));
+    }
+
     fn refuse_restore(&self) {
         if let Some(attempt) = &self.set.restore {
             attempt.refuse();
@@ -966,7 +972,7 @@ impl CookedAssets {
             self.config.meshes.iter().any(MeshPlacement::shades_detail),
             translucent,
         );
-        let pipelines = draw::Pipelines::new(
+        let mut pipelines = draw::Pipelines::new(
             &staged,
             &mut target,
             indexed_path,
@@ -979,14 +985,11 @@ impl CookedAssets {
         let programs = if !planned_fallback && fallback.is_some() {
             thrum_render::device::PipelineResidency::default()
         } else {
+            pipelines.reuse_models(surface.pool);
             programs
         };
         #[cfg(feature = "draw-probe")]
-        let pipelines = {
-            let mut pipelines = pipelines;
-            pipelines.probe(self.draw_probe.clone());
-            pipelines
-        };
+        pipelines.probe(self.draw_probe.clone());
         let stages = pipelines.uses_mesh_stages();
         let rays = RayDemand::of(surface);
         let reuse = self.live.as_ref().filter(|live| {
@@ -1963,10 +1966,9 @@ impl FeatureEntry for CookedAssets {
                 tentative.recorded = Some(recorded);
             }
             if tentative.swap
-                && pending.bound.is_none()
                 && let Some(pipelines) = &live.pipelines
             {
-                pending.bound = Some(Solid::new(pipelines.bind(&pending.set.set, &self.config)));
+                pending.bind_once(pipelines, &self.config);
             }
         }
         live.tentative = Some(tentative);
@@ -2196,8 +2198,11 @@ impl FeatureEntry for CookedAssets {
             stats.last_frame_copy_bytes = 0;
         }
         if tentative.swap
-            && let Some(pending) = live.pending.take()
+            && let Some(mut pending) = live.pending.take()
         {
+            if let Some(bound) = &mut pending.bound {
+                bound.submit_models();
+            }
             let set = share_device(pending.set.set);
             self.lease.commit_font(font_stamp(&set));
             live.resident_tx.send(Arc::clone(&set)).ok();

@@ -7,7 +7,7 @@ use thrum_render::contribution::SceneSurface;
 use super::scene_group::SceneGroups;
 
 pub(crate) struct MaterialBindings {
-    pub(super) device: wgpu::Device,
+    pub(super) device: thrum_render::runtime::PipelineDevice,
     pub(super) queue: wgpu::Queue,
     pub(super) material_layout: wgpu::BindGroupLayout,
     clock: Clock,
@@ -23,7 +23,7 @@ impl MaterialBindings {
         sampler: wgpu::Sampler,
     ) -> Self {
         Self {
-            device: wgpu::Device::clone(surface.device),
+            device: surface.device.clone(),
             queue: surface.queue.clone(),
             material_layout: surface.material_layout.clone(),
             clock: Clock::new(surface.device),

@@ -248,6 +248,7 @@ impl Stage for Arc<Opened> {
     fn bind(
         &self,
         draw: &MaterialBindings,
+        site: &PipelineDevice,
         set: &ResidentSet,
         models: &[InstancedModel],
         shared: &Arc<Shared>,
@@ -293,7 +294,7 @@ impl Stage for Arc<Opened> {
                 Geometry::Still(_) => &self.still,
                 Geometry::Moving(_) | Geometry::Worn(_) => &self.moving,
             };
-            kind.models.prepare(&shape.wears[0].parts);
+            kind.models.prepare(site, &shape.wears[0].parts);
         }
         self.dress(shapes.iter().flatten().flatten());
         let lent = shapes.iter().map(|[still, moving, _]| {

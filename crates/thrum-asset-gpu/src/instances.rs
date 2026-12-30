@@ -226,9 +226,10 @@ impl ModelInstances {
         &self,
         stage: &dyn Stage,
         materials: &crate::draw::bindings::MaterialBindings,
+        site: &thrum_render::runtime::PipelineDevice,
         set: &ResidentSet,
     ) -> Box<dyn BoundInstances> {
-        stage.bind(materials, set, &self.models, &self.shared)
+        stage.bind(materials, site, set, &self.models, &self.shared)
     }
 
     pub(crate) fn stage(

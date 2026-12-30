@@ -8,6 +8,7 @@ fn the_same_cooked_draw_reuses_its_pipelines_across_scenes() {
     let Some((device, queue, caps)) = super::open() else {
         return;
     };
+    super::model_instances::late_cutout(&queue, &caps);
     let direct = caps.clone().without_indirect_execution();
     for (caps, cold) in [(&caps, 4), (&direct, 3)] {
         caps.pool().trim(0);

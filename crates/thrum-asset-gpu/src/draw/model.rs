@@ -145,13 +145,12 @@ impl Module {
         })
     }
 
-    fn get(&self) -> &wgpu::ShaderModule {
+    fn get(&self, device: &PipelineDevice) -> &wgpu::ShaderModule {
         self.compiled.get_or_init(|| {
-            self.device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some(LABEL),
-                    source: wgpu::ShaderSource::Wgsl(self.source.as_str().into()),
-                })
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(LABEL),
+                source: wgpu::ShaderSource::Wgsl(self.source.as_str().into()),
+            })
         })
     }
 }
@@ -183,14 +182,18 @@ impl ModelView {
         }
     }
 
-    fn pipeline(&self, finish: Finish) -> &thrum_render::runtime::RenderPipeline {
+    fn pipeline(
+        &self,
+        device: &PipelineDevice,
+        finish: Finish,
+    ) -> &thrum_render::runtime::RenderPipeline {
         self.pipelines[finish.index()].get_or_init(|| {
             let constants = [
                 ("scene_two_sided_material", f64::from(finish.two_sided)),
                 ("model_cutout", f64::from(finish.cutout)),
             ];
-            let module = self.module.get();
-            self.module.device.render(&wgpu::RenderPipelineDescriptor {
+            let module = self.module.get(device);
+            device.render(&wgpu::RenderPipelineDescriptor {
                 label: Some(LABEL),
                 layout: Some(&self.surface.layout),
                 vertex: wgpu::VertexState {
@@ -267,10 +270,10 @@ impl MaskedCaster {
         }
     }
 
-    fn pipeline(&self) -> &thrum_render::runtime::RenderPipeline {
+    fn pipeline(&self, device: &PipelineDevice) -> &thrum_render::runtime::RenderPipeline {
         self.pipeline.get_or_init(|| {
-            let module = self.module.get();
-            self.module.device.render(&wgpu::RenderPipelineDescriptor {
+            let module = self.module.get(device);
+            device.render(&wgpu::RenderPipelineDescriptor {
                 label: Some("cooked model casters"),
                 layout: Some(&self.layout),
                 vertex: wgpu::VertexState {
@@ -399,14 +402,14 @@ impl ModelPipelines {
     }
 
     /// Compile what `parts` need now, at the frame boundary that binds them.
-    pub(crate) fn prepare(&self, parts: &[ModelPart]) {
+    pub(crate) fn prepare(&self, site: &PipelineDevice, parts: &[ModelPart]) {
         let views = std::iter::once(&self.main)
             .chain(&self.dry)
             .chain(&self.receiver)
             .chain(&self.secondary);
         for view in views {
             for part in parts {
-                view.pipeline(part.finish);
+                view.pipeline(site, part.finish);
             }
         }
         if parts.iter().any(|part| part.finish.cutout) {
@@ -415,7 +418,7 @@ impl ModelPipelines {
                 .iter()
                 .chain(self.secondary_shadows.iter().flatten())
             {
-                caster.pipeline();
+                caster.pipeline(site);
             }
         }
     }
@@ -497,11 +500,11 @@ impl ModelPass<'_> {
 
     pub(crate) fn bind(self, part: &ModelPart, pass: &mut wgpu::RenderPass<'_>) {
         let (pipeline, group) = match self {
-            Self::Forward(view) => (view.pipeline(part.finish), Some(2)),
+            Self::Forward(view) => (view.pipeline(&view.module.device, part.finish), Some(2)),
             Self::Caster {
                 masked: Some(masked),
                 ..
-            } if part.finish.cutout => (masked.pipeline(), Some(masked.group)),
+            } if part.finish.cutout => (masked.pipeline(&masked.module.device), Some(masked.group)),
             Self::Caster { solid, .. } => (solid, None),
         };
         pass.set_pipeline(pipeline);

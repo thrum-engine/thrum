@@ -4,6 +4,8 @@ use thrum_render::binding;
 use thrum_render::contribution::{
     CasterTargets, ContributionFrame, SceneSurface, SecondaryShadowCascade, ShadowBounds,
 };
+use thrum_render::device::{DevicePool, PipelineResidency};
+use thrum_render::runtime::PipelineDevice;
 
 use std::cell::{Cell, RefCell};
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,6 +39,7 @@ pub(crate) struct Pipelines {
     #[cfg(feature = "draw-probe")]
     probe: Option<crate::draw_probe::Probe>,
     materials: MaterialBindings,
+    model_pool: Option<DevicePool>,
     mesh: MeshPipelines,
     /// Built only when the configuration places a model that wears its own materials.
     models: Option<Box<ModelPipelines>>,
@@ -72,6 +75,8 @@ pub(crate) struct Pipelines {
 
 /// Per-set GPU bindings, rebuilt whenever the set or the surface changes.
 pub(crate) struct Bound {
+    /// Finishes first needed here travel with the set, including across a discarded switch.
+    programs: PipelineResidency,
     pub(crate) skins: Vec<crate::skin::draw::Instance>,
     pub(crate) instances: Option<Box<dyn crate::instances::stage::BoundInstances>>,
     meshes: Vec<BoundMesh>,
@@ -101,6 +106,11 @@ pub(crate) struct Bound {
 }
 
 impl Bound {
+    /// Lend the set's new finishes only after the switch actually submitted.
+    pub(crate) fn submit_models(&mut self) {
+        self.programs.submitted();
+    }
+
     pub(crate) fn ray_instances(
         &self,
         instances: &mut thrum_render::contribution::RayInstances<'_>,
@@ -734,6 +744,7 @@ impl Pipelines {
             #[cfg(feature = "draw-probe")]
             probe: None,
             mesh,
+            model_pool: None,
             models: config
                 .meshes
                 .iter()
@@ -889,12 +900,45 @@ impl Pipelines {
         ]
     }
 
+    /// Only a validated preparation can share its lazily compiled model variants.
+    pub(crate) fn reuse_models(&mut self, pool: &DevicePool) {
+        if self.models.is_some() || self.skin.is_some() || self.instances.is_some() {
+            self.model_pool = Some(pool.clone());
+        }
+    }
+
+    /// The surface's preparation may already have submitted. Record the finishes
+    /// discovered by this publication separately from the scene and other cameras.
+    pub(crate) fn bind_set(&self, set: &ResidentSet, config: &crate::CookedConfig) -> Bound {
+        let Some(pool) = &self.model_pool else {
+            return self.bind(set, config);
+        };
+        let (site, programs) = self.materials.device.prepare_pipelines(pool);
+        self.bind_using(set, config, &site, programs)
+    }
+
+    /// The installed set keeps the surface preparation for a rebuild or another camera.
+    pub(crate) fn bind(&self, set: &ResidentSet, config: &crate::CookedConfig) -> Bound {
+        self.bind_using(
+            set,
+            config,
+            &self.materials.device,
+            PipelineResidency::default(),
+        )
+    }
+
     /// Bind a resident set's resources for this surface.
     #[expect(
         clippy::too_many_lines,
         reason = "binds all resident mesh, foliage, impostor, skin and volume views in one pass"
     )]
-    pub(crate) fn bind(&self, set: &ResidentSet, config: &crate::CookedConfig) -> Bound {
+    fn bind_using(
+        &self,
+        set: &ResidentSet,
+        config: &crate::CookedConfig,
+        site: &PipelineDevice,
+        programs: PipelineResidency,
+    ) -> Bound {
         let placements = &config.meshes;
         let volume = config.volume.as_ref();
         let lods = &config.mesh_lods;
@@ -951,7 +995,7 @@ impl Pipelines {
                             Some(&self.materials.clock_entry()),
                         );
                         if let Some(models) = &self.models {
-                            models.prepare(&parts);
+                            models.prepare(site, &parts);
                         }
                         let mean = model::reflection_colour(placement, resident);
                         (Look::Model(parts), bytes, mean)
@@ -1156,12 +1200,13 @@ impl Pipelines {
             ..Default::default()
         });
         Bound {
-            skins: self.bind_skins(set, skinned),
+            programs,
+            skins: self.bind_skins(site, set, skinned),
             instances: self
                 .instances
                 .as_ref()
                 .zip(config.instances.as_ref())
-                .map(|(stage, list)| list.bind(stage.as_ref(), &self.materials, set)),
+                .map(|(stage, list)| list.bind(stage.as_ref(), &self.materials, site, set)),
             meshes,
             lods: bound_lods(lods, &slots),
             stitches: bound_stitches(config, &slots),
@@ -1236,6 +1281,7 @@ impl Pipelines {
 
     fn bind_skins(
         &self,
+        site: &PipelineDevice,
         set: &ResidentSet,
         skinned: &[crate::SkinnedPlacement],
     ) -> Vec<crate::skin::draw::Instance> {
@@ -1254,7 +1300,7 @@ impl Pipelines {
                                 &self.materials.material_layout,
                                 None,
                             );
-                            pipelines.prepare_models(&parts, placement.tiers);
+                            pipelines.prepare_models(site, &parts, placement.tiers);
                             Look::Model(parts)
                         }
                         ResidentLook::Named {
