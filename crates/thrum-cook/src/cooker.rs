@@ -360,8 +360,9 @@ enum ModelPart {
 }
 
 impl Job {
-    /// Jobs with one source share a preparation, but for a model's rig and each of its maps.
-    fn preparation(&self) -> (&Path, usize) {
+    /// Only profiles of the same preparation can share the result. A soil folder
+    /// shares its height decode, then prepares its two different maps separately.
+    fn batch(&self) -> (&Path, usize, bool) {
         let part = self.model.as_ref().map(|model| model.part);
         let group = match part {
             None | Some(ModelPart::Geometry) => 0,
@@ -370,7 +371,7 @@ impl Job {
             ) => 1,
             Some(ModelPart::Map(map)) => 2 + map,
         };
-        (&self.source, group)
+        (&self.source, group, self.soil.is_some())
     }
 
     /// The name of the file it is a product of, which its maps' names begin with.
@@ -901,13 +902,26 @@ impl Cooker {
         }
         // Planning emits all profiles of a source together. Cache hits leave
         // that order intact, and only groups with misses need preparation.
-        misses.sort_by(|left, right| left.preparation().cmp(&right.preparation()));
-        let groups: Vec<_> = misses
-            .chunk_by(|a, b| a.preparation() == b.preparation())
-            .collect();
+        misses.sort_by(|left, right| left.batch().cmp(&right.batch()));
+        let groups: Vec<_> = misses.chunk_by(|a, b| a.batch() == b.batch()).collect();
         let outcomes: Vec<_> = groups
             .into_par_iter()
             .map(|jobs| {
+                if jobs[0].soil.is_some() {
+                    // A shared height can feed both alpha and the derived normal.
+                    // Neither the two products nor their errors are interchangeable.
+                    let folder = soil::Folder::default();
+                    let products = jobs
+                        .par_iter()
+                        .map(|job| {
+                            guarded(|| {
+                                let map = self.prepare_soil(job, &folder)?;
+                                self.run(job, &map)
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    return (jobs, None, Vec::new(), Ok(products));
+                }
                 let prepared = guarded(|| self.prepare(&jobs[0]));
                 let animation_report = match &prepared {
                     Ok(PreparedSource::Animation(cooked)) => Some(&cooked.report),
@@ -967,7 +981,11 @@ impl Cooker {
                     .extend(notes.map(|note| (name.to_owned(), note.clone())));
             }
             report.notes.extend(rig_notes);
-            report.texture_preparations += usize::from(jobs[0].kind == ProductKind::Texture);
+            report.texture_preparations += if jobs[0].soil.is_some() {
+                jobs.len()
+            } else {
+                usize::from(jobs[0].kind == ProductKind::Texture)
+            };
             report.volume_preparations += usize::from(jobs[0].kind == ProductKind::Volume);
             for (job, outcome) in jobs.iter().zip(outcomes) {
                 match outcome {
@@ -1518,6 +1536,24 @@ impl Cooker {
             })
     }
 
+    /// A soil's two action keys each cover only the inputs read for that part.
+    /// Verify both sets before they can use the folder's one shared height image.
+    fn prepare_soil(&self, job: &Job, folder: &soil::Folder) -> Result<PreparedSource, CookError> {
+        let part = job.soil.expect("soil batch");
+        let pictures = job
+            .inputs
+            .iter()
+            .map(|(path, hash)| {
+                let bytes = crate::fs::read(self.config.source.join(path))?;
+                if ContentHash::of(&bytes) != *hash {
+                    return Err(CookError::SourceChanged);
+                }
+                Ok((path.as_path(), bytes))
+            })
+            .collect::<Result<Vec<_>, CookError>>()?;
+        folder.cook(part, &pictures).map(PreparedSource::Texture)
+    }
+
     fn prepare(&self, job: &Job) -> Result<PreparedSource, CookError> {
         // The action key names the hashed input bytes; a product cooked from anything else would
         // poison the persistent action cache. Single-file sources are cooked from bytes checked
@@ -1561,20 +1597,6 @@ impl Cooker {
                     import(&|path| mesh::cook(path, model).map(PreparedSource::Mesh))
                 }
             };
-        }
-        if let Some(part) = job.soil {
-            let pictures = job
-                .inputs
-                .iter()
-                .map(|(path, hash)| {
-                    let bytes = crate::fs::read(self.config.source.join(path))?;
-                    if ContentHash::of(&bytes) != *hash {
-                        return Err(changed());
-                    }
-                    Ok((path.as_path(), bytes))
-                })
-                .collect::<Result<Vec<_>, CookError>>()?;
-            return soil::cook(part, &pictures).map(PreparedSource::Texture);
         }
         match job.kind {
             ProductKind::NavTile => Err(CookError::Source(

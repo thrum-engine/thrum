@@ -6,9 +6,11 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
 };
 
 use image::{DynamicImage, RgbaImage, imageops::FilterType};
+use rayon::prelude::*;
 use thrum_asset::ContentHash;
 
 use crate::{
@@ -69,7 +71,12 @@ impl Part {
     /// Its own action for the same sources.
     pub(crate) fn key(self, sources: ContentHash) -> ContentHash {
         let mut hasher = blake3::Hasher::new();
-        hasher.update(b"thrum-cook soil v2");
+        // Before v3 a cold shape could be remembered with the colour bytes.
+        // Colour is always first in the batch and keeps its valid action.
+        hasher.update(match self {
+            Self::Colour => b"thrum-cook soil v2",
+            Self::Shape => b"thrum-cook soil v3",
+        });
         hasher.update(self.suffix().as_bytes());
         hasher.update(sources.as_bytes());
         ContentHash::from_bytes(*hasher.finalize().as_bytes())
@@ -203,54 +210,63 @@ fn raised(height: &RgbaImage) -> RgbaImage {
     })
 }
 
-/// Cook one of a soil's two pictures from the pictures it is made from.
-///
-/// # Errors
-/// Refuses a colour that is missing, two pictures of one kind, or one that cannot be read.
-pub(crate) fn cook(part: Part, pictures: &[(&Path, Vec<u8>)]) -> Result<TextureMips, CookError> {
-    let named = roles(pictures.iter().map(|(path, _)| *path)).map_err(CookError::Source)?;
-    let all: Vec<Role> = named.keys().copied().collect();
-    let read = |role: &Role| {
-        let path = *named.get(role)?;
-        let (_, bytes) = pictures.iter().find(|(known, _)| *known == path)?;
-        let image = image::load_from_memory(bytes);
-        let image = image.map(|image| square(&image));
-        Some(image.map_err(|error| CookError::Source(format!("{}: {error}", path.display()))))
-    };
-    let wanted: Vec<Role> = all
-        .iter()
-        .copied()
-        .filter(|role| part.reads(*role, &all))
-        .collect();
-    // Each is a file to unpack and to make smaller, which takes the most of a soil's time.
-    let read: Vec<_> = std::thread::scope(|scope| {
-        let reading: Vec<_> = wanted
-            .iter()
-            .map(|role| scope.spawn(|| read(role)))
-            .collect();
-        let done = |thread: std::thread::ScopedJoinHandle<'_, _>| match thread.join() {
-            Ok(read) => read,
-            Err(panic) => std::panic::resume_unwind(panic),
+/// Shared only for the two verified jobs of one source folder in this round.
+#[derive(Default)]
+pub(crate) struct Folder {
+    height: OnceLock<Result<Arc<RgbaImage>, String>>,
+}
+impl Folder {
+    /// Cook one of a soil's two pictures from the pictures it is made from.
+    ///
+    /// # Errors
+    /// Refuses a colour that is missing, two pictures of one kind, or one that cannot be read.
+    pub(crate) fn cook(
+        &self,
+        part: Part,
+        pictures: &[(&Path, Vec<u8>)],
+    ) -> Result<TextureMips, CookError> {
+        let named = roles(pictures.iter().map(|(path, _)| *path)).map_err(CookError::Source)?;
+        let all: Vec<Role> = named.keys().copied().collect();
+        let read = |role: &Role| {
+            let path = *named.get(role)?;
+            let (_, bytes) = pictures.iter().find(|(known, _)| *known == path)?;
+            let decode = || {
+                image::load_from_memory(bytes)
+                    .map(|image| Arc::new(square(&image)))
+                    .map_err(|error| format!("{}: {error}", path.display()))
+            };
+            let pixels = if *role == Role::Height {
+                self.height.get_or_init(decode).clone()
+            } else {
+                decode()
+            };
+            Some(pixels.map_err(CookError::Source))
         };
-        reading.into_iter().map(done).collect()
-    });
-    let mut found = BTreeMap::new();
-    for (role, image) in wanted.into_iter().zip(read) {
-        if let Some(image) = image {
-            found.insert(role, image?);
+        let wanted: Vec<Role> = all
+            .iter()
+            .copied()
+            .filter(|role| part.reads(*role, &all))
+            .collect();
+        // Stay on the cooker's bounded pool and check errors in source role order.
+        let read: Vec<_> = wanted.par_iter().map(read).collect();
+        let mut found = BTreeMap::new();
+        for (role, image) in wanted.into_iter().zip(read) {
+            if let Some(image) = image {
+                found.insert(role, image?);
+            }
         }
+        Ok(plain(
+            SIDE,
+            match part {
+                Part::Colour => colour(&found)?,
+                Part::Shape => shape(&found),
+            },
+        ))
     }
-    Ok(plain(
-        SIDE,
-        match part {
-            Part::Colour => colour(&found)?,
-            Part::Shape => shape(&found),
-        },
-    ))
 }
 
 /// The square root of the light in each texel, and its height.
-fn colour(found: &BTreeMap<Role, RgbaImage>) -> Result<Vec<u8>, CookError> {
+fn colour(found: &BTreeMap<Role, Arc<RgbaImage>>) -> Result<Vec<u8>, CookError> {
     let Some(colour) = found.get(&Role::Colour) else {
         let why = "a soil needs a picture of its colour, named as rock_color.png is";
         return Err(CookError::Source(why.into()));
@@ -276,8 +292,8 @@ fn colour(found: &BTreeMap<Role, RgbaImage>) -> Result<Vec<u8>, CookError> {
 }
 
 /// How each texel leans, how rough it is and how open to the sky.
-fn shape(found: &BTreeMap<Role, RgbaImage>) -> Vec<u8> {
-    let image = |role: Role| found.get(&role);
+fn shape(found: &BTreeMap<Role, Arc<RgbaImage>>) -> Vec<u8> {
+    let image = |role: Role| found.get(&role).map(AsRef::as_ref);
     let packed = image(Role::Packed);
     let from_height = image(Role::Height).map(raised);
     let normal = image(Role::Normal)
@@ -310,6 +326,10 @@ fn shape(found: &BTreeMap<Role, RgbaImage>) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cook(part: Part, pictures: &[(&Path, Vec<u8>)]) -> Result<TextureMips, CookError> {
+        Folder::default().cook(part, pictures)
+    }
 
     fn png(pixel: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
         let image = image::RgbImage::from_fn(8, 8, |x, y| image::Rgb(pixel(x, y)));

@@ -789,3 +789,69 @@ fn cook_json_result_tracks_each_cycle() {
     assert_eq!(before.1, after.1);
     assert_eq!(cook("failed"), (Value::Null, second, after));
 }
+
+#[test]
+fn soil_parts_keep_their_own_texels_across_joint_misses_reopens_and_single_edits() {
+    let fixture = Fixture::new();
+    let folder = fixture.source().join("soils/stone");
+    std::fs::create_dir_all(&folder).expect("soil");
+    let draw = |name: &str, pixel: [u8; 4]| {
+        let path = folder.join(name);
+        image::RgbaImage::from_pixel(8, 8, image::Rgba(pixel))
+            .save(&path)
+            .expect("picture");
+        path
+    };
+    draw("color.png", [255, 0, 0, 255]);
+    draw("height.png", [118; 4]);
+    draw("rough.png", [37; 4]);
+    let store = fixture.store();
+    let products = || {
+        let manifest = store
+            .load_manifest(&store.read_head().unwrap().unwrap())
+            .unwrap();
+        ["soils/stone#colour", "soils/stone#shape"].map(|name| {
+            let product = manifest
+                .resolve(name, &[Profile::Portable])
+                .expect("entry")
+                .product;
+            let image = Ktx2::open(store.map(&product).unwrap()).unwrap();
+            let texel: [u8; 4] = image.level_data(&image.levels()[0])[..4]
+                .try_into()
+                .unwrap();
+            (product, texel)
+        })
+    };
+    let cold = Cooker::open(fixture.config()).unwrap().cook_all().unwrap();
+    assert!(cold.failed.is_empty(), "{:?}", cold.failed);
+    let first = products();
+    assert_eq!(first[0].1, [255, 0, 0, 118]);
+    assert_eq!(first[1].1, [128, 128, 37, 255]);
+
+    let mut again = Cooker::open(fixture.config()).unwrap();
+    assert_eq!(again.cook_all().unwrap().cooked, 0);
+    assert_eq!(products(), first);
+    let path = draw("rough.png", [61; 4]);
+    assert_eq!(again.cook_changed(&[path]).unwrap().cooked, 1);
+    let rough = products();
+    assert_eq!(rough[0], first[0]);
+    assert_eq!(rough[1].1, [128, 128, 61, 255]);
+
+    let path = draw("color.png", [0, 255, 0, 255]);
+    assert_eq!(again.cook_changed(&[path]).unwrap().cooked, 1);
+    let green = products();
+    assert_eq!(green[1], rough[1]);
+    assert_eq!(green[0].1, [0, 255, 0, 118]);
+}
+
+#[test]
+fn soil_colour_cannot_mask_an_unreadable_shape_on_a_cold_cook() {
+    let fixture = Fixture::new();
+    let folder = fixture.source().join("soils/stone");
+    std::fs::create_dir_all(&folder).unwrap();
+    demo::write_checker_png(&folder.join("color.png"), 8, [220, 40, 10]).unwrap();
+    std::fs::write(folder.join("roughness.png"), b"broken picture").unwrap();
+    let report = Cooker::open(fixture.config()).unwrap().cook_all().unwrap();
+    assert_eq!(report.failed.len(), 1, "{:?}", report.failed);
+    assert!(format!("{:?}", report.failed).contains("roughness.png"));
+}
