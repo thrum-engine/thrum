@@ -18,7 +18,18 @@ use thrum_core::WorldEpoch;
 
 pub(crate) mod art;
 mod assets;
+pub(in crate::game) mod bindings;
 mod compile;
+mod controls;
+mod diagnostics;
+mod drawing;
+#[cfg(not(thrum_flat))]
+mod figures;
+pub(crate) mod hands;
+#[cfg(feature = "multiplayer")]
+pub(crate) mod lobby;
+mod saves;
+mod settings;
 
 struct Started {
     session: super::session::Opening,
@@ -306,11 +317,13 @@ impl GameDefinition {
         let installed_image = entry_state.initial_image.is_some();
         let mut session = RunSession::new(
             #[cfg(feature = "dev")]
-            self,
+            self.dev_key(),
             entry_state,
         );
         if !session.mode().has_viewer() {
             let game = TestGame {
+                #[cfg(feature = "dev")]
+                tools: crate::dev::Tools::default(),
                 session,
                 definition: Arc::clone(self),
                 screens: super::Screens(None),
@@ -320,6 +333,8 @@ impl GameDefinition {
         }
         let published = super::PublishedPair::new(session.first_publication());
         let mut game = TestGame {
+            #[cfg(feature = "dev")]
+            tools: crate::dev::Tools::default(),
             session,
             definition: Arc::clone(self),
             screens: super::Screens(Some(Box::new(Presentation::new(
@@ -331,11 +346,11 @@ impl GameDefinition {
             )))),
         };
         #[cfg(not(thrum_flat))]
-        game.screens
-            .active_mut()
-            .primary_mut()
-            .figures
-            .know(self.assets(), &self.art());
+        game.screens.active_mut().primary_mut().figures.know(
+            self.assets(),
+            self.art().figures,
+            self.art().cloths,
+        );
         game.screens.active_mut().primary_mut().seats.seating =
             seating::Seating::new(self.players());
         #[cfg(feature = "multiplayer")]

@@ -1,6 +1,6 @@
 //! Sixteen players in one match: what is kept for a seat past the fourth, and what each of them sees.
 use super::super::{Link, Peer, TestMatch};
-use crate::game::multiplayer::{ahead::Cost, tests::fixture_game};
+use crate::game::multiplayer::{guesses::Cost, tests::fixture_game};
 use crate::{Error, TestGame, prelude::*};
 use thrum_network::session::PredictionEvent;
 

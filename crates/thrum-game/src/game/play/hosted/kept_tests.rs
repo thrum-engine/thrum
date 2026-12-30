@@ -404,7 +404,7 @@ fn going_back_leaves_the_slots_and_playing_on_keeps_what_came_later() {
 fn the_ticks_go_on_after_a_saved_change_however_long_the_game_ran() {
     let game = Game::new("Long").scene(|_: &mut Scene| {}).test();
     let hosted =
-        super::LiveHost::new(game.expect("a game"), Assets::default(), None).expect("a host");
+        super::live::LiveHost::new(game.expect("a game"), Assets::default(), None).expect("a host");
     let mut unseen = hosted.unseen([640, 360]).expect("a run");
     let play = |unseen: &mut super::unseen::Unseen, pictures: std::ops::Range<u32>| {
         let before = unseen.tick();

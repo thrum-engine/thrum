@@ -163,7 +163,7 @@ fn a_mark_whose_name_asks_something_is_kept_and_so_is_the_count_of_a_crowd() -> 
 #[test]
 fn nothing_is_kept_without_a_tool() -> Result {
     fn look(space: Space2d<'_>) {
-        assert!(!crate::dev::seen::listens());
+        assert!(!crate::fault::seen::listens());
         let _ = space.nearest(Vec2::ZERO).first();
     }
     let mut game = Game::new("Alone")

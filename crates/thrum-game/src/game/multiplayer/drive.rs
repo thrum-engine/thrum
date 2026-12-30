@@ -206,11 +206,12 @@ pub(super) fn advance_replica(
             .get_mut()
             .clear();
         world.game.session.controls_mut().pending_commands.clear();
+        world.game.discard_link_orders();
         ordered.clear();
     }
-    if let Some(view) = &view
+    let view = view.as_ref().filter(|view| !view.current.failed);
+    if let Some(view) = view
         && view.predicted
-        && !view.current.failed
     {
         view.current.emissions.display(
             &mut world
@@ -232,20 +233,16 @@ pub(super) fn advance_replica(
             .active_mut()
             .primary_mut()
             .predicted_events
-            .reach(
-                view.as_ref()
-                    .filter(|view| !view.current.failed)
-                    .map_or(u64::MAX, |view| {
-                        crate::frame::events::reached(view.tick, 1.0 - view.interpolation)
-                    }),
-            );
+            .reach(view.map_or(u64::MAX, |view| {
+                crate::run::events::reached(view.tick, 1.0 - view.interpolation)
+            }));
         world
             .game
             .screens
             .active_mut()
             .primary_mut()
             .prediction
-            .update(view.as_ref(), corrected);
+            .update(view.map(super::prediction::project), corrected);
     }
     if authored.is_some() {
         world.game.session.controls_mut().sampler.finish();
@@ -297,7 +294,8 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
     #[cfg(feature = "dev")]
     game.session
         .network_mut()
-        .stage_edit(&mut orders, max_orders);
+        .edits
+        .stage(&mut orders, max_orders);
     game.lobby_orders(&mut orders, max_orders);
     if orders.len() < max_orders {
         let replies = game

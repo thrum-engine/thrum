@@ -1,21 +1,5 @@
 //! Whoever watches a play that was sent takes the game over where it ends.
-#[cfg(target_arch = "wasm32")]
-use super::World;
 use super::{DeviceEvent, FrameError, PointerEvent, TestGame};
-
-#[cfg(target_arch = "wasm32")]
-impl World {
-    /// Whether a play that was sent is shown here, for the page to say so.
-    pub(in crate::game::play) fn sent_play(&self) -> Option<&'static str> {
-        let game = self.game.borrow_mut();
-        let shown = if game.watched_to_the_end() {
-            "ended"
-        } else {
-            "shown"
-        };
-        game.watches().then_some(shown)
-    }
-}
 
 pub(super) const ENDS: &str =
     "The play that was sent ends here. Press any key, button or finger to play on from it.";

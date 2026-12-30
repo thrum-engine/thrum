@@ -15,7 +15,7 @@ use thrum_asset_gpu::{
 };
 use thrum_render::{contribution::FeaturePlace, extract::SourceTick, synthetic::SyntheticMesh};
 
-use super::super::{super::hosted_assets::AssetReader, lands, made, meshes::Mesh, props, solids};
+use super::super::{super::hosted_assets::AssetReader, lands, made, meshes::Mesh, pieces, props};
 use crate::{LevelPiece, Model, Pose3d, Transform3d, definition::model::Solid, level3d};
 
 /// The plants that a picture shows.
@@ -150,7 +150,7 @@ fn shape(model: &Model, at: Transform3d) -> PlantShape {
     };
     let pose = Pose3d::sample(at, None, 1.0, false, false);
     let mut shape = PlantShape::default();
-    for part in solids::parts(model, pose, [at.scale.float(); 3]) {
+    for part in pieces::parts(model, pose, [at.scale.float(); 3]) {
         let engines = || &meshes[part.engines_mesh() as usize];
         let mesh = made.as_ref().unwrap_or_else(engines);
         let basis = Mat3::from_cols_array_2d(&part.basis);

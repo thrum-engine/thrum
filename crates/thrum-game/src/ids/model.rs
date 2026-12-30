@@ -79,6 +79,31 @@ impl PartialEq for Name {
 /// definition, including when both use the same Rust types.
 pub(crate) struct Names(std::collections::BTreeMap<u128, &'static str>);
 
+/// Soil names in the catalog order used by terrain materials and their wire labels.
+#[cfg(not(thrum_flat))]
+pub(crate) const SOILS: [&str; 6] = [
+    "thrum/grass",
+    "thrum/rock",
+    "thrum/mud",
+    "thrum/snow",
+    "thrum/sand",
+    "thrum/gravel",
+];
+
+impl Default for Names {
+    fn default() -> Self {
+        let mut names = Self::empty();
+        #[cfg(thrum_flat)]
+        let builtin = std::iter::empty::<&str>();
+        #[cfg(not(thrum_flat))]
+        let builtin = SOILS;
+        for name in builtin {
+            names.keep(schema_id(name, &[]), name);
+        }
+        names
+    }
+}
+
 impl Names {
     pub(crate) fn empty() -> Self {
         Self(std::collections::BTreeMap::new())

@@ -147,7 +147,7 @@ fn a_picture_stays_darker_under_a_thunderhead_that_shades_a_deck() {
 #[test]
 fn the_clouds_have_all_their_light_from_the_first_pictures_on_metal()
 -> Result<(), Box<dyn std::error::Error>> {
-    use super::super::super::{LiveHost, sprite_looks_tests::readback};
+    use super::super::super::{live::LiveHost, sprite_looks_tests::readback};
     use crate::{Camera3d, Game, Look, Scene, Sky, game::assets::Assets};
     use thrum_app::offscreen::Offscreen;
     use thrum_render::capabilities::{DeviceRecipe, metal_instance};

@@ -12,13 +12,13 @@ use crate::{
         Rule, RuleNames, RuleOrigin,
         access::{Column, Signature},
     },
-    run::edits::contains_entities,
     runtime::Authority,
 };
 
 use crate::definition::{
+    callbacks::{Duration, SpawnCallback},
     program::{Program, ScenePlan, Schedule, Slot, SpawnAt, Step},
-    scene::{Duration, Names, SpawnCallback},
+    scene::Names,
 };
 use crate::{
     run::{bindings::STRUCTURE, dispatch::dispatch},
@@ -29,7 +29,7 @@ impl Step {
         &self,
         names: &mut RuleNames,
         origin: RuleOrigin,
-        module: Option<crate::RulesModule>,
+        module: Option<crate::definition::registration::RuleSource>,
     ) -> Result {
         let (route, rule) = match self {
             Self::Main(_, _, rule) if rule.control => ("control", rule),
@@ -85,8 +85,8 @@ impl Program {
                     let readers = signature.1.iter().map(|reader| reader.kind);
                     scenes[scene].commands.extend(readers);
                     let steps = &mut scenes[scene].steps;
-                    steps[0] |= name == crate::physics::STEP_NAME;
-                    steps[1] |= name == crate::physics::STEP3D_NAME;
+                    steps[0] |= name == crate::definition::steps::STEP_NAME;
+                    steps[1] |= name == crate::definition::steps::STEP3D_NAME;
                     if signature.reads_space() {
                         scenes[scene].space_cell.get_or_insert_default();
                     }
@@ -245,7 +245,7 @@ impl Program {
         rate: u32,
         prefabs: Catalog,
         content: Arc<crate::content::Catalog>,
-        rules_module: Option<crate::RulesModule>,
+        rules_module: Option<crate::definition::registration::RuleSource>,
         #[cfg(all(
             feature = "dev",
             thrum_play,
@@ -529,7 +529,7 @@ impl Program {
         main: Vec<Step>,
         columns: &[Column],
         scenes: &[ScenePlan],
-        rules_module: Option<crate::RulesModule>,
+        rules_module: Option<crate::definition::registration::RuleSource>,
     ) -> Result<(Vec<Slot>, Vec<RegisteredSystem<Authority>>, RuleNames)> {
         let mut slots = Vec::new();
         let mut systems = Vec::new();
@@ -557,7 +557,7 @@ impl Program {
             }
             let writes_structure = matches!(step, Step::Manual | Step::Install)
                 || step.signatures().any(|(_, signature)| {
-                    contains_entities(signature)
+                    signature.edits_entities()
                         || signature.edits_level2d()
                         || signature.mutates_roster()
                 });

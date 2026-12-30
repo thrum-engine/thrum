@@ -13,7 +13,9 @@ pub(crate) mod check;
 mod hit_stop;
 mod phase;
 mod players;
-pub use crate::definition::scene::{Duration, SpawnCallback};
+#[cfg(test)]
+mod step_tests;
+pub use crate::definition::callbacks::{Duration, SpawnCallback};
 pub(crate) use crate::definition::{
     program::Program,
     scene::{Landing, Names, SceneNames},
@@ -52,7 +54,7 @@ pub(crate) struct Definition {
     pub(crate) files: Vec<Arc<crate::level3d::file::Plan>>,
     pub(crate) phase_values: Vec<ValueRef>,
     pub(crate) first_phase: Option<usize>,
-    pub(crate) known_phases: check::Phases,
+    pub(crate) known_phases: crate::definition::scene::Phases,
     pub(crate) phases: Vec<PhaseDefinition>,
     pub(crate) main: Vec<(Option<usize>, Rule)>,
     pub(crate) enter: Vec<Rule>,
@@ -95,7 +97,7 @@ impl Definition {
 
     /// Check the order once, before a game starts, and install what each step provides.
     fn complete_steps(&mut self) -> Result {
-        for (name, settings, place) in crate::physics::step_defaults() {
+        for (name, settings, place) in crate::definition::steps::step_defaults() {
             let mut named = self
                 .main
                 .iter()
@@ -184,10 +186,11 @@ impl Definition {
         let mut entering = self.authored_rules(bring.clone());
         let mut keeping = self.authored_rules(bring.when(changed));
         for rule in entering.iter_mut().chain(&mut keeping) {
-            rule.invoke.is_own::<Plan>(crate::physics::BRING_NAME);
+            rule.invoke
+                .is_own::<Plan>(crate::definition::steps::BRING_NAME);
             for condition in &mut rule.conditions {
                 if let Some(condition) = Arc::get_mut(condition) {
-                    condition.is_own::<Plan>(crate::physics::BRING_NAME);
+                    condition.is_own::<Plan>(crate::definition::steps::BRING_NAME);
                 }
             }
         }
@@ -273,9 +276,8 @@ impl Definition {
     fn authored_rules<M>(&mut self, authored: impl Rules<M>) -> Vec<Rule> {
         let mut rules = Vec::new();
         authored.into_rules(&mut rules);
+        #[cfg(feature = "dev")]
         for rule in &mut rules {
-            rule.invoke.name_sdk_step();
-            #[cfg(feature = "dev")]
             self.remember_rule_order(rule);
         }
         rules
@@ -848,7 +850,7 @@ impl<S: SceneType> Scene<S> {
                 "Declare the starting phase once.",
             ));
         } else {
-            self.definition.known_phases = check::Phases {
+            self.definition.known_phases = crate::definition::scene::Phases {
                 kind: Some(TypeId::of::<P>()),
                 plain: P::__plain()
                     .into_iter()
@@ -866,6 +868,27 @@ impl<S: SceneType> Scene<S> {
             definition: &mut self.definition,
             index,
             marker: PhantomData,
+        }
+    }
+
+    /// The caller knows the built-in function items. Visit each declaration once
+    /// before checking the scene, without reordering a rule or its conditions.
+    pub(crate) fn name_steps(&mut self, mut bind: impl FnMut(&mut crate::rule::Invocation<()>)) {
+        let scene = &mut self.definition;
+        for (_, rule) in &mut scene.main {
+            bind(&mut rule.invoke);
+        }
+        for rule in scene.enter.iter_mut().chain(&mut scene.exit) {
+            bind(&mut rule.invoke);
+        }
+        for phase in &mut scene.phases {
+            let expiry: &mut [Rule] = match &mut phase.expiry {
+                Some(Expiry::Run(rules)) => rules,
+                _ => &mut [],
+            };
+            for rule in phase.enter.iter_mut().chain(&mut phase.exit).chain(expiry) {
+                bind(&mut rule.invoke);
+            }
         }
     }
 

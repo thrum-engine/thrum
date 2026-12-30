@@ -21,7 +21,7 @@ pub(super) struct Pictures {
     turn: u64,
     /// Whether the next frame may be taken.
     ready: bool,
-    pub(super) reply: Option<(u64, crate::Result<Value>)>,
+    reply: Option<(u64, crate::Result<Value>)>,
     pub(super) endpoints: VecDeque<(SourceTick, u64)>,
     /// What a picture taken now would lack, because it is still loading.
     missing: Option<Vec<String>>,
@@ -80,12 +80,11 @@ impl Pictures {
 
     /// Retire the submitted picture once, whether the next opportunity
     /// comes from the frame pump, an idle offscreen host or the web link.
-    pub(super) fn publish(&mut self, game: &mut crate::TestGame) {
-        if let Some((id, result)) = self.reply.take() {
-            game.publish_dev_picture(id, result);
-            self.request = None;
-            self.ready = false;
-        }
+    pub(super) fn take_reply(&mut self) -> Option<(u64, crate::Result<Value>)> {
+        let reply = self.reply.take()?;
+        self.request = None;
+        self.ready = false;
+        Some(reply)
     }
 
     pub(super) fn remember(&mut self, page: &PublicationPage) {

@@ -10,13 +10,13 @@ use std::{collections::HashMap, sync::Arc};
 use super::super::asset::{Known, Taken};
 use super::{Given, Objects, Plan, Spawned, held::Held};
 use crate::{
-    Collider3d, Component, Entities, Entity, Level3d, LevelMut3d, LevelPiece, Light3d, Model,
-    Query, Result, Transform3d,
+    Collider3d, Component, Entity, Level3d, LevelMut3d, LevelPiece, Light3d, Model, Result,
+    Transform3d,
     data::Stored,
-    level3d::{Feel, Piece, Solid},
+    definition::column::Column,
+    level3d::{Feel, Piece, Solid, exhausted},
     prefab::{Field, SpawnPatches, SpawnSpec},
     prefab::{Spawn, SpawnValue},
-    rule::access::Column,
 };
 use thrum_core::sim::{EntityWriter, RegisteredWorldError};
 
@@ -64,14 +64,43 @@ pub(crate) fn stands(plan: &Plan, level: &Level3d<'_>) -> bool {
     known.is_some_and(|known| known.print == plan.print())
 }
 
+/// Changes a file can make to the objects already in the scene.
+pub(crate) trait FileEdits {
+    fn retire(&mut self, entity: Entity);
+    #[cfg_attr(feature = "dev", track_caller)]
+    fn move_to(&mut self, entity: Entity, pose: Transform3d);
+    #[cfg_attr(feature = "dev", track_caller)]
+    fn arrive(&mut self, object: impl Spawn);
+}
+
 /// Hold the world to the file.
-pub(crate) fn bring_in(
+pub(crate) fn bring_in<'a>(
     plan: &Plan,
     level: &mut LevelMut3d<'_>,
-    entities: &mut Entities<'_>,
-    standing: &Query<'_, (Entity, &Standing)>,
+    edits: &mut impl FileEdits,
+    standing: impl IntoIterator<Item = (Entity, &'a Standing)>,
 ) {
     let objects = plan.objects();
+    // A restore can supply any last handle. Usually even the header and every
+    // part would fit. Near the end count only new identities before editing.
+    let prior = level.current();
+    let left = u64::MAX - prior.next;
+    if left <= objects.parts.len() as u64 {
+        let known = prior.files().find(|known| known.level == plan.level);
+        let used = objects
+            .parts
+            .iter()
+            .filter(|part| {
+                known
+                    .and_then(|before| before.get(part.from.object))
+                    .is_none_or(|taken| taken.spawned)
+            })
+            .count() as u64;
+        if used + u64::from(known.is_none()) > left {
+            level.refuse(exhausted());
+            return;
+        }
+    }
     let recipe = level.recipe();
     let known = recipe
         .pieces
@@ -154,25 +183,19 @@ pub(crate) fn bring_in(
             continue;
         };
         match spawned.get(&standing.object) {
-            None => _ = entities.despawn(entity),
+            None => edits.retire(entity),
             Some(own) if own.rest != taken.rest => {
-                entities.despawn(entity);
+                edits.retire(entity);
                 again.push(*own);
             }
-            Some(own) if own.place != taken.place => entities.insert(entity, own.pose),
+            Some(own) if own.place != taken.place => edits.move_to(entity, own.pose),
             Some(_) => {}
         }
     }
     let new = objects.spawned.iter();
     let new = new.filter(|own| was(own.object, true).is_none());
     for own in new.chain(again) {
-        let spec = own.prefab.spec();
-        let lacks = Lacks {
-            model: !entities.gives::<Model>(&spec),
-            light: !entities.gives::<Light3d>(&spec),
-            collider: !entities.gives::<Collider3d>(&spec),
-        };
-        entities.spawn(Arrival::of(plan, own, &lacks));
+        edits.arrive(Arrival::of(plan, own));
     }
 }
 
@@ -188,15 +211,8 @@ struct Arrival {
     given: Vec<Given>,
 }
 
-/// What a prefab does not say, so that the file does.
-struct Lacks {
-    model: bool,
-    light: bool,
-    collider: bool,
-}
-
 impl Arrival {
-    fn of(plan: &Plan, own: &Spawned, lacks: &Lacks) -> Self {
+    fn of(plan: &Plan, own: &Spawned) -> Self {
         let says = plan.says();
         let given = own.values.iter().flat_map(|(name, value)| {
             let takers = says
@@ -209,9 +225,9 @@ impl Arrival {
             spec: own.prefab.spec(),
             pose: Stored(own.pose),
             standing: Stored(Standing { object: own.object }),
-            model: own.model.clone().filter(|_| lacks.model).map(Stored),
-            light: own.light.filter(|_| lacks.light).map(Stored),
-            collider: own.collider.filter(|_| lacks.collider).map(Stored),
+            model: own.model.clone().map(Stored),
+            light: own.light.map(Stored),
+            collider: own.collider.map(Stored),
             held: own.held.clone(),
             given: given.collect(),
         }
@@ -240,15 +256,6 @@ impl SpawnValue for Arrival {
     fn fields(&self, add: &mut dyn FnMut(&dyn Field)) {
         add(&self.pose);
         add(&self.standing);
-        if let Some(model) = &self.model {
-            add(model);
-        }
-        if let Some(light) = &self.light {
-            add(light);
-        }
-        if let Some(collider) = &self.collider {
-            add(collider);
-        }
     }
 
     fn prefab(&self) -> Option<&SpawnSpec> {
@@ -256,16 +263,16 @@ impl SpawnValue for Arrival {
     }
 
     fn patch(&self, builder: &mut dyn SpawnPatches) -> Result {
-        builder.set(&self.pose)?;
-        builder.set(&self.standing)?;
+        // The birth already staged the pose and the file identity through fields().
+        // Supply missing values before running the file's property edits.
         if let Some(model) = &self.model {
-            builder.set(model)?;
+            builder.set_if_missing(model)?;
         }
         if let Some(light) = &self.light {
-            builder.set(light)?;
+            builder.set_if_missing(light)?;
         }
         if let Some(collider) = &self.collider {
-            builder.set(collider)?;
+            builder.set_if_missing(collider)?;
         }
         self.given
             .iter()

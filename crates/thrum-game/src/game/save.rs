@@ -1,13 +1,12 @@
+//! The per-run save coordinator owns slot receipts, the pending transfer and its offset.
 use std::{
-    any::{Any, TypeId},
+    any::TypeId,
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
 
-use super::{Game, NewGame, TestGame, TestSetup};
 use crate::{
-    Data, Error, Loaded, PerPlayer, Player, Players, Resource, Result, SaveStatus, SaveType, Slot,
-    names::type_name,
+    Error, Player, Result, SaveStatus, Slot,
     runtime::{AuthorityState, Value, ValueRef},
     save::{Aside, Backend, SlotBytes},
 };
@@ -19,181 +18,15 @@ pub(crate) mod profile;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Owner {
-    Game,
-    Player,
-}
-
-type ConfirmedValue = fn(&AuthorityState, Player) -> Option<&dyn Value>;
-#[cfg(all(feature = "multiplayer", thrum_play))]
-type Bring = fn(&mut AuthorityState, &dyn Value);
-type InitialValue = fn(
-    Option<&SlotBytes>,
-    &crate::content::Catalog,
-    &AuthorityState,
-) -> (ValueRef, Result<SlotBytes>, Unread);
-/// Why a slot that holds something could not be read.
-type Unread = Option<String>;
-
-pub(super) struct Persisted {
-    slot: Slot,
-    owner: Owner,
-    kind: TypeId,
-    /// The save type itself, which `kind` holds for each player in a profile.
-    saves: TypeId,
-    name: &'static str,
-    initial: InitialValue,
-    confirmed: ConfirmedValue,
-    /// Put the value of the player on this machine into their solo world.
-    #[cfg(all(feature = "multiplayer", thrum_play))]
-    bring: Bring,
-    encode: fn(&dyn Value, &crate::content::Catalog) -> Result<SlotBytes>,
-    matches: fn(&SlotBytes, &crate::content::Catalog) -> bool,
-    is_former: fn(&SlotBytes) -> bool,
-    #[cfg(feature = "multiplayer")]
-    profile: Option<profile::Spec>,
-    #[cfg(feature = "multiplayer")]
-    layout: u128,
-}
-
-/// Validate all scenes before opening any slot, including scenes entered only after startup.
-pub(super) fn check_progress<'a>(
-    persisted: &[Persisted],
-    resources: impl Iterator<Item = &'a ValueRef>,
-) -> Result {
-    if persisted.is_empty() {
-        return Ok(());
-    }
-    let mut names = BTreeSet::new();
-    let mut kinds = BTreeSet::new();
-    let declared = resources.map(|value| value.id()).collect::<BTreeSet<_>>();
-    for entry in persisted {
-        entry.slot.check()?;
-        if !names.insert(entry.slot.name().to_ascii_lowercase())
-            || !kinds.insert(entry.kind)
-            || declared.contains(&entry.kind)
-            || declared.contains(&entry.saves)
-        {
-            return Err(Error::invalid(
-                entry.name,
-                "duplicate saved slot or world resource",
-            ));
-        }
-    }
-    Ok(())
-}
-
+use super::definition::progress::Owner;
 #[cfg(feature = "multiplayer")]
-pub(super) fn profiles(persisted: &[Persisted]) -> Vec<profile::Spec> {
-    persisted.iter().filter_map(|entry| entry.profile).collect()
-}
-
-impl Persisted {
-    pub(super) const fn kind(&self) -> TypeId {
-        self.kind
-    }
-
-    /// The type of the value the slot keeps.
-    pub(super) const fn saves(&self) -> TypeId {
-        self.saves
-    }
-
-    fn new<T: SaveType + Resource + Default>(slot: Slot, owner: Owner) -> Self {
-        let (initial, confirmed): (InitialValue, ConfirmedValue) = if owner == Owner::Player {
-            (player_value::<T>, |state, player| {
-                let profile = state.resources.get::<PerPlayer<T>>()?;
-                Some(profile.get(player)?)
-            })
-        } else {
-            (game_value::<T>, |state, _| {
-                Some(state.resources.get::<T>()?)
-            })
-        };
-        Self {
-            slot,
-            owner,
-            kind: if owner == Owner::Game {
-                TypeId::of::<T>()
-            } else {
-                TypeId::of::<PerPlayer<T>>()
-            },
-            saves: TypeId::of::<T>(),
-            name: crate::names::registered::<T>(),
-            initial,
-            confirmed,
-            #[cfg(all(feature = "multiplayer", thrum_play))]
-            bring: if owner == Owner::Player {
-                |state, value| {
-                    if let Some(profile) = state.resources.get_mut::<PerPlayer<T>>()
-                        && let Some(own) = profile.get_mut(Player::FIRST)
-                    {
-                        value.copy_to(own);
-                    }
-                }
-            } else {
-                |state, value| {
-                    if let Some(saved) = state.resources.get_mut::<T>() {
-                        value.copy_to(saved);
-                    }
-                }
-            },
-            encode: |value, content| {
-                SlotBytes::checked(
-                    value.any().downcast_ref::<T>().expect("typed progress"),
-                    content,
-                    None,
-                    crate::Tick::test(0),
-                )
-            },
-            matches: |bytes, content| matches!(bytes.read::<T>(content), Loaded::Ready(_)),
-            is_former: SlotBytes::is_former::<T>,
-            #[cfg(feature = "multiplayer")]
-            profile: (owner == Owner::Player).then(|| profile::Spec::of::<T>(slot)),
-            #[cfg(feature = "multiplayer")]
-            layout: T::LAYOUT,
-        }
-    }
-
-    #[cfg(feature = "multiplayer")]
-    pub(super) fn match_descriptor(&self) -> (&str, &str, u128, bool) {
-        (
-            self.slot.name(),
-            self.name,
-            self.layout,
-            self.owner == Owner::Player,
-        )
-    }
-}
-
-pub(in crate::game) use crate::definition::restore::Decoder;
-use crate::definition::restore::{RestoredValue, initial};
-use crate::run::restore::PIECE_BYTES;
-fn game_value<T: SaveType + Resource + Default>(
-    bytes: Option<&SlotBytes>,
-    content: &crate::content::Catalog,
-    _: &AuthorityState,
-) -> (ValueRef, Result<SlotBytes>, Unread) {
-    let (value, unread) = initial::<T>(bytes, content);
-    let bytes = SlotBytes::encode(&value);
-    (Arc::new(value), bytes, unread)
-}
-
-fn player_value<T: SaveType + Resource + Default>(
-    bytes: Option<&SlotBytes>,
-    content: &crate::content::Catalog,
-    state: &AuthorityState,
-) -> (ValueRef, Result<SlotBytes>, Unread) {
-    let (value, unread) = initial::<T>(bytes, content);
-    let bytes = SlotBytes::encode(&value);
-    let mut profile = PerPlayer::<T>::default();
-    Data::update_players(&mut profile, Players(&state.players.roster), true);
-    if let Some(local) = profile.get_mut(Player::FIRST) {
-        *local = value;
-    }
-    (Arc::new(profile), bytes, unread)
-}
-
+pub(super) use super::definition::progress::profiles;
+pub(super) use super::definition::{
+    capture::{Capture, check_captures},
+    progress::{Persisted, check_progress},
+};
+use crate::definition::restore::SaveRequest;
+use crate::run::assembly::PIECE_BYTES;
 #[derive(Default)]
 pub(super) struct Setup {
     pub(super) backend: Backend,
@@ -206,7 +39,7 @@ pub(super) struct Setup {
 
 /// Where a test's fixture goes.
 #[derive(Clone, Copy)]
-enum Target {
+pub(super) enum Target {
     Slot(Slot),
     /// The slot of the resource that is this type, or else of the one that reads it.
     Resource(Owner, Option<TypeId>),
@@ -273,6 +106,10 @@ struct Undo {
 }
 
 impl Setup {
+    pub(super) fn fixture(&mut self, fixture: (Target, Result<SlotBytes>)) {
+        self.fixtures.push(fixture);
+    }
+
     /// Give an independent seed its own backend state, preserving any explicit fixtures.
     #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
     pub(super) fn for_trial(&self) -> Result<Self> {
@@ -310,75 +147,79 @@ impl Setup {
         };
         for (target, bytes) in self.fixtures {
             let bytes = bytes?;
-            let slot = match target {
-                Target::Slot(slot) => slot,
-                Target::Resource(owner, kind)
-                    if let Some(saved) = storage
-                        .persisted
-                        .iter()
-                        .find(|saved| saved.owner == owner && Some(saved.saves) == kind) =>
-                {
-                    saved.slot
-                }
-                Target::Resource(owner, _) => {
-                    let mut found = storage
-                        .persisted
-                        .iter()
-                        .filter(|saved| saved.owner == owner && (saved.matches)(&bytes, content));
-                    let saved = found
-                        .next()
-                        .or_else(|| {
-                            // A fixture whose validator refuses it may still be put in the
-                            // only slot of that owner, to exercise startup's default path.
-                            let mut owners = storage
-                                .persisted
-                                .iter()
-                                .filter(|entry| entry.owner == owner);
-                            owners.next().filter(|_| owners.next().is_none())
-                        })
-                        .ok_or_else(|| {
-                            Error::invalid("save fixture", "no compatible registration")
-                        })?;
-                    if found.next().is_some() {
-                        return Err(Error::invalid(
-                            "save fixture",
-                            "more than one registration matches",
-                        ));
+            let slot =
+                match target {
+                    Target::Slot(slot) => slot,
+                    Target::Resource(owner, kind)
+                        if let Some(saved) = storage.persisted.iter().find(|saved| {
+                            saved.owner() == owner && Some(saved.saves()) == kind
+                        }) =>
+                    {
+                        saved.slot()
                     }
-                    saved.slot
-                }
-            };
+                    Target::Resource(owner, _) => {
+                        let mut found = storage.persisted.iter().filter(|saved| {
+                            saved.owner() == owner && saved.matches(&bytes, content)
+                        });
+                        let saved = found
+                            .next()
+                            .or_else(|| {
+                                // A fixture whose validator refuses it may still be put in the
+                                // only slot of that owner, to exercise startup's default path.
+                                let mut owners = storage
+                                    .persisted
+                                    .iter()
+                                    .filter(|entry| entry.owner() == owner);
+                                owners.next().filter(|_| owners.next().is_none())
+                            })
+                            .ok_or_else(|| {
+                                Error::invalid("save fixture", "no compatible registration")
+                            })?;
+                        if found.next().is_some() {
+                            return Err(Error::invalid(
+                                "save fixture",
+                                "more than one registration matches",
+                            ));
+                        }
+                        saved.slot()
+                    }
+                };
             slot.check()?;
             Arc::make_mut(&mut storage.slots)
                 .bytes
                 .insert(slot.name().into(), Arc::new(bytes));
         }
         for entry in storage.persisted.iter() {
-            if state.resources.types().contains(&entry.kind) {
+            if state.resources.types().contains(&entry.kind()) {
                 return Err(Error::invalid(
-                    entry.name,
+                    entry.name(),
                     "duplicate saved slot or world resource",
                 ));
             }
-            let held = storage.slot_bytes(entry.slot);
-            let (value, input, unread) =
-                (entry.initial)(held.as_ref().ok().and_then(Option::as_ref), content, state);
+            let held = storage.slot_bytes(entry.slot());
+            let (value, input, unread) = entry.read(
+                held.as_ref().ok().and_then(Option::as_ref),
+                content,
+                &state.players.roster,
+            );
             if let Some(why) = held.as_ref().err().map(Error::why).or(unread) {
                 storage
                     .notices
-                    .push(unreadable(&storage.backend, entry.slot, &why));
+                    .push(unreadable(&storage.backend, entry.slot(), &why));
             }
-            storage.looked_at.insert(entry.slot.name());
+            storage.looked_at.insert(entry.slot().name());
             state.resources.install(value.as_ref(), false);
-            storage.starting.insert(entry.slot.name().into(), input?);
+            storage.starting.insert(entry.slot().name().into(), input?);
             // A slot an earlier Thrum wrote is written again in today's layout by the first confirmed tick.
-            let former = matches!(&held, Ok(Some(held)) if (entry.is_former)(held));
+            let former = matches!(&held, Ok(Some(held)) if entry.is_former(held));
             if former {
                 storage.again.insert(storage.observed.len());
             }
-            storage
-                .observed
-                .push((entry.confirmed)(state, Player::FIRST).map(Value::copy_box));
+            storage.observed.push(
+                entry
+                    .confirmed(&state.resources, Player::FIRST)
+                    .map(Value::copy_box),
+            );
         }
         // Beside the slots, so that a recording begins with the options its player had.
         for option in shared.iter().filter(|setting| setting.is_option()) {
@@ -420,6 +261,13 @@ fn unreadable(backend: &Backend, slot: Slot, why: &str) -> String {
 }
 
 impl Storage {
+    pub(super) fn publish(&self, view: &mut publication::SaveView) {
+        view.publish(&self.slots);
+    }
+    pub(super) fn in_memory(&self) -> bool {
+        matches!(self.backend, Backend::Memory)
+    }
+
     pub(super) fn take_notices(&mut self) -> Vec<String> {
         std::mem::take(&mut self.notices)
     }
@@ -465,7 +313,7 @@ impl Storage {
     }
 
     /// Before a slot's first write, look at what it holds. `read` says why this game cannot use it.
-    fn look_at(&mut self, slot: Slot, read: impl FnOnce(&SlotBytes) -> Result) {
+    pub(super) fn look_at(&mut self, slot: Slot, read: impl FnOnce(&SlotBytes) -> Result) {
         if slot.check().is_err() || !self.looked_at.insert(slot.name()) {
             return;
         }
@@ -503,12 +351,12 @@ impl Storage {
             .insert(slot.name().into(), Arc::new(bytes));
     }
 
-    fn checkpoint(&self, slot: Slot) -> Result {
+    pub(super) fn checkpoint(&self, slot: Slot) -> Result {
         slot.check()?;
         if self
             .persisted
             .iter()
-            .any(|entry| entry.slot.name().eq_ignore_ascii_case(slot.name()))
+            .any(|entry| entry.slot().name().eq_ignore_ascii_case(slot.name()))
         {
             return Err(Error::invalid(
                 slot.name(),
@@ -565,7 +413,7 @@ impl Storage {
     }
 
     /// Take the results of the writes that ended.
-    fn poll(&mut self) {
+    pub(super) fn poll(&mut self) {
         for (slot, result) in self.backend.completed() {
             let pending = self.writing.remove(&slot);
             let status = match result {
@@ -581,7 +429,7 @@ impl Storage {
                     if let Some(index) = self
                         .persisted
                         .iter()
-                        .position(|entry| entry.slot.name() == slot)
+                        .position(|entry| entry.slot().name() == slot)
                     {
                         self.again.insert(index);
                     }
@@ -600,12 +448,12 @@ impl Storage {
     pub(super) fn local_profile_fixtures(&self) -> Vec<(Slot, SlotBytes)> {
         self.persisted
             .iter()
-            .filter(|entry| entry.owner == Owner::Player)
+            .filter(|entry| entry.owner() == Owner::Player)
             .filter_map(|entry| {
-                self.slot_bytes(entry.slot)
+                self.slot_bytes(entry.slot())
                     .ok()
                     .flatten()
-                    .map(|bytes| (entry.slot, bytes))
+                    .map(|bytes| (entry.slot(), bytes))
             })
             .collect()
     }
@@ -641,9 +489,9 @@ impl Storage {
                 continue;
             };
             let entry = &self.persisted[index];
-            let failed = self.slots.status.get(entry.slot.name()).cloned();
-            let slot = entry.slot;
-            if self.write(slot, (entry.encode)(value, &self.content), tick) {
+            let failed = self.slots.status.get(entry.slot().name()).cloned();
+            let slot = entry.slot();
+            if self.write(slot, entry.encode(value, &self.content), tick) {
                 self.observed[index] = Some(value.copy_box());
                 self.again.remove(&index);
                 // A failure stays on show until a write succeeds, not only until the next is tried.
@@ -665,7 +513,7 @@ impl Storage {
     pub(super) fn bring_progress(&mut self, state: &mut AuthorityState) {
         for (entry, last) in self.persisted.iter().zip(&self.observed) {
             if let Some(last) = last {
-                (entry.bring)(state, last.as_ref());
+                entry.bring(&mut state.resources, last.as_ref());
             }
         }
         // The ticks of the match are not the solo world's, so it cannot rewind into them.
@@ -681,12 +529,12 @@ impl Storage {
         local: Option<Player>,
     ) -> Option<&'a dyn Value> {
         let entry = &self.persisted[index];
-        let player = match entry.owner {
+        let player = match entry.owner() {
             Owner::Game if game => Player::FIRST,
             Owner::Player => local?,
             Owner::Game => return None,
         };
-        let value = (entry.confirmed)(state, player)?;
+        let value = entry.confirmed(&state.resources, player)?;
         let last = self.observed[index].as_ref();
         let known = last.is_some_and(|last| value.equals(last.as_ref()));
         (self.again.contains(&index) || !known).then_some(value)
@@ -742,762 +590,52 @@ impl Storage {
     /// Take the progress in this world for what the slots were last given, so that only a change is written.
     fn observe(&mut self, state: &AuthorityState) {
         for (entry, last) in self.persisted.iter().zip(&mut self.observed) {
-            *last = (entry.confirmed)(state, Player::FIRST).map(Value::copy_box);
-        }
-    }
-}
-
-macro_rules! progress {
-    ($game:ty, $description:tt) => {
-        impl $game {
-            /// Read a game resource from this slot at startup and persist committed changes.
-            ///
-            /// ```
-            /// use thrum::prelude::*;
-            /// #[derive(Save, Default)] struct Records(u32);
-            /// let _game = Game::new("Ship").saved::<Records>(Slot::new("records"));
-            /// ```
-            pub fn saved<T: SaveType + Resource + Default>(mut self, slot: Slot) -> Self {
-                self.$description
-                    .persisted
-                    .push(Persisted::new::<T>(slot, Owner::Game));
-                self
-            }
-
-            /// Register each player's own progress as a `PerPlayer<T>` game resource.
-            ///
-            /// ```
-            /// use thrum::prelude::*;
-            /// #[derive(Save, Default)] struct Best(u32);
-            /// let _game = Game::new("Ship").profile::<Best>(Slot::new("progress"));
-            /// ```
-            pub fn profile<T: SaveType + Resource + Default>(mut self, slot: Slot) -> Self {
-                self.$description
-                    .persisted
-                    .push(Persisted::new::<T>(slot, Owner::Player));
-                self
-            }
-        }
-    };
-}
-
-progress!(Game, description);
-progress!(NewGame, 0);
-
-impl TestSetup {
-    /// Put a version of a save type in a test's slot.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// #[derive(Save)] struct Checkpoint(u32);
-    /// let _setup = Game::new("Ship").scene(|_: &mut Scene| {}).test_setup()
-    ///     .with_save(Slot::AUTO, Checkpoint(2));
-    /// ```
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the fixture or restore takes an owned save value"
-    )]
-    pub fn with_save(mut self, slot: Slot, value: impl SaveType) -> Self {
-        self.game
-            .description
-            .save_setup
-            .fixtures
-            .push((Target::Slot(slot), SlotBytes::encode(&value)));
-        self
-    }
-
-    /// Put raw file bytes in a test slot, for damage or compatibility tests.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// let _setup = Game::new("Ship").scene(|_: &mut Scene| {}).test_setup()
-    ///     .with_save_bytes(Slot::AUTO, b"damaged".to_vec());
-    /// ```
-    pub fn with_save_bytes(mut self, slot: Slot, bytes: Vec<u8>) -> Self {
-        self.game
-            .description
-            .save_setup
-            .fixtures
-            .push((Target::Slot(slot), Ok(SlotBytes(bytes))));
-        self
-    }
-
-    /// Supply the starting slot value of a saved resource.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// #[derive(Save, Default)] struct Points(u32);
-    /// let _setup = Game::new("Ship").saved::<Points>(Slot::new("points"))
-    ///     .scene(|_: &mut Scene| {}).test_setup().with_saved(Points(1));
-    /// ```
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the fixture or restore takes an owned save value"
-    )]
-    pub fn with_saved(mut self, value: impl SaveType) -> Self {
-        self.game.description.save_setup.fixtures.push((
-            Target::Resource(Owner::Game, Some(Any::type_id(&value))),
-            SlotBytes::encode(&value),
-        ));
-        self
-    }
-
-    /// Supply the starting slot value of the local player's profile.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// #[derive(Save, Default)] struct Best(u32);
-    /// let _setup = Game::new("Ship").profile::<Best>(Slot::new("best"))
-    ///     .scene(|_: &mut Scene| {}).test_setup().with_profile(Best(2));
-    /// ```
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the fixture or restore takes an owned save value"
-    )]
-    pub fn with_profile(mut self, value: impl SaveType) -> Self {
-        self.add_profile_fixture(SlotBytes::encode(&value), Some(Any::type_id(&value)));
-        self
-    }
-
-    pub(super) fn add_profile_fixture(&mut self, bytes: Result<SlotBytes>, kind: Option<TypeId>) {
-        self.game
-            .description
-            .save_setup
-            .fixtures
-            .push((Target::Resource(Owner::Player, kind), bytes));
-    }
-}
-
-impl TestGame {
-    /// Read a slot through the same version chain as the running game.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// #[derive(Save)] struct Checkpoint(u32);
-    /// fn look(game: &thrum::TestGame) -> Loaded<Checkpoint> { game.slot(Slot::AUTO) }
-    /// ```
-    pub fn slot<T: SaveType>(&self, slot: Slot) -> Loaded<T> {
-        match self.session.saves().storage.slot_bytes(slot) {
-            Ok(Some(bytes)) => bytes.read_at(
-                &self.definition.program().content,
-                Some(&self.definition.program().prefabs),
-                self.save_tick(),
-            ),
-            Ok(None) => Loaded::Missing,
-            Err(error) => Loaded::Failed(error.why()),
-        }
-    }
-
-    /// Read the encoded bytes of a test slot for a compatibility fixture.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// let game = Game::new("Ship").scene(|_: &mut Scene| {}).test()?;
-    /// assert_eq!(game.save_bytes(Slot::AUTO)?, None);
-    /// # Ok::<(), thrum::Error>(())
-    /// ```
-    /// # Errors
-    /// The slot name or the file could not be read.
-    pub fn save_bytes(&self, slot: Slot) -> Result<Option<Vec<u8>>> {
-        self.session
-            .saves()
-            .storage
-            .slot_bytes(slot)
-            .map(|bytes| bytes.map(|bytes| bytes.0))
-    }
-
-    /// Read a saved game resource from the committed world.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// #[derive(Save)] struct Points(u32);
-    /// fn points(game: &thrum::TestGame) -> Result<&Points> { game.saved() }
-    /// ```
-    /// # Errors
-    /// The resource is not active.
-    pub fn saved<T: SaveType + Resource>(&self) -> Result<&T> {
-        self.session
-            .world()
-            .state()
-            .resources
-            .get::<T>()
-            .ok_or_else(|| Error::invalid(type_name::<T>(), "resource is not active"))
-    }
-
-    /// Read the committed profile for one player's stay.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// #[derive(Save, Default)] struct Best(u32);
-    /// fn best(game: &thrum::TestGame) -> Result<&Best> { game.profile(Player::FIRST) }
-    /// ```
-    /// # Errors
-    /// The profile is not registered, or the stay is not present.
-    pub fn profile<T: SaveType + Resource + Default>(&self, player: Player) -> Result<&T> {
-        self.session
-            .world()
-            .state()
-            .resources
-            .get::<PerPlayer<T>>()
-            .and_then(|profiles| profiles.get(player))
-            .ok_or_else(|| Error::invalid(type_name::<T>(), "player has no current profile"))
-    }
-}
-
-use crate::{
-    RulesModule, SceneType,
-    definition::restore::SaveRequest,
-    rule::{Invocation, ReadFunction, access::Column},
-};
-
-pub(super) struct Capture {
-    kind: TypeId,
-    name: &'static str,
-    reader: Arc<Invocation<Captured>>,
-    condition: Option<Arc<Invocation<bool>>>,
-    decoder: Decoder,
-    columns: Vec<Column>,
-}
-
-struct Captured {
-    value: RestoredValue,
-    encode: fn(
-        &RestoredValue,
-        &crate::content::Catalog,
-        &crate::prefab::Catalog,
-        crate::Tick,
-    ) -> Result<SlotBytes>,
-}
-
-impl Capture {
-    /// What the capture and its condition read.
-    pub(super) fn signatures(&self) -> Vec<crate::rule::access::Signature> {
-        let reader = self.reader.signature.clone();
-        let condition = self
-            .condition
-            .as_ref()
-            .map(|condition| condition.signature.clone());
-        std::iter::once(reader).chain(condition).collect()
-    }
-
-    fn new<M, T: SaveType>(capture: impl ReadFunction<M, T>) -> Self {
-        let Invocation {
-            name,
-            signature,
-            stream,
-            identity,
-            invoke: captured,
-        } = capture.schedule();
-        let mut columns = Vec::new();
-        T::__kept_columns(&mut columns);
-        Self {
-            kind: TypeId::of::<T>(),
-            name: crate::names::registered::<T>(),
-            columns,
-            reader: Arc::new(Invocation {
-                name,
-                signature,
-                stream,
-                identity,
-                invoke: Box::new(move |context, parts| {
-                    let value = captured(context, parts)?;
-                    Ok(Captured {
-                        value: Arc::new(value),
-                        encode: |value, content, prefabs, tick| {
-                            SlotBytes::checked(
-                                value.downcast_ref::<T>().expect("typed save"),
-                                content,
-                                Some(prefabs),
-                                tick,
-                            )
-                        },
-                    })
-                }),
-            }),
-            condition: None,
-            decoder: Decoder::of::<T>(),
-        }
-    }
-
-    #[cfg(feature = "multiplayer")]
-    pub(super) fn match_descriptor(
-        &self,
-    ) -> (&str, u128, usize, &'static str, Option<&'static str>) {
-        let reader = self.reader.name;
-        let condition = self.condition.as_ref().map(|cond| cond.name);
-        (
-            self.decoder.name,
-            self.decoder.layout,
-            self.decoder.max,
-            reader,
-            condition,
-        )
-    }
-}
-
-pub(super) fn check_captures(
-    captures: &[Capture],
-    module: Option<RulesModule>,
-    columns: &mut Vec<Column>,
-) -> Result<Vec<Decoder>> {
-    fn check<O>(
-        callback: &Invocation<O>,
-        module: Option<RulesModule>,
-        route: &str,
-        columns: &mut Vec<Column>,
-    ) -> Result {
-        if let Some(module) = module {
-            callback.check_module(module, route)?;
-        }
-        callback.random_identity()?;
-        callback.signature.validate_route(callback.name, route)?;
-        for (column, _) in callback.signature.columns() {
-            if !columns.iter().any(|known| known.key == column.key) {
-                columns.push(column);
-            }
-        }
-        Ok(())
-    }
-    let mut decoders = Vec::new();
-    for capture in captures {
-        if captures
-            .iter()
-            .filter(|other| other.kind == capture.kind)
-            .count()
-            != 1
-        {
-            return Err(Error::invalid(
-                capture.name,
-                "each save type has exactly one capture",
-            ));
-        }
-        check(&capture.reader, module, "save capture", columns)?;
-        if let Some(condition) = &capture.condition {
-            check(condition, module, "save condition", columns)?;
-        }
-        for &column in &capture.columns {
-            if !columns.iter().any(|known| known.key == column.key) {
-                columns.push(column);
-            }
-        }
-        decoders.push(capture.decoder);
-    }
-    Ok(decoders)
-}
-
-macro_rules! captures {
-    ($game:ty, $description:tt) => {
-        impl $game {
-            /// Register the read-only capture for one save type.
-            ///
-            /// ```
-            /// use thrum::prelude::*;
-            /// #[derive(Save)] struct Checkpoint(u32);
-            /// fn capture() -> Checkpoint { Checkpoint(2) }
-            /// let _game = Game::new("Ship").save(capture);
-            /// ```
-            pub fn save<T: SaveType, M>(mut self, capture: impl ReadFunction<M, T>) -> Self {
-                self.$description.captures.push(Capture::new(capture));
-                self
-            }
-
-            /// Register a capture with a shared condition for rule and frame requests.
-            ///
-            /// ```
-            /// use thrum::prelude::*;
-            /// #[derive(Save)] struct Checkpoint(u32);
-            /// fn capture() -> Checkpoint { Checkpoint(2) }
-            /// fn allowed() -> bool { true }
-            /// let _game = Game::new("Ship").save_if(capture, allowed);
-            /// ```
-            pub fn save_if<T: SaveType, M, N>(
-                mut self,
-                capture: impl ReadFunction<M, T>,
-                condition: impl ReadFunction<N, bool>,
-            ) -> Self {
-                let mut capture = Capture::new(capture);
-                capture.condition = Some(Arc::new(condition.schedule()));
-                self.$description.captures.push(capture);
-                self
-            }
-        }
-    };
-}
-
-captures!(Game, description);
-captures!(NewGame, 0);
-
-impl TestGame {
-    fn save_tick(&self) -> crate::Tick {
-        let state = self.session.world().state();
-        let rate = self.definition.program().rate();
-        crate::Tick {
-            number: crate::TickNumber(state.tick_number(self.session.world().tick())),
-            rate,
-            scene_entered: crate::TickNumber(state.stage.scene_entered),
-            phase_time: state.stage.phase_clock.time(rate),
-        }
-    }
-
-    fn invoke_save<O: Send + 'static>(&mut self, callback: Arc<Invocation<O>>) -> Result<O> {
-        self.run_invocation(Invocation {
-            name: callback.name,
-            signature: callback.signature.clone(),
-            stream: callback.stream,
-            identity: callback.identity,
-            invoke: Box::new(move |context, parts| callback.call(context, parts)),
-        })
-    }
-
-    fn capture_for(&mut self, kind: TypeId, name: &'static str) -> Result<Captured> {
-        let callback = self
-            .definition
-            .captures()
-            .iter()
-            .find(|capture| capture.kind == kind)
-            .map(|capture| Arc::clone(&capture.reader))
-            .ok_or_else(|| Error::invalid(name, "register its save capture before play"))?;
-        self.invoke_save(callback)
-    }
-
-    /// Take a read-only capture at the current committed tick, without writing a slot.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// #[derive(Save)] struct Checkpoint(u32);
-    /// fn capture() -> Checkpoint { Checkpoint(2) }
-    /// let mut game = Game::new("Ship").save(capture).scene(|_: &mut Scene| {}).test()?;
-    /// assert_eq!(game.save::<Checkpoint>()?.0, 2);
-    /// # Ok::<(), thrum::Error>(())
-    /// ```
-    /// # Errors
-    /// The save type has no capture or a capture parameter is unavailable.
-    pub fn save<T: SaveType>(&mut self) -> Result<T> {
-        let captured = self.capture_for(TypeId::of::<T>(), crate::names::registered::<T>())?;
-        Arc::downcast::<T>(captured.value)
-            .map(|value| (*value).clone())
-            .map_err(|_| Error::invalid(type_name::<T>(), "capture returned another save type"))
-    }
-
-    pub(super) fn prepare_save_picture(&mut self) {
-        self.session.saves_mut().storage.poll();
-        self.report_notices();
-        self.screens
-            .active_mut()
-            .saves_mut()
-            .publish(&self.session.saves().storage.slots);
-        if self.session.saves().storage.is_replay() {
-            return;
-        }
-        for index in 0..self.definition.captures().len() {
-            let Capture {
-                kind, condition, ..
-            } = &self.definition.captures()[index];
-            let kind = *kind;
-            if condition
-                .clone()
-                .is_none_or(|f| self.invoke_save(f).unwrap_or(false))
-            {
-                self.screens.active_mut().saves_mut().permit(kind);
-            }
-        }
-    }
-
-    /// Rebuild the test fixture at this exact endpoint. Replaying a retained
-    /// tick has no permission to write an external file.
-    pub(super) fn settle_replay(&mut self, saves: &[SaveRequest]) {
-        if matches!(self.session.saves().storage.backend, Backend::Memory) {
-            self.settle_saves(saves);
-            self.report_notices();
-        }
-    }
-
-    /// Write what the tick that was just made saved, unless that tick was made before.
-    pub(super) fn settle_saves(&mut self, requests: &[SaveRequest]) {
-        let tick = self.session.world().tick();
-        #[cfg(feature = "dev")]
-        if self.went_as_it_did() {
-            self.session.saves_mut().storage.poll();
-            let (live, storage) = self.session.checkpoint();
-            return storage.go_over(live.state(), tick);
-        }
-        self.save_committed_requests(requests);
-        let oldest = self.session.world().oldest_tick();
-        let (live, storage) = self.session.checkpoint();
-        storage.confirmed(live.state(), tick, oldest);
-    }
-
-    pub(super) fn save_committed_requests(&mut self, requests: &[SaveRequest]) {
-        #[cfg(feature = "dev")]
-        if self.stands_in_the_past() {
-            return;
-        }
-        if self.session.saves().storage.is_replay() {
-            return;
-        }
-        let tick = self.session.world().tick();
-        let clock = self.save_tick();
-        for request in requests {
-            if let Err(why) = self.session.saves().storage.checkpoint(request.slot) {
-                self.session
-                    .saves_mut()
-                    .storage
-                    .fail(request.slot.name(), why.to_string());
-                continue;
-            }
-            let condition = self
-                .definition
-                .captures()
-                .iter()
-                .find(|capture| capture.kind == request.kind)
-                .and_then(|capture| capture.condition.clone());
-            if condition.is_some_and(|f| !self.invoke_save(f).unwrap_or(false)) {
-                continue;
-            }
-            let encoded = self
-                .capture_for(request.kind, request.name)
-                .and_then(|captured| {
-                    let program = self.definition.program();
-                    (captured.encode)(&captured.value, &program.content, &program.prefabs, clock)
-                });
-            let bytes = match encoded {
-                Ok(bytes) => bytes,
-                Err(why) => {
-                    self.session
-                        .saves_mut()
-                        .storage
-                        .fail(request.slot.name(), why.to_string());
-                    continue;
-                }
-            };
-            // Any save type of the game may hold the slot: only what none of them can read is kept.
-            let (captures, program) = (self.definition.captures(), self.definition.program());
-            self.session
-                .saves_mut()
-                .storage
-                .look_at(request.slot, |held| {
-                    let read = |capture: &Capture| {
-                        (capture.decoder.read)(held, &program.content, &program.prefabs, clock)
-                    };
-                    let (own, others): (Vec<_>, Vec<_>) = captures
-                        .iter()
-                        .partition(|capture| capture.kind == request.kind);
-                    own.into_iter()
-                        .map(read)
-                        .next()
-                        .unwrap_or_else(|| Err(Error::invalid(request.name, "no capture reads it")))
-                        .map(drop)
-                        .or_else(|why| {
-                            let any = others.into_iter().any(|capture| read(capture).is_ok());
-                            if any { Ok(()) } else { Err(why) }
-                        })
-                });
-            self.session
-                .saves_mut()
-                .storage
-                .write(request.slot, Ok(bytes), tick);
+            *last = entry
+                .confirmed(&state.resources, Player::FIRST)
+                .map(Value::copy_box);
         }
     }
 }
 
 pub(crate) use crate::input::orders::RestorePiece as Piece;
 
-pub(super) struct Transfer {
-    pub(super) from: Option<Player>,
+struct Transfer {
+    from: Option<Player>,
     save: SaveRequest,
     scene: ValueRef,
     bytes: SlotBytes,
     offset: usize,
 }
 
-impl TestGame {
-    #[cfg(feature = "multiplayer")]
-    pub(super) fn stage_match_scene(
-        &mut self,
-        actions: &mut Vec<crate::input::frame::session::Sample>,
-    ) -> Result {
-        use crate::input::frame::session::Sample;
-
-        self.retire_requests(&self.input_roster());
-        if let Some(intent) = self
-            .screens
-            .active_mut()
-            .primary_mut()
-            .submission
-            .requested_scene
-            .get_mut()
-            .take_if(|intent| intent.restore.is_some())
-        {
-            self.request_scene(intent);
-        }
-        let budget = Sample::room_in_frame(actions);
-        let Some(restore) = self.session.saves_mut().restore.as_mut() else {
-            if let Some(intent) = self
-                .screens
-                .active_mut()
-                .primary_mut()
-                .submission
-                .requested_scene
-                .get_mut()
-                .as_ref()
-            {
-                let scene = &intent.target;
-                let action = Sample::scene_request(
-                    scene.as_ref(),
-                    self.definition
-                        .program()
-                        .names()
-                        .0
-                        .iter()
-                        .map(|entry| entry.id),
-                )
-                .ok_or_else(|| {
-                    Error::invalid(scene.label(), "scene does not fit a match action")
-                })?;
-                if actions.len() < thrum_network::input_batch::MAX_ACTIONS
-                    && action.wire_bytes() <= budget
-                {
-                    actions.push(action);
-                    self.screens
-                        .active_mut()
-                        .primary_mut()
-                        .submission
-                        .requested_scene
-                        .get_mut()
-                        .take();
-                }
-            }
-            return Ok(());
-        };
-        if actions.len() + 2 > thrum_network::input_batch::MAX_ACTIONS {
-            return Ok(());
-        }
-        let name = restore.save.slot.name();
-        if restore.bytes.0.is_empty() || restore.save.slot.check().is_err() {
-            self.session
-                .saves_mut()
-                .storage
-                .fail(name, "empty checkpoint or invalid slot name");
-            self.session.saves_mut().restore = None;
-            return Ok(());
-        }
-        let program = self.definition.program();
-        let Some(scene) = Sample::restore_scene(
-            restore.scene.as_ref(),
-            program.names().0.iter().map(|entry| entry.id),
-        ) else {
-            self.session.saves_mut().storage.fail(
-                name,
-                "destination scene does not fit an ordered match action",
-            );
-            self.session.saves_mut().restore = None;
-            return Ok(());
-        };
-        let piece_budget = budget.saturating_sub(thrum_network::input_batch::ACTION_HEADER_BYTES);
-        let room = Sample::restore_room(name, piece_budget);
-        let remaining = restore.bytes.0.len().saturating_sub(restore.offset);
-        // When the final piece and its destination do not fit together, leave a
-        // byte for a later tick rather than advertising an incomplete scene.
-        let finish = remaining
-            <= Sample::restore_room(name, piece_budget.saturating_sub(scene.wire_bytes()));
-        let count = if finish {
-            remaining
-        } else {
-            room.min(remaining.saturating_sub(1))
-        };
-        if count == 0 {
-            return Ok(());
-        }
-        let offset = restore.offset;
-        let end = offset + count;
-        let piece = Piece {
-            name: crate::names::presented(restore.save.name).into_owned(),
-            slot: name.into(),
-            total: restore.bytes.0.len(),
-            offset,
-            bytes: restore.bytes.0[offset..end].to_vec(),
-        };
-        let Some(action) = Sample::restore_piece(
-            &piece,
-            piece_budget,
-            program
-                .save_decoders
-                .iter()
-                .map(|decoder| (decoder.name, decoder.max)),
-        ) else {
-            self.session
-                .saves_mut()
-                .storage
-                .fail(name, "restore type or piece does not fit a match action");
-            self.session.saves_mut().restore = None;
-            return Ok(());
-        };
-        actions.push(action);
-        if finish {
-            actions.push(scene);
-            self.session.saves_mut().restore = None;
-        } else {
-            restore.offset = end;
-        }
-        Ok(())
-    }
-
-    fn queue_restore(
-        &mut self,
-        from: Option<Player>,
-        scene: ValueRef,
-        save: SaveRequest,
-        bytes: Result<Option<SlotBytes>>,
-    ) {
-        match bytes {
-            Ok(Some(bytes)) => {
-                self.session.saves_mut().restore = Some(Transfer {
-                    from,
-                    save,
-                    scene,
-                    bytes,
-                    offset: 0,
-                });
-            }
-            Ok(None) => self
-                .session
-                .saves_mut()
-                .storage
-                .fail(save.slot.name(), "save slot is missing"),
-            Err(error) => self
-                .session
-                .saves_mut()
-                .storage
-                .fail(save.slot.name(), error.to_string()),
+pub(super) struct SaveCoordinator {
+    pub(super) storage: Storage,
+    restore: Option<Transfer>,
+}
+impl SaveCoordinator {
+    pub(super) fn new(storage: Storage) -> Self {
+        Self {
+            storage,
+            restore: None,
         }
     }
 
-    fn request_scene(&mut self, intent: crate::runtime::SceneIntent) {
-        if let Some(save) = intent.restore {
-            let storage = &self.session.saves().storage;
-            let bytes = storage
-                .checkpoint(save.slot)
-                .and_then(|()| storage.slot_bytes(save.slot));
-            self.queue_restore(intent.from, intent.target, save, bytes);
-        } else {
-            self.session.controls_mut().inputs.scene = Some(intent.target);
-        }
+    pub(super) fn restoring(&self) -> bool {
+        self.restore.is_some()
     }
 
-    pub(super) fn admit_save_input(&mut self) {
-        self.session.controls_mut().inputs.scene = None;
-        if let Some(intent) = self
-            .screens
-            .active_mut()
-            .primary_mut()
-            .submission
-            .requested_scene
-            .get_mut()
-            .take()
-        {
-            self.request_scene(intent);
-        }
-        let (restore, input) = self.session.transfer();
+    pub(super) fn retire(&mut self, retired: impl FnOnce(Player) -> bool) -> bool {
+        self.restore
+            .take_if(|transfer| transfer.from.is_some_and(retired))
+            .is_some()
+    }
+
+    pub(super) fn cancel(&mut self) {
+        self.restore = None;
+    }
+
+    /// The same budget and ordered restore bytes are used by the session and its replay.
+    pub(super) fn admit(&mut self, input: &mut crate::run::input::TickInputs) {
+        let restore = &mut self.restore;
         let Some(transfer) = restore else {
             return;
         };
@@ -1531,47 +669,110 @@ impl TestGame {
         }
     }
 
-    /// Admit a typed save into a scene by stepping the same restore input used in play.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// #[derive(Save)] struct Checkpoint(u32);
-    /// #[derive(Scene, Default)] struct Arena;
-    /// fn resume(game: &mut thrum::TestGame) -> Result { game.restore(Arena, Checkpoint(9)) }
-    /// ```
-    /// # Errors
-    /// The save cannot be encoded or an ordinary rule refuses a tick.
-    /// A refused restore is reported on the slot without failing its tick.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the fixture or restore takes an owned save value"
-    )]
-    pub fn restore<T: SaveType>(&mut self, scene: impl SceneType, save: T) -> Result {
-        let bytes = SlotBytes::encode_at(&save, self.save_tick())?;
-        self.queue_restore(
-            None,
-            Arc::new(scene),
-            SaveRequest::for_type::<T>(Slot::AUTO),
-            Ok(Some(bytes)),
-        );
-        while self.session.saves().restore.is_some() {
-            self.step()?;
+    /// The destination must accompany the final piece, even if a whole tick
+    /// is needed to leave enough room for both orders.
+    #[cfg(feature = "multiplayer")]
+    pub(super) fn stage(
+        &mut self,
+        actions: &mut Vec<crate::input::frame::session::Sample>,
+        program: &crate::scene::Program,
+    ) {
+        use crate::input::frame::session::Sample;
+        let Some(restore) = self.restore.as_mut() else {
+            return;
+        };
+        let budget = Sample::room_in_frame(actions);
+        if actions.len() + 2 > thrum_network::input_batch::MAX_ACTIONS {
+            return;
         }
-        Ok(())
+        let name = restore.save.slot.name();
+        if restore.bytes.0.is_empty() || restore.save.slot.check().is_err() {
+            self.storage
+                .fail(name, "empty checkpoint or invalid slot name");
+            self.restore = None;
+            return;
+        }
+        let Some(scene) = Sample::restore_scene(
+            restore.scene.as_ref(),
+            program.names().0.iter().map(|entry| entry.id),
+        ) else {
+            self.storage.fail(
+                name,
+                "destination scene does not fit an ordered match action",
+            );
+            self.restore = None;
+            return;
+        };
+        let piece_budget = budget.saturating_sub(thrum_network::input_batch::ACTION_HEADER_BYTES);
+        let room = Sample::restore_room(name, piece_budget);
+        let remaining = restore.bytes.0.len().saturating_sub(restore.offset);
+        // When the final piece and its destination do not fit together, leave a
+        // byte for a later tick rather than advertising an incomplete scene.
+        let finish = remaining
+            <= Sample::restore_room(name, piece_budget.saturating_sub(scene.wire_bytes()));
+        let count = if finish {
+            remaining
+        } else {
+            room.min(remaining.saturating_sub(1))
+        };
+        if count == 0 {
+            return;
+        }
+        let offset = restore.offset;
+        let end = offset + count;
+        let piece = Piece {
+            name: crate::names::presented(restore.save.name).into_owned(),
+            slot: name.into(),
+            total: restore.bytes.0.len(),
+            offset,
+            bytes: restore.bytes.0[offset..end].to_vec(),
+        };
+        let Some(action) = Sample::restore_piece(
+            &piece,
+            piece_budget,
+            program
+                .save_decoders
+                .iter()
+                .map(|decoder| (decoder.name, decoder.max)),
+        ) else {
+            self.storage
+                .fail(name, "restore type or piece does not fit a match action");
+            self.restore = None;
+            return;
+        };
+        actions.push(action);
+        if finish {
+            actions.push(scene);
+            self.restore = None;
+        } else {
+            restore.offset = end;
+        }
     }
 
-    /// Read the last save or restore failure for a slot.
-    ///
-    /// ```
-    /// fn save_status(game: &thrum::TestGame) -> thrum::SaveStatus { game.save_status(thrum::Slot::AUTO) }
-    /// ```
-    pub fn save_status(&self, slot: Slot) -> SaveStatus {
-        self.session.saves().storage.status(slot)
+    pub(super) fn queue_restore(
+        &mut self,
+        from: Option<Player>,
+        scene: ValueRef,
+        save: SaveRequest,
+        bytes: Result<Option<SlotBytes>>,
+    ) {
+        match bytes {
+            Ok(Some(bytes)) => {
+                self.restore = Some(Transfer {
+                    from,
+                    save,
+                    scene,
+                    bytes,
+                    offset: 0,
+                });
+            }
+            Ok(None) => self.storage.fail(save.slot.name(), "save slot is missing"),
+            Err(error) => self.storage.fail(save.slot.name(), error.to_string()),
+        }
     }
 }
-
 #[cfg(feature = "multiplayer")]
-impl super::SaveCoordinator {
+impl SaveCoordinator {
     pub(super) fn confirm_guest_profiles(
         &mut self,
         confirmed: &AuthorityState,
@@ -1581,5 +782,53 @@ impl super::SaveCoordinator {
     ) {
         self.storage
             .confirmed_match(confirmed, tick, oldest, false, local);
+    }
+}
+
+#[cfg(feature = "dev")]
+impl Storage {
+    /// Stand at a tick that was played already, or go over it again, and write nothing.
+    pub(super) fn go_over(&mut self, state: &AuthorityState, tick: u64) {
+        self.gone_back.visit(tick);
+        self.observe(state);
+    }
+
+    /// Leave the play that was gone over, if there is one, at the last tick of it.
+    pub(super) fn play_on(&mut self) {
+        if self.gone_back.replaying() {
+            self.gone_back.branch(self.saved_later());
+        }
+    }
+
+    /// The slots that hold something from after the tick this game stands at.
+    pub(super) fn saved_later(&self) -> BTreeSet<String> {
+        self.gone_back
+            .later(self.slots.status.iter().map(|(slot, status)| {
+                let at = match status {
+                    SaveStatus::Written { at } => Some(*at),
+                    _ => self.writing.get(slot).map(|pending| pending.tick),
+                };
+                (slot, at)
+            }))
+    }
+    /// Go on from an earlier tick in the game's next build, whose `later` slots are from after it.
+    pub(super) fn go_on_with(&mut self, later: BTreeSet<String>, state: &AuthorityState) {
+        if !later.is_empty() {
+            self.gone_back.carry(later);
+            self.observe(state);
+        }
+    }
+
+    /// Before a slot's first write after going back, keep what a later tick had saved in it.
+    fn keep_what_came_later(&mut self, slot: Slot) {
+        self.play_on();
+        if self.gone_back.take(slot.name())
+            && let Some(kept) = self.backend.keep_aside(slot, Aside::Later)
+        {
+            self.notices.push(format!(
+                "save slot \"{}\" held progress from after the tick this game went back to. It is kept as {kept}, and the slot goes on from here",
+                slot.name()
+            ));
+        }
     }
 }

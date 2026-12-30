@@ -4,7 +4,8 @@ use std::path::Path;
 
 use thrum_hearing::{Report, Sound};
 
-use super::{MusicAsset, SoundAsset};
+use super::track::MusicAsset;
+use crate::definition::picture::SoundAsset;
 use crate::{Error, Result};
 
 /// What a player would have heard of a test's game, from [`TestGame::heard`](crate::TestGame::heard).

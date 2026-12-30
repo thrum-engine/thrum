@@ -43,6 +43,23 @@ impl SpawnPatches for SpawnPatch<'_> {
         Ok(())
     }
 
+    fn set_if_missing(&mut self, field: &dyn Field) -> Result {
+        let column = field.column();
+        if self
+            .template
+            .is_some_and(|template| template.field(column).is_some())
+        {
+            return Ok(());
+        }
+        let mut staging = self.staging.lock().expect("prefab spawn staging");
+        let values = staging.writable(column)?;
+        if values.get(self.entity).is_none() {
+            values.append(self.entity, field.read());
+            self.changed = true;
+        }
+        Ok(())
+    }
+
     fn tweak(&mut self, tweak: &dyn FieldTweak) -> Result {
         tweak.stage(self)
     }

@@ -78,7 +78,7 @@ pub fn link_models() {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     #[cfg(not(thrum_flat))]
-    crate::library::register_art(&crate::game::play::hosted::props::LINK);
+    crate::library::register_art(&crate::game::adapters::MODELS);
 }
 
 /// Keep the walking of figures in this program. `__figures!` calls it at startup.

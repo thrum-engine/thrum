@@ -4,26 +4,17 @@
 
 use std::any::{Any, TypeId};
 
-use crate::{Error, PhaseType, Result};
+use crate::{Error, Result};
 
-use super::{Definition, Duration, Expiry, PhaseDefinition, SceneNames};
+use super::{Definition, Duration, Expiry, PhaseDefinition};
 use crate::rule::access::Signature;
 
 pub(crate) mod kind;
 pub(crate) mod together;
 pub(crate) mod unread;
 
-/// What a phase name says that no scene can hear.
-const PHASE: &str = "T0219";
-
-/// The phases one scene goes through: one type, and every value of it the scene can be in.
-#[derive(Default)]
-pub(crate) struct Phases {
-    /// The type the scene's first phase named.
-    pub(crate) kind: Option<TypeId>,
-    /// Every value of that type which takes no fields.
-    pub(crate) plain: Vec<crate::data::value::ValueRef>,
-}
+use crate::definition::scene::{PHASE, no_phase, spelled};
+pub(crate) use crate::definition::scene::{named, short};
 
 /// Every rule and condition of a scene, with what each reads and writes.
 fn rules_and_signatures(scene: &Definition) -> Vec<(&'static str, &Signature)> {
@@ -64,73 +55,6 @@ pub(crate) fn signatures(scene: &Definition) -> impl Iterator<Item = &Signature>
     rules_and_signatures(scene)
         .into_iter()
         .map(|(_, signature)| signature)
-}
-
-/// The name a refusal gives a scene.
-pub(crate) fn named(label: &'static str) -> &'static str {
-    // A scene that no type names is the only one of its game.
-    match label {
-        "()" => "the game's one scene",
-        label => label,
-    }
-}
-
-pub(crate) use crate::names::short;
-
-/// A phase as its writer spells it: `Stage::Play`, or `Wave(3)` for a struct.
-pub(crate) fn spelled(kind: &str, value: &str) -> String {
-    let kind = short(kind);
-    let fields = value.strip_prefix(kind);
-    if fields.is_some_and(|rest| rest.is_empty() || rest.starts_with(['(', ' '])) {
-        value.to_owned()
-    } else {
-        format!("{kind}::{value}")
-    }
-}
-
-/// Refuse a move to a phase the running scene doesn't have.
-pub(crate) fn unknown_phase<P: PhaseType>(
-    phase: &P,
-    call: &str,
-    scene: Option<&SceneNames>,
-) -> Error {
-    let kind = crate::names::registered::<P>();
-    let value = spelled(kind, &format!("{phase:?}"));
-    let has_phases = scene.is_some_and(|scene| {
-        scene
-            .phase_values
-            .first()
-            .is_some_and(|known| known.id() == TypeId::of::<P>())
-    });
-    if has_phases {
-        Error::refused(
-            PHASE,
-            format!("phase.{call}({value})"),
-            "the scene never declares that phase",
-            format!("Declare it in the scene with scene.phase({value})."),
-        )
-    } else {
-        Error::refused(
-            PHASE,
-            format!("phase.{call}({value})"),
-            format!("the scene has no phases of type {}", short(kind)),
-            format!(
-                "Name its first phase in the scene with scene.phases({}::..).",
-                short(kind)
-            ),
-        )
-    }
-}
-
-/// Refuse a function that reads a phase its scene never goes through.
-pub(crate) fn no_phase(rule: &str, parameter: &str, kind: &str) -> Error {
-    let kind = short(kind);
-    Error::refused(
-        PHASE,
-        format!("{rule}, {parameter}"),
-        format!("the scene has no phases of type {kind}"),
-        format!("Name the scene's first phase with scene.phases({kind}::..)."),
-    )
 }
 
 /// Declare the phases a scene need not spell out, then refuse the ones it names and never enters.

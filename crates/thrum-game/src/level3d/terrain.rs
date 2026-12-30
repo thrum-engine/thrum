@@ -12,7 +12,7 @@ use thrum_sim3d::{HeightTiles, Heightfield, SourceError};
 use super::invalid::refused;
 use super::soil::{Soil, SoilAsset, name};
 use crate::{
-    Error, Ground, Material, Num, Result, SolidLayer, Vec3,
+    Error, Material, Num, Result, Vec3,
     content::{ContentField, ContentInput, ContentShape},
     data::schema_hash,
     vec3,
@@ -223,7 +223,7 @@ impl Terrain {
 
     /// What a terrain is made of until it is given a material: the same as flat ground.
     pub(crate) fn plain() -> Material {
-        Ground::plain()
+        Material::plain_ground()
     }
 
     fn new(
@@ -323,21 +323,6 @@ impl Terrain {
     #[must_use]
     pub fn shore(self, made_of: impl Into<SoilAsset>) -> Self {
         self.soil(Soil::beside_water(made_of))
-    }
-
-    /// Make this a scene's ground, solid on a layer.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// const GROUND: Layer = Layer::new("ground");
-    /// fn height(x: Num, z: Num) -> Num { (x + z) / 10 }
-    /// fn slope(scene: &mut Scene) {
-    ///     scene.ground(Terrain::shaped(256, 1, height).on(GROUND));
-    /// }
-    /// ```
-    #[must_use]
-    pub fn on(self, layer: impl Into<SolidLayer>) -> Ground {
-        Ground::from(self).on(layer)
     }
 
     /// The same heights with nothing on them.

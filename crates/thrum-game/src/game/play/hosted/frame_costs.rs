@@ -8,14 +8,9 @@
 use std::collections::VecDeque;
 
 use thrum_asset_gpu::ProductLease;
-use thrum_render::{
-    runtime::{FrameSample, RenderWorld},
-    sprite::SpriteSheetSource,
-};
+use thrum_render::{runtime::FrameSample, sprite::SpriteSheetSource};
 
 use crate::dev::costs::{self, Bound, Call, Scene, Sheet};
-
-type Host = RenderWorld<super::World, super::Source>;
 
 /// Completed samples kept while the recorder waits for their submissions.
 const SAMPLES: usize = 16;
@@ -132,8 +127,8 @@ impl Mail {
 }
 
 /// The sprite rows' storage, as the host reports it.
-pub(super) fn row_storage(host: &Host) -> Option<u64> {
-    host.storage_report()
+pub(super) fn row_storage(report: &str) -> Option<u64> {
+    report
         .lines()
         .find_map(|line| line.strip_prefix("sprite rows bytes=")?.trim().parse().ok())
 }

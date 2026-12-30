@@ -951,13 +951,14 @@ fn expand_data(input: &DeriveInput, marker: Option<&str>) -> syn::Result<Tokens>
     };
     let shape = format!("{name}{}", saved_shape(input)?);
     let saved_types = saved_types(input);
-    let (schema, former) = schema_names(input, &shape, &declaration)?;
+    let (schema, former, check_path) = schema_names(input, &shape, &declaration)?;
     let spatial = input
         .attrs
         .iter()
         .any(|a| a.path().is_ident("thrum_spatial"));
     Ok(quote! {
         #implementation
+        #check_path
         impl #implementation_generics ::thrum::Data for #name #use_generics #requirements {
             const SPATIAL: bool = #spatial #(|| <#field_types as ::thrum::Data>::SPATIAL)*;
             const TRACKS_PLAYERS: bool = false #(|| <#field_types as ::thrum::Data>::TRACKS_PLAYERS)*;
@@ -1015,13 +1016,13 @@ fn schema_names(
     input: &DeriveInput,
     shape: &str,
     declaration: &Tokens,
-) -> syn::Result<(Tokens, Tokens)> {
+) -> syn::Result<(Tokens, Tokens, Tokens)> {
     let name = &input.ident;
     let mut schemas = input
         .attrs
         .iter()
         .filter(|a| a.path().is_ident("thrum_schema"));
-    let (current, origin) = if let Some(schema) = schemas.next() {
+    let (current, origin, check_path) = if let Some(schema) = schemas.next() {
         let arguments = schema.parse_args_with(
             syn::punctuated::Punctuated::<syn::LitStr, syn::Token![,]>::parse_terminated,
         )?;
@@ -1038,16 +1039,32 @@ fn schema_names(
         (
             quote!(crate::data::engine_schema(#stable)),
             quote!(concat!("thrum::", #original)),
+            // A stable field layout alone cannot recover a command if its
+            // generic argument moved. Check the real path, including inline
+            // modules, even when the game never evaluates T::SCHEMA.
+            quote! {
+                const _: () = assert!(
+                    crate::names::keeps_origin(
+                        concat!(module_path!(), "::", stringify!(#name)),
+                        concat!(#original, "::", stringify!(#name)),
+                    ),
+                    concat!("map ", module_path!(), "::", stringify!(#name),
+                        " in names::MOVED to thrum::", #original, "::", stringify!(#name),
+                        " to preserve the recorded type name"),
+                );
+            },
         )
     } else {
         (
             quote!(concat!(module_path!(), "::", #shape)),
             quote!(module_path!()),
+            Tokens::new(),
         )
     };
     Ok((
         current,
         quote!(concat!(#origin, "::", stringify!(#name), stringify!(#declaration))),
+        check_path,
     ))
 }
 

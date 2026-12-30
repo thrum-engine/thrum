@@ -14,14 +14,14 @@ use crate::WaterAt;
 use crate::{Angle, Data, Num, Seconds, Vec3, num, vec3};
 
 mod cover;
+mod moment;
+use moment::{Moment, PARTS, along, in_rate, part};
 mod lightning;
 mod thunderhead;
 
 pub use lightning::LightningStrike;
 pub use thunderhead::Thunderhead;
 
-/// Parts of a metre in which the air's travel is counted.
-const PARTS: i64 = 65_536;
 /// Parts of a metre in which a gust's phase is counted. Three waves of whole cycles in
 /// `GUST_TILE` metres keep every phase exact in a [`Num`].
 const GUST_PARTS: i64 = 1024;
@@ -62,6 +62,13 @@ pub(crate) struct Air {
 }
 
 impl Air {
+    fn moment(&self) -> Moment {
+        Moment {
+            age: self.age,
+            rate: self.rate,
+            travel: self.travel,
+        }
+    }
     fn new(rate: u32) -> Self {
         Self {
             travel: [0; 2],
@@ -76,12 +83,6 @@ impl Air {
             strike: None,
             next_strike: 0,
         }
-    }
-
-    /// How far the clouds have been carried, in `PARTS` of a metre. They are high, where the wind is
-    /// about twice what it is at the ground.
-    fn carried(&self) -> [i64; 2] {
-        self.travel.map(|axis| axis.wrapping_mul(2))
     }
 
     fn step(&mut self, now: Conditions) {
@@ -131,8 +132,13 @@ impl Air {
         };
 
         self.explicit = 0;
-        self.tower = self.tower.filter(|called| !called.is_gone(self));
-        lightning::step(self, now.lightning);
+        self.tower = self.tower.filter(|called| !called.is_gone(self.moment()));
+        lightning::step(
+            self.moment(),
+            &mut self.strike,
+            &mut self.next_strike,
+            now.lightning,
+        );
     }
 
     /// The same air in a world that ticks at another rate.
@@ -178,15 +184,6 @@ pub(crate) struct Breeze {
 pub(crate) fn gusts() -> [[f32; 3]; 3] {
     #[expect(clippy::cast_precision_loss, reason = "a few cycles")]
     GUSTS.map(|([x, z], share)| [x as f32, z as f32, share])
-}
-
-/// How many ticks of another rate take as long as these.
-fn in_rate(ticks: u64, from: u32, to: u32) -> u64 {
-    if from == to {
-        ticks
-    } else {
-        Seconds::from_ticks(ticks, from).ticks(to)
-    }
 }
 
 /// One state of the sky and air.
@@ -336,21 +333,6 @@ fn closed(kind: Num) -> Num {
 
 fn kind_of(closed: Num) -> Num {
     along(&CLOSED, closed)
-}
-
-/// The value at `at` on the line through these points.
-fn along(points: &[(f32, f32)], at: Num) -> Num {
-    let mut value = num(points[0].1);
-    for pair in points.windows(2) {
-        let [(from, start), (to, end)] = [pair[0], pair[1]];
-        value += num(end - start) * part(at, from, to);
-    }
-    value
-}
-
-/// How far `share` is through the part of a turn from `start` to `end`.
-fn part(share: Num, start: f32, end: f32) -> Num {
-    ((share - start) / (num(end) - start)).clamp(Num::ZERO, Num::ONE)
 }
 
 fn smooth(share: Num) -> Num {
@@ -1033,7 +1015,7 @@ impl Weather {
             before: metres(if paused { air.travel } else { air.before }),
             #[expect(clippy::cast_precision_loss, reason = "a tick count fits")]
             age: air.age as f64 / f64::from(air.rate),
-            tower: air.tower.map(|called| called.drawn(air)),
+            tower: air.tower.map(|called| called.drawn(air.moment())),
         }
     }
 
@@ -1053,11 +1035,11 @@ impl Weather {
         } else {
             let called = || {
                 own.tower
-                    .and_then(|called| called.just_called(&own, &world))
+                    .and_then(|called| called.just_called(own.moment(), world.moment()))
             };
             let struck = || {
                 own.strike
-                    .and_then(|strike| strike.just_struck(&own, &world))
+                    .and_then(|strike| strike.just_struck(own.age, world.age))
             };
             let surface = |bit: u8, own_val: Num, world_val: Num| {
                 if ((explicit & bit) != 0 && (own.age == 0 || own.age == world.age))
@@ -1105,27 +1087,25 @@ pub(crate) struct Shown {
     not(thrum_flat),
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
-impl crate::runtime::PublishedContext {
-    pub(crate) fn weather(&self) -> Option<&Weather> {
-        self.resources.values.get::<Weather>()
-    }
-
-    /// How much of the sky is covered, and by which kind of cloud. A scene with no weather is clear.
+impl Weather {
     pub(crate) fn sky_cover(&self) -> [f32; 2] {
-        self.weather().map_or([0.0; 2], |weather| {
-            let now = weather.now();
-            [now.cover, now.kind].map(Num::float)
-        })
+        let now = self.now();
+        [now.cover, now.kind].map(Num::float)
     }
 }
 
 /// Give the weather of a scene that opens the world's air. A restored world starts with new air.
-pub(crate) fn enter(state: &mut crate::runtime::AuthorityState, rate: u32, restored: bool) {
+pub(crate) fn enter(
+    resources: &mut crate::definition::resources::Resources,
+    air: &mut Option<Air>,
+    rate: u32,
+    restored: bool,
+) {
     if restored {
-        state.environment.air = None;
+        *air = None;
     }
-    if let Some(weather) = state.resources.get_mut::<Weather>() {
-        let air = *state.environment.air.get_or_insert_with(|| Air {
+    if let Some(weather) = resources.get_mut::<Weather>() {
+        let air = *air.get_or_insert_with(|| Air {
             explicit: 0,
             ..weather.air.at(rate)
         });
@@ -1134,10 +1114,90 @@ pub(crate) fn enter(state: &mut crate::runtime::AuthorityState, rate: u32, resto
 }
 
 /// Move the weather and its air one tick on. A predicted tick moves its own copy the same way.
-pub(crate) fn step(resources: &mut crate::runtime::Resources) -> Option<Air> {
+pub(crate) fn step(resources: &mut crate::definition::resources::Resources) -> Option<Air> {
     let weather = resources.get_mut::<Weather>()?;
     weather.step();
     Some(weather.air)
+}
+
+impl Weather {
+    /// Call up a thunderhead over a place: a cloud four kilometres high that grows there over a
+    /// time, rides away on the clouds' wind, stands ten minutes and thins away in five. It is there
+    /// in any weather, for every player, and under it it is dark and it rains. A closed deck hides the
+    /// cloud and goes dark where it stands.
+    ///
+    /// The clouds' wind is twice the wind at the ground, so one that is to come overhead is called
+    /// up against the wind. There is one at a time: while it is in the sky, calling another changes
+    /// nothing, so a rule may say this every tick.
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn omen(mut weather: ResMut<Weather>) {
+    ///     weather.call_thunderhead(vec3(-6000, 0, -3000), seconds(90));
+    /// }
+    /// ```
+    pub fn call_thunderhead(&mut self, over: Vec3, grows: Seconds) {
+        if self.air.tower.is_some() {
+            return;
+        }
+        self.air.tower = Some(thunderhead::Called::at(
+            over,
+            grows,
+            self.air.moment(),
+            self.wind_now(),
+        ));
+    }
+
+    /// The thunderhead in the sky, if a rule called one up and it has not thinned away.
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn near(weather: Res<Weather>) -> bool {
+    ///     weather.thunderhead().is_some_and(|cloud| cloud.position.length() < 4000)
+    /// }
+    /// ```
+    pub fn thunderhead(&self) -> Option<Thunderhead> {
+        self.air.tower.map(|called| called.now(self.air.moment()))
+    }
+
+    /// How hard it rains at a place, in millimetres an hour: the weather's rain, and a
+    /// thunderhead's under its middle once it has nearly grown.
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn soaked(weather: Res<Weather>, at: Vec3) -> bool { weather.rain_at(at) > 20 }
+    /// ```
+    pub fn rain_at(&self, point: Vec3) -> Num {
+        let all = self.rain_now();
+        let Some(cloud) = self.thunderhead() else {
+            return all;
+        };
+        cloud.rain_at(point, all)
+    }
+}
+
+impl Weather {
+    /// Trigger an immediate deterministic cloud-to-ground lightning strike at `at`.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// let mut weather = Weather::thunderstorm();
+    /// weather.strike_lightning(vec3(15, 0, -50));
+    /// assert!(weather.lightning_now().is_some());
+    /// ```
+    pub fn strike_lightning(&mut self, at: Vec3) {
+        self.air.strike = Some(lightning::ActiveStrike::at(self.air.moment(), at));
+    }
+
+    /// The active lightning strike or sheet flash at this tick, if one is flashing.
+    ///
+    /// ```
+    /// use thrum::Weather;
+    /// assert!(Weather::fair().lightning_now().is_none());
+    /// ```
+    pub fn lightning_now(&self) -> Option<LightningStrike> {
+        self.air
+            .strike
+            .filter(|strike| !strike.is_gone(self.air.moment()))
+            .map(|strike| strike.now(self.air.moment()))
+    }
 }
 
 #[cfg(test)]

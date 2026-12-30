@@ -3,7 +3,7 @@ use std::{cell::Cell, time::Duration};
 use thrum_app::offscreen::Offscreen;
 use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
 
-use super::super::{Assets, LiveHost, sprite_looks_tests::readback};
+use super::super::{Assets, live::LiveHost, sprite_looks_tests::readback};
 use crate::prelude::*;
 
 pub(super) type Outcome<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;

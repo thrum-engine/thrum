@@ -55,17 +55,17 @@ fn two_hundred_names_are_laid_out_once_and_moved_after() {
     let mut shown = crowded(|scene| {
         scene.each_frame(names);
     });
-    let first = shown.display.labels.laid;
+    let first = shown.display.label_layouts();
     assert!((150..=200).contains(&first), "{first} were laid out");
     let mut seen = Vec::new();
     for _ in 0..30 {
         shown.game.step().expect("a tick");
         shown.pictures(1);
-        seen.push(shown.display.labels.stands().next().expect("a name").0);
+        seen.push(shown.display.first_label());
     }
     seen.dedup();
     assert!(seen.len() > 5, "they go with what they name: {seen:?}");
-    let laid = shown.display.labels.laid;
+    let laid = shown.display.label_layouts();
     assert!(laid <= 200, "{laid} were laid out for two hundred names");
 }
 
@@ -97,8 +97,7 @@ fn a_row_is_known_by_what_asked_for_it() {
         let interface = shown.game.screens.active().primary().interface.borrow();
         let known = shown.display.painted(&interface.submitted);
         let rows: usize = known.iter().map(|(rows, _)| rows).sum();
-        let list = shown.display.painted.as_ref().expect("a list");
-        assert_eq!(rows, list.rows.len());
+        assert_eq!(rows, shown.display.row_count());
         let mut names: Vec<_> = known
             .iter()
             .filter(|(_, one)| one.what == "text")
@@ -231,7 +230,7 @@ fn a_reader_finds_every_text_again_when_a_label_goes() {
     });
     let said = |shown: &Shown| {
         let interface = shown.game.screens.active().primary().interface.borrow();
-        let parts = shown.display.spoken(&interface, true).parts;
+        let parts = shown.display.spoken(&interface).parts;
         let said = parts.into_iter().map(|part| (part.id, part.words));
         said.collect::<std::collections::BTreeMap<_, _>>()
     };

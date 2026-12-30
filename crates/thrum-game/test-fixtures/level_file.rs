@@ -143,11 +143,15 @@ fn game() -> Result<TestGame> {
 }
 
 fn yard() -> thrum::NewGame {
+    let shy = Guard { courage: Num::ZERO };
+    yard_with((shy, Model::cylinder(1, 2)))
+}
+
+fn yard_with(guard: impl Into<PrefabDef>) -> thrum::NewGame {
     let closed = Chest {
         gold: 1,
         open: false,
     };
-    let shy = Guard { courage: Num::ZERO };
     let checked = RulesModule::declared(
         module_path!(),
         "crate::level_file",
@@ -158,7 +162,7 @@ fn yard() -> thrum::NewGame {
     Game::new("Yard")
         .add(checked)
         .prefab(CHEST, (closed,))
-        .prefab(GUARD, (shy, Model::cylinder(1, 2)))
+        .prefab(GUARD, guard)
 }
 
 fn chests(game: &TestGame) -> Vec<(u32, bool, Vec3)> {
@@ -207,6 +211,53 @@ fn comes_in() -> Result {
     game.step()?;
     assert_eq!(chests(&game).len(), 2);
     Ok(())
+}
+
+fn prefab_fields_win_and_file_properties_follow() -> Result {
+    let mut things = first();
+    // The guard now has a model and a collider in the file, and the lamp
+    // names the same prefab but supplies a light.
+    things[7].kind = BLOCK;
+    things[8]
+        .values
+        .push(("prefab".to_owned(), Value::Words("guard".to_owned())));
+    told(things);
+    let model = Model::cylinder(1, 2);
+    let light = Light3d::point(Color::WHITE, 5);
+    let collider = Collider3d::sphere(1);
+    let guard = Guard { courage: Num::ZERO };
+    let game = yard_with((guard, model.clone(), light, collider))
+        .scene(scene)
+        .test_setup()
+        .start()?;
+    let people = game.find::<With<Guard>>();
+    assert_eq!(people.len(), 2);
+    for entity in people {
+        assert_eq!(game.get::<Model>(entity)?, model);
+        assert_eq!(game.get::<Light3d>(entity)?, light);
+        assert_eq!(game.get::<Collider3d>(entity)?, collider);
+        let at = game.get::<Transform3d>(entity)?.position;
+        let expected = if at == vec3(6, 0, 6) {
+            num(0.25)
+        } else {
+            assert_eq!(at, vec3(0, 3, 0));
+            Num::ZERO
+        };
+        assert_eq!(game.get::<Guard>(entity)?.courage, expected);
+    }
+    Ok(())
+}
+
+fn arrivals_still_obey_the_entity_limit() {
+    told(first());
+    let refused = yard()
+        .max_entities(2)
+        .scene(scene)
+        .test_setup()
+        .start()
+        .err()
+        .expect("three arrivals need three places");
+    assert_eq!(refused.code(), "T0302");
 }
 
 fn install(current: &mut TestGame) -> Result {
@@ -338,6 +389,8 @@ fn refusals() {
 
 pub(crate) fn play() -> Result {
     comes_in()?;
+    prefab_fields_win_and_file_properties_follow()?;
+    arrivals_still_obey_the_entity_limit();
     a_save_changes_what_changed()?;
     a_guest_has_the_same_level()?;
     a_large_place_fits()?;

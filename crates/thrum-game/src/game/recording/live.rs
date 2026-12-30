@@ -58,10 +58,8 @@ impl TestGame {
     // another recording and therefore retires its predecessor's mark.
     fn rewindable(&self) -> Result<usize> {
         #[cfg(feature = "multiplayer")]
-        if !matches!(
-            self.session.network().dev_access,
-            super::super::dev::Access::Solo
-        ) || self.session.network().match_screen.is_some()
+        if !matches!(self.session.dev_access(), super::super::dev::Access::Solo)
+            || self.session.network().match_screen.is_some()
         {
             return Err(Error::invalid("rewind", "a match cannot rewind"));
         }
@@ -70,8 +68,8 @@ impl TestGame {
             return Err(Error::invalid("rewind", "cannot rewind a live recording"));
         }
         if self.session.record().trace_live.is_none()
-            || self.session.record().playback.is_some()
-            || self.session.record().replay_finished
+            || self.session.replaying()
+            || self.session.replay_finished()
         {
             return Err(Error::invalid("rewind", "start a solo development game"));
         }
@@ -128,7 +126,7 @@ impl TestGame {
                 "finish queued screen commands and check that input retention is active",
             ));
         }
-        if self.session.link().is_some_and(|link| {
+        if self.tools.link().is_some_and(|link| {
             !link.actions.is_empty() || !link.pending_actions.is_empty() || link.picture.is_some()
         }) {
             return Err(Error::invalid(
@@ -211,7 +209,7 @@ impl TestGame {
             same_entities &= self.session.world().runtime().handle(id) == Some(handle);
         });
         self.take_bodies(&mark.bodies);
-        if let Some(link) = self.session.link_mut() {
+        if let Some(link) = self.tools.link_mut() {
             link.actions.clear();
             link.pending_actions.clear();
         }
@@ -282,21 +280,9 @@ impl TestGame {
         Ok(())
     }
 
-    /// Recreate the isolated playback with the *loaded* revision. No live
-    /// scene, callback, device or tool subscription is handed to the replay.
     #[cfg(all(thrum_play, thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
-    pub(in crate::game) fn inspect_input(
-        &self,
-        tick: u64,
-        input: Option<&str>,
-        viewport: [u32; 2],
-    ) -> Result<Value> {
-        let run = Recording(self.retained_run(tick)?.into_owned());
-        let mut report = super::trace::report(&self.definition, run, tick, input, viewport)?;
-        if let Some(adapter) = self.session.link().and_then(|link| link.adapter.as_ref()) {
-            report["adapter"] = adapter.clone();
-        }
-        Ok(report)
+    pub(in crate::game) fn retained_recording(&self, tick: u64) -> Result<Recording> {
+        Ok(Recording(self.retained_run(tick)?.into_owned()))
     }
 
     fn segment_text(&self, tick: u64, from: Option<u64>) -> Result<String> {
@@ -358,7 +344,7 @@ mod clock_control {
     ))]
     #[test]
     fn only_a_profile_subscription_reads_the_rule_clock() -> crate::Result {
-        use crate::game::{assets::Assets, recording::trace::Prepared};
+        use crate::game::{assets::Assets, dev::trace::Prepared};
         use crate::{Game, RulesModule, Scene};
 
         fn observed_rule() {}
@@ -396,8 +382,8 @@ mod clock_control {
         let mut replay = description().open_recording(recording)?;
         replay.session.world_mut().time_rules(true);
         replay.session.world_mut().stop_profiling();
-        let input = replay.session.record_mut().playback.take().unwrap();
-        let screen = super::super::trace::Screen::new(
+        let input = replay.session.take_for_trace().unwrap();
+        let screen = crate::game::screen::trace::Screen::new(
             &replay.definition.theme(),
             [640, 480],
             Assets::default(),
@@ -708,7 +694,10 @@ mod retention {
         // the highlight, but that picture never reaches the screen.
         game.screen().picture(false)?;
         game.step()?;
-        let mut replay = menu().open_recording(game.finish_recording().expect("recorded tick"))?;
+        let run = game.finish_recording().expect("recorded tick");
+        let wire = serde_json::to_vec(&run.0).expect("recorded input");
+        let mut other = menu().open_recording(crate::Recording::from_bytes(&wire)?)?;
+        let mut replay = menu().open_recording(run)?;
         replay.park_trace(crate::game::assets::Assets::default());
         replay.prepare_trace(0, 1, None, [640, 480], false)?;
         let tints = |game: &crate::TestGame| {
@@ -720,7 +709,20 @@ mod retention {
                 .collect::<Vec<_>>()
         };
         let before = tints(&replay);
+        // A second viewport and an out-of-order request on the first have
+        // no claim on the first display's submission or pending commit.
+        other.park_trace(crate::game::assets::Assets::default());
+        other.prepare_trace(1, 1, None, [960, 540], false)?;
+        assert!(replay.prepare_trace(2, 1, None, [32, 32], false).is_err());
+        assert_eq!(replay.trace_paint().unwrap().extent, [640, 480]);
+        assert_eq!(other.trace_paint().unwrap().extent, [960, 540]);
+        assert_eq!(before, tints(&replay));
         replay.commit_trace()?;
+        assert_eq!(other.committed_tick(), 0);
+        assert!(replay.commit_trace().is_err());
+        assert_eq!(replay.trace_paint().unwrap().extent, [640, 480]);
+        other.commit_trace()?;
+        assert_eq!(replay.digest(), other.digest());
         let after = tints(&replay);
         assert_eq!(before.len(), after.len());
         // The plate of the button in focus, and each letter on it.
@@ -818,6 +820,11 @@ mod retention {
         replay.commit_trace()?;
         assert_eq!(replay.digest(), game.digest());
         assert!(replay.prepare_trace(0, 6, None, [64, 48], true).is_err());
+        assert!(replay.trace_display().is_none() && replay.trace_paint().is_none());
+        assert!(
+            replay.screens.active().trace().is_none(),
+            "a failed seek dropped its old display"
+        );
 
         // One session goes on from tick to tick, and never back.
         let mut replay =

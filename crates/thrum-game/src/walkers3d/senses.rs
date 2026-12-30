@@ -6,56 +6,16 @@ use crate::{
     num,
 };
 
-use super::{ground::On, told::Sensed};
+use super::{
+    ground::{On, four},
+    target::Noticed3d,
+    told::Sensed,
+};
 
 /// How many people he keeps apart in his mind.
 const KNOWS: usize = 4;
 /// The most noises a tick takes in.
 const NOISES: usize = 1_024;
-
-/// Somebody or something that was noticed, from [`Senses3d::sees`], [`Senses3d::lost`] and
-/// [`Senses3d::heard`]. Give the whole of it to an order of a [`Walker3d`](crate::Walker3d), as in
-/// `walker.search(noise, 3)`, and he does not forget it on the way there.
-/// ```
-/// use thrum::prelude::*;
-/// fn alarmed(senses: &Senses3d) -> bool {
-///     senses.sees().is_some_and(|thief| thief.distance < 5 && thief.since > seconds(0.4))
-/// }
-/// ```
-#[derive(crate::Data, Copy)]
-#[thrum_spatial]
-#[thrum_schema("thrum::Noticed3d", "walkers3d::senses")]
-#[non_exhaustive]
-pub struct Noticed3d {
-    /// Who it is. A noise has nobody.
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn is_the_hero(thief: Noticed3d, hero: Entity) -> bool { thief.who == Some(hero) }
-    /// ```
-    pub who: Option<Entity>,
-    /// Where: at the feet of somebody seen now, or where he was last known to be, or where it sounded.
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn look_there(walker: &mut Walker3d, noise: Noticed3d) { walker.stop(); walker.face(noise.place); }
-    /// ```
-    pub place: Vec3,
-    /// How many metres off that was at the last [`step`](super::step).
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn caught(thief: Noticed3d) -> bool { thief.distance < 1.2 }
-    /// ```
-    pub distance: Num,
-    /// How long he has been in sight, how long ago he was lost, or how long ago it sounded.
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn sure(thief: Noticed3d) -> bool { thief.since > seconds(0.4) }
-    /// ```
-    pub since: Seconds,
-    /// Which memory of his it is, so that an order can keep it.
-    pub(super) memory: u32,
-    /// Whether somebody stands there now.
-    pub(super) seen: bool,
-}
 
 /// How somebody is known.
 #[derive(crate::Data, Copy, Eq)]
@@ -142,15 +102,6 @@ pub struct Senses3d {
     pub(super) known: [Option<Known>; KNOWS],
     pub(super) noise: Option<Known>,
     pub(super) notes: Sensed,
-}
-
-/// Up to four layers, in an order of their own, and whether that was all of them.
-pub(super) fn four(layers: &Layers) -> (On, bool) {
-    let mut named: Vec<crate::Layer> = layers.iter().collect();
-    named.sort_unstable();
-    named.dedup();
-    let on: On = std::array::from_fn(|index| named.get(index).copied());
-    (on, named.len() <= on.len())
 }
 
 impl Senses3d {
@@ -447,7 +398,7 @@ impl Data for Noises3d {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         self.0.iter().map(Data::dev_read).collect()
     }
 }

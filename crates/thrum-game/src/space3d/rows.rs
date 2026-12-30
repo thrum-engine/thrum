@@ -46,8 +46,8 @@ impl<'a> Input<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Seen {
-    pub(super) colliders: ChangePoint,
-    pub(super) transforms: ChangePoint,
+    pub(super) colliders: ChangePoint<Stored<Collider3d>>,
+    pub(super) transforms: ChangePoint<Stored<Transform3d>>,
     pub(super) members: u64,
     pub(super) tree: u64,
 }

@@ -13,7 +13,8 @@ use crate::{
     ClipAsset, LevelPiece,
     entity::family::{Climb, Tree},
     frame::{
-        look::{Dressing, Looks},
+        dressing::Dressing,
+        look::Looks,
         standing::{Showing, Standing},
     },
     level::{DrawnLayer, Recipe},
@@ -361,7 +362,7 @@ impl Retained {
         let standing = showing.standing;
         let mut places: Vec<Entity> = standing.predicted().collect();
         if standing.families() {
-            let dressing = showing.looks.map(|looks| &looks.dressing);
+            let dressing = showing.poses.map(|poses| &poses.dressing);
             let dressed = dressing.into_iter().flat_map(|dressing| {
                 let carries =
                     |entity: &&Entity| dressing.get(entity).is_some_and(Dressing::carries);
@@ -387,12 +388,13 @@ impl Retained {
         let placed = places
             .iter()
             .copied()
-            .filter(|entity| looks.dressing.get(entity).is_none());
+            .filter(|entity| looks.poses.dressing.get(entity).is_none());
         self.clips
             .iter()
             .filter_map(|&slot| self.sprites[slot as usize])
             .chain(
                 looks
+                    .poses
                     .dressing
                     .keys()
                     .copied()

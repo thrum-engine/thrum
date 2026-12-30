@@ -1,8 +1,24 @@
-use thrum_network::session::ControllerView;
-
 use crate::{Entity, Pose2d, Pose3d, Transform2d, Transform3d};
 
-use super::{Snapshot, whole::Whole};
+use super::whole::Whole;
+
+/// Only the selected transforms cross from the controller to its picture.
+/// A character may have either transform or both.
+pub(super) struct Motion<'a, T> {
+    pub(super) from: Option<&'a T>,
+    pub(super) to: &'a T,
+}
+
+pub(in crate::game::multiplayer) struct Character<'a> {
+    pub(super) entity: Entity,
+    pub(super) scene_entry: u64,
+    pub(super) tick: u64,
+    pub(super) predicted: bool,
+    pub(super) alpha: f32,
+    pub(super) cut: bool,
+    pub(super) two: Option<Motion<'a, Transform2d>>,
+    pub(super) three: Option<Motion<'a, Transform3d>>,
+}
 
 #[derive(Clone, Copy, Default)]
 struct Poses {
@@ -11,20 +27,17 @@ struct Poses {
 }
 
 impl Poses {
-    fn read(view: &ControllerView<Snapshot>) -> Self {
-        let entity = view.current.entity;
-        let cut = view.previous.entity != entity
-            || view.previous.state.stage.scene_entry != view.current.state.stage.scene_entry
-            || view.current.state.hierarchy.cuts.contains(entity);
-        let alpha = fraction(view);
-        let two =
-            view.current.columns.get::<Transform2d>().map(|at| {
-                Pose2d::sample(*at, view.previous.columns.get().copied(), alpha, cut, cut)
-            });
-        let three =
-            view.current.columns.get::<Transform3d>().map(|at| {
-                Pose3d::sample(*at, view.previous.columns.get().copied(), alpha, cut, cut)
-            });
+    fn read(view: &Character<'_>) -> Self {
+        let alpha = view.alpha;
+        let cut = view.cut;
+        let two = view
+            .two
+            .as_ref()
+            .map(|at| Pose2d::sample(*at.to, at.from.copied(), alpha, cut, cut));
+        let three = view
+            .three
+            .as_ref()
+            .map(|at| Pose3d::sample(*at.to, at.from.copied(), alpha, cut, cut));
         Self { two, three }
     }
 
@@ -56,14 +69,6 @@ impl Poses {
         });
         Self { two, three }
     }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "playout fraction is within 0..=1"
-)]
-fn fraction(view: &ControllerView<Snapshot>) -> f32 {
-    view.interpolation as f32
 }
 
 fn lerp(from: f32, to: f32, alpha: f32) -> f32 {
@@ -98,32 +103,32 @@ pub(crate) struct Run {
 impl Presentation {
     pub(in crate::game::multiplayer) fn update(
         &mut self,
-        view: Option<&ControllerView<Snapshot>>,
+        view: Option<Character<'_>>,
         corrected: bool,
     ) {
-        let Some(view) = view.filter(|view| !view.current.failed) else {
+        let Some(view) = view else {
             *self = Self {
                 whole: std::mem::take(&mut self.whole),
                 ..Self::default()
             };
             return;
         };
-        let endpoint = (view.current.entity, view.current.state.stage.scene_entry);
+        let endpoint = (view.entity, view.scene_entry);
         if self.endpoint != Some(endpoint) {
             self.easing = None;
         } else if corrected || (!view.predicted && self.was_predicted) {
             self.easing = Some((self.shown, 0.0));
         }
         self.endpoint = Some(endpoint);
-        self.raw = Poses::read(view);
+        self.raw = Poses::read(&view);
         self.was_predicted = view.predicted;
         {
             let corrections = self.run.map_or(0, |run| run.corrections);
-            self.run = view.current.columns.get::<Transform3d>().map(|to| Run {
+            self.run = view.three.map(|at| Run {
                 tick: view.tick,
-                from: view.previous.columns.get().copied().unwrap_or(*to),
-                to: *to,
-                alpha: fraction(view),
+                from: at.from.copied().unwrap_or(*at.to),
+                to: *at.to,
+                alpha: view.alpha,
                 cut: self.raw.three.is_some_and(|pose| pose.cut),
                 corrections: corrections + u64::from(corrected),
             });
@@ -185,6 +190,51 @@ impl Presentation {
 mod tests {
     use super::*;
     use crate::{Angle, Rot3, num};
+
+    #[test]
+    fn one_sample_drives_pose_and_run_and_a_new_scene_forgets_the_correction() {
+        let entity = Entity(7);
+        let from = Transform3d::at(2, 0, 0);
+        let to = Transform3d::at(6, 0, 0);
+        let sample = |scene_entry, cut| Character {
+            entity,
+            scene_entry,
+            tick: 40,
+            predicted: true,
+            alpha: 0.25,
+            cut,
+            two: None,
+            three: Some(Motion {
+                from: Some(&from),
+                to: &to,
+            }),
+        };
+        let mut shown = Presentation::default();
+        shown.update(Some(sample(1, false)), false);
+        assert_eq!(
+            shown.pose3d(entity).unwrap().position[0].to_bits(),
+            3.0_f32.to_bits()
+        );
+        let (who, run) = shown.run().unwrap();
+        assert_eq!((who, run.tick, run.corrections), (entity, 40, 0));
+        assert_eq!(run.from.position, from.position);
+        assert_eq!(run.to.position, to.position);
+        assert_eq!(run.alpha.to_bits(), 0.25_f32.to_bits());
+        assert!(!run.cut);
+        shown.update(Some(sample(1, false)), true);
+        assert_eq!(shown.run().unwrap().1.corrections, 1);
+        assert!(shown.easing.is_some());
+        shown.update(Some(sample(2, true)), false);
+        assert!(shown.easing.is_none());
+        assert!(shown.run().unwrap().1.cut);
+        assert_eq!(
+            shown.pose3d(entity).unwrap().position[0].to_bits(),
+            6.0_f32.to_bits()
+        );
+        shown.update(None, false);
+        assert!(shown.run().is_none());
+        assert!(shown.pose3d(entity).is_none());
+    }
 
     #[test]
     fn easing_crosses_the_short_arc_at_the_turn_wrap() {

@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use crate::{Entity, Seconds, Tick, Vec3};
 
-use super::walk::HELD;
+/// Ticks without progress after which a walker is said to wait.
+pub(super) const HELD: u8 = 90;
 
 /// How long somebody is held up before that is said.
 const LONG: Seconds = Seconds::lit(5.0);

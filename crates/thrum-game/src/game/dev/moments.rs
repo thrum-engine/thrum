@@ -17,7 +17,7 @@ impl TestGame {
             return Err(unavailable());
         }
         #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
-        if let Some(link) = self.session.link_mut()
+        if let Some(link) = self.tools.link_mut()
             && link.pending_go.is_none()
         {
             link.pending_go = Some((id, tick));
@@ -30,7 +30,7 @@ impl TestGame {
     /// Tell the person at the screen something.
     pub(super) fn tell_person(&mut self, text: String) -> Value {
         #[cfg(thrum_play)]
-        if let Some(link) = self.session.link_mut() {
+        if let Some(link) = self.tools.link_mut() {
             link.pointing.say(text);
         }
         #[cfg(not(thrum_play))]
@@ -42,7 +42,7 @@ impl TestGame {
     #[cfg(thrum_play)]
     pub(in crate::game) fn dev_keep_moment(&mut self) {
         let tick = self.session.world().tick();
-        if let Some(link) = self.session.link_mut() {
+        if let Some(link) = self.tools.link_mut() {
             link.send(&json!({"event": "keep_moment", "tick": tick}));
         }
     }

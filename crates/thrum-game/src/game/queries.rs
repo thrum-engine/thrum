@@ -73,7 +73,7 @@ impl Queries<'_> {
                 .map_err(|error| Error::invalid(format!("entity {entity}"), error.to_string()));
         }
         if self.is_unread(column) {
-            let subject = format!("{entity:?} and {}", crate::scene::check::short(column.name));
+            let subject = format!("{entity:?} and {}", crate::names::short(column.name));
             return Err(access::never_kept("T0502", subject, column));
         }
         Err(Error::refused(

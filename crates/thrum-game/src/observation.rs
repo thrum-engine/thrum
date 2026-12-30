@@ -3,6 +3,8 @@
 
 #[cfg(feature = "dev")]
 pub(crate) mod marks;
+#[cfg(feature = "dev")]
+pub(crate) mod profile;
 
 /// Where a mark goes: a [`Vec2`](crate::Vec2) or a [`Vec3`](crate::Vec3), a `[f32; 2]` or a `[f32; 3]`, or a transform. In a 3D game a
 /// place with two numbers lies on the ground, as a [`Collider2d`](crate::Collider2d) does.
@@ -40,3 +42,6 @@ pub(crate) enum Form {
     /// The whole size of a box that stands square to the world.
     Area(Place),
 }
+
+#[cfg(feature = "dev")]
+pub(crate) mod stopped;

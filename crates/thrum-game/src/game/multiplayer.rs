@@ -1,13 +1,15 @@
-use std::{ops::RangeInclusive, sync::Arc};
+use std::sync::Arc;
 
-use super::{Description, Game, NewGame};
-use crate::{Error, Result, Seconds, seconds};
+use super::{Game, NewGame};
+use crate::{Error, Result};
 
 pub(super) mod ahead;
 mod closing;
+pub(super) mod connection;
 #[cfg(any(thrum_play, test))]
 pub(super) mod courier;
 mod drive;
+mod guesses;
 mod harness;
 pub(super) mod identity;
 #[cfg(any(
@@ -20,202 +22,19 @@ pub(crate) mod lobby;
 pub(crate) mod prediction;
 pub(crate) mod screen;
 pub(crate) mod service;
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+mod shutdown;
 mod world;
 
+pub(super) use crate::player::MatchScreen;
 pub use harness::{Link, Peer, TestMatch, TestMatchSetup, TestService};
-pub use lobby::{HostPanel, Lobby, StandardLobby};
+pub use lobby::Lobby;
 pub use prediction::MatchPose;
 pub use screen::{Session, SessionState};
 pub use service::Invite;
 
-/// Which players may ask to pause a match.
-///
-/// ```
-/// use thrum::Pausing;
-/// assert_eq!(Pausing::default(), Pausing::Nobody);
-/// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Pausing {
-    /// Play keeps running, including behind a player's own menu.
-    ///
-    /// ```
-    /// let _ = thrum::Pausing::Nobody;
-    /// ```
-    #[default]
-    Nobody,
-    /// Only the host's player may pause.
-    ///
-    /// ```
-    /// let _ = thrum::Pausing::Host;
-    /// ```
-    Host,
-    /// Any player may pause.
-    ///
-    /// ```
-    /// let _ = thrum::Pausing::Anyone;
-    /// ```
-    Anyone,
-}
-
-/// Match options declared beside the game's scenes and rules.
-///
-/// ```
-/// use thrum::prelude::*;
-/// let game = Game::new("Arena").multiplayer(Multiplayer::players(1..=4))
-///     .scene(|_: &mut Scene| {});
-/// let _solo = game.test().unwrap();
-/// ```
-#[derive(Clone, Debug)]
-#[must_use]
-pub struct Multiplayer {
-    players: RangeInclusive<usize>,
-    pub(super) pausing: Pausing,
-    grace: Seconds,
-    service: Option<String>,
-    page: Option<String>,
-}
-
-impl Multiplayer {
-    pub(super) fn seat_limit(&self) -> usize {
-        *self.players.end()
-    }
-
-    /// Declare the range of players for a match, between one and sixteen.
-    ///
-    /// ```
-    /// let _two_players = thrum::Multiplayer::players(2..=2);
-    /// ```
-    pub fn players(players: RangeInclusive<usize>) -> Self {
-        Self {
-            players,
-            pausing: Pausing::Nobody,
-            grace: seconds(30),
-            service: None,
-            page: None,
-        }
-    }
-
-    /// Name the match service where this game's matches are found. Its lobby then
-    /// hosts by asking the service and joins by invite code. The address is no part
-    /// of the rule-set identity and no rule can see it.
-    ///
-    /// ```
-    /// let _ = thrum::Multiplayer::players(2..=4).service("https://matches.example.org");
-    /// ```
-    pub fn service(mut self, address: impl Into<String>) -> Self {
-        self.service = Some(address.into());
-        self
-    }
-
-    /// Name the whole public address of this game's web build, path included. The
-    /// invite link is this address with the invite code as its fragment.
-    ///
-    /// ```
-    /// let _ = thrum::Multiplayer::players(2..=4)
-    ///     .service("https://matches.example.org")
-    ///     .page("https://play.example.org/games/swarm/");
-    /// ```
-    pub fn page(mut self, address: impl Into<String>) -> Self {
-        self.page = Some(address.into());
-        self
-    }
-
-    pub(in crate::game) fn service_line(&self) -> Option<service::Line> {
-        self.service.as_ref().map(|service| service::Line {
-            service: service.trim_end_matches('/').to_owned(),
-            page: self.page.clone(),
-        })
-    }
-
-    /// Choose which players can ask to pause the match. The default is nobody.
-    ///
-    /// ```
-    /// use thrum::{Multiplayer, Pausing};
-    /// let _ = Multiplayer::players(1..=4).pause(Pausing::Host);
-    /// ```
-    pub const fn pause(mut self, permission: Pausing) -> Self {
-        self.pausing = permission;
-        self
-    }
-
-    /// Choose how long a lost connection reserves its player's seat.
-    ///
-    /// ```
-    /// use thrum::{Multiplayer, seconds};
-    /// let _ = Multiplayer::players(1..=4).grace(seconds(10));
-    /// ```
-    pub const fn grace(mut self, duration: Seconds) -> Self {
-        self.grace = duration;
-        self
-    }
-
-    fn validate(&self, game: &Description) -> Result {
-        if self.players.is_empty()
-            || *self.players.start() == 0
-            || *self.players.end() > thrum_network::session::SLOTS
-        {
-            return Err(Error::invalid(
-                &game.name,
-                format!(
-                    "match player range must be within 1..={}",
-                    thrum_network::session::SLOTS
-                ),
-            ));
-        }
-        self.settings(game.rate)?;
-        self.validate_addresses(game)
-    }
-
-    /// The settings a match of this game runs on, at its tick rate.
-    fn settings(&self, rate: u32) -> Result<thrum_network::session::Settings> {
-        let rate = rate.max(1);
-        let settings = thrum_network::session::Settings {
-            // SESSION releases an away seat on a commit, with one tick the
-            // shortest possible reservation.
-            grace: u16::try_from(self.grace.ticks(rate).max(1)).map_err(|_| {
-                Error::invalid(
-                    "match grace period",
-                    format!(
-                        "Multiplayer::grace is longer than a match can keep a seat, {} seconds at {rate} ticks a second",
-                        u32::from(u16::MAX) / rate
-                    ),
-                )
-            })?,
-            ..usual(rate)
-        };
-        if settings.valid() {
-            Ok(settings)
-        } else {
-            Err(Error::invalid(
-                "match tick rate",
-                "a match runs at 10 to 1,000 ticks a second",
-            ))
-        }
-    }
-
-    pub(super) fn validate_addresses(&self, game: &Description) -> Result {
-        let address = |what: &str, address: &Option<String>, page: bool| {
-            address.as_deref().map_or(Ok(()), |address| {
-                service::check_address(what, address, page)
-                    .map_err(|why| Error::invalid(&game.name, why))
-            })
-        };
-        address("match service", &self.service, false)?;
-        address("game page", &self.page, true)?;
-        Ok(())
-    }
-}
-
-/// SESSION's usual bounds at `rate` ticks a second.
-fn usual(rate: u32) -> thrum_network::session::Settings {
-    let rate = rate.max(1);
-    thrum_network::session::Settings::at((1_000_000 + rate / 2) / rate)
-}
-
-/// The longest a guest's screen runs ahead of the host, in ticks of a game at `rate`.
-pub(crate) fn prediction_ticks(rate: u32) -> u64 {
-    usual(rate).prediction_ticks() as u64
-}
+pub(crate) use super::definition::match_rules::prediction_ticks;
+pub use super::definition::match_rules::{Multiplayer, Pausing};
 
 impl NewGame {
     /// Register the options used when playing in a match.
@@ -248,7 +67,7 @@ impl Game {
         let Some(options) = &self.description.multiplayer else {
             return Ok(());
         };
-        options.validate(&self.description)
+        options.validate(&self.description.name, self.description.rate)
     }
 
     pub(super) fn require_multiplayer(&self) -> Result {
@@ -262,11 +81,65 @@ impl Game {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum MatchScreen {
-    Loading,
-    Seated(usize),
-    NoWindow,
+/// Who may choose shared values and whether enough people are present.
+/// The screen projects the last commit. Admission uses this tick's proposed
+/// roster after all departures, arrivals and returns.
+struct MatchControl {
+    leader: Option<crate::Player>,
+    here: usize,
+    windowed_host: bool,
+}
+
+impl MatchControl {
+    fn from_roster(roster: &crate::player::Roster, windowed_host: bool) -> Self {
+        let mut here = 0;
+        let mut leader = None;
+        for occupant in roster
+            .iter()
+            .filter(|e| e.status == crate::PlayerStatus::Here)
+        {
+            here += 1;
+            if leader.is_none() && (!windowed_host || occupant.player.seat() == 0) {
+                leader = Some(occupant.player);
+            }
+        }
+        Self {
+            leader,
+            here,
+            windowed_host,
+        }
+    }
+
+    fn leads(&self, player: crate::Player) -> bool {
+        self.leader == Some(player)
+    }
+
+    fn check(&self, player: crate::Player, key: &str) -> Result {
+        if self.leads(player) {
+            return Ok(());
+        }
+        Err(Error::invalid(
+            key,
+            if self.windowed_host {
+                "only the host may change shared settings in a match"
+            } else {
+                "only the lowest seat may change shared settings in a windowless match"
+            },
+        ))
+    }
+}
+
+impl super::TestGame {
+    fn match_control(&self) -> MatchControl {
+        MatchControl::from_roster(
+            &self.session.world().state().players.roster,
+            self.session.windowed_host(),
+        )
+    }
+
+    pub(super) fn check_seated_setting(&self, key: &str) -> Result {
+        self.match_control().check(self.my_player()?, key)
+    }
 }
 
 impl super::TestGame {
@@ -385,13 +258,11 @@ impl super::TestGame {
         windowed_host: bool,
     ) -> Result {
         use crate::player::RosterChange;
-        let mut input =
-            crate::run::input::TickInputs {
-                frames: Box::new(frames.each_ref().map(|frame| {
-                    crate::input::frame::session::admitted(frame.axes, &frame.actions)
-                })),
-                ..crate::run::input::TickInputs::default()
-            };
+        let mut input = crate::run::input::TickInputs::from_frames(Box::new(
+            frames
+                .each_ref()
+                .map(|frame| crate::input::frame::session::admitted(frame.axes, &frame.actions)),
+        ));
         let has_profiles = !self.definition.program().profiles.is_empty();
         if has_profiles {
             input.profile.left = events.left;
@@ -446,6 +317,7 @@ impl super::TestGame {
             for change in &input.roster {
                 change.preview(&mut roster);
             }
+            let control = MatchControl::from_roster(&roster, windowed_host);
             let pausing = self
                 .definition
                 .multiplayer()
@@ -473,7 +345,7 @@ impl super::TestGame {
                     } else if let Some(ready) = action.admits_ready() {
                         self.admit_ready(ready, entry.player, &mut input);
                     } else if let Some(setup) = action.admitted_setup() {
-                        if self.controls_lobby(entry.player) {
+                        if self.controls_lobby(entry.player, &control) {
                             input.settings.push(Arc::clone(setup));
                         }
                         if local_seat == Some(seat) {
@@ -490,7 +362,7 @@ impl super::TestGame {
                                     .get::<lobby::LobbyCheckpoint>()
                                     .is_some_and(lobby::LobbyCheckpoint::held))
                         {
-                            input.scene = self.lobby_destination(entry.player, &input);
+                            input.scene = self.lobby_destination(entry.player, &input, &control);
                             input.lobby_continue = resume && input.scene.is_some();
                         }
                     } else if action.is_restore() {
@@ -522,15 +394,7 @@ impl super::TestGame {
                     {
                         input.scene = Some(scene);
                     } else if let Some(setting) = action.admitted_shared_setting() {
-                        let allowed = if windowed_host {
-                            seat == 0
-                        } else {
-                            roster
-                                .iter()
-                                .find(|occupant| occupant.status == crate::PlayerStatus::Here)
-                                .is_some_and(|occupant| occupant.player.seat() == seat)
-                        };
-                        if allowed {
+                        if control.leads(entry.player) {
                             input.settings.push(Arc::clone(setting));
                         }
                         if local_seat == Some(seat) {
@@ -539,19 +403,7 @@ impl super::TestGame {
                             debug_assert!(ticket.is_none());
                             #[cfg(feature = "dev")]
                             if let Some(id) = ticket {
-                                let outcome = if allowed {
-                                    Ok(())
-                                } else if windowed_host {
-                                    Err(Error::invalid(
-                                        "set_setting",
-                                        "only the host may change shared settings in a match",
-                                    ))
-                                } else {
-                                    Err(Error::invalid(
-                                        "set_setting",
-                                        "only the lowest seat may change shared settings in a windowless match",
-                                    ))
-                                };
+                                let outcome = control.check(entry.player, "set_setting");
                                 setting_replies.push((id, outcome));
                             }
                         }
@@ -561,7 +413,7 @@ impl super::TestGame {
                     #[cfg(feature = "dev")]
                     if let Some(edit) = action.admitted_dev_edit() {
                         let reply_id = if local_seat == Some(seat) {
-                            self.session.network_mut().answer_edit()
+                            self.session.network_mut().edits.answer()
                         } else {
                             None
                         };
@@ -604,7 +456,7 @@ impl super::TestGame {
                 .saves_mut()
                 .storage
                 .fail(&piece.slot, error.to_string());
-            self.session.saves_mut().restore = None;
+            self.session.saves_mut().cancel();
             input.scene = None;
             input.cancel_restore = true;
             recorded = self.record_match_input(&input);

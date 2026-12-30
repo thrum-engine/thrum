@@ -10,7 +10,7 @@ use thrum_app::{
 };
 use thrum_render::capabilities::OpenedDevice;
 
-use super::{Game, hosted::LiveHost};
+use super::{Game, hosted::live::LiveHost};
 
 mod capture;
 mod costs;
@@ -19,6 +19,9 @@ mod dev_session;
 #[cfg(feature = "dev")]
 pub(super) mod host_dylib;
 mod launch_arguments;
+mod output;
+use output::{at_density, write_picture};
+pub(super) use output::{settle, wait_frames};
 mod pad;
 use crate::{Error, Result};
 use launch_arguments::{ARGUMENTS, TOOL, left_out, wrong_value};
@@ -52,10 +55,7 @@ pub(super) fn measure(
     .map_err(|error| invalid(&error))?;
     let mut submit = |frame| -> Result {
         if let Some((key, other)) = keys(frame) {
-            input
-                .lock()
-                .expect("offscreen controls")
-                .extend([DeviceEvent::Key(other, false), DeviceEvent::Key(key, true)]);
+            input.extend([DeviceEvent::Key(other, false), DeviceEvent::Key(key, true)]);
         }
         let report = offscreen
             .step_at(Duration::from_nanos(16_666_667) * frame)
@@ -82,12 +82,65 @@ pub(super) fn measure(
     })
 }
 
+/// Entry point for the persistent macOS two-part development host binary.
+#[cfg(feature = "dev")]
+pub(super) fn run_mac_host(library: &Path) -> Result {
+    let options = LaunchOptions::read()?;
+    let startup = crate::fault::Diagnostics::default();
+    options.keep(&startup);
+    let game = {
+        let _loading = startup.loading();
+        host_dylib::load_game_library(library)?.game
+    };
+    game.diagnostics.follow(&startup);
+    check_or_launch(game, options)
+}
+
 /// Play a checked game, once what its program was started with is something it takes.
 pub(super) fn launch(game: Game) -> Result {
     let options = LaunchOptions::read()?;
     #[cfg(feature = "dev")]
     options.keep(&game.diagnostics);
     check_or_launch(game, options)
+}
+
+/// Start the second checked program on the device its peer opened.
+/// Parsing and validation follow the same launch path as the first game.
+#[cfg(feature = "dev")]
+fn companion(
+    shared: dev_session::SharedDevice,
+    input: impl std::io::Read,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use crate::game::crew::Side;
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    input.take(4 * 1024 * 1024).read_to_end(&mut bytes)?;
+    if bytes.is_empty() {
+        // The other executable needs a different engine ABI and ran separately.
+        return Ok(());
+    }
+    let peer: thrum_link::BesideLaunch = serde_json::from_slice(&bytes)?;
+    let given = arguments::read(
+        "beside",
+        ARGUMENTS,
+        &[TOOL],
+        peer.arguments.into_iter().map(Into::into),
+    )
+    .map_err(|why| why.to_string())?;
+    let mut options = LaunchOptions::of(given)?;
+    if !matches!(options.crew_side, Some(Side::Second))
+        || !options.dev_offscreen
+        || options.dev_link.is_none()
+        || options.check_candidate.is_some()
+    {
+        return Err("a comparison requires a second offscreen development session".into());
+    }
+    let game = host_dylib::load_game_library(&peer.library)?.game;
+    game.check_beside(&peer.checked_host)?;
+    options.try_shader_edits()?;
+    options.comparison = dev_session::Comparison::Second(Box::new(shared));
+    launch_with_options(game, options)?;
+    Ok(())
 }
 
 /// Check a game for the tool that built it, before it opens anything, or play it.
@@ -219,14 +272,14 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
         play_alone(game, &mut options, output.is_some())?
     };
     if let Some(tick) = options.replay_start {
-        if game.session.record().playback.is_none() {
+        if !game.session.replaying() {
             return Err(Error::invalid(
                 "replay start",
                 "choose a recording before seeking",
             ));
         }
         while game.committed_tick() < tick {
-            if game.session.record().playback.is_none() {
+            if !game.session.replaying() {
                 return Err(Error::invalid(
                     "replay start",
                     "the recording ends before that tick",
@@ -259,14 +312,14 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
             game.park_trace(super::super::assets::Assets::load(module)?);
         } else if options.dev_link.is_some()
             && live_local.is_none()
-            && game.session.record().playback.is_none()
-            && !game.session.record().replay_finished
+            && !game.session.replaying()
+            && !game.session.replay_finished()
         {
             game.retain_inputs()?;
         }
         if options.dev_paused
             && live_local.is_none()
-            && !game.session.record().replay_finished
+            && !game.session.replay_finished()
             && !game.is_carrying()
             && !game.is_stopped()
         {
@@ -278,7 +331,7 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
             game.__dev_connect(address)?;
             if options.dev_offscreen
                 && live_local.is_none()
-                && let Some(link) = game.session.link_mut()
+                && let Some(link) = game.tools.link_mut()
             {
                 link.offscreen_extent = Some(options.offscreen_extent());
             }
@@ -398,9 +451,17 @@ fn offscreen(
 ) -> ControlFlow<std::result::Result<(), String>, LiveHost> {
     #[cfg(feature = "dev")]
     if options.dev_offscreen {
-        return ControlFlow::Break(
-            dev_session::run(hosted, options).map_err(|error| error.to_string()),
+        let first = matches!(options.crew_side, Some(crate::game::crew::Side::First))
+            && matches!(options.comparison, dev_session::Comparison::First);
+        let beside = first.then_some(|device| companion(device, std::io::stdin()));
+        let played = dev_session::run(
+            hosted,
+            options.offscreen_extent(),
+            options.shot_density,
+            std::mem::take(&mut options.comparison),
+            beside,
         );
+        return ControlFlow::Break(played.map_err(|error| error.to_string()));
     }
     if let Some(costs) = options.costs.take() {
         let extent = options.shot_size.unwrap_or([1920, 1080]);
@@ -831,31 +892,6 @@ impl LaunchOptions {
 /// Pictures in which smooth edges, bounced light and the eye settle after a cut.
 const SETTLED: u64 = 32;
 
-/// Lay the interface out as a window on a display of this density does.
-#[cfg_attr(
-    not(thrum_ui),
-    expect(
-        unused_variables,
-        clippy::unnecessary_wraps,
-        reason = "a game without an interface looks the same at any density"
-    )
-)]
-fn at_density(
-    offscreen: &mut Offscreen<LiveHost>,
-    extent: [u32; 2],
-    density: Option<f64>,
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    #[cfg(thrum_ui)]
-    if let Some(density) = density {
-        offscreen.interface_output(thrum_app::OutputMetrics {
-            extent,
-            density,
-            insets: [0.0; 4],
-        })?;
-    }
-    Ok(())
-}
-
 fn shot(
     game: LiveHost,
     file: &Path,
@@ -947,49 +983,6 @@ fn shot(
         std::thread::sleep(Duration::from_millis(2));
     }
     Err("the sampled frame did not produce submitted pixels".into())
-}
-
-/// Write a shot's picture at its path, read from the folder the game runs in, making the folders
-/// it needs. A path that cannot be written is named whole, with the system's reason.
-fn write_picture(file: &Path, png: &[u8]) -> std::result::Result<(), String> {
-    let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
-    let refused =
-        |error: std::io::Error| format!("thrum shot could not write {}: {error}", file.display());
-    // The write's own error names what is wrong with the path, such as a file where a folder
-    // should be, so a folder that cannot be made is left for it to report.
-    if let Some(folder) = file.parent() {
-        let _made = std::fs::create_dir_all(folder);
-    }
-    std::fs::write(&file, png).map_err(refused)
-}
-
-/// Draw the same moment again until what it should show has loaded.
-pub(super) fn settle(
-    offscreen: &mut Offscreen<LiveHost>,
-    now: Duration,
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    while offscreen.host().world().waits() {
-        offscreen.step_at(now)?;
-        wait_frames(offscreen)?;
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    Ok(())
-}
-
-pub(super) fn wait_frames<G: thrum_app::Game>(
-    offscreen: &mut Offscreen<G>,
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let started = Instant::now();
-    while offscreen.pending_frames() != 0 {
-        offscreen.completed()?;
-        if started.elapsed() > Duration::from_secs(10) {
-            return Err("the frame's GPU slot did not retire".into());
-        }
-        if offscreen.pending_frames() != 0 {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

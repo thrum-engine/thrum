@@ -4,53 +4,12 @@
 use crate::{__derive::ScreenActions, Action, Angle, Button, Color, Device, SpriteAsset};
 
 use super::{
-    ButtonView, Control, Element, Glyph, Prompt, Ui, Works,
-    nest::{At, Kind, Nest, length},
-    value::Handle,
+    ButtonView, Control, Element, Glyph, Handle, Kind, Nest, Prompt, Ui, Works,
+    nest::{At, length},
     words::words_of,
 };
 
-/// A picture on its own.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Picture {
-    pub(crate) asset: SpriteAsset,
-    /// What it shows, for whoever cannot see it. Empty for one that only decorates.
-    pub(crate) words: String,
-    /// The longer side in points.
-    pub(crate) size: f32,
-    pub(crate) tint: Color,
-    pub(crate) alpha: f32,
-    /// In radians, anticlockwise.
-    pub(crate) turned: f32,
-}
-
-impl Picture {
-    pub(crate) fn new(asset: SpriteAsset, size: f32) -> Self {
-        Self {
-            asset,
-            words: words_of(asset),
-            size,
-            tint: Color::WHITE,
-            alpha: 1.0,
-            turned: 0.0,
-        }
-    }
-}
-
-/// What a cell of a hotbar or an inventory shows.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Cell {
-    pub(crate) picture: Option<SpriteAsset>,
-    pub(crate) tint: Color,
-    pub(crate) count: Option<u32>,
-    pub(crate) selected: bool,
-    /// How much of a wait is left, from 0 to 1.
-    pub(crate) cooling: f32,
-    pub(crate) prompt: Option<Prompt>,
-    /// Its side in points.
-    pub(crate) size: f32,
-}
-
+use super::{Picture, elements::Cell};
 /// The side of a slot, and of a picture that says none, in points.
 pub(crate) const SLOT: f32 = 52.0;
 

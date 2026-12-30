@@ -1,6 +1,46 @@
 //! Submit local input and completed pictures to a running session.
 
+#[cfg(any(
+    test,
+    all(
+        thrum_ui,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    )
+))]
+mod focus;
 mod harness;
+#[cfg(all(
+    thrum_ui,
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+pub(in crate::game) mod interface;
+#[cfg(all(
+    thrum_play,
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+pub(in crate::game) mod keys;
+#[cfg(feature = "multiplayer")]
+pub(in crate::game) mod lobby;
+pub(in crate::game) mod models;
+pub(in crate::game) mod published;
+pub(crate) mod recipe;
+#[cfg(not(thrum_flat))]
+#[cfg(any(
+    test,
+    all(
+        thrum_play,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    )
+))]
+pub(in crate::game) mod ribbon;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
+#[cfg(all(
+    feature = "dev",
+    thrum_ui,
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+pub(crate) mod trace;
 
 use super::{TestGame, TestScreen, observation::ScreenEvent as Raw};
 use crate::{
@@ -304,7 +344,7 @@ impl TestGame {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     fn ways(&self, viewer: usize) -> Option<Vec<(u64, [Option<u64>; 4])>> {
-        use super::play::hosted::interface::Display;
+        use interface::Display;
         let interface = self.screens.active().viewers()[viewer].interface.borrow();
         let extent = crate::frame::ViewRect::pixels(interface.submitted_viewport);
         Display::ways(
@@ -332,7 +372,7 @@ impl TestGame {
     pub(super) fn picture_dt(&mut self, display: f32, viewport: [f32; 2]) -> f32 {
         let held = self.screens.active().primary().tool_hold.is_some()
             && self.published_view().state().paused();
-        let Some(link) = self.session.link_mut() else {
+        let Some(link) = self.tools.link_mut() else {
             return display;
         };
         link.viewport = Some(viewport);
@@ -354,7 +394,7 @@ impl TestGame {
     /// consume the previous tick's events and start its effect lifetimes here.
     #[cfg(all(feature = "dev", thrum_play))]
     pub(super) fn finish_unseen_tick(&mut self) -> Result {
-        let Some(link) = self.session.link_mut() else {
+        let Some(link) = self.tools.link_mut() else {
             return Ok(());
         };
         let dt = std::mem::take(&mut link.pending_screen_dt);
@@ -381,7 +421,7 @@ impl TestGame {
             self.draw_sample(dt, Some(1.0), viewport)?;
             self.submit_screen_picture();
             #[cfg(target_os = "macos")]
-            if let Some(link) = self.session.link_mut() {
+            if let Some(link) = self.tools.link_mut() {
                 link.unseen_ticks += 1;
             }
         }
@@ -397,7 +437,7 @@ impl TestGame {
         let solid = self.is_3d();
         // A picture whose costs were asked for is the one its ticks were run for, so it does not wait.
         let link = self
-            .session
+            .tools
             .link_mut()
             .as_mut()
             .filter(|link| solid && !link.costs.armed());
@@ -423,7 +463,7 @@ impl TestGame {
                 self.dev_step(steps)?;
             }
         }
-        let link = self.session.link_mut().as_mut().expect("attached tool");
+        let link = self.tools.link_mut().as_mut().expect("attached tool");
         if fresh || link.unseen_ticks >= MOST_UNSEEN {
             self.screens.active_mut().primary_mut().view3d_cuts += 1;
             link.settling = if builds_up { BUILT_UP } else { 0 };
@@ -717,7 +757,7 @@ impl TestGame {
             .requested_scene
             .borrow()
             .is_some()
-            || self.session.saves().restore.is_some()
+            || self.session.saves().restoring()
             || !self
                 .screens
                 .active()
@@ -841,11 +881,10 @@ impl TestGame {
         #[cfg(feature = "multiplayer")]
         {
             self.prepare_lobby_picture();
-            self.screens
-                .active_mut()
-                .primary_mut()
-                .session
-                .observe(&self.session.network().connection);
+            self.session
+                .network()
+                .connection
+                .publish(&mut self.screens.active_mut().primary_mut().session);
         }
     }
 
@@ -947,8 +986,8 @@ impl TestGame {
         }
         Ok(alpha)
     }
-    pub(super) fn driver(&mut self) -> crate::presentation::FrameDriver<'_> {
-        crate::presentation::FrameDriver::new(
+    pub(super) fn driver(&mut self) -> crate::presentation::driver::FrameDriver<'_> {
+        crate::presentation::driver::FrameDriver::new(
             self.definition.recipe(),
             self.screens.active_mut(),
             self.session.services().hosted,
@@ -964,10 +1003,7 @@ impl TestGame {
     ) -> Standing<'a> {
         let published = self.screens.active().published();
         debug_assert!(std::ptr::eq(published.slots().page(), page));
-        self.screens
-            .active()
-            .primary()
-            .standing(&published.current().context, published.slots())
+        self.published_view().primary_standing()
     }
 
     /// The committed tool view is allowed to be ahead of the displayed page.
@@ -986,20 +1022,8 @@ impl TestGame {
     }
 }
 
-#[cfg(all(
-    thrum_play,
-    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-))]
-impl<'a> super::PublishedView<'a> {
-    pub(super) fn standing(self) -> Standing<'a> {
-        self.presentation
-            .eye()
-            .standing(self.state(), self.presentation.published().slots())
-    }
-}
-
 impl super::Presentation {
-    pub(super) fn count_for(&self, definition: &super::GameDefinition) -> usize {
+    pub(super) fn count_for(&self, definition: recipe::FrameRecipe<'_>) -> usize {
         let scene = self.published().current().context.stage.scene;
         let view = &definition.views()[scene];
         self.screen_count(view.players && view.split.per_player)
@@ -1013,7 +1037,11 @@ impl super::Presentation {
             view.context,
             |screen, events, tick| {
                 #[cfg(not(thrum_flat))]
-                screen.figures.know(definition.assets(), &definition.art());
+                screen.figures.know(
+                    definition.assets(),
+                    definition.art().figures,
+                    definition.art().cloths,
+                );
                 if let Some(events) = events {
                     let before = events.counts_through(tick.checked_sub(1));
                     for callback in &definition.frames()[scene] {

@@ -1,7 +1,8 @@
 //! A tool's hands on the laid-out interface: the same routes and hit test as a player's own.
 use serde_json::{Value, json};
 
-use super::{Display, Duration, TestGame};
+use super::Display;
+use crate::TestGame;
 use crate::{
     Result,
     frame::pad::PadIntent,
@@ -10,6 +11,7 @@ use crate::{
         observation::ScreenEvent as Raw,
     },
 };
+use std::time::Duration;
 
 /// The interface at one host frame.
 pub(in crate::game::play) struct Reach<'a> {
@@ -35,18 +37,17 @@ impl Fingers for Reach<'_> {
     fn place(&self, spot: Spot) -> Option<[f64; 4]> {
         let display = &*self.display;
         match spot {
-            Spot::Control(id) => display.place_of_control(id),
-            Spot::Element(group, element) => display.place_of_element(group, element),
+            Spot::Control(id) => display.control_bounds(id),
+            Spot::Element(group, element) => display.element_bounds(group, element),
         }
     }
 
     fn focus(&self, _: &TestGame) -> Option<u64> {
-        let node = self.display.router.focus()?;
-        self.display.submitted_keys.get(&node).copied()
+        self.display.focused_control()
     }
 
     fn extent(&self) -> Option<[u32; 2]> {
-        self.display.last_viewport.map(|viewport| viewport.extent)
+        self.display.last_extent()
     }
 }
 

@@ -40,7 +40,7 @@ fn mount(
     let standing = screen.standing(game.state(), game.presentation.published().slots());
     let looks = screen.looks.borrow();
     let at = standing
-        .dressed(alpha, &looks)
+        .dressed(alpha, &looks.poses)
         .shown::<Transform3d>(handle, entity)
         .ok_or_else(|| {
             FrameError::Scene(format!("View3d '{}' needs a Transform3d", view.channel()))
@@ -115,14 +115,14 @@ fn find_screens(
         let looks = screen.looks.borrow();
         let showing = screen
             .standing(state, game.presentation.published().slots())
-            .dressed(alpha, &looks);
+            .dressed(alpha, &looks.poses);
         game.page()
             .visit2::<Stored<Model>, Stored<Transform3d>>(|handle, id, model, _| {
                 let Some(model) = model else {
                     return;
                 };
                 let entity = Entity(id.0);
-                let dressing = looks.models.get(entity);
+                let dressing = looks.poses.models.get(entity);
                 let material =
                     dressing.map_or(model.0.material, |change| change.material(model.0.material));
                 let Under::View { name, .. } = material.cover.under else {

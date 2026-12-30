@@ -1,15 +1,13 @@
-use super::{
-    Canvas, Display, Draw, Element, Group, Held, Identity, OutputMetrics, Placed, State, Type,
-    art::Art,
-    layout::{Scene, place},
-};
+use super::Display;
+use crate::game::screen::interface::tests::{Item, Line, Page, Part, Placed, font};
 use crate::{
     Color, Device, Panel, Size, Style, Theme,
     frame::{
         touch::{TouchButtonDraw, TouchOverlay},
-        ui::{Bar, Control, Glyph, Place, Prompt, Rank, Works},
+        ui::{Bar, Control, Element, Glyph, Group, Place, Prompt, Rank, Works},
     },
 };
+use thrum_app::OutputMetrics;
 
 /// Every picture a game is likely played at, with the density of its display.
 const PICTURES: [([u32; 2], f64); 8] = [
@@ -52,45 +50,24 @@ fn group(place: Place, elements: Vec<Element>) -> Group {
 }
 
 fn placed(groups: &[Group], (extent, density): ([u32; 2], f64), theme: &Theme) -> Placed {
-    placed_with(&Art::default(), groups, (extent, density), theme)
-}
-
-fn placed_with(
-    art: &Art,
-    groups: &[Group],
-    (extent, density): ([u32; 2], f64),
-    theme: &Theme,
-) -> Placed {
-    let mut kind = Type::new(theme).expect("the SDK's font");
-    place(
-        &mut kind,
-        &Scene {
-            canvas: Canvas::new(extent, [0.0; 4], density, theme.scale),
-            theme,
-            groups: &groups.iter().collect::<Vec<_>>(),
-            touch: None,
-            art,
-            held: &[Held::of(State::Idle); 64],
-            scrolled: &std::collections::HashMap::new(),
-        },
-    )
+    Page::new(theme).layout(groups, (extent, density), None)
 }
 
 fn plates(placed: &Placed) -> usize {
-    let plate = |item: &&super::Item| matches!(item.draw, Draw::Plate(..));
+    let plate = |item: &&Item| item.plate.is_some();
     placed.items.iter().filter(plate).count()
 }
 
 #[test]
 fn the_sdk_font_draws_the_set_the_test_screen_reports() {
-    let face = Type::new(&Theme::new()).expect("the SDK's font");
+    let face = font(&Theme::new()).expect("the SDK's font");
     for character in (0..=0x2fff_u32).filter_map(char::from_u32) {
         if crate::frame::ui::drawn(character) {
-            assert!(face.atlas.face(0).has(character), "{character:?}");
-            assert!(face.atlas.face(1).has(character), "{character:?}");
+            assert!(face.face(0).has(character), "{character:?}");
+            assert!(face.face(1).has(character), "{character:?}");
         }
     }
-    assert!(!crate::frame::ui::drawn('漢') && !face.atlas.face(0).has('漢'));
+    assert!(!crate::frame::ui::drawn('漢') && !face.face(0).has('漢'));
 }
 
 #[test]
@@ -135,7 +112,7 @@ fn text_that_cannot_fit_is_named_instead_of_vanishing() {
         &Theme::new(),
     );
     assert_eq!(placed.cut.len(), 1);
-    assert_eq!(placed.cut[0].text, wall);
+    assert_eq!(placed.cut[0], wall);
 }
 
 #[test]
@@ -237,21 +214,9 @@ fn a_hotbar_steps_aside_for_a_thumbs_buttons_before_it_climbs_over_the_hero() {
             stick: None,
             buttons,
         };
-        let mut kind = Type::new(&theme).expect("the SDK's font");
-        let placed = place(
-            &mut kind,
-            &Scene {
-                canvas: Canvas::new(extent, [0.0; 4], density, theme.scale),
-                theme: &theme,
-                groups: &groups.iter().collect::<Vec<_>>(),
-                touch: Some(&overlay),
-                art: &Art::default(),
-                held: &[Held::of(State::Idle); 64],
-                scrolled: &std::collections::HashMap::new(),
-            },
-        );
+        let placed = Page::new(&theme).layout(&groups, (extent, density), Some(&overlay));
         let mut items = placed.items.iter();
-        let panel = items.find(|item| matches!(item.key, Identity::Panel(..)));
+        let panel = items.find(|item| matches!(item.key, Part::Panel(..)));
         panel.expect("a panel").rect
     };
     let button = |x: f64, y: f64| TouchButtonDraw {
@@ -282,7 +247,7 @@ fn full_panels_down_one_side_do_not_cover_each_other() {
     let panels: Vec<_> = all
         .items
         .iter()
-        .filter(|item| matches!(item.draw, Draw::Plate(..)))
+        .filter(|item| item.plate.is_some())
         .map(|item| item.rect)
         .collect();
     assert_eq!(panels.len(), 3);
@@ -333,10 +298,7 @@ fn a_theme_changes_every_plate_at_once() {
     let plates: Vec<_> = set
         .over
         .iter()
-        .filter_map(|item| match &item.draw {
-            Draw::Plate(plate, _) => Some(*plate),
-            _ => None,
-        })
+        .filter_map(|item| item.plate)
         .skip(1)
         .collect();
     assert_eq!(plates.len(), 2, "the panel and the button");
@@ -351,7 +313,7 @@ fn an_unchanged_description_is_not_laid_out_again() {
     let mut lists = |score: u32| {
         let groups = [group(Place::TopLeft, vec![line(&format!("Score {score}"))])];
         let list = display.paint([1280, 720], &groups, None, |_| {});
-        (list.rows, [display.layouts, display.lists])
+        (list.rows, display.work())
     };
     let (first, _) = lists(10);
     let (same, _) = lists(10);
@@ -383,7 +345,7 @@ fn a_disc_past_the_edge_of_the_picture_stays_round() {
 
 #[test]
 fn a_font_that_is_not_one_is_refused_by_name() {
-    let error = Type::new(&Theme::new().font(b"not a font"))
+    let error = font(&Theme::new().font(b"not a font"))
         .err()
         .expect("refused");
     assert_eq!(error.0, "Theme::font");
@@ -404,15 +366,14 @@ fn reload_keeps_window_points_and_insets_even_after_a_ui_free_game() {
         .expect("with UI");
     let points = ([800.0, 450.0], [14.0, 3.0, 1.0, 2.0]);
     assert_eq!(next.touch_metrics(extent), points);
-    next.submitted_keys.insert(4, 25);
-    next.open = true;
-    next.activation = Some(4);
+    next.prepare_reload();
     next.clear_for_reload(&theme.corner(2.0));
     assert_eq!(next.touch_metrics(extent), points);
-    assert!(!next.open);
-    assert!(next.activation.is_none());
-    assert!(next.submitted_keys.is_empty());
-    assert!(next.last_viewport.is_none());
+    let (open, activation, keys, viewport) = next.after_reload();
+    assert!(!open);
+    assert!(activation.is_none());
+    assert_eq!(keys, 0);
+    assert!(viewport.is_none());
     let offscreen = Display::for_reload(Some(&theme), None)
         .expect("reload")
         .expect("with UI");
@@ -460,12 +421,12 @@ fn a_sentence_in_each_place_of_a_row_stands_clear_of_the_others() {
 }
 
 /// Whether a line can be seen where its column is scrolled to.
-fn in_sight(placed: &Placed, line: &super::layout::Line) -> bool {
+fn in_sight(placed: &Placed, line: &Line) -> bool {
     let [_, y, _, high] = line.rect;
     !line.scrolls
         || placed.bands.iter().any(|band| {
             let [_, top, _, tall] = band.view;
-            band.key.0 == line.place && y >= top - 1.0 && y + high <= top + tall + 1.0
+            band.place == line.place && y >= top - 1.0 && y + high <= top + tall + 1.0
         })
 }
 
@@ -493,7 +454,7 @@ fn long_lists_have_a_part_of_the_picture_each_and_scroll_in_it() {
             }
             // Nobody brings these into sight with a pad, so their maker hears of them.
             for line in &set.lines {
-                assert_eq!(set.cut.contains(line), !in_sight(&set, line), "{line:?}");
+                assert_eq!(line.cut, !in_sight(&set, line), "{line:?}");
             }
             scrolled += set.bands.len();
         }
@@ -566,26 +527,22 @@ fn page(actions: u64) -> Group {
 #[test]
 fn every_page_of_a_menu_stands_in_one_frame_with_its_caps_in_their_rows() {
     for picture in PICTURES {
-        let rect = |placed: &Placed, of: Identity| {
+        let rect = |placed: &Placed, of: Part| {
             let mut items = placed.over.iter();
             let item = items.find(|item| item.key == of);
             item.unwrap_or_else(|| panic!("{of:?} in {picture:?}")).rect
         };
         let [short, long] = [1, 9].map(|rows| placed(&[page(rows)], picture, &Theme::new()));
-        for part in [
-            Identity::Panel(0, 0),
-            Identity::Control(1, 0),
-            Identity::Control(3, 0),
-        ] {
+        for part in [Part::Panel(0, 0), Part::Control(1, 0), Part::Control(3, 0)] {
             assert_eq!(
                 rect(&short, part),
                 rect(&long, part),
                 "{part:?} in {picture:?}"
             );
         }
-        let [left, top, wide, high] = rect(&short, Identity::Control(10, 0));
+        let [left, top, wide, high] = rect(&short, Part::Control(10, 0));
         for item in &short.over {
-            if matches!(item.key, Identity::Control(10, _)) {
+            if matches!(item.key, Part::Control(10, _)) {
                 let [x, y, w, h] = item.rect;
                 assert!(
                     x >= left && y >= top && x + w <= left + wide && y + h <= top + high,
@@ -600,19 +557,8 @@ fn every_page_of_a_menu_stands_in_one_frame_with_its_caps_in_their_rows() {
 #[test]
 fn text_past_the_safe_area_or_the_last_row_is_named() {
     let theme = Theme::new();
-    let mut kind = Type::new(&theme).expect("the SDK's font");
-    let mut cut = |extent, insets, scale, groups: &[Group]| {
-        let scene = Scene {
-            canvas: Canvas::new(extent, insets, 1.0, scale),
-            theme: &theme,
-            groups: &groups.iter().collect::<Vec<_>>(),
-            touch: None,
-            art: &Art::default(),
-            held: &[],
-            scrolled: &std::collections::HashMap::new(),
-        };
-        place(&mut kind, &scene).cut
-    };
+    let mut page = Page::new(&theme);
+    let mut cut = |extent, insets, scale, groups: &[Group]| page.cut(extent, insets, scale, groups);
     // It would just reach under the notch and the home bar.
     let wall = [group(
         Place::Center,
@@ -641,9 +587,9 @@ fn a_running_clock_in_a_cut_text_is_said_once() {
         let groups = [group(Place::Center, vec![line(&clock)])];
         display.paint([960, 540], &groups, None, |_| {});
     }
-    assert_eq!(display.said.len(), 1);
-    let said = display.said.iter().next().expect("one");
-    assert!(said.1.chars().count() < 60, "{said:?}");
+    assert_eq!(display.reports().count(), 1);
+    let said = display.reports().next().expect("one");
+    assert!(said.chars().count() < 60, "{said:?}");
 }
 
 mod arriving;
@@ -653,11 +599,12 @@ mod reach;
 mod writing;
 
 mod touch {
-    use super::super::{Contact, Display, Event};
+    use super::super::Display;
     use super::OutputMetrics;
     use crate::{self as thrum, TestGame};
     use std::time::Duration;
     use thrum::prelude::*;
+    use thrum_ui::{Contact, Event};
 
     #[derive(Actions)]
     struct Walk {
@@ -709,7 +656,7 @@ mod touch {
             };
             paint(&mut display, &game);
             let middle = |display: &Display, item: usize| {
-                let [x, y, wide, tall] = display.placed.items[item].rect;
+                let [x, y, wide, tall] = display.geometry().items[item].rect;
                 [x + wide / 2.0, y + tall / 2.0]
             };
             let press = |finger, at| Event::Press {

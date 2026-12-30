@@ -1,14 +1,15 @@
 //! What the level of a 3D scene does to its sounds.
 
 #[cfg(not(thrum_flat))]
-use crate::{Level3d, doors3d::Doorway, vec3};
+use crate::{Level3d, definition::door::Doorway, vec3};
 use std::collections::BTreeMap;
 
 use crate::{Entity, Layers, Num};
 
+use super::place::Ear;
 #[cfg(not(thrum_flat))]
-use super::EntityVoice;
-use super::{RainOn, SoundAsset, place::Ear};
+use super::voice::EntityVoice;
+use crate::definition::{picture::SoundAsset, rain::RainOn};
 
 /// How the place of a 3D scene changes what is heard in it: `scene.acoustics` says it, and a
 /// frame function changes it with `Screen<Acoustics>`.

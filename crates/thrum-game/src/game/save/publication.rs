@@ -15,7 +15,7 @@ impl SaveView {
         self.slots.clone_from(slots);
         self.allowed.clear();
     }
-    pub(super) fn permit(&mut self, kind: TypeId) {
+    pub(in crate::game) fn permit(&mut self, kind: TypeId) {
         self.allowed.push(kind);
     }
     pub(crate) fn allowed(&self, kind: TypeId) -> bool {

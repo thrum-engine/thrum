@@ -483,3 +483,6 @@ pub(crate) fn unregistered(rule: &str, component: &'static str) -> Error {
     };
     Error::refused("T0301", rule, problem, remedy)
 }
+
+#[cfg(feature = "multiplayer")]
+pub(crate) mod controller;

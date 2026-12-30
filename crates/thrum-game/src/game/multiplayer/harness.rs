@@ -4,9 +4,8 @@ use thrum_network::session::{ClientState, Host, PlayerToken, Refusal, Settings, 
 use thrum_transport::memory::{Conditioner, Memory};
 
 use super::{
-    Game, Result,
-    ahead::Cost,
-    drive,
+    Game, Result, drive,
+    guesses::Cost,
     world::{MatchWorld, Role},
 };
 use crate::{
@@ -351,11 +350,18 @@ pub struct TestMatch {
     endpoints: VecDeque<(u64, u64)>,
     refused: Option<Guest>,
     service: Option<TestService>,
-    attempt: Option<served::Attempt>,
+    attempt: Option<Attempt>,
     tick_cost: Seconds,
 }
 
 type Replica = super::prediction::Replica;
+
+/// A machine left at its lobby by a request that found no match.
+struct Attempt {
+    machine: TestGame,
+    factory: fn() -> Game,
+    conditions: Link,
+}
 
 struct Guest {
     factory: fn() -> Game,
@@ -805,6 +811,7 @@ fn refusal(reason: Refusal) -> Error {
     )
 }
 
+mod admission;
 mod served;
 pub use served::TestService;
 

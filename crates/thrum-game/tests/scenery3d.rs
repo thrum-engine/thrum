@@ -331,3 +331,68 @@ fn a_level_file_comes_in_and_a_save_changes_what_changed() {
 fn what_a_level_file_spawns_has_its_shape_and_what_hangs_under_it() {
     crate::fixture("level_bodies", &[]);
 }
+
+#[test]
+fn a_linked_camera_and_its_fallback_give_the_same_view_to_a_scene() {
+    use thrum::__derive::ScenerySource;
+    use thrum_scenery::{Kind, Level, Place, Thing};
+
+    static CAMERAS: ScenerySource = ScenerySource::new(|| {
+        let thing = Thing {
+            name: "Gate.001".to_owned(),
+            under: Vec::new(),
+            place: Place {
+                at: [2.5, 4.0, 8.0],
+                ..Place::default()
+            },
+            kind: Kind::Camera {
+                tall: 1.04,
+                near: 0.0002,
+            },
+            values: Vec::new(),
+        };
+        Scenery {
+            models: vec![],
+            levels: vec![Level {
+                name: "village".to_owned(),
+                models: vec![],
+                things: vec![thing],
+                source: 0,
+            }],
+        }
+        .to_bytes()
+        .into()
+    });
+
+    fn view(camera: &Camera3d) -> ([u32; 3], [u32; 3], u32, u32) {
+        (
+            camera.eye().map(f32::to_bits),
+            camera.direction().map(f32::to_bits),
+            camera.fov.to_bits(),
+            camera.near.to_bits(),
+        )
+    }
+    let linked = LevelCamera::__linked(&CAMERAS, "village", "Gate");
+    let missing = LevelCamera::__linked(&CAMERAS, "village", "Unknown");
+    let absent = LevelCamera::new("village", "Gate");
+    let camera = linked.camera();
+    assert_eq!(
+        camera.eye().map(f32::to_bits),
+        [2.5_f32, 4.0, 8.0].map(f32::to_bits)
+    );
+    let expected = Camera3d::looking_at([2.5, 4.0, 8.0], [2.5, 4.0, -2.0]);
+    assert_eq!(
+        camera.direction().map(f32::to_bits),
+        expected.direction().map(f32::to_bits)
+    );
+    assert_eq!(camera.fov.to_bits(), 1.04_f32.to_degrees().to_bits());
+    assert_eq!(camera.near.to_bits(), 0.001_f32.to_bits());
+    for input in [linked, missing, absent] {
+        let thrum::SceneCamera::Deep(scene) = input.into() else {
+            panic!("a 3D camera")
+        };
+        assert_eq!(view(&scene), view(&input.camera()));
+    }
+    assert_eq!(view(&missing.camera()), view(&Camera3d::default()));
+    assert_eq!(view(&absent.camera()), view(&Camera3d::default()));
+}

@@ -43,7 +43,7 @@ impl Source {
             }
             game.screen().__picture_submitted();
             #[cfg(feature = "dev")]
-            if let Some(link) = game.session.link_mut() {
+            if let Some(link) = game.tools.link_mut() {
                 {
                     link.settling = link.settling.saturating_sub(1);
                 }

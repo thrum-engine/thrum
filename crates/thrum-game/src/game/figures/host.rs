@@ -10,10 +10,10 @@ use thrum_animation::cloth::{Garment, Stands};
 use thrum_animation::{Body, Foothold, Label, Locomotion, MidPose, Pose, Published, Support, Tier};
 use thrum_core::Handle;
 
-#[cfg(not(target_arch = "wasm32"))]
-use super::Models;
 #[cfg(feature = "dev")]
 use super::lately::{ASKED, Lately, Step};
+#[cfg(not(target_arch = "wasm32"))]
+use super::models::Models;
 use super::{
     acting::{Able, Doing, sight},
     cloths::{self, Clothes, Moment},
@@ -27,7 +27,7 @@ use crate::definition::model::Solid;
 use crate::game::multiplayer::prediction::births::Renumbered;
 use crate::{
     ClothLook, ClothPart, Collider3d, Entity, Figure, FigureLook, FootLook, Footstep, Model, Rot3,
-    Socket, Transform3d,
+    Transform3d,
     frame::{
         camera3d::View,
         look::Looks,
@@ -115,16 +115,16 @@ pub(super) trait Host: Send {
 /// What a screen tells its figures of a tick just committed.
 #[derive(Clone, Copy)]
 pub(super) struct Noted<'a> {
-    standing: Standing<'a>,
-    found: &'a [(Handle, Entity, Figure)],
-    colliders: &'a [(Handle, Entity, Collider3d)],
-    holding: &'a Holding,
+    pub(super) standing: Standing<'a>,
+    pub(super) found: &'a [(Handle, Entity, Figure)],
+    pub(super) colliders: &'a [(Handle, Entity, Collider3d)],
+    pub(super) holding: &'a Holding,
     /// Those that are down or get up.
-    fallen: &'a [(Entity, Fell)],
+    pub(super) fallen: &'a [(Entity, Fell)],
     /// From one tick to the next.
-    seconds: f32,
+    pub(super) seconds: f32,
     /// Ticks in a second.
-    rate: u32,
+    pub(super) rate: u32,
 }
 
 /// What the cook made of one model that walks.
@@ -182,11 +182,11 @@ pub(in crate::game) static LINK: Make = Make(|| Box::new(People::default()));
 
 /// Where a figure is at one tick and what bears it.
 #[derive(Clone, Copy)]
-pub(super) struct Place {
-    pub(super) at: Vec3,
+struct Place {
+    at: Vec3,
     /// The way the rules face it, about the up axis.
     heading: f32,
-    pub(super) support: Support,
+    support: Support,
     /// The entity it stands on, or stood on when it left the ground, and 0 for the level.
     on: u64,
     climbs: bool,
@@ -686,7 +686,11 @@ impl Walker {
         self.tread.step(
             (&self.body, &self.rig, self.tier),
             &self.stage,
-            (&self.place, self.build.figure.layers().as_ref()),
+            (
+                self.place.at,
+                self.place.support,
+                self.build.figure.layers().as_ref(),
+            ),
             [-step.y / dt, self.speed],
             (self.headings[1], self.acts.whole(), dt),
         );
@@ -969,8 +973,8 @@ fn lie(body: &Body, rig: &Locomotion, tier: Tier, mid: &mut MidPose, alpha: f32,
     if tier == Tier::Near {
         body.pose(rig, alpha, pose);
     } else {
+        // Interpolation already builds the model-space matrices.
         mid.interpolate(rig, body.clip(rig, alpha), pose);
-        pose.globals(rig.parents());
     }
 }
 
@@ -1324,7 +1328,7 @@ impl Host for People {
                 continue;
             };
             let handle = walker.build.handle;
-            let models = showing.looks.map(|looks| &looks.models);
+            let models = showing.poses.map(|poses| &poses.models);
             let dressing = models.and_then(|models| models.get(entity));
             let plays = dressing.is_some_and(ModelDressing::plays);
             let blows = models.into_iter().flat_map(|models| models.blows(entity));
@@ -1345,7 +1349,7 @@ impl Host for People {
     }
 
     fn export(&mut self, looks: &mut Looks) {
-        looks.sockets.clear();
+        looks.poses.sockets.clear();
         for person in self.bodies.values() {
             let Some(walker) = person.walker.as_ref().filter(|w| !w.joints.is_empty()) else {
                 continue;
@@ -1354,16 +1358,16 @@ impl Host for People {
             for hand in &person.hands {
                 if let Some(socket) = walker.able.socket(hand.socket) {
                     let at = hands::carried(socket, &walker.pose, &turned, scale);
-                    looks.sockets.insert(hand.entity, at);
+                    looks.poses.sockets.insert(hand.entity, at);
                 }
             }
         }
         let (clock, alpha, dt) = self.shows;
-        looks.eased.clear();
+        looks.poses.eased.clear();
         self.easing
             .retain(|easing| match easing.left(clock, alpha, dt) {
                 Some(left) => {
-                    looks.eased.insert(easing.thing, left);
+                    looks.poses.eased.insert(easing.thing, left);
                     true
                 }
                 None => false,
@@ -1650,103 +1654,6 @@ impl Batch {
             .map_err(|why| why.to_string())?;
         let gaits = rig.locomotion().cloned().ok_or("the rig has no gaits")?;
         Ok((rig, gaits))
-    }
-}
-
-impl crate::presentation::FrameDriver<'_> {
-    /// The host of this game's figures, made when the first one is seen.
-    pub(super) fn walk_figures(
-        &mut self,
-        found: &[(Handle, Entity, Figure)],
-        colliders: &[(Handle, Entity, Collider3d)],
-        sockets: &[(Handle, Entity, Socket)],
-        fallen: &[(Entity, Fell)],
-    ) {
-        let figures = &mut self.screen_mut().figures;
-        if figures.host.is_none() {
-            if found.is_empty() {
-                return;
-            }
-            figures.ensure_host();
-        }
-        let Some(mut host) = figures.host.take() else {
-            return;
-        };
-        let rate = self.rate();
-        #[expect(clippy::cast_precision_loss, reason = "a rate is a small number")]
-        let seconds = 1.0 / rate as f32;
-        let holding = self.holding(found, sockets);
-        host.sample(Noted {
-            standing: self.placed(),
-            found,
-            colliders,
-            holding: &holding,
-            fallen,
-            seconds,
-            rate,
-        });
-        self.screen_mut().figures.host = Some(host);
-    }
-
-    /// What the figures hold at the tick just committed.
-    fn holding(
-        &self,
-        found: &[(Handle, Entity, Figure)],
-        sockets: &[(Handle, Entity, Socket)],
-    ) -> Holding {
-        let picture = self.published();
-        if sockets.is_empty() {
-            return Holding::default();
-        }
-        let page = self
-            .screen()
-            .standing(&picture.current().context, picture.slots());
-        let walks = |entity: Entity| {
-            let known = found.binary_search_by_key(&entity, |found| found.1);
-            known.is_ok()
-        };
-        Holding::new(sockets, page, walks)
-    }
-
-    /// Bring every figure to the picture's moment and pose it.
-    pub(crate) fn draw_figures(
-        &mut self,
-        page: &thrum_core::sim::PublicationPage,
-        alpha: f32,
-        dt: f32,
-        viewport: Option<[f32; 2]>,
-    ) {
-        // A world that was handed over whole, as a match hands one, has had no tick here yet.
-        if !self
-            .screen()
-            .figures
-            .sampled
-            .as_ref()
-            .is_some_and(|known| known.matches(page))
-        {
-            self.sample_figures();
-        }
-        let Some(mut host) = self.screen_mut().figures.host.take() else {
-            return;
-        };
-        // The renderer lends its gaits from its second picture on. Until then, and in a test, they
-        // come from the store.
-        #[cfg(not(target_arch = "wasm32"))]
-        host.read_gaits(&self.screen().figures.models, !self.hosted());
-        let mut turning = std::mem::take(&mut self.screen_mut().looks.get_mut().turning);
-        let seen = self.screen().view3d.zip(viewport.map(|[_, height]| height));
-        let picture = Picture {
-            showing: self.placed().showing(alpha, None),
-            dt,
-            seen,
-        };
-        host.advance(picture, &mut turning);
-        self.screen_mut().looks.get_mut().turning = turning;
-        let looks: std::cell::Ref<'_, Looks> = self.screen().looks.borrow();
-        host.pose(self.placed().showing(alpha, Some(&looks)));
-        drop(looks);
-        host.export(self.screen_mut().looks.get_mut());
-        self.screen_mut().figures.host = Some(host);
     }
 }
 

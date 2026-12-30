@@ -7,7 +7,7 @@ use thrum_app::offscreen::{
     pixel::{PixelError, settle_frames},
 };
 
-use super::{LiveHost, RunningGame, SceneState};
+use super::{RunningGame, SceneState};
 use crate::dev::PixelAsk;
 
 /// How often a long answer says that it is still being worked on.
@@ -21,13 +21,7 @@ pub(crate) struct AskedPixel {
 
 impl AskedPixel {
     pub(super) fn of(game: &SceneState<RunningGame>) -> Option<Self> {
-        let ask = game
-            .borrow_mut()
-            .session
-            .link_mut()
-            .as_mut()?
-            .pixel
-            .take()?;
+        let ask = game.borrow_mut().tools.link_mut().as_mut()?.pixel.take()?;
         Some(Self {
             game: SceneState::clone(game),
             ask,
@@ -35,9 +29,9 @@ impl AskedPixel {
     }
 
     /// Draw the answer with the game's time held at `now`, and send it.
-    pub(crate) fn answer(
+    pub(crate) fn answer<G: thrum_app::Game>(
         self,
-        output: &mut Offscreen<LiveHost>,
+        output: &mut Offscreen<G>,
         now: Duration,
     ) -> Result<(), OffscreenError> {
         let Self { game, ask } = self;

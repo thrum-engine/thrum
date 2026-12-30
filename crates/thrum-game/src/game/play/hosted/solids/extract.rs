@@ -178,7 +178,7 @@ impl Models<'_> {
             }
             for pool in 0..POOLS {
                 if !shown[pool as usize] {
-                    sink.remove(self.solids.slot(pool, slot));
+                    sink.remove(self.solids.layout.slot(pool, slot));
                 }
             }
             revisit
@@ -252,7 +252,7 @@ impl Models<'_> {
         }
         for part in stood(ends.now) {
             let mut row = RenderRow::new(
-                self.solids.slot(part.pool, handle.slot),
+                self.solids.layout.slot(part.pool, handle.slot),
                 life,
                 entity.0,
                 part.position.map(f64::from),

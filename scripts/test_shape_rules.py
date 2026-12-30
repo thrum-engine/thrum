@@ -659,6 +659,13 @@ test_role="fixtures"
                   "let RosterState { seats, time } = roster;", path)
         self.pair("exhaustive-owner", "FeatureCapabilities { rain: true, ..Default::default() }",
                   "FeatureCapabilities { rain: true, sound: false }", "crates/thrum-render/src/features.rs")
+        self.pair("exhaustive-owner", "let TickInputs { frames, .. } = input;",
+                  "let TickInputs { frames, events } = input;", "crates/thrum-game/src/game/recording.rs")
+        self.pair("exhaustive-owner", "impl Clone for TickInputs { fn clone_from(&mut self, input: &Self) { let Self { frames, .. } = input; } }",
+                  "impl Clone for TickInputs { fn clone_from(&mut self, input: &Self) { let Self { frames, events } = input; } }",
+                  "crates/thrum-game/src/run/input.rs")
+        self.pair("exhaustive-owner", "crate::run::input::TickInputs { frames, ..Default::default() }",
+                  "TickInputs::from_frames(frames)", "crates/thrum-game/src/game/multiplayer.rs")
         self.pair("exhaustive-owner", "HostApp { ..old }", "HostApp { view, game }",
                   "crates/thrum-app/src/lib.rs")
 

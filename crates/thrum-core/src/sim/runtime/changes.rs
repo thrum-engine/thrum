@@ -4,7 +4,72 @@
 use super::{
     ColumnRead, GameRuntime, ReadPermit, RegisteredWorldError, TickGame, WorldRead, WorldTxn,
 };
-use crate::sim::{ChangePoint, ChangedSlots};
+use std::{fmt, marker::PhantomData};
+
+/// A moment in one component's record of written slots. Keep it beside the
+/// result computed from that component. A new world requires a fresh read.
+///
+/// A different component's history can have exactly the same length.
+///
+/// ```compile_fail,E0308
+/// use thrum_core::sim::{ChangePoint, ReadPermit, WorldRead};
+/// struct Position;
+/// struct Collider;
+/// fn mixed(world: &WorldRead<'_>, positions: &ReadPermit<Position>, seen: ChangePoint<Collider>) {
+///     let _ = world.changed_since(positions, Some(seen));
+/// }
+/// ```
+pub struct ChangePoint<T> {
+    nonce: u64,
+    at: u64,
+    column: PhantomData<fn(T) -> T>,
+}
+
+// These traits describe the reader's position. No component is copied or compared.
+impl<T> Copy for ChangePoint<T> {}
+impl<T> Clone for ChangePoint<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> PartialEq for ChangePoint<T> {
+    fn eq(&self, other: &Self) -> bool {
+        (self.nonce, self.at) == (other.nonce, other.at)
+    }
+}
+impl<T> Eq for ChangePoint<T> {}
+impl<T> fmt::Debug for ChangePoint<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChangePoint")
+            .field("nonce", &self.nonce)
+            .field("at", &self.at)
+            .finish()
+    }
+}
+
+/// The slots written since a [`ChangePoint`] for the same component.
+pub struct ChangedSlots<'a, T> {
+    /// The moment to ask from next time.
+    pub now: ChangePoint<T>,
+    /// Slots in write order, including repeated writes and membership changes.
+    /// `None` requires a full refresh because the record cannot answer this read.
+    pub slots: Option<&'a [u32]>,
+}
+
+impl<T> Copy for ChangedSlots<'_, T> {}
+impl<T> Clone for ChangedSlots<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> fmt::Debug for ChangedSlots<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChangedSlots")
+            .field("now", &self.now)
+            .field("slots", &self.slots)
+            .finish()
+    }
+}
 
 impl<G: TickGame> GameRuntime<G> {
     /// How many slots the world, and whoever told it with [`WorldRead::look_at`], has looked at
@@ -57,10 +122,11 @@ impl WorldRead<'_> {
     pub fn changed_since<T: Send + Sync + 'static>(
         &self,
         permit: &ReadPermit<T>,
-        moment: Option<ChangePoint>,
-    ) -> Result<ChangedSlots<'_>, RegisteredWorldError> {
+        moment: Option<ChangePoint<T>>,
+    ) -> Result<ChangedSlots<'_, T>, RegisteredWorldError> {
         self.check(permit)?;
         let now = ChangePoint {
+            column: PhantomData,
             nonce: self.nonce,
             at: self.world.written(permit.component),
         };

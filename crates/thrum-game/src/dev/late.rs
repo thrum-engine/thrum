@@ -63,14 +63,7 @@ struct Row {
     submission: u32,
 }
 
-/// A rule in one picture, before anybody looks its name up.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Ran {
-    pub(crate) index: usize,
-    pub(crate) nanos: u64,
-    pub(crate) runs: u32,
-    pub(crate) spawned: u32,
-}
+pub(crate) use crate::observation::profile::Ran;
 
 /// The picture that is being made, and the last one until the next begins.
 #[derive(Default)]

@@ -1,12 +1,15 @@
 //! Which solid things a 3D picture outlines: those that it has in sight, and of too many the nearest.
-use glam::Vec3;
-use thrum_nav_overlay::OverlayMark;
-
-use super::{Shape, Thing, outline, vector};
 use crate::frame::camera3d::View;
+use crate::{
+    Num,
+    game::dev::solid::{Shape, Thing},
+};
+use glam::Vec3;
+use thrum_sim3d::Vector3;
 
-/// The most lines that colliders give one picture, which is what four thousand balls take.
-const OUTLINES: usize = 240_000;
+pub(super) fn vector(at: Vector3) -> Vec3 {
+    Vec3::new(Num(at.x).float(), Num(at.y).float(), Num(at.z).float())
+}
 
 /// What a picture has in sight: a cone that goes through its corners. The lens bends nothing out of it.
 #[derive(Clone, Copy)]
@@ -66,35 +69,25 @@ fn ball(shape: &Shape, height: f32) -> (Vec3, f32) {
     }
 }
 
-/// Outline what the picture has in sight. Returns how many of those things there was no room for, which are
-/// the farthest off.
-pub(super) fn outlines<'t>(
+/// Things in sight, in nearest-first order. Equally distant things stay
+/// in publication order.
+pub(super) fn seen<'t>(
     things: impl Iterator<Item = &'t Thing>,
     view: View,
     extent: [f32; 2],
-    marks: &mut Vec<OverlayMark>,
-) -> usize {
+) -> impl Iterator<Item = &'t Thing> {
     let sight = Sight::of(view, extent);
     let seen = things.filter_map(|thing| Some((sight.away(thing)?, thing)));
     let mut seen: Vec<_> = seen.collect();
     seen.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let first = marks.len();
-    let mut left_out = 0;
-    for (_, thing) in seen {
-        if marks.len() - first < OUTLINES {
-            outline(thing, marks);
-        } else {
-            left_out += 1;
-        }
-    }
-    // What is nearest is drawn last, over the rest.
-    marks[first..].reverse();
-    left_out
+
+    seen.into_iter().map(|(_, thing)| thing)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::super::{OUTLINES, outline, outlines};
+    use super::{Shape, Thing, View};
     use crate::{Collider3d, Layer, Transform3d, game::dev::solid::Does};
 
     const EXTENT: [f32; 2] = [1600.0, 900.0];

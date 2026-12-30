@@ -4,58 +4,19 @@
 //! the way there. So a picture reads them once it shows the end of their tick. Only what a rule sends in
 //! answer to a press is read at once, because a hand hears a late answer.
 
-use std::collections::{HashMap, VecDeque};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
 
 #[cfg(feature = "sound")]
 use crate::definition::view::{Need, NeedKind};
-use crate::{Event, Result, run::events::EventBuffers};
-
-/// When a tick's answers to a press are read: in its first picture.
-pub(crate) const fn at_once(tick: u64) -> u64 {
-    tick.saturating_mul(2)
-}
-
-/// When the rest of a tick's events are read: in the first picture that shows the tick's end.
-pub(crate) const fn at_the_end(tick: u64) -> u64 {
-    at_once(tick).saturating_add(1)
-}
+use crate::{
+    Event, Result,
+    run::events::{Answer, EventBuffers, at_once, at_the_end, moment_of},
+};
 
 pub(super) type EventCounts = HashMap<std::any::TypeId, u64>;
-
-/// The last moment a picture has reached that shows a tick and is this much of it `behind` its end.
-/// One within a fiftieth of a tick shows the end: the next one is most of a picture late.
-pub(crate) fn reached(tick: u64, behind: f64) -> u64 {
-    if behind < 0.02 {
-        at_the_end(tick)
-    } else {
-        at_once(tick)
-    }
-}
-
-pub(crate) use crate::run::events::Answer;
-
-/// When the screen reads this event of a tick.
-pub(crate) fn moment_of(
-    tick: u64,
-    answers: &[Answer],
-    kind: std::any::TypeId,
-    index: usize,
-) -> u64 {
-    let answers = answers
-        .iter()
-        .any(|(answer, within)| *answer == kind && within.contains(&index));
-    if answers {
-        at_once(tick)
-    } else {
-        at_the_end(tick)
-    }
-}
-
-/// Both moments of a tick.
-#[cfg(feature = "multiplayer")]
-pub(crate) const fn moments(tick: u64) -> [u64; 2] {
-    [at_once(tick), at_the_end(tick)]
-}
 
 /// Which of a tick's events the ring keeps.
 #[derive(Clone, Copy)]
@@ -75,6 +36,8 @@ pub(crate) struct EventRing {
     ticks: usize,
     overwritten_through: Option<u64>,
     overwritten: EventCounts,
+    /// Readers of an earlier branch cannot carry their running total across a replacement.
+    lineage: Arc<()>,
 }
 
 /// What one tick told the screen at one time.
@@ -96,7 +59,7 @@ impl EventRing {
     }
 
     /// How many events of each type there were to the end of this tick.
-    pub(crate) fn counts_through(&self, tick: Option<u64>) -> std::sync::Arc<EventCounts> {
+    pub(crate) fn counts_through(&self, tick: Option<u64>) -> Arc<EventCounts> {
         let mut counts = self.overwritten.clone();
         for recorded in self
             .moments
@@ -105,16 +68,21 @@ impl EventRing {
         {
             recorded.count_into(&mut counts);
         }
-        std::sync::Arc::new(counts)
+        Arc::new(counts)
+    }
+
+    fn newer(&self, after: Option<u64>) -> impl Iterator<Item = &EventMoment> {
+        let start = after.map_or(0, |after| {
+            self.moments.partition_point(|entry| entry.moment <= after)
+        });
+        self.moments.range(start..)
     }
 
     /// Whether there is an event after one moment and as far as another.
     pub(super) fn tells_between(&self, after: Option<u64>, through: u64) -> bool {
-        self.moments.iter().any(|recorded| {
-            after.is_none_or(|after| recorded.moment > after)
-                && recorded.moment <= through
-                && recorded.events.lengths().any(|(_, count)| count != 0)
-        })
+        self.newer(after)
+            .take_while(|entry| entry.moment <= through)
+            .any(|entry| entry.events.lengths().any(|(_, count)| count != 0))
     }
 
     /// The events after one moment and as far as another: their type, its name and how many.
@@ -124,9 +92,7 @@ impl EventRing {
         after: Option<u64>,
         through: u64,
     ) -> impl Iterator<Item = (std::any::TypeId, &'static str, usize)> + '_ {
-        self.moments
-            .iter()
-            .filter(move |own| after.is_none_or(|after| own.moment > after))
+        self.newer(after)
             .take_while(move |own| own.moment <= through)
             .flat_map(|own| own.events.named())
             .filter(|&(_, _, count)| count != 0)
@@ -147,6 +113,7 @@ impl EventRing {
             .back()
             .is_some_and(|latest| latest.moment >= at_once(tick))
         {
+            Arc::make_mut(&mut self.lineage);
             let again = self.moments.pop_back().expect("the tick's own moment");
             self.ticks -= usize::from(again.is_end());
         }
@@ -214,41 +181,53 @@ impl EventRing {
         }
     }
 
-    pub(super) fn read<E: Event>(
+    /// Return missed events and the count of moments looked up for this kind.
+    fn read<E: Event>(
         &self,
         after: Option<u64>,
         through: u64,
         scratch: &mut FrameEvents<E>,
-    ) -> u32 {
+    ) -> (u32, usize) {
         scratch.events.clear();
-        if scratch.moment == after && after == Some(through) {
-            return 0;
+        // A retry can present a different cursor. Only an unbroken branch
+        // has already counted the still-retained prefix of this exact ring.
+        let moved = scratch.moment != after;
+        let continuous = !moved
+            && after.is_some_and(|last| last <= through)
+            && scratch
+                .lineage
+                .as_ref()
+                .is_some_and(|id| Arc::ptr_eq(id, &self.lineage));
+        if continuous && after == Some(through) {
+            return (0, 0);
         }
-        let first = after.map_or(0, |moment| moment.saturating_add(1));
-        let mutable_cursor = scratch.moment != after;
-        let mut previous = if mutable_cursor {
+        let overwritten = || {
             self.overwritten
                 .get(&std::any::TypeId::of::<E>())
                 .copied()
                 .unwrap_or(0)
-        } else {
-            scratch.read
         };
-        let mut through_count = self
-            .overwritten
-            .get(&std::any::TypeId::of::<E>())
-            .copied()
-            .unwrap_or(0);
+        let mut previous = if moved { overwritten() } else { scratch.read };
+        let mut through_count = if continuous && self.overwritten_through <= after {
+            previous
+        } else {
+            overwritten()
+        };
+        if !continuous {
+            scratch.lineage = Some(Arc::clone(&self.lineage));
+        }
+        let resume = if continuous { after } else { None };
+        let mut visited = 0;
         for EventMoment { moment, events, .. } in self
-            .moments
-            .iter()
+            .newer(resume)
             .take_while(|recorded| recorded.moment <= through)
         {
+            visited += 1;
             let values = events.read::<E>();
             through_count = through_count.saturating_add(values.len() as u64);
-            if *moment >= first {
+            if after.is_none_or(|last| *moment > last) {
                 scratch.events.extend_from_slice(values);
-            } else if mutable_cursor {
+            } else if moved {
                 previous = through_count;
             }
         }
@@ -257,11 +236,12 @@ impl EventRing {
         let missed = through_count
             .saturating_sub(previous)
             .saturating_sub(scratch.events.len() as u64);
-        u32::try_from(missed).unwrap_or(u32::MAX)
+        (u32::try_from(missed).unwrap_or(u32::MAX), visited)
     }
 
     // Returns whether the rewind predates the cumulative counts we can restore.
     pub(crate) fn truncate(&mut self, tick: u64) -> bool {
+        Arc::make_mut(&mut self.lineage);
         self.moments
             .retain(|recorded| recorded.moment <= at_the_end(tick));
         self.ticks = self.moments.iter().filter(|kept| kept.is_end()).count();
@@ -289,7 +269,7 @@ pub struct EventCursor {
     /// The last moment it read.
     last: Option<u64>,
     branch: u64,
-    baseline: Option<std::sync::Arc<EventCounts>>,
+    baseline: Option<Arc<EventCounts>>,
 }
 
 impl EventCursor {
@@ -339,6 +319,7 @@ impl EventCursor {
         scratch: &mut FrameEvents<E>,
     ) -> u32 {
         if scratch.branch != self.branch {
+            scratch.lineage = None;
             scratch.moment = self.last;
             scratch.read = self
                 .baseline
@@ -349,17 +330,13 @@ impl EventCursor {
             scratch.branch = self.branch;
         }
 
-        ring.read(self.last, self.reaches(reached), scratch)
+        ring.read(self.last, self.reaches(reached), scratch).0
     }
 
-    pub(super) fn set_event_cursor(
-        &mut self,
-        last: Option<u64>,
-        baseline: &std::sync::Arc<EventCounts>,
-    ) {
+    pub(super) fn set_event_cursor(&mut self, last: Option<u64>, baseline: &Arc<EventCounts>) {
         self.last = last;
         self.branch = self.branch.wrapping_add(1);
-        self.baseline = Some(std::sync::Arc::clone(baseline));
+        self.baseline = Some(Arc::clone(baseline));
     }
 }
 
@@ -383,6 +360,7 @@ pub struct FrameEvents<E> {
     /// The last moment it read, and the events of its type to there.
     moment: Option<u64>,
     read: u64,
+    lineage: Option<Arc<()>>,
     branch: u64,
 }
 
@@ -398,6 +376,7 @@ impl<E> Default for FrameEvents<E> {
             certain_through: 0,
             moment: None,
             read: 0,
+            lineage: None,
             branch: 0,
         }
     }
@@ -483,5 +462,132 @@ impl EventMoment {
             let total = counts.entry(kind).or_default();
             *total = total.saturating_add(count as u64);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EventBuffers, EventRing, FrameEvents, Keep, at_once, at_the_end};
+
+    #[derive(crate::Event)]
+    struct Bell {
+        note: u32,
+    }
+
+    fn ring_at(ring: &mut EventRing, tick: u64, capacity: usize) {
+        let mut events = EventBuffers::default();
+        events.extend([Bell { note: 0 }, Bell { note: 1 }].into_iter());
+        let answers = [(std::any::TypeId::of::<Bell>(), 0..1)];
+        ring.push(tick, capacity, &events, &answers, &[], Keep::After(&|_| 0));
+    }
+
+    #[test]
+    fn one_more_tick_reads_only_its_answer_and_end() {
+        let mut ring = EventRing::default();
+        for tick in 1..=60 {
+            ring_at(&mut ring, tick, 60);
+        }
+        let mut scratch = FrameEvents::<Bell>::default();
+        assert_eq!(ring.read(None, at_the_end(59), &mut scratch).0, 0);
+        assert_eq!(scratch.events.len(), 118);
+        assert_eq!(
+            ring.read(Some(at_the_end(59)), at_the_end(60), &mut scratch),
+            (0, 2)
+        );
+        assert_eq!(
+            scratch.events.iter().map(|b| b.note).collect::<Vec<_>>(),
+            [0, 1]
+        );
+
+        for tick in 61..=65 {
+            ring_at(&mut ring, tick, 2);
+        }
+        assert_eq!(
+            ring.read(Some(at_the_end(60)), at_the_end(65), &mut scratch)
+                .0,
+            6
+        );
+        assert_eq!(
+            scratch.events.iter().map(|b| b.note).collect::<Vec<_>>(),
+            [0, 1, 0, 1]
+        );
+        assert_eq!(
+            ring.read(Some(at_the_end(65)), at_the_end(65), &mut scratch),
+            (0, 0)
+        );
+        assert_eq!(scratch.events.as_slice(), []);
+    }
+
+    #[test]
+    fn a_retried_picture_and_replaced_history_count_only_their_own_branch() {
+        let mut ring = EventRing::default();
+        let mut scratch = FrameEvents::<Bell>::default();
+        for tick in 1..=3 {
+            ring_at(&mut ring, tick, 3);
+        }
+        assert_eq!(ring.read(None, at_the_end(1), &mut scratch).0, 0);
+        for _ in 0..2 {
+            assert_eq!(
+                ring.read(Some(at_the_end(1)), at_once(3), &mut scratch).0,
+                0
+            );
+            assert_eq!(
+                scratch.events.iter().map(|b| b.note).collect::<Vec<_>>(),
+                [0, 1, 0]
+            );
+        }
+        assert!(!ring.truncate(1));
+        ring.push(
+            2,
+            3,
+            &EventBuffers::default(),
+            &[],
+            &[],
+            Keep::After(&|_| 0),
+        );
+        ring_at(&mut ring, 3, 3);
+        assert_eq!(
+            ring.read(Some(at_once(3)), at_the_end(3), &mut scratch).0,
+            0
+        );
+        assert_eq!(scratch.events[0].note, 1);
+        assert_eq!(scratch.read, 4);
+        for tick in 4..=6 {
+            ring_at(&mut ring, tick, 1);
+        }
+        assert_eq!(
+            ring.read(Some(at_the_end(3)), at_the_end(6), &mut scratch)
+                .0,
+            4
+        );
+    }
+
+    #[test]
+    fn retained_kinds_copy_their_suffix_and_forget_absent_values() {
+        #[derive(crate::Event)]
+        struct Chime;
+
+        let mut source = EventBuffers::default();
+        let mut target = EventBuffers::default();
+        source.extend([Bell { note: 1 }, Bell { note: 2 }].into_iter());
+        source.extend([Chime].into_iter());
+        target.copy_events(&source, |_| 0);
+        let visits = std::cell::Cell::new(0);
+        target.copy_events(&source, |kind| {
+            visits.set(visits.get() + 1);
+            usize::from(kind == std::any::TypeId::of::<Bell>())
+        });
+        assert_eq!(visits.get(), 2);
+        assert_eq!(target.read::<Bell>().len(), 1);
+        assert_eq!(target.read::<Bell>()[0].note, 2);
+        assert_eq!(target.read::<Chime>().len(), 1);
+        let mut other = EventBuffers::default();
+        other.extend([Chime, Chime].into_iter());
+        target.copy_events(&other, |_| 0);
+        assert_eq!(target.read::<Bell>(), []);
+        assert_eq!(target.read::<Chime>().len(), 2);
+        other.extend([Bell { note: 7 }].into_iter());
+        target.copy_events(&other, |_| 0);
+        assert_eq!(target.read::<Bell>()[0].note, 7);
     }
 }

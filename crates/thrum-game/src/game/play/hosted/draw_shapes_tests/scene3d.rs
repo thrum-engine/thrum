@@ -19,7 +19,7 @@ use super::super::reload::install_program;
 use super::{
     super::{
         super::super::assets::Assets,
-        LiveHost,
+        live::LiveHost,
         sprite_looks_tests::{cooked, readback},
     },
     Image, Outcome,

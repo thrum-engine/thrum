@@ -292,7 +292,7 @@ impl Shape {
 impl TestGame {
     /// Keep what the next picture's frame functions mark, for a tool.
     pub(in crate::game) fn listen_to_picture(&self) -> Option<Listens> {
-        let link = self.session.link()?;
+        let link = self.tools.link()?;
         Some(link.seen.listen_to_picture())
     }
 
@@ -302,7 +302,7 @@ impl TestGame {
             layers: self.session.world().authority().layers.clone(),
             ..Solid::default()
         };
-        if let Some(link) = self.session.link() {
+        if let Some(link) = self.tools.link() {
             solid.left = link.seen.left(page.id().tick);
         }
         let world = self.session.world().read();

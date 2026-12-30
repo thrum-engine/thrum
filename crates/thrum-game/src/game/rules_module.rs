@@ -1,4 +1,4 @@
-use crate::{Error, Result};
+use crate::definition::registration::RuleSource;
 
 /// The module whose named functions a checked game may register.
 ///
@@ -217,43 +217,8 @@ impl RulesModule {
         self.build.3
     }
 
-    pub(crate) fn check(self, name: &str, named: bool, route: &str) -> Result {
-        let path: String = self.path.chars().filter(|c| !c.is_whitespace()).collect();
-        let root = self.caller.split("::").next().unwrap_or(self.caller);
-        let module = if let Some(defining_crate) = self.defining_crate {
-            defining_crate.to_owned()
-        } else if let Some(path) = path.strip_prefix("crate::") {
-            format!("{root}::{path}")
-        } else {
-            path.trim_start_matches("::").to_owned()
-        };
-        let module = crate::names::as_reached(module);
-        let name = crate::names::presented(name);
-        let object = format!("{route} {name}, declared rules module {path}");
-        if !named {
-            return Err(Error::refused(
-                "T0207",
-                object,
-                "a function pointer or closure has no named rules-module identity",
-                "Register the function by name.",
-            ));
-        }
-        // The steps are rules of the SDK's own, admitted by name.
-        if crate::physics::is_own(&name) {
-            return Ok(());
-        }
-        if name
-            .strip_prefix(&module)
-            .is_none_or(|suffix| !suffix.starts_with("::"))
-        {
-            return Err(Error::refused(
-                "T0208",
-                object,
-                "the function is defined outside the declared rules module",
-                "Define the function in the declared rules module and register it by name.",
-            ));
-        }
-        Ok(())
+    pub(super) const fn source(self) -> RuleSource {
+        RuleSource::new(self.caller, self.path, self.defining_crate)
     }
 }
 

@@ -13,8 +13,7 @@ use thrum_scenery::{Kind, Level, Thing, Value, Wish};
 use super::{Feel, Solid};
 use crate::{
     __derive::{ContentField, WritableComponent},
-    Camera3d, Collider3d, Data, Light3d, Mark, Model, ModelAsset, Prefab, Result, SolidLayer,
-    Transform3d,
+    Collider3d, Data, Light3d, Mark, Model, ModelAsset, Prefab, Result, SolidLayer, Transform3d,
     data::{DataWriter, schema_id},
     ids::location::Made,
     prefab::{self, FieldTweak, Prepared},
@@ -81,14 +80,7 @@ impl LevelCamera {
         }
     }
 
-    /// The camera where the file has it, looking where it looks there.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// const OVERVIEW: LevelCamera = LevelCamera::new("village", "Overview");
-    /// fn wide(scene: &mut Scene) { scene.camera(OVERVIEW.camera().fov(70.0)); }
-    /// ```
-    pub fn camera(self) -> Camera3d {
+    pub(crate) fn lens(self) -> Option<(Transform3d, f32, f32)> {
         let level = self
             .source
             .and_then(|source| source.level(schema_id(self.level, &[])));
@@ -107,13 +99,9 @@ impl LevelCamera {
                 self.level,
                 self.name
             );
-            return Camera3d::default();
+            return None;
         };
-        let pose = posed(place, false);
-        let ahead = (pose.position + pose.rotation.forward() * 10).f32();
-        Camera3d::looking_at(pose.position.f32(), ahead)
-            .fov(tall.to_degrees())
-            .near(near.max(0.001))
+        Some((posed(place, false), tall, near))
     }
 }
 

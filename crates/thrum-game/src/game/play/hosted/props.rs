@@ -12,12 +12,13 @@ use thrum_asset_gpu::{
 };
 use thrum_render::extract::SourceTick;
 
-use super::{Source, shades::Surfaces, solids::Solids};
+use super::{pieces::model_life, shades::Surfaces, surfaces::MODEL_GLOW as GLOW};
 use crate::{
     Entity, Model, ModelClip, Num, Pose3d,
     data::Stored,
     frame::held::Shrink,
     game::{
+        adapters::MakeModels,
         assets::{CatalogModel, ModelOrder, Models},
         figures,
     },
@@ -41,14 +42,6 @@ pub(super) const fn piece_of(key: u64) -> Option<u64> {
     }
 }
 
-/// How much brighter than white a surface with a glow of one is.
-pub(super) const GLOW: f32 = 2.5;
-
-/// The generated catalog links the device implementation for a model.
-#[derive(Clone, Copy)]
-pub(in crate::game) struct Make(fn(Vec<InstancedModel>) -> ModelInstances);
-pub(in crate::game) static LINK: Make = Make(ModelInstances::new);
-
 /// The copies of one picture and the joints of those that walk, kept from picture to picture.
 type Lists = (Vec<ModelInstance>, Vec<[[f32; 4]; 4]>);
 
@@ -63,8 +56,8 @@ pub(in crate::game::play) struct Props {
 
 impl Props {
     /// Prepare a list of the catalog's models, or `None` for a catalog without any.
-    pub(in crate::game::play) fn new(models: &Models, factory: Option<Make>) -> Option<Self> {
-        let Make(draw) = factory.filter(|_| !models.is_empty())?;
+    pub(in crate::game::play) fn new(models: &Models, factory: Option<MakeModels>) -> Option<Self> {
+        let MakeModels(draw) = factory.filter(|_| !models.is_empty())?;
         let order = models.order().clone();
         let models = models
             .iter()
@@ -308,7 +301,7 @@ impl Props {
     pub(super) fn show(
         &self,
         (models, shades): (&[CatalogModel], Option<&Surfaces>),
-        solids: &Solids,
+        cuts: &[u32],
         game: crate::game::PublishedView<'_>,
         source: SourceTick,
         alpha: f32,
@@ -319,7 +312,7 @@ impl Props {
             return BTreeSet::new();
         };
         let looks = game.presentation.eye().looks.borrow();
-        let showing = game.standing().showing(alpha, Some(&looks));
+        let showing = game.standing().showing(alpha, Some(&looks.poses));
         let (mut list, mut joints) = self.spare.take();
         page.bind::<Stored<Model>>().visit(|handle, id, model| {
             if !matches!(model.0.solid, Solid::Asset(_)) {
@@ -337,6 +330,7 @@ impl Props {
             }
             let own = shown.model.material;
             let material = looks
+                .poses
                 .models
                 .get(entity)
                 .map_or(own, |dressing| dressing.material(own));
@@ -349,7 +343,7 @@ impl Props {
                 figure: game.presentation.eye().figures.drawn(entity),
                 held: shown.held,
                 key: u64::from(handle.slot),
-                life: solids.life(handle, shown.held.is_some()),
+                life: model_life(cuts, handle, shown.held.is_some()),
                 of_carrier: looks.lamps.carries(entity),
                 audience_mask: if shown.own_eyes {
                     u8::MAX
@@ -370,7 +364,7 @@ impl Props {
                 figure: None,
                 held: None,
                 key: wheel.key,
-                life: solids.life(handle, false),
+                life: model_life(cuts, handle, false),
                 of_carrier: false,
                 audience_mask: u8::MAX,
                 stands: false,
@@ -401,14 +395,15 @@ impl Props {
     }
 }
 
-impl Source {
+impl Props {
     /// Give the figures the gaits and the cloths that the renderer holds.
-    pub(super) fn lend_gaits(&self, viewers: &mut [impl AsMut<figures::Figures>]) {
-        let Some(props) = &self.assets.props else {
-            return;
-        };
-        props.list.visit_rigs(|index, gaits, garments, clips| {
-            let Some(model) = self.assets.catalog.models.get(index) else {
+    pub(super) fn lend_gaits(
+        &self,
+        models: &[CatalogModel],
+        viewers: &mut [impl AsMut<figures::Figures>],
+    ) {
+        self.list.visit_rigs(|index, gaits, garments, clips| {
+            let Some(model) = models.get(index) else {
                 return;
             };
             if model.no_figure.is_none() {
@@ -417,24 +412,6 @@ impl Source {
                 }
             }
         });
-    }
-
-    /// Show the picture's models.
-    pub(super) fn show_props(&self, source: SourceTick, alpha: f32) {
-        if let (Some(props), Some(solids)) = (&self.assets.props, &self.solids) {
-            let models = &self.assets.catalog.models;
-            let made = (&models[..], self.assets.shades.surfaces.as_ref());
-            let shown = props.show(
-                made,
-                solids,
-                self.game.borrow_mut().published_view(),
-                source,
-                alpha,
-            );
-            if let Some(loading) = &self.assets.loading {
-                loading.borrow_mut().shown(&shown);
-            }
-        }
     }
 }
 
@@ -484,7 +461,7 @@ mod tests {
             blend: 1.0,
         });
         for _ in 0..2 {
-            let props = Props::new(&models, Some(LINK)).unwrap();
+            let props = Props::new(&models, Some(crate::game::adapters::MODELS)).unwrap();
             assert!(props.told.borrow().is_empty());
             let mut list = Vec::new();
             let mut joints = Vec::new();

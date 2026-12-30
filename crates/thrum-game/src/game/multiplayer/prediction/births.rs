@@ -5,68 +5,14 @@
 //! drawn the one and would go on as if it were the other. The screen therefore knows a thing by what made it: the rule,
 //! the player it ran for, what it made, and about when and where. When a tick is played again and makes the thing
 //! again, it keeps its name, and what the screen holds of it goes with it to its new number.
-use std::{
-    any::TypeId,
-    collections::{HashMap, VecDeque},
-};
+use std::collections::{HashMap, VecDeque};
 
 use glam::Vec3;
 
-use crate::{Entity, Player};
-
-/// The rule that made something, and the player it ran for, if it runs once for each.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub(crate) struct Maker {
-    pub(crate) rule: usize,
-    pub(crate) player: Option<Player>,
-}
-
-/// What a rule made: a tuple of components of these types, or a prefab.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Kind {
-    Bundle(TypeId),
-    Prefab(Option<u128>),
-}
-
-/// Something that a tick made.
-#[derive(Clone, Copy)]
-pub(crate) struct Newborn {
-    entity: Entity,
-    maker: Maker,
-    kind: Kind,
-}
-
-/// What the tick that is being stepped has made, on a machine that may have to step it again.
-#[derive(Default)]
-pub(crate) struct Newborns {
-    /// The rule that runs.
-    pub(crate) maker: Maker,
-    all: Vec<Newborn>,
-}
-
-impl Newborns {
-    pub(crate) fn push(&mut self, entity: Entity, kind: Kind) {
-        let maker = self.maker;
-        self.all.push(Newborn {
-            entity,
-            maker,
-            kind,
-        });
-    }
-
-    pub(crate) fn clear(&mut self) {
-        self.all.clear();
-    }
-
-    /// Each of them with where it stands, as `place` says.
-    pub(crate) fn placed(
-        &self,
-        place: impl Fn(Entity) -> Option<Vec3>,
-    ) -> Vec<(Newborn, Option<Vec3>)> {
-        let born = self.all.iter();
-        born.map(|&born| (born, place(born.entity))).collect()
-    }
-}
+use crate::{
+    Entity,
+    run::births::{Kind, Maker, Newborn},
+};
 
 struct Birth {
     tick: u64,
@@ -345,6 +291,8 @@ const LOOKS_AFTER: u64 = 256;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Player;
+    use std::any::TypeId;
 
     const SHOT: Kind = Kind::Bundle(TypeId::of::<u8>());
     const RULE: Maker = Maker {

@@ -2,14 +2,11 @@
 //! no graphics chip. What a player would have heard is made as in a window, in a few seconds for a
 //! minute of play.
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{path::Path, time::Duration};
 
-use thrum_app::GameError;
 use thrum_render::runtime::{FrameError, FrameWorld as _};
 
-#[cfg(thrum_ui)]
-use super::interface;
-use super::{LiveHost, SceneState, World, clock_of, rejected};
+use super::World;
 
 /// A game that plays without being drawn.
 pub(in crate::game::play) struct Unseen {
@@ -19,78 +16,15 @@ pub(in crate::game::play) struct Unseen {
     extent: [u32; 2],
 }
 
-impl LiveHost {
-    /// Keep all that a player would have heard of this run, or of one sound in it, for whoever
-    /// listens to it.
-    pub(in crate::game::play) fn keep_heard(&mut self, only: Option<&str>) -> Result<(), String> {
-        if let Some(assembly) = &mut self.assembly
-            && let Some(output) = &mut assembly
-                .game
-                .screens
-                .active_mut()
-                .primary_mut()
-                .speaker
-                .get_mut()
-                .output
-        {
-            output.keep_all();
-            output.only(only)?;
-        }
-        Ok(())
-    }
-
-    /// Play this game without drawing it, for pictures of this size.
-    pub(in crate::game::play) fn unseen(mut self, extent: [u32; 2]) -> Result<Unseen, GameError> {
-        let game = self
-            .assembly
-            .take()
-            .map(|assembly| assembly.game)
-            .ok_or_else(|| rejected("game was already prepared"))?;
-        let clock = clock_of(&game)?;
-        #[cfg(thrum_ui)]
-        let interface = self
-            .has_interface
-            .then(|| interface::Display::new(&game.definition.theme()))
-            .transpose()?
-            .map(SceneState::new);
-        let world = World {
-            #[cfg(not(target_arch = "wasm32"))]
-            pace: super::rules::Pace::Inline,
-            #[cfg(thrum_ui)]
-            interface,
-            #[cfg(thrum_ui)]
-            window_interface: None,
-            #[cfg(thrum_ui)]
-            pointer_position: [0.0; 2],
-            #[cfg(thrum_ui)]
-            pointer_buttons: [false; 3],
-            scene_entry: self.scene_entry.take(),
-            proof_input: None,
-            window_record: None,
-            game: SceneState::new(game),
-            input: Arc::clone(&self.input),
-            clock,
-            host_paused: false,
-            #[cfg(feature = "dev")]
-            dev_frames: None,
-            #[cfg(feature = "dev")]
-            next_dev_frame: None,
-            #[cfg(feature = "dev")]
-            overlay: None,
-            overload: None,
-            pad: self.pad.take(),
-            loading: None,
-            held: false,
-        };
-        Ok(Unseen {
+impl Unseen {
+    pub(super) const fn new(world: World, extent: [u32; 2]) -> Self {
+        Self {
             world,
             clock: Duration::ZERO,
             extent,
-        })
+        }
     }
-}
 
-impl Unseen {
     /// Come to this moment of the screen's clock, and do all that a picture does but draw it.
     #[expect(clippy::cast_precision_loss, reason = "picture dimensions fit a float")]
     pub(in crate::game::play) fn picture(&mut self, now: Duration) -> Result<(), FrameError> {
@@ -106,7 +40,10 @@ impl Unseen {
         if let Some(interface) = &self.world.interface {
             // What the player's keys and mouse reach is where it was laid out.
             let mut interface = interface.borrow_mut();
-            interface.enlarge(&game);
+            game.screens
+                .active()
+                .primary()
+                .size_interface(&mut interface);
             let draft = game.screens.active().primary().interface.borrow();
             drop(interface.paint(self.extent, &draft.draft, None, |_| {}));
         }
@@ -126,12 +63,7 @@ impl Unseen {
 
     /// Whether the recording that plays the game has ended.
     pub(in crate::game::play) fn is_over(&self) -> bool {
-        self.world
-            .game
-            .borrow_mut()
-            .session
-            .record()
-            .replay_finished
+        self.world.game.borrow_mut().session.replay_finished()
     }
 
     pub(in crate::game::play) fn world(&self) -> &World {

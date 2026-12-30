@@ -4,27 +4,16 @@
 //! A library is placed [in memory](memory) when it can be, which macOS does not make wait, and
 //! opened with `dlopen` otherwise.
 
+mod dyld;
 mod memory;
+use dyld::{RTLD_LOCAL, RTLD_NOW, dlerror, dlopen, dlsym};
 
 use std::{
-    ffi::{CStr, CString, c_char, c_int, c_void},
+    ffi::{CStr, CString, c_void},
     path::Path,
 };
 
 use crate::{Error, Game, Result};
-
-const RTLD_LOCAL: c_int = 0x4;
-const RTLD_NOW: c_int = 0x2;
-
-#[expect(
-    unsafe_code,
-    reason = "macOS dyld loader calls are the narrow dynamic-library reload boundary"
-)]
-unsafe extern "C" {
-    fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    fn dlerror() -> *const c_char;
-}
 
 struct LoadScope(usize);
 
@@ -129,19 +118,6 @@ fn build(raw: &str, library_set: usize, entry: *mut c_void) -> Result<Game> {
             .ok_or_else(|| Error::invalid(raw, "game library entry did not deliver a Game value"))
             .flatten()
     })
-}
-
-/// Entry point for the persistent macOS two-part development host binary.
-pub(crate) fn run_mac_host(library: &Path) -> Result {
-    let options = super::LaunchOptions::read()?;
-    let startup = crate::fault::Diagnostics::default();
-    options.keep(&startup);
-    let game = {
-        let _loading = startup.loading();
-        load_game_library(library)?.game
-    };
-    game.diagnostics.follow(&startup);
-    super::check_or_launch(game, options)
 }
 
 #[cfg(test)]

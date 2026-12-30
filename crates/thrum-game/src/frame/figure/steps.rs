@@ -3,10 +3,7 @@
 use crate::SoilAsset;
 use std::sync::Arc;
 
-use crate::{
-    Entity, Layer, Num, Vec3,
-    frame::{EventCursor, FrameArgument, FrameContext, Need, NeedKind},
-};
+use crate::{Entity, Layer, Num, Vec3};
 
 /// One foot of a [`Figure`](crate::Figure) that came down.
 ///
@@ -126,7 +123,7 @@ pub struct Underfoot {
 ///     for step in steps.read() { audio.play(STEP).at(step.place).volume(0.4); }
 /// }
 /// ```
-pub struct Footsteps(Arc<[Footstep]>);
+pub struct Footsteps(pub(super) Arc<[Footstep]>);
 
 impl Footsteps {
     /// Go through them, those of one figure in the order in which they came down.
@@ -137,22 +134,5 @@ impl Footsteps {
     /// ```
     pub fn read(&self) -> impl Iterator<Item = &Footstep> {
         self.0.iter()
-    }
-}
-
-impl FrameArgument for Footsteps {
-    type Scratch = ();
-    type Item<'a> = Self;
-
-    fn needs(needs: &mut Vec<Need>) {
-        needs.push(Need::of::<Self>(NeedKind::Deep));
-    }
-
-    fn item<'a>(
-        (): &'a mut (),
-        context: &'a FrameContext<'_>,
-        _: &EventCursor,
-    ) -> crate::Result<Self::Item<'a>> {
-        Ok(Self(Arc::clone(&context.looks.borrow().steps)))
     }
 }

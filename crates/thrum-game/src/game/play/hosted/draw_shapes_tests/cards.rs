@@ -8,7 +8,7 @@ use thrum_render::{
 };
 
 use super::{
-    super::{super::super::assets::Assets, LiveHost, sprite_looks_tests::readback},
+    super::{super::super::assets::Assets, live::LiveHost, sprite_looks_tests::readback},
     Outcome,
 };
 use crate::prelude::*;

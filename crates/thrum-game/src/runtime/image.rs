@@ -2,7 +2,7 @@ use crate::entity::family::{PoseCuts, Tree};
 use crate::{Data, data::DataWriter};
 use thrum_core::profile::{Digest, StateDecode, StateDecodeError, StateEncode, StateReader};
 
-use super::{ResourceSlot, Resources};
+use super::Resources;
 
 /// The candidate directory, installed only once all SDK references are sound.
 pub(crate) struct ImageInput<'a> {
@@ -119,47 +119,6 @@ impl super::AuthorityState {
             }
         }
         Ok(())
-    }
-}
-
-impl Resources {
-    /// The receiving program registers the same ordered providers when it
-    /// starts. Names need not be cloned or resolved from untrusted input.
-    pub(crate) fn write_image(&self, digest: &mut Digest<'_>) {
-        (self.active().count() as u64).encode(digest);
-        for slot in self.active() {
-            self.epoch().schema(slot.value().as_ref()).encode(digest);
-            slot.local.encode(digest);
-            slot.value().encode_value(digest);
-        }
-    }
-
-    pub(crate) fn read_image(
-        layout: &Self,
-        reader: &mut StateReader<'_>,
-        content: &crate::content::Catalog,
-    ) -> Result<Self, StateDecodeError> {
-        let count = layout.active().count();
-        if u64::decode(reader)? != count as u64 {
-            return Err(StateDecodeError::Invalid);
-        }
-        reader.charge_allocation(
-            count
-                .checked_mul(size_of::<ResourceSlot>())
-                .ok_or(StateDecodeError::Limit)?,
-        )?;
-        let mut active = Vec::with_capacity(count);
-        for slot in layout.active() {
-            if u128::decode(reader)? != layout.epoch().schema(slot.value().as_ref())
-                || bool::decode(reader)? != slot.local
-            {
-                return Err(StateDecodeError::Invalid);
-            }
-            let owner = Some(format!("resource {}", slot.value().label()));
-            let value = slot.value().read_image_value(reader, content, owner)?;
-            active.push(ResourceSlot::shared(value, slot.local));
-        }
-        Ok(Self(active, layout.epoch()))
     }
 }
 
@@ -307,7 +266,7 @@ impl super::RosterState {
         roster.write(&mut DataWriter::new(digest));
         input.encode(digest, roster.is_wide());
         // Preserve the retained encoding for arrivals in seat order, at most one for each of the first seats.
-        let mut seats = [None; super::FIRST_SEATS];
+        let mut seats = [None; crate::player::FIRST_SEATS];
         for &event in entry_characters {
             if let Some(seat) = seats.get_mut(event.player.seat()) {
                 *seat = Some(event);
@@ -777,7 +736,7 @@ impl super::AuthorityState {
         .into();
         let restoring = if bool::decode(reader)? {
             Some(std::sync::Arc::new(
-                crate::run::restore::Assembly::read_image(reader, &program.save_decoders)?,
+                crate::run::assembly::Assembly::read_image(reader, &program.save_decoders)?,
             ))
         } else {
             None
@@ -886,31 +845,96 @@ fn read_list<T: Data>(
     let count = read_count::<T>(reader, max)?;
     (0..count).map(|_| read_data(reader)).collect()
 }
-impl super::EntryCounts {
-    pub(crate) fn read_image(
+impl super::EnvironmentState {
+    fn encode_digest(&self, digest: &mut Digest<'_>) {
+        let Self {
+            space_cell,
+            level,
+            level_built: _,
+            space3d: _,
+            #[cfg(not(thrum_flat))]
+            level3d,
+            air: _,
+        } = self;
+        if let Some(cell) = space_cell {
+            cell.write(&mut DataWriter::new(digest));
+        }
+        if level.used() {
+            level.encode(&mut DataWriter::new(digest));
+        }
+        #[cfg(not(thrum_flat))]
+        if level3d.recipe.used() {
+            level3d.encode(&mut DataWriter::new(digest));
+        }
+    }
+
+    fn encode_air(&self, digest: &mut Digest<'_>) {
+        // A game that never had weather digests as it did before there was any.
+        if let Some(air) = &self.air {
+            digest.bytes(b"thrum air");
+            air.write(&mut DataWriter::new(digest));
+        }
+    }
+
+    // The image header puts weather before the scene, while the
+    // historical digest puts it after the scene clock.
+    fn write_air(&self, sink: &mut Digest<'_>) {
+        (1 + u16::from(self.air.is_some())).encode(sink);
+        if let Some(air) = &self.air {
+            air.write(&mut DataWriter::new(sink));
+        }
+    }
+    fn write_image(&self, sink: &mut Digest<'_>) {
+        let Self {
+            space_cell: _,
+            level,
+            level_built: _,
+            space3d,
+            #[cfg(not(thrum_flat))]
+            level3d,
+            air: _,
+        } = self;
+        level.encode(&mut DataWriter::new(sink));
+        #[cfg(not(thrum_flat))]
+        if *space3d {
+            level3d.write_image(&mut DataWriter::new(sink));
+        }
+        #[cfg(thrum_flat)]
+        let _ = space3d;
+    }
+    fn read_image(
         reader: &mut StateReader<'_>,
-        space3d: bool,
-        wide: bool,
+        program: &crate::scene::Program,
+        scene: usize,
+        space_cell: Option<crate::CellSize>,
+        air: Option<crate::weather::Air>,
     ) -> Result<Self, StateDecodeError> {
-        let mut counts = Self {
-            entity: read_data(reader)?,
-            piece: read_data(reader)?,
-            scene: read_data(reader)?,
-            stays: [0; super::SEAT_COUNT],
-            piece3d: 0,
-        };
-        let seats = if wide {
-            super::SEAT_COUNT
+        #[cfg(not(thrum_flat))]
+        let (space3d, floor) = program.space3d(scene);
+        #[cfg(thrum_flat)]
+        let space3d = program.has_space3d(scene);
+        let (tiles, limit) = program.level(scene);
+        let level = std::sync::Arc::new(crate::level::Recipe::read_image(
+            reader,
+            limit,
+            &program.content.tiles,
+        )?);
+        let level_built = level.rebuild(tiles, &program.content.tiles)?;
+        #[cfg(not(thrum_flat))]
+        let level3d = if space3d {
+            crate::level3d::Held::read_image(reader, limit, floor)?
         } else {
-            super::FIRST_SEATS
+            crate::level3d::Recipe::default().hold(floor)?
         };
-        for stay in &mut counts.stays[..seats] {
-            *stay = read_data(reader)?;
-        }
-        if space3d {
-            counts.piece3d = read_data(reader)?;
-        }
-        Ok(counts)
+        Ok(Self {
+            space_cell,
+            level,
+            level_built,
+            space3d,
+            #[cfg(not(thrum_flat))]
+            level3d,
+            air,
+        })
     }
 }
 

@@ -403,12 +403,34 @@ impl Terms<'_> {
 impl Input {
     pub(super) fn capture(input: &TickInputs) -> Result<Self> {
         AdmittedInput::check(input)?;
+        // A prepared edit refers to this world. Record the
+        // original instruction so a replay can resolve it again.
+        let TickInputs {
+            frames,
+            settings,
+            #[cfg(feature = "dev")]
+                edit: _,
+            #[cfg(feature = "dev")]
+            recorded_edit,
+            #[cfg(feature = "dev")]
+            time_step,
+            pause,
+            scene,
+            restore,
+            cancel_restore,
+            #[cfg(feature = "multiplayer")]
+            lobby_continue,
+            #[cfg(feature = "multiplayer")]
+            profile,
+            commands,
+            replies,
+            roster,
+        } = input;
         Ok(Self {
-            frames: input.frames.map(OfferedFrame::record),
+            frames: frames.map(OfferedFrame::record),
             pause: None,
             pause_by: None,
-            pauses: input
-                .pause
+            pauses: pause
                 .iter()
                 .map(|request| {
                     (
@@ -417,18 +439,17 @@ impl Input {
                     )
                 })
                 .collect(),
-            roster: input.roster.clone(),
-            restore: input.restore.clone(),
-            cancel_restore: input.cancel_restore,
+            roster: roster.clone(),
+            restore: restore.clone(),
+            cancel_restore: *cancel_restore,
             #[cfg(feature = "multiplayer")]
-            profile: input.profile.clone(),
+            profile: profile.clone(),
             #[cfg(feature = "multiplayer")]
-            lobby_continue: input.lobby_continue,
+            lobby_continue: *lobby_continue,
             #[cfg(not(feature = "multiplayer"))]
             lobby_continue: false,
-            scene: input.scene.as_deref().map(Portable::new).transpose()?,
-            commands: input
-                .commands
+            scene: scene.as_deref().map(Portable::new).transpose()?,
+            commands: commands
                 .iter()
                 .map(|message| {
                     Ok((
@@ -437,13 +458,11 @@ impl Input {
                     ))
                 })
                 .collect::<Result<_>>()?,
-            settings: input
-                .settings
+            settings: settings
                 .iter()
                 .map(|value| Portable::new(value.as_ref()))
                 .collect::<Result<_>>()?,
-            replies: input
-                .replies
+            replies: replies
                 .iter()
                 .map(|reply| {
                     let (player, id) = reply.key();
@@ -455,11 +474,11 @@ impl Input {
                 })
                 .collect::<Result<_>>()?,
             #[cfg(feature = "dev")]
-            edit: input.recorded_edit.clone(),
+            edit: recorded_edit.clone(),
             #[cfg(not(feature = "dev"))]
             edit: None,
             #[cfg(feature = "dev")]
-            time_step: input.time_step,
+            time_step: *time_step,
             #[cfg(not(feature = "dev"))]
             time_step: false,
         })
@@ -512,7 +531,7 @@ impl Input {
                 let reader = program
                     .command_readers
                     .iter()
-                    .find(|reader| crate::names::presented(reader.name) == portable.name)
+                    .find(|reader| crate::names::recorded_as(reader.name, &portable.name))
                     .ok_or_else(|| {
                         Error::invalid(&portable.name, "recorded command is not registered")
                     })?;
@@ -541,7 +560,7 @@ impl Input {
                 #[cfg(feature = "multiplayer")]
                 if let Some(setup) = program
                     .lobby_setup
-                    .filter(|setup| crate::names::presented(setup.name) == portable.name)
+                    .filter(|setup| crate::names::recorded_as(setup.name, &portable.name))
                 {
                     return portable.check(
                         (setup.decode)(&portable.bytes, program.content.as_ref())
@@ -552,7 +571,7 @@ impl Input {
                     .definition
                     .shared_settings()
                     .iter()
-                    .find(|setting| crate::names::presented(setting.name) == portable.name)
+                    .find(|setting| crate::names::recorded_as(setting.name, &portable.name))
                     .ok_or_else(|| {
                         Error::invalid(&portable.name, "recorded setting is not registered")
                     })?;
@@ -1115,9 +1134,10 @@ impl Game {
     /// The rules are not checkable, an input is no longer compatible, or identical rules diverge.
     pub fn play_run(self, run: Recording) -> Result<TestGame> {
         let mut game = self.open_recording(run)?;
-        while game.session.record().playback.is_some() {
+        while game.session.replaying() {
             game.replay_commit()?;
         }
+        game.session.resume_after_replay();
         // The tool that held the clock is gone, and the switch is the game's again.
         game.screens.active_mut().primary_mut().tool_hold = None;
         Ok(game)
@@ -1166,8 +1186,7 @@ trait ReplaySource: Sized {
         let carry = reading(&run.actions, part.as_ref(), maps);
         // A recording with no commit is a playback too, so a trace of its root still knows which
         // rules made it.
-        *game.session.mode_mut() = super::SessionMode::Replay;
-        game.session.record_mut().playback = Some(Playback {
+        game.session.begin_replay(Playback {
             compare,
             rules: run.rules,
             carry,
@@ -1261,7 +1280,9 @@ impl ReplaySource for &std::sync::Arc<super::GameDefinition> {
             value: self.first(),
             setup: super::save::Setup::replay(starting.unwrap_or_default()),
             crew: Some(thrum_core::sim::CrewPolicy::Serial),
-            mode: super::SessionMode::Replay,
+            // This root also serves an explicit time jump. Only open_playback
+            // installs a cursor that owns the next input.
+            mode: super::SessionMode::Solo,
             overrides: Vec::new(),
         };
         self.start(launch, seed, super::DEFAULT_HISTORY, &entry)
@@ -1291,10 +1312,36 @@ pub(super) struct Playback {
     pending: Option<Box<Pending>>,
 }
 
+/// A complete entry has a recorded outcome. At the end of a cut-off
+/// recording there can also be one input with no outcome to check.
+pub(super) struct ReplayStep(RecordedStep);
+
+enum RecordedStep {
+    Complete(Committed, bool),
+    LastInput(Pending),
+}
+
 impl Playback {
-    fn translate(&mut self, game: &TestGame, tick: u64, input: &mut Input) -> Result {
+    pub(super) fn read(&mut self, world: &super::WorldRun) -> Result<Option<ReplayStep>> {
+        let step = if let Some(mut entry) = self.remaining.next() {
+            self.translate(world, entry.tick, &mut entry.input)?;
+            RecordedStep::Complete(entry, self.compare)
+        } else if let Some(mut last) = self.pending.take() {
+            self.translate(world, last.tick, &mut last.input)?;
+            RecordedStep::LastInput(*last)
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(ReplayStep(step)))
+    }
+
+    pub(super) fn at_end(&self) -> bool {
+        self.remaining.len() == 0 && self.pending.is_none()
+    }
+
+    fn translate(&mut self, world: &super::WorldRun, tick: u64, input: &mut Input) -> Result {
         if let Some((carry, before)) = &mut self.carry {
-            let maps = &game.session.world().state().players.input;
+            let maps = &world.state().players.input;
             let gone = before.carry(carry, &mut input.frames, maps);
             if let Some(gone) = gone.first() {
                 return Err(Error::invalid(
@@ -1309,25 +1356,22 @@ impl Playback {
 
 impl TestGame {
     pub(super) fn replay_commit(&mut self) -> Result {
-        let Some(mut replay) = self.session.record_mut().playback.take() else {
-            return Ok(());
-        };
-        if let Some(mut entry) = replay.remaining.next() {
-            replay.translate(self, entry.tick, &mut entry.input)?;
-            self.replay_entry(entry, replay.compare)?;
-        } else if let Some(mut pending) = replay.pending.take() {
-            replay.translate(self, pending.tick, &mut pending.input)?;
-            let input = pending.input.decode(self)?;
-            self.step_admitted(&input)?;
+        let result = self.apply_recorded_input();
+        self.session.settle_replay(&result);
+        result
+    }
+
+    fn apply_recorded_input(&mut self) -> Result {
+        match self.session.replay_input()? {
+            Some(ReplayStep(RecordedStep::Complete(entry, compare))) => {
+                self.replay_entry(entry, compare)
+            }
+            Some(ReplayStep(RecordedStep::LastInput(pending))) => {
+                let input = pending.input.decode(self)?;
+                self.step_admitted(&input)
+            }
+            None => Ok(()),
         }
-        if replay.remaining.peek().is_some() || replay.pending.is_some() {
-            self.session.record_mut().playback = Some(replay);
-        } else {
-            self.session.resume_controls();
-            self.session.record_mut().replay_finished = true;
-            *self.session.mode_mut() = super::SessionMode::Solo;
-        }
-        Ok(())
     }
 
     fn replay_entry(&mut self, entry: Committed, compare: bool) -> Result {

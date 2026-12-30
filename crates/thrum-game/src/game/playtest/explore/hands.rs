@@ -26,6 +26,16 @@ const EIGHT: [[f32; 2]; 8] = {
 /// The most ticks a careful player holds anything.
 const LONGEST: usize = 50;
 
+pub(super) const fn resting(ticks: u32) -> Stretch {
+    Stretch {
+        ticks,
+        fresh: false,
+        again: false,
+        sets: Vec::new(),
+        shown: None,
+    }
+}
+
 impl TestGame {
     /// Every action that rules read, in the order of its declaration.
     pub(super) fn controls(&self) -> Vec<Hands> {

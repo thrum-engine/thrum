@@ -9,6 +9,44 @@ use thrum_core::profile::Digest;
 /// Which intervals within this tick answer a press or a command.
 pub(crate) type Answer = (TypeId, std::ops::Range<usize>);
 
+/// When a tick's answers to a press are read: in its first picture.
+pub(crate) const fn at_once(tick: u64) -> u64 {
+    tick.saturating_mul(2)
+}
+
+/// When the rest of a tick's events are read: in the first picture that shows the tick's end.
+pub(crate) const fn at_the_end(tick: u64) -> u64 {
+    at_once(tick).saturating_add(1)
+}
+
+/// The last moment a picture has reached that shows a tick and is this much of it `behind` its end.
+/// One within a fiftieth of a tick shows the end: the next one is most of a picture late.
+pub(crate) fn reached(tick: u64, behind: f64) -> u64 {
+    if behind < 0.02 {
+        at_the_end(tick)
+    } else {
+        at_once(tick)
+    }
+}
+
+/// When the screen reads this event of a tick.
+pub(crate) fn moment_of(tick: u64, answers: &[Answer], kind: TypeId, index: usize) -> u64 {
+    let answers = answers
+        .iter()
+        .any(|(answer, within)| *answer == kind && within.contains(&index));
+    if answers {
+        at_once(tick)
+    } else {
+        at_the_end(tick)
+    }
+}
+
+/// Both moments of a tick.
+#[cfg(feature = "multiplayer")]
+pub(crate) const fn moments(tick: u64) -> [u64; 2] {
+    [at_once(tick), at_the_end(tick)]
+}
+
 trait EventsBuffer: Send + Sync {
     #[cfg(feature = "dev")]
     fn read_new(
@@ -141,6 +179,19 @@ impl EventBuffers {
     }
 
     pub(crate) fn copy_events(&mut self, source: &Self, skip: impl Fn(TypeId) -> usize) {
+        // A retained capture usually sees the same kinds in the same order.
+        // Match them once before copying so a changed order still gets a full join.
+        if self
+            .0
+            .iter()
+            .map(|(id, _)| id)
+            .eq(source.0.iter().map(|(id, _)| id))
+        {
+            for ((kind, target), (_, events)) in self.0.iter_mut().zip(&source.0) {
+                target.copy_from(events.as_ref(), skip(*kind));
+            }
+            return;
+        }
         for (kind, target) in &mut self.0 {
             if let Some((_, events)) = source.0.iter().find(|(source, _)| source == kind) {
                 target.copy_from(events.as_ref(), skip(*kind));
@@ -217,5 +268,26 @@ impl EventBuffers {
         for (_, buffer) in &mut self.0 {
             buffer.clear();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TypeId, at_once, at_the_end, moment_of, reached};
+
+    #[test]
+    fn press_answers_and_tick_ends_share_the_same_boundary_for_every_reader() {
+        let id = TypeId::of::<u16>();
+        let intervals = [(id, 1..3)];
+        assert_eq!(moment_of(4, &intervals, id, 0), at_the_end(4));
+        assert_eq!(moment_of(4, &intervals, id, 1), at_once(4));
+        assert_eq!(moment_of(4, &intervals, id, 3), at_the_end(4));
+        assert_eq!(
+            moment_of(4, &intervals, TypeId::of::<u32>(), 1),
+            at_the_end(4)
+        );
+        assert_eq!(reached(4, 0.02), at_once(4));
+        assert_eq!(reached(4, 0.02_f64.next_down()), at_the_end(4));
+        assert_eq!(reached(u64::MAX, 0.0), u64::MAX);
     }
 }

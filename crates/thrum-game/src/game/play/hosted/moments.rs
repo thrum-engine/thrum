@@ -20,7 +20,7 @@ pub(super) fn apply(host: &mut RenderWorld<World, Source>) {
         .source()
         .game
         .borrow_mut()
-        .session
+        .tools
         .link_mut()
         .as_mut()
         .and_then(|link| link.pending_go.take());

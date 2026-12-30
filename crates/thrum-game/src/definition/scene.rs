@@ -1,10 +1,5 @@
-//! Scene identity, authored values and the callbacks attached to a landing.
-use crate::{
-    PhaseType, Result, SceneType, Seconds,
-    data::value::ValueRef,
-    ids::AuthoredField,
-    rule::{Invocation, access::Signature},
-};
+//! Scene identities, phases and allowed transitions.
+use crate::{Error, PhaseType, Result, SceneType, data::value::ValueRef, ids::AuthoredField};
 use std::any::TypeId;
 
 #[derive(Default)]
@@ -59,40 +54,6 @@ impl Names {
     }
 }
 
-/// Prepared phase duration.
-///
-/// ```
-/// use thrum::__derive::Duration;
-/// let _ = Duration::Fixed(thrum::seconds(2));
-/// ```
-#[doc(hidden)]
-pub enum Duration {
-    /// A fixed phase duration.
-    /// ```
-    /// let _ = thrum::__derive::Duration::Fixed(thrum::seconds(2));
-    /// ```
-    Fixed(
-        /// The fixed interval.
-        /// ```
-        /// let _ = thrum::__derive::Duration::Fixed(thrum::seconds(2));
-        /// ```
-        Seconds,
-    ),
-    /// A duration calculated from the world on phase entry.
-    /// ```
-    /// use thrum::{__derive::{Duration, RuleFunction}, seconds};
-    /// let _ = Duration::Read((|| seconds(2)).compile());
-    /// ```
-    Read(
-        /// The function prepared for entry.
-        /// ```
-        /// use thrum::{__derive::{Duration, RuleFunction}, seconds};
-        /// let _ = Duration::Read((|| seconds(2)).compile());
-        /// ```
-        Invocation<Seconds>,
-    ),
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Landing {
     Rules,
@@ -102,16 +63,81 @@ pub(crate) enum Landing {
     EnteringPhase,
 }
 
-/// Prepared character spawn, used by the scene schedule.
-#[doc(hidden)]
-///
-/// ```
-/// use thrum::__derive::{PlayerSpawn, SpawnCallback};
-/// let _spawn: SpawnCallback = (|| ()).prepare();
-/// ```
-pub struct SpawnCallback {
-    pub(crate) name: &'static str,
-    pub(crate) signature: Signature,
-    pub(crate) invoke: Invocation<()>,
-    pub(crate) prefab: Option<u128>,
+/// What a phase name says that no scene can hear.
+pub(crate) const PHASE: &str = "T0219";
+
+/// The phases one scene goes through: one type, and every value of it the scene can be in.
+#[derive(Default)]
+pub(crate) struct Phases {
+    /// The type the scene's first phase named.
+    pub(crate) kind: Option<TypeId>,
+    /// Every value of that type which takes no fields.
+    pub(crate) plain: Vec<ValueRef>,
+}
+
+/// The name a refusal gives a scene.
+pub(crate) fn named(label: &'static str) -> &'static str {
+    // A scene that no type names is the only one of its game.
+    match label {
+        "()" => "the game's one scene",
+        label => label,
+    }
+}
+
+pub(crate) use crate::names::short;
+
+/// A phase as its writer spells it: `Stage::Play`, or `Wave(3)` for a struct.
+pub(crate) fn spelled(kind: &str, value: &str) -> String {
+    let kind = short(kind);
+    let fields = value.strip_prefix(kind);
+    if fields.is_some_and(|rest| rest.is_empty() || rest.starts_with(['(', ' '])) {
+        value.to_owned()
+    } else {
+        format!("{kind}::{value}")
+    }
+}
+
+/// Refuse a move to a phase the running scene doesn't have.
+pub(crate) fn unknown_phase<P: PhaseType>(
+    phase: &P,
+    call: &str,
+    scene: Option<&SceneNames>,
+) -> Error {
+    let kind = crate::names::registered::<P>();
+    let value = spelled(kind, &format!("{phase:?}"));
+    let has_phases = scene.is_some_and(|scene| {
+        scene
+            .phase_values
+            .first()
+            .is_some_and(|known| known.id() == TypeId::of::<P>())
+    });
+    if has_phases {
+        Error::refused(
+            PHASE,
+            format!("phase.{call}({value})"),
+            "the scene never declares that phase",
+            format!("Declare it in the scene with scene.phase({value})."),
+        )
+    } else {
+        Error::refused(
+            PHASE,
+            format!("phase.{call}({value})"),
+            format!("the scene has no phases of type {}", short(kind)),
+            format!(
+                "Name its first phase in the scene with scene.phases({}::..).",
+                short(kind)
+            ),
+        )
+    }
+}
+
+/// Refuse a function that reads a phase its scene never goes through.
+pub(crate) fn no_phase(rule: &str, parameter: &str, kind: &str) -> Error {
+    let kind = short(kind);
+    Error::refused(
+        PHASE,
+        format!("{rule}, {parameter}"),
+        format!("the scene has no phases of type {kind}"),
+        format!("Name the scene's first phase with scene.phases({kind}::..)."),
+    )
 }

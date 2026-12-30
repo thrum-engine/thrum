@@ -1,15 +1,19 @@
 //! Validate all declarations together, before opening storage or entering a scene.
 
-#[cfg(not(thrum_flat))]
-use crate::game::Art;
 use crate::game::assets;
 #[cfg(feature = "multiplayer")]
 use crate::game::definition::MatchPlan;
-use crate::game::definition::{Build, GameDefinition, ViewPlan, WorldPlan};
 #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
 use crate::game::dev_string;
+#[cfg(not(thrum_flat))]
+use crate::game::screen::recipe::Art;
+use crate::game::{
+    GameDefinition,
+    definition::{Build, ViewPlan, WorldPlan},
+    screen::recipe::{Finish, FrameSchedule, SceneView},
+};
 mod program;
-use crate::game::{Description, Game, Launch, RulesModule, definition, save};
+use crate::game::{Description, Game, Launch, RulesModule, save};
 #[cfg(feature = "multiplayer")]
 use crate::game::{Multiplayer, multiplayer};
 use crate::{
@@ -36,7 +40,7 @@ impl Game {
         // The service and page addresses are refused at startup on every target.
         #[cfg(feature = "multiplayer")]
         if let Some(options) = &self.description.multiplayer {
-            options.validate_addresses(&self.description)?;
+            options.validate_addresses(&self.description.name)?;
         }
         #[cfg(feature = "multiplayer")]
         let match_declaration = self
@@ -96,7 +100,7 @@ impl Game {
         }
         #[cfg(feature = "multiplayer")]
         if let Some(selector) = &lobby_selector {
-            selector.check(rules_module)?;
+            selector.check(rules_module.map(RulesModule::source))?;
             if lobby_setup.is_none_or(|wire| wire.kind != selector.setup.kind) {
                 return Err(Error::invalid(
                     "Lobby",
@@ -199,11 +203,15 @@ impl Game {
         if !profiles.is_empty() {
             global.push(TypeId::of::<save::profile::Intake>());
         }
-        let mut decoders = save::check_captures(&captures, rules_module, &mut columns)?;
+        let mut decoders = save::check_captures(
+            &captures,
+            rules_module.map(RulesModule::source),
+            &mut columns,
+        )?;
         let _ = &mut decoders;
         #[cfg(feature = "multiplayer")]
         if let Some(checkpoint) = &lobby_checkpoint {
-            checkpoint.check(rules_module)?;
+            checkpoint.check(rules_module.map(RulesModule::source))?;
             checkpoint.register(&mut decoders, &mut columns);
         }
 
@@ -211,7 +219,7 @@ impl Game {
         let sky_alone = || crate::Camera3d::looking_at([0.0, 2.0, 0.0], [0.0, 8.0, -10.0]);
         let views: Vec<_> = scenes
             .iter()
-            .map(|scene| definition::SceneView {
+            .map(|scene| SceneView {
                 shader: scene.shader,
                 camera: scene.camera.unwrap_or_default(),
                 // Every scene of a 3D game has a view, so one with only an interface shows it
@@ -230,7 +238,7 @@ impl Game {
                 ground: scene.ground.clone(),
                 acoustics: scene.acoustics.clone().unwrap_or_default(),
                 lens: scene.lens,
-                finish: definition::Finish {
+                finish: Finish {
                     grade: scene.grade,
                     outlined: scene
                         .frames
@@ -339,7 +347,11 @@ impl Game {
             .flatten()
             // What draws in 3D can name an entity that went in this tick.
             .any(|callback| {
-                callback.reads_events || callback.needs.iter().any(crate::frame::Need::draws3d)
+                callback.reads_events
+                    || callback
+                        .needs
+                        .iter()
+                        .any(|need| need.id == TypeId::of::<crate::Draw3d<'static>>())
             });
         let (mut program, mut registry, systems) = Program::compile(
             Names(names),
@@ -350,7 +362,7 @@ impl Game {
             rate,
             prefabs,
             content,
-            rules_module,
+            rules_module.map(RulesModule::source),
             #[cfg(all(
                 feature = "dev",
                 thrum_play,
@@ -452,10 +464,9 @@ impl Game {
                 thrum_play,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
-            drawn: frames
-                .iter()
-                .find_map(|callbacks| ViewerScreen::draws3d(callbacks))
-                .map(|declaration| declaration.host),
+            drawn: frames.iter().find_map(|callbacks| {
+                ViewerScreen::initializer::<crate::frame::draw3d::writer::UsesDraw3d>(callbacks)
+            }),
             #[cfg(all(
                 thrum_play,
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
@@ -491,10 +502,12 @@ impl Game {
                     )
                 ))]
                 weather,
-                #[cfg(not(thrum_flat))]
-                art,
-                frames: FrameTable::new(frames),
-                views,
+                schedule: FrameSchedule {
+                    #[cfg(not(thrum_flat))]
+                    art,
+                    frames: FrameTable::new(frames),
+                    views,
+                },
                 theme,
             },
             Build {

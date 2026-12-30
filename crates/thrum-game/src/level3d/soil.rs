@@ -48,42 +48,42 @@ impl SoilAsset {
     /// fn height(x: Num, _z: Num) -> Num { x / 8 }
     /// fn meadow() -> Terrain { Terrain::shaped(256, 1, height).material(SoilAsset::GRASS) }
     /// ```
-    pub const GRASS: Self = Self::new("thrum/grass");
+    pub const GRASS: Self = Self::new(crate::ids::model::SOILS[0]);
     /// Grey rock, split and weathered.
     ///
     /// ```
     /// use thrum::prelude::*;
     /// let _cliffs = Soil::new(SoilAsset::ROCK).steep(24, 34);
     /// ```
-    pub const ROCK: Self = Self::new("thrum/rock");
+    pub const ROCK: Self = Self::new(crate::ids::model::SOILS[1]);
     /// Wet brown mud with stones in it.
     ///
     /// ```
     /// use thrum::prelude::*;
     /// let _bare = Soil::new(SoilAsset::MUD).patchy(40, 0.3);
     /// ```
-    pub const MUD: Self = Self::new("thrum/mud");
+    pub const MUD: Self = Self::new(crate::ids::model::SOILS[2]);
     /// Wind-packed snow.
     ///
     /// ```
     /// use thrum::prelude::*;
     /// let _tops = Soil::new(SoilAsset::SNOW).above(220, 260);
     /// ```
-    pub const SNOW: Self = Self::new("thrum/snow");
+    pub const SNOW: Self = Self::new(crate::ids::model::SOILS[3]);
     /// Rippled sand.
     ///
     /// ```
     /// use thrum::prelude::*;
     /// let _beach = Soil::new(SoilAsset::SAND).below(3, 1);
     /// ```
-    pub const SAND: Self = Self::new("thrum/sand");
+    pub const SAND: Self = Self::new(crate::ids::model::SOILS[4]);
     /// Loose grey stones.
     ///
     /// ```
     /// use thrum::prelude::*;
     /// let _shingle = Soil::new(SoilAsset::GRAVEL).below(4, 2);
     /// ```
-    pub const GRAVEL: Self = Self::new("thrum/gravel");
+    pub const GRAVEL: Self = Self::new(crate::ids::model::SOILS[5]);
 
     /// Name a soil of the asset catalog. The catalog writes this.
     ///

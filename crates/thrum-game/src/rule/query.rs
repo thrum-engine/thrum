@@ -17,9 +17,7 @@ use crate::fault;
 use crate::{
     Component, Entity, Error, Moving2d, Pose2d, Pose3d, Result, Transform2d, Transform3d, Vec2,
     data::{FrameComponent, Stored, WritableComponent},
-    entity::family::Tree,
-    frame::{EventCursor, FrameArgument, FrameContext, standing::Showing},
-    physics::note_written,
+    entity::family::{Tree, rows::HierarchyRows},
     space::path,
 };
 #[cfg(not(thrum_flat))]
@@ -798,7 +796,7 @@ fn journal_component<T: Mutable, R>(
                 project(&mut row.data).as_ref()?.value(),
             ))
         });
-        note_written(context, written);
+        context.note_written(written);
     }
     let mut batch = T::Edit::batch(context.candidate.path_writer());
     let writes = rows.iter_mut().filter_map(|row| {
@@ -1034,7 +1032,7 @@ macro_rules! tuples {
             fn bind_frame(page: &PublicationPage) -> Self::Columns {
                 ($($ty::bind_frame(page),)+)
             }
-            fn sample(picture: &Sampled<'_>, columns:&Self::Columns,physical:usize,handle: Handle, entity: Entity) -> Option<Self::Owned> {
+            fn sample(picture: &impl SamplePoses, columns:&Self::Columns,physical:usize,handle: Handle, entity: Entity) -> Option<Self::Owned> {
                 Some(($($ty::sample(picture,&columns.$index,physical, handle, entity)?,)+))
             }
         }
@@ -1250,84 +1248,6 @@ fn read_rows<D: QueryData, F: Filter>(
         });
 }
 
-struct HierarchyRow {
-    index: usize,
-    attached: bool,
-    hidden: bool,
-}
-
-/// Sparse positions in the spawn-ordered live list, shared by a rule's queries.
-#[derive(Default)]
-pub(crate) struct HierarchyRows {
-    /// The stamp of the tree that the rows are of.
-    ready: Option<u64>,
-    rows: Vec<HierarchyRow>,
-}
-
-impl HierarchyRows {
-    pub(crate) fn invalidate(&mut self) {
-        self.ready = None;
-    }
-
-    pub(crate) fn prepare(&mut self, entities: &[(Entity, Handle)], tree: &Tree) {
-        if self.ready != Some(tree.stamp()) {
-            self.rebuild(entities, tree, true);
-            self.ready = Some(tree.stamp());
-        }
-    }
-
-    fn rebuild(&mut self, entities: &[(Entity, Handle)], tree: &Tree, index_children: bool) {
-        self.rows.clear();
-        let mut attached = tree
-            .attached_entities()
-            .take_while(|_| index_children)
-            .peekable();
-        let mut hidden = tree.hidden_entities().peekable();
-        loop {
-            let entity = match (attached.peek(), hidden.peek()) {
-                (Some(&left), Some(&right)) => left.min(right),
-                (Some(&only), None) | (None, Some(&only)) => only,
-                (None, None) => break,
-            };
-            let attached = attached.next_if_eq(&entity).is_some();
-            let hidden = hidden.next_if_eq(&entity).is_some();
-            if let Ok(index) = entities.binary_search_by_key(&entity, |row| row.0) {
-                self.rows.push(HierarchyRow {
-                    index,
-                    attached,
-                    hidden,
-                });
-            }
-        }
-    }
-
-    pub(crate) fn visit(
-        &self,
-        entities: &[(Entity, Handle)],
-        mask: u8,
-        mut visit: impl FnMut(&[(Entity, Handle)], bool, bool),
-    ) {
-        let mut start = 0;
-        for &HierarchyRow {
-            index,
-            attached,
-            hidden,
-        } in &self.rows
-        {
-            if mask & 1 != 0 && start < index {
-                visit(&entities[start..index], false, false);
-            }
-            if mask & if hidden { 2 } else { 1 } != 0 {
-                visit(&entities[index..=index], attached, hidden);
-            }
-            start = index + 1;
-        }
-        if mask & 1 != 0 && start < entities.len() {
-            visit(&entities[start..], false, false);
-        }
-    }
-}
-
 // SAFETY: This adapter prepares, lends and journals exactly its declared rows.
 #[expect(unsafe_code, reason = "trusted scoped query projection")]
 unsafe impl<D: RuleProjection, F: Filter + 'static> Param for Query<'_, D, F> {
@@ -1488,11 +1408,18 @@ trait RuleReadProjection: RuleProjection {}
 impl<T: Component> RuleReadProjection for &T {}
 impl<T: Component> RuleReadProjection for Option<&T> {}
 
-/// The picture a frame function's query reads.
-struct Sampled<'a> {
-    showing: Showing<'a>,
-    /// What jumped since the last picture.
-    jumped: &'a std::collections::HashSet<Entity>,
+/// The two interpolated values a published read can request. The caller
+/// supplies the viewer's sampling policy and keeps the screen to itself.
+pub(crate) trait SamplePoses {
+    fn flat(&self, handle: Handle, entity: Entity) -> Option<Pose2d>;
+    fn deep(&self, handle: Handle, entity: Entity) -> Option<Pose3d>;
+}
+
+pub(crate) struct PageRows<'a, P> {
+    pub(crate) page: &'a PublicationPage,
+    pub(crate) tree: &'a Arc<Tree>,
+    pub(crate) roster: &'a crate::player::Roster,
+    pub(crate) poses: P,
 }
 
 #[diagnostic::on_unimplemented(
@@ -1500,10 +1427,10 @@ struct Sampled<'a> {
     note = "A picture reads components and never writes them: ask for `&T`. To change one, send a `Command` with `Outbox` and read it in a rule.",
     note = "For a transform, ask for `&Pose2d` or `&Pose3d`, which is where this picture shows the entity."
 )]
-trait ReadProjection: QueryData {
+pub(crate) trait ReadProjection: QueryData {
     fn bind_frame(page: &PublicationPage) -> Self::Columns;
     fn sample(
-        _: &Sampled<'_>,
+        _: &impl SamplePoses,
         _: &Self::Columns,
         _: usize,
         _: Handle,
@@ -1520,7 +1447,7 @@ impl<T: FrameComponent> ReadProjection for &T {
     }
 
     fn sample(
-        _: &Sampled<'_>,
+        _: &impl SamplePoses,
         column: &Self::Columns,
         physical: usize,
         _: Handle,
@@ -1542,7 +1469,7 @@ impl ReadProjection for () {
 }
 
 macro_rules! screen_pose {
-    ($pose:ident, $transform:ident) => {
+    ($pose:ident, $transform:ident, $sample:ident) => {
         impl QueryData for &$pose {
             type RowData = $pose;
             type Read<'a> = &'a $pose;
@@ -1587,26 +1514,22 @@ macro_rules! screen_pose {
             fn bind_frame(_: &PublicationPage) {}
 
             fn sample(
-                picture: &Sampled<'_>,
+                picture: &impl SamplePoses,
                 (): &Self::Columns,
                 _: usize,
                 handle: Handle,
                 entity: Entity,
             ) -> Option<$pose> {
-                let showing = picture.showing;
-                let mut pose = showing.place::<$transform>(handle, entity)?.pose;
-                pose.cut |=
-                    !showing.predicts::<$transform>(entity) && picture.jumped.contains(&entity);
-                Some(pose)
+                picture.$sample(handle, entity)
             }
         }
     };
 }
 
-screen_pose!(Pose2d, Transform2d);
-screen_pose!(Pose3d, Transform3d);
+screen_pose!(Pose2d, Transform2d, flat);
+screen_pose!(Pose3d, Transform3d, deep);
 
-fn frame_columns<D: ReadProjection, F: Filter>(columns: &mut Vec<Column>) {
+pub(crate) fn frame_columns<D: ReadProjection, F: Filter>(columns: &mut Vec<Column>) {
     let mut projection = Projection::default();
     D::describe(&mut projection);
     F::describe(&mut projection);
@@ -1619,25 +1542,20 @@ fn frame_columns<D: ReadProjection, F: Filter>(columns: &mut Vec<Column>) {
 /// The query retains these same projections under the frame's page borrow.
 fn frame_rows<D: ReadProjection, F: Filter>(
     rows: &mut Rows<D::Owned>,
-    context: &FrameContext<'_>,
+    context: &PageRows<'_, impl SamplePoses>,
 ) -> D::Columns {
     let columns = D::bind_frame(context.page);
     let filters = F::bind_published(context.page);
     rows.list.clear();
     rows.by_entity.clear();
-    let tree = &context.world.hierarchy.tree;
+    let tree = context.tree;
     let visibility = F::VISIBILITY.unwrap_or(1);
-    let looks = context.looks.borrow();
-    let picture = Sampled {
-        showing: context.standing.showing(context.alpha, Some(&looks)),
-        jumped: context.pose_cuts,
-    };
     context.page.visit_rows(|handle, stable, physical| {
         let entity = Entity(stable.0);
         let mask = if tree.is_disabled(entity) { 2 } else { 1 };
         if mask & visibility != 0
             && F::published(&filters, physical)
-            && let Some(data) = D::sample(&picture, &columns, physical, handle, entity)
+            && let Some(data) = D::sample(&context.poses, &columns, physical, handle, entity)
         {
             rows.list.push(Row {
                 entity,
@@ -1656,41 +1574,30 @@ fn frame_rows<D: ReadProjection, F: Filter>(
     columns
 }
 
-impl<D, F> FrameArgument for Query<'_, D, F>
+pub(crate) fn page_query<'a, D, F>(
+    rows: &'a mut Rows<D::Owned>,
+    context: &PageRows<'_, impl SamplePoses>,
+) -> Query<'a, D::For<'a>, F>
 where
     D: ReadProjection,
-    for<'a> D::For<'a>: ReadProjection,
-    F: Filter + 'static,
+    D::For<'a>: ReadProjection,
+    F: Filter,
 {
-    type Scratch = Rows<D::RowData>;
-    type Item<'a> = Query<'a, D::For<'a>, F>;
-
-    fn columns(columns: &mut Vec<Column>) {
-        frame_columns::<D, F>(columns);
-    }
-
-    fn item<'a>(
-        rows: &'a mut Self::Scratch,
-        context: &'a FrameContext<'_>,
-        _: &EventCursor,
-    ) -> Result<Self::Item<'a>> {
-        let columns = frame_rows::<D::For<'a>, F>(rows, context);
-        Ok(Query {
-            rows: &mut rows.list,
-            touched: &mut rows.touched,
-            child_rows: &rows.by_entity,
-            tree: Arc::clone(&context.world.hierarchy.tree),
-            columns,
-            executor: Executor::serial(),
-            filter: PhantomData,
-            characters: context.world.players.roster.characters().collect(),
-        })
+    let columns = frame_rows::<D::For<'a>, F>(rows, context);
+    Query {
+        rows: &mut rows.list,
+        touched: &mut rows.touched,
+        child_rows: &rows.by_entity,
+        tree: Arc::clone(context.tree),
+        columns,
+        executor: Executor::serial(),
+        filter: PhantomData,
+        characters: context.roster.characters().collect(),
     }
 }
-
-fn one_frame_row<'a, D, F>(
+pub(crate) fn one_frame_row<'a, D, F>(
     rows: &'a mut Rows<D::Owned>,
-    context: &'a FrameContext<'_>,
+    context: &PageRows<'_, impl SamplePoses>,
     optional: bool,
 ) -> Result<Option<Single<'a, D::For<'a>, F>>>
 where
@@ -1708,43 +1615,6 @@ where
     }))
 }
 
-macro_rules! frame_single {
-    ($arg:ty, $item:ty, $body:expr) => {
-        impl<D, F> FrameArgument for $arg
-        where
-            D: ReadProjection,
-            for<'a> D::For<'a>: ReadProjection,
-            F: Filter + 'static,
-        {
-            type Scratch = Rows<D::RowData>;
-            type Item<'a> = $item;
-
-            fn columns(columns: &mut Vec<Column>) {
-                frame_columns::<D, F>(columns);
-            }
-
-            fn item<'a>(
-                rows: &'a mut Self::Scratch,
-                context: &'a FrameContext<'_>,
-                _: &EventCursor,
-            ) -> Result<Self::Item<'a>> {
-                $body(rows, context)
-            }
-        }
-    };
-}
-frame_single!(
-    Single<'_, D, F>,
-    Single<'a, D::For<'a>, F>,
-    |rows, context| {
-        one_frame_row::<D, F>(rows, context, false).map(|row| row.expect("validated Single"))
-    }
-);
-frame_single!(
-    Option<Single<'_, D, F>>,
-    Option<Single<'a, D::For<'a>, F>>,
-    |rows, context| { one_frame_row::<D, F>(rows, context, true) }
-);
 impl<D: RuleReadProjection, F: Filter + 'static> ReadOnly for Query<'_, D, F> {}
 impl<D: RuleReadProjection, F: Filter + 'static> ReadOnly for Single<'_, D, F> {}
 impl<D: RuleReadProjection, F: Filter + 'static> ReadOnly for Option<Single<'_, D, F>> {}

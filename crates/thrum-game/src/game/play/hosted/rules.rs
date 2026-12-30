@@ -164,6 +164,54 @@ mod tests {
     use crate::{Game, Scene};
 
     #[test]
+    fn picture_readings_stay_on_the_published_model_during_a_rules_trip() -> Result {
+        use crate::{Camera3d, Color, Material, Model, Spot3d, Transform3d};
+        #[derive(crate::Settings)]
+        struct Ambience {
+            #[slider(0.0..=1.0, default = 0.25)]
+            light: crate::Num,
+        }
+        let mut game = Game::new("Last picture")
+            .settings::<Ambience>()
+            .scene(|scene: &mut Scene| scene.camera(Camera3d::default()))
+            .test()?;
+        let item = game.spawn((
+            Transform3d::at(2, 1, 0),
+            Model::cuboid(1, 1, 1).material(Color::RED),
+        ))?;
+        game.screen().edit_setting("ambience.light", 0.75)?;
+        game.step()?;
+        game.screen().picture(true)?;
+        let inspect = |game: &mut TestGame| {
+            let screen = game.screen();
+            assert_eq!(
+                screen.settings_panel().unwrap().value("ambience.light"),
+                Some(0.75.into())
+            );
+            assert_eq!(
+                screen.model_look(item).unwrap().material,
+                Material::matte(Color::RED)
+            );
+            assert_eq!(screen.model_pose(item).unwrap().position, [2.0, 1.0, 0.0]);
+            assert_eq!(
+                screen.spot(Spot3d::on(item, [0.0, 0.0, -0.5])),
+                Some([2.0, 1.0, -0.5])
+            );
+        };
+        inspect(&mut game);
+        let mut rules = RulesWorker::open().unwrap();
+        rules.send(&mut game)?;
+        assert!(game.session.local().is_none());
+        inspect(&mut game);
+        let start = Instant::now();
+        while rules.poll(&mut game)?.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::yield_now();
+        }
+        Ok(())
+    }
+
+    #[test]
     fn only_the_borrowing_session_may_collect_a_rules_trip() -> Result {
         let template = || Game::new("Two lanes").scene(|_: &mut Scene| {}).test();
         let mut first = template()?;

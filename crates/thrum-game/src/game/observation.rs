@@ -83,3 +83,6 @@ pub(super) enum ScreenEvent {
         hold: Option<bool>,
     },
 }
+
+#[cfg(feature = "dev")]
+pub(crate) mod hands;

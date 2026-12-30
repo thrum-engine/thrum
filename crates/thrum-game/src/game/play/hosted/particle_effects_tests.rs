@@ -13,7 +13,7 @@ use thrum_render::{
 };
 
 #[cfg(target_os = "macos")]
-use super::LiveHost;
+use super::live::LiveHost;
 
 #[cfg(target_os = "macos")]
 #[expect(

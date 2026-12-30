@@ -24,7 +24,7 @@ mod definition;
 #[cfg(feature = "dev")]
 mod dev;
 #[cfg(not(thrum_flat))]
-pub mod doors3d;
+pub use simulation::doors3d;
 mod entity;
 mod error;
 mod fault;
@@ -58,6 +58,8 @@ mod scene;
 #[cfg(not(thrum_flat))]
 mod scenery;
 mod settings;
+#[cfg(not(thrum_flat))]
+mod simulation;
 pub mod sketch;
 mod sound;
 /// What one submitted frame cost, for the dev link's `frame_costs` request.
@@ -69,7 +71,7 @@ pub use dev::costs as __frame_costs;
 pub use game::__verify_cooked_music;
 #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
 #[doc(hidden)]
-pub use game::{__dev_deliver_game, __dev_run_mac_host};
+pub use game::play::{__dev_deliver_game, __dev_run_mac_host};
 #[doc(hidden)]
 pub use library::{__declarations_of, __library_load_scope};
 #[cfg(feature = "sound")]
@@ -91,6 +93,8 @@ pub use content::{Content, ContentType, Id, test_id};
 pub use data::{Component, Data, Event, PhaseType, Resource, SceneType};
 pub use definition::camera::Camera2d;
 pub use definition::clip::{ModelAsset, ModelClip, Play};
+#[cfg(not(thrum_flat))]
+pub use definition::door::{Door3d, DoorUse, DoorUsed3d};
 pub use definition::grade::Grade;
 pub use definition::lens::Lens;
 pub use definition::light::{Light2d, Light3d, Lighting2d};
@@ -105,50 +109,66 @@ pub use definition::rendering::{Contact, Edges, GivesWay, Look, WaterDetail, Wea
 pub use definition::shader::{ShaderAsset, ShaderInput, ShaderInputs, ShaderValue};
 pub use definition::sky::{Below, Ground, Sky};
 #[cfg(not(thrum_flat))]
-pub use doors3d::{Door3d, DoorUse, DoorUsed3d, Doors3d};
+pub use doors3d::Doors3d;
 pub use entity::Entity;
 pub use entity::family::Part;
 pub use error::{Diagnostic, Error, Result};
-pub use frame::SceneRequest;
 pub use frame::camera3d::{Camera3d, Ray3d};
 pub use frame::cloth::{ClothLook, ClothPart};
 pub use frame::draw3d::{
-    BurstDraw3d, DecalDraw, Draw3d, DrawnBurst3d, DrawnDecal, DrawnLine3d, DrawnLineKind3d,
-    EmitDraw3d, LightDraw3d, LineDraw3d, TracerDraw, TrailDraw,
+    DrawnBurst3d,
+    argument::{BurstDraw3d, Draw3d, EmitDraw3d, LightDraw3d},
+    decal::{DrawnDecal, argument::DecalDraw},
+    line::{
+        DrawnLine3d, DrawnLineKind3d,
+        argument::{LineDraw3d, TracerDraw},
+    },
+    trail::argument::TrailDraw,
 };
 pub use frame::figure::{
     Figure, FigureLook, FootLook, Footstep, Footsteps, LookTarget, Socket, Stance, Underfoot,
 };
-pub use frame::held::HeldModel;
+pub use frame::held::argument::HeldModel;
 pub use frame::kick::{Kick, KickParts, Spring};
-pub use frame::light::{LightCone, LightDraw, LightLook, ShownLight};
-pub use frame::light3d::{LightLook3d, ShownLight3d};
-pub use frame::look::{BurstDraw, Draw2d, DrawnSprite, Shown, ShownSprite, SpriteDraw, SpriteLook};
-pub use frame::model::{ModelLook, ShownModel};
-pub use frame::outline::Outlines;
+pub use frame::light::argument::{LightDraw, ShownLight};
+pub use frame::light::{LightCone, LightLook};
+pub use frame::light3d::LightLook3d;
+pub use frame::light3d::argument::ShownLight3d;
+pub use frame::look::argument::{BurstDraw, Draw2d, Shown, ShownSprite, SpriteDraw};
+pub use frame::look::{DrawnSprite, SpriteLook};
+pub use frame::menu::pause::PauseMenu;
+pub use frame::menu::{Options, OptionsPart};
+pub use frame::model::ModelLook;
+pub use frame::model::argument::ShownModel;
+pub use frame::outline::argument::Outlines;
+pub use frame::particle::DrawnParticle;
+pub use frame::particle::argument::EmitDraw;
 pub use frame::particle::deep::DrawnParticle3d;
-pub use frame::particle::{DrawnParticle, EmitDraw};
-pub use frame::shape::{DrawnShape, DrawnShapeKind, LineDraw, RingDraw, ShapeDraw};
+pub use frame::request::{Request, SceneRequest};
+pub use frame::seats::{LocalPlayer, LocalSeats};
+pub use frame::shape::argument::{LineDraw, RingDraw, ShapeDraw};
+pub use frame::shape::{DrawnShape, DrawnShapeKind};
 pub use frame::spot::Spot3d;
 pub use frame::{
     Accessibility, Binding, Bindings, ButtonView, ChoiceView, Device, Frame, Holding, InputContext,
-    LocalPlayer, LocalSeats, Me, Modal, MyInput, Options, OptionsPart, Pad, PadId, Pause,
-    PauseMenu, Pointer, PointerCapture, Pose2d, Pose3d, PromptView, Request, Rumble, RumblePulse,
-    Screen, SliderView, Split, TextSize, TextView, ToggleView, Ui,
+    Me, Modal, MyInput, Pad, PadId, Pause, Pointer, PointerCapture, Pose2d, Pose3d, PromptView,
+    Rumble, RumblePulse, Screen, SliderView, Split, TextSize, TextView, ToggleView, Ui,
 };
 pub use frame::{
     Align, Anchor, BarView, BoxView, FieldView, ImageView, Map, MapPlace, MapView, MarkView,
     OverView, Panel, ShownText, Size, Skin, SlotView, Style, Theme, Words,
 };
+pub use game::host::hands::TestPad;
+#[cfg(feature = "multiplayer")]
+pub use game::host::lobby::{HostPanel, StandardLobby};
+#[cfg(feature = "multiplayer")]
+pub use game::multiplayer::{Link, MatchPose, Peer, TestMatch, TestMatchSetup, TestService};
 pub use game::{
     BotTurn, Game, LocalPlayers, NewGame, Playtest, PlaytestNumber, Recording, RulesModule,
-    StepReport, TestGame, TestPad, TestPlayer, TestScreen, TestSetup,
+    StepReport, TestGame, TestPlayer, TestScreen, TestSetup,
 };
 #[cfg(feature = "multiplayer")]
-pub use game::{
-    HostPanel, Invite, Link, Lobby, MatchPose, Multiplayer, Pausing, Peer, Session, SessionState,
-    StandardLobby, TestMatch, TestMatchSetup, TestService,
-};
+pub use game::{Invite, Lobby, Multiplayer, Pausing, Session, SessionState};
 pub use ids::ViewName;
 pub use input::actions::{Actions, LocalActions};
 pub use input::aim::Aim;
@@ -199,8 +219,9 @@ pub use run::edits::{Attach, Detach, Entities, Reparenting};
 pub use scene::{HitStop, Phase, PhaseBlock, PhaseMut, PlayerLine, Scene, SceneCamera, Scenes};
 pub use settings::Settings;
 pub use sound::{
-    Acoustics, Audio, HEARD_WITHIN, Mix, Music, MusicAsset, MusicLayer, PlaySound, PlayedSound,
-    PlayingMusic, ShownSound, Sound, SoundAsset, SoundSpot, SoundingEntity, Unheard, UnheardSound,
+    Acoustics, HEARD_WITHIN, Mix, Music, MusicAsset, MusicLayer, PlayedSound, PlayingMusic, Sound,
+    SoundAsset, SoundSpot, SoundingEntity, Unheard, UnheardSound,
+    argument::{Audio, PlaySound, ShownSound},
 };
 pub use space::path::edit::Moving2d;
 #[cfg(not(thrum_flat))]
@@ -371,26 +392,34 @@ pub use thrum_derive::Settings;
 /// ```
 pub use thrum_derive::Save;
 
-/// Say something from a rule or a frame function while the game is made.
-///
-/// It takes what `println!` takes, after the entity it is about if there is one. What it says is kept
-/// with the tick, the rule and the line, for the terminal, for an agent's `log` and for the tools page.
-/// It is no part of the world. A finished game leaves it out, and does not work out its values.
-///
+/// Game data derives and their marker traits.
 /// ```
 /// use thrum::prelude::*;
-/// #[derive(Component)] struct Fuel(u32);
-/// fn burn(mut tanks: Query<(Entity, &mut Fuel)>) {
-///     for (tank, fuel) in &mut tanks {
-///         fuel.0 = fuel.0.saturating_sub(1);
-///         if fuel.0 == 3 {
-///             log!(tank, "nearly empty, {} left", fuel.0);
-///         }
-///     }
-/// }
+/// #[derive(Resource)]
+/// struct Score(u32);
+/// assert_eq!(Score(3).0, 3);
 /// ```
-#[macro_export]
-macro_rules! log {
+pub mod prelude {
+    /// Say something from a rule or a frame function while the game is made.
+    ///
+    /// It takes what `println!` takes, after the entity it is about if there is one. What it says is kept
+    /// with the tick, the rule and the line, for the terminal, for an agent's `log` and for the tools page.
+    /// It is no part of the world. A finished game leaves it out, and does not work out its values.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// #[derive(Component)] struct Fuel(u32);
+    /// fn burn(mut tanks: Query<(Entity, &mut Fuel)>) {
+    ///     for (tank, fuel) in &mut tanks {
+    ///         fuel.0 = fuel.0.saturating_sub(1);
+    ///         if fuel.0 == 3 {
+    ///             log!(tank, "nearly empty, {} left", fuel.0);
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    #[macro_export]
+    macro_rules! log {
     ($text:literal $($values:tt)*) => {
         if $crate::__derive::SAYS {
             $crate::__derive::said(
@@ -409,14 +438,6 @@ macro_rules! log {
     };
 }
 
-/// Game data derives and their marker traits.
-/// ```
-/// use thrum::prelude::*;
-/// #[derive(Resource)]
-/// struct Score(u32);
-/// assert_eq!(Score(3).0, 3);
-/// ```
-pub mod prelude {
     pub use crate::log;
     pub use crate::rule::Scheduling as _;
     pub use crate::{

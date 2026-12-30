@@ -10,26 +10,6 @@ use crate::profile::{Countdown, Repeated, StateBytes};
 
 use super::{ColumnWorld, Slot};
 
-/// A moment in one component's record of written slots. Keep it beside what was worked out from
-/// the component, and ask [`WorldRead::changed_since`](crate::sim::WorldRead::changed_since)
-/// for the slots written after it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ChangePoint {
-    pub(in crate::sim) nonce: u64,
-    pub(in crate::sim) at: u64,
-}
-
-/// The slots written since a [`ChangePoint`].
-#[derive(Clone, Copy, Debug)]
-pub struct ChangedSlots<'a> {
-    /// The moment to ask from next time.
-    pub now: ChangePoint,
-    /// Each written slot, in the order of the writes and as often as it was written. A slot whose
-    /// entity came or went is among them. `None` when any slot may have changed, because the
-    /// record does not reach back so far.
-    pub slots: Option<&'a [u32]>,
-}
-
 /// One component's written slots, for the readers that follow it.
 #[derive(Default)]
 pub(super) struct Trail {

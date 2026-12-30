@@ -14,7 +14,8 @@ use thrum_render::{
 
 #[cfg(target_os = "macos")]
 use super::{
-    super::super::assets::Assets, super::mac::wait_frames, LiveHost, sprite_looks_tests::readback,
+    super::super::assets::Assets, super::mac::wait_frames, live::LiveHost,
+    sprite_looks_tests::readback,
 };
 #[cfg(target_os = "macos")]
 use crate::{RulesModule, prelude::*};

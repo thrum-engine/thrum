@@ -6,7 +6,6 @@ use thrum_land_gpu::{Feed, Ground, MadeSoil, Pictures, Shown, SoilLook};
 
 use thrum_render::extract::SourceTick;
 
-use super::solids::Solids;
 use crate::{
     Entity, Model, Terrain, Transform3d, WeatherDetail,
     level3d::{Held, Recipe, Soil, SoilAsset},
@@ -212,8 +211,8 @@ impl Lands {
 
 /// What draws the hills a scene stands on, for a game with some. A `still` waits in every picture until
 /// all of its ground is there.
-pub(super) fn ground(solids: Option<&Solids>, still: bool) -> Option<Ground> {
-    let hills = solids.and_then(Solids::hills)?;
+pub(super) fn ground(hills: Option<Ground>, still: bool) -> Option<Ground> {
+    let hills = hills?;
     hills.feed().wait(still);
     Some(hills)
 }

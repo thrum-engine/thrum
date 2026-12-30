@@ -1,22 +1,25 @@
 //! Sound is presentation: a sound that happens, a sound a thing makes, and music.
 //!
 //! Frame functions say what should be heard. Each picture the screen turns that into the calls of
-//! the `AUDIO` mix: one play for each call of [`Audio::play`], one emitter for each sounding
+//! the `AUDIO` mix: one play for each call of [`crate::Audio::play`], one emitter for each sounding
 //! entity, and the music this screen says. Nothing heard changes the world.
 
+use crate::{Entity, Num, Spot3d, Vec2, Vec3, num};
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, HashMap},
     panic::Location,
 };
 
-use crate::{
-    Data, Entity, Num, Spot3d, Vec2, Vec3,
-    data::{DataReader, DataWriter, InvalidData, schema_id},
-    frame::{EventCursor, FrameArgument, FrameContext},
-    num,
-};
-
+pub(crate) mod argument;
+#[cfg(feature = "sound")]
+mod batch;
+mod track;
+mod voice;
+pub use track::{MusicAsset, MusicLayer};
+pub use voice::PlayedSound;
+use voice::{EntityVoice, Line};
+#[cfg(feature = "sound")]
+use {batch::Said, voice::LoopSource};
 mod acoustics;
 #[cfg(feature = "sound")]
 mod heard;
@@ -26,14 +29,12 @@ mod place;
 mod rain;
 mod unheard;
 
-use crate::definition::rain::RainOn;
 pub use acoustics::Acoustics;
 pub(crate) use acoustics::Place;
 #[cfg(feature = "sound")]
 pub use heard::{Heard, HeardSound};
 pub(crate) use place::Ear;
 pub use place::SoundSpot;
-use place::Spot;
 pub use unheard::{Unheard, UnheardSound};
 
 pub use crate::definition::picture::SoundAsset;
@@ -45,7 +46,7 @@ pub use crate::definition::picture::SoundAsset;
 /// ```
 pub const HEARD_WITHIN: f32 = 32.0;
 
-/// Metres that sound goes in a second, for [`PlaySound::travels`].
+/// Metres that sound goes in a second, for [`crate::PlaySound::travels`].
 const SPEED: f64 = 343.0;
 
 /// The most sounds on their way at once.
@@ -53,165 +54,6 @@ const TRAVELLING: usize = 128;
 
 /// The most plays kept for a reader that may never come.
 const KEPT: usize = 1024;
-
-/// One cooked music track and the names of its layers, in their order.
-///
-/// ```
-/// const NIGHT: thrum::MusicAsset = thrum::MusicAsset::new("music/night", &["calm", "boss"]);
-/// assert_eq!(NIGHT.layers(), ["calm", "boss"]);
-/// ```
-#[derive(Clone, Copy)]
-pub struct MusicAsset {
-    pub(crate) id: u128,
-    pub(crate) label: Option<&'static str>,
-    pub(crate) layers: &'static [&'static str],
-}
-
-impl MusicAsset {
-    /// No music: saying it fades the music out.
-    ///
-    /// ```
-    /// fn quiet(mut music: thrum::Screen<thrum::Music>) { music.track = thrum::MusicAsset::SILENCE; }
-    /// ```
-    pub const SILENCE: Self = Self {
-        id: 0,
-        label: None,
-        layers: &[],
-    };
-
-    /// Name a track of the asset catalog with the layer names its `Music(..)` file lists.
-    ///
-    /// ```
-    /// const DUSK: thrum::MusicAsset = thrum::MusicAsset::new("music/dusk", &[]);
-    /// ```
-    pub const fn new(name: &'static str, layers: &'static [&'static str]) -> Self {
-        Self {
-            id: schema_id(name, &[]),
-            label: Some(name),
-            layers,
-        }
-    }
-
-    /// The layer names in the order the catalog lists them. A track of one recording has none.
-    ///
-    /// ```
-    /// assert!(thrum::MusicAsset::new("music/dusk", &[]).layers().is_empty());
-    /// ```
-    pub const fn layers(self) -> &'static [&'static str] {
-        self.layers
-    }
-
-    /// The track's catalog name, or `None` for silence.
-    ///
-    /// ```
-    /// assert_eq!(thrum::MusicAsset::new("music/dusk", &[]).name(), Some("music/dusk"));
-    /// ```
-    pub const fn name(self) -> Option<&'static str> {
-        self.label
-    }
-
-    pub(crate) const fn is_silence(self) -> bool {
-        self.id == 0
-    }
-}
-
-impl std::fmt::Debug for MusicAsset {
-    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.label {
-            Some(label) => output.write_str(label),
-            None if self.is_silence() => output.write_str("silence"),
-            None => write!(output, "{:032x}", self.id),
-        }
-    }
-}
-
-impl PartialEq for MusicAsset {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
-}
-
-impl Data for MusicAsset {
-    const SCHEMA: &'static str = "thrum::MusicAsset";
-    const MAX_ENCODED_BYTES: usize = 16;
-
-    fn same_encoding(&self, other: &Self) -> bool {
-        self == other
-    }
-
-    fn write(&self, writer: &mut DataWriter<'_, '_>) {
-        self.id.write(writer);
-    }
-
-    #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::ids::FieldValue {
-        format!("0x{:032x}", self.id).into()
-    }
-
-    #[cfg(feature = "dev")]
-    fn dev_decode(
-        value: &crate::ids::FieldValue,
-        _: &mut crate::ids::layer::EditNames<'_>,
-    ) -> crate::Result<Self> {
-        let name = value
-            .as_str()
-            .ok_or_else(|| crate::Error::invalid(Self::SCHEMA, "expected a track name"))?;
-        let id = if let Some(hex) = name.strip_prefix("0x") {
-            u128::from_str_radix(hex, 16)
-                .map_err(|_| crate::Error::invalid(Self::SCHEMA, "invalid track identity"))?
-        } else {
-            schema_id(name, &[])
-        };
-        Ok(Self {
-            id,
-            label: None,
-            layers: &[],
-        })
-    }
-
-    fn read(reader: &mut DataReader<'_, '_>) -> Result<Self, InvalidData> {
-        Ok(Self {
-            id: u128::read(reader)?,
-            label: None,
-            layers: &[],
-        })
-    }
-}
-
-/// One layer of a layered track: its place in the `Music(..)` file's list.
-///
-/// ```
-/// const BOSS: thrum::MusicLayer = thrum::MusicLayer::new("music/night", 1);
-/// assert_eq!(BOSS.index(), 1);
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MusicLayer {
-    pub(crate) track: u128,
-    pub(crate) index: u8,
-}
-
-impl MusicLayer {
-    /// Name the layer at `index` of a track's list.
-    ///
-    /// ```
-    /// const CALM: thrum::MusicLayer = thrum::MusicLayer::new("music/night", 0);
-    /// ```
-    pub const fn new(track: &'static str, index: u8) -> Self {
-        Self {
-            track: schema_id(track, &[]),
-            index,
-        }
-    }
-
-    /// The layer's place in its track's list.
-    ///
-    /// ```
-    /// assert_eq!(thrum::MusicLayer::new("music/night", 2).index(), 2);
-    /// ```
-    pub const fn index(self) -> u8 {
-        self.index
-    }
-}
 
 /// A sound a thing makes: heard while the entity exists and is enabled.
 ///
@@ -415,384 +257,9 @@ pub struct Mix {
     pub effects: f32,
 }
 
-/// Play sounds from a frame function. A rule cannot take it: nothing heard changes the world.
-///
-/// ```
-/// fn click(mut audio: thrum::Audio) { audio.play(thrum::SoundAsset::new("sounds/click")); }
-/// ```
-pub struct Audio<'a> {
-    speaker: &'a RefCell<Speaker>,
-}
-
-impl Audio<'_> {
-    /// Start one voice of a sound now, unless its `.limit(n)` voices are already sounding.
-    ///
-    /// ```
-    /// fn hit(mut audio: thrum::Audio, at: thrum::Vec2) {
-    ///     audio.play(thrum::SoundAsset::new("sounds/hit")).at(at).pitch_between(0.9, 1.1).limit(4);
-    /// }
-    /// ```
-    #[track_caller]
-    pub fn play(&mut self, sound: SoundAsset) -> PlaySound<'_> {
-        let mut speaker = self.speaker.borrow_mut();
-        let index = speaker.pending.len();
-        let line = Line {
-            function: speaker.speaking,
-            at: Location::caller(),
-            #[cfg(feature = "sound")]
-            by: None,
-        };
-        speaker.pending.push(PendingPlay {
-            takes: smallvec::SmallVec::new(),
-            range: None,
-            source: None,
-            sound: PlayedSound {
-                sound,
-                at: None,
-                at3d: None,
-                radius: HEARD_WITHIN,
-                volume: 1.0,
-                pitch: 1.0,
-                limit: None,
-                muffle: 0.0,
-            },
-            spot: None,
-            muffled: false,
-            travels: false,
-            line,
-        });
-        PlaySound {
-            speaker: self.speaker,
-            index,
-        }
-    }
-
-    /// Start one of several recordings of the same thing, never the same one twice running from
-    /// this line of code.
-    ///
-    /// # Panics
-    /// The list is empty.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// const STEPS: [SoundAsset; 2] = [SoundAsset::new("sounds/step_1"), SoundAsset::new("sounds/step_2")];
-    /// fn step(mut audio: Audio) { audio.play_any(&STEPS).volume(0.4); }
-    /// ```
-    #[track_caller]
-    pub fn play_any(&mut self, takes: &[SoundAsset]) -> PlaySound<'_> {
-        assert!(!takes.is_empty(), "play_any was given no sounds");
-        let request = self.play(takes[0]);
-        request.speaker.borrow_mut().pending[request.index]
-            .takes
-            .extend_from_slice(takes);
-        request
-    }
-}
-
-/// One play being said: where, how loud and how many may sound at once.
-///
-/// ```
-/// fn shot(mut audio: thrum::Audio) { audio.play(thrum::SoundAsset::new("sounds/shot")).volume(0.5); }
-/// ```
-pub struct PlaySound<'a> {
-    speaker: &'a RefCell<Speaker>,
-    index: usize,
-}
-
-#[expect(
-    clippy::return_self_not_must_use,
-    reason = "the play is said already, and each call only refines it"
-)]
-impl PlaySound<'_> {
-    fn edit(self, change: impl FnOnce(&mut PlayedSound)) -> Self {
-        change(&mut self.speaker.borrow_mut().pending[self.index].sound);
-        self
-    }
-
-    /// Play the sound at a place in the world, so it falls off with distance and pans by side.
-    /// In a 3D scene it also loses treble as it gets farther away, and is muffled while the
-    /// level stands between it and the camera.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// const HIT: SoundAsset = SoundAsset::new("sounds/hit");
-    /// fn flat(mut audio: Audio) { audio.play(HIT).at(vec2(3, 0)); }
-    /// fn deep(mut audio: Audio) { audio.play(HIT).at(vec3(3, 1, -8)); audio.play(HIT).at([3.0, 1.0, -8.0]); }
-    /// fn muzzle(mut audio: Audio, gun: Entity) { audio.play(HIT).at(Spot3d::on(gun, [0.0, 0.0, -0.4])); }
-    /// ```
-    pub fn at(self, place: impl Into<SoundSpot>) -> Self {
-        let (at, at3d, spot) = match place.into().0 {
-            Spot::Flat(at) => (Some(at), None, None),
-            Spot::Deep(at) => (None, Some(at), None),
-            Spot::On(spot) => (None, None, Some(spot)),
-        };
-        self.speaker.borrow_mut().pending[self.index].spot = spot;
-        self.edit(|play| (play.at, play.at3d) = (at, at3d))
-    }
-
-    /// How much of the sound something solid takes, from 0 for none to 1 for a wall, in place of
-    /// what the level of a 3D scene says. Use it for a door, a crate or anything else the level
-    /// does not know, and `0.0` for a sound that nothing should muffle.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn behind_the_door(mut audio: Audio, at: Vec3) {
-    ///     audio.play(SoundAsset::new("sounds/argue")).at(at).muffled(0.7);
-    /// }
-    /// ```
-    pub fn muffled(self, muffle: f32) -> Self {
-        self.speaker.borrow_mut().pending[self.index].muffled = true;
-        self.edit(|play| play.muffle = share(muffle))
-    }
-
-    /// Let the sound take its time to arrive, as thunder does: 343 metres take a second. At most
-    /// 128 are on their way at once, and they end with their scene. One played at more than twice
-    /// its radius is out of range at once.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn thunder(mut audio: Audio, strike: Vec3) {
-    ///     audio.play(SoundAsset::new("sounds/thunder")).at(strike).radius(4000.0).travels();
-    /// }
-    /// ```
-    pub fn travels(self) -> Self {
-        self.speaker.borrow_mut().pending[self.index].travels = true;
-        self
-    }
-
-    /// How far the sound carries from its place, in world units. `f32::INFINITY` keeps its level
-    /// at any distance.
-    ///
-    /// ```
-    /// fn far(mut audio: thrum::Audio) {
-    ///     audio.play(thrum::SoundAsset::new("sounds/boom")).at(thrum::Vec2::ZERO).radius(60.0);
-    /// }
-    /// ```
-    pub fn radius(self, radius: f32) -> Self {
-        self.edit(|play| play.radius = radius.max(0.0))
-    }
-
-    /// The volume from 0 to 1.
-    ///
-    /// ```
-    /// fn soft(mut audio: thrum::Audio) { audio.play(thrum::SoundAsset::new("sounds/hit")).volume(0.3); }
-    /// ```
-    pub fn volume(self, volume: f32) -> Self {
-        self.edit(|play| play.volume = volume)
-    }
-
-    /// The speed from 0.5 to 2, which also sets the pitch.
-    ///
-    /// ```
-    /// fn low(mut audio: thrum::Audio) { audio.play(thrum::SoundAsset::new("sounds/hit")).pitch(0.8); }
-    /// ```
-    pub fn pitch(self, pitch: f32) -> Self {
-        self.speaker.borrow_mut().pending[self.index].range = None;
-        self.edit(|play| play.pitch = pitch)
-    }
-
-    /// A pitch chosen on this screen between two values, so repeated hits differ.
-    ///
-    /// ```
-    /// fn varied(mut audio: thrum::Audio) { audio.play(thrum::SoundAsset::new("sounds/hit")).pitch_between(0.9, 1.1); }
-    /// ```
-    pub fn pitch_between(self, low: f32, high: f32) -> Self {
-        self.speaker.borrow_mut().pending[self.index].range = Some([low, high]);
-        self
-    }
-
-    /// At most `voices` of this sound sound at once: a play asked for while they do is dropped,
-    /// and one asked for once a voice has ended plays. A limit of 0 drops every play.
-    ///
-    /// ```
-    /// fn hit(mut audio: thrum::Audio) { audio.play(thrum::SoundAsset::new("sounds/hit")).limit(4); }
-    /// ```
-    pub fn limit(self, voices: u16) {
-        self.speaker.borrow_mut().pending[self.index].sound.limit = Some(voices);
-    }
-}
-
-impl FrameArgument for Audio<'_> {
-    type Scratch = ();
-    type Item<'a> = Audio<'a>;
-
-    fn screen() -> Option<crate::frame::MakeValue> {
-        Some(uses_sound())
-    }
-
-    fn item<'a>(
-        (): &'a mut (),
-        context: &'a FrameContext<'_>,
-        _: &EventCursor,
-    ) -> crate::Result<Audio<'a>> {
-        Ok(Audio {
-            speaker: context.speaker,
-        })
-    }
-}
-
 /// A screen value whose presence says that the game makes sound.
 #[derive(Default)]
 pub(crate) struct UsesSound;
-
-fn uses_sound() -> crate::frame::MakeValue {
-    fn make() -> RefCell<Box<dyn std::any::Any + Send>> {
-        RefCell::new(Box::new(UsesSound))
-    }
-    (std::any::TypeId::of::<UsesSound>(), make)
-}
-
-impl crate::Shown<'_, Sound> {
-    /// Turn one entity's sound up, down or off on this screen, for this picture.
-    ///
-    /// ```
-    /// fn quiet(mut shown: thrum::Shown<thrum::Sound>, entity: thrum::Entity) {
-    ///     shown.of(entity).volume(0.2);
-    /// }
-    /// ```
-    pub fn of(&mut self, entity: Entity) -> ShownSound<'_> {
-        ShownSound {
-            entity,
-            speaker: self.sounds,
-        }
-    }
-}
-
-impl FrameArgument for crate::Shown<'_, Sound> {
-    type Scratch = ();
-    type Item<'a> = crate::Shown<'a, Sound>;
-
-    fn screen() -> Option<crate::frame::MakeValue> {
-        Some(uses_sound())
-    }
-
-    fn item<'a>(
-        (): &'a mut (),
-        context: &'a FrameContext<'_>,
-        _: &EventCursor,
-    ) -> crate::Result<Self::Item<'a>> {
-        Ok(crate::Shown::new(context))
-    }
-}
-
-/// One entity's sound as this screen hears it in this picture.
-///
-/// ```
-/// fn off(mut shown: thrum::Shown<thrum::Sound>, entity: thrum::Entity) { shown.of(entity).off(); }
-/// ```
-pub struct ShownSound<'a> {
-    entity: Entity,
-    speaker: &'a RefCell<Speaker>,
-}
-
-impl ShownSound<'_> {
-    /// The volume this screen hears, from 0 to 1, in place of the sound's own.
-    ///
-    /// ```
-    /// fn soft(sound: &mut thrum::ShownSound) { sound.volume(0.3); }
-    /// ```
-    pub fn volume(&mut self, volume: f32) -> &mut Self {
-        self.speaker.borrow_mut().override_for(self.entity).volume = Some(volume);
-        self
-    }
-
-    /// The pitch this screen hears, from 0.5 to 2, in place of the sound's own.
-    ///
-    /// ```
-    /// fn fast(sound: &mut thrum::ShownSound) { sound.pitch(1.5); }
-    /// ```
-    pub fn pitch(&mut self, pitch: f32) -> &mut Self {
-        self.speaker.borrow_mut().override_for(self.entity).pitch = Some(pitch);
-        self
-    }
-
-    /// How much of the sound something solid takes on this screen, from 0 for none to 1 for a
-    /// wall, in place of what the level of a 3D scene says.
-    ///
-    /// ```
-    /// fn door(sound: &mut thrum::ShownSound, open: bool) { sound.muffled(if open { 0.0 } else { 0.7 }); }
-    /// ```
-    pub fn muffled(&mut self, muffle: f32) -> &mut Self {
-        self.speaker.borrow_mut().override_for(self.entity).muffle = Some(share(muffle));
-        self
-    }
-
-    /// Silence the sound on this screen for this picture.
-    ///
-    /// ```
-    /// fn mute(sound: &mut thrum::ShownSound) { sound.off(); }
-    /// ```
-    pub fn off(&mut self) -> &mut Self {
-        self.volume(0.0)
-    }
-}
-
-/// A sound a test screen's pictures started, with its place and volume.
-///
-/// ```
-/// fn place(sound: &thrum::PlayedSound) -> Option<thrum::Vec2> { sound.at }
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-pub struct PlayedSound {
-    /// The sound played.
-    ///
-    /// ```
-    /// fn read(value: &thrum::PlayedSound) -> thrum::SoundAsset { value.sound }
-    /// ```
-    pub sound: SoundAsset,
-    /// Its place in a 2D scene, or `None` for a sound heard as it is.
-    ///
-    /// ```
-    /// fn read(value: &thrum::PlayedSound) -> Option<thrum::Vec2> { value.at }
-    /// ```
-    pub at: Option<Vec2>,
-    /// Its place in a 3D scene, or `None` for a sound heard as it is.
-    ///
-    /// ```
-    /// fn read(value: &thrum::PlayedSound) -> Option<thrum::Vec3> { value.at3d }
-    /// ```
-    pub at3d: Option<Vec3>,
-    /// How far it carries from its place.
-    ///
-    /// ```
-    /// fn read(value: &thrum::PlayedSound) -> f32 { value.radius }
-    /// ```
-    pub radius: f32,
-    /// Its volume as said, from 0 to 1.
-    ///
-    /// ```
-    /// fn read(value: &thrum::PlayedSound) -> f32 { value.volume }
-    /// ```
-    pub volume: f32,
-    /// Its pitch as said, from 0.5 to 2.
-    ///
-    /// ```
-    /// fn read(value: &thrum::PlayedSound) -> f32 { value.pitch }
-    /// ```
-    pub pitch: f32,
-    /// How many voices of it may sound at once, if said.
-    ///
-    /// ```
-    /// fn read(value: &thrum::PlayedSound) -> Option<u16> { value.limit }
-    /// ```
-    pub limit: Option<u16>,
-    /// How much of it something solid takes, from 0 for none to 1 for a wall.
-    ///
-    /// ```
-    /// fn behind_a_wall(value: &thrum::PlayedSound) -> bool { value.muffle > 0.5 }
-    /// ```
-    pub muffle: f32,
-}
-
-impl PlayedSound {
-    fn place(&self) -> Option<[f32; 3]> {
-        let deep = self
-            .at3d
-            .map(|at| [at.x.float(), at.y.float(), at.z.float()]);
-        deep.or_else(|| self.at.map(|at| [at.x.float(), at.y.float(), 0.0]))
-    }
-}
 
 /// Until all local screens have spoken, no random take or pitch has been drawn.
 struct PendingPlay {
@@ -955,35 +422,6 @@ impl AudioDirector {
     }
 }
 
-/// What said a play.
-#[derive(Clone, Copy)]
-pub(crate) struct Line {
-    /// The frame function.
-    function: &'static str,
-    at: &'static Location<'static>,
-    /// The thing nearest to where it was played, for the tools.
-    #[cfg(feature = "sound")]
-    by: Option<Entity>,
-}
-
-impl std::fmt::Display for Line {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let name = self.function.rsplit("::").next().unwrap_or_default();
-        if !name.is_empty() && !name.contains('{') {
-            write!(out, "{name}, ")?;
-        }
-        write!(out, "{}:{}", self.at.file(), self.at.line())
-    }
-}
-
-fn share(value: f32) -> f32 {
-    if value.is_finite() {
-        value.clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
-}
-
 /// An entity's sound as a test screen hears it now.
 ///
 /// ```
@@ -1071,17 +509,6 @@ struct ShownSettings {
     muffle: Option<f32>,
 }
 
-/// What the world gives one sounding entity this picture.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) struct EntityVoice {
-    pub(crate) sound: SoundAsset,
-    pub(crate) volume: f32,
-    pub(crate) pitch: f32,
-    pub(crate) place: Option<([f32; 3], f32)>,
-    pub(crate) muffle: f32,
-    pub(crate) held: bool,
-}
-
 /// What a picture's sounds are heard with.
 #[derive(Clone, Copy)]
 pub(crate) struct Surroundings<'a> {
@@ -1106,25 +533,6 @@ impl<'a> Surroundings<'a> {
             .min_by(|a, b| a.ear.distance(at).total_cmp(&b.ear.distance(at)))
             .expect("primary listener")
     }
-}
-
-#[cfg(feature = "sound")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum LoopSource {
-    Entity(Entity),
-    Ambient { listener: usize, bed: RainOn },
-}
-
-/// What one picture says should be heard.
-#[cfg(feature = "sound")]
-pub(crate) struct Said<'a> {
-    pub(crate) plays: &'a [(u64, PlayedSound, Line)],
-    pub(crate) entities: &'a BTreeMap<LoopSource, EntityVoice>,
-    pub(crate) music: (MusicAsset, [f32; 4], f32),
-    pub(crate) listeners: &'a [(Ear, Option<acoustics::Echo>)],
-    pub(crate) volumes: [f32; 3],
-    pub(crate) seconds: f64,
-    pub(crate) tick: u64,
 }
 
 /// Overrides touched by a callback need an undo entry. A failed

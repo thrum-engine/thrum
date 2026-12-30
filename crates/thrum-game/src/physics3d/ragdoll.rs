@@ -12,12 +12,18 @@ use thrum_dynamics3d::{
     limbs::{self, Limb, LimbKind, LimbState, MOST_LIMBS},
 };
 
-use super::{Joints, Rows, STEP3D_NAME, from_point, point, refused, rotation_of, turn_of};
+use super::body::rotation_of;
 use crate::{
-    Data, Entity, Family, Level3d, Model, ModelClip, Num, Rot3, Seconds, Transform3d, Vec3,
+    Data, Entity, Level3d, Model, ModelClip, Num, Rot3, Seconds, Transform3d, Vec3,
     data::{DataReader, DataWriter, InvalidData, schema_id},
     definition::{clip::Name, model::Solid},
+    entity::family::Tree,
     num, vec3,
+};
+use crate::{
+    definition::steps::STEP3D_NAME,
+    physics::motion::refused,
+    space3d::{coordinates::turn_of, from_point, point},
 };
 
 /// The limbs that a model falls with, as the asset catalog has them for each model with legs and a
@@ -339,6 +345,15 @@ impl From<&LimbState> for Lies {
     }
 }
 
+/// One entity with a ragdoll, whether it has a body of its own or needs the limbs alone.
+pub(super) struct Subject<'a> {
+    pub(super) entity: Entity,
+    pub(super) doll: &'a Ragdoll,
+    pub(super) at: Option<Transform3d>,
+    pub(super) model: Option<&'a Model>,
+    pub(super) bodied: bool,
+}
+
 /// Somebody that a step moves.
 struct Fallen {
     entity: Entity,
@@ -362,21 +377,21 @@ const REMEDY: &str = "Let one fall that is attached to nothing, whose Transform3
 
 impl Scratch {
     /// Take what the rules asked, and see who is down.
-    pub(super) fn begin(
+    pub(super) fn begin<'a>(
         &mut self,
-        joints: &Joints<'_>,
-        bodies: &Rows<'_, '_, '_, '_>,
-        (level, family): (&Level3d<'_>, &Family<'_>),
+        subjects: impl Iterator<Item = Subject<'a>>,
+        level: &Level3d<'_>,
+        family: &Tree,
     ) -> crate::Result {
         self.fallen.clear();
-        let limp = joints.limp.iter();
-        let limp = limp.map(|(entity, doll, at, model)| (entity, doll, Some(*at), model, false));
-        let bodied = joints.bodied.iter();
-        let bodied = bodied.map(|(entity, doll, model)| {
-            let at = bodies.get(entity).map(|(_, _, at, _)| *at);
-            (entity, doll, at, model, true)
-        });
-        for (entity, doll, at, model, bodied) in limp.chain(bodied) {
+        for Subject {
+            entity,
+            doll,
+            at,
+            model,
+            bodied,
+        } in subjects
+        {
             if doll.rests() {
                 continue;
             }
@@ -394,7 +409,7 @@ impl Scratch {
                 bodied,
                 first: [0; 2],
             };
-            if family.tree().parent(entity).is_some() {
+            if family.parent(entity).is_some() {
                 return Err(refuse("it is attached to another entity"));
             }
             own.take_up(model, level).map_err(refuse)?;
@@ -445,45 +460,13 @@ impl Scratch {
     /// Give back what the step changed, with the ground under each as where its entity is.
     pub(super) fn write(
         &mut self,
-        joints: &mut Joints<'_>,
-        rows: &mut Rows<'_, '_, '_, '_>,
         (bodies, held): (&[BodyEntry], &[JointEntry]),
         tick: N,
+        mut place: impl FnMut(Entity, &Ragdoll, Transform3d, bool),
     ) {
-        const GIVEN: &str = "one the step was given";
         for own in &mut self.fallen {
             own.step(bodies, held, tick);
-            let Fallen {
-                entity,
-                doll,
-                at,
-                bodied,
-                ..
-            } = *own;
-            if bodied {
-                let (_, row, _) = joints.bodied.get(entity).expect(GIVEN);
-                if *row == doll {
-                    continue;
-                }
-                *joints.bodied.get_mut(entity).expect(GIVEN).1 = doll;
-                let (_, body, own, _) = rows.get_mut(entity).expect(GIVEN);
-                // It goes along, so that the step does not take the way back into the world for a
-                // rule's move and sweep over all that is on it.
-                (body.state.position, body.state.turn) = (point(at.position), turn_of(at.rotation));
-                (body.state.linear, body.state.angular) = (Vector3::ZERO, Vector3::ZERO);
-                body.state.clear_applied();
-                body.state.wake();
-                body.acceleration = Vec3::ZERO;
-                (own.position, own.rotation) = (at.position, at.rotation);
-            } else {
-                let (_, row, ..) = joints.limp.get(entity).expect(GIVEN);
-                if *row == doll {
-                    continue;
-                }
-                let (_, row, own, _) = joints.limp.get_mut(entity).expect(GIVEN);
-                *row = doll;
-                (own.position, own.rotation) = (at.position, at.rotation);
-            }
+            place(own.entity, &own.doll, own.at, own.bodied);
         }
     }
 }
@@ -805,7 +788,7 @@ impl Data for Ragdoll {
                 self.limp = Num::dev_decode(value, content)?.max(Num::ZERO);
                 Ok(())
             }
-            _ => Err(crate::dev::field_missing(field)),
+            _ => Err(crate::ids::value::field_missing(field)),
         }
     }
 }

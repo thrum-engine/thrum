@@ -11,9 +11,13 @@ pub(super) mod settings;
 #[cfg(all(feature = "dev", feature = "multiplayer"))]
 mod edits;
 
+pub(super) mod handoff;
+pub(super) mod idle;
+pub(super) mod options;
+
 pub(super) enum SessionMode {
     Solo,
-    Replay,
+    Replay(ReplayState),
     #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
     Trial(EventCounterTap),
     #[cfg(feature = "multiplayer")]
@@ -26,6 +30,15 @@ pub(super) enum SessionMode {
     },
 }
 
+/// Only a fresh recording can replace a failed cursor. A failure may
+/// follow a successful commit, so retrying the same input is unsafe.
+pub(super) enum ReplayState {
+    Reading(Box<recording::Playback>),
+    Refused(Box<str>),
+    /// The clock is held after the last tick or while a trace owns the cursor.
+    Stopped,
+}
+
 impl SessionMode {
     /// Count fresh emissions as they leave the world, before any inbox is
     /// drained. A trial with nobody to read payloads never owns their bytes.
@@ -33,7 +46,7 @@ impl SessionMode {
         #[cfg(any(not(feature = "dev"), target_arch = "wasm32"))]
         drop(fresh);
         match self {
-            Self::Solo | Self::Replay => true,
+            Self::Solo | Self::Replay(_) => true,
             #[cfg(feature = "multiplayer")]
             Self::MatchHost { .. } | Self::MatchGuest { .. } => true,
             #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
@@ -50,7 +63,7 @@ impl SessionMode {
 
     pub(super) fn has_viewer(&self) -> bool {
         match self {
-            Self::Solo | Self::Replay => true,
+            Self::Solo | Self::Replay(_) => true,
             #[cfg(feature = "multiplayer")]
             Self::MatchHost { .. } | Self::MatchGuest { .. } => true,
             #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
@@ -147,13 +160,14 @@ impl<E> UnconfirmedGuessRing<E> {
     }
 }
 
-#[cfg(feature = "multiplayer")]
-use super::multiplayer;
 #[cfg(feature = "dev")]
-use super::{GameDefinition, dev};
-use super::{
-    RecordingState, SaveCoordinator, WorldRun, idle, input, recording, reload, save, seat,
-};
+pub(super) mod held;
+#[cfg(all(feature = "dev", feature = "multiplayer"))]
+pub(super) mod network;
+#[cfg(feature = "multiplayer")]
+use super::multiplayer::{MatchScreen, connection::MatchConnection};
+use super::save::SaveCoordinator;
+use super::{RecordingState, WorldRun, input, recording, save, seat};
 use crate::{
     run::input::TickInputs,
     runtime::{EventBuffers, TripOutputs},
@@ -214,9 +228,9 @@ pub(super) struct Opening {
     pub(super) mode: SessionMode,
     pub(super) sampler: input::Sampler,
     pub(super) inbox: EventBuffers,
-    pub(super) initial_image: Option<reload::ReloadImage>,
+    pub(super) initial_image: Option<handoff::ReloadImage>,
     pub(super) initial_entry: Option<recording::Start>,
-    pub(super) reload_outcome: Option<reload::ReloadOutcome>,
+    pub(super) reload_outcome: Option<handoff::ReloadOutcome>,
     pub(super) restart_warning: Option<String>,
 }
 
@@ -229,8 +243,6 @@ pub(super) struct RunSession {
     outputs: TripOutputs,
     mode: SessionMode,
     inbox: EventBuffers,
-    #[cfg(feature = "dev")]
-    dev_link: Option<Box<crate::dev::Connection>>,
     world: seat::WorldSeat<WorldRun>,
     record: RecordingState,
     saves: SaveCoordinator,
@@ -261,11 +273,11 @@ pub(super) struct SessionServices {
     pub(super) level_behind: Option<(u64, Vec<u8>)>,
     /// What a tool held in the game before this one, until its link attaches here.
     #[cfg(feature = "dev")]
-    pub(super) held_before: Vec<dev::holds::Held>,
-    pub(super) reload_outcome: Option<reload::ReloadOutcome>,
+    pub(super) held_before: Vec<held::Held>,
+    pub(super) reload_outcome: Option<handoff::ReloadOutcome>,
     pub(super) hosted: bool,
-    pub(super) settings_storage: crate::settings::Storage,
-    pub(super) bindings_store: crate::save::file::KeptFile,
+    pub(super) settings_storage: options::Storage,
+    pub(super) bindings_store: options::Bindings,
     #[cfg(feature = "dev")]
     pub(super) dev_key: Option<crate::Key>,
     /// Suppress repeated diagnostics about the running world.
@@ -276,22 +288,20 @@ pub(super) struct SessionServices {
 #[cfg(feature = "multiplayer")]
 pub(super) struct MatchState {
     #[cfg(feature = "multiplayer")]
-    pub(super) match_screen: Option<multiplayer::MatchScreen>,
+    pub(super) match_screen: Option<MatchScreen>,
     #[cfg(feature = "multiplayer")]
-    pub(super) connection: multiplayer::screen::MatchConnection,
-    #[cfg(all(feature = "dev", feature = "multiplayer"))]
-    pub(super) dev_access: dev::Access,
+    pub(super) connection: MatchConnection,
     #[cfg(feature = "multiplayer")]
     pub(super) match_settings: settings::MatchSettings,
     #[cfg(all(feature = "dev", feature = "multiplayer"))]
-    edits: edits::MatchEdits,
+    pub(super) edits: edits::MatchEdits,
     #[cfg(all(feature = "dev", feature = "multiplayer"))]
-    pub(super) match_network: dev::MatchNetworkState,
+    pub(super) match_network: network::MatchNetworkState,
     #[cfg(feature = "multiplayer")]
     pub(super) unconfirmed: UnconfirmedGuessRing<EventBuffers>,
 }
 impl RunSession {
-    pub(super) fn new(#[cfg(feature = "dev")] definition: &GameDefinition, entry: Opening) -> Self {
+    pub(super) fn new(#[cfg(feature = "dev")] dev_key: Option<crate::Key>, entry: Opening) -> Self {
         let Opening {
             world,
             storage,
@@ -310,8 +320,6 @@ impl RunSession {
             outputs: TripOutputs::default(),
             mode,
             inbox,
-            #[cfg(feature = "dev")]
-            dev_link: None,
             world: seat::WorldSeat::new(world),
             record: RecordingState {
                 displaced: recording::Displaced::default(),
@@ -332,19 +340,14 @@ impl RunSession {
                     all(feature = "dev", not(target_arch = "wasm32"))
                 ))]
                 recorded_file: None,
-                replay_finished: false,
                 audience: recording::Audience::Maker,
-                playback: None,
                 #[cfg(feature = "dev")]
                 carried: None,
                 initial_digest: None,
                 initial_entry,
                 initial_image,
             },
-            saves: SaveCoordinator {
-                storage,
-                restore: None,
-            },
+            saves: SaveCoordinator::new(storage),
             controls: InputQueue {
                 pending_commands: Vec::new(),
                 inputs: TickInputs::default(),
@@ -361,10 +364,10 @@ impl RunSession {
                 held_before: Vec::new(),
                 reload_outcome,
                 hosted: false,
-                settings_storage: crate::settings::Storage::default(),
-                bindings_store: crate::save::file::KeptFile::default(),
+                settings_storage: options::Storage::default(),
+                bindings_store: options::Bindings::default(),
                 #[cfg(feature = "dev")]
-                dev_key: definition.dev_key(),
+                dev_key,
                 idle: idle::Idle::default(),
             },
             #[cfg(feature = "multiplayer")]
@@ -372,15 +375,13 @@ impl RunSession {
                 #[cfg(feature = "multiplayer")]
                 match_screen: None,
                 #[cfg(feature = "multiplayer")]
-                connection: multiplayer::screen::MatchConnection::default(),
-                #[cfg(all(feature = "dev", feature = "multiplayer"))]
-                dev_access: dev::Access::Solo,
+                connection: MatchConnection::default(),
                 #[cfg(feature = "multiplayer")]
                 match_settings: settings::MatchSettings::default(),
                 #[cfg(all(feature = "dev", feature = "multiplayer"))]
                 edits: edits::MatchEdits::default(),
                 #[cfg(all(feature = "dev", feature = "multiplayer"))]
-                match_network: dev::MatchNetworkState::default(),
+                match_network: network::MatchNetworkState::default(),
                 #[cfg(feature = "multiplayer")]
                 unconfirmed: UnconfirmedGuessRing::default(),
             },
@@ -426,8 +427,121 @@ impl RunSession {
     pub(super) fn warnings(&mut self) -> &mut Vec<String> {
         &mut self.warnings
     }
-    pub(super) fn mode_mut(&mut self) -> &mut SessionMode {
-        &mut self.mode
+    pub(super) fn deliver(&mut self, fresh: impl Iterator<Item = (TypeId, usize)>) -> bool {
+        self.mode.deliver(fresh)
+    }
+
+    /// The tool reports the session that actually owns the next input.
+    /// There is no separate role to set on reconnect or clear on return home.
+    #[cfg(all(feature = "dev", feature = "multiplayer"))]
+    pub(super) const fn dev_access(&self) -> network::Access {
+        use network::Access;
+        match self.mode {
+            SessionMode::Solo | SessionMode::Replay(_) => Access::Solo,
+            #[cfg(not(target_arch = "wasm32"))]
+            SessionMode::Trial(_) => Access::Solo,
+            SessionMode::MatchHost { listen: true } => Access::MatchListenHost,
+            SessionMode::MatchHost { listen: false } => Access::MatchHeadlessHost,
+            SessionMode::MatchGuest { windowed_host } => Access::MatchGuest { windowed_host },
+        }
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(super) fn host_match(&mut self, listen: bool) {
+        self.mode = SessionMode::MatchHost { listen };
+    }
+    /// Local screens follow the match role, including replicas of a server
+    /// that has no window. Solo and rehearsals have no remote host.
+    #[cfg(feature = "multiplayer")]
+    pub(super) const fn windowed_host(&self) -> bool {
+        match self.mode {
+            SessionMode::MatchHost { listen } => listen,
+            SessionMode::MatchGuest { windowed_host } => windowed_host,
+            SessionMode::Solo | SessionMode::Replay(_) => true,
+            #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+            SessionMode::Trial(_) => true,
+        }
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(super) fn join_match(&mut self, windowed_host: bool) {
+        self.mode = SessionMode::MatchGuest { windowed_host };
+    }
+    #[cfg(all(feature = "multiplayer", thrum_play))]
+    pub(super) fn leave_match(&mut self) {
+        self.mode = SessionMode::Solo;
+    }
+
+    pub(super) fn begin_replay(&mut self, playback: recording::Playback) {
+        self.mode = SessionMode::Replay(ReplayState::Reading(Box::new(playback)));
+    }
+
+    pub(super) const fn replaying(&self) -> bool {
+        matches!(
+            self.mode,
+            SessionMode::Replay(ReplayState::Reading(_) | ReplayState::Refused(_))
+        )
+    }
+
+    pub(super) const fn replay_finished(&self) -> bool {
+        matches!(self.mode, SessionMode::Replay(ReplayState::Stopped))
+    }
+
+    /// Reading, stopped and refused playback all own the input boundary.
+    /// Only a deliberate handoff can admit live mutations again.
+    pub(super) fn require_live_input(&self, action: &str) -> crate::Result {
+        if matches!(self.mode, SessionMode::Replay(_)) {
+            return Err(crate::Error::invalid(
+                action,
+                "a recording owns this tick. Take over the game before changing it",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn resume_after_replay(&mut self) {
+        if self.replay_finished() {
+            self.mode = SessionMode::Solo;
+        }
+    }
+
+    pub(super) fn replay_input(&mut self) -> crate::Result<Option<recording::ReplayStep>> {
+        match &mut self.mode {
+            SessionMode::Replay(ReplayState::Reading(cursor)) => cursor.read(self.world.attached()),
+            SessionMode::Replay(ReplayState::Refused(why)) => Err(crate::Error::invalid(
+                "recording",
+                format!("playback stopped. {why}"),
+            )),
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn settle_replay(&mut self, result: &crate::Result) {
+        let SessionMode::Replay(ReplayState::Reading(cursor)) = &self.mode else {
+            return;
+        };
+        if let Err(why) = result {
+            self.mode = SessionMode::Replay(ReplayState::Refused(why.to_string().into()));
+        } else if cursor.at_end() {
+            self.resume_controls();
+            self.mode = SessionMode::Replay(ReplayState::Stopped);
+        }
+    }
+
+    /// The trace will own the cursor. The live clock has no claim on it.
+    #[cfg(all(
+        feature = "dev",
+        thrum_ui,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    pub(super) fn take_for_trace(&mut self) -> Option<recording::Playback> {
+        match std::mem::replace(&mut self.mode, SessionMode::Replay(ReplayState::Stopped)) {
+            SessionMode::Replay(ReplayState::Reading(cursor)) => Some(*cursor),
+            other => {
+                self.mode = other;
+                None
+            }
+        }
     }
     pub(super) const fn mode(&self) -> &SessionMode {
         &self.mode
@@ -435,22 +549,6 @@ impl RunSession {
     #[cfg(feature = "dev")]
     pub(super) fn diagnostics(&self) -> &crate::fault::Diagnostics {
         &self.diagnostics
-    }
-    #[cfg(feature = "dev")]
-    pub(super) fn set_link(&mut self, link: Option<Box<crate::dev::Connection>>) {
-        self.dev_link = link;
-        #[cfg(any(target_os = "ios", target_arch = "wasm32"))]
-        if let Some(link) = &mut self.dev_link {
-            link.observe(&self.diagnostics);
-        }
-    }
-    #[cfg(feature = "dev")]
-    pub(super) fn link(&self) -> Option<&crate::dev::Connection> {
-        self.dev_link.as_deref()
-    }
-    #[cfg(feature = "dev")]
-    pub(super) fn link_mut(&mut self) -> &mut Option<Box<crate::dev::Connection>> {
-        &mut self.dev_link
     }
     pub(super) fn controls(&self) -> &InputQueue {
         &self.controls
@@ -584,8 +682,8 @@ impl RunSession {
         (self.world.attached(), &mut self.saves.storage)
     }
 
-    pub(super) fn transfer(&mut self) -> (&mut Option<save::Transfer>, &mut TickInputs) {
-        (&mut self.saves.restore, &mut self.controls.inputs)
+    pub(super) fn admit_transfer(&mut self) {
+        self.saves.admit(&mut self.controls.inputs);
     }
 
     #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
@@ -611,31 +709,30 @@ impl RunSession {
     }
 
     #[cfg(feature = "dev")]
-    pub(super) fn tool_controls(
-        &mut self,
-    ) -> Option<(&WorldRun, &mut InputQueue, &mut crate::dev::Connection)> {
-        let link = self.dev_link.as_deref_mut()?;
-        Some((self.world.attached(), &mut self.controls, link))
-    }
-
-    #[cfg(all(
-        feature = "dev",
-        thrum_play,
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    ))]
-    pub(super) fn tool_profile(&mut self) -> Option<(&mut WorldRun, &mut crate::dev::Connection)> {
-        let link = self.dev_link.as_deref_mut()?;
-        Some((self.world.attached_mut(), link))
+    pub(super) fn tool_controls(&mut self) -> (&WorldRun, &mut InputQueue) {
+        (self.world.attached(), &mut self.controls)
     }
 }
 
-#[cfg(all(feature = "multiplayer", thrum_play))]
+#[cfg(feature = "multiplayer")]
 impl MatchState {
-    /// Returning to solo also cancels ordinary screen actions that have
-    /// no tool ticket. Only live tool requests need a refusal.
+    /// Tickets and unacknowledged values are scoped to one link. The
+    /// same player may get a new link but cannot get the old acknowledgements.
+    pub(super) fn abandon_orders(&mut self) -> Vec<u64> {
+        let tickets: Vec<_> = self.match_settings.abandon().collect();
+        #[cfg(feature = "dev")]
+        let tickets = {
+            let mut all = tickets;
+            all.extend(self.edits.abandon());
+            all
+        };
+        tickets
+    }
+
+    #[cfg(thrum_play)]
     pub(super) fn leave_screen(&mut self) -> Vec<u64> {
         self.match_screen = None;
-        self.match_settings.abandon().collect()
+        self.abandon_orders()
     }
 }
 

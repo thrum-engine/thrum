@@ -1,78 +1,12 @@
 //! A game whose own code failed. A session goes on: the game stays at the last tick that worked, says
 //! what went wrong, and tries again when its maker does.
 
-use serde_json::{Map, Value, json};
+use crate::observation::stopped::Stopped;
+pub(in crate::game) use crate::observation::stopped::refusal;
+use serde_json::json;
 
 use super::super::TestGame;
 use crate::{Error, Result};
-
-/// What went wrong, for whoever asks.
-#[derive(Debug)]
-pub(crate) struct Stopped {
-    /// The fields of [`told`].
-    pub(crate) told: Map<String, Value>,
-    /// Whether the game waits. A tool that steps it, resumes it or takes it back tries again.
-    waits: bool,
-    /// Whether the maker has been told.
-    said: bool,
-}
-
-/// An error in the words and the fields that every answer about it has.
-pub(crate) fn told(error: &Error) -> Map<String, Value> {
-    let mut told = Map::new();
-    told.insert("error".to_owned(), error.to_string().into());
-    told.insert("error_code".to_owned(), error.code().into());
-    if let Some(fault) = error.fault() {
-        let busy = thrum_link::pulse::Busy {
-            turn: 0,
-            name: fault.at.name.to_owned(),
-            tick: fault.at.tick,
-            kind: fault.at.into(),
-        };
-        let mut place = busy.fault();
-        if let Some(line) = &fault.line {
-            place["at"] = line.clone().into();
-        }
-        if !fault.hands.is_empty() {
-            place["entities"] = json!(fault.hands);
-        }
-        told.insert("fault".to_owned(), place);
-    }
-    told
-}
-
-/// The answer to a request that failed.
-pub(crate) fn refusal(id: u64, tick: u64, error: &Error) -> Value {
-    let mut answer = told(error);
-    answer.insert("id".to_owned(), id.into());
-    answer.insert("tick".to_owned(), tick.into());
-    Value::Object(answer)
-}
-
-impl Stopped {
-    /// What stopped the program before this one, which its tool has told already.
-    #[cfg(all(thrum_play, target_os = "macos"))]
-    pub(crate) fn before(why: Value) -> Self {
-        let told = match why {
-            Value::Object(told) => told,
-            _ => Map::new(),
-        };
-        Self {
-            told,
-            waits: true,
-            said: true,
-        }
-    }
-
-    pub(crate) fn by(error: &Error) -> Self {
-        Self {
-            told: told(error),
-            waits: true,
-            said: false,
-        }
-    }
-}
-
 impl TestGame {
     /// Whether the game waits at a failure of its own code.
     pub(in crate::game) fn is_stopped(&self) -> bool {
@@ -82,7 +16,7 @@ impl TestGame {
     /// The failure that the game waits at. One that was tried again and has not come back is over.
     pub(super) fn stopped(&self) -> Option<&Stopped> {
         let stopped = self.screens.active().primary().stopped.as_deref();
-        stopped.filter(|stopped| stopped.waits)
+        stopped.filter(|stopped| stopped.waits())
     }
 
     /// Stay at the last tick that worked, because of this error.
@@ -94,23 +28,18 @@ impl TestGame {
     /// Tell the maker and every tool, once.
     pub(in crate::game) fn say_stopped(&mut self) {
         let tick = self.session.world().tick();
-        let Some(stopped) = self
-            .screens
-            .active_mut()
-            .primary_mut()
-            .stopped
-            .as_mut()
-            .filter(|now| !now.said)
-        else {
+        let Some(stopped) = self.screens.active_mut().primary_mut().stopped.as_mut() else {
             return;
         };
-        stopped.said = true;
+        if !stopped.announce() {
+            return;
+        }
         let message = stopped.told["error"].as_str().unwrap_or_default();
         crate::notice::say(&format!(
             "{message}\nThe game waits after tick {tick}. Save a correction, and it goes on from there."
         ));
         let event = json!({"event": "fault", "tick": tick, "result": stopped.told});
-        if let Some(link) = self.session.link_mut() {
+        if let Some(link) = self.tools.link_mut() {
             link.send(&event);
         }
     }
@@ -118,7 +47,7 @@ impl TestGame {
     /// Run again what failed, as a tool that steps the game or a changed file asks.
     pub(in crate::game) fn try_again(&mut self) {
         if let Some(stopped) = &mut self.screens.active_mut().primary_mut().stopped {
-            stopped.waits = false;
+            stopped.resume();
             if let Some(left_out) = &mut self.screens.active_mut().primary_mut().left_out {
                 left_out.clear();
             }

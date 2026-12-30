@@ -298,7 +298,7 @@ impl GlyphSpawn {
         &self,
         names: &mut RuleNames,
         origin: RuleOrigin,
-        module: Option<crate::RulesModule>,
+        module: Option<crate::definition::registration::RuleSource>,
     ) -> Result {
         let function = &self.invoke;
         function

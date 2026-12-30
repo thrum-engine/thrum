@@ -3,7 +3,9 @@ use std::time::Duration;
 use thrum_app::offscreen::Offscreen;
 use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
 
-use super::super::{LiveHost, content, reload::install_program, sprite_looks_tests::readback};
+use super::super::{
+    content, live::LiveHost, reload::install_program, sprite_looks_tests::readback,
+};
 use crate::{Edges, SoilAsset, game::assets::Assets, prelude::*};
 
 pub(super) type Outcome<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -431,8 +433,7 @@ pub(super) fn idle() -> Outcome {
         assert_eq!(host.last_submission(), prior);
         host.world()
             .input
-            .lock()
-            .expect("input")
+            .pending()
             .push(super::super::DeviceEvent::Key(Key::D, true));
         let frame = host.advance(step * 6)?;
         assert!(!frame.can_sleep(false));
@@ -472,7 +473,7 @@ pub(super) fn shader_slots() -> Outcome {
     next.shaders.insert("spare".to_owned(), text.to_owned());
     let mut link = crate::dev::Connection::new(thrum_link::Link::default());
     link.pending_shader = Some((17, next.shaders.clone()));
-    *host.host().source().game.borrow_mut().session.link_mut() = Some(Box::new(link));
+    *host.host().source().game.borrow_mut().tools.link_mut() = Some(Box::new(link));
     for _ in 0..10 {
         super::super::shaders::apply(host.host_mut());
         if host.host().source().assets.pending_shader.is_none() {
@@ -515,7 +516,7 @@ pub(super) fn rejected_assembly() -> Outcome {
         current.start_recording()?;
         let mut link = crate::dev::Connection::new(thrum_link::Link::default());
         link.pending_go = Some((23, 700));
-        *current.session.link_mut() = Some(Box::new(link));
+        *current.tools.link_mut() = Some(Box::new(link));
         let handoff = current.take_code_handoff()?;
         let (next, _) = content::start(&current, program(true), handoff)?;
         (
@@ -548,7 +549,7 @@ pub(super) fn rejected_assembly() -> Outcome {
         assert!(std::sync::Arc::ptr_eq(&definition, &current.definition));
         assert_eq!(
             current
-                .session
+                .tools
                 .link_mut()
                 .as_mut()
                 .expect("old connection")

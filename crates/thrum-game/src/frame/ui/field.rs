@@ -1,39 +1,10 @@
 //! Text a player writes: with a keyboard, with the system's own on a phone, and from a sheet of
 //! letters with a pad.
 
-use super::{Align, Edit, Interface, Size, Style, Ui, Works, value::Handle};
+use super::{Align, Edit, Handle, Interface, Size, Style, Ui, Works};
 use crate::Device;
 
-/// What a line takes as the way to its start and to its end, as a line editor's own keys give them.
-pub(crate) const START: char = '\u{1}';
-pub(crate) const END: char = '\u{5}';
-
-/// What a field shows.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Written {
-    pub(crate) text: String,
-    /// What it says while it is empty.
-    pub(crate) hint: String,
-    /// The most characters it takes.
-    pub(crate) most: usize,
-    /// Where the next letter goes, in characters, while the player writes in it.
-    pub(crate) caret: Option<usize>,
-}
-
-/// The field a player writes in, and where in it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Typing {
-    pub(crate) id: u64,
-    pub(crate) caret: usize,
-}
-
-/// The sheet of letters a pad writes with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Letters {
-    id: u64,
-    upper: bool,
-}
-
+use super::elements::{END, Letters, START, Typing, Written};
 impl Interface {
     /// Have the player write in this field from here on, at its end.
     pub(crate) fn write_in(&mut self, id: u64) {

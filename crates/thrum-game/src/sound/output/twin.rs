@@ -3,7 +3,12 @@
 
 use thrum_hearing::Fact;
 
-use super::{Answer, Backend, Ear, Echo, Heard, Mixer, Voice, kept::Kept};
+use super::{
+    backend::{Answer, Backend, Heard, Voice},
+    kept::Kept,
+    mixer::Mixer,
+};
+use crate::sound::{acoustics::Echo, place::Ear};
 
 /// The device's mix, whose answers count, and the kept one, which is told the same.
 pub(super) struct Twin {

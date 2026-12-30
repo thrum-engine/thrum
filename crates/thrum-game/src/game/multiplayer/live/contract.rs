@@ -17,24 +17,17 @@ use std::{
     time::Duration,
 };
 
-use thrum_network::session::HostState;
-
-use super::Listen;
+use super::super::shutdown::{Limits, Shutdown};
 use crate::{Error, Result};
 
 pub(super) const BIND: &str = "--thrum-host-bind";
 pub(super) const EMPTY: &str = "--thrum-host-empty-seconds";
 pub(super) const LONGEST: &str = "--thrum-host-longest-seconds";
 
-/// The contract allows five seconds from a stop to exit. A connected player normally closes on
-/// the stopped reason long before this, which ends the wait at once.
-const DRAIN: Duration = Duration::from_secs(4);
-
 /// The three values a match service's launcher gives a host.
 pub(super) struct LaunchContract {
     pub(super) bind: SocketAddr,
-    empty: Duration,
-    longest: Duration,
+    limits: Limits,
 }
 
 impl LaunchContract {
@@ -67,8 +60,10 @@ impl LaunchContract {
         };
         Ok(Some(Self {
             bind,
-            empty: seconds(EMPTY)?,
-            longest: seconds(LONGEST)?,
+            limits: Limits {
+                empty: seconds(EMPTY)?,
+                longest: seconds(LONGEST)?,
+            },
         }))
     }
 }
@@ -76,10 +71,8 @@ impl LaunchContract {
 /// Decides when a windowless match stops and its process exits: when somebody asks the process to end, and for a
 /// contract's host also by its input and clocks.
 pub(super) struct Watch {
-    contract: Option<LaunchContract>,
+    policy: Shutdown,
     input_closed: Arc<AtomicBool>,
-    empty_since: Option<Duration>,
-    stopped_at: Option<Duration>,
 }
 
 impl Watch {
@@ -96,48 +89,22 @@ impl Watch {
             });
         }
         Self {
-            contract,
+            policy: Shutdown::new(contract.map(|contract| contract.limits)),
             input_closed,
-            empty_since: None,
-            stopped_at: None,
         }
     }
 
     pub(super) const fn serves_a_contract(&self) -> bool {
-        self.contract.is_some()
+        self.policy.managed()
     }
 
-    /// Observe the host after an advance. True when the host has stopped its match and every
-    /// connected player has been told, or the stop's wait has passed: the process should exit.
-    pub(super) fn exit(&mut self, host: &mut Listen, elapsed: Duration) -> bool {
-        // The empty time is counted from the report. A seat is held by a connected player and
-        // by one away inside the grace.
-        if !host.ticket_announced || host.session.roster().occupied != 0 {
-            self.empty_since = None;
-        } else {
-            self.empty_since.get_or_insert(elapsed);
-        }
-        if self.stopped_at.is_none() {
-            let spent = self.contract.as_ref().is_some_and(|contract| {
-                elapsed >= contract.longest
-                    || self
-                        .empty_since
-                        .is_some_and(|since| elapsed.saturating_sub(since) >= contract.empty)
-            });
-            let stop = spent
-                || self.input_closed.load(Ordering::Relaxed)
-                || asked::to_end()
-                || matches!(host.session.state(), HostState::Ended(_));
-            if stop {
-                // Ends with SESSION's stopped reason, unless the match already ended.
-                host.session.stop();
-                self.stopped_at = Some(elapsed);
-            }
-        }
-        let Some(stopped_at) = self.stopped_at else {
-            return false;
-        };
-        host.links.is_empty() || elapsed.saturating_sub(stopped_at) >= DRAIN
+    pub(super) fn stop(&mut self, elapsed: Duration, empty: bool, ended: bool) -> bool {
+        let requested = self.input_closed.load(Ordering::Relaxed) || asked::to_end() || ended;
+        self.policy.stop(elapsed, empty, requested)
+    }
+
+    pub(super) fn drained(&self, elapsed: Duration, no_links: bool) -> bool {
+        self.policy.drained(elapsed, no_links)
     }
 }
 

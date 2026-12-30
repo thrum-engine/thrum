@@ -2,7 +2,7 @@
 use glam::{Quat, Vec3};
 use thrum_animation::{Body, Locomotion, Support, Tier};
 
-use super::{host::Place, stage::Stage};
+use super::stage::Stage;
 use crate::{Entity, Footstep, Layers, num, vec3};
 
 /// A foot that was off the ground for less than this did not leave it, in seconds.
@@ -36,11 +36,11 @@ impl Tread {
         &mut self,
         (body, rig, tier): (&Body, &Locomotion, Tier),
         stage: &Stage,
-        (place, layers): (&Place, Option<&Layers>),
+        (origin, support, layers): (Vec3, Support, Option<&Layers>),
         [falls, speed]: [f32; 2],
         (heading, whole, dt): (f32, bool, f32),
     ) {
-        self.fell = match place.support {
+        self.fell = match support {
             Support::Air => [falls.max(0.0), 0.0],
             _ => [self.fell[0], self.fell[1] + dt],
         };
@@ -51,7 +51,7 @@ impl Tread {
             let down = match tier {
                 Tier::Near => held.is_some(),
                 _ => {
-                    place.support == Support::Ground
+                    support == Support::Ground
                         && rig.set().contact(body.playing(), foot).down(body.phase())
                 }
             };
@@ -60,10 +60,10 @@ impl Tread {
                 continue;
             }
             let off = std::mem::take(&mut self.off[foot]);
-            if off < OFF || whole || place.support == Support::Held {
+            if off < OFF || whole || support == Support::Held {
                 continue;
             }
-            let at = held.unwrap_or(place.at);
+            let at = held.unwrap_or(origin);
             let (normal, under) = stage.under(layers, at);
             let fell = if self.fell[1] < LANDS {
                 self.fell[0]

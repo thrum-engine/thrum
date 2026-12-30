@@ -153,7 +153,7 @@ impl<'t, P: PhaseType> Phase<'t, P> {
             .and_then(|phase| names.phase_value(state.stage.scene, phase))
             .cloned();
         if scratch.current.is_none() {
-            return Err(super::check::no_phase(
+            return Err(crate::definition::scene::no_phase(
                 "a frame function",
                 "Phase",
                 crate::names::registered::<P>(),
@@ -332,7 +332,7 @@ impl<P> Default for PhaseRequests<P> {
 
 impl<P: PhaseType> PhaseRequests<P> {
     fn unknown(&self, phase: &P, call: &str) -> Error {
-        super::check::unknown_phase(phase, call, self.names.0.get(self.scene))
+        crate::definition::scene::unknown_phase(phase, call, self.names.0.get(self.scene))
     }
 }
 

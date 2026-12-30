@@ -6,7 +6,7 @@
 //! tables turn it into what draws that share. Their numbers were measured on the model, as the part
 //! of the sky above 3 degrees that hides what is behind it.
 
-use super::along;
+use super::moment::along;
 use crate::{Num, num};
 
 /// The kinds at which heaps become banks.
@@ -73,5 +73,5 @@ pub(super) fn coverage(kind: Num, share: Num) -> Num {
     let banked = along(&filled, part);
     // The first heaps show at a fifth, and there are many more of them at a half.
     let heaps = along(&[(0.0, 0.0), (0.05, 0.22), (0.42, 0.45), (1.0, 1.0)], part);
-    banked + (heaps - banked) * super::part(kind, HEAPS.float(), 1.0)
+    banked + (heaps - banked) * super::moment::part(kind, HEAPS.float(), 1.0)
 }

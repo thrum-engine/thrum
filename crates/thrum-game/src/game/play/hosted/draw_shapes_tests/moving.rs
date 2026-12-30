@@ -7,7 +7,7 @@ use thrum_app::offscreen::Offscreen;
 use thrum_render::capabilities::OpenedDevice;
 
 use super::{
-    super::{super::super::assets::Assets, LiveHost, sprite_looks_tests::readback},
+    super::{super::super::assets::Assets, live::LiveHost, sprite_looks_tests::readback},
     Image, Outcome,
 };
 use crate::{RulesModule, prelude::*};
@@ -189,7 +189,7 @@ fn lamp(host: &Host, flat: bool) -> Option<[f32; 2]> {
             .runtime()
             .handle(lamp.stable())
             .expect("a live lamp");
-        let showing = game.standing(&page).showing(alpha, Some(&looks));
+        let showing = game.standing(&page).showing(alpha, Some(&looks.poses));
         let stood = showing.shown::<Transform2d>(handle, lamp).expect("a place");
         let [x, y] = stood.pose.position;
         return (!stood.hidden).then_some([320.0 + x * 40.0, 180.0 - y * 40.0]);

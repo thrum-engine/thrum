@@ -148,8 +148,7 @@ impl MatchSettings {
         self.sent.pop_front()?.reply
     }
 
-    #[cfg(any(feature = "dev", thrum_play))]
-    pub(in crate::game) fn abandon(&mut self) -> impl Iterator<Item = u64> {
+    pub(super) fn abandon(&mut self) -> impl Iterator<Item = u64> {
         self.sent
             .drain(..)
             .filter_map(|sent| sent.reply)

@@ -1,10 +1,8 @@
 //! A rule reads the family and transforms at its entry boundary.
+mod argument;
 use crate::{
-    Entity, Error, Part, Result, Transform2d, Transform3d,
-    entity::family::Tree,
-    ids::LiveDirectory,
-    rule::params::{Param, ParameterList, ReadContext, ReadOnly},
-    runtime::Requests,
+    Entity, Error, Part, Transform2d, Transform3d, entity::family::Tree, ids::LiveDirectory,
+    run::requests::Requests,
 };
 use std::sync::{Arc, Mutex};
 use thrum_core::sim::{RuleColumn, RuleRows};
@@ -32,20 +30,6 @@ impl Default for FamilyRows {
 }
 
 impl FamilyRows {
-    pub(super) fn bind(&mut self, context: &ReadContext<'_>) {
-        self.bind_candidate(context.candidate, context.entities);
-    }
-
-    pub(super) fn bind_candidate(
-        &mut self,
-        candidate: &crate::runtime::Candidate,
-        entities: &LiveDirectory,
-    ) {
-        self.tree.clone_from(&candidate.state.hierarchy.tree);
-        self.requests.clone_from(&candidate.requests);
-        self.live = Some(Arc::clone(entities));
-    }
-
     pub(super) fn release_tree(&mut self) {
         self.tree = Arc::clone(&EMPTY_TREE);
     }
@@ -120,15 +104,6 @@ pub(super) struct FamilyTransforms {
 }
 
 impl FamilyTransforms {
-    pub(super) fn bind(context: &ReadContext<'_>) -> Self {
-        let loans = context.loans.expect("lending family transforms");
-        Self {
-            rows: loans.rows.expect("lending family row directory"),
-            two: loans.column(),
-            three: loans.column(),
-        }
-    }
-
     fn own2d(&self, rows: &FamilyRows, entity: Entity) -> Option<Transform2d> {
         entry(&self.two, self.physical(rows, entity)?)
     }
@@ -238,31 +213,3 @@ impl Family<'_> {
         self.1.world3d(self.0, entity)
     }
 }
-
-// SAFETY: The adapter lends only snapshots of the transforms and the hierarchy.
-#[expect(unsafe_code, reason = "read-only family parameter adapter")]
-unsafe impl Param for Family<'_> {
-    type State = FamilyRows;
-    type Item<'t> = Family<'t>;
-
-    fn describe(_: &str, list: &mut ParameterList) {
-        list.family();
-    }
-
-    fn read(_: &mut Self::State, _: &ReadContext<'_>) -> Result {
-        Ok(())
-    }
-
-    fn item<'t>(state: &'t mut Self::State, context: &ReadContext<'_>) -> Self::Item<'t> {
-        state.bind(context);
-        Family(state, FamilyTransforms::bind(context))
-    }
-
-    fn journal(state: &mut Self::State, _: &mut crate::rule::params::Context<'_, '_>) -> Result {
-        state.release_tree();
-        state.release_directory();
-        Ok(())
-    }
-}
-
-impl ReadOnly for Family<'_> {}

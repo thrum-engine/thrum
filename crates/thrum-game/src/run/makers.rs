@@ -149,14 +149,6 @@ impl Carried {
     }
 }
 
-impl crate::runtime::Candidate {
-    /// Say what made the things of a world that was read from an image.
-    pub(crate) fn give_makers(&self, state: &mut AuthorityState, made: &Carried) {
-        let mut pool = self.edit_pool.lock().expect("structural edit pool");
-        made.give(state, &mut pool.makers);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{GONE, Made, Makers};

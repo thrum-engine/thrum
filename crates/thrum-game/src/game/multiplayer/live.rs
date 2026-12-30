@@ -924,7 +924,17 @@ impl Game {
             }
             let host = running.serving();
             host.trace_divergences();
-            if watch.exit(host, started.elapsed()) {
+            let elapsed = started.elapsed();
+            let empty = host.ticket_announced && host.session.roster().occupied == 0;
+            let ended = matches!(
+                host.session.state(),
+                thrum_network::session::HostState::Ended(_)
+            );
+            if watch.stop(elapsed, empty, ended) {
+                // Keep SESSION's original reason if the match already ended.
+                host.session.stop();
+            }
+            if watch.drained(elapsed, host.links.is_empty()) {
                 return failed.map_or(Ok(()), Err);
             }
             std::thread::sleep(host.rest(micros(started.elapsed())));

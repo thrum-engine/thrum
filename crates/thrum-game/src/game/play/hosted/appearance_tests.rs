@@ -13,7 +13,7 @@ use thrum_render::{
 };
 
 #[cfg(target_os = "macos")]
-use super::{Assets, LiveHost, ScreenEdits};
+use super::{Assets, ScreenEdits, live::LiveHost};
 #[cfg(target_os = "macos")]
 use crate::prelude::*;
 

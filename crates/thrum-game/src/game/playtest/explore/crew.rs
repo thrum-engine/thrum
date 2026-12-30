@@ -17,15 +17,13 @@ use thrum_playtest::explore::{
 };
 
 use super::{
+    beat::{Beat, NO_ATTEMPT},
     hands::Habits,
-    player::{Beat, Flicker, Known, Look, Plan, Played, Player, Walked, Watching, Way, or_say},
-    sight::{LEVEL, Reading, spot},
+    player::{Flicker, Look, Plan, Played, Player, Walked, Watching, Way, or_say},
+    sight::{Known, LEVEL, Reading, spot},
     world::World,
 };
 use crate::{Error, Result};
-
-/// The number of an attempt that is no part of the search, such as a way that is played again.
-pub(super) const NO_ATTEMPT: u64 = u64::MAX;
 
 /// What everybody plays from. Nobody changes it while attempts are played, so what comes of them
 /// does not depend on how many there are at once.
@@ -278,9 +276,8 @@ pub(super) fn with_crew<T>(
                 thread::sleep(Duration::from_millis(50));
                 let now = began.elapsed();
                 for beat in beats {
-                    let since = beat.since.load(Ordering::Acquire);
-                    if since > 0 && now.saturating_sub(Duration::from_millis(since)) > most {
-                        say(&Said::Hung(beat.moment()));
+                    if let Some(moment) = beat.hung(now, most) {
+                        say(&Said::Hung(moment));
                         // Nothing else ends a thread that never comes back.
                         process::exit(0);
                     }
@@ -388,7 +385,7 @@ impl Player {
                 let (world, mut way) = nearest(table, node);
                 way.push(Stretch {
                     fresh: true,
-                    ..super::meet::resting(ticks)
+                    ..super::hands::resting(ticks)
                 });
                 let mut at = None;
                 let whole = self.try_out(world, &way, |player, game| {

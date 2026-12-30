@@ -11,7 +11,7 @@ use thrum_app::{
 
 use super::{
     Game,
-    hosted::{DeviceEvent, LiveHost, SharedInput, Source, World},
+    hosted::{DeviceEvent, SharedInput, Source, World, live::LiveHost},
 };
 use crate::{Error, Result};
 
@@ -279,8 +279,7 @@ impl MobileGame for SdkMobile {
 
     #[cfg(thrum_ui)]
     fn event(input: &mut Self::Input, event: thrum_ui::Event<KeyCode>, _now: Duration) {
-        let mut events = input.events.lock().expect("iOS interface input");
-        events.push(DeviceEvent::Interface(event));
+        input.events.push(DeviceEvent::Interface(event));
     }
 
     #[cfg(thrum_ui)]

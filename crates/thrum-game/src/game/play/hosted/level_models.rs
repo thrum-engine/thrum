@@ -24,7 +24,7 @@ use crate::{
 use super::{
     made::{For, Near, Shelf},
     meshes::{Mesh, vertex},
-    solids::{PARTS, parts},
+    pieces::{PARTS, parts},
     surfaces::{Covered, Stands},
 };
 

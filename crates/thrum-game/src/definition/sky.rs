@@ -308,7 +308,7 @@ impl Ground {
 
     /// What ground is made of until it is given a material.
     pub(crate) fn plain() -> Material {
-        Material::matte(Color::GREY)
+        Material::plain_ground()
     }
 
     /// Make the ground of a material, or of a colour for a matte one.
@@ -376,6 +376,24 @@ impl Ground {
 }
 
 #[cfg(not(thrum_flat))]
+impl Terrain {
+    /// Make this a scene's ground, solid on a layer.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// const GROUND: Layer = Layer::new("ground");
+    /// fn height(x: Num, z: Num) -> Num { (x + z) / 10 }
+    /// fn slope(scene: &mut Scene) {
+    ///     scene.ground(Terrain::shaped(256, 1, height).on(GROUND));
+    /// }
+    /// ```
+    #[must_use]
+    pub fn on(self, layer: impl Into<SolidLayer>) -> Ground {
+        Ground::from(self).on(layer)
+    }
+}
+
+#[cfg(not(thrum_flat))]
 impl From<Terrain> for Ground {
     fn from(land: Terrain) -> Self {
         Self {
@@ -390,6 +408,16 @@ impl From<Terrain> for Ground {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(thrum_flat))]
+    #[test]
+    fn terrain_and_flat_ground_share_the_default_material() {
+        let hill = Terrain::flat(8);
+        let layer = crate::Layer::new("rock").friction(0.35);
+        assert_eq!(Terrain::plain(), Material::matte(Color::GREY));
+        assert_eq!(Ground::plain(), Terrain::plain());
+        assert_eq!(hill.clone().on(layer), Ground::from(hill).on(layer));
+    }
 
     #[test]
     fn the_sun_stands_where_its_angles_say() {

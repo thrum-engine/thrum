@@ -67,14 +67,14 @@ fn the_players_own_pause_leaves_the_screen_running() {
 #[test]
 fn a_tool_chooses_how_large_the_pictures_of_a_game_with_no_window_are() {
     let (mut game, _tool, _) = attached();
-    let extent = |game: &TestGame| game.session.link().unwrap().offscreen_extent;
+    let extent = |game: &TestGame| game.tools.link().unwrap().offscreen_extent;
     let refused = game.size_pictures(Some([1920, 1080])).unwrap_err();
     assert!(
         refused.to_string().contains("Start it offscreen"),
         "{refused}"
     );
     assert_eq!(extent(&game), None, "a window keeps its size");
-    game.session.link_mut().as_mut().unwrap().offscreen_extent = Some([960, 540]);
+    game.tools.link_mut().as_mut().unwrap().offscreen_extent = Some([960, 540]);
     for never in [[0, 540], [960, 5000]] {
         assert!(game.size_pictures(Some(never)).is_err());
     }
@@ -88,18 +88,18 @@ fn a_tool_chooses_how_large_the_pictures_of_a_game_with_no_window_are() {
 #[cfg(target_os = "macos")]
 fn until_taken(game: &mut TestGame, step: u32) -> Vec<u64> {
     let asked = Some(7);
-    let link = game.session.link_mut().as_mut().unwrap();
+    let link = game.tools.link_mut().as_mut().unwrap();
     (link.picture, link.picture_steps) = (asked, step);
     let mut ticks = Vec::new();
     loop {
         // What the last frame learned is what this one is armed with.
-        let link = game.session.link().unwrap();
+        let link = game.tools.link().unwrap();
         let armed = asked.filter(|_| !ticks.is_empty() && !link.still_builds_up());
         game.cut_after_unseen_ticks().unwrap();
         game.run_picture_steps(armed).unwrap();
         display(game);
         ticks.push(game.session.world().tick());
-        let link = game.session.link_mut().as_mut().unwrap();
+        let link = game.tools.link_mut().as_mut().unwrap();
         link.settling = link.settling.saturating_sub(1);
         if armed.is_some() {
             link.picture = None;
@@ -120,7 +120,7 @@ fn a_picture_a_few_ticks_on_shows_each_and_one_after_a_jump_is_built_anew() {
         .unwrap();
     let tool = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     game.__dev_connect(tool.local_addr().unwrap()).unwrap();
-    game.session.link_mut().as_mut().unwrap().offscreen_extent = Some([320, 180]);
+    game.tools.link_mut().as_mut().unwrap().offscreen_extent = Some([320, 180]);
     game.dev_pause().unwrap();
     display(&mut game);
     let (from, cuts) = (
@@ -138,12 +138,12 @@ fn a_picture_a_few_ticks_on_shows_each_and_one_after_a_jump_is_built_anew() {
     // Asked again, it is there.
     assert!(until_taken(&mut game, 0).len() <= 2);
     // With the walkers' ways over it, six ticks are run first, because the last leaves the ways.
-    game.session.link_mut().as_mut().unwrap().always_shows.minds = true;
+    game.tools.link_mut().as_mut().unwrap().always_shows.minds = true;
     assert_eq!(until_taken(&mut game, 6), [from + 42; 8]);
     assert_eq!(game.screens.active().primary().view3d_cuts, cuts + 2);
     // One to compare with another starts from nothing though nothing moved, in a window too.
-    game.session.link_mut().as_mut().unwrap().offscreen_extent = None;
-    game.session.link_mut().as_mut().unwrap().fresh = true;
+    game.tools.link_mut().as_mut().unwrap().offscreen_extent = None;
+    game.tools.link_mut().as_mut().unwrap().fresh = true;
     assert_eq!(until_taken(&mut game, 1), [from + 43; 8]);
     assert_eq!(game.screens.active().primary().view3d_cuts, cuts + 3);
 }

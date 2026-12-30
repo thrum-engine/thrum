@@ -1,9 +1,9 @@
-//! Deterministic lightning strikes and sheet flashes driven by [`Weather`].
+//! Deterministic lightning strikes and sheet flashes driven by [`Weather`](crate::Weather).
 //!
 //! Strikes run on the world's air clock so replays, rewinds, saves, and multiplayer peers see the
 //! exact same bolts and flashes on the exact same ticks.
 
-use super::{Air, Weather, in_rate};
+use super::moment::{Moment, in_rate};
 use crate::{Data, Num, Seconds, Vec3, num, vec3};
 
 /// How long one strike flashes through its three return strokes, in seconds.
@@ -129,20 +129,20 @@ impl ActiveStrike {
         self
     }
 
-    pub(super) fn is_gone(&self, air: &Air) -> bool {
+    pub(super) fn is_gone(&self, air: Moment) -> bool {
         air.age >= self.started.saturating_add(u64::from(self.length))
     }
 
-    pub(super) fn just_struck(mut self, own: &Air, world: &Air) -> Option<Self> {
-        if self.started != own.age {
+    pub(super) fn just_struck(mut self, own: u64, world: u64) -> Option<Self> {
+        if self.started != own {
             return None;
         }
-        self.started = world.age;
+        self.started = world;
         Some(self)
     }
 
     /// Rapid 3-pulse return-stroke envelope on a single channel (`seed` stays constant).
-    pub(super) fn now(&self, air: &Air) -> LightningStrike {
+    pub(super) fn now(&self, air: Moment) -> LightningStrike {
         let elapsed = air.age.saturating_sub(self.started);
         let length = u64::from(self.length).max(1);
         let share = Num::ratio(elapsed.min(length), length).float();
@@ -158,22 +158,22 @@ impl ActiveStrike {
 }
 
 /// Advance active lightning and schedule deterministic strikes when electrical activity is active.
-pub(super) fn step(air: &mut Air, activity: Num) {
-    if air.strike.is_some_and(|strike| strike.is_gone(air)) {
-        air.strike = None;
+pub(super) fn step(air: Moment, active: &mut Option<ActiveStrike>, next: &mut u64, activity: Num) {
+    if active.is_some_and(|strike| strike.is_gone(air)) {
+        *active = None;
     }
     if activity <= Num::ZERO {
-        air.next_strike = 0;
+        *next = 0;
         return;
     }
     let rate = u64::from(air.rate.max(1));
-    if air.next_strike == 0 {
+    if *next == 0 {
         // First strike arrives shortly after storm electrical activity starts.
         let hash = mix_u64(air.age.wrapping_add(0x51a7_c0de));
         let delay_ms = 600 + (hash % 1400);
-        air.next_strike = air.age + (delay_ms * rate) / 1000;
+        *next = air.age + (delay_ms * rate) / 1000;
     }
-    if air.strike.is_none() && air.age >= air.next_strike {
+    if active.is_none() && air.age >= *next {
         let hash = mix_u64(
             air.age
                 .wrapping_mul(0x9e37_79b9_7f4a_7c15)
@@ -190,7 +190,7 @@ pub(super) fn step(air: &mut Air, activity: Num) {
         let length = Seconds::lit(STRIKE_SECONDS)
             .ticks(air.rate)
             .clamp(4, u64::from(u16::MAX));
-        air.strike = Some(ActiveStrike {
+        *active = Some(ActiveStrike {
             at: [x, z],
             started: air.age,
             length: u16::try_from(length).unwrap_or(22),
@@ -205,55 +205,33 @@ pub(super) fn step(air: &mut Air, activity: Num) {
             reason = "positive delay in milliseconds"
         )]
         let gap_ms = ((1800.0 + (h2 % 2600) as f32) * inv) as u64;
-        air.next_strike = air.age + (gap_ms * rate) / 1000;
+        *next = air.age + (gap_ms * rate) / 1000;
     }
 }
 
-impl Weather {
-    /// Trigger an immediate deterministic cloud-to-ground lightning strike at `at`.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// let mut weather = Weather::thunderstorm();
-    /// weather.strike_lightning(vec3(15, 0, -50));
-    /// assert!(weather.lightning_now().is_some());
-    /// ```
-    pub fn strike_lightning(&mut self, at: Vec3) {
+impl ActiveStrike {
+    pub(super) fn at(air: Moment, at: Vec3) -> Self {
         let length = Seconds::lit(STRIKE_SECONDS)
-            .ticks(self.air.rate)
+            .ticks(air.rate)
             .clamp(4, u64::from(u16::MAX));
         let hash = mix_u64(
-            self.air
-                .age
+            air.age
                 .wrapping_add(u64::from(at.x.to_i32().cast_unsigned()).wrapping_mul(131))
                 .wrapping_add(u64::from(at.z.to_i32().cast_unsigned()).wrapping_mul(977)),
         );
-        self.air.strike = Some(ActiveStrike {
+        Self {
             at: [at.x.round().to_i32(), at.z.round().to_i32()],
-            started: self.air.age,
+            started: air.age,
             length: u16::try_from(length).unwrap_or(22),
             seed: ((hash & 0xffff_ffff) as u32).max(1),
             is_ground: true,
-        });
-    }
-
-    /// The active lightning strike or sheet flash at this tick, if one is flashing.
-    ///
-    /// ```
-    /// use thrum::Weather;
-    /// assert!(Weather::fair().lightning_now().is_none());
-    /// ```
-    pub fn lightning_now(&self) -> Option<LightningStrike> {
-        self.air
-            .strike
-            .filter(|strike| !strike.is_gone(&self.air))
-            .map(|strike| strike.now(&self.air))
+        }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Weather;
 
     #[test]
     fn return_stroke_envelope_hits_three_distinct_peaks_and_cuts_cleanly() {

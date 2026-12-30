@@ -1,6 +1,7 @@
 //! What is solid, drawn over one picture: outlines in the scene of a 3D game, plates over the picture of a 2D
 //! one, and in both the names of the layers and a key to the colours.
 mod nearest;
+use nearest::vector;
 
 use std::{
     collections::{BTreeMap, hash_map::DefaultHasher},
@@ -186,7 +187,7 @@ impl Shown {
         }
         if let (Some(marks), Through::Deep { view, extent }) = (marks, through) {
             let things = solid.things.iter().chain(&solid.level);
-            let shapes = nearest::outlines(things, view, extent, marks);
+            let shapes = outlines(things, view, extent, marks);
             let level = self.level_of(game, view);
             let left_out = [shapes, level.left_out];
             marks.extend(&level.marks);
@@ -616,10 +617,6 @@ impl Brush<'_> {
     }
 }
 
-fn vector(at: Vector3) -> Vec3 {
-    Vec3::new(Num(at.x).float(), Num(at.y).float(), Num(at.z).float())
-}
-
 /// Draws shapes in a 3D scene as lines of one colour.
 struct Pen<'a> {
     marks: &'a mut Vec<OverlayMark>,
@@ -764,6 +761,31 @@ impl Pen<'_> {
             Shape::Deep(shape) => self.deep(*shape),
         }
     }
+}
+
+/// The most lines that colliders give one picture, which is what four thousand balls take.
+const OUTLINES: usize = 240_000;
+
+/// Outline what the picture has in sight. Returns how many of those things there was no room for, which are
+/// the farthest off.
+fn outlines<'t>(
+    things: impl Iterator<Item = &'t Thing>,
+    view: View,
+    extent: [f32; 2],
+    marks: &mut Vec<OverlayMark>,
+) -> usize {
+    let first = marks.len();
+    let mut left_out = 0;
+    for thing in nearest::seen(things, view, extent) {
+        if marks.len() - first < OUTLINES {
+            outline(thing, marks);
+        } else {
+            left_out += 1;
+        }
+    }
+    // What is nearest is drawn last, over the rest.
+    marks[first..].reverse();
+    left_out
 }
 
 fn outline(thing: &Thing, marks: &mut Vec<OverlayMark>) {

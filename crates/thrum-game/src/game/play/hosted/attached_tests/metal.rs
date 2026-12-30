@@ -5,7 +5,8 @@ use thrum_app::offscreen::Offscreen;
 use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
 
 use super::super::{
-    Assets, LiveHost,
+    Assets,
+    live::LiveHost,
     sprite_looks_tests::{cooked, readback},
 };
 use crate::{

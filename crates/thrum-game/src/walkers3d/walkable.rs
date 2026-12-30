@@ -10,7 +10,8 @@ use crate::{
     space3d::{from_point, point},
 };
 
-use super::{GroundWork, WalkersGround3d, Workers, ground::On};
+use super::ground::{GroundWork, On, WalkersGround3d, four};
+use crate::rule::workers::Workers;
 
 /// The ground walkers can walk on, for a rule that chooses places. In an `on_enter` rule after the
 /// one that builds the level, it makes the ground it is asked about. In play it knows what is made
@@ -75,8 +76,7 @@ impl Walkable3d<'_> {
     /// ```
     #[must_use]
     pub fn on(mut self, layers: impl Into<Layers>) -> Self {
-        let walker = super::Walker3d::new().on(layers);
-        self.on = Some(walker.on);
+        self.on = Some(four(&layers.into()).0);
         self
     }
 
@@ -188,7 +188,7 @@ unsafe impl Param for Walkable3d<'_> {
     }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
         let ground = context.candidate.state.resource::<WalkersGround3d>();
-        let ground = ground.ok_or_else(|| super::unstepped(context.name))?;
+        let ground = ground.ok_or_else(|| super::actor::unstepped(context.name))?;
         state.ground = Some(Mutex::new(
             context.candidate.derived.navigation.take(ground),
         ));

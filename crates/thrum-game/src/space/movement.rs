@@ -133,7 +133,10 @@ impl<'t> Move2d<'t> {
     #[cfg(feature = "dev")]
     #[track_caller]
     fn tell(&self, moved: &Moved2d) {
-        use crate::dev::seen::{Asked, Reach, asked};
+        use crate::{
+            fault::seen::asked,
+            observation::marks::{Asked, Reach},
+        };
         asked(|| {
             let (half, round) = self.body.geometry.core();
             let reach = Reach::Box((half + vec2(round, round)).f32());

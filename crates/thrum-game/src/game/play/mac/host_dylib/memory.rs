@@ -16,7 +16,7 @@ use std::{
     },
 };
 
-use super::{RTLD_NOW, dlopen, dlsym};
+use super::dyld::{RTLD_NOW, dlopen, dlsym};
 
 /// Why this library needs `dlopen`, in words for the reload reply.
 type Refusal = String;

@@ -2,7 +2,7 @@
 
 use thrum_playtest::explore::{Level, Never, Thing, clusters, missing};
 
-use super::player::Known;
+use super::sight::Known;
 use crate::{
     Collider2d, Collider3d, Layer, Layers, Num, Transform2d, Transform3d, Vec3, game::TestGame,
     num, vec2, vec3,

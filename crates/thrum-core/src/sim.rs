@@ -30,9 +30,7 @@ pub use clocked_world::{
     WorldUpdate,
 };
 pub use column_world::ImageDirectory;
-pub use column_world::{
-    ChangePoint, ChangedSlots, ChunkedVisit, EntityWriter, RegisteredWorldError,
-};
+pub use column_world::{ChunkedVisit, EntityWriter, RegisteredWorldError};
 pub use driven_world::{DrivenAdvance, DrivenWorld, DrivenWorldError, WorldDriver};
 pub use frame_threads::{FrameThread, before_frame_work};
 pub use history::{HistoryError, HistoryGame, RuntimeHistory};
@@ -41,11 +39,11 @@ pub use publication::{
     PublicationChanges, PublicationIndex, PublicationPage, PublicationStamp, PublishedColumn,
 };
 pub use runtime::{
-    ColumnRead, Crew, CrewPolicy, CrewSide, ExecutionMode, Executor, GameRuntime, LiveSlot,
-    PublicationMode, Read2, ReadPermit, RegisteredSystem, RuleBarrier, RuleColumn, RuleRows,
-    RuleSetIdentity, RuleStorage, RuntimeBlueprint, RuntimeCapture, RuntimeEndpoint, RuntimeError,
-    RuntimeUndo, StructuralPermit, SystemPermits, TickError, TickGame, WorldImageError, WorldRead,
-    WorldTxn, WritePermit, WriteRead2,
+    ChangePoint, ChangedSlots, ColumnRead, Crew, CrewPolicy, CrewSide, ExecutionMode, Executor,
+    GameRuntime, LiveSlot, PublicationMode, Read2, ReadPermit, RegisteredSystem, RuleBarrier,
+    RuleColumn, RuleRows, RuleSetIdentity, RuleStorage, RuntimeBlueprint, RuntimeCapture,
+    RuntimeEndpoint, RuntimeError, RuntimeUndo, StructuralPermit, SystemPermits, TickError,
+    TickGame, WorldImageError, WorldRead, WorldTxn, WritePermit, WriteRead2,
 };
 pub use schedule::{
     Access, AccessKey, AccessMode, ComponentKey, ComponentRegistry, ComponentSchemaId,

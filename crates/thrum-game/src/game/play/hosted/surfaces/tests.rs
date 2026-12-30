@@ -111,7 +111,7 @@ fn a_wall_has_its_pattern_near_and_its_mean_far_off() -> Result<(), Box<dyn std:
     use thrum_app::offscreen::Offscreen;
     use thrum_render::capabilities::DeviceRecipe;
 
-    use super::super::{LiveHost, sprite_looks_tests::readback};
+    use super::super::{live::LiveHost, sprite_looks_tests::readback};
     use crate::{Camera3d, Game, LevelMut3d, Look, Scene, Sky, Terrain};
 
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();

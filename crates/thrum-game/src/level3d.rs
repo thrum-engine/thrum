@@ -335,7 +335,7 @@ impl Recipe {
             .get(shorter - tail..new.len() - tail)
             .unwrap_or_default()
         {
-            level.next += 1;
+            level.next = level.next.checked_add(1)?;
             level.pieces.push(Piece {
                 id: LevelPiece(level.next),
                 solid: piece.solid.clone(),
@@ -1778,7 +1778,13 @@ impl Held {
 
 #[doc(hidden)]
 #[derive(Default)]
-pub(crate) struct Level3dEdits(Option<Recipe>, Vec<(LevelPiece, Num)>);
+struct Level3dEdits {
+    recipe: Option<Recipe>,
+    stages: Vec<(LevelPiece, Num)>,
+    /// Piece slots used by code, counted at most once in this rule. A linked file
+    /// keeps its own pieces when the rule clears the level.
+    coded: Option<usize>,
+}
 
 #[doc(hidden)]
 #[derive(Default)]
@@ -1814,15 +1820,34 @@ pub struct LevelMut3d<'t> {
 }
 
 impl LevelMut3d<'_> {
+    fn current(&self) -> &Recipe {
+        self.edits.recipe.as_ref().unwrap_or(self.prior)
+    }
+
+    fn coded(&mut self) -> usize {
+        if let Some(count) = self.edits.coded {
+            return count;
+        }
+        let count = self
+            .current()
+            .pieces
+            .iter()
+            .filter(|piece| piece.coded())
+            .count();
+        self.edits.coded = Some(count);
+        count
+    }
+
     fn recipe(&mut self) -> &mut Recipe {
-        self.edits.0.get_or_insert_with(|| self.prior.clone())
+        self.edits.recipe.get_or_insert_with(|| self.prior.clone())
     }
 
     /// Take another level's place, names and all.
     #[cfg(feature = "dev")]
     pub(crate) fn become_level(&mut self, level: Recipe) {
-        self.edits.1.clear();
-        *self.recipe() = level;
+        self.edits.stages.clear();
+        self.edits.recipe = Some(level);
+        self.edits.coded = None;
     }
 
     #[cfg_attr(feature = "dev", track_caller)]
@@ -1837,20 +1862,29 @@ impl LevelMut3d<'_> {
 
     #[cfg_attr(feature = "dev", track_caller)]
     fn push(&mut self, solid: Solid, feel: Feel) -> LevelPiece {
+        self.insert(solid, feel, false)
+    }
+
+    #[cfg_attr(feature = "dev", track_caller)]
+    fn insert(&mut self, solid: Solid, feel: Feel, replace: bool) -> LevelPiece {
         if let Some(why) = feel.fault() {
             self.refuse(refused_with("piece", why, Feel::FIX));
             return LevelPiece(0);
         }
-        let limit = self.limit;
-        let recipe = self.recipe();
-        if recipe.pieces.iter().filter(|piece| piece.coded()).count() >= limit {
+        let used = if replace { 0 } else { self.coded() };
+        if used >= self.limit {
             self.full("piece slots");
             return LevelPiece(0);
         }
-        let Some(next) = recipe.next.checked_add(1) else {
-            self.refuse(Error::invalid("level piece", "piece handles are exhausted"));
+        let Some(next) = self.current().next.checked_add(1) else {
+            self.refuse(exhausted());
             return LevelPiece(0);
         };
+        if replace {
+            self.clear();
+        }
+        self.edits.coded = Some(used + 1);
+        let recipe = self.recipe();
         recipe.next = next;
         let id = LevelPiece(next);
         let made = Origin::from(Made::here());
@@ -1936,7 +1970,8 @@ impl LevelMut3d<'_> {
     #[cfg_attr(feature = "dev", track_caller)]
     pub fn load(&mut self, terrain: &Terrain, layer: impl Into<SolidLayer>) -> LevelPiece {
         let prior = self.prior.next;
-        let laid = self.recipe().pieces.iter().find_map(|piece| {
+        let mut staged = self.edits.recipe.iter().flat_map(|recipe| &recipe.pieces);
+        let laid = staged.find_map(|piece| {
             Some(match &piece.solid {
                 _ if piece.id.0 <= prior => return None,
                 Solid::Water(_) => (
@@ -1965,9 +2000,8 @@ impl LevelMut3d<'_> {
             ));
             return LevelPiece(0);
         }
-        self.clear();
         let SolidLayer { layer, feel } = layer.into();
-        self.push(Solid::Terrain(terrain.clone(), layer), feel)
+        self.insert(Solid::Terrain(terrain.clone(), layer), feel, true)
     }
 
     /// Name a place. A mark can name several, and setting one where it already is does nothing.
@@ -1983,16 +2017,15 @@ impl LevelMut3d<'_> {
             self.refuse(refused("mark", format!("point: {point:?} is not a place")));
             return;
         }
-        let limit = self.limit;
-        let recipe = self.recipe();
+        let recipe = self.current();
         if recipe.marks.contains(&(mark, point)) {
             return;
         }
-        if recipe.marks.len() >= limit {
+        if recipe.marks.len() >= self.limit {
             self.full("mark slots");
             return;
         }
-        recipe.marks.push((mark, point));
+        self.recipe().marks.push((mark, point));
     }
 
     /// Remove a live piece once. The recipe slot is immediately reusable.
@@ -2002,12 +2035,21 @@ impl LevelMut3d<'_> {
     /// fn open(mut level: LevelMut3d, gate: LevelPiece) -> bool { level.remove(gate) }
     /// ```
     pub fn remove(&mut self, piece: LevelPiece) -> bool {
-        let recipe = self.recipe();
-        let Some(index) = recipe.pieces.iter().position(|entry| entry.id == piece) else {
+        let Some(index) = self
+            .current()
+            .pieces
+            .iter()
+            .position(|entry| entry.id == piece)
+        else {
             return false;
         };
-        recipe.pieces.remove(index);
-        self.edits.1.retain(|(id, _)| *id != piece);
+        let removed = self.recipe().pieces.remove(index);
+        if removed.coded()
+            && let Some(count) = &mut self.edits.coded
+        {
+            *count -= 1;
+        }
+        self.edits.stages.retain(|(id, _)| *id != piece);
         true
     }
 
@@ -2019,18 +2061,38 @@ impl LevelMut3d<'_> {
     /// fn empty(mut level: LevelMut3d) { level.clear(); }
     /// ```
     pub fn clear(&mut self) {
-        let recipe = self.recipe();
-        recipe.pieces.retain(|piece| !piece.coded());
-        recipe.marks.clear();
-        self.edits.1.clear();
+        if let Some(recipe) = &mut self.edits.recipe {
+            recipe.pieces.retain(|piece| !piece.coded());
+            recipe.marks.clear();
+        } else {
+            self.edits.recipe = Some(Recipe {
+                next: self.prior.next,
+                pieces: self
+                    .prior
+                    .pieces
+                    .iter()
+                    .filter(|piece| !piece.coded())
+                    .cloned()
+                    .collect(),
+                marks: Vec::new(),
+            });
+        }
+        self.edits.coded = Some(0);
+        self.edits.stages.clear();
     }
+}
+
+#[cfg_attr(feature = "dev", track_caller)]
+fn exhausted() -> Error {
+    Error::invalid("level piece", "piece handles are exhausted")
 }
 
 impl Level3dEditLoan {
     pub(crate) fn prepare(&mut self, tick: u64, executor: thrum_core::sim::Executor) {
         self.executor = executor;
-        self.edits.0 = None;
-        self.edits.1.clear();
+        self.edits.recipe = None;
+        self.edits.coded = None;
+        self.edits.stages.clear();
         self.tick = tick;
     }
 
@@ -2056,7 +2118,7 @@ impl Level3dEditLoan {
         cache: &mut Cache,
         notes: &noted::Notes,
     ) -> Result<Option<Held>> {
-        let Some(recipe) = self.edits.0.take() else {
+        let Some(recipe) = self.edits.recipe.take() else {
             return Ok(None);
         };
         if recipe == *before.recipe {
@@ -2096,7 +2158,7 @@ impl Level3dEditLoan {
     }
 
     pub(crate) fn apply_stages(&mut self, held: &mut Held) -> Result {
-        for (lake, stage) in self.edits.1.drain(..) {
+        for (lake, stage) in self.edits.stages.drain(..) {
             held.move_lake(lake, stage)?;
         }
         Ok(())

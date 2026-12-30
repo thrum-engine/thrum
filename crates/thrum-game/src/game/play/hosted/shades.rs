@@ -15,7 +15,7 @@ use thrum_render::{
     },
 };
 
-use super::solids::Solids;
+use super::{pieces::Layout, surfaces::glow};
 use crate::{Material, definition::shader::key};
 
 /// What a game may do to its own 3D pictures.
@@ -141,13 +141,18 @@ impl Shades {
 
     /// Give the picture that the game's frame functions just drew its clocks, its values, its grade and its
     /// marks.
-    pub(super) fn show(&self, game: crate::game::PublishedView<'_>, solids: &Solids) {
+    pub(super) fn show(&self, game: crate::game::PublishedView<'_>, layout: Layout) {
         let [time, scene_time] = game.presentation.eye().shader_clocks;
         if let Some(surfaces) = &self.surfaces {
             surfaces.shared.show(SurfacePicture {
                 time,
                 scene_time,
-                glow: super::solids::glow(game),
+                glow: glow(
+                    game.presentation
+                        .eye()
+                        .value::<crate::Sky>()
+                        .unwrap_or_default(),
+                ),
             });
             let names = surfaces.names.iter().map(|(name, _)| &**name);
             give(game, names, |shader, values| {
@@ -175,7 +180,7 @@ impl Shades {
             });
         }
         if let Some(marks) = &self.marks {
-            mark(marks, game, solids);
+            mark(marks, game, layout);
         }
     }
 
@@ -236,7 +241,7 @@ impl Shades {
 }
 
 /// Name the things that the picture's outlines go round.
-fn mark(marks: &Marks, game: crate::game::PublishedView<'_>, solids: &Solids) {
+fn mark(marks: &Marks, game: crate::game::PublishedView<'_>, layout: Layout) {
     let looks = game.presentation.eye().looks.borrow();
     let marked = looks.marked.iter().filter_map(|(entity, marked)| {
         let slot = game
@@ -257,7 +262,7 @@ fn mark(marks: &Marks, game: crate::game::PublishedView<'_>, solids: &Solids) {
             key: u64::from(slot),
             part: 0,
         };
-        let rows = solids.rows_of(slot).map(Thing::Instance);
+        let rows = layout.rows_of(slot).map(Thing::Instance);
         Some(rows.chain([copy]).map(move |thing| (mark, thing)))
     });
     marks.show(marked.flatten());

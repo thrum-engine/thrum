@@ -189,7 +189,7 @@ pub(super) fn finish_after_frame(
     let sway = screen
         .sway
         .go_on(steady, screen.seconds_f64, picture.dt, cut || picture.snap);
-    let models = &mut screen.looks.get_mut().models;
+    let models = &mut screen.looks.get_mut().poses.models;
     models.settle(Hand { view, sway }, screen.seconds_f64);
     if let Some(near) = models.near(view) {
         view.near = view.near.min(near);

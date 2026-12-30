@@ -165,10 +165,10 @@ fn one_slow_reader_does_not_pin_the_rest_of_a_writers_slots() {
         }
         assert_eq!(current.get::<Counter>().unwrap().0, i);
     }
-    assert!(writer.0[0].retired_count().unwrap() <= 4);
+    assert!(writer.retired_count(0).unwrap() <= 4);
     for (state, i) in held.iter().zip([1, 3, 5]) {
         assert_eq!(state.get::<Counter>().unwrap().0, i);
-        assert!(state.0[0].retired_count().is_none());
+        assert!(state.retired_count(0).is_none());
     }
 }
 
@@ -274,4 +274,40 @@ fn a_spatial_refusal_uses_the_candidates_existing_request_allocation() {
     assert_eq!(Arc::strong_count(&candidate.requests), 2);
     drop(refusals);
     assert_eq!(Arc::strong_count(&candidate.requests), 1);
+}
+
+#[test]
+#[cfg(feature = "multiplayer")]
+fn controller_reads_share_the_first_active_value_and_isolate_writes() {
+    use std::any::TypeId;
+    #[derive(crate::Resource)]
+    struct Score(u32);
+    #[derive(crate::Resource)]
+    struct Round(u32);
+    #[derive(crate::Resource)]
+    struct Other;
+    let mut confirmed = super::Resources::default();
+    confirmed.install(&Score(8), false);
+    confirmed.install(&Score(9), true);
+    confirmed.install(&Round(3), false);
+    let mut kinds = crate::definition::resources::Selection::default();
+    kinds.include(TypeId::of::<Score>());
+    kinds.include(TypeId::of::<Other>());
+    kinds.include(TypeId::of::<Score>());
+    let mut predicted = confirmed.project(&kinds);
+    let known = confirmed.get::<Score>().unwrap();
+    let carried = predicted.get::<Score>().unwrap();
+    assert_eq!(carried.0, known.0);
+    assert!(
+        std::ptr::eq(carried, known),
+        "projection copied a confirmed resource"
+    );
+    assert!(predicted.get::<Round>().is_none());
+    assert!(predicted.get::<Other>().is_none());
+    predicted.get_mut::<Score>().unwrap().0 = 27;
+    assert_eq!(confirmed.get::<Score>().unwrap().0, known.0);
+    predicted.remove_scene();
+    assert_eq!(predicted.get::<Score>().unwrap().0, 27);
+    confirmed.get_mut::<Score>().unwrap().0 = 42;
+    assert_eq!(predicted.get::<Score>().unwrap().0, 27);
 }

@@ -6,80 +6,28 @@
 
 use std::sync::Arc;
 
+use super::picked::{Lamp, Named, Names};
 use serde_json::{Value, json};
 use thrum_asset_gpu::COPIES;
-use thrum_core::sim::PublicationPage;
 use thrum_render::{
     error::RenderError,
     pick::{PickAsk, Picked, PickedThing, Thing},
     sprite::SpriteRow,
 };
 
-use super::{DeviceEvent, PointerEvent, Source, drawn3d, extraction, props, solids, wheels};
+use super::{Source, extraction, props, solids, wheels};
 use crate::{
     Entity, Model, Shape2d, Sprite, TestGame, Vec3,
     data::Stored,
     definition::model::Solid,
     dev::pointing::{Asker, By, Mark, Question},
-    ids::location::{Made, Origin},
+    ids::location::Origin,
     level3d::Drawn,
 };
+use thrum_render::drawn3d;
 
 /// The most lamps an answer names, the strongest first.
 const LAMPS: usize = 6;
-
-/// What one thing that a frame function drew is.
-#[derive(Clone, Debug)]
-struct Named {
-    kind: &'static str,
-    /// Which shape, of those that a frame function draws in 2D.
-    shape: Option<&'static str>,
-    asset: Option<String>,
-    /// The entity it was drawn on.
-    on: Option<Entity>,
-    made: Made,
-}
-
-impl Named {
-    fn plain(kind: &'static str) -> Self {
-        Self {
-            kind,
-            shape: None,
-            asset: None,
-            on: None,
-            made: Made::default(),
-        }
-    }
-}
-
-/// A light of the picture, in its own scene's units.
-struct Lamp {
-    entity: Option<Entity>,
-    made: Made,
-    at: [f32; 3],
-    /// How strong it is where it stands, for an order among them.
-    strength: f32,
-    reach: f32,
-}
-
-/// What a picture was drawn from, while a question about it is out.
-pub(super) struct Names {
-    assets: Arc<std::collections::BTreeMap<u128, String>>,
-    page: Arc<PublicationPage>,
-    level: Arc<crate::level3d::Recipe>,
-    tiles: Arc<crate::level::Recipe>,
-    /// The rows of a 2D picture that are drawn anew for every picture: how many, and what they are.
-    listed: Vec<(usize, Named)>,
-    bursts: Vec<Named>,
-    ribbons: Vec<Named>,
-    decals: Vec<Named>,
-    /// The interface's rows, in the same way.
-    #[cfg(thrum_ui)]
-    interface: Vec<(usize, super::interface::Painted)>,
-    lamps: Vec<Lamp>,
-    /// The middle of a 2D picture in the world, and its pixels to a unit.
-    view: Option<([f64; 2], f64)>,
-}
 
 impl Source {
     fn called(&self, label: Option<&str>, id: u128) -> Option<String> {
@@ -99,24 +47,6 @@ fn at_row<T>(runs: &[(usize, T)], row: u32) -> Option<&T> {
         row -= rows;
     }
     None
-}
-
-impl Names {
-    /// The rows of the interface that are the game's. After them come the marks that tools have in
-    /// the window, which a question looks through.
-    #[cfg(thrum_ui)]
-    fn interface_rows(&self) -> Option<u32> {
-        u32::try_from(self.interface.iter().map(|(rows, _)| rows).sum::<usize>()).ok()
-    }
-
-    #[cfg(not(thrum_ui))]
-    #[expect(
-        clippy::unused_self,
-        reason = "a game with an interface counts its rows"
-    )]
-    fn interface_rows(&self) -> Option<u32> {
-        None
-    }
 }
 
 impl Source {
@@ -293,7 +223,7 @@ impl Source {
     /// The question for the picture that was just drawn.
     pub(super) fn next_pick(&mut self) -> Option<PickAsk> {
         let mut game = self.game.borrow_mut();
-        let pointing = &mut game.session.link_mut().as_mut()?.pointing;
+        let pointing = &mut game.tools.link_mut().as_mut()?.pointing;
         let loading = self.assets.loading.as_ref();
         let mut ask = pointing.next(loading.is_none_or(|loading| !loading.borrow_mut().waits()))?;
         self.asked = self.names(&game);
@@ -309,7 +239,7 @@ impl Source {
     ) -> Option<Result<Picked, RenderError>> {
         let mut game = self.game.borrow_mut();
         let Some(question) = game
-            .session
+            .tools
             .link_mut()
             .as_mut()
             .and_then(|link| link.pointing.answered(id))
@@ -542,7 +472,7 @@ impl Source {
 
     fn rows_of(&self, slot: u32) -> Vec<Thing> {
         self.solids.as_deref().map_or_else(Vec::new, |solids| {
-            solids.rows_of(slot).map(Thing::Instance).collect()
+            solids.layout().rows_of(slot).map(Thing::Instance).collect()
         })
     }
 
@@ -577,7 +507,7 @@ impl Source {
             return paint;
         };
         let game = self.game.borrow_mut();
-        let Some(link) = game.session.link() else {
+        let Some(link) = game.tools.link() else {
             return paint;
         };
         let pointing = &link.pointing;
@@ -590,7 +520,7 @@ impl Source {
     /// Everything that is marked in the window, in the order of [`Self::place_marks`].
     pub(super) fn list_marks(&self) -> Vec<Thing> {
         let mut game = self.game.borrow_mut();
-        let Some(link) = game.session.link_mut() else {
+        let Some(link) = game.tools.link_mut() else {
             return Vec::new();
         };
         link.pointing.forget_words();
@@ -604,7 +534,7 @@ impl Source {
             mark.placed = true;
             things.extend(mark.things.iter().cloned());
         }
-        if let Some(link) = game.session.link_mut() {
+        if let Some(link) = game.tools.link_mut() {
             link.pointing.marks = marks;
         }
         things
@@ -612,7 +542,7 @@ impl Source {
 
     pub(super) fn place_marks(&mut self, boxes: &[Option<[f32; 4]>]) {
         let mut game = self.game.borrow_mut();
-        let Some(link) = game.session.link_mut() else {
+        let Some(link) = game.tools.link_mut() else {
             return;
         };
         let mut boxes = boxes.iter();
@@ -924,81 +854,10 @@ pub(in crate::game) fn label(told: &Value) -> String {
     label
 }
 
-/// Whether the person's pointer picks, and this event is its and not the game's.
-pub(super) fn takes(game: &mut TestGame, event: &DeviceEvent) -> bool {
-    let Some(link) = game.session.link_mut() else {
-        return false;
-    };
-    if link.pointing.on().is_none() {
-        return false;
-    }
-    match event {
-        DeviceEvent::Pointer(PointerEvent::Position(at)) => {
-            link.pointing.moved(pixel(at.map(f64::from)));
-        }
-        DeviceEvent::Pointer(PointerEvent::Button(0, true)) => link.pointing.pressed(),
-        DeviceEvent::Pointer(PointerEvent::Motion(_)) => {}
-        // A button that was down when the pointing began is let go in the game.
-        DeviceEvent::Pointer(PointerEvent::Button(_, down)) => return *down,
-        DeviceEvent::Key(crate::Key::Escape, down) => {
-            if *down {
-                game.point(None);
-            }
-        }
-        #[cfg(thrum_ui)]
-        DeviceEvent::Interface(event) => return takes_interface(game, event),
-        _ => return false,
-    }
-    true
-}
-
-#[cfg(thrum_ui)]
-fn takes_interface(game: &mut TestGame, event: &thrum_ui::Event<thrum_app::KeyCode>) -> bool {
-    use thrum_ui::{Contact, Event};
-    let link = game
-        .session
-        .link_mut()
-        .as_mut()
-        .expect("a tool is attached");
-    match event {
-        Event::Hover(at) | Event::Move(_, at) => link.pointing.moved(pixel(*at)),
-        Event::Press {
-            contact: Contact::Pointer(0) | Contact::Touch(_),
-            position,
-            ..
-        } => {
-            if let Some(at) = position {
-                link.pointing.moved(pixel(*at));
-            }
-            link.pointing.pressed();
-        }
-        Event::Press {
-            contact: Contact::Pointer(_),
-            ..
-        }
-        | Event::Scroll(..) => {}
-        Event::Press {
-            contact: Contact::Key(thrum_app::KeyCode::Escape),
-            ..
-        } => game.point(None),
-        _ => return false,
-    }
-    true
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "a pointer's place, held to the picture's first pixel"
-)]
-fn pixel(at: [f64; 2]) -> [u32; 2] {
-    at.map(|axis| axis.max(0.0) as u32)
-}
-
 impl TestGame {
     /// Give an answer to whoever asked.
     fn pointed(&mut self, question: &Question, told: crate::Result<(Value, Option<Mark>)>) {
-        let Some(link) = self.session.link_mut() else {
+        let Some(link) = self.tools.link_mut() else {
             return;
         };
         let pixel = question.ask.pixel;

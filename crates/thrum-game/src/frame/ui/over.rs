@@ -7,8 +7,8 @@
 use crate::{Entity, Spot3d, Vec2, Vec3};
 
 use super::{
-    BoxView, Group, Panel, Place, Ui, key_id,
-    nest::{At, sound},
+    Group, Panel, Place, Ui, key_id,
+    nest::{At, BoxView, sound},
 };
 
 /// What something is shown over: an [`Entity`], a [`Spot3d`], a [`Vec3`] or `[f32; 3]` of a 3D scene,
@@ -21,13 +21,7 @@ use super::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Anchor(pub(crate) Thing);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Thing {
-    Entity(Entity),
-    Spot(Spot3d),
-    Flat([f32; 2]),
-}
-
+use super::{Over, Seen, Thing};
 impl From<Entity> for Anchor {
     fn from(entity: Entity) -> Self {
         Self(Thing::Entity(entity))
@@ -62,32 +56,6 @@ impl From<[f32; 2]> for Anchor {
     fn from(place: [f32; 2]) -> Self {
         Self(Thing::Flat(place))
     }
-}
-
-/// Where a group stands in the world, and what it asks of the way there.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Over {
-    pub(crate) thing: Thing,
-    /// How much higher than it would, in the world's units.
-    pub(crate) raised: f32,
-    /// Whether a wall between it and the eye hides it.
-    pub(crate) walls: bool,
-    /// How far from the eye it can still be read.
-    pub(crate) within: Option<f32>,
-    /// Whether it waits at the edge of the screen while its thing is off it.
-    pub(crate) kept: bool,
-    /// Where this picture has it.
-    pub(crate) seen: Seen,
-}
-
-/// Where one picture has a thing.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Seen {
-    /// Across and down, as shares of the picture.
-    pub(crate) at: [f32; 2],
-    /// How far away it is, to draw a nearer one over a farther one.
-    pub(crate) depth: f32,
-    pub(crate) alpha: f32,
 }
 
 /// Something over a thing in the world, which may say when it shows.

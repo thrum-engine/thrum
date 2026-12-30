@@ -81,8 +81,8 @@ pub(crate) struct Exclusive {
     pub(crate) id: TypeId,
     pub(crate) name: &'static str,
     pub(crate) write: bool,
-    /// Whether a scene without it is refused. An optional parameter goes without.
-    pub(crate) needed: bool,
+    /// The remedy if the scene lacks a provider. Only a required resource has one.
+    pub(crate) required: Option<&'static str>,
     pub(crate) column: Option<Column>,
     /// The value a rule of the SDK's own brings for this resource, if any.
     pub(crate) provided: fn() -> Option<crate::data::value::ValueRef>,
@@ -143,7 +143,27 @@ pub(crate) struct Signature(
     pub(crate) Vec<crate::data::image::ValueReader>,
 );
 
+pub(crate) fn character_only(name: &str) -> Error {
+    Error::refused(
+        "T0235",
+        name,
+        "this parameter needs a player character",
+        "Use it on a scene.players().control(..) or spawn(..) line.",
+    )
+}
+
+// Access is part of the compiled signature. The values used to stage these
+// writes belong to a particular rule invocation and never enter its type keys.
+pub(crate) struct EntityWrites;
+pub(crate) struct LevelWrites;
+#[cfg(not(thrum_flat))]
+pub(crate) struct Level3dWrites;
+
 impl Signature {
+    pub(crate) fn edits_entities(&self) -> bool {
+        self.has_writer::<EntityWrites>()
+    }
+
     fn has_writer<T: 'static>(&self) -> bool {
         self.0.iter().any(|parameter| {
             matches!(parameter, Parameter::Exclusive(_, access) if access.id == TypeId::of::<T>())
@@ -155,12 +175,12 @@ impl Signature {
     }
 
     pub(crate) fn edits_level2d(&self) -> bool {
-        self.has_writer::<crate::level::LevelEdits>()
+        self.has_writer::<LevelWrites>()
     }
 
     #[cfg(not(thrum_flat))]
     pub(crate) fn edits_level3d(&self) -> bool {
-        self.has_writer::<crate::level3d::Level3dEdits>()
+        self.has_writer::<Level3dWrites>()
     }
 
     pub(crate) fn random_parameter(&self) -> Option<&str> {
@@ -198,7 +218,7 @@ impl Signature {
         self.0
             .iter()
             .any(|parameter| matches!(parameter, Parameter::Family))
-            || crate::run::edits::contains_entities(self)
+            || self.edits_entities()
     }
 
     pub(crate) fn reads_space(&self) -> bool {
@@ -222,7 +242,7 @@ impl Signature {
             .iter()
             .any(|parameter| matches!(parameter, Parameter::Query(..) | Parameter::Family))
             || self.edits_level2d()
-            || crate::run::edits::contains_entities(self)
+            || self.edits_entities()
             || self.mutates_roster()
     }
 
@@ -249,7 +269,7 @@ impl Signature {
         &self,
         rule: &str,
         resources: &[TypeId],
-        scene: Option<&crate::scene::SceneNames>,
+        scene: Option<&crate::definition::scene::SceneNames>,
     ) -> Result {
         let scene_value = scene.map(|scene| scene.id);
         for (index, param) in self.0.iter().enumerate() {
@@ -267,8 +287,7 @@ impl Signature {
                     }
                 }
                 Parameter::Exclusive(name, access) => {
-                    if access.kind == Kind::Resource
-                        && access.needed
+                    if let Some(remedy) = access.required
                         && !(resources.contains(&access.id)
                             || !access.write && scene_value == Some(access.id))
                     {
@@ -276,7 +295,7 @@ impl Signature {
                             "T0201",
                             format!("{rule}, {name}"),
                             format!("resource {} has no provider", access.name),
-                            super::params::provide_hint(access.id),
+                            remedy,
                         ));
                     }
                     for other in &self.0[..index] {
@@ -297,7 +316,7 @@ impl Signature {
                 Parameter::Phase(name, kind, phase) => {
                     let runs = scene.and_then(|scene| scene.phase_values.first());
                     if runs.is_none_or(|first| first.id() != *kind) {
-                        return Err(crate::scene::check::no_phase(rule, name, phase));
+                        return Err(crate::definition::scene::no_phase(rule, name, phase));
                     }
                 }
                 Parameter::Character(name, column, write) => {
@@ -472,10 +491,7 @@ impl Signature {
                         "Register this function in Tileset::spawns.",
                     ));
                 }
-                return Err(super::params::character_only(&format!(
-                    "{rule}, {}",
-                    parameter.name()
-                )));
+                return Err(character_only(&format!("{rule}, {}", parameter.name())));
             }
         }
         Ok(())

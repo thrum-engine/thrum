@@ -9,7 +9,7 @@ use crate::{
     space::path::Writer,
 };
 
-use super::access::{Bindings, Exclusive, Kind, Loans, Parameter, Signature};
+use super::access::{Bindings, Exclusive, Kind, Loans, Parameter, Signature, character_only};
 
 /// The parameter declarations collected by the SDK for a rule.
 /// ```
@@ -50,7 +50,7 @@ impl ParameterList {
     fn optional_resource<T: Data>(&mut self, name: &str, write: bool) {
         self.resource::<T>(name, write);
         if let Some(Parameter::Exclusive(_, access)) = self.0.0.last_mut() {
-            (access.needed, access.provided) = (false, || None);
+            (access.required, access.provided) = (None, || None);
         }
     }
 
@@ -62,7 +62,7 @@ impl ParameterList {
                 id: TypeId::of::<T>(),
                 name: crate::names::registered::<T>(),
                 write,
-                needed: true,
+                required: Some(provide_hint(TypeId::of::<T>())),
                 column: None,
                 provided: || {
                     T::provided()
@@ -106,7 +106,7 @@ impl ParameterList {
                 id: TypeId::of::<T>(),
                 name: crate::names::registered::<T>(),
                 write: true,
-                needed: true,
+                required: None,
                 column: None,
                 provided: || None,
             },
@@ -126,7 +126,7 @@ pub struct ReadContext<'a> {
     pub(crate) world: Option<&'a WorldRead<'a>>,
     pub(crate) loans: Option<&'a Loans>,
     #[cfg(feature = "multiplayer")]
-    pub(crate) controller: Option<&'a crate::game::multiplayer::prediction::Columns>,
+    pub(crate) controller: Option<&'a crate::definition::column::controller::Columns>,
     #[cfg(feature = "multiplayer")]
     pub(crate) controller_resources: Option<&'a crate::runtime::Resources>,
     pub(crate) columns: &'a [super::access::Column],
@@ -202,15 +202,6 @@ impl ReadContext<'_> {
     }
 }
 
-pub(crate) fn character_only(name: &str) -> Error {
-    Error::refused(
-        "T0235",
-        name,
-        "this parameter needs a player character",
-        "Use it on a scene.players().control(..) or spawn(..) line.",
-    )
-}
-
 /// The view used to submit a rule's changes.
 /// ```
 /// use thrum::{Tick, __derive::{Context, Param}};
@@ -222,7 +213,7 @@ pub(crate) fn character_only(name: &str) -> Error {
 pub struct Context<'a, 'w> {
     pub(crate) world: Option<&'a mut WorldTxn<'w>>,
     #[cfg(feature = "multiplayer")]
-    pub(crate) controller: Option<&'a mut crate::game::multiplayer::prediction::Columns>,
+    pub(crate) controller: Option<&'a mut crate::definition::column::controller::Columns>,
     #[cfg(feature = "multiplayer")]
     pub(crate) controller_resources: Option<&'a crate::runtime::Resources>,
     pub(crate) bindings: &'a Bindings,
@@ -230,6 +221,18 @@ pub struct Context<'a, 'w> {
     pub(crate) columns: &'a [super::access::Column],
     pub(crate) changes: &'a mut crate::run::edits::Changes,
     pub(crate) name: &'a str,
+}
+
+impl Context<'_, '_> {
+    /// Lend the shape journal only the rule's input rows and their bindings.
+    pub(crate) fn note_written<'a, T: Data>(
+        &mut self,
+        rows: impl Iterator<Item = (Entity, thrum_core::Handle, &'a T)>,
+    ) {
+        self.candidate
+            .shapes
+            .note_written(self.name, self.world.as_deref(), self.bindings, rows);
+    }
 }
 
 /// Implements one parameter or a struct of parameters accepted by a rule.
@@ -477,7 +480,7 @@ unsafe impl<T: ControlEdit> Param for &mut T {
             return Ok(());
         }
         let handle = handle.expect("live character");
-        crate::physics::note_written(context, std::iter::once((entity, handle, &value)));
+        context.note_written(std::iter::once((entity, handle, &value)));
         let permit = context.bindings.write::<T::Value>();
         // SAFETY: The registered control projection exclusively owns this character
         // row, and all references to the world from the rule have ended.
@@ -607,7 +610,7 @@ impl<T: crate::Resource> std::ops::DerefMut for ResMut<'_, T> {
 }
 
 /// How to give a scene the resource that a rule names.
-pub(crate) fn provide_hint(kind: TypeId) -> &'static str {
+fn provide_hint(kind: TypeId) -> &'static str {
     if kind == TypeId::of::<crate::Weather>() {
         return "Give the scene weather: scene.weather(Weather::fair()).";
     }

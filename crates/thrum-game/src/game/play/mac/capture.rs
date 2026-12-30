@@ -13,7 +13,10 @@ use thrum_render::capabilities::OpenedDevice;
 use crate::Key;
 
 use super::super::hosted::{DeviceEvent, ScreenEdits};
-use super::{LiveHost, settle, wait_frames};
+use super::{
+    LiveHost,
+    output::{settle, wait_frames},
+};
 use plan::{CapturePlan, Cue};
 
 #[cfg(all(test, feature = "dev", feature = "sound"))]
@@ -33,7 +36,7 @@ impl CapturePlan {
         let mut discard = false;
         let [from, to] = span.map(|at| at.as_secs_f64());
         for (event, mut said) in self.between(from, to) {
-            arm.lock().expect("capture input").push(event);
+            arm.push(event);
             said["frame"] = frame.into();
             inputs.push(said);
         }
@@ -42,15 +45,11 @@ impl CapturePlan {
                 Cue::Key(name, down) => {
                     let code =
                         Key::named(name).ok_or_else(|| format!("unknown capture key {name}"))?;
-                    arm.lock()
-                        .expect("capture input")
-                        .push(DeviceEvent::Key(code, *down));
+                    arm.push(DeviceEvent::Key(code, *down));
                     inputs.push(serde_json::json!({"frame":frame,"key":name,"down":down}));
                 }
                 Cue::Rewind(ticks) => {
-                    arm.lock()
-                        .expect("capture input")
-                        .push(DeviceEvent::Rewind(*ticks));
+                    arm.push(DeviceEvent::Rewind(*ticks));
                     inputs.push(serde_json::json!({"frame":frame,"rewind":ticks}));
                 }
                 Cue::Edit {
@@ -271,9 +270,7 @@ pub(super) fn hear(
         let wants = plan.uses_mouse() && unseen.world().wants_pointer();
         if wants != held {
             held = wants;
-            arm.lock()
-                .expect("capture input")
-                .push(DeviceEvent::Pointer(PointerEvent::Captured(held)));
+            arm.push(DeviceEvent::Pointer(PointerEvent::Captured(held)));
         }
         plan.apply(frame, [before, now], &arm, &mut said)?;
         said.clear();
@@ -354,9 +351,7 @@ pub(super) fn record(hosted: LiveHost, film: Film<'_>) -> Result<(), Failure> {
         let wants = plan.uses_mouse() && offscreen.host().world().wants_pointer();
         if wants != held {
             held = wants;
-            arm.lock()
-                .expect("capture input")
-                .push(DeviceEvent::Pointer(PointerEvent::Captured(held)));
+            arm.push(DeviceEvent::Pointer(PointerEvent::Captured(held)));
         }
         let discard = plan.apply(frame, [shown, now], &arm, &mut inputs)?;
         shown = now;
@@ -495,7 +490,7 @@ impl<'a> Pictures<'a> {
     fn finish(self) -> Result<Vec<serde_json::Value>, Failure> {
         self.writer.finish()?;
         if let (Keep::Last(file), Some((extent, pixels))) = (self.keep, self.last) {
-            super::write_picture(file, &encode_png(extent, &pixels)?)?;
+            super::output::write_picture(file, &encode_png(extent, &pixels)?)?;
         }
         Ok(self.rows)
     }

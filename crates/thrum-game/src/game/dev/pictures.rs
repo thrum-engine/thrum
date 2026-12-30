@@ -13,7 +13,7 @@ impl TestGame {
     /// Take a picture once those before it are taken. False when nothing here can.
     pub(super) fn ask_picture(&mut self, asked: PictureAsk) -> bool {
         let hosted = self.session.services().hosted;
-        let link = self.session.link_mut().as_mut().filter(|_| hosted);
+        let link = self.tools.link_mut().as_mut().filter(|_| hosted);
         let Some(link) = link.filter(|link| link.pictures.len() < MOST) else {
             return false;
         };
@@ -28,7 +28,7 @@ impl TestGame {
             let free = link.picture.is_none();
             free.then(|| link.pictures.pop_front()).flatten()
         };
-        while let Some(asked) = self.session.link_mut().as_deref_mut().and_then(next) {
+        while let Some(asked) = self.tools.link_mut().as_deref_mut().and_then(next) {
             let ready = self.check_picture_steps(asked.step);
             let ready = ready.and_then(|()| self.check_layers(asked.show));
             let ready = ready.and_then(|()| self.size_pictures(asked.size));
@@ -36,7 +36,7 @@ impl TestGame {
                 self.start_bodies();
             }
             let tick = self.session.world().tick();
-            let link = self.session.link_mut().as_mut().expect("attached tool");
+            let link = self.tools.link_mut().as_mut().expect("attached tool");
             if let Err(error) = ready {
                 link.send(&refusal(asked.id, tick, &error));
                 continue;
@@ -94,10 +94,10 @@ mod tests {
         };
         assert!(game.ask_picture(refused) && game.ask_picture(asked(4)));
         for id in [1, 2, 4] {
-            assert_eq!(game.session.link().unwrap().picture, Some(id));
+            assert_eq!(game.tools.link().unwrap().picture, Some(id));
             game.publish_dev_picture(id, Ok(json!({"newer_tick": 0})));
         }
-        assert_eq!(game.session.link().unwrap().picture, None);
+        assert_eq!(game.tools.link().unwrap().picture, None);
         let all = (0..200).filter(|&id| game.ask_picture(asked(id))).count();
         assert_eq!(all, MOST + 1);
     }

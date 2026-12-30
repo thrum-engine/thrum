@@ -296,7 +296,7 @@ fn events(scenes: &[&(SceneNames, Definition)], used: &Used, notes: &mut Vec<Str
             let mut here = Used::default();
             here.scene(scene);
             if let Some((name, reader)) = here.heard.get(&contact)
-                && !scene.calls(crate::physics::step_for(settings))
+                && !scene.calls(crate::definition::steps::step_for(settings))
             {
                 notes.push(format!(
                     "{reader} reads {}, and {} never moves bodies, so there are none. Add {module}::step to scene.rules(..).",

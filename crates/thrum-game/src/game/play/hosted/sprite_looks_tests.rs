@@ -18,7 +18,7 @@ use thrum_render::{
 };
 
 #[cfg(target_os = "macos")]
-use super::{Assets, LiveHost, Stored};
+use super::{Assets, Stored, live::LiveHost};
 #[cfg(target_os = "macos")]
 use crate::Transform2d;
 

@@ -13,7 +13,10 @@ use crate::{
 };
 
 #[cfg(feature = "dev")]
-use crate::dev::seen::{self, Asked, Met, Reach};
+use crate::{
+    fault::seen,
+    observation::marks::{Asked, Met, Reach},
+};
 
 use super::{
     Space3d,

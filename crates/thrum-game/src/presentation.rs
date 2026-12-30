@@ -13,8 +13,8 @@ use crate::{
 use std::sync::Arc;
 #[cfg(not(thrum_flat))]
 mod cast;
-mod driver;
-pub(crate) use driver::{FrameDriver, finish_sound};
+pub(crate) mod driver;
+mod leaving;
 
 /// Two live endpoints and one reverse identity index for every local viewer.
 pub(crate) struct PublishedPair {
@@ -23,6 +23,25 @@ pub(crate) struct PublishedPair {
     slots: thrum_core::sim::PublicationIndex,
     #[cfg(not(thrum_flat))]
     cast: cast::Cast,
+}
+
+#[cfg(all(
+    feature = "dev",
+    thrum_ui,
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+impl Presentation {
+    pub(crate) fn trace(&self) -> Option<&crate::game::screen::trace::Screen> {
+        self.trace.as_deref()
+    }
+
+    pub(crate) fn put_trace(&mut self, screen: Box<crate::game::screen::trace::Screen>) {
+        self.trace = Some(screen);
+    }
+
+    pub(crate) fn take_trace(&mut self) -> Option<Box<crate::game::screen::trace::Screen>> {
+        self.trace.take()
+    }
 }
 
 impl Presentation {
@@ -56,6 +75,12 @@ impl PublishedPair {
 
 /// The sights, sounds and feedback of one display. A redraw cannot advance the world.
 pub(crate) struct Presentation {
+    #[cfg(all(
+        feature = "dev",
+        thrum_ui,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    trace: Option<Box<crate::game::screen::trace::Screen>>,
     #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
     lent_picture: bool,
     /// Screen selected by the renderer while sampling one display.
@@ -149,7 +174,7 @@ impl Presentation {
                 let mut screen = ViewerScreen::default();
                 screen.player = Some(player);
                 for setting in &self.local_settings {
-                    setting.install(&mut screen);
+                    screen.install_option(*setting);
                 }
                 prepare(
                     &mut screen,
@@ -306,6 +331,12 @@ impl Presentation {
         Self {
             #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
             lent_picture: false,
+            #[cfg(all(
+                feature = "dev",
+                thrum_ui,
+                any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+            ))]
+            trace: None,
             #[cfg(thrum_play)]
             eye_index: 0,
             published,
@@ -354,6 +385,24 @@ impl Presentation {
     pub(crate) fn events_mut(&mut self) -> Option<&mut EventRing> {
         self.frames_events.as_mut()
     }
+    /// Replacing the branch discards the old event counts. Each reader
+    /// starts after the replacement tick, including readers in other scenes.
+    #[cfg(any(
+        feature = "multiplayer",
+        all(feature = "dev", not(target_arch = "wasm32"))
+    ))]
+    pub(crate) fn reset_events(&mut self, tick: u64, frames: &crate::frame::FrameTable) {
+        let Some(events) = self.events_mut() else {
+            return;
+        };
+        *events = EventRing::default();
+        let baseline = events.counts_through(None);
+        let primary = self.primary_mut();
+        for callback in frames.iter().flatten() {
+            callback.rewind(primary, tick, &baseline, true);
+        }
+    }
+
     pub(crate) fn effects(
         &self,
     ) -> &std::collections::BTreeMap<u128, thrum_schema::effect::EffectSpec> {
@@ -429,7 +478,7 @@ impl Presentation {
             .any(|local| local.kind == particles_setting.kind)
         {
             self.local_settings.push(particles_setting);
-            particles_setting.install(&mut self.viewers[0]);
+            self.viewers[0].install_option(particles_setting);
         }
     }
 }
@@ -493,9 +542,18 @@ impl Presentation {
             &mut self.viewers,
         )
     }
+    pub(crate) fn describe_settings(&self, panel: &mut crate::settings::Panel) -> crate::Result {
+        for setting in self.local_settings() {
+            panel.register(crate::settings::Owner::Local(*setting), |panel| {
+                setting.declare(self.primary().setting(setting.kind).as_ref(), panel)
+            })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn install_local_settings(&mut self) {
         for setting in &self.local_settings {
-            setting.install(&mut self.viewers[0]);
+            self.viewers[0].install_option(*setting);
         }
     }
     pub(crate) fn record_events(&mut self) -> Option<(&mut EventRing, &mut [ViewerScreen])> {

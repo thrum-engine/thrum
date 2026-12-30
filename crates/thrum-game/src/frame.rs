@@ -5,6 +5,7 @@ pub(crate) mod cloth;
 mod commands;
 mod controls;
 pub(crate) mod draw3d;
+pub(crate) mod dressing;
 pub(crate) mod events;
 pub(crate) mod figure;
 pub(crate) mod held;
@@ -18,12 +19,15 @@ pub(crate) mod model;
 pub(crate) mod outline;
 pub(crate) mod pad;
 pub(crate) mod particle;
-mod pose;
+mod query;
 #[cfg(feature = "multiplayer")]
 mod renumber;
-mod request;
+
+pub(crate) mod request;
 pub(crate) mod saves;
 pub(crate) mod seats;
+#[cfg(feature = "multiplayer")]
+mod session;
 pub(crate) mod shape;
 pub(crate) mod sight;
 pub(crate) mod spot;
@@ -32,16 +36,20 @@ pub(crate) mod touch;
 pub(crate) mod ui;
 pub(crate) mod window;
 pub(crate) mod zoom;
+pub use crate::definition::pose::{Pose2d, Pose3d};
 pub use input::{InputContext, MyInput, Pointer, PointerCapture};
-pub use menu::{Accessibility, Holding, Options, OptionsPart, PauseMenu, TextSize};
+pub use menu::{Accessibility, Holding, TextSize};
 pub use pad::{Binding, Bindings, Device, Pad, PadId, Rumble, RumblePulse};
-pub use pose::{Pose2d, Pose3d};
-pub use request::{Request, SceneRequest};
-pub use seats::{LocalPlayer, LocalSeats};
 pub use ui::{
-    Align, Anchor, BarView, BoxView, ButtonView, ChoiceView, FieldView, ImageView, Map, MapPlace,
-    MapView, MarkView, Modal, OverView, Panel, PromptView, ShownText, Size, Skin, SliderView,
-    SlotView, Style, TextView, Theme, ToggleView, Ui, Words,
+    Align, ButtonView, Modal, Panel, PromptView, ShownText, Size, Skin, Style, TextView, Theme, Ui,
+    Words,
+    bar::BarView,
+    field::FieldView,
+    map::{Map, MapPlace, MapView, MarkView},
+    nest::BoxView,
+    over::{Anchor, OverView},
+    picture::{ImageView, SlotView},
+    value::{ChoiceView, SliderView, ToggleView},
 };
 
 use std::{
@@ -53,11 +61,12 @@ use std::{
 #[cfg(feature = "dev")]
 use thrum_core::noted::Work;
 
+use crate::run::events::at_the_end;
 pub use events::EventCursor;
-use events::{EventCounts, EventRing, FrameEvents, at_the_end};
+use events::{EventCounts, EventRing, FrameEvents};
 
 #[cfg(feature = "dev")]
-use crate::game::Stopped;
+use crate::observation::stopped::Stopped;
 use crate::{Data, Error, Event, Events, Res, Result, Tick, fault::At, runtime::PublishedContext};
 
 mod clock;
@@ -221,7 +230,7 @@ pub struct FrameCallback {
     capture: Vec<(Option<InputContext>, bool)>,
     pub(crate) touch: Vec<(Option<InputContext>, &'static [touch::TouchBinding])>,
     pub(crate) actions: Vec<actions::ActionMap>,
-    /// Whether it is the scene's own [`PauseMenu`].
+    /// Whether it is the scene's own [`PauseMenu`](crate::PauseMenu).
     is_menu: bool,
 }
 
@@ -353,7 +362,7 @@ pub struct FrameContext<'a> {
     pub(crate) requests: &'a crate::game::multiplayer::screen::SessionRequests,
     interface: &'a RefCell<ui::Interface>,
     offered: menu::Offered<'a>,
-    /// Whether the scene has a [`PauseMenu`].
+    /// Whether the scene has a [`PauseMenu`](crate::PauseMenu).
     has_menu: bool,
     asked_options: &'a RefCell<Vec<crate::data::value::ValueRef>>,
     window: &'a RefCell<window::Window>,
@@ -390,12 +399,6 @@ pub(crate) struct Picture<'a> {
         &'a crate::prefab::Catalog,
     ),
     pub(crate) offered: menu::Offered<'a>,
-}
-
-impl Need {
-    pub(crate) fn draws3d(&self) -> bool {
-        self.id == std::any::TypeId::of::<draw3d::Draw3d<'static>>()
-    }
 }
 
 #[doc(hidden)]
@@ -1161,7 +1164,7 @@ impl ViewerScreen {
     /// Going back in time leaves no kick or mark of what has not happened yet.
     pub(crate) fn drop_kicks(&mut self) {
         let looks = self.looks.get_mut();
-        looks.models.still();
+        looks.poses.models.still();
         if let Some(drawn) = &mut looks.drawn3d {
             drawn.rewind();
         }
@@ -1206,6 +1209,11 @@ impl ViewerScreen {
 
     pub(crate) fn reset_pose_cuts(&mut self) {
         self.pending_pose_cuts.clear();
+    }
+
+    pub(crate) fn install_option(&mut self, setting: crate::settings::Local) {
+        self.values
+            .insert(setting.kind, RefCell::new(setting.initial()));
     }
 
     pub(crate) fn setting(
@@ -1264,13 +1272,16 @@ impl ViewerScreen {
         })
     }
 
-    /// What a frame function that takes `Draw3d` brought with it.
-    pub(crate) fn draws3d(callbacks: &[FrameCallback]) -> Option<draw3d::UsesDraw3d> {
-        let kind = std::any::TypeId::of::<draw3d::UsesDraw3d>();
-        let mut screens = callbacks.iter().flat_map(|callback| &callback.screens);
-        let &(_, make) = screens.find(|(screen, _)| *screen == kind)?;
-        let made = make().into_inner().downcast::<draw3d::UsesDraw3d>();
-        made.ok().map(|made| *made)
+    /// Capture the matching initializer. Only opening a device needs
+    /// to instantiate this declaration outside a frame.
+    pub(crate) fn initializer<T: 'static>(
+        callbacks: &[FrameCallback],
+    ) -> Option<fn() -> RefCell<Value>> {
+        let kind = std::any::TypeId::of::<T>();
+        callbacks
+            .iter()
+            .flat_map(|callback| &callback.screens)
+            .find_map(|&(screen, make)| (screen == kind).then_some(make))
     }
 
     /// Change a value this screen holds, if it has one.
@@ -1332,7 +1343,7 @@ impl ViewerScreen {
         *self.activity.time_read.get_mut() = false;
         let comfort = self.comfort();
         self.input.press_once(comfort.hold == Holding::PressOnce);
-        self.looks.get_mut().flashes = look::Flashes(comfort.flashes);
+        self.looks.get_mut().flashes = dressing::Flashes(comfort.flashes);
         self.looks.get_mut().begin(frame.seconds());
         self.speaker.get_mut().begin();
         #[cfg(feature = "sound")]

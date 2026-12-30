@@ -11,7 +11,7 @@ use thrum_hearing::{
     recording::{self, Join, Recording},
 };
 
-use super::{Ear, Unheard};
+use crate::sound::{place::Ear, unheard::Unheard};
 
 /// Seconds of a mix that are kept, unless somebody listens to the whole of it.
 const KEPT: u32 = 120;

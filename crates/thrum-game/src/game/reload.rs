@@ -1,10 +1,6 @@
-//! World image handoff, shape comparison, and setting range clamping for live code reload.
+//! Capture a live reload, restore the compatible image or restart, and clamp settings.
 
 use std::collections::BTreeMap;
-#[cfg(feature = "dev")]
-use std::collections::BTreeSet;
-
-use serde::{Deserialize, Serialize};
 use thrum_core::{
     profile::{StateBytes, StateDecodeError},
     sim::{GameRuntime, RuleSetIdentity},
@@ -14,7 +10,7 @@ use super::{Game, TestGame, restart};
 use crate::{
     Error, Result,
     data::ImageContext,
-    runtime::{Authority, AuthorityState, Resources},
+    runtime::{Authority, AuthorityState},
     scene::Program,
 };
 
@@ -22,443 +18,8 @@ pub(super) const RELOAD_IDENTITY: RuleSetIdentity =
     RuleSetIdentity(*b"THRUM-CODE-RELOAD-WORLD-IMAGE-V1");
 pub(super) const IMAGE_LIMIT: usize = 64 * 1024 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct NamedSchema {
-    pub(crate) name: String,
-    pub(crate) schema: u128,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ResourceShape {
-    pub(crate) name: String,
-    pub(crate) schema: u128,
-    pub(crate) local: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SceneShape {
-    pub(crate) name: String,
-    pub(crate) schema: u128,
-    pub(crate) phases: Vec<String>,
-    pub(crate) resources: Vec<NamedSchema>,
-    /// Whether the scene's rules use 3D space or a 3D level, which its image then holds.
-    #[serde(default)]
-    pub(crate) space3d: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct PrefabShape {
-    pub(crate) name: String,
-    pub(crate) key: u128,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct WorldShape {
-    #[serde(default = "crate::ids::Epoch::original")]
-    pub(super) epoch: crate::ids::Epoch,
-    pub(crate) capacity: usize,
-    pub(crate) components: Vec<NamedSchema>,
-    pub(crate) global_resources: Vec<ResourceShape>,
-    pub(crate) scenes: Vec<SceneShape>,
-    pub(crate) prefabs: Vec<PrefabShape>,
-    pub(crate) content_records: BTreeMap<u128, String>,
-    pub(crate) level_maps: BTreeMap<u128, String>,
-    pub(crate) offer_types: BTreeMap<u128, String>,
-}
-
-impl WorldShape {
-    pub(crate) fn from_parts(
-        capacity: usize,
-        program: &Program,
-        global_resources: &Resources,
-    ) -> Self {
-        let epoch = program.epoch;
-        let components = program
-            .columns
-            .iter()
-            .map(|column| NamedSchema {
-                name: epoch.label(column.name, column.schema_name),
-                schema: column.schema_id(epoch),
-            })
-            .collect();
-        let global_resources = global_resources
-            .entries()
-            .map(|(value, local)| ResourceShape {
-                name: epoch.label(value.label(), value.name()),
-                schema: epoch.schema(value),
-                local,
-            })
-            .collect();
-        let scenes = (0..program.scene_plans_count())
-            .map(|index| {
-                let names = &program.names().0[index];
-                let phases = names
-                    .phase_values
-                    .iter()
-                    .map(|value| value.describe())
-                    .collect();
-                let resources = program
-                    .scene_resources(index)
-                    .iter()
-                    .map(|value| NamedSchema {
-                        name: epoch.label(value.label(), value.name()),
-                        schema: epoch.schema(value.as_ref()),
-                    })
-                    .collect();
-                SceneShape {
-                    name: crate::names::presented(program.scene_label(index)).into_owned(),
-                    schema: names.schema,
-                    phases,
-                    resources,
-                    space3d: program.has_space3d(index),
-                }
-            })
-            .collect();
-        let prefabs = program
-            .prefabs
-            .shape_entries()
-            .into_iter()
-            .map(|(name, key)| PrefabShape { name, key })
-            .collect();
-        let content_records = program.content.record_names();
-        let level_maps = program.content.tile_names.clone();
-        let offer_types = program
-            .image_readers
-            .iter()
-            .filter(|&(&(kind, _), _)| kind == crate::data::image::ValueKind::Offer)
-            .map(|(&(_, schema), &(_, name, _))| {
-                (schema, crate::names::presented(name).into_owned())
-            })
-            .collect();
-        Self {
-            epoch,
-            capacity,
-            components,
-            global_resources,
-            scenes,
-            prefabs,
-            content_records,
-            level_maps,
-            offer_types,
-        }
-    }
-
-    pub(crate) fn compare(&self, rebuilt: &Self) -> std::result::Result<(), String> {
-        if self.epoch != rebuilt.epoch {
-            return Err("world digest epoch changed".to_owned());
-        }
-        if self.capacity != rebuilt.capacity {
-            return Err(format!(
-                "world capacity changed from {} to {}",
-                self.capacity, rebuilt.capacity
-            ));
-        }
-        // A prefab declaration, or a rule's first use of 3D space, can add or remove engine-owned
-        // columns such as Origin. Name what the author can change.
-        if let Some(reason) = compare_prefabs(&self.prefabs, &rebuilt.prefabs) {
-            return Err(reason);
-        }
-        if let Some(reason) = compare_space3d(&self.scenes, &rebuilt.scenes) {
-            return Err(reason);
-        }
-        if let Some(reason) = compare_named("component", &self.components, &rebuilt.components) {
-            return Err(reason);
-        }
-        if let Some(reason) = compare_resources(&self.global_resources, &rebuilt.global_resources) {
-            return Err(reason);
-        }
-        if let Some(reason) = compare_scenes(&self.scenes, &rebuilt.scenes) {
-            return Err(reason);
-        }
-        Ok(())
-    }
-}
-
-fn short_name(name: &str) -> &str {
-    name.rsplit("::").next().unwrap_or(name)
-}
-
-fn compare_named(kind: &str, old: &[NamedSchema], new: &[NamedSchema]) -> Option<String> {
-    for (index, left) in old.iter().enumerate() {
-        match new.get(index) {
-            Some(right) if left == right => {}
-            Some(right) if left.name == right.name => {
-                return Some(format!(
-                    "{kind} {} changed its layout",
-                    short_name(&left.name)
-                ));
-            }
-            Some(right) => {
-                return Some(format!(
-                    "{kind} order changed: {} vs {}",
-                    short_name(&left.name),
-                    short_name(&right.name)
-                ));
-            }
-            None => {
-                return Some(format!("{kind} {} was removed", short_name(&left.name)));
-            }
-        }
-    }
-    if let Some(added) = new.get(old.len()) {
-        return Some(format!("{kind} {} was added", short_name(&added.name)));
-    }
-    None
-}
-
-fn compare_resources(old: &[ResourceShape], new: &[ResourceShape]) -> Option<String> {
-    for (index, left) in old.iter().enumerate() {
-        match new.get(index) {
-            Some(right) if left == right => {}
-            Some(right) if left.name == right.name => {
-                return Some(format!(
-                    "resource {} changed its layout",
-                    short_name(&left.name)
-                ));
-            }
-            Some(right) => {
-                return Some(format!(
-                    "resource order changed: {} vs {}",
-                    short_name(&left.name),
-                    short_name(&right.name)
-                ));
-            }
-            None => {
-                return Some(format!("resource {} was removed", short_name(&left.name)));
-            }
-        }
-    }
-    if let Some(added) = new.get(old.len()) {
-        return Some(format!("resource {} was added", short_name(&added.name)));
-    }
-    None
-}
-
-fn compare_space3d(old: &[SceneShape], new: &[SceneShape]) -> Option<String> {
-    let (_, right) = old
-        .iter()
-        .zip(new)
-        .find(|(left, right)| left.name == right.name && left.space3d != right.space3d)?;
-    let uses = if right.space3d {
-        "now use"
-    } else {
-        "no longer use"
-    };
-    Some(format!(
-        "the rules of scene {} {uses} 3D space or a 3D level",
-        short_name(&right.name)
-    ))
-}
-
-fn compare_scenes(old: &[SceneShape], new: &[SceneShape]) -> Option<String> {
-    for (index, left) in old.iter().enumerate() {
-        match new.get(index) {
-            Some(right) if left.name != right.name => {
-                return Some(format!(
-                    "scene {} changed to {}",
-                    short_name(&left.name),
-                    short_name(&right.name)
-                ));
-            }
-            Some(right) if left.schema != right.schema => {
-                return Some(format!(
-                    "scene {} changed its fields",
-                    short_name(&left.name)
-                ));
-            }
-            Some(right) if left.phases != right.phases => {
-                let changed_phase = right
-                    .phases
-                    .iter()
-                    .zip(&left.phases)
-                    .find_map(|(new_p, old_p)| (new_p != old_p).then_some(new_p.as_str()))
-                    .or_else(|| {
-                        if right.phases.len() > left.phases.len() {
-                            right.phases.get(left.phases.len()).map(String::as_str)
-                        } else {
-                            left.phases.get(right.phases.len()).map(String::as_str)
-                        }
-                    })
-                    .unwrap_or("phase");
-                return Some(format!(
-                    "phase {} changed in scene {}",
-                    changed_phase,
-                    short_name(&left.name)
-                ));
-            }
-            Some(right) => {
-                if let Some(reason) =
-                    compare_named("scene resource", &left.resources, &right.resources)
-                {
-                    return Some(format!("{reason} in scene {}", short_name(&left.name)));
-                }
-            }
-            None => {
-                return Some(format!("scene {} was removed", short_name(&left.name)));
-            }
-        }
-    }
-    if let Some(added) = new.get(old.len()) {
-        return Some(format!("scene {} was added", short_name(&added.name)));
-    }
-    None
-}
-
-fn compare_prefabs(old: &[PrefabShape], new: &[PrefabShape]) -> Option<String> {
-    for (index, left) in old.iter().enumerate() {
-        match new.get(index) {
-            Some(right) if left == right => {}
-            Some(right) => {
-                return Some(format!(
-                    "prefab order changed: {} vs {}",
-                    left.name, right.name
-                ));
-            }
-            None => {
-                return Some(format!("prefab {} was removed", left.name));
-            }
-        }
-    }
-    if let Some(added) = new.get(old.len()) {
-        return Some(format!("prefab {} was added", added.name));
-    }
-    None
-}
-
-/// A portable world image and shape metadata captured before a live code reload.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct ReloadImage {
-    pub(crate) tick: u64,
-    pub(crate) shape: WorldShape,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    solid_layouts: BTreeMap<u128, u64>,
-    /// The input in the image, which rules with other actions read past. An older image has none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) input: Option<crate::input::frame::carry::Part>,
-    /// The lines that made what is in the image, which the world itself does not hold.
-    #[cfg(feature = "dev")]
-    #[serde(default, skip_serializing_if = "crate::run::makers::Carried::is_empty")]
-    pub(crate) made: crate::run::makers::Carried,
-    pub(crate) bytes: Vec<u8>,
-}
-
-/// Everything carried across a live code reload: the world image and the scene entry fallback.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct ReloadHandoff {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    beside: Option<super::crew::Side>,
-    pub(crate) image: ReloadImage,
-    pub(crate) restart: Option<restart::Restart>,
-    /// The 3D level that the standing one was last brought up to, as an image.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    level: Option<Vec<u8>>,
-    /// Why there is none, when the old code's own level is refused in the world as it stands.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    level_refused: Option<String>,
-    /// The weather that the old code opens the running scene under, as an image.
-    #[cfg(feature = "dev")]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    weather: Option<Vec<u8>>,
-    /// What the resources had worked out, which the new code need not do again.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    made: Vec<Vec<u8>>,
-    /// The controls that a tool holds, whose hand the new page or app takes over.
-    #[cfg(feature = "dev")]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    held: Vec<super::dev::holds::Held>,
-    /// What was set by hand of how the scenes are seen.
-    #[cfg(feature = "dev")]
-    #[serde(default, skip_serializing_if = "crate::ids::tuning::Tuned::is_empty")]
-    tuned: crate::ids::tuning::Tuned,
-    /// The save slots that hold something from after this tick, which the game went back to.
-    #[cfg(feature = "dev")]
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    saved_later: BTreeSet<String>,
-    /// The screen's clock, so that what moves by it goes on from where it was.
-    #[serde(default)]
-    seconds: f64,
-}
-
-impl ReloadHandoff {
-    /// A world to go on from in the code that made it, and the screen's clock there.
-    pub(super) const fn at(
-        image: ReloadImage,
-        restart: Option<restart::Restart>,
-        seconds: f64,
-    ) -> Self {
-        Self {
-            beside: None,
-            image,
-            restart,
-            level: None,
-            level_refused: None,
-            #[cfg(feature = "dev")]
-            weather: None,
-            made: Vec::new(),
-            #[cfg(feature = "dev")]
-            held: Vec::new(),
-            #[cfg(feature = "dev")]
-            tuned: crate::ids::tuning::Tuned::NONE,
-            #[cfg(feature = "dev")]
-            saved_later: BTreeSet::new(),
-            seconds,
-        }
-    }
-
-    #[cfg(feature = "dev")]
-    #[cfg(any(test, not(target_os = "ios")))]
-    pub(super) const fn at_seconds(mut self, seconds: f64) -> Self {
-        self.seconds = seconds;
-        self
-    }
-
-    /// The world a recorded turn starts from, for rules that may not be the recording's.
-    #[cfg(feature = "dev")]
-    pub(super) fn of_turn(mut image: ReloadImage, restart: Option<restart::Restart>) -> Self {
-        image.made.before_reload();
-        Self {
-            beside: None,
-            image,
-            restart: restart.map(restart::Restart::with_first_counts),
-            level: None,
-            level_refused: None,
-            #[cfg(feature = "dev")]
-            weather: None,
-            made: Vec::new(),
-            held: Vec::new(),
-            tuned: crate::ids::tuning::Tuned::NONE,
-            #[cfg(feature = "dev")]
-            saved_later: BTreeSet::new(),
-            seconds: 0.0,
-        }
-    }
-}
-
-/// One setting clamped to the nearest end of its newly declared slider range.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct SettingClamp {
-    pub(crate) key: String,
-    pub(crate) old_value: f32,
-    pub(crate) new_value: f32,
-    pub(crate) shared: bool,
-}
-
-impl SettingClamp {
-    pub(crate) fn diagnostic(&self) -> String {
-        format!(
-            "setting '{}' clamped from {} to {} to fit its new range",
-            self.key, self.old_value, self.new_value
-        )
-    }
-}
-
-/// Result of starting a rebuilt game from a live code reload handoff.
-pub(crate) struct ReloadOutcome {
-    pub(crate) kept_world: bool,
-    pub(crate) diagnostic: Option<String>,
-    pub(crate) restart_warning: Option<String>,
-    pub(crate) setting_clamps: Vec<SettingClamp>,
-}
+pub(super) use super::session::handoff::{ReloadHandoff, ReloadImage, ReloadOutcome, WorldShape};
+pub(crate) use crate::settings::SettingClamp;
 
 fn solid_layouts(state: &AuthorityState, program: &Program) -> BTreeMap<u128, u64> {
     state
@@ -477,9 +38,8 @@ fn check_layouts(
         let layouts = solid_layouts(state, program);
         for (key, hash) in &image.solid_layouts {
             if layouts.get(key) != Some(hash) {
-                let name = image
-                    .shape
-                    .level_maps
+                let name = context
+                    .map_names
                     .get(key)
                     .map_or("unknown map", String::as_str);
                 context
@@ -499,18 +59,7 @@ pub(super) fn restore_reload_image(
 ) -> std::result::Result<AuthorityState, String> {
     let limit = IMAGE_LIMIT.saturating_add(runtime.image_storage());
     let mut incoming = authority.incoming_image(RELOAD_IDENTITY, image.tick, &image.bytes, limit);
-    incoming
-        .context
-        .record_names
-        .clone_from(&image.shape.content_records);
-    incoming
-        .context
-        .map_names
-        .clone_from(&image.shape.level_maps);
-    incoming
-        .context
-        .offer_types
-        .clone_from(&image.shape.offer_types);
+    image.shape.name_references(&mut incoming.context);
     let actions = image
         .input
         .as_ref()
@@ -544,7 +93,7 @@ impl TestGame {
         )
     }
 
-    pub(crate) fn world_shape(&self) -> WorldShape {
+    pub(super) fn world_shape(&self) -> WorldShape {
         WorldShape::from_parts(
             self.definition.capacity(),
             self.definition.program(),
@@ -563,7 +112,7 @@ impl TestGame {
             ));
         }
         #[cfg(all(feature = "dev", feature = "multiplayer"))]
-        if !matches!(self.session.network().dev_access, super::dev::Access::Solo) {
+        if !matches!(self.session.dev_access(), super::dev::Access::Solo) {
             return Err(Error::refused(
                 "T0312",
                 "code reload",
@@ -913,7 +462,7 @@ impl Game {
         handoff: ReloadHandoff,
     ) -> Result<(TestGame, ReloadOutcome)> {
         let first = (self.first)();
-        let (definition, launch) = self.compile(first, handoff.image.shape.epoch)?;
+        let (definition, launch) = self.compile(first, handoff.image.shape.epoch())?;
         definition.start_reloaded(launch, handoff)
     }
 }
@@ -1003,6 +552,63 @@ mod tests {
     use crate::prelude::*;
 
     #[test]
+    fn a_new_random_rule_cannot_inherit_another_rules_run_count() -> Result {
+        fn blue(_: Random) {}
+        fn green(_: Random) {}
+        fn red(_: Random) {}
+
+        let harbour = |changed: bool| {
+            Game::new("Harbour").scene(move |scene: &mut Scene| {
+                if changed {
+                    scene.rules((green, red));
+                } else {
+                    scene.rules((blue, green, blue));
+                }
+            })
+        };
+        let mut game = harbour(false).test()?;
+        game.step()?;
+        let source = &game.session.world().state().random.random_runs;
+        assert_eq!(source.iter().map(|(_, n)| *n).collect::<Vec<_>>(), [2, 1]);
+        let handoff = game.take_reload_handoff()?;
+        let (continued, same) = harbour(false).start_for_reload(handoff.clone())?;
+        assert!(same.kept_world);
+        assert_eq!(continued.digest(), game.digest());
+
+        // Both games have two stream counters. Only green is the same rule.
+        let (after, changed) = harbour(true).start_for_reload(handoff)?;
+        let assigned = &after.session.world().state().random.random_runs;
+        assert!(
+            !changed.kept_world,
+            "positional restore assigned {source:?} as {assigned:?}"
+        );
+        let why = changed.diagnostic.unwrap_or_default();
+        assert!(why.contains("Random"), "{why}");
+        Ok(())
+    }
+
+    #[test]
+    fn old_handoffs_without_stream_names_keep_their_image_layout() -> Result {
+        fn tide(_: Random) {}
+        let make = || Game::new("Breakwater").scene(|scene: &mut Scene| scene.rules(tide));
+        let mut game = make().test()?;
+        game.step()?;
+        let handoff = game.take_reload_handoff()?;
+        // Strip just the optional list from the actual wire text. JSON
+        // values cannot represent every 128-bit schema and content ID.
+        let encoded = serde_json::to_string(&handoff).unwrap();
+        let start = encoded.find(",\"random_rules\":[").unwrap();
+        let end = start + encoded[start..].find(']').unwrap() + 1;
+        let old = format!("{}{}", &encoded[..start], &encoded[end..]);
+        assert!(!old.contains("random_rules"));
+        let legacy = serde_json::from_str(&old).unwrap();
+        let (continued, outcome) = make().start_for_reload(legacy)?;
+        assert!(outcome.kept_world);
+        assert_eq!(continued.digest(), game.digest());
+        Ok(())
+    }
+
+    #[test]
     fn a_first_or_last_use_of_3d_space_is_named() -> Result {
         fn still(_: Query<'_, &Transform3d>) {}
         fn look(space: Space3d<'_>) {
@@ -1026,30 +632,6 @@ mod tests {
             let why = outcome.diagnostic.unwrap_or_default();
             assert!(why.contains(says), "{why}");
         }
-        Ok(())
-    }
-
-    #[test]
-    fn removing_the_last_prefab_names_the_game_declaration() -> Result {
-        let after = Game::new("Harbour")
-            .scene(|_: &mut Scene| {})
-            .test()?
-            .world_shape();
-        // These disappear together. Origin is an internal column introduced
-        // by the first prefab, absent from the game's own source.
-        let mut before = after.clone();
-        before.components.push(super::NamedSchema {
-            name: "thrum::prefab::Origin".into(),
-            schema: 1,
-        });
-        before.prefabs.push(super::PrefabShape {
-            name: "buoy".into(),
-            key: 2,
-        });
-        assert_eq!(
-            before.compare(&after),
-            Err("prefab buoy was removed".into())
-        );
         Ok(())
     }
 }

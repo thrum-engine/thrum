@@ -66,7 +66,7 @@ fn keep_sound(
     speaker.carry_on(current.screens.active_mut().primary_mut().speaker.get_mut());
     #[cfg(not(target_arch = "wasm32"))]
     if speaker.output.is_none() {
-        crate::sound::output::attach(
+        crate::sound::output::device::open(
             speaker,
             &assets.sounds,
             &assets.tracks,
@@ -114,7 +114,7 @@ pub(super) fn handoff(
     let _ = assets;
     next.__walk_on_from(current);
     next.session.diagnostics().often();
-    next.session.set_link(current.session.link_mut().take());
+    next.set_link(current.tools.link_mut().take());
     // It still knows what it holds.
     next.session.services_mut().held_before.clear();
     // The maker's hand is still on what it tuned.
@@ -122,7 +122,7 @@ pub(super) fn handoff(
         std::mem::take(current.screens.active_mut().tuned_mut());
     // What it draws next owes nothing to the last game's pictures.
     #[cfg(target_os = "macos")]
-    if let Some(link) = next.session.link_mut() {
+    if let Some(link) = next.tools.link_mut() {
         link.unseen_ticks = crate::game::screen::MOST_UNSEEN;
     }
     next.screens.active_mut().primary_mut().tool_hold =
@@ -153,7 +153,7 @@ pub(super) fn handoff(
 pub(super) fn reply(source: &Source, id: u64, result: crate::Result<Value>) {
     let mut game = source.game.borrow_mut();
     let tick = game.committed_tick();
-    if let Some(link) = game.session.link_mut() {
+    if let Some(link) = game.tools.link_mut() {
         link.send(&match result {
             Ok(value) => json!({"id":id,"tick":tick,"result":value}),
             Err(error) => crate::game::refusal(id, tick, &error),
@@ -179,7 +179,7 @@ pub(super) fn apply(host: &mut RenderWorld<World, Source>) {
         .source()
         .game
         .borrow_mut()
-        .session
+        .tools
         .link_mut()
         .as_mut()
         .and_then(|link| link.pending_content.take());

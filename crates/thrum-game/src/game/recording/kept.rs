@@ -13,7 +13,7 @@ use std::{
 use serde_json::Value;
 
 use super::{Recording, STREAM, Stream};
-use crate::{Error, Game, Result, TestGame, game::Stopped};
+use crate::{Error, Game, Result, TestGame, observation::stopped::Stopped};
 
 const RUN: &str = "run.thrum-rec";
 /// Why the program before this one ended.

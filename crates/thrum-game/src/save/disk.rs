@@ -109,7 +109,7 @@ impl Disk {
     }
 
     /// Move the file at `path` out of the way of its next write, and say where it will be.
-    pub(crate) fn keep_aside(&self, path: &Path, why: super::Aside) -> PathBuf {
+    pub(crate) fn keep_aside(&self, path: &Path, why: super::receipt::Aside) -> PathBuf {
         let mut state = self.state();
         if let Some(kept) = state.aside.get(path) {
             return kept.clone();

@@ -55,7 +55,7 @@ pub fn __dev_deliver_game(game: fn() -> Game) -> Result<Game> {
 #[cfg(all(feature = "dev", target_os = "macos"))]
 #[doc(hidden)]
 pub fn __dev_run_mac_host(library: &std::path::Path) -> Result {
-    mac::host_dylib::run_mac_host(library)
+    mac::run_mac_host(library)
 }
 
 impl Game {

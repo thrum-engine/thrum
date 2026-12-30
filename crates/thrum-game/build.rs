@@ -20,7 +20,31 @@ fn main() {
     if std::env::var_os("CARGO_FEATURE_MULTIPLAYER").is_some() {
         thrum_build_id::emit(
             &["src", "build.rs"],
-            &["src/bin", "src/game/play", "src/game/play.rs"],
+            // These drawing and layout files moved out of the platform host.
+            // Keep routing, focus choices and any new files in the fingerprint.
+            &[
+                "src/bin",
+                "src/game/play",
+                "src/game/play.rs",
+                "src/game/adapters.rs",
+                "src/game/screen/ribbon.rs",
+                "src/game/screen/trace.rs",
+                "src/game/screen/interface/art.rs",
+                "src/game/screen/interface/ink.rs",
+                "src/game/screen/interface/labels.rs",
+                "src/game/screen/interface/layout.rs",
+                "src/game/screen/interface/layout/boxes.rs",
+                "src/game/screen/interface/layout/cells.rs",
+                "src/game/screen/interface/layout/chart.rs",
+                "src/game/screen/interface/layout/lanes.rs",
+                "src/game/screen/interface/layout/nest.rs",
+                "src/game/screen/interface/layout/page.rs",
+                "src/game/screen/interface/layout/scroll.rs",
+                "src/game/screen/interface/layout/values.rs",
+                "src/game/screen/interface/paint.rs",
+                "src/game/screen/interface/pick.rs",
+                "src/game/screen/interface/reader.rs",
+            ],
         );
     }
     println!("cargo:rustc-check-cfg=cfg(native_pinned_metal)");

@@ -73,7 +73,7 @@ impl super::FrameDriver<'_> {
         };
         let looks = screen.looks.borrow();
         let standing = screen.standing(state, self.presentation.published().slots());
-        let showing = standing.showing(alpha, Some(&looks));
+        let showing = standing.showing(alpha, Some(&looks.poses));
         let mut sighted = std::collections::HashMap::new();
         // One thing may have several, and each fades by itself.
         let mut labels = std::collections::HashMap::<u128, u64>::new();

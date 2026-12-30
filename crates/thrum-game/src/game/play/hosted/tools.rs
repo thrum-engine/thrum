@@ -4,63 +4,20 @@
 #[cfg(target_os = "macos")]
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
 use thrum_render::runtime::FrameError;
 
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 use super::World;
-use super::{DevFrames, SceneState, TestGame, loading::Loading, overlay::Overlay};
-
-/// Send the picture that is ready, answer what can be answered now, and note the picture that is
-/// asked for next.
-pub(super) fn hear(
-    frames: &DevFrames,
-    overlay: Option<&Overlay>,
-    loading: Option<&SceneState<Loading>>,
-    game: &mut TestGame,
-) -> Result<(), FrameError> {
-    let mut pictures = frames.pictures.lock().expect("dev pictures");
-    pictures.publish(game);
-    game.__dev_pump();
-    game.cut_after_unseen_ticks()
-        .map_err(|error| FrameError::World(error.to_string()))?;
-    // The picture is taken of the first frame that draws what it should show.
-    let drawn = overlay
-        .map_or(Ok(true), |overlay| overlay.begin(game))
-        .map_err(|error| FrameError::World(error.to_string()))?;
-    let missing = loading.map(SceneState::borrow_mut);
-    let missing = missing.filter(|loading| loading.waits());
-    let link = game.session.link().filter(|_| drawn);
-    let request = link.and_then(|link| {
-        // The frame after this one is the one that is taken.
-        if link.settling > 2 || link.walking && link.picture_steps > 2 {
-            return None;
-        }
-        // The frame of a new mark is where the last picture had the thing.
-        if link.pointing.unplaced() {
-            return None;
-        }
-        link.picture
-    });
-    pictures.ask(request, missing.map(|loading| loading.missing()));
-    if pictures.request.is_none() {
-        pictures.endpoints.clear();
-    }
-    // With the picture itself, whose frame may be the next to be drawn.
-    if let Some(link) = game.session.link_mut() {
-        frames
-            .costs
-            .lock()
-            .expect("frame costs")
-            .hear(&mut link.costs);
-    }
-    Ok(())
-}
+use super::{TestGame, requests::hear};
 
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 impl World {
     pub(super) fn publish_picture(&self, game: &mut TestGame) {
-        if let Some(frames) = &self.dev_frames {
-            frames.pictures.lock().expect("dev pictures").publish(game);
+        if let Some(frames) = &self.dev_frames
+            && let Some((id, reply)) = frames.pictures().take_reply()
+        {
+            game.publish_dev_picture(id, reply);
         }
     }
 }
@@ -72,7 +29,7 @@ impl World {
     pub(in crate::game::play) fn exchange_dev(&self, input: &str) -> String {
         let mut game = self.game.borrow_mut();
         self.publish_picture(&mut game);
-        let Some(link) = game.session.link_mut() else {
+        let Some(link) = game.tools.link_mut() else {
             return String::new();
         };
         link.browser_receive(input);
@@ -87,7 +44,7 @@ impl World {
                 &mut game,
             ));
         }
-        let link = game.session.link_mut().as_mut();
+        let link = game.tools.link_mut().as_mut();
         link.map_or_default(|link| link.browser_send())
     }
 }
@@ -95,13 +52,13 @@ impl World {
 #[cfg(target_os = "macos")]
 impl World {
     pub(in crate::game::play) fn dev_attached(&self) -> bool {
-        self.game.borrow_mut().session.link().is_some()
+        self.game.borrow_mut().tools.link().is_some()
     }
 
     /// How large the tools want the pictures.
     pub(in crate::game::play) fn wished_extent(&self) -> Option<[u32; 2]> {
         let game = self.game.borrow_mut();
-        game.session.link()?.offscreen_extent
+        game.tools.link()?.offscreen_extent
     }
 
     /// Send the picture that is ready.
@@ -113,7 +70,7 @@ impl World {
     /// one came.
     pub(in crate::game::play) fn hear_tools(&self, interval: Duration) -> Result<bool, FrameError> {
         let mut game = self.game.borrow_mut();
-        let Some(link) = game.session.link() else {
+        let Some(link) = game.tools.link() else {
             return Ok(false);
         };
         let heard = link
@@ -133,14 +90,14 @@ impl World {
     /// Whether a tool's request waits for a frame, though the clock stands.
     pub(in crate::game::play) fn tool_waits(&self) -> bool {
         let game = self.game.borrow_mut();
-        let link = game.session.link();
+        let link = game.tools.link();
         link.is_some_and(crate::dev::Connection::waits_for_a_frame)
     }
 
     /// Whether another thread still works for a tool, whose answer the next frames give.
     pub(in crate::game::play) fn tool_works(&self) -> bool {
         let game = self.game.borrow_mut();
-        game.session
+        game.tools
             .link()
             .is_some_and(crate::dev::Connection::engine_worker_busy)
     }
@@ -149,7 +106,7 @@ impl World {
     /// chip still draws the last one.
     pub(in crate::game::play) fn builds_up(&self) -> bool {
         let game = self.game.borrow_mut();
-        let link = game.session.link();
+        let link = game.tools.link();
         link.is_some_and(crate::dev::Connection::still_builds_up)
     }
 

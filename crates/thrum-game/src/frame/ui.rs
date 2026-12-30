@@ -6,35 +6,33 @@ use std::{
 
 use crate::{__derive::ScreenActions, Action, Button, Result, ids::location::Made};
 
-use super::{
-    EventCursor, FrameArgument, FrameContext,
-    input::{DeviceInput, ScreenInput},
-};
+use super::input::{DeviceInput, ScreenInput};
 
-mod bar;
+mod animate;
+mod argument;
+mod edit;
+mod elements;
+
+pub(super) mod bar;
 mod ease;
-mod field;
+pub(super) mod field;
 mod focus;
-mod map;
-mod nest;
-mod over;
-mod picture;
+pub(super) mod map;
+pub(super) mod nest;
+pub(super) mod over;
+pub(super) mod picture;
 mod style;
-mod theme;
-mod value;
+pub(super) mod value;
 mod words;
-pub(crate) use bar::Bar;
-pub use bar::BarView;
+#[cfg(all(
+    thrum_ui,
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+pub(crate) use crate::definition::theme::linear;
+pub use crate::definition::theme::{Skin, Theme};
 pub(crate) use ease::toward;
-pub use field::FieldView;
-pub(crate) use map::Mark;
-pub use map::{Map, MapPlace, MapView, MarkView};
-pub use nest::BoxView;
-pub(crate) use nest::{Kind, Nest};
-pub use over::{Anchor, OverView};
-pub(crate) use over::{Over, Seen, Thing};
-pub(crate) use picture::Picture;
-pub use picture::{ImageView, SlotView};
+pub(crate) use edit::{Edit, Works};
+pub(crate) use elements::{Bar, Glyph, Kind, Mark, Nest, Over, Picture, Prompt, Seen, Thing};
 #[cfg(all(
     test,
     feature = "dev",
@@ -42,26 +40,15 @@ pub use picture::{ImageView, SlotView};
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 pub(crate) use style::drawn;
-pub use style::{Align, Panel, ShownText, Size, Skin, Style};
-pub(crate) use style::{Look, Setting};
-pub use theme::Theme;
-#[cfg(all(
-    thrum_ui,
-    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-))]
-pub(crate) use theme::linear;
-use value::Handle;
-pub use value::{ChoiceView, SliderView, ToggleView};
-pub(crate) use value::{Edit, Works};
+pub use style::{Align, Panel, ShownText, Size, Style};
+pub(crate) use style::{Look, Rank, Setting};
 pub use words::Words;
 #[cfg(all(
     thrum_ui,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
 pub(crate) use {
-    field::{END, START, Written},
-    map::{Chart, Shows},
-    picture::Cell,
+    elements::{Cell, Chart, END, START, Shows, Written},
     words::Part,
 };
 
@@ -110,30 +97,6 @@ impl Place {
                 | Self::Page
                 | Self::Cover
         )
-    }
-}
-
-/// What a text was described as, which gives its size unless a style does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Rank {
-    Text,
-    Title,
-    Banner,
-    Poster,
-}
-
-impl Rank {
-    const fn size(self) -> Size {
-        match self {
-            Self::Text => Size::Text,
-            Self::Title => Size::Title,
-            Self::Banner => Size::Banner,
-            Self::Poster => Size::Poster,
-        }
-    }
-
-    pub(crate) fn heading(self) -> bool {
-        self != Self::Text
     }
 }
 
@@ -204,39 +167,6 @@ impl Element {
             _ => false,
         };
         more || self.words().is_some_and(|words| words.contains(text))
-    }
-}
-
-/// The key or pad button an action is bound to, drawn as a glyph for the device last used.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Prompt {
-    pub(crate) label: String,
-    pub(crate) device: super::pad::Device,
-    pub(crate) glyph: Glyph,
-    pub(crate) caption: Option<String>,
-}
-
-/// The art a prompt's glyph is drawn on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Glyph {
-    /// A keycap.
-    Key,
-    /// A face button of the common layout, south, east, west and north.
-    Face(u8),
-    /// Any other pad control.
-    Pad,
-}
-
-impl Glyph {
-    pub(crate) fn of(pad: Option<super::pad::Pad>) -> Self {
-        match pad.map(super::pad::Pad::name) {
-            None => Self::Key,
-            Some("SOUTH") => Self::Face(0),
-            Some("EAST") => Self::Face(1),
-            Some("WEST") => Self::Face(2),
-            Some("NORTH") => Self::Face(3),
-            Some(_) => Self::Pad,
-        }
     }
 }
 
@@ -475,11 +405,11 @@ pub(crate) struct Interface {
     /// The control under the pointer, where nothing has the focus.
     pub(crate) under: Option<u64>,
     /// The field that letters go to.
-    pub(crate) typing: Option<field::Typing>,
+    pub(crate) typing: Option<elements::Typing>,
     /// The sheet of letters that is open for a pad.
-    letters: Option<field::Letters>,
+    letters: Option<elements::Letters>,
     /// What the focus of an open menu waits for.
-    waiting: focus::Waiting,
+    waiting: Waiting,
     /// The enabled controls that the last layout had beyond the edge of the picture.
     beyond: Vec<u64>,
     /// What the player last used.
@@ -725,6 +655,96 @@ pub(crate) fn key_id(key: impl Hash) -> u64 {
     let mut hash = DefaultHasher::new();
     key.hash(&mut hash);
     hash.finish()
+}
+
+/// The focus of a menu whose own first control is not to be seen yet, because it fades or slides in.
+#[derive(Default)]
+struct Waiting {
+    /// What has it as soon as it is seen, the first of them before the others.
+    order: Vec<u64>,
+    /// What had it after the last picture. Where another has it now, the player chose that one.
+    meanwhile: Option<u64>,
+    /// Whether a picture was shown since it began to wait. Most of what comes in is there in the
+    /// second one, so the focus does not touch on another control before.
+    shown: bool,
+}
+
+/// A control just described, before what it holds is read.
+#[derive(Clone, Copy)]
+struct Handle<'a> {
+    state: &'a RefCell<Interface>,
+    group: usize,
+    element: usize,
+    ordinal: u64,
+}
+
+impl Handle<'_> {
+    fn control<R>(&self, change: impl FnOnce(&mut Control) -> R) -> R {
+        let mut state = self.state.borrow_mut();
+        let Element::Control(control) = &mut state.draft[self.group].elements[self.element] else {
+            unreachable!("a control's view points to its own control")
+        };
+        change(control)
+    }
+
+    fn key(&self, key: impl std::fmt::Debug) {
+        let name = format!("{key:?}");
+        let key = key_id(&name);
+        let place = self.state.borrow().draft[self.group].place;
+        let id = key_id((place, self.ordinal, true, key));
+        self.control(|control| {
+            control.id = id;
+            control.key = Some(key);
+            // Keep the text already formatted for this key. Trace reports
+            // can name it without reversing or publishing an internal hash.
+            #[cfg(feature = "dev")]
+            {
+                control.choice_key = Some(name);
+            }
+        });
+    }
+
+    /// Whether the control takes input now: it is enabled, and no modal stands over it.
+    fn reachable(&self) -> bool {
+        let covered = {
+            let state = self.state.borrow();
+            state.modal() && !state.draft[self.group].exclusive()
+        };
+        !covered && self.control(|control| control.enabled)
+    }
+
+    /// Read and consume what was done to the control since the last picture.
+    fn edits(&self) -> Vec<Edit> {
+        if !self.reachable() {
+            return Vec::new();
+        }
+        let state = &mut *self.state.borrow_mut();
+        let Element::Control(control) = &state.draft[self.group].elements[self.element] else {
+            unreachable!("a control's view points to its own control")
+        };
+        let id = control.id;
+        if let Some(action) = &mut state.test_activation
+            && !action.consumed
+            && action.id == id
+            && action.target.matches(control)
+        {
+            action.consumed = true;
+            return vec![action.edit.clone()];
+        }
+        let mut edits = Vec::new();
+        state.edits.retain(|(of, edit)| {
+            let own = *of == id;
+            if own {
+                edits.push(edit.clone());
+            }
+            !own
+        });
+        if state.activation == Some(id) {
+            state.activation = None;
+            edits.push(Edit::Press);
+        }
+        edits
+    }
 }
 
 /// Describe the interface in a frame function.
@@ -1098,29 +1118,6 @@ impl<'a> Ui<'a> {
             element: number,
             ordinal: self.ordinal,
         }
-    }
-}
-
-impl<'a> Ui<'a> {
-    pub(super) fn of(context: &'a FrameContext<'_>) -> Self {
-        let within = context.interface.borrow().within;
-        Self {
-            state: context.interface,
-            input: context.input,
-            place: within.map(|(group, _)| group),
-            ordinal: within.map_or(0, |(_, part)| part),
-            style: None,
-        }
-    }
-}
-
-impl FrameArgument for Ui<'_> {
-    type Scratch = ();
-    type Item<'a> = Ui<'a>;
-    const USES_UI: bool = true;
-
-    fn item<'a>((): &'a mut (), context: &'a FrameContext<'_>, _: &EventCursor) -> Result<Ui<'a>> {
-        Ok(Ui::of(context))
     }
 }
 

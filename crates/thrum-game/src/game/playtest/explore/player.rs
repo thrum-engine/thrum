@@ -1,37 +1,30 @@
 //! One pair of hands: a game of its own on one thread, and the attempts it plays in it.
 
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{HashMap, VecDeque},
     path::Path,
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
     time::Instant,
 };
 
 use thrum_playtest::{
     explore::{
-        Archive, Ask, Dice, Fault, Guide, Hands, Moment, Said, Set, Shown, Skip, Spot, Stretch,
-        Temper,
+        Archive, Ask, Dice, Fault, Guide, Moment, Said, Set, Shown, Skip, Spot, Stretch, Temper,
     },
     protocol::FailureKind,
 };
 
 use super::{
-    crew::NO_ATTEMPT,
+    beat::{Beat, NO_ATTEMPT},
     hands::{self, Habits},
-    sight::{Aim, Body, Eyes, Kind, Reading},
+    sight::{Aim, Eyes, Known, Reading},
     world::World,
 };
 use crate::{
     Result,
     game::{
         TestGame,
-        playtest::{
-            Condition, Playtest, Source,
-            worker::{Trials, say},
-        },
+        playtest::{Condition, Playtest, Source, launch::Trials, report::say},
     },
 };
 
@@ -42,72 +35,6 @@ pub(super) const LOOK: u64 = 4;
 const NOWHERE: f32 = 1.0e6;
 /// How long somebody has to be falling below everything there is before it counts, in ticks.
 const FALLING: u32 = 90;
-
-/// What every pair of hands knows of the game.
-#[derive(Clone)]
-pub(super) struct Known {
-    pub(super) controls: Vec<Hands>,
-    pub(super) body: Body,
-    /// Words that change by themselves or all the time, and so say nothing of where a play stands.
-    pub(super) idle: BTreeSet<u64>,
-    /// Things that stay where they are and are few, such as keys: what kind, and where each is.
-    pub(super) things: Vec<(Kind, Vec<[f32; 3]>)>,
-    /// How wide a cell of the level is, and how tall the player.
-    pub(super) cell: f32,
-    pub(super) height: f32,
-    /// What the player is, in words. None for a game where nobody could be found.
-    pub(super) player: Option<String>,
-    /// Whether the screen reads the pointer.
-    pub(super) screen: bool,
-}
-
-impl Default for Known {
-    fn default() -> Self {
-        Self {
-            controls: Vec::new(),
-            body: Body::Character,
-            idle: BTreeSet::new(),
-            things: Vec::new(),
-            cell: 1.0,
-            height: 1.0,
-            player: None,
-            screen: false,
-        }
-    }
-}
-
-/// Where one of the game's threads is, for whoever watches that a tick comes to an end.
-pub(super) struct Beat {
-    /// The attempt and its tick, and when that tick began in milliseconds, or 0 between ticks.
-    pub(super) attempt: AtomicU64,
-    pub(super) after: AtomicU64,
-    pub(super) since: AtomicU64,
-    /// Whether it draws the screen after that tick, and does not play one.
-    pub(super) drawing: AtomicBool,
-}
-
-impl Default for Beat {
-    fn default() -> Self {
-        Self {
-            attempt: AtomicU64::new(NO_ATTEMPT),
-            after: AtomicU64::new(0),
-            since: AtomicU64::new(0),
-            drawing: AtomicBool::new(false),
-        }
-    }
-}
-
-impl Beat {
-    /// The attempt this is in, if it is part of the search, and how far that is.
-    pub(super) fn moment(&self) -> Moment {
-        let attempt = self.attempt.load(Ordering::Relaxed);
-        Moment {
-            attempt: Some(attempt).filter(|attempt| *attempt != NO_ATTEMPT),
-            after: self.after.load(Ordering::Relaxed),
-            drawing: self.drawing.load(Ordering::Relaxed),
-        }
-    }
-}
 
 /// Trouble in an attempt, and after how many of its ticks.
 #[derive(Clone, Debug)]
@@ -270,7 +197,7 @@ impl Player {
     fn begin(&mut self, seed: u64) -> Result<TestGame> {
         let mut test = Playtest::bare(seed);
         self.goals.clear();
-        for scenario in &self.trials.scenarios {
+        for scenario in self.trials.scenarios() {
             let name = scenario.known()?;
             if self
                 .ask
@@ -362,7 +289,7 @@ impl Player {
                 "the way back to it broke, and did not the first time",
             ));
         }
-        self.beat.attempt.store(plan.number, Ordering::Relaxed);
+        self.beat.attempt(plan.number);
         let mut game = self.game.take().expect("a game with a world in it");
         let slowly = self
             .ask
@@ -384,7 +311,7 @@ impl Player {
             .map(|(entity, _)| entity);
         watching.seen(first, None);
         let ended = self.run(&mut game, plan, watching, &bounds, &mut run);
-        self.beat.attempt.store(NO_ATTEMPT, Ordering::Relaxed);
+        self.beat.attempt(NO_ATTEMPT);
         self.slowly = false;
         if let Err(trouble) = ended {
             let broke = matches!(trouble.fault, Fault::Broke(_));
@@ -517,7 +444,7 @@ impl Player {
     ) -> Trouble {
         let rest = Stretch {
             ticks: 60,
-            ..super::meet::resting(0)
+            ..hands::resting(0)
         };
         let from = run.at;
         run.begin_stretch(&rest);
@@ -611,9 +538,9 @@ impl Player {
     /// The start of a world with a seed of its own, for an attempt that begins there.
     pub(super) fn start_elsewhere(&mut self, seed: u64, plan: &Plan<'_>) -> Broken<World> {
         stop_short(plan, &Run::new(plan), false)?;
-        self.beat.attempt.store(plan.number, Ordering::Relaxed);
+        self.beat.attempt(plan.number);
         let game = self.begin_or_break(seed);
-        self.beat.attempt.store(NO_ATTEMPT, Ordering::Relaxed);
+        self.beat.attempt(NO_ATTEMPT);
         let mut game = game?;
         game.hold_on();
         let world = game.keep_world();
@@ -912,15 +839,9 @@ fn watched<T>(
     drawing: bool,
     work: impl FnOnce() -> Result<T>,
 ) -> Broken<(T, u64)> {
-    beat.after.store(run.played.ticks, Ordering::Relaxed);
-    beat.drawing.store(drawing, Ordering::Relaxed);
-    let began = Instant::now();
-    let now = (began - since).as_millis();
-    beat.since
-        .store(u64::try_from(now).unwrap_or(0).max(1), Ordering::Release);
+    let began = beat.begin(since, run.played.ticks, drawing);
     let done = crate::fault::attempt(true, work);
-    let took = u64::try_from(began.elapsed().as_nanos()).unwrap_or(u64::MAX);
-    beat.since.store(0, Ordering::Release);
+    let took = beat.finish(began);
     // The panic of a rule comes back as an error that names the rule and its line.
     let (kind, what, line) = match done {
         Ok(Ok(value)) => return Ok((value, took)),

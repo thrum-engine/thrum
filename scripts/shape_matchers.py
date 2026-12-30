@@ -386,7 +386,7 @@ def architecture_sites(root, paths, only):
 
 
 OWNER = (r"AuthorityState|ScenePhaseState|RosterState|TransformHierarchy|EnvironmentState|OfferBook|RandomStreams|"
-         r"NavAuthorityState|FeatureCapabilities|HostApp")
+         r"NavAuthorityState|FeatureCapabilities|HostApp|TickInputs")
 RECORD = re.compile(r"\b(?P<name>" + OWNER + r"|Self)\s*(?:<[^>{}]*>)?\s*\{")
 OWNER_IMPL = re.compile(r"\bimpl\b[^{};]*\b(?:" + OWNER + r")\b[^{};]*\{")
 BRACES = re.compile(r"[{}]")

@@ -14,9 +14,9 @@ use thrum_playtest::{
 use super::{
     Search,
     crew::{Done, Table, Task},
+    gist,
     player::{Walked, Way},
     sight::{GOAL, LEVEL, is_many},
-    verdict::gist,
 };
 use crate::{Error, Result};
 

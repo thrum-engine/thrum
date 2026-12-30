@@ -102,7 +102,7 @@ impl PlayerLine<'_> {
         self.scene.invalid.get_or_insert_with(|| {
             Error::refused(
                 "T0239",
-                crate::scene::check::named(self.scene.label),
+                crate::definition::scene::named(self.scene.label),
                 format!("scene.players() says .{call}(..) before any control line"),
                 format!("Write .control(..) first, then .{call}(..) after it."),
             )
@@ -199,7 +199,7 @@ impl SpawnCallback {
             invoke,
         } = function;
         let mut structural = ParameterList(signature);
-        structural.writer::<Changes>("character landing");
+        structural.writer::<crate::rule::access::EntityWrites>("character landing");
         let signature = structural.0;
         let callback = Invocation {
             name,
@@ -257,7 +257,7 @@ impl SpawnCallback {
         &self,
         names: &mut RuleNames,
         origin: RuleOrigin,
-        module: Option<crate::RulesModule>,
+        module: Option<crate::definition::registration::RuleSource>,
     ) -> Result {
         let callback = &self.invoke;
         callback.signature.validate_route(callback.name, "spawn")?;

@@ -2,6 +2,7 @@
 //! work and rules; the engine owns registered storage and complete publication.
 
 mod changes;
+pub use changes::{ChangePoint, ChangedSlots};
 mod dirty;
 mod image;
 use dirty::DirectDirty;

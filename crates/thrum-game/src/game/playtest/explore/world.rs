@@ -40,7 +40,7 @@ impl TestGame {
         self.session.controls_mut().pending_commands.clear();
         let (live, storage) = self.session.checkpoint();
         storage.rewind(live.state(), world.tick())?;
-        self.session.saves_mut().restore = None;
+        self.session.saves_mut().cancel();
         self.session.record_mut().recording = None;
         self.session.record_mut().recorded_file = None;
         self.screens
@@ -53,18 +53,9 @@ impl TestGame {
         self.screens.active_mut().primary_mut().reset_pose_cuts();
         self.screens.active_mut().primary_mut().drop_kicks();
         self.session.inbox().clear();
-        if let Some(events) = self.screens.active_mut().events_mut() {
-            *events = crate::frame::events::EventRing::default();
-            let none = events.counts_through(None);
-            for callback in self.definition.frames().iter().flatten() {
-                callback.rewind(
-                    self.screens.active_mut().primary_mut(),
-                    world.tick(),
-                    &none,
-                    true,
-                );
-            }
-        }
+        self.screens
+            .active_mut()
+            .reset_events(world.tick(), self.definition.frames());
         self.session.controls_mut().inputs.roster.clear();
         self.session.controls_mut().inputs.pause.clear();
         self.session.controls_mut().inputs.scene = None;

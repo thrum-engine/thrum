@@ -115,7 +115,7 @@ fn home_and_end_go_to_the_ends_of_a_line_and_work_nothing_else() {
     let lines: [Frame; 2] = [who, chat];
     for frame in lines {
         let mut shown = Shown::writing(frame, [1280, 720], 1.0);
-        if !shown.display.open {
+        if !shown.display.is_open() {
             shown.key(KeyCode::Home);
             assert_eq!(shown.me().name.as_str(), "", "nobody writes yet");
             shown.click(0, "Say");
@@ -233,7 +233,12 @@ fn a_finger_brings_up_the_systems_keyboard_and_the_field_stands_over_it() {
         let tell = |shown: &mut Shown| {
             shown.pictures(4);
             let interface = shown.game.screens.active().primary().interface.borrow();
-            shown.display.enlarge(&shown.game);
+            shown
+                .game
+                .screens
+                .active()
+                .primary()
+                .size_interface(&mut shown.display);
             shown.display.tell(&interface, shown.now);
         };
         let at = Some(shown.middle("Name"));

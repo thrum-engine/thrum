@@ -131,7 +131,7 @@ fn a_replay_tells_them_as_the_game_did() -> Result {
     pictures(&mut game, &[0.0, 0.5])?;
     let run = game.finish_recording().expect("four ticks");
     let mut replay = forge(&again).open_recording(run)?;
-    while replay.session.record().playback.is_some() {
+    while replay.session.replaying() {
         replay.replay_commit()?;
         for alpha in [0.0, 0.5] {
             replay.draw_sample(1.0 / 240.0, Some(alpha), None)?;
@@ -492,13 +492,18 @@ fn the_screen_can_render_both_ends_after_the_entire_session_is_dropped() -> Resu
     game.press(Forge::DROP);
     game.step()?;
     let TestGame {
+        #[cfg(feature = "dev")]
+            tools: _,
         definition,
         session,
         mut screens,
     } = game;
     drop(session);
-    let mut driver =
-        crate::presentation::FrameDriver::new(definition.recipe(), screens.active_mut(), false);
+    let mut driver = crate::presentation::driver::FrameDriver::new(
+        definition.recipe(),
+        screens.active_mut(),
+        false,
+    );
     for alpha in [0.0, 0.5, 1.0] {
         driver.draw_all(1.0 / 240.0, Some(alpha), Some([860.0, 640.0]), true)?;
     }

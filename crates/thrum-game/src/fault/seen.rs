@@ -2,10 +2,9 @@
 //! can itself invoke the game, so no subscription is borrowed across it.
 
 use super::dev::events::{self, Diagnostics, Ear, Scope};
-pub(crate) use crate::observation::marks::{Asked, From, Left, Met, Reach, Sketch};
 use crate::observation::{
     Form, Place,
-    marks::{Leaves, Marks},
+    marks::{Asked, Leaves, Left, Marks, Sketch},
 };
 use std::{panic::Location, sync::Arc};
 

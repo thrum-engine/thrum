@@ -16,7 +16,7 @@ use thrum_app::device_picture;
 use thrum_asset_gpu::{CookedAssets, CookedSource};
 use thrum_core::sim::PublicationPage;
 use thrum_render::{
-    abi::{InstanceRecord, LogicalPartId, MaterialRecord},
+    abi::{InstanceRecord, MaterialRecord},
     atmosphere::{Aerosol, AtmosphereFrame, HARVARD_1908},
     capabilities::DeviceContext,
     contribution::FeatureEntry,
@@ -44,10 +44,11 @@ use super::{
     cloud_sea::CloudSea,
     lands::Lands,
     level_models::{LevelModels, Soils},
-    made::{For, Near, Shelf},
+    made::{For, Near},
     meshes::Mesh,
+    pieces::{Layout, PARTS, POOLS, life, mesh_of, parts},
     shades::Surfaces,
-    surfaces::{Covered, GLOW, Shown, Stands},
+    surfaces::{Covered, GLOW, Shown, Stands, white_in},
     wheels::Wheels,
 };
 
@@ -55,13 +56,6 @@ use super::{
 mod extract;
 mod monitors;
 
-const POOLS: u32 = FAR_DOME + 1;
-const FAR_DOME: u32 = 5;
-const _: () = assert!(Mesh::Dome as u32 + 1 == FAR_DOME);
-/// A made shape has one row, which names its mesh, in the pool of a dome that it does not have.
-const MADE: u32 = FAR_DOME;
-/// The most rows one model draws.
-pub(super) const PARTS: u32 = 3;
 /// The light of a full Moon, in lux. The real one gives a quarter of this, which reads as black.
 const MOON_LUX: f32 = 1.0;
 /// The Moon's grey light, which an eye in the dark sees as blue. Its luminance is one.
@@ -87,10 +81,7 @@ static STARS: LazyLock<Vec<[f32; 4]>> = LazyLock::new(|| {
 
 pub(super) struct Solids {
     pub(super) has_monitors: bool,
-    capacity: u32,
-    /// Three addressable pieces for the eye currently being submitted.
-    /// Equal addresses on different screens have distinct view histories.
-    override_base: Option<u32>,
+    layout: Layout,
     asked: crate::Look,
     /// Places for the lights that frame functions draw, which take none from the scene's lamps.
     drawn_lamps: usize,
@@ -272,43 +263,6 @@ const EARTH_RADIUS: f32 = 6_371_000.0;
 /// The top of the sky's air, in metres. A camera above it sees the air as from there.
 const HIGHEST_AIR: f32 = 100_000.0;
 
-/// One drawn piece of a model.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Part {
-    pub(super) pool: u32,
-    pub(super) position: [f32; 3],
-    pub(super) basis: Basis,
-}
-
-impl Part {
-    /// The mesh the piece of a model is drawn with, when it is seen from so near.
-    pub(super) fn mesh(self, model: &Model, shelf: &Shelf, near: Near, by: For) -> u32 {
-        match &model.solid {
-            Solid::Made(made) => shelf.mesh(made, near, by),
-            _ => self.engines_mesh(),
-        }
-    }
-
-    /// The mesh of the engine's own that a piece is drawn with, for a model that is not made.
-    pub(super) const fn engines_mesh(self) -> u32 {
-        mesh_of(self.pool)
-    }
-}
-
-const fn mesh_of(pool: u32) -> u32 {
-    if pool == FAR_DOME {
-        Mesh::Dome as u32
-    } else {
-        pool
-    }
-}
-
-/// What a glow of 1 is worth in this picture: in the material table of the shapes, and in a model's own.
-pub(super) fn glow(game: crate::game::PublishedView<'_>) -> [f32; 2] {
-    let light = white_in(game.presentation.eye().value::<Sky>().unwrap_or_default());
-    [GLOW * light, super::props::GLOW]
-}
-
 /// The renderer's material table while a picture's rows are written into it.
 struct Table<'a, 'rows> {
     rows: thrum_render::runtime::MaterialRows<'rows>,
@@ -354,83 +308,6 @@ impl Table<'_, '_> {
 
 /// The row of the ground, before those of the world's slots.
 const GROUND: usize = 0;
-
-/// The luminance of a white surface lying in this sky's light, in steps of a quarter stop so
-/// that a slow sunset does not write every glowing row in every picture.
-fn white_in(sky: Sky) -> f32 {
-    let stops = (sky.daylight() / std::f32::consts::PI).log2();
-    ((stops * 4.0).round() / 4.0).exp2()
-}
-
-/// The pieces a model draws at a pose, with a scale on each of its own axes. A piece with no
-/// volume is left out.
-pub(super) fn parts(
-    model: &Model,
-    pose: Pose3d,
-    scale: [f32; 3],
-) -> impl Iterator<Item = Part> + use<> {
-    let axes = (pose.rotation * model.facing())
-        .axes()
-        .map(|axis| Vec3::from_array(axis.f32()));
-    let size = model.size.f32();
-    let upright = model.stance.tip == crate::Angle::ZERO;
-    let foot = if model.stance.standing && upright {
-        axes[1] * (size[1] / 2.0 * scale[1])
-    } else if model.stance.standing {
-        let up = Vec3::from_array(pose.rotation.axes()[1].f32());
-        up * (model.reaches_down().float() * scale[1])
-    } else {
-        let off = model.off_centre().f32();
-        (0..3)
-            .map(|axis| axes[axis] * (off[axis] * scale[axis]))
-            .sum()
-    };
-    let piece = |pool: u32, lift: f32, size: [f32; 3]| {
-        let columns: [Vec3; 3] =
-            std::array::from_fn(|column| axes[column] * (size[column] * scale[column]));
-        let volume = columns[0].dot(columns[1].cross(columns[2]));
-        let position = Vec3::from_array(pose.position) + foot + axes[1] * (lift * scale[1]);
-        (volume.is_finite() && volume.abs() > 1e-12 && position.is_finite()).then(|| Part {
-            pool,
-            position: position.to_array(),
-            basis: columns.map(|column| column.to_array()),
-        })
-    };
-    let pieces: [Option<Part>; PARTS as usize] = match &model.solid {
-        Solid::Capsule => {
-            let [across, tall, depth] = size;
-            let straight = (tall - across).max(0.0);
-            let ball = [across, across, depth];
-            // The far dome hangs upside down: turned half round its front-to-back axis.
-            let under = piece(FAR_DOME, -straight / 2.0, ball).map(|part| {
-                let [x, y, z] = part.basis;
-                Part {
-                    basis: [x.map(|v| -v), y.map(|v| -v), z],
-                    ..part
-                }
-            });
-            [
-                piece(Mesh::Dome as u32, straight / 2.0, ball),
-                under,
-                piece(Mesh::Tube as u32, 0.0, [across, straight, depth]),
-            ]
-        }
-        // The cooked models draw it.
-        Solid::Asset(_) => [None, None, None],
-        Solid::Made(made) if made.0.is_nothing() => [None, None, None],
-        Solid::Made(_) => [piece(MADE, 0.0, size), None, None],
-        solid => {
-            let mesh = match solid {
-                Solid::Cuboid => Mesh::Cuboid,
-                Solid::Sphere => Mesh::Ball,
-                Solid::Cylinder => Mesh::Tube,
-                Solid::Cone | Solid::Capsule | Solid::Asset(_) | Solid::Made(_) => Mesh::Cone,
-            };
-            [piece(mesh as u32, 0.0, size), None, None]
-        }
-    };
-    pieces.into_iter().flatten()
-}
 
 impl Solids {
     pub(super) fn new(
@@ -495,14 +372,14 @@ impl Solids {
     pub(super) fn holds_levels_of(&self, setup: crate::game::RenderSetup<'_>) -> bool {
         let game = setup.view;
         let retained = self.retained.borrow();
-        self.override_base.is_some()
+        self.layout.override_base.is_some()
             == game
                 .definition
                 .views()
                 .iter()
                 .any(|view| view.split.per_player)
             && retained.level.places() == LevelModels::places_in(game)
-            && retained.wheels.room() == Wheels::cars_in(setup.cars, self.capacity)
+            && retained.wheels.room() == Wheels::cars_in(setup.cars, self.layout.capacity)
     }
 
     /// Whether these hills, or none, are what another build of the game needs.
@@ -617,8 +494,10 @@ impl Solids {
             .any(|view| view.split.per_player);
         let override_base = split.then(|| 1 + capacity * POOLS + level.rows() + wheels.rows());
         Self {
-            capacity,
-            override_base,
+            layout: Layout {
+                capacity,
+                override_base,
+            },
             has_monitors: Self::needs_cameras(game.page()),
             asked: game.presentation.look(),
             drawn_lamps: if game.definition.art().drawn.is_some() {
@@ -658,9 +537,18 @@ impl Solids {
         }
     }
 
+    pub(super) const fn layout(&self) -> Layout {
+        self.layout
+    }
+
+    /// Committed cuts distinguish a model from its previous occupant.
+    pub(super) fn cuts(&self) -> std::cell::Ref<'_, [u32]> {
+        std::cell::Ref::map(self.retained.borrow(), |retained| retained.cuts.as_slice())
+    }
+
     /// The most entities the game holds.
     pub(super) const fn limit(&self) -> u32 {
-        self.capacity
+        self.layout.capacity
     }
 
     /// How the scene is drawn, and the reconstruction its device has for it.
@@ -683,57 +571,29 @@ impl Solids {
             .or_else(|| self.clouds_below.take_notice())
     }
 
-    fn part(&self, pool: u32, slot: u32) -> LogicalPartId {
-        LogicalPartId::new(1 + pool * self.capacity + slot)
-    }
-    fn slot(&self, pool: u32, slot: u32) -> u32 {
-        self.part(pool, slot).slot()
-    }
-
-    /// The renderer's generation of an entity's model.
-    pub(super) fn life(&self, handle: thrum_core::Handle, held: bool) -> u64 {
-        let cuts = &self.retained.borrow().cuts;
-        life(
-            handle.generation,
-            cuts.get(handle.slot as usize).copied().unwrap_or(0),
-            held,
-        )
-    }
-
     /// What a row of the scene shows.
     #[cfg(feature = "dev")]
     pub(super) fn owner(&self, row: u32) -> Option<Owner> {
         let Some(place) = row.checked_sub(1) else {
             return Some(Owner::Ground);
         };
-        if let Some(base) = self.override_base
+        if let Some(base) = self.layout.override_base
             && row >= base
         {
             let slot = (row - base) / PARTS;
-            return (slot < self.capacity).then_some(Owner::Slot(slot));
+            return (slot < self.layout.capacity).then_some(Owner::Slot(slot));
         }
-        if place < self.capacity * POOLS {
-            return Some(Owner::Slot(place % self.capacity));
+        if place < self.layout.capacity * POOLS {
+            return Some(Owner::Slot(place % self.layout.capacity));
         }
         let retained = self.retained.borrow();
         let piece = retained.level.piece_of(row).map(Owner::Piece);
         piece.or_else(|| retained.wheels.car_of(row).map(Owner::Wheel))
     }
 
-    /// The rows that show the model of the entity in a world slot.
-    pub(super) fn rows_of(&self, slot: u32) -> impl Iterator<Item = u32> + '_ {
-        let dressed = self.override_base.into_iter().flat_map(move |base| {
-            let first = base + slot * PARTS;
-            first..first + PARTS
-        });
-        (0..POOLS)
-            .map(move |pool| self.slot(pool, slot))
-            .chain(dressed)
-    }
-
     /// The rows of what stands still: the level ground, and the level's pieces.
     pub(super) fn standing(&self) -> [std::ops::Range<u32>; 2] {
-        let pieces = 1 + self.capacity * POOLS;
+        let pieces = 1 + self.layout.capacity * POOLS;
         [0..1, pieces..pieces + self.retained.borrow().level.rows()]
     }
 
@@ -747,12 +607,12 @@ impl Solids {
     )]
     pub(super) fn scene(&self) -> Result<SyntheticScene, thrum_render::error::RenderError> {
         let retained = &mut *self.retained.borrow_mut();
-        let entities = self.capacity * POOLS + 1;
+        let entities = self.layout.capacity * POOLS + 1;
         let rows = entities + retained.level.rows() + retained.wheels.rows();
         let mut scene = SyntheticScene::grid(1)?;
-        scene.override_base = self.override_base;
-        let rows = if self.override_base.is_some() {
-            rows.checked_add(self.capacity.saturating_mul(PARTS))
+        scene.override_base = self.layout.override_base;
+        let rows = if self.layout.override_base.is_some() {
+            rows.checked_add(self.layout.capacity.saturating_mul(PARTS))
                 .ok_or(thrum_render::error::RenderError::InstanceTableCapacity)?
         } else {
             rows
@@ -784,7 +644,7 @@ impl Solids {
             meshes: retained.level.prepared(),
             slots: (0..rows)
                 .map(|slot| {
-                    let pool = slot.saturating_sub(1) / self.capacity.max(1);
+                    let pool = slot.saturating_sub(1) / self.layout.capacity.max(1);
                     // A level's row and a wheel's name their mesh when they are placed.
                     SyntheticMeshChoice::Mesh(if slot < entities { mesh_of(pool) } else { 0 })
                 })
@@ -840,7 +700,7 @@ impl Solids {
             table.write(slot, &retained.materials[slot as usize]);
         }
         let looks = game.presentation.eye().looks.borrow();
-        for (entity, dressing) in looks.models.iter() {
+        for (entity, dressing) in looks.poses.models.iter() {
             let Some(handle) = game
                 .presentation
                 .published()
@@ -875,6 +735,7 @@ impl Solids {
                 continue;
             };
             let shown = looks
+                .poses
                 .models
                 .get(entity)
                 .map_or(own.material, |dressing| dressing.material(own.material));
@@ -913,7 +774,7 @@ impl Solids {
         }
         let cuts = &retained.cuts;
         let looks = game.presentation.eye().looks.borrow();
-        let showing = game.standing().dressed(alpha, &looks);
+        let showing = game.standing().dressed(alpha, &looks.poses);
         let place = |rows: &mut PictureRows<'_>, entity: Entity| {
             let Some(shown) = game.shown_model(showing, entity) else {
                 return;
@@ -931,7 +792,7 @@ impl Solids {
                 matches!(model.solid, Solid::Made(_)).then(|| retained.made[slot as usize].0);
             let row = |pool: u32, position: [f32; 3], basis: Basis| {
                 let row = RenderRow::new(
-                    self.slot(pool, slot),
+                    self.layout.slot(pool, slot),
                     life,
                     entity.0,
                     position.map(f64::from),
@@ -943,7 +804,7 @@ impl Solids {
             if !shown.hidden {
                 for (i, part) in (0..PARTS).zip(parts(&model, shown.pose, shown.scale)) {
                     drawn[part.pool as usize] = true;
-                    let canonical = self.part(part.pool, slot);
+                    let canonical = self.layout.part(part.pool, slot);
                     let eye = 1_u8 << game.presentation.eye().viewer;
                     if !shown.own_eyes {
                         rows.dress(canonical, !eye, &[]);
@@ -957,7 +818,7 @@ impl Solids {
                                 .without_shadow()
                         },
                     );
-                    if let Some(base) = self.override_base {
+                    if let Some(base) = self.layout.override_base {
                         placed.slot = base + slot * PARTS + i;
                         placed.mesh = Some(made.unwrap_or_else(|| mesh_of(part.pool)));
                         rows.dress(canonical, u8::MAX, &[(eye, placed)]);
@@ -987,7 +848,8 @@ impl Solids {
                 .slots()
                 .handle(entity.stable())
             {
-                self.rows_of(handle.slot)
+                self.layout
+                    .rows_of(handle.slot)
                     .for_each(|part| rows.of_carrier(part));
             }
         }
@@ -1056,6 +918,7 @@ impl Solids {
                 .eye()
                 .looks
                 .borrow()
+                .poses
                 .models
                 .held()
                 .next()
@@ -1132,15 +995,15 @@ impl Solids {
 /// dressed, the player's predicted character, what a hand just let go of, all that is attached to
 /// one of these or to a figure's body, and whatever swings on a turning parent.
 fn elsewhere(looks: &Looks, showing: Showing<'_>, swinging: &[Entity]) -> Vec<Entity> {
-    let dressed = looks.models.iter();
+    let dressed = looks.poses.models.iter();
     let dressed = dressed
         .filter(|(_, dressing)| dressing.moves() || dressing.hides() || !dressing.own_eyes());
     let mut moved: Vec<Entity> = dressed
         .map(|(entity, _)| entity)
-        .chain(looks.eased.keys().copied())
+        .chain(looks.poses.eased.keys().copied())
         .chain(showing.standing.predicted())
         .collect();
-    let bodies = looks.sockets.keys().chain(looks.turning.keys());
+    let bodies = looks.poses.sockets.keys().chain(looks.poses.turning.keys());
     let carriers = moved.iter().chain(bodies).copied();
     moved.extend(showing.standing.carried_by(carriers));
     moved.extend(swinging);
@@ -1311,16 +1174,9 @@ fn lamp_record(
     row
 }
 
-/// A row's generation in the renderer: a new one for each entity in the slot, for each cut and for
-/// the time it is in the player's hand, so that neither blending nor motion runs across a jump.
-fn life(generation: u64, cuts: u32, held: bool) -> u64 {
-    // An odd multiplier keeps a slot's lives apart for four thousand million cuts.
-    let cut = generation ^ u64::from(cuts).wrapping_mul(0x9e37_79b9);
-    (cut ^ if held { 0x4a7d_51c3 } else { 0 }).max(1)
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::pieces::FAR_DOME;
     use super::*;
     use crate::TestGame;
 
@@ -1468,7 +1324,7 @@ mod tests {
             [2.0, 2.0, 4.0],
             Vec::new(),
         )]);
-        let props = props::Props::new(&models, Some(props::LINK)).unwrap();
+        let props = props::Props::new(&models, Some(crate::game::adapters::MODELS)).unwrap();
         let mut work = Vec::new();
         for count in [2, 1024] {
             let mut game = Game::new("Carts")
@@ -1497,7 +1353,7 @@ mod tests {
                 timeline: page.timeline(),
             };
             let before = page.columns_resolved();
-            let shown = props.show((&models, None), &solids, view, source, 1.0);
+            let shown = props.show((&models, None), &solids.cuts(), view, source, 1.0);
             assert_eq!(shown.into_iter().collect::<Vec<_>>(), [0]);
             work.push(page.columns_resolved() - before);
             let cars = page.bind::<Stored<Car>>();
@@ -1847,7 +1703,7 @@ mod tests {
         game.step()?;
         let page = game.session.world().latest().unwrap();
         let placed = |looks: &Looks| {
-            let showing = game.standing(&page).showing(0.5, Some(looks));
+            let showing = game.standing(&page).showing(0.5, Some(&looks.poses));
             elsewhere(looks, showing, &[])
         };
         let sorted = |mut of: Vec<Entity>| {
@@ -1860,11 +1716,11 @@ mod tests {
         };
         let mut looks = Looks::default();
         assert_eq!(placed(&looks), []);
-        looks.sockets.insert(hand, at);
+        looks.poses.sockets.insert(hand, at);
         assert_eq!(placed(&looks), sorted(vec![torch, flame]));
-        looks.eased.insert(thrown, at);
+        looks.poses.eased.insert(thrown, at);
         assert_eq!(placed(&looks), sorted(vec![torch, flame, thrown]));
-        looks.turning.insert(person, 0.3);
+        looks.poses.turning.insert(person, 0.3);
         assert_eq!(
             placed(&looks),
             sorted(vec![hand, hat, torch, flame, thrown])

@@ -4,7 +4,7 @@
 //! picture, presses, waits for the picture whose frame functions read the press, lets the ticks
 //! pass, lets go, and answers with the screen that came of it. The host calls
 //! [`TestGame::work_hands`] once a frame; a game without a host runs the whole request at once.
-use serde::Deserialize;
+use crate::game::observation::hands::{Hand, Hands, Stage};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -25,55 +25,6 @@ use crate::{
 /// The most pictures an act may wait for the game to take in what it asked for.
 const SETTLING: u32 = 6;
 
-/// What a request does to the screen. An empty one reads it.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub(crate) struct Hand {
-    click: Option<String>,
-    choose: Option<String>,
-    key: Vec<String>,
-    pad: Vec<String>,
-    /// Which of the tool's pads, where more than one person may play. The first is 1.
-    with_pad: Option<u32>,
-    left_stick: Option<[f32; 2]>,
-    right_stick: Option<[f32; 2]>,
-    /// How far the left and the right one are pulled.
-    triggers: Option<[f32; 2]>,
-    pointer: Option<[f64; 2]>,
-    ticks: Option<u32>,
-}
-
-/// One request on its way through the pictures.
-pub(crate) struct Hands {
-    id: u64,
-    downs: Vec<Raw>,
-    ups: Vec<Raw>,
-    asked: u32,
-    stage: Stage,
-    /// A picture was submitted since the stage began.
-    shown: bool,
-    /// The tool holds the clock, so the ticks are run here.
-    held: bool,
-    from: u64,
-    pressed: Vec<Value>,
-    /// Which of the tool's pads it works.
-    pad: PadId,
-}
-
-#[derive(Clone, Copy)]
-enum Stage {
-    Press,
-    Pass { until: Option<Duration> },
-    Settle(u32),
-}
-
-impl Hands {
-    /// A picture whose frame functions could read the last press has reached the screen.
-    pub(crate) const fn picture_shown(&mut self) {
-        self.shown = true;
-    }
-}
-
 /// What is drawn at a place of the interface.
 #[derive(Clone, Copy)]
 #[cfg_attr(
@@ -93,7 +44,7 @@ pub(in crate::game) trait Fingers {
     fn offer(&mut self, game: &mut TestGame, event: &Raw) -> Result<Option<Value>>;
     /// Work a menu with a pad's control.
     fn work(&mut self, game: &mut TestGame, intent: PadIntent, down: bool) {
-        crate::game::seating::hands::bare(game, intent, down);
+        crate::game::host::hands::bare(game, intent, down);
     }
     /// Where the last picture shows this, as left, top, width and height in its pixels.
     fn place(&self, _: Spot) -> Option<[f64; 4]> {
@@ -303,7 +254,7 @@ impl TestGame {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(in crate::game) fn hands_step(&self) -> bool {
-        let link = self.session.link();
+        let link = self.tools.link();
         link.and_then(|link| link.hands.as_ref())
             .is_some_and(|hands| hands.held)
     }
@@ -318,7 +269,7 @@ impl TestGame {
         &self,
         mut pads: Vec<(PadId, PadReading)>,
     ) -> Vec<(PadId, PadReading)> {
-        if let Some(link) = &self.session.link()
+        if let Some(link) = &self.tools.link()
             && let Some(reading) = link.pad
             && (link.hands.is_some() || pads.is_empty())
         {
@@ -349,13 +300,12 @@ impl TestGame {
     /// a modal ends its own, but neither lets go of what a tool holds.
     pub(in crate::game) fn keep_tool_hold(&mut self) -> Result {
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.session.network().dev_access, super::Access::Solo) {
+        if !matches!(self.session.dev_access(), super::Access::Solo) {
             self.screens.active_mut().primary_mut().tool_hold = None;
         }
         let switch = self.session.world().state().pause.as_ref();
         // What a recording commits is all it commits.
-        let replays =
-            self.session.record().playback.is_some() || self.session.record().replay_finished;
+        let replays = self.session.replaying() || self.session.replay_finished();
         if replays
             || self.screens.active().primary().tool_hold.is_none()
             || switch.is_some_and(|pause| pause.by.is_some())
@@ -383,7 +333,7 @@ impl TestGame {
         if self.session.services().hosted {
             self.finish_unseen_tick()?;
             let tick = self.tick_seconds();
-            if let Some(link) = self.session.link_mut() {
+            if let Some(link) = self.tools.link_mut() {
                 link.pending_screen_dt = tick;
             }
         }
@@ -406,13 +356,16 @@ impl TestGame {
             && hand.right_stick.is_none()
             && hand.triggers.is_none()
             && hand.pointer.is_none();
+        if !reads {
+            self.session.require_live_input("dev screen")?;
+        }
         if ticks > MOST_TICKS {
             return Err(Error::invalid(
                 "dev screen",
                 format!("hold for at most {MOST_TICKS} ticks at a time"),
             ));
         }
-        let link = self.session.link().expect("attached tool");
+        let link = self.tools.link().expect("attached tool");
         if link.hands.is_some() {
             return Err(Error::invalid(
                 "dev screen",
@@ -462,11 +415,7 @@ impl TestGame {
             pressed: Vec::new(),
             pad,
         };
-        self.session
-            .link_mut()
-            .as_mut()
-            .expect("attached tool")
-            .hands = Some(Box::new(hands));
+        self.tools.link_mut().as_mut().expect("attached tool").hands = Some(Box::new(hands));
         if self.session.services().hosted {
             return Ok(None);
         }
@@ -474,13 +423,7 @@ impl TestGame {
         let frame = crate::seconds(f64::from(self.tick_seconds()));
         loop {
             self.screen().advance(frame)?;
-            if let Some(hands) = &mut self
-                .session
-                .link_mut()
-                .as_mut()
-                .expect("attached tool")
-                .hands
-            {
+            if let Some(hands) = &mut self.tools.link_mut().as_mut().expect("attached tool").hands {
                 hands.picture_shown();
             }
             if let Some(answer) = self.pass_hands(&mut Bare, Duration::ZERO)? {
@@ -503,7 +446,7 @@ impl TestGame {
     ))]
     pub(in crate::game) fn work_hands(&mut self, fingers: &mut dyn Fingers, now: Duration) {
         let Some(id) = self
-            .session
+            .tools
             .link()
             .and_then(|link| link.hands.as_ref())
             .map(|hands| hands.id)
@@ -519,7 +462,7 @@ impl TestGame {
 
     /// The next part of the request, whose answer comes with its last.
     fn pass_hands(&mut self, fingers: &mut dyn Fingers, now: Duration) -> Result<Option<Value>> {
-        let link = self.session.link_mut().as_mut().expect("attached tool");
+        let link = self.tools.link_mut().as_mut().expect("attached tool");
         let Some(mut hands) = link.hands.take_if(|hands| hands.shown) else {
             return Ok(None);
         };
@@ -533,11 +476,7 @@ impl TestGame {
                 Ok(Some(answer))
             }
             Ok(false) => {
-                self.session
-                    .link_mut()
-                    .as_mut()
-                    .expect("attached tool")
-                    .hands = Some(hands);
+                self.tools.link_mut().as_mut().expect("attached tool").hands = Some(hands);
                 Ok(None)
             }
             Err(error) => {
@@ -689,7 +628,7 @@ impl TestGame {
             if self.seats_several() {
                 return Ok(self.offer_pad(pad, reading, fingers));
             }
-            self.session.link_mut().as_mut().expect("attached tool").pad = Some(reading);
+            self.tools.link_mut().as_mut().expect("attached tool").pad = Some(reading);
         }
         fingers.offer(self, &event)
     }

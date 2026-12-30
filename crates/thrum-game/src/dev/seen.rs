@@ -1,6 +1,7 @@
 //! The marks and queries read by a connected tool.
-pub(crate) use crate::fault::seen::{
-    Asked, From, Left, Listens, Met, Reach, Seen, Sketch, asked, listens,
+pub(crate) use crate::{
+    fault::seen::{Listens, Seen},
+    observation::marks::{Asked, From, Left, Reach, Sketch},
 };
 
 #[cfg(thrum_play)]

@@ -4,20 +4,20 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     path::PathBuf,
-    sync::Arc,
 };
 
 use thrum_playtest::{
     explore::{
-        Back, Cell, Dice, Explored, Fault, Finding, Goal, Level, Milestone, Temper, clusters,
-        regions,
+        Back, Cell, Dice, Fault, Finding, Goal, Level, Milestone, Temper, clusters, regions,
     },
     protocol::FailureKind,
 };
 
 use super::{
     Case, Search,
-    crew::{Done, NO_ATTEMPT, Task},
+    beat::NO_ATTEMPT,
+    crew::{Done, Task},
+    gist,
     player::{Trouble, Walked, Way},
     sight::{self, GOAL, WHICH, is_place},
 };
@@ -35,12 +35,6 @@ const RECORDED: usize = 10;
 /// Levels that are looked over.
 const LEVELS: usize = 6;
 
-/// A message without its numbers and what an entity's ID is written with, by which two of them are one
-/// trouble.
-pub(super) fn gist(what: &str) -> String {
-    what.chars().filter(|c| !c.is_ascii_hexdigit()).collect()
-}
-
 /// Places that let nobody out.
 struct Shut {
     cells: Vec<u32>,
@@ -55,75 +49,6 @@ struct Shut {
 }
 
 impl Search<'_> {
-    /// Look again at what seems wrong, and put everything into a report.
-    pub(super) fn tell(mut self, game: String) -> Result<Explored> {
-        let (before, uncompared) = match self.earlier() {
-            Ok(before) => (before, None),
-            Err(why) => (None, Some(why)),
-        };
-        if let Some(before) = &before {
-            self.try_old_ways(before)?;
-        }
-        let dry = self.quiet >= super::DRY;
-        let shut = self.shut_in()?;
-        self.differs()?;
-        let slow = self.slow()?;
-        let milestones = self.milestones();
-        let mut findings = self.findings()?;
-        findings.extend(shut);
-        findings.extend(slow);
-        findings.sort_by(|a, b| {
-            (a.fault, a.by, std::cmp::Reverse(a.times), a.tick).cmp(&(
-                b.fault,
-                b.by,
-                std::cmp::Reverse(b.times),
-                b.tick,
-            ))
-        });
-        let milestones = self.record_milestones(milestones)?;
-        let goals = self.goals(&milestones);
-        let levels = self.levels()?;
-        let since = before
-            .map(|before| self.since(&before, &milestones, &mut findings))
-            .transpose()?;
-        self.keep(&findings)?;
-        let table = self.crew.look();
-        let known = Arc::clone(&table.known);
-        let mut words: Vec<_> = self
-            .values
-            .iter()
-            .filter(|(name, (path, _))| !known.idle.contains(name) && !path.starts_with(WHICH))
-            .map(|(_, (path, values))| (path.clone(), values.iter().cloned().collect()))
-            .collect();
-        words.sort();
-        Ok(Explored {
-            game,
-            version: self.ask.version.clone(),
-            seed: self.ask.seed,
-            worlds: self.worlds.clone(),
-            ticks: self.ticks,
-            attempts: self.attempts,
-            dry,
-            cut_short: self.cut_short,
-            gave_up: false,
-            controls: known
-                .controls
-                .iter()
-                .map(|c| format!("{}.{}", sight::short(&c.map), c.field))
-                .collect(),
-            player: known.player.clone(),
-            words,
-            goals,
-            milestones,
-            cell: known.cell,
-            states: table.archive.states().len(),
-            levels,
-            findings,
-            since,
-            uncompared,
-        })
-    }
-
     /// Whether this word and value are what the caller or the game calls an end.
     fn is_goal(&self, word: &str, value: &str) -> bool {
         if word.starts_with(GOAL) {
@@ -133,7 +58,7 @@ impl Search<'_> {
     }
 
     /// Say of every end that was named whether a play of the search got there.
-    fn goals(&self, milestones: &[Milestone]) -> Vec<Goal> {
+    pub(super) fn goals(&self, milestones: &[Milestone]) -> Vec<Goal> {
         let asked = self.aim.as_ref().map(|aim| aim.asked.as_str());
         let words = self.values.values();
         let mut goals: Vec<Goal> = words
@@ -254,7 +179,10 @@ impl Search<'_> {
     }
 
     /// Keep a play for the milestones that say most: the ends, then what is seen last of each word.
-    fn record_milestones(&self, said: Vec<(Milestone, usize)>) -> Result<Vec<Milestone>> {
+    pub(super) fn record_milestones(
+        &self,
+        said: Vec<(Milestone, usize)>,
+    ) -> Result<Vec<Milestone>> {
         let mut last: BTreeMap<&str, usize> = BTreeMap::new();
         for (index, (milestone, _)) in said.iter().enumerate() {
             last.insert(&milestone.word, index);
@@ -311,7 +239,7 @@ impl Search<'_> {
     }
 
     /// Play every trouble again from the start of its world in a new game, and keep the play.
-    fn findings(&mut self) -> Result<Vec<Finding>> {
+    pub(super) fn findings(&mut self) -> Result<Vec<Finding>> {
         // A case is where its shortest way led, so two that began apart may have come to one place.
         let mut cases = std::mem::take(&mut self.troubles);
         loop {
@@ -445,7 +373,7 @@ impl Search<'_> {
 
     /// Play some long ways twice from the start, each in a new game, and compare what they come to
     /// with the world that was kept.
-    fn differs(&mut self) -> Result {
+    pub(super) fn differs(&mut self) -> Result {
         let mut nodes: Vec<usize> = {
             let table = self.crew.look();
             let archive = &table.archive;
@@ -502,7 +430,7 @@ impl Search<'_> {
     }
 
     /// Play the slowest ticks again, each three times with nothing beside it.
-    fn slow(&mut self) -> Result<Vec<Finding>> {
+    pub(super) fn slow(&mut self) -> Result<Vec<Finding>> {
         let most = 1_000_000_000 / u64::from(self.rate.max(1));
         let mut found: Vec<(u64, Way, u64)> = Vec::new();
         for (took, way, tick) in std::mem::take(&mut self.slow) {
@@ -548,7 +476,7 @@ impl Search<'_> {
     }
 
     /// Find places that let nobody out, and send more attempts there before saying so.
-    fn shut_in(&mut self) -> Result<Vec<Finding>> {
+    pub(super) fn shut_in(&mut self) -> Result<Vec<Finding>> {
         let mut shut = self.look_for_shut();
         for _ in 0..24 {
             let table = self.crew.look();
@@ -842,7 +770,7 @@ impl Search<'_> {
     }
 
     /// Every level the player was in, looked over for where it was not.
-    fn levels(&self) -> Result<Vec<Level>> {
+    pub(super) fn levels(&self) -> Result<Vec<Level>> {
         let mut levels: Vec<(String, usize)> = Vec::new();
         let mut places: BTreeMap<(String, [i32; 3]), Been> = BTreeMap::new();
         let mut backs: BTreeMap<String, Vec<Left>> = BTreeMap::new();

@@ -10,7 +10,9 @@ use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
 
 use thrum_ui::{Contact, Event};
 
-use super::super::super::{LiveHost, content, reload::install_program, sprite_looks_tests::cooked};
+use super::super::super::{
+    content, live::LiveHost, reload::install_program, sprite_looks_tests::cooked,
+};
 use crate::{TestGame, game::assets::Assets, prelude::*, test_id};
 
 pub(super) type Outcome<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -248,7 +250,7 @@ pub(super) fn saves() -> Outcome {
     let running = &shown.host.host().source().game;
     let mut running = running.borrow_mut();
     running
-        .session
+        .tools
         .link_mut()
         .as_mut()
         .expect("the tool")
@@ -351,7 +353,7 @@ fn a_mark_is_looked_through(shown: &mut Shown) -> Outcome {
     let bounds = {
         let source = shown.host.host().source();
         let game = source.game.borrow_mut();
-        let marks = &game.session.link().expect("the tool").pointing.marks;
+        let marks = &game.tools.link().expect("the tool").pointing.marks;
         marks[0].bounds.expect("a frame round the pane")
     };
     let watch = shown.ask(json!({"request": "watch_pointing"}))?["id"].clone();
@@ -397,7 +399,7 @@ fn the_score_and_a_mark(shown: &mut Shown) -> Outcome {
     assert_eq!(shown.things(at)?, things);
     let source = shown.host.host().source();
     let game = source.game.borrow_mut();
-    let marks = &game.session.link().expect("the tool").pointing.marks;
+    let marks = &game.tools.link().expect("the tool").pointing.marks;
     assert_eq!(marks.len(), 1);
     assert!(marks[0].bounds.is_some(), "{marks:?}");
     Ok(())
@@ -635,7 +637,7 @@ pub(super) fn pick_identity() -> Outcome {
         source
             .game
             .borrow_mut()
-            .session
+            .tools
             .link_mut()
             .as_mut()
             .unwrap()

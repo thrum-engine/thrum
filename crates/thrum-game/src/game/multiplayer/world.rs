@@ -37,7 +37,7 @@ pub(super) struct MatchWorld {
     pub(super) local_stay: Option<crate::Player>,
     pub(super) host_orders: HostOrders,
     profile_send: Option<ProfileSend>,
-    pub(super) guesses: super::ahead::Guesses,
+    pub(super) guesses: super::guesses::Guesses,
 }
 
 /// This machine's profiles on their way to the host.
@@ -137,14 +137,13 @@ impl MatchWorld {
             local_stay: matches!(role, Role::Listen).then_some(crate::Player::FIRST),
             host_orders: HostOrders::default(),
             profile_send: None,
-            guesses: super::ahead::Guesses::default(),
+            guesses: super::guesses::Guesses::default(),
         };
-        *world.game.session.mode_mut() = match role {
-            Role::Listen | Role::Headless => SessionMode::MatchHost {
-                listen: matches!(role, Role::Listen),
-            },
-            Role::Replica { windowed_host } => SessionMode::MatchGuest { windowed_host },
-        };
+        match role {
+            Role::Listen => world.game.session.host_match(true),
+            Role::Headless => world.game.session.host_match(false),
+            Role::Replica { windowed_host } => world.game.session.join_match(windowed_host),
+        }
         world.guesses.waits = waits;
         world.game.session.network_mut().match_screen = Some(match role {
             Role::Listen => super::MatchScreen::Seated(0),
@@ -183,16 +182,6 @@ impl MatchWorld {
                 .primary_mut()
                 .predicted_events
                 .early = true;
-        }
-        #[cfg(feature = "dev")]
-        {
-            world.game.session.network_mut().dev_access = match role {
-                Role::Listen => crate::game::dev::Access::MatchListenHost,
-                Role::Headless => crate::game::dev::Access::MatchHeadlessHost,
-                Role::Replica { windowed_host } => {
-                    crate::game::dev::Access::MatchGuest { windowed_host }
-                }
-            };
         }
         world
     }
@@ -242,6 +231,7 @@ impl MatchWorld {
     /// the seat up and take this machine in as a new player.
     #[cfg(thrum_play)]
     pub(super) fn relink(&mut self) {
+        self.game.discard_link_orders();
         self.game.lobby_asks_again();
         self.local_stay = None;
         self.resend_profile();
@@ -290,23 +280,24 @@ impl MatchWorld {
 }
 
 impl TestGame {
+    /// The player may recover the same seat. Keep the requested network
+    /// conditions and profile. Unconfirmed orders belonged to the old link.
+    pub(super) fn discard_link_orders(&mut self) {
+        let abandoned = self.session.network_mut().abandon_orders();
+        #[cfg(feature = "dev")]
+        self.refuse_match_inputs(abandoned, "connection lost before confirmation");
+        #[cfg(not(feature = "dev"))]
+        drop(abandoned);
+    }
+
     fn reset_match_screen(&mut self, baseline_tick: u64) {
-        if let Some(events) = self.screens.active_mut().events_mut() {
-            *events = crate::frame::events::EventRing::default();
-            let baseline = events.counts_through(None);
-            for callback in self.definition.frames().iter().flatten() {
-                callback.rewind(
-                    self.screens.active_mut().primary_mut(),
-                    baseline_tick,
-                    &baseline,
-                    true,
-                );
-            }
-        }
+        self.screens
+            .active_mut()
+            .reset_events(baseline_tick, self.definition.frames());
         self.screens.active_mut().primary_mut().shown_scene = None;
         self.session.controls_mut().input_scene = None;
         self.session.controls_mut().inputs = TickInputs::default();
-        self.session.saves_mut().restore = None;
+        self.session.saves_mut().cancel();
         self.session.controls_mut().pending_commands.clear();
         self.screens
             .active_mut()
@@ -466,7 +457,7 @@ impl MatchWorld {
     #[cfg(thrum_play)]
     pub(super) fn go_home(mut self, tick: u64, image: &[u8]) -> Result<TestGame> {
         self.install_image(tick, image, crate::game::save::Storage::bring_progress)?;
-        *self.game.session.mode_mut() = SessionMode::Solo;
+        self.game.session.leave_match();
         Ok(self.game)
     }
 

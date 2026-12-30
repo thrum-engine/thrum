@@ -1,12 +1,12 @@
-use std::{any::TypeId, sync::Arc};
+use std::sync::Arc;
 
 use thrum_core::sim::Executor;
 
+use super::snapshot::Snapshot;
 use crate::definition::{
     program::{Program, Step},
     scene::{Landing, Names},
 };
-use crate::game::multiplayer::prediction::Snapshot;
 use crate::{
     Result, Tick, TickNumber,
     fault::{self, At},
@@ -22,7 +22,7 @@ use crate::{
 #[derive(Default)]
 pub(crate) struct Reads {
     pub(crate) columns: Vec<Column>,
-    pub(crate) resources: Vec<TypeId>,
+    pub(crate) resources: crate::definition::resources::Selection,
 }
 
 pub(crate) struct ControllerRules {
@@ -68,9 +68,7 @@ impl Program {
                     }
                 }
                 for kind in signature.prediction_resources() {
-                    if !reads.resources.contains(&kind) {
-                        reads.resources.push(kind);
-                    }
+                    reads.resources.include(kind);
                 }
             }
         }

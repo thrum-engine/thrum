@@ -144,6 +144,7 @@ impl Stamp {
 }
 
 mod image;
+pub(crate) mod rows;
 
 /// Stable identities affected by a teleport. The frame may arrive several
 /// ticks after a child has detached. Capture both trees while they are known.

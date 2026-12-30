@@ -231,19 +231,16 @@ fn a_marked_command_run_replays_solo_and_matches_live_play_after_empty_paused_ti
     }
     let run = solo.game.session.record().recording.as_ref().unwrap();
     assert_eq!(run.digests().collect::<Vec<_>>(), endpoints);
-    let mut replay = MatchWorld::new(
-        game()
-            .open_recording(run.copied_for_replay().unwrap())
-            .unwrap(),
-        solo.identity(),
-        solo.limit,
-        Role::Listen,
-    );
+    // The recorded run plays solo. Becoming a listen host would replace
+    // its replay cursor. Use the same tick and digest that World reports.
+    let mut replay = game()
+        .open_recording(run.copied_for_replay().unwrap())
+        .unwrap();
     for (tick, digest) in endpoints {
-        assert_eq!((replay.tick(), replay.digest()), (tick, digest));
-        replay.game.replay_commit().unwrap();
+        assert_eq!((replay.committed_tick(), replay.digest()), (tick, digest));
+        replay.replay_commit().unwrap();
     }
-    assert!(replay.game.session.record().replay_finished);
+    assert!(replay.session.replay_finished());
 
     let settings = Settings::default();
     let period = u64::from(settings.tick_us);
@@ -282,14 +279,11 @@ fn a_marked_command_run_replays_solo_and_matches_live_play_after_empty_paused_ti
         live.game.resource::<Run>().unwrap(),
         solo.game.resource::<Run>().unwrap()
     );
-    for world in [&solo, &replay, live] {
-        assert_eq!(world.game.resource::<Run>().unwrap().ticks, 3);
-        assert_eq!(world.game.resource::<Adjustments>().unwrap().0, 1);
-        let hero = world.game.character(Player::FIRST).unwrap();
-        assert_eq!(
-            world.game.get::<Transform2d>(hero).unwrap().position,
-            vec2(3, 0)
-        );
+    for game in [&solo.game, &replay, &live.game] {
+        assert_eq!(game.resource::<Run>().unwrap().ticks, 3);
+        assert_eq!(game.resource::<Adjustments>().unwrap().0, 1);
+        let hero = game.character(Player::FIRST).unwrap();
+        assert_eq!(game.get::<Transform2d>(hero).unwrap().position, vec2(3, 0));
     }
     println!(
         "solo and replay agree at all six endpoints; live matches the solo rule count and transform at tick {} instead of {}",

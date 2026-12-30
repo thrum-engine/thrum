@@ -10,6 +10,9 @@ use glam::{EulerRot, Quat, Vec3 as Point};
 use crate::{Data, Entity, Num, Seconds, Vec3, vec3};
 
 mod chase;
+mod motion;
+use motion::{BACK_OUT, CLEARANCE, DEFAULT_EXTENT, shortest};
+pub(crate) use motion::{Followed, View};
 
 use self::chase::Chase;
 use super::{
@@ -18,6 +21,26 @@ use super::{
     kick::{Kick, Kicks},
 };
 use crate::definition::camera::{DRAW_IN, Target, WELL_INSIDE, WIDEN, tremor};
+
+#[cfg(not(thrum_flat))]
+impl crate::LevelCamera {
+    /// The camera where the file has it, looking where it looks there.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// const OVERVIEW: LevelCamera = LevelCamera::new("village", "Overview");
+    /// fn wide(scene: &mut Scene) { scene.camera(OVERVIEW.camera().fov(70.0)); }
+    /// ```
+    pub fn camera(self) -> Camera3d {
+        let Some((pose, tall, near)) = self.lens() else {
+            return Camera3d::default();
+        };
+        let ahead = (pose.position + pose.rotation.forward() * 10).f32();
+        Camera3d::looking_at(pose.position.f32(), ahead)
+            .fov(tall.to_degrees())
+            .near(near.max(0.001))
+    }
+}
 
 /// How the camera stands about the point it follows.
 #[derive(Clone, Copy, PartialEq)]
@@ -219,18 +242,6 @@ struct Lent {
     asked: bool,
 }
 
-/// Where a picture is seen from.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct View {
-    pub(crate) eye: [f32; 3],
-    pub(crate) rotation: Quat,
-    /// Vertical field of view in degrees.
-    pub(crate) fov: f32,
-    pub(crate) near: f32,
-    /// How far the lens bows straight lines outward, as [`Lens::bend`](crate::Lens) has it.
-    pub(crate) bend: f32,
-}
-
 impl View {
     pub(crate) fn forward(self) -> [f32; 3] {
         (self.rotation * Point::NEG_Z).to_array()
@@ -294,23 +305,6 @@ impl View {
             self.rotation.angle_between(to.rotation),
         ]
     }
-}
-
-/// The followed entity in one picture.
-#[derive(Clone, Copy)]
-pub(crate) struct Followed {
-    pub(crate) pose: crate::Pose3d,
-    /// The middle of its collider, from its transform. Nothing solid is there.
-    pub(crate) middle: Option<[f32; 3]>,
-    /// How far from the point the furthest of several characters is, along each axis.
-    pub(crate) reach: [f32; 3],
-    /// Land on it with no ease: it was teleported, or it is a new character.
-    pub(crate) snap: bool,
-    /// Its velocity in the last tick, for a camera that lands behind it on its way.
-    pub(crate) velocity: [f32; 3],
-    /// How long it has moved since the last picture, in seconds: not at all while the world stands
-    /// still, however many pictures show it. `None` when the last picture does not lead up to this.
-    pub(crate) moved: Option<f32>,
 }
 
 /// What stands about a camera in the scene.
@@ -393,8 +387,6 @@ impl Room<'_> {
 const JUMP: [f32; 2] = [2.0, 0.5];
 const JUMP_PACE: f32 = 4.0;
 const PACE_KEPT: f32 = 0.8;
-/// An orbiting camera keeps at least this far from the ground and walls, in metres.
-const CLEARANCE: f32 = 0.2;
 /// How much wider the way to an orbiting camera's pivot is than the way back from it, in metres, so
 /// that the way back does not start against what stopped the pivot.
 const SPARE: f32 = 0.01;
@@ -406,16 +398,12 @@ const CLOSE: f32 = 0.5;
 const SHINS: f32 = 0.4;
 /// The time an orbiting camera takes to go most of the way to where it sees them.
 const TUCK_IN: f32 = 0.5;
-/// The time an orbiting camera takes to go most of the way back once nothing is behind it.
-const BACK_OUT: f32 = 0.3;
 /// The renderer places nothing further than this from the world's origin, in metres.
 const FURTHEST: f32 = 1e6;
 /// The degrees a shake of one metre turns the view, so that far things shake too.
 const SHAKE_TURN: f32 = 4.0;
 /// Short of straight up, where a view has no upright, and where an `Aim` stops too.
 const STEEPEST: f32 = crate::input::aim::STEEPEST;
-/// The window a picture is assumed to fill before any screen has reported one.
-const DEFAULT_EXTENT: [f32; 2] = [1280.0, 720.0];
 
 impl Default for Camera3d {
     fn default() -> Self {
@@ -1102,7 +1090,22 @@ impl Camera3d {
                 None => last,
             };
             if let Some(mut chase) = chase {
-                view = chase.view(self, track.middle.map(Point::from_array), room);
+                let lens = chase::Lens {
+                    yaw: self.yaw,
+                    pitch: self.pitch,
+                    offset: self.offset,
+                    distance: self.distance,
+                    height: self.height,
+                    fov: self.fov,
+                    near: self.near,
+                    viewport: self.viewport,
+                    bend: self.bend,
+                };
+                view = chase.view(
+                    &lens,
+                    track.middle.map(Point::from_array),
+                    |from, eye, clearance| room.clear_way(from, eye, clearance),
+                );
                 track.chase = Some(chase);
                 self.track = Some(track);
             }
@@ -1451,10 +1454,6 @@ fn trail(at: f32, from: f32, to: f32, damping: f32, dt: f32) -> f32 {
     // The trailing distance for a target at this speed.
     let lag = (to - from) / steps;
     to - lag + (at - from + lag) * (-steps).exp()
-}
-
-fn shortest(turn: f32) -> f32 {
-    (turn + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
 /// Upright, looking along a direction.

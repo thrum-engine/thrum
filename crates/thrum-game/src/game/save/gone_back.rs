@@ -3,8 +3,6 @@
 //! saves as ever, and what came later stays beside the new slot.
 use std::collections::BTreeSet;
 
-use super::{Aside, AuthorityState, SaveStatus, Slot, Storage};
-
 #[derive(Default)]
 pub(super) struct GoneBack {
     /// The last tick that was gone over again, until one is played another way.
@@ -21,55 +19,38 @@ impl GoneBack {
     }
 }
 
-impl Storage {
-    /// Stand at a tick that was played already, or go over it again, and write nothing.
-    pub(in crate::game) fn go_over(&mut self, state: &AuthorityState, tick: u64) {
-        self.gone_back.over = Some(tick);
-        self.observe(state);
+impl GoneBack {
+    pub(super) fn visit(&mut self, tick: u64) {
+        self.over = Some(tick);
+    }
+    pub(super) const fn replaying(&self) -> bool {
+        self.over.is_some()
     }
 
-    /// Leave the play that was gone over, if there is one, at the last tick of it.
-    pub(in crate::game) fn play_on(&mut self) {
-        if self.gone_back.over.is_some() {
-            self.gone_back.later = self.saved_later();
-            self.gone_back.over = None;
+    // A replay always observes the committed part of a write or the pending
+    // tick. The slot owner supplies both without giving up the file handles.
+    pub(super) fn later<'a>(
+        &self,
+        receipts: impl Iterator<Item = (&'a String, Option<u64>)>,
+    ) -> BTreeSet<String> {
+        let mut later = self.later.clone();
+        if let Some(over) = self.over {
+            later.extend(
+                receipts
+                    .filter_map(|(slot, at)| at.filter(|tick| *tick > over).map(|_| slot.clone())),
+            );
         }
+        later
     }
 
-    /// The slots that hold something from after the tick this game stands at.
-    pub(in crate::game) fn saved_later(&self) -> BTreeSet<String> {
-        let mut slots = self.gone_back.later.clone();
-        if let Some(over) = self.gone_back.over {
-            let written = self.slots.status.iter().filter_map(|(slot, status)| {
-                let tick = match status {
-                    SaveStatus::Written { at } => Some(at),
-                    _ => self.writing.get(slot).map(|pending| &pending.tick),
-                };
-                tick.filter(|tick| **tick > over).map(|_| slot.clone())
-            });
-            slots.extend(written);
-        }
-        slots
+    pub(super) fn branch(&mut self, later: BTreeSet<String>) {
+        self.later = later;
+        self.over = None;
     }
-
-    /// Go on from an earlier tick in the game's next build, whose `later` slots are from after it.
-    pub(in crate::game) fn go_on_with(&mut self, later: BTreeSet<String>, state: &AuthorityState) {
-        if !later.is_empty() {
-            self.gone_back.later = later;
-            self.observe(state);
-        }
+    pub(super) fn carry(&mut self, later: BTreeSet<String>) {
+        self.later = later;
     }
-
-    /// Before a slot's first write after going back, keep what a later tick had saved in it.
-    pub(super) fn keep_what_came_later(&mut self, slot: Slot) {
-        self.play_on();
-        if self.gone_back.later.remove(slot.name())
-            && let Some(kept) = self.backend.keep_aside(slot, Aside::Later)
-        {
-            self.notices.push(format!(
-                "save slot \"{}\" held progress from after the tick this game went back to. It is kept as {kept}, and the slot goes on from here",
-                slot.name()
-            ));
-        }
+    pub(super) fn take(&mut self, name: &str) -> bool {
+        self.later.remove(name)
     }
 }

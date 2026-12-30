@@ -7,7 +7,9 @@
 //! attempt's number, and a round is taken in whole and in order, so a search repeats however many
 //! threads play it.
 
+mod beat;
 mod crew;
+pub(super) mod entry;
 mod ground;
 mod hands;
 mod meet;
@@ -19,9 +21,7 @@ mod world;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    io::Read as _,
-    sync::{Arc, RwLock},
-    thread,
+    sync::Arc,
     time::Instant,
 };
 
@@ -29,13 +29,11 @@ use thrum_playtest::explore::{Archive, Ask, Attempt, Dice, Guide, Said, Seen, Sk
 
 use self::{
     crew::{Crew, Done, Table, Task, Tried},
-    hands::Habits,
-    player::{Flicker, Known, Look, Trouble, Way},
-    sight::{Aim, Bounds, LEVEL, Reading, WHICH, is_kept, spot},
+    player::{Flicker, Look, Trouble, Way},
+    sight::{Aim, Bounds, Known, LEVEL, Reading, WHICH, is_kept, spot},
     world::World,
 };
-use super::worker::Trials;
-use super::worker::{say, unread};
+use super::report::say;
 use crate::Result;
 
 /// Attempts in a round.
@@ -103,44 +101,17 @@ struct Case {
     tick: Option<u64>,
 }
 
-/// Be the worker of a search: play, say what was found, and keep it for the next one.
-pub(super) fn explore(name: String, rate: u32, trials: &Arc<Trials>, asked: &str) -> Result {
-    let ask: Ask = serde_json::from_str(asked).map_err(|why| unread(&why))?;
-    // The tool closes this program's input when it goes, which must end a search as well.
-    thread::spawn(|| {
-        let _over = std::io::stdin().lock().read_to_end(&mut Vec::new());
-        std::process::exit(0);
-    });
-    let _reports = crate::fault::Diagnostics::default().reporting(|report| {
-        if let Some(error) = report.words() {
-            say(&Said::Hangs(error));
-        }
-    });
-    let alone = Arc::default();
-    let (ask, began) = (Arc::new(ask), Instant::now());
-    let table = RwLock::new(Table {
-        archive: Archive::new(FEWEST),
-        known: Arc::new(Known::default()),
-        habits: Habits::default(),
-    });
-    let recruit = |known, beat| {
-        player::Player::new(
-            Arc::clone(trials),
-            Arc::clone(&ask),
-            known,
-            beat,
-            began,
-            Arc::clone(&alone),
-        )
-    };
-    let explored = crew::with_crew(recruit, &ask, &table, began, say, |crew| {
-        let Done::Met(known) = crew.one(Task::Meet(ask.seed))? else {
-            unreachable!("a task's own answer")
-        };
-        crew.table().known = Arc::new(*known);
-        let mut search = Search {
+/// A message without its numbers and what an entity's ID is written with, by which two of them are one
+/// trouble.
+fn gist(what: &str) -> String {
+    what.chars().filter(|c| !c.is_ascii_hexdigit()).collect()
+}
+
+impl<'a> Search<'a> {
+    fn new(crew: &'a Crew<'a>, ask: &'a Ask, began: Instant, rate: u32) -> Self {
+        Self {
             crew,
-            ask: &ask,
+            ask,
             began,
             worlds: Vec::new(),
             attempts: 0,
@@ -157,13 +128,8 @@ pub(super) fn explore(name: String, rate: u32, trials: &Arc<Trials>, asked: &str
             quiet: 0,
             blocked_from: 0,
             cut_short: false,
-        };
-        search.start(ask.seed)?;
-        search.play()?;
-        search.tell(name)
-    })?;
-    say(&Said::Explored(Box::new(explored)));
-    Ok(())
+        }
+    }
 }
 
 impl Search<'_> {
@@ -418,7 +384,7 @@ impl Search<'_> {
                 && a.at
                     .zip(b.at)
                     .is_none_or(|(a, b)| (0..3).all(|axis| (a[axis] - b[axis]).abs() < 8.0 * cell));
-            let said = |trouble: &Trouble| verdict::gist(&trouble.what);
+            let said = |trouble: &Trouble| gist(&trouble.what);
             let spoken = a.line == b.line && (a.line.is_some() || said(a) == said(b));
             a.fault == b.fault
                 && match a.fault {

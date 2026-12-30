@@ -191,7 +191,10 @@ impl<'t> Move3d<'t> {
     #[cfg(feature = "dev")]
     #[track_caller]
     fn tell(&self, moved: &Moved3d) {
-        use crate::dev::seen::{Asked, Reach, asked};
+        use crate::{
+            fault::seen::asked,
+            observation::marks::{Asked, Reach},
+        };
         asked(|| {
             let asked = Asked::new("move_shape", self.from, Reach::Thin).to(moved.position);
             asked.met(moved.hits.iter().map(Hit3d::seen))

@@ -88,7 +88,7 @@ impl Shown {
     /// The name of what has the focus, which the game and what is drawn agree about.
     fn on(&self) -> Option<String> {
         let interface = self.game.screens.active().primary().interface.borrow();
-        assert_eq!(interface.focus, self.display.focused(), "one focus");
+        assert_eq!(interface.focus, self.display.focused_control(), "one focus");
         let mut controls = interface.controls();
         controls
             .find(|control| Some(control.id) == interface.focus)

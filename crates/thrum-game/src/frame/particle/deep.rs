@@ -1,6 +1,6 @@
 //! The particles of a 3D picture: how one is born from an `Effect3d` file, and where it is.
 //!
-//! They live in [`ScreenParticles`] as the 2D ones do, by the same closed form. What one burst or
+//! They live in `ScreenParticles` as the 2D ones do, by the same closed form. What one burst or
 //! stream shares, such as its spot, is a [`Group`].
 
 use std::{
@@ -11,20 +11,20 @@ use std::{
 
 use glam::{Quat, Vec3 as Point};
 
-use super::{
-    CLOCK_ROUNDING, DeepSpec, EffectSpec, EmitFrom3d, LiveParticle, Look3d, ParticleArt,
-    ScreenParticles, art, burst_seed, factor, flown, nth_seed, sample_range, thrown,
+use super::life::{
+    Blown, CLOCK_ROUNDING, Deep, LiveParticle, ParticleArt, art, factor, flown, sample_range,
 };
 use crate::{
     Color, EffectAsset,
+    definition::picture::opacity,
     frame::{
         draw3d::roof::Sky,
-        look::opacity,
         sight::{Shapes, Sight},
         spot::{Spot3d, Spotted},
     },
     ids::{hash::unit_f32, location::Made},
 };
+use thrum_schema::effect::{DeepSpec, EffectSpec, EmitFrom3d, Look3d};
 
 /// One live particle of a 3D picture, returned by [`crate::TestScreen::particles3d`].
 ///
@@ -111,75 +111,8 @@ pub(crate) struct Settled {
     /// It stays on a thing in the hand, which nothing covers.
     pub(crate) held: bool,
     pub(crate) seed: u32,
-    /// Its place in [`ScreenParticles::groups`].
+    /// Its place in `ScreenParticles::groups`.
     pub(crate) group: u32,
-}
-
-/// What a live particle has only in 3D.
-#[derive(Clone, Copy)]
-pub(super) struct Deep {
-    group: u32,
-    /// The way it was thrown, of length one.
-    way: [f32; 3],
-    /// What the wind has done to it.
-    wind: Blown,
-    /// Where the last picture had it.
-    before: Option<[f32; 3]>,
-}
-
-impl Deep {
-    pub(super) const NONE: Self = Self {
-        group: 0,
-        way: [0.0; 3],
-        wind: Blown::NONE,
-        before: None,
-    };
-}
-
-/// What the wind has done to one particle. Under one wind that has an exact answer at every age, so
-/// it is worked out anew only when the wind changes, from where the particle is then.
-#[derive(Clone, Copy)]
-struct Blown {
-    wind: [f32; 3],
-    since: f64,
-    /// How far the winds before this one had carried it, and how fast it went with them.
-    far: [f64; 3],
-    fast: [f64; 3],
-}
-
-impl Blown {
-    const NONE: Self = Self::new([0.0; 3], 0.0);
-
-    const fn new(wind: [f32; 3], since: f64) -> Self {
-        Self {
-            wind,
-            since,
-            far: [0.0; 3],
-            fast: [0.0; 3],
-        }
-    }
-
-    /// How far the wind has carried it by `now`, and how fast it goes with it. What drag wears off is
-    /// its speed against the air.
-    fn at(&self, now: f64, drag: f32) -> [[f64; 3]; 2] {
-        let time = (now - self.since).max(0.0);
-        let (a, _) = flown(time, drag);
-        let slowed = (-f64::from(drag.max(0.0)) * time).exp();
-        let against = |i: usize| self.fast[i] - f64::from(self.wind[i]);
-        let wind = |i: usize| f64::from(self.wind[i]);
-        [
-            std::array::from_fn(|i| self.far[i] + wind(i) * time + against(i) * a),
-            std::array::from_fn(|i| wind(i) + against(i) * slowed),
-        ]
-    }
-
-    /// Take another wind from here on.
-    fn turn(&mut self, wind: [f32; 3], now: f64, drag: f32) {
-        if wind.map(f32::to_bits) != self.wind.map(f32::to_bits) {
-            [self.far, self.fast] = self.at(now, drag);
-            (self.wind, self.since) = (wind, now);
-        }
-    }
 }
 
 /// Where a burst or stream is asked for in this picture, and which way its particles go.
@@ -461,162 +394,7 @@ pub(crate) struct Scene<'a> {
     pub(crate) roofs: Option<&'a crate::frame::draw3d::roof::Roofs<'a>>,
 }
 
-impl ScreenParticles {
-    pub(crate) fn burst3d(
-        &mut self,
-        asked: &Burst3d,
-        place: Spotted,
-        made: Made,
-        scene: &Scene<'_>,
-    ) {
-        let known = scene.effects.get(&asked.effect.id);
-        if known.is_some_and(|spec| !self.fits(asked.effect, spec, true))
-            || !place.at.iter().all(|part| part.is_finite())
-        {
-            return;
-        }
-        let spec = known.unwrap_or_else(|| mark());
-        let aim = Aim {
-            of: None,
-            spot: asked.spot,
-            place,
-            toward: asked.toward,
-            drift: asked.drift,
-            made,
-        };
-        let count = if known.is_some() {
-            thrown(spec.count, asked.rate, scene.amount)
-        } else {
-            1
-        };
-        let base = burst_seed(asked.effect, self.burst_counter);
-        self.burst_counter = self.burst_counter.wrapping_add(1);
-        let most = count.min(scene.most);
-        self.skipped_births = self.skipped_births.saturating_add((count - most) as u64);
-        let group = u32::try_from(self.groups.len()).expect("a screen shows fewer than 2^32");
-        self.groups.push(Group {
-            mark: known.is_none(),
-            ..Group::new(asked.effect, &aim, true)
-        });
-        for index in 0..most {
-            let birth = Birth {
-                effect: asked.effect,
-                time: scene.now,
-                at: place.at,
-                scale: asked.scale,
-                color: asked.color.0.map(crate::Num::float),
-                seed: nth_seed(base, index as u64),
-                group,
-            };
-            let mut particle = birth.spawn(spec, &aim);
-            if known.is_none() {
-                particle.life = f64::from(asked.lasting.max(1e-4));
-            }
-            self.births.push(particle);
-        }
-    }
-
-    /// Settle a 3D picture, after its bursts and streams are asked for.
-    pub(crate) fn settle3d(&mut self, scene: &Scene<'_>) {
-        let (most, amount) = (scene.most, scene.amount);
-        self.settle_with(scene.now, most, amount, scene.effects, |all| {
-            all.count_groups();
-            all.evaluate3d(scene);
-        });
-    }
-
-    /// Let go of the bursts and streams that have nothing alive and are not asked for, and find
-    /// where the others' particles were born.
-    fn count_groups(&mut self) {
-        for group in &mut self.groups {
-            group.alive = 0;
-        }
-        for particle in &self.live {
-            let group = &mut self.groups[particle.deep.group as usize];
-            let at = Point::from_array(particle.origin);
-            if group.alive == 0 {
-                (group.born, group.since) = ([at; 2], particle.birth_time);
-                group.scale = particle.scale;
-            } else {
-                let [least, most] = group.born;
-                group.born = [least.min(at), most.max(at)];
-                group.since = group.since.min(particle.birth_time);
-                group.scale = group.scale.max(particle.scale);
-            }
-            group.alive += 1;
-        }
-        let mut asked = vec![false; self.groups.len()];
-        for index in self.streams.values().filter_map(|stream| stream.group) {
-            asked[index as usize] = true;
-        }
-        let mut moved = Vec::with_capacity(self.groups.len());
-        let mut kept = 0;
-        for (group, asked) in self.groups.iter().zip(&asked) {
-            moved.push(kept);
-            kept += u32::from(group.alive > 0 || *asked);
-        }
-        if kept as usize == self.groups.len() {
-            return;
-        }
-        let mut asked = asked.into_iter();
-        self.groups
-            .retain(|group| asked.next().unwrap_or(false) || group.alive > 0);
-        for particle in &mut self.live {
-            particle.deep.group = moved[particle.deep.group as usize];
-        }
-        for index in self.streams.values_mut().filter_map(|s| s.group.as_mut()) {
-            *index = moved[*index as usize];
-        }
-    }
-
-    fn evaluate3d(&mut self, scene: &Scene<'_>) {
-        self.settled3d.clear();
-        // What a group's particles are drawn by, or none for one that does not show.
-        let mut shown = Vec::with_capacity(self.groups.len());
-        for group in &mut self.groups {
-            let own = scene.effects.get(&group.effect.id);
-            let spec = if group.mark { Some(mark()) } else { own };
-            // A file that a live edit made 2D shows no more of its particles.
-            let spec = spec.and_then(|spec| Some((spec, spec.deep.as_ref()?)));
-            let Some((spec, deep)) = spec.filter(|_| group.alive > 0) else {
-                shown.push(None);
-                continue;
-            };
-            if spec.follows
-                && let Some(place) = (scene.place)(group.spot)
-            {
-                group.place = place;
-            }
-            let seen = scene
-                .sight
-                .is_none_or(|sight| group.seen(&sight, scene, spec, deep));
-            shown.push(seen.then_some((spec, deep)));
-        }
-        let mut middles = vec![(Point::ZERO, 0.0_f32); self.groups.len()];
-        for particle in &mut self.live {
-            let index = particle.deep.group;
-            let Some((spec, deep)) = shown[index as usize] else {
-                particle.deep.before = None;
-                continue;
-            };
-            let group = &self.groups[index as usize];
-            if let Some(settled) = particle.settle(scene, group, spec, deep) {
-                let (sum, count) = &mut middles[index as usize];
-                *sum += Point::from_array(settled.drawn.at);
-                *count += 1.0;
-                self.settled3d.push(settled);
-            }
-        }
-        for (group, (sum, count)) in self.groups.iter_mut().zip(middles) {
-            if count > 0.0 {
-                group.middle = (sum / count).to_array();
-                #[cfg(not(thrum_flat))]
-                group.sky.follow(group.middle, scene.dt, scene.roofs);
-            }
-        }
-    }
-}
-
+mod settle;
 impl LiveParticle {
     fn settle(
         &mut self,

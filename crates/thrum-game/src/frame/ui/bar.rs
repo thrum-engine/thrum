@@ -7,31 +7,7 @@ use super::{
     nest::{At, length},
 };
 
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Bar {
-    pub(crate) fraction: f32,
-    pub(crate) color: Option<Color>,
-    /// How long and how high it is, in points, where it says.
-    pub(crate) size: [Option<f32>; 2],
-    /// What it is known by, or none.
-    pub(crate) words: String,
-}
-
-impl Bar {
-    pub(crate) fn new(fraction: f32) -> Self {
-        Self {
-            fraction: if fraction.is_finite() {
-                fraction.clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
-            color: None,
-            size: [None; 2],
-            words: String::new(),
-        }
-    }
-}
-
+use super::Bar;
 /// A bar just described, which may say more about itself.
 ///
 /// ```

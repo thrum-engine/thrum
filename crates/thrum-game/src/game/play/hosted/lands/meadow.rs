@@ -8,7 +8,7 @@ use thrum_render::extract::SourceTick;
 use crate::{
     Entity, Model, Num, Transform3d, Vec3, Weather,
     definition::model::Solid,
-    game::models::ShownAs,
+    game::screen::models::ShownAs,
     level3d::{Grown, Placed, SoilAsset},
     weather,
 };
@@ -254,7 +254,7 @@ impl Trodden {
         };
         let now = seconds(game, source, alpha);
         let looks = game.presentation.eye().looks.borrow();
-        let showing = game.standing().showing(alpha, Some(&looks));
+        let showing = game.standing().showing(alpha, Some(&looks.poses));
         let eyes = Eyes::of(game);
         let land = game.state().environment.level3d.land();
         let ground = |at: Vec3| Some(Num(land?.land().surface(at.x.0, at.z.0)?));

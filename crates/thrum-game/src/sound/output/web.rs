@@ -9,7 +9,8 @@ use std::collections::HashMap;
 use js_sys::{Array, BigInt, Function, Object, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
 
-use super::{Answer, Backend, Ear, Echo, Heard, Product, Products, Unheard, Voice};
+use super::backend::{Answer, Backend, Heard, Product, Products, Voice};
+use crate::sound::{acoustics::Echo, place::Ear, unheard::Unheard};
 
 /// AUDIO's handle in the page.
 pub(crate) struct WebMixer {

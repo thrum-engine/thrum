@@ -37,6 +37,190 @@ pub(crate) fn engine(name: &str) -> bool {
 /// as a game spells them. The type's schema has its own explicit origin.
 const MOVED: &[(&str, &str)] = &[
     (
+        "thrum::sound::track::MusicAsset",
+        "thrum::sound::MusicAsset",
+    ),
+    (
+        "thrum::sound::track::MusicLayer",
+        "thrum::sound::MusicLayer",
+    ),
+    (
+        "thrum::sound::voice::PlayedSound",
+        "thrum::sound::PlayedSound",
+    ),
+    ("thrum::sound::argument::Audio", "thrum::sound::Audio"),
+    (
+        "thrum::sound::argument::PlaySound",
+        "thrum::sound::PlaySound",
+    ),
+    (
+        "thrum::sound::argument::ShownSound",
+        "thrum::sound::ShownSound",
+    ),
+    (
+        "thrum::walkers3d::actor::orders::Order",
+        "thrum::walkers3d::orders::Order",
+    ),
+    (
+        "thrum::walkers3d::actor::orders::Leg",
+        "thrum::walkers3d::orders::Leg",
+    ),
+    (
+        "thrum::walkers3d::actor::orders::Mind",
+        "thrum::walkers3d::orders::Mind",
+    ),
+    (
+        "thrum::walkers3d::actor::doors::Does",
+        "thrum::walkers3d::doors::Does",
+    ),
+    (
+        "thrum::walkers3d::actor::doors::Hand",
+        "thrum::walkers3d::doors::Hand",
+    ),
+    (
+        "thrum::physics3d::contacts::PhysicsContacts3d",
+        "thrum::physics3d::PhysicsContacts3d",
+    ),
+    (
+        "thrum::physics3d::joints::drive::Joints",
+        "thrum::physics3d::joints::Joints",
+    ),
+    (
+        "thrum::walkers3d::actor::Walker3d",
+        "thrum::walkers3d::Walker3d",
+    ),
+    ("thrum::walkers3d::actor::Going", "thrum::walkers3d::Going"),
+    (
+        "thrum::walkers3d::target::Goal3d",
+        "thrum::walkers3d::Goal3d",
+    ),
+    (
+        "thrum::walkers3d::target::Noticed3d",
+        "thrum::walkers3d::senses::Noticed3d",
+    ),
+    ("thrum::definition::door::Goes", "thrum::doors3d::Goes"),
+    ("thrum::definition::door::Asked", "thrum::doors3d::Asked"),
+    (
+        "thrum::definition::door::Doorway",
+        "thrum::doors3d::Doorway",
+    ),
+    ("thrum::definition::door::Door3d", "thrum::doors3d::Door3d"),
+    (
+        "thrum::definition::door::DoorUsed3d",
+        "thrum::doors3d::DoorUsed3d",
+    ),
+    (
+        "thrum::definition::door::DoorUse",
+        "thrum::doors3d::DoorUse",
+    ),
+    (
+        "thrum::simulation::doors3d::hand::Doors3d",
+        "thrum::doors3d::hand::Doors3d",
+    ),
+    (
+        "thrum::simulation::doors3d::leaf::Doorposts",
+        "thrum::doors3d::leaf::Doorposts",
+    ),
+    ("thrum::simulation::doors3d::step", "thrum::doors3d::step"),
+    ("thrum::physics::body::Body2d", "thrum::physics::Body2d"),
+    ("thrum::physics3d::body::Body3d", "thrum::physics3d::Body3d"),
+    (
+        "thrum::physics::motion::Seat",
+        "thrum::physics::rigid::Seat",
+    ),
+    (
+        "thrum::definition::steps::flat::ContactKind",
+        "thrum::physics::ContactKind",
+    ),
+    (
+        "thrum::definition::steps::flat::Contact2d",
+        "thrum::physics::Contact2d",
+    ),
+    (
+        "thrum::definition::steps::flat::Physics2d",
+        "thrum::physics::Physics2d",
+    ),
+    (
+        "thrum::definition::steps::spatial::Physics3d",
+        "thrum::physics3d::Physics3d",
+    ),
+    (
+        "thrum::definition::steps::spatial::Contact3d",
+        "thrum::physics3d::Contact3d",
+    ),
+    (
+        "thrum::definition::steps::spatial::Walkers3d",
+        "thrum::walkers3d::Walkers3d",
+    ),
+    (
+        "thrum::definition::steps::spatial::Hung",
+        "thrum::doors3d::leaf::Hung",
+    ),
+    (
+        "thrum::game::screen::lobby::picture",
+        "thrum::game::multiplayer::lobby::picture",
+    ),
+    (
+        "thrum::game::host::lobby::StandardLobby",
+        "thrum::game::multiplayer::lobby::StandardLobby",
+    ),
+    (
+        "thrum::game::host::lobby::setup::HostPanel",
+        "thrum::game::multiplayer::lobby::setup::HostPanel",
+    ),
+    (
+        "thrum::definition::spot::Spot3d",
+        "thrum::frame::spot::Spot3d",
+    ),
+    (
+        "thrum::definition::theme::Theme",
+        "thrum::frame::ui::theme::Theme",
+    ),
+    (
+        "thrum::definition::theme::Skin",
+        "thrum::frame::ui::style::Skin",
+    ),
+    (
+        "thrum::definition::pose::Pose2d",
+        "thrum::frame::pose::Pose2d",
+    ),
+    (
+        "thrum::definition::pose::Pose3d",
+        "thrum::frame::pose::Pose3d",
+    ),
+    (
+        "thrum::game::definition::players::LocalPlayers",
+        "thrum::game::seating::LocalPlayers",
+    ),
+    (
+        "thrum::game::definition::match_rules::Multiplayer",
+        "thrum::game::multiplayer::Multiplayer",
+    ),
+    (
+        "thrum::game::definition::match_rules::Pausing",
+        "thrum::game::multiplayer::Pausing",
+    ),
+    (
+        "thrum::rule::access::EntityWrites",
+        "thrum::entity::Changes",
+    ),
+    (
+        "thrum::rule::access::LevelWrites",
+        "thrum::level::LevelEdits",
+    ),
+    (
+        "thrum::rule::access::Level3dWrites",
+        "thrum::level3d::Level3dEdits",
+    ),
+    (
+        "thrum::definition::callbacks::Duration",
+        "thrum::scene::Duration",
+    ),
+    (
+        "thrum::definition::callbacks::SpawnCallback",
+        "thrum::scene::SpawnCallback",
+    ),
+    (
         "thrum::definition::rain::RainOn",
         "thrum::sound::rain::RainOn",
     ),
@@ -495,9 +679,13 @@ const MOVED: &[(&str, &str)] = &[
     ),
     (
         "thrum::definition::clip::geometry::ModelAsset",
-        "thrum::frame::model::asset::geometry::ModelAsset",
+        "thrum::frame::model::asset::ModelAsset",
     ),
     ("thrum::observation::Place", "thrum::sketch::Place"),
+    (
+        "thrum::frame::model::asset::geometry::ModelAsset",
+        "thrum::frame::model::asset::ModelAsset",
+    ),
     ("thrum::ids::entity::Entity", "thrum::entity::Entity"),
     ("thrum::player::identity::Player", "thrum::player::Player"),
     ("thrum::number::Rect", "thrum::space::Rect"),
@@ -594,12 +782,49 @@ pub(crate) fn presented_as(text: &str, saved: &str) -> bool {
     left == Some(tail)
 }
 
+/// The first inline geometry module briefly appeared in recorded generic
+/// command names. Read those as well as the original and current spelling.
+pub(crate) fn recorded_as(registered: &str, recorded: &str) -> bool {
+    let name = presented(registered);
+    name == recorded
+        || (recorded.contains("thrum::frame::model::asset::geometry::ModelAsset")
+            && name == presented(recorded))
+}
+
 /// Text that may name the engine's own items, with the names a game gives them.
 pub(crate) fn as_reached(text: String) -> String {
     match presented(&text) {
         Cow::Borrowed(_) => text,
         Cow::Owned(shown) => shown,
     }
+}
+
+/// Engine derives pin the original module for old schemas. An exact stream
+/// name must agree with it, including as an argument to a generic game item.
+pub(crate) const fn keeps_origin(registered: &str, origin: &str) -> bool {
+    const fn equal(a: &[u8], b: &[u8]) -> bool {
+        if a.len() != b.len() {
+            return false;
+        }
+        let mut i = 0;
+        while i < a.len() {
+            if a[i] != b[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+    let (_, current) = reached(registered);
+    let mut i = 0;
+    while i < MOVED.len() {
+        let (here, then) = MOVED[i];
+        if equal(current, here.as_bytes().split_at(REACHED.len()).1) {
+            return equal(origin.as_bytes(), then.as_bytes().split_at(REACHED.len()).1);
+        }
+        i += 1;
+    }
+    equal(current, origin.as_bytes())
 }
 
 /// What a game calls an item that `text` starts with, in two parts to be read one after the other.
@@ -687,6 +912,23 @@ mod tests {
         assert_eq!(
             type_name::<(Deal, RestorePiece, Piece)>(),
             "(thrum::input::offer::Deal, thrum::game::save::Piece, thrum::game::save::profile::Piece)"
+        );
+    }
+
+    #[cfg(feature = "multiplayer")]
+    #[test]
+    fn the_lobby_builder_and_callbacks_keep_their_declared_names() {
+        assert_eq!(
+            type_name::<crate::Lobby>(),
+            "thrum::game::multiplayer::lobby::Lobby"
+        );
+        assert_eq!(
+            type_name::<crate::StandardLobby>(),
+            "thrum::game::multiplayer::lobby::StandardLobby"
+        );
+        assert_eq!(
+            type_name::<dyn crate::HostPanel<(), ()>>(),
+            "dyn thrum::game::multiplayer::lobby::setup::HostPanel<(), ()>"
         );
     }
 

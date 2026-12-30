@@ -33,7 +33,7 @@ const DEFAULT_HISTORY: NonZeroUsize = NonZeroUsize::new(512).expect("positive hi
 mod admission;
 mod assets;
 pub(crate) mod definition;
-use definition::GameDefinition;
+type GameDefinition = definition::GameDefinition<Authority, screen::recipe::FrameSchedule>;
 pub(crate) mod host;
 mod seat;
 mod session;
@@ -45,7 +45,6 @@ pub(crate) mod figures;
 #[doc(hidden)]
 #[cfg(not(target_arch = "wasm32"))]
 pub use assets::__verify_cooked_music;
-mod bindings;
 #[cfg(all(test, not(thrum_flat)))]
 mod camera3d {
     mod tests;
@@ -59,64 +58,51 @@ pub(crate) mod dev;
     thrum_play,
     any(target_os = "macos", target_arch = "wasm32")
 ))]
-pub(crate) use dev::stopped::refusal;
+pub(crate) use crate::observation::stopped::refusal;
 #[cfg(test)]
 mod event_tests;
-#[cfg(test)]
-mod wheel_tests;
-#[cfg(feature = "dev")]
-pub(crate) use dev::{
-    hands::{Hand, Hands},
-    stopped::Stopped,
-};
-mod idle;
 mod input;
 #[cfg(test)]
 mod labels;
-mod leaving;
 #[cfg(feature = "sound")]
 mod listen;
-mod models;
+use screen::published::PublishedView;
 #[cfg(feature = "multiplayer")]
 pub(crate) mod multiplayer;
+#[cfg(test)]
+mod wheel_tests;
 #[cfg(feature = "multiplayer")]
-pub use multiplayer::{
-    HostPanel, Invite, Link, Lobby, MatchPose, Multiplayer, Pausing, Peer, Session, SessionState,
-    StandardLobby, TestMatch, TestMatchSetup, TestService,
-};
+pub use multiplayer::{Invite, Lobby, Multiplayer, Pausing, Session, SessionState};
 mod playtest;
 pub use playtest::{Measured, Playtest, PlaytestNumber};
 mod queries;
 pub(crate) mod recording;
 pub use recording::Recording;
-#[cfg(thrum_play)]
-mod play;
 #[cfg(all(
     thrum_play,
-    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32"),
+    not(thrum_flat)
 ))]
-#[cfg(not(thrum_flat))]
-pub(crate) use play::hosted::drawn3d::{HOST_DRAWN3D, HostDrawn3d};
+pub(crate) mod adapters;
+#[cfg(thrum_play)]
+pub(crate) mod play;
 #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
 pub(crate) use play::web::dev_string;
+pub(crate) mod observation;
 pub(crate) mod reload;
-#[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
-pub use play::{__dev_deliver_game, __dev_run_mac_host};
-mod observation;
 use crate::presentation::{Presentation, PublishedPair};
 pub(crate) mod restart;
 #[cfg(test)]
 mod rope_tests;
 mod rules_module;
 pub(crate) mod save;
-mod screen;
+pub(crate) mod screen;
 mod screen_events;
 pub(crate) mod seating;
-mod settings;
 mod work;
 pub use input::{Steering, TestPlayer};
 pub use rules_module::RulesModule;
-pub use seating::{LocalPlayers, TestPad};
+pub use seating::LocalPlayers;
 
 macro_rules! example {
     ($description:literal; $fence:literal; $($code:expr),+ $(,)?) => {
@@ -146,35 +132,6 @@ macro_rules! harness_example {
             "#     .test().unwrap();",
             $($code),+)
     };
-}
-
-/// Only declarations can reach the constructors. In particular a replacement
-/// library cannot change an already compiled game's drawing or movement.
-#[derive(Clone, Copy, Default)]
-#[cfg(not(thrum_flat))]
-struct Art {
-    #[cfg(all(
-        thrum_play,
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    ))]
-    cars: bool,
-    figures: Option<figures::host::Make>,
-    cloths: Option<figures::cloths::Make>,
-    #[cfg(all(
-        thrum_play,
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    ))]
-    models: Option<play::hosted::props::Make>,
-    #[cfg(all(
-        thrum_play,
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    ))]
-    drawn: Option<HostDrawn3d>,
-    #[cfg(all(
-        thrum_play,
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    ))]
-    bank: Option<fn() -> thrum_render::cloud_sea::Bank>,
 }
 
 struct Description {
@@ -602,6 +559,7 @@ impl Description {
     fn scene<S: SceneType, M>(&mut self, description: impl SceneDescription<S, M>) {
         let mut scene = Scene::default();
         description.describe(&mut scene);
+        scene.name_steps(Invocation::name_sdk_step);
         self.scenes.push(scene.build(
             #[cfg(not(thrum_flat))]
             &self.labels,
@@ -916,35 +874,13 @@ struct RecordingState {
         all(feature = "dev", not(target_arch = "wasm32"))
     ))]
     recorded_file: Option<recording::Stream>,
-    replay_finished: bool,
     /// Who a recorded play is shown to.
     audience: recording::Audience,
-    playback: Option<recording::Playback>,
     #[cfg(feature = "dev")]
     carried: Option<recording::carried::Carried>,
     initial_digest: Option<u64>,
     initial_entry: Option<recording::Start>,
     initial_image: Option<reload::ReloadImage>,
-}
-
-/// Coordinates progress and the next restore for this run.
-struct SaveCoordinator {
-    storage: save::Storage,
-    restore: Option<save::Transfer>,
-}
-
-/// What an extractor may see. The index, page, hierarchy, resources and
-/// animation clock all belong to one publication, even while the world runs.
-#[derive(Clone, Copy)]
-struct PublishedView<'a> {
-    definition: &'a GameDefinition,
-    presentation: &'a Presentation,
-}
-
-impl<'a> PublishedView<'a> {
-    fn state(self) -> &'a crate::runtime::PublishedContext {
-        &self.presentation.published().current().context
-    }
 }
 
 /// A run with any screen consumer has exactly one presentation. A headless
@@ -969,7 +905,7 @@ impl Screens {
 impl TestGame {
     fn published_view(&self) -> PublishedView<'_> {
         PublishedView {
-            definition: &self.definition,
+            definition: self.definition.recipe(),
             presentation: self.screens.active(),
         }
     }
@@ -1004,28 +940,6 @@ impl TestGame {
     }
 }
 
-#[cfg(all(
-    thrum_play,
-    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-))]
-impl<'a> PublishedView<'a> {
-    fn page(self) -> &'a thrum_core::sim::PublicationPage {
-        self.presentation.published().slots().page()
-    }
-
-    fn tick(self) -> u64 {
-        self.state()
-            .pause
-            .as_ref()
-            .map_or_else(|| self.page().id().tick, |pause| pause.game_tick)
-    }
-
-    #[cfg(not(thrum_flat))]
-    fn viewers(self) -> &'a [crate::frame::ViewerScreen] {
-        self.presentation.viewers()
-    }
-}
-
 /// The local screen of a windowless game.
 ///
 /// ```
@@ -1037,6 +951,8 @@ pub struct TestScreen<'t>(&'t mut TestGame);
 
 #[doc = harness_example!("The headless game harness, stepped by a test without a window.", "let _: &mut thrum::TestGame = &mut game;", "game.step().unwrap();")]
 pub struct TestGame {
+    #[cfg(feature = "dev")]
+    tools: crate::dev::Tools,
     session: RunSession,
     definition: Arc<GameDefinition>,
     screens: Screens,
@@ -1432,10 +1348,7 @@ impl TestGame {
         if self.screens.get().is_some() {
             self.present_step(committed);
         }
-        let read = self
-            .session
-            .mode_mut()
-            .deliver(committed.fresh_emissions.lengths());
+        let read = self.session.deliver(committed.fresh_emissions.lengths());
         if !self.session.services().hosted && read {
             self.session.inbox().collect(&mut committed.fresh_emissions);
         }
@@ -1453,7 +1366,7 @@ impl TestGame {
             if committed.entering {
                 self.screens
                     .active_mut()
-                    .finish_scene(&self.definition, self.session.services().hosted);
+                    .finish_scene(self.definition.recipe(), self.session.services().hosted);
             }
             if let Some(published) = committed.published.take() {
                 self.screens.active_mut().accept_publication(published);
@@ -1598,7 +1511,7 @@ impl TestGame {
         screen.submission.requested_pause.set(None);
         let (live, storage) = self.session.checkpoint();
         storage.rewind(live.state(), tick)?;
-        self.session.saves_mut().restore = None;
+        self.session.saves_mut().cancel();
         self.screens.active_mut().primary_mut().reset_pose_cuts();
         self.screens
             .active_mut()
@@ -2012,7 +1925,7 @@ impl TestGame {
             self.session.controls_mut().inputs.pause.clear();
             self.screens
                 .active_mut()
-                .finish_scene(&self.definition, self.session.services().hosted);
+                .finish_scene(self.definition.recipe(), self.session.services().hosted);
         }
         self.session.emit_edit();
         let mut edit = self.session.outputs().take();

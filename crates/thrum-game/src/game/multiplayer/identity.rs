@@ -5,6 +5,23 @@ use super::{Game, Result};
 use crate::{Data, data::DataWriter, runtime::ValueRef};
 use thrum_core::profile::StateBytes;
 
+fn validate_lobby(game: &Game, start: &dyn crate::runtime::Value) -> Result {
+    if start.id() == std::any::TypeId::of::<super::Lobby>()
+        || !game
+            .description
+            .scenes
+            .iter()
+            .filter_map(|scene| scene.as_ref().ok())
+            .any(|(names, _)| names.id == start.id())
+    {
+        return Err(crate::Error::invalid(
+            "lobby",
+            "the Start scene must be a registered play scene",
+        ));
+    }
+    Ok(())
+}
+
 // Handshake identity is not a digest of a running world. In particular a
 // seed, startup save, or the absence of a local host seat cannot change it.
 pub(in crate::game) fn describe(game: &Game) -> Result<Identity> {
@@ -40,9 +57,9 @@ pub(in crate::game) fn describe(game: &Game) -> Result<Identity> {
         hash.field(rules.digest().unwrap_or_default().as_bytes());
     }
     if let Some(options) = &description.multiplayer {
-        hash.number(*options.players.start());
-        hash.number(*options.players.end());
-        hash.field(&options.grace.ticks(description.rate).to_le_bytes());
+        hash.number(options.fewest());
+        hash.number(options.seat_limit());
+        hash.field(&options.grace_ticks(description.rate).to_le_bytes());
         hash.field(&[options.pausing as u8]);
         // Pause requests carry modal holds: a build from before
         // them means something else by a pause request, so it may not join.
@@ -50,7 +67,7 @@ pub(in crate::game) fn describe(game: &Game) -> Result<Identity> {
     }
     hash.value((game.first)().as_ref())?;
     if let Some(start) = &description.lobby_start {
-        super::lobby::validate(game, start.as_ref())?;
+        validate_lobby(game, start.as_ref())?;
         hash.value(start.as_ref())?;
     }
     if let Some(checkpoint) = &description.lobby_checkpoint {

@@ -7,219 +7,26 @@ use std::collections::{BTreeMap, HashMap};
 
 use thrum_hearing::{Fact, Kind, Report};
 
-use super::LoopSource;
-use super::{Ear, EntityVoice, Line, PlayedSound, Said, Unheard, acoustics::Echo};
+use super::{
+    acoustics::Echo,
+    batch::Said,
+    place::Ear,
+    unheard::Unheard,
+    voice::{EntityVoice, Line, LoopSource, PlayedSound},
+};
+mod backend;
+#[cfg(all(
+    thrum_play,
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+pub(crate) mod device;
 use crate::data::schema_id;
 use crate::definition::layers_agree;
-use kept::Kept;
-
-/// The most loops that sound together in a scene without depth, and in a 3D one, where a level
-/// holds more of them and each is heard from less far.
-const LOOPS: [usize; 2] = [16, 48];
-
+pub use backend::Heard;
+use backend::{Answer, Backend, LOOPS, Voice};
+pub(crate) use backend::{Given, Product, Products};
 /// How long a loop or the music may wait for its recording before the screen says so, in seconds.
 const PATIENCE: f64 = 2.0;
-
-/// The play with this event started, or was not heard and why.
-pub(crate) type Answer = (u64, Option<Unheard>);
-
-/// A voice's volume, pitch and place, and how much of it something solid takes.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) struct Voice {
-    pub(crate) volume: f32,
-    pub(crate) pitch: f32,
-    pub(crate) place: Option<([f32; 3], f32)>,
-    pub(crate) muffle: f32,
-}
-
-/// What a mix reports, for tests and proofs.
-///
-/// ```
-/// fn quiet(heard: &thrum::__Heard) -> bool { heard.voices == 0 }
-/// ```
-#[derive(Clone, Debug, Default)]
-#[doc(hidden)]
-#[non_exhaustive]
-pub struct Heard {
-    /// Interleaved left and right samples pulled by [`TestScreen::__listen`](crate::TestScreen::__listen).
-    ///
-    /// ```
-    /// fn read(value: &thrum::__Heard) -> Vec<[f32; 2]> { value.samples.clone() }
-    /// ```
-    pub samples: Vec<[f32; 2]>,
-    /// Plays whose first frame was mixed, since the mix was made.
-    ///
-    /// ```
-    /// fn read(value: &thrum::__Heard) -> u64 { value.started }
-    /// ```
-    pub started: u64,
-    /// Plays dropped because their sound's `.limit(n)` voices were sounding.
-    ///
-    /// ```
-    /// fn read(value: &thrum::__Heard) -> u64 { value.limited }
-    /// ```
-    pub limited: u64,
-    /// Voices sounding now, including releases.
-    ///
-    /// ```
-    /// fn read(value: &thrum::__Heard) -> usize { value.voices }
-    /// ```
-    pub voices: usize,
-    /// Most voices sounding together in one frame, since the mix was made.
-    ///
-    /// ```
-    /// fn read(value: &thrum::__Heard) -> usize { value.peak_voices }
-    /// ```
-    pub peak_voices: usize,
-    /// Emitters that hold a voice.
-    ///
-    /// ```
-    /// fn read(value: &thrum::__Heard) -> usize { value.voiced_emitters }
-    /// ```
-    pub voiced_emitters: usize,
-    /// The current track's layer names, as the mix read them from the cooked track.
-    ///
-    /// ```
-    /// fn read(value: &thrum::__Heard) -> Vec<String> { value.layers.clone() }
-    /// ```
-    pub layers: Vec<String>,
-    /// The next frame of the current track, with its loop applied.
-    ///
-    /// ```
-    /// fn read(value: &thrum::__Heard) -> Option<u32> { value.music_position }
-    /// ```
-    pub music_position: Option<u32>,
-    /// Frames mixed while pulling.
-    ///
-    /// ```
-    /// fn read(value: &thrum::__Heard) -> u64 { value.frames }
-    /// ```
-    pub frames: u64,
-    /// Frames at or above the clip knee.
-    ///
-    /// ```
-    /// fn read(value: &thrum::__Heard) -> u64 { value.clipped_frames }
-    /// ```
-    pub clipped_frames: u64,
-    /// The master, music and effects volumes the mix was last given.
-    ///
-    /// ```
-    /// fn read(value: &thrum::__Heard) -> [f32; 3] { value.volumes }
-    /// ```
-    pub volumes: [f32; 3],
-    /// Loops near enough to be heard, whether or not each has a voice.
-    ///
-    /// ```
-    /// fn read(value: &thrum::__Heard) -> usize { value.loops_in_range }
-    /// ```
-    pub loops_in_range: usize,
-    /// Whether a device is playing the mix, or a test is ready to pull it.
-    ///
-    /// ```
-    /// fn read(value: &thrum::__Heard) -> bool { value.playing }
-    /// ```
-    pub playing: bool,
-}
-
-/// A cooked sound or track handed to the mix, by its catalog name.
-pub(crate) struct Product {
-    pub(crate) name: String,
-    pub(crate) music: bool,
-    pub(crate) bytes: Box<[u8]>,
-}
-
-/// Native screens move between threads; Chrome's adapter holds JavaScript values that cannot.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) trait Shared: Send {}
-#[cfg(not(target_arch = "wasm32"))]
-impl<T: Send> Shared for T {}
-#[cfg(target_arch = "wasm32")]
-pub(crate) trait Shared {}
-#[cfg(target_arch = "wasm32")]
-impl<T> Shared for T {}
-
-/// Where cooked products come from: given by a test, read from a store or fetched in Chrome.
-pub(crate) trait Products: Shared {
-    /// Products that are new or changed since the last call. Never waits.
-    fn poll(&mut self) -> Vec<Product>;
-    /// Read these names from now on; `true` marks a track. What was given already is not given
-    /// again unless it changed.
-    fn watch(&mut self, _names: Vec<(String, bool)>) {}
-}
-
-/// Products a test gives, all at once.
-pub(crate) struct Given(pub(crate) Vec<Product>);
-
-impl Given {
-    /// Cooked products by catalog name. One whose name ends in `.music` is a track.
-    pub(crate) fn named(products: Vec<(String, Vec<u8>)>) -> Self {
-        let product = |(name, bytes): (String, Vec<u8>)| {
-            let track = name.strip_suffix(".music").map(str::to_owned);
-            Product {
-                music: track.is_some(),
-                name: track.unwrap_or(name),
-                bytes: bytes.into(),
-            }
-        };
-        Self(products.into_iter().map(product).collect())
-    }
-}
-
-impl Products for Given {
-    fn poll(&mut self) -> Vec<Product> {
-        std::mem::take(&mut self.0)
-    }
-}
-
-/// AUDIO's calls, as each target makes them.
-pub(crate) trait Backend: Shared {
-    fn add_sound(&mut self, product: &[u8]) -> Result<usize, String>;
-    fn replace_sound(&mut self, sound: usize, product: &[u8]) -> Result<(), String>;
-    fn add_music(&mut self, product: &[u8]) -> Result<usize, String>;
-    fn replace_music(&mut self, track: usize, product: &[u8]) -> Result<(), String>;
-    fn play(&mut self, sound: usize, voice: Voice, limit: Option<u16>, event: u64);
-    fn start_emitter(&mut self, sound: usize, voice: Voice) -> Option<usize>;
-    fn set_emitter(&mut self, emitter: usize, voice: Voice);
-    fn hold_emitter(&mut self, emitter: usize, held: bool);
-    fn end_emitter(&mut self, emitter: usize);
-    fn loop_limit(&mut self, limit: usize);
-    fn listeners(&mut self, listeners: &[(Ear, Option<Echo>)]);
-    fn music(&mut self, track: Option<usize>, gains: &[f32], fade: f32) -> Result<(), String>;
-    fn volumes(&mut self, volumes: [f32; 3]);
-    fn update(&mut self);
-    /// The screen's clock has come to this second. Only a mix that no device plays needs to know.
-    fn run_to(&mut self, _seconds: f64) {}
-    /// Whether the mix goes to nobody on purpose.
-    #[cfg(feature = "dev")]
-    fn is_unheard(&self) -> bool {
-        false
-    }
-    /// What became of plays since the last call.
-    fn answers(&mut self) -> Vec<Answer>;
-    fn heard(&mut self) -> Heard;
-    /// Loops that would be heard at the last update if each had a voice, and those with one.
-    fn loops(&mut self) -> (usize, usize);
-    /// Whether a proof reads the mix's record from outside the process.
-    fn wants_record(&self) -> bool {
-        false
-    }
-    /// The mix that is kept for whoever asks what was heard, if this one is.
-    fn kept(&mut self) -> Option<&mut Kept> {
-        None
-    }
-    /// Say what the last play is, in a mix that is kept.
-    fn tell_play(&mut self, _event: u64, _fact: Fact) {}
-    /// Say what an emitter is, in a mix that is kept.
-    fn tell_emitter(&mut self, _emitter: usize, _fact: Fact) {}
-    /// Say what a layer of a track is, in a mix that is kept.
-    fn tell_layer(&mut self, _track: usize, _layer: usize, _fact: Fact) {}
-    /// The mix's record as JSON, for a proof outside the process.
-    fn set_record(&mut self, _record: String) {}
-    /// Pull frames from a mix with no device.
-    fn pull(&mut self, _frames: usize) -> Option<Vec<[f32; 2]>> {
-        None
-    }
-}
 
 struct Track {
     id: usize,
@@ -989,66 +796,6 @@ pub(crate) enum Hearer {
     Nobody,
 }
 
-/// The mix that a device plays, with one beside it that is kept while the tools are at the game.
-#[cfg(all(
-    thrum_play,
-    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-))]
-fn and_kept(device: Box<dyn Backend>, keeps: bool) -> Box<dyn Backend> {
-    #[cfg(feature = "dev")]
-    if keeps && let Ok(kept) = Mixer::unheard() {
-        return Box::new(twin::Twin::new(device, kept));
-    }
-    #[cfg(not(feature = "dev"))]
-    let _: bool = keeps;
-    device
-}
-
-/// Give a live shell's screen its mix: the device its [`Hearer`] needs, and the catalog's products
-/// from the store. `rains` says that the game has weather, whose rain is heard with no recording.
-#[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
-pub(crate) fn attach(
-    speaker: &mut super::Speaker,
-    sounds: &[String],
-    tracks: &[(String, Vec<String>)],
-    store: Option<&std::path::Path>,
-    [deep, rains, keeps]: [bool; 3],
-) {
-    if sounds.is_empty() && tracks.is_empty() && !rains {
-        return;
-    }
-    // A game with none of its own sounds has no store, and the rain needs none.
-    let products = |live: bool| -> Box<dyn Products> {
-        match store {
-            Some(store) if live => Box::new(store::Loader::start(store.to_path_buf())),
-            Some(store) => Box::new(store::Loader::ahead(store.to_path_buf())),
-            None => Box::new(Given(Vec::new())),
-        }
-    };
-    let tap = match &speaker.hearer {
-        Hearer::Speakers => None,
-        Hearer::Tap(tap) => Some(tap.clone()),
-        Hearer::Nobody => {
-            if let Ok(mixer) = Mixer::unheard() {
-                let output = Output::new(Box::new(mixer), products(false), sounds, tracks, deep);
-                speaker.output = Some(output);
-            }
-            return;
-        }
-    };
-    let Ok((handle, mix)) = thrum_audio::Handle::new(mixer::config()) else {
-        return;
-    };
-    let mixer = Mixer::with(handle, mixer::Sink::Apple(apple::Device::new(mix, tap)));
-    speaker.output = Some(Output::new(
-        and_kept(Box::new(mixer), keeps),
-        products(true),
-        sounds,
-        tracks,
-        deep,
-    ));
-}
-
 fn watched(sounds: &[String], tracks: &[(String, Vec<String>)]) -> Vec<(String, bool)> {
     sounds
         .iter()
@@ -1059,37 +806,6 @@ fn watched(sounds: &[String], tracks: &[(String, Vec<String>)]) -> Vec<(String, 
 
 fn bits<const N: usize>(values: &[f32; N]) -> [u32; N] {
     values.map(f32::to_bits)
-}
-
-/// Give a Chrome screen the page's mix and the catalog's products from the served store.
-#[cfg(all(thrum_play, target_arch = "wasm32"))]
-pub(crate) fn attach(
-    speaker: &mut super::Speaker,
-    sounds: &[String],
-    tracks: &[(String, Vec<String>)],
-    cooked: Option<&thrum_render::products::CookedSource>,
-    [deep, rains, keeps]: [bool; 3],
-) {
-    if sounds.is_empty() && tracks.is_empty() && !rains {
-        return;
-    }
-    // A game with none of its own sounds has no store, and the rain needs none.
-    let products: Box<dyn Products> = match cooked {
-        Some(thrum_render::products::CookedSource::Remote(feed)) => {
-            Box::new(web::Feed::new(feed.clone()))
-        }
-        _ => Box::new(Given(Vec::new())),
-    };
-    let Some(mixer) = web::WebMixer::from_page() else {
-        return;
-    };
-    speaker.output = Some(Output::new(
-        and_kept(Box::new(mixer), keeps),
-        products,
-        sounds,
-        tracks,
-        deep,
-    ));
 }
 
 pub(crate) fn refusal(track: &str, catalog: &[String], store: &[String]) -> String {
@@ -1109,7 +825,11 @@ mod mixer {
     use thrum_audio::{PlayNumber, Source};
     use thrum_hearing::Fact;
 
-    use super::{Answer, Backend, Ear, Heard, Kept, LOOPS, Unheard, Voice};
+    use super::{
+        backend::{Answer, Backend, Heard, LOOPS, Voice},
+        kept::Kept,
+    };
+    use crate::sound::{acoustics::Echo, place::Ear, unheard::Unheard};
 
     /// Where the mix's frames go.
     pub(crate) enum Sink {
@@ -1264,7 +984,7 @@ mod mixer {
             self.handle.set_emitter_limit(limit);
         }
 
-        fn listeners(&mut self, listeners: &[(Ear, Option<super::Echo>)]) {
+        fn listeners(&mut self, listeners: &[(Ear, Option<Echo>)]) {
             let rows: smallvec::SmallVec<[_; 4]> = listeners
                 .iter()
                 .map(|&(ear, room)| {
@@ -1519,7 +1239,7 @@ mod tests {
     #[cfg(feature = "multiplayer")]
     #[test]
     fn a_loop_goes_with_its_thing_to_its_new_number() {
-        use super::super::EntityVoice;
+        use super::super::voice::EntityVoice;
         use crate::{Entity, SoundAsset, game::multiplayer::prediction::births::Renumbered};
 
         const HUM: SoundAsset = SoundAsset::new("sounds/hum");

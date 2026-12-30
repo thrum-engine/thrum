@@ -239,11 +239,191 @@ fn the_screen_keeps_both_shared_slider_changes_while_the_first_is_in_flight() {
     }
 }
 
+#[cfg(all(thrum_play, feature = "dev", not(target_arch = "wasm32")))]
+#[test]
+fn losing_a_setting_in_flight_cannot_block_a_new_setting_on_the_replacement_link() {
+    #[derive(Settings)]
+    struct Pace {
+        #[slider(1.0..=10.0, default = 2.0, label = "Walk")]
+        walk: Num,
+        #[slider(1.0..=10.0, default = 3.0, label = "Run")]
+        run: Num,
+    }
+    for from_screen in [true, false] {
+        let template = || {
+            Game::new("Relink settings")
+                .add(crate::RulesModule::declared(
+                    module_path!(),
+                    module_path!(),
+                    Some("setting-relink"),
+                    None,
+                    (None, None, "setting-relink", None),
+                ))
+                .multiplayer(Multiplayer::players(1..=3))
+                .settings::<Pace>()
+                .scene(|_: &mut Scene<Arena>| {})
+        };
+        let mut table = TestMatch::setup(template)
+            .start_match_with_no_window()
+            .unwrap();
+        let seat = table.join(Link::delayed(seconds(0.06))).unwrap();
+        table.step_for(seconds(0.35)).unwrap();
+        if from_screen {
+            table
+                .peer(seat)
+                .panel_edit_from_screen("pace.walk", &serde_json::json!(6.0))
+                .unwrap();
+        } else {
+            table
+                .peer(seat)
+                .panel_edit_for_dev("pace.walk", &serde_json::json!(6.0), 81)
+                .unwrap();
+        }
+        table.step_for(seconds(0.04)).unwrap();
+        assert_eq!(table.host().resource::<Pace>().unwrap().walk, 2);
+
+        // Reuse the live world, exactly as the windowed guest does. The
+        // ordinary test reconnect creates an entirely new game.
+        table.disconnect(seat);
+        let mut guest = table.peers.pop().unwrap();
+        let token = guest.replica.token().unwrap();
+        let mut world = guest.replica.into_world();
+        world.relink();
+        let mut carrier = guest.conditions.carrier().unwrap();
+        carrier.advance(table.now / 1_000);
+        let [link, host_link] = carrier.connect().unwrap();
+        table.host.connect(host_link, table.now).unwrap();
+        guest.replica =
+            crate::game::multiplayer::prediction::connect(world, link.clone(), table.now)
+                .with_token(token);
+        guest.link = link;
+        guest.connected = true;
+        guest.carrier = carrier;
+        guest.ordered.clear();
+        table.peers.push(guest);
+        table.hello(seat).unwrap();
+
+        table.step_for(seconds(0.35)).unwrap();
+        assert_eq!(table.host().resource::<Pace>().unwrap().walk, 2);
+        if from_screen {
+            table
+                .peer(seat)
+                .panel_edit_from_screen("pace.run", &serde_json::json!(9.0))
+                .unwrap();
+        } else {
+            table
+                .peer(seat)
+                .panel_edit_for_dev("pace.run", &serde_json::json!(9.0), 82)
+                .unwrap();
+        }
+        table.step_for(seconds(0.85)).unwrap();
+        assert!(table.digests_agree());
+        assert_eq!(table.host().resource::<Pace>().unwrap().run, 9);
+        assert_eq!(table.peer(seat).resource::<Pace>().unwrap().run, 9);
+    }
+}
+
 fn lobby_game() -> Game {
     Game::new("Full lobby")
         .multiplayer(Multiplayer::players(1..=2))
         .lobby(Lobby::standard().starts(Arena))
         .add(crate::game::multiplayer::tests::seats::add_two_seat_rules::<Arena>)
+}
+
+fn two_here() -> Game {
+    fixture_game(
+        Game::new("Quorum")
+            .multiplayer(Multiplayer::players(2..=2))
+            .lobby(Lobby::standard().starts(Arena))
+            .scene(|_: &mut Scene<Arena>| {}),
+    )
+}
+
+fn ask_at_barrier(
+    game: &mut crate::TestGame,
+    events: thrum_network::session::RosterEvents,
+    start: bool,
+) -> Result {
+    use crate::input::frame::session::Sample;
+    use thrum_core::{ActorId, Origin, PeerId, sim::InputFrame};
+    let mut frames = std::array::from_fn(|seat| {
+        let id = seat as u64;
+        InputFrame::new(
+            Origin {
+                peer: PeerId(id),
+                connection_epoch: 1,
+                sequence: 1,
+            },
+            ActorId(id),
+            game.committed_tick() + 1,
+            [0.0; 3],
+        )
+    });
+    if start {
+        frames[0].actions.push(Sample::lobby_start());
+    }
+    game.commit_session_input(&frames, events, true)
+}
+
+#[test]
+fn a_departure_and_start_use_the_same_committed_roster() -> Result {
+    use thrum_network::session::RosterEvents;
+    for events in [
+        RosterEvents {
+            away: 2,
+            ..RosterEvents::default()
+        },
+        RosterEvents {
+            left: 2,
+            ..RosterEvents::default()
+        },
+    ] {
+        let mut table = TestMatch::new(two_here)?;
+        table.join(Link::default())?;
+        table.step_for(seconds(1))?;
+        let host = table.host();
+        assert!(host.in_scene::<Lobby>());
+        assert_eq!(host.players().count(), 2);
+        ask_at_barrier(host, events, true)?;
+        assert!(
+            !host.in_scene::<Arena>(),
+            "Start entered the arena despite {events:?}"
+        );
+        assert!(host.in_scene::<Lobby>());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_return_and_start_use_the_same_committed_roster() -> Result {
+    use thrum_network::session::RosterEvents;
+    let mut table = TestMatch::new(two_here)?;
+    table.join(Link::default())?;
+    table.step_for(seconds(1))?;
+    let host = table.host();
+    assert!(host.in_scene::<Lobby>());
+    ask_at_barrier(
+        host,
+        RosterEvents {
+            away: 2,
+            ..RosterEvents::default()
+        },
+        false,
+    )?;
+    assert!(host.in_scene::<Lobby>());
+    ask_at_barrier(
+        host,
+        RosterEvents {
+            back: 2,
+            ..RosterEvents::default()
+        },
+        true,
+    )?;
+    assert!(
+        host.in_scene::<Arena>(),
+        "two people were here at the commit"
+    );
+    Ok(())
 }
 
 #[test]

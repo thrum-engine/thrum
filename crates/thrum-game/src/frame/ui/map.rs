@@ -3,47 +3,15 @@
 use crate::{Color, SpriteAsset, Vec2, Vec3};
 
 use super::{
-    BoxView, Element, Ui,
-    nest::{At, Kind, length, sound},
+    Element, Kind, Ui,
+    nest::{At, BoxView, length, sound},
     words::words_of,
 };
 
-/// Which piece of the world a map shows, and in what frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Chart {
-    /// The place in its middle, to the right and up.
-    pub(crate) middle: [f32; 2],
-    /// How much of the world is between its left and its right.
-    pub(crate) across: f32,
-    /// How far what it shows is turned anticlockwise, in radians.
-    pub(crate) turned: f32,
-    pub(crate) round: bool,
-    pub(crate) side: f32,
-}
-
-/// One thing on a map.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Mark {
-    pub(crate) shows: Shows,
-    /// Where its middle is, to the right and up in the world.
-    pub(crate) at: [f32; 2],
-    pub(crate) color: Color,
-    /// In points, for what keeps its size. A share of the world has its own.
-    pub(crate) size: f32,
-    pub(crate) turned: f32,
-    /// Whether it waits at the edge when it is off the map.
-    pub(crate) kept: bool,
-    pub(crate) words: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Shows {
-    Dot,
-    Picture(SpriteAsset),
-    /// So much of the world, plain or with a picture of it.
-    Area([f32; 2], Option<SpriteAsset>),
-}
-
+use super::{
+    Mark,
+    elements::{Chart, Shows},
+};
 /// A place on a map: a [`Vec2`] or `[f32; 2]` of a 2D scene, or a [`Vec3`] or `[f32; 3]` of a 3D one
 /// from above, where north, `-z`, is up.
 ///

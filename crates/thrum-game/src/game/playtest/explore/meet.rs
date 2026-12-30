@@ -6,8 +6,8 @@ use thrum_playtest::explore::{Dice, Set, Stretch, Temper};
 
 use super::{
     hands::{self, Habits},
-    player::{Known, LOOK, Player},
-    sight::{Body, Kind, Reading, is_kept},
+    player::{LOOK, Player},
+    sight::{Body, Kind, Known, Reading, is_kept},
 };
 use crate::{Entity, Result, game::TestGame, runtime::AuthorityState};
 
@@ -51,7 +51,7 @@ impl Player {
             }
         }
         self.known = std::sync::Arc::new(known.clone());
-        let rest = [resting(WATCHED)];
+        let rest = [hands::resting(WATCHED)];
         let mut last: Option<Reading> = None;
         let mut changed: BTreeMap<u64, u32> = BTreeMap::new();
         self.try_out(&world, &rest, |player, game| {
@@ -89,7 +89,7 @@ impl Player {
     /// itself.
     fn moved_by_hand(&mut self, world: &super::world::World) -> Result<Option<Body>> {
         let places = |player: &mut Self, sets: Vec<Set>| -> Result<_> {
-            let mut held = resting(HELD);
+            let mut held = hands::resting(HELD);
             held.sets = sets;
             let mut at = BTreeMap::<Entity, (Kind, [f32; 3])>::new();
             let last = world.tick() + u64::from(HELD);
@@ -178,16 +178,6 @@ impl Player {
             way.push(stretch);
         }
         way
-    }
-}
-
-pub(super) const fn resting(ticks: u32) -> Stretch {
-    Stretch {
-        ticks,
-        fresh: false,
-        again: false,
-        sets: Vec::new(),
-        shown: None,
     }
 }
 

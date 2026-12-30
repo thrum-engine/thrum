@@ -3,8 +3,8 @@
 use thrum_app::KeyCode;
 use thrum_ui::{Contact, Event};
 
-use super::super::{Draw, Identity, art::Art};
 use super::reach::Shown;
+use super::{Item, Part};
 use crate::{self as thrum, frame::pad::PadIntent};
 use thrum::prelude::*;
 
@@ -75,8 +75,9 @@ impl Shown {
             scene.each_frame(frame);
         });
         let mut shown = Self::of(game, extent, density);
-        shown.display.art = Art::of(&[(ICON, [128.0, 128.0]), (PLAN, [256.0, 256.0])]);
-        shown.display.canvas = None;
+        shown
+            .display
+            .test_art(&[(ICON, [128.0, 128.0]), (PLAN, [256.0, 256.0])]);
         shown.pictures(2);
         shown
     }
@@ -96,7 +97,7 @@ impl Shown {
         let mut controls = interface.controls();
         let control = controls.find(|control| control.label == label);
         let control = control.unwrap_or_else(|| panic!("no {label} here"));
-        let place = self.display.place_of_control(control.id).expect("its box");
+        let place = self.display.control_bounds(control.id).expect("its box");
         (place, interface.focus == Some(control.id))
     }
 }
@@ -138,7 +139,7 @@ fn a_grid_stands_in_even_rows_and_a_pad_goes_through_it_as_an_eye_does() {
             shown.pad(PadIntent::Down);
         }
         assert!(shown.control("Close").1, "{extent:?}");
-        assert!(shown.display.placed.cut.is_empty(), "{extent:?}");
+        assert!(shown.display.geometry().cut.is_empty(), "{extent:?}");
     }
 }
 
@@ -208,12 +209,7 @@ fn names_over_one_another_leave_the_nearer_one_to_read() {
         let interface = shown.game.screens.active().primary().interface.borrow();
         let mut groups = interface.submitted.iter();
         let group = groups.position(|group| group.elements.iter().any(|one| one.says(words)));
-        let (_, index) = shown.display.order[group.expect("a label")];
-        shown
-            .display
-            .labels
-            .clear_of(index)
-            .expect("in the picture")
+        shown.display.label_clarity(group.expect("a label"))
     };
     assert_eq!(clear("Moth queen").to_bits(), 1.0_f32.to_bits());
     assert_eq!(clear("Lamp moth").to_bits(), 1.0_f32.to_bits());
@@ -224,7 +220,7 @@ fn names_over_one_another_leave_the_nearer_one_to_read() {
 fn a_list_has_what_the_pad_chooses_in_sight_and_a_pointer_presses_only_what_is() {
     for (extent, density) in PICTURES {
         let mut shown = Shown::with_art(shop, extent, density);
-        let [list] = &shown.display.placed.bands[..] else {
+        let [list] = &shown.display.geometry().bands[..] else {
             panic!("{extent:?}: one list scrolls");
         };
         let [left, top, _, high] = list.view;
@@ -243,9 +239,10 @@ fn a_list_has_what_the_pad_chooses_in_sight_and_a_pointer_presses_only_what_is()
         shown.pad(PadIntent::Activate);
         assert_eq!(shown.state::<Bag>().bought, Some(12), "{extent:?}");
         // What stands on a tile is clipped with it at the edge of the list.
-        let inside = |item: &&super::super::Item| matches!(item.key, Identity::Element(..));
-        let mut drawn = shown.display.placed.over.iter().filter(inside);
-        assert!(drawn.any(|item| item.shown.clip.is_some()));
+        let inside = |item: &&Item| matches!(item.key, Part::Element);
+        let held = shown.display.geometry();
+        let mut drawn = held.over.iter().filter(inside);
+        assert!(drawn.any(|item| item.clipped));
     }
 }
 
@@ -266,10 +263,10 @@ fn a_hotbar_stands_in_even_rows_inside_every_picture() {
         let shown = Shown::with_art(hotbar, extent, density);
         let slots: Vec<_> = shown
             .display
-            .placed
+            .geometry()
             .items
             .iter()
-            .filter(|item| matches!(item.draw, Draw::Button { .. }))
+            .filter(|item| item.button)
             .map(|item| item.rect)
             .collect();
         assert_eq!(slots.len(), 10, "{extent:?}");
@@ -334,21 +331,20 @@ fn a_row_of_unlike_buttons_breaks_into_lines_that_stay_in_its_panel() {
                 .primary_mut()
                 .set_value(Said(row));
             shown.pictures(2);
-            let over = &shown.display.placed.over;
-            let panel = over
-                .iter()
-                .find(|item| matches!(item.key, Identity::Panel(..)));
+            let over = &shown.display.geometry().over;
+            let panel = over.iter().find(|item| matches!(item.key, Part::Panel(..)));
             let [left, _, wide, _] = panel.expect("its panel").rect;
-            let buttons = over
-                .iter()
-                .filter(|item| matches!(item.draw, Draw::Button { .. }));
+            let buttons = over.iter().filter(|item| item.button);
             for [x, _, width, _] in buttons.map(|item| item.rect) {
                 assert!(
                     x >= left && x + width <= left + wide,
                     "{extent:?} {row:?}: {x} {width} in {left} {wide}"
                 );
             }
-            assert!(shown.display.placed.cut.is_empty(), "{extent:?} {row:?}");
+            assert!(
+                shown.display.geometry().cut.is_empty(),
+                "{extent:?} {row:?}"
+            );
         }
     }
 }
@@ -376,7 +372,7 @@ fn a_map_has_the_world_with_north_up_and_keeps_only_what_asks_for_it() {
         let interface = shown.game.screens.active().primary().interface.borrow();
         let elements = &interface.submitted[group].elements;
         let at = elements.iter().position(|one| one.words() == Some(words))?;
-        shown.display.place_of_element(group, at)
+        shown.display.element_bounds(group, at)
     };
     let middle = |[x, y, wide, high]: [f64; 4]| [x + wide / 2.0, y + high / 2.0];
     let here = middle(place("Middle").expect("a dot in the middle"));
@@ -450,14 +446,15 @@ fn what_is_moved_and_grown_is_pressed_where_it_is_seen_and_what_has_faded_is_not
         let interface = shown.game.screens.active().primary().interface.borrow();
         interface.controls().map(|control| control.id).collect()
     };
-    assert_eq!(shown.display.place_of_control(ids[0]), None);
-    let [x, y, wide, high] = shown.display.place_of_control(ids[1]).expect("a button");
-    let plate = shown.display.placed.items.iter().find(|item| {
-        let own = matches!(item.key, Identity::Control(id, part) if id == ids[1] && part > 0);
-        own && matches!(item.draw, Draw::Plate(..))
+    assert_eq!(shown.display.control_bounds(ids[0]), None);
+    let [x, y, wide, high] = shown.display.control_bounds(ids[1]).expect("a button");
+    let held = shown.display.geometry();
+    let plate = held.items.iter().find(|item| {
+        let own = matches!(item.key, Part::Control(id, part) if id == ids[1] && part > 0);
+        own && item.plate.is_some()
     });
     let plate = plate.expect("its plate");
-    let seen = plate.seen();
+    let seen = plate.seen;
     assert!((seen[0] - x).abs() < 2.0 && seen[2] > plate.rect[2] * 1.4);
     let contact = Contact::Touch(1);
     let corner = Some([x + wide - 3.0, y + high - 3.0]);

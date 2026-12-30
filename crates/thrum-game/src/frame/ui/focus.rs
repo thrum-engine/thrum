@@ -3,18 +3,7 @@
 
 use super::{Control, Element, Group, Interface, Works};
 
-/// The focus of a menu whose own first control is not to be seen yet, because it fades or slides in.
-#[derive(Default)]
-pub(super) struct Waiting {
-    /// What has it as soon as it is seen, the first of them before the others.
-    order: Vec<u64>,
-    /// What had it after the last picture. Where another has it now, the player chose that one.
-    meanwhile: Option<u64>,
-    /// Whether a picture was shown since it began to wait. Most of what comes in is there in the
-    /// second one, so the focus does not touch on another control before.
-    pub(super) shown: bool,
-}
-
+use super::Waiting;
 impl Group {
     /// The controls in boxes that have faded away.
     fn faded(&self) -> impl Iterator<Item = u64> {

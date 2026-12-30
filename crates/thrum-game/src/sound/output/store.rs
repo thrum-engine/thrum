@@ -17,7 +17,7 @@ use std::{
 
 use thrum_asset::{AssetStore, ContentHash, Head, Profile};
 
-use super::{Product, Products};
+use super::backend::{Product, Products};
 
 /// The store's products for the catalog's sound and track names.
 pub(crate) struct Loader {

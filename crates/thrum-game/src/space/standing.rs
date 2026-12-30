@@ -13,20 +13,23 @@ use thrum_core::{
 use thrum_sim2d::{Circle, MovingCircles, QueryError, Shape};
 
 use super::{
-    collider::{CellSize, Geometry},
+    collider::{CellSize, Collider2d, Geometry},
     coordinates::spatial_error,
     layer::Layer,
     looked::Looked,
     rows::{Body, Input, SpaceColumns},
 };
-use crate::{Entity, Error, Num, Result, entity::family::Tree, ids::hash::IdentityHasher};
+use crate::{
+    Entity, Error, Num, Result, Transform2d, Transform3d, data::Stored, entity::family::Tree,
+    ids::hash::IdentityHasher,
+};
 
 /// The world that a [`Standing`] was last brought up to.
 #[derive(Clone, Copy, PartialEq)]
 struct Seen {
-    colliders: ChangePoint,
-    two: ChangePoint,
-    three: ChangePoint,
+    colliders: ChangePoint<Stored<Collider2d>>,
+    two: ChangePoint<Stored<Transform2d>>,
+    three: ChangePoint<Stored<Transform3d>>,
     tree: u64,
     cell: CellSize,
 }

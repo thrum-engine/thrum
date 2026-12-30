@@ -769,7 +769,6 @@ fn one_match_batch_preserves_screen_and_tool_fields_in_wire_order() {
 
 #[test]
 fn one_screen_group_uses_one_slot_before_the_tool_ticket() {
-    use crate::game::session::settings::MatchSettings;
     use crate::settings::SettingValue;
 
     let game = pace_game().test().unwrap();
@@ -779,16 +778,33 @@ fn one_screen_group_uses_one_slot_before_the_tool_ticket() {
         .find(|group| group.kind == std::any::TypeId::of::<Pace>())
         .unwrap();
     let world = &game.session.world().state().resources;
-    let mut settings = MatchSettings::default();
+    let mut link = pace_game().test().unwrap();
+    let match_state = link.session.network_mut();
     let mut batch = Vec::new();
-    settings.queue(group, "walk", SettingValue::Number(4.0), 23);
+    match_state
+        .match_settings
+        .queue(group, "walk", SettingValue::Number(4.0), 23);
     for walk in 3u16..=6 {
-        settings.screen(group, "walk", SettingValue::Number(f32::from(walk)));
+        match_state
+            .match_settings
+            .screen(group, "walk", SettingValue::Number(f32::from(walk)));
     }
-    settings.screen(group, "run", SettingValue::Number(9.0));
-    assert!(settings.stage(world, declared, &mut batch, 0).is_empty());
+    match_state
+        .match_settings
+        .screen(group, "run", SettingValue::Number(9.0));
+    assert!(
+        match_state
+            .match_settings
+            .stage(world, declared, &mut batch, 0)
+            .is_empty()
+    );
     assert!(batch.is_empty());
-    assert!(settings.stage(world, declared, &mut batch, 1).is_empty());
+    assert!(
+        match_state
+            .match_settings
+            .stage(world, declared, &mut batch, 1)
+            .is_empty()
+    );
     assert_eq!(batch.len(), 1);
     let first = batch[0]
         .admitted_shared_setting()
@@ -799,18 +815,27 @@ fn one_screen_group_uses_one_slot_before_the_tool_ticket() {
     assert_eq!(first.walk, 6);
     assert_eq!(first.run, 9);
     batch.clear();
-    assert!(settings.stage(world, declared, &mut batch, 1).is_empty());
+    assert!(
+        match_state
+            .match_settings
+            .stage(world, declared, &mut batch, 1)
+            .is_empty()
+    );
     assert!(batch.is_empty());
-    assert_eq!(settings.answer(), None);
-    assert!(settings.stage(world, declared, &mut batch, 1).is_empty());
+    assert_eq!(match_state.match_settings.answer(), None);
+    assert!(
+        match_state
+            .match_settings
+            .stage(world, declared, &mut batch, 1)
+            .is_empty()
+    );
     assert_eq!(batch.len(), 1);
-    assert_eq!(settings.answer(), Some(23));
-    assert_eq!(settings.abandon().count(), 0);
+    assert_eq!(match_state.match_settings.answer(), Some(23));
+    assert_eq!(match_state.abandon_orders(), Vec::<u64>::new());
 }
 
 #[test]
 fn a_refused_setting_leaves_no_value_or_ticket_in_the_next_batch() {
-    use crate::game::session::settings::MatchSettings;
     use crate::settings::SettingValue;
     let game = pace_game().test().unwrap();
     let declared = game.definition.shared_settings();
@@ -819,18 +844,38 @@ fn a_refused_setting_leaves_no_value_or_ticket_in_the_next_batch() {
         .find(|group| group.kind == std::any::TypeId::of::<Pace>())
         .unwrap();
     let world = &game.session.world().state().resources;
-    let mut settings = MatchSettings::default();
+    let mut link = pace_game().test().unwrap();
+    let match_state = link.session.network_mut();
     let mut batch = Vec::new();
-    settings.queue(group, "walk", SettingValue::Number(6.0), 20);
-    assert!(settings.stage(world, declared, &mut batch, 1).is_empty());
+    match_state
+        .match_settings
+        .queue(group, "walk", SettingValue::Number(6.0), 20);
+    assert!(
+        match_state
+            .match_settings
+            .stage(world, declared, &mut batch, 1)
+            .is_empty()
+    );
     assert_eq!(batch.len(), 1);
     batch.clear();
-    settings.queue(group, "run", SettingValue::Number(9.0), 21);
-    assert!(settings.stage(world, declared, &mut batch, 1).is_empty());
+    match_state
+        .match_settings
+        .queue(group, "run", SettingValue::Number(9.0), 21);
+    assert!(
+        match_state
+            .match_settings
+            .stage(world, declared, &mut batch, 1)
+            .is_empty()
+    );
     assert!(batch.is_empty(), "the old group is still in flight");
     // The first action is refused. No write of pace.walk is committed.
-    assert_eq!(settings.answer(), Some(20));
-    assert!(settings.stage(world, declared, &mut batch, 1).is_empty());
+    assert_eq!(match_state.match_settings.answer(), Some(20));
+    assert!(
+        match_state
+            .match_settings
+            .stage(world, declared, &mut batch, 1)
+            .is_empty()
+    );
     let accepted = batch[0]
         .admitted_shared_setting()
         .unwrap()
@@ -839,15 +884,19 @@ fn a_refused_setting_leaves_no_value_or_ticket_in_the_next_batch() {
         .unwrap();
     assert_eq!(accepted.walk, 2);
     assert_eq!(accepted.run, 9);
-    settings.queue(group, "walk", SettingValue::Number(4.0), 22);
-    assert_eq!(settings.abandon().collect::<Vec<_>>(), [21, 22]);
-    assert!(settings.answer().is_none());
+    match_state
+        .match_settings
+        .queue(group, "walk", SettingValue::Number(4.0), 22);
+    assert_eq!(match_state.abandon_orders(), [21, 22]);
+    assert!(match_state.match_settings.answer().is_none());
     batch.clear();
-    settings.queue(group, "walk", SettingValue::Number(4.0), 23);
-    let refused = settings.stage(world, &[], &mut batch, 1);
+    match_state
+        .match_settings
+        .queue(group, "walk", SettingValue::Number(4.0), 23);
+    let refused = match_state.match_settings.stage(world, &[], &mut batch, 1);
     assert!(matches!(refused.as_slice(), [(Some(23), _)]));
     assert!(batch.is_empty());
-    assert_eq!(settings.abandon().count(), 0);
+    assert_eq!(match_state.abandon_orders(), Vec::<u64>::new());
 }
 
 #[test]
@@ -860,10 +909,11 @@ fn an_edit_earns_a_reply_slot_only_when_its_action_was_staged() {
     let large = DevEdit::Spawn {
         prefab: "a".repeat(256),
     };
-    assert!(network.queue_edit(&large, 100).is_err());
+    assert!(network.edits.queue(&large, 100).is_err());
     for id in 1..=3 {
         network
-            .queue_edit(
+            .edits
+            .queue(
                 &DevEdit::Despawn {
                     entity: id.to_string(),
                 },
@@ -871,31 +921,31 @@ fn an_edit_earns_a_reply_slot_only_when_its_action_was_staged() {
             )
             .unwrap();
     }
-    network.stage_edit(&mut batch, 0);
+    network.edits.stage(&mut batch, 0);
     assert!(batch.is_empty());
-    assert_eq!(network.answer_edit(), None);
-    network.stage_edit(&mut batch, 8);
+    assert_eq!(network.edits.answer(), None);
+    network.edits.stage(&mut batch, 8);
     assert_eq!(batch.len(), 1);
     assert!(
         matches!(batch[0].admitted_dev_edit(),Some(DevEdit::Despawn { entity }) if entity == "1")
     );
-    network.stage_edit(&mut batch, 1);
-    assert_eq!(network.answer_edit(), Some(1));
-    assert_eq!(network.answer_edit(), None);
+    network.edits.stage(&mut batch, 1);
+    assert_eq!(network.edits.answer(), Some(1));
+    assert_eq!(network.edits.answer(), None);
     assert_eq!(batch.len(), 1);
     batch.clear();
-    network.stage_edit(&mut batch, 1);
+    network.edits.stage(&mut batch, 1);
     assert!(
         matches!(batch[0].admitted_dev_edit(),Some(DevEdit::Despawn { entity }) if entity == "2")
     );
-    let mut left = network.abandon_edits().collect::<Vec<_>>();
+    let mut left = network.abandon_orders();
     left.sort_unstable();
     assert_eq!(left, [2, 3]);
     batch.clear();
-    network.stage_edit(&mut batch, 1);
+    network.edits.stage(&mut batch, 1);
     assert!(batch.is_empty());
-    assert_eq!(network.answer_edit(), None);
-    assert_eq!(network.abandon_edits().next(), None);
+    assert_eq!(network.edits.answer(), None);
+    assert_eq!(network.abandon_orders(), Vec::<u64>::new());
 }
 
 // A gain control and 31 bands. The group fits one match action, but eight

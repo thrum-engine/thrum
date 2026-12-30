@@ -4,12 +4,34 @@
 //! description, and the interface adapter turns the resolved look into marks and plates. What a style
 //! does not say, the game's theme and the text's place do.
 
-use crate::{Color, SpriteAsset};
-
-use super::{
-    Rank,
-    theme::{Theme, linear},
+use crate::{
+    Color,
+    definition::theme::{Skin, Theme, linear},
 };
+
+/// What a text was described as, which gives its size unless a style does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rank {
+    Text,
+    Title,
+    Banner,
+    Poster,
+}
+
+impl Rank {
+    pub(super) const fn size(self) -> Size {
+        match self {
+            Self::Text => Size::Text,
+            Self::Title => Size::Title,
+            Self::Banner => Size::Banner,
+            Self::Poster => Size::Poster,
+        }
+    }
+
+    pub(crate) fn heading(self) -> bool {
+        self != Self::Text
+    }
+}
 
 /// How a line of interface text looks: its colour, opacity, alignment, size, digits and panel.
 ///
@@ -184,53 +206,6 @@ pub enum Panel {
         /// ```
         Skin,
     ),
-}
-
-/// A picture drawn as a frame: whatever it goes round, its outer edges keep their width and only
-/// what is between them stretches.
-///
-/// ```
-/// use thrum::prelude::*;
-/// const WOOD: Skin = Skin::new(SpriteAsset::new("frames/wood"), 12.0);
-/// const PLANK: Skin = Skin::new(SpriteAsset::new("frames/plank"), 8.0);
-/// let game = Game::new("Rollaway")
-///     .theme(Theme::new().panel_skin(WOOD).button_skin(PLANK))
-///     .scene(|_: &mut Scene| {});
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[must_use]
-pub struct Skin {
-    pub(crate) picture: SpriteAsset,
-    /// How many texels from each side belong to the edge.
-    pub(crate) edge: f32,
-    /// How wide the edge is drawn, in points.
-    pub(crate) wide: f32,
-}
-
-impl Skin {
-    /// A frame of this picture, so many of whose texels from each side are its edge. The edge is
-    /// drawn as many points wide.
-    ///
-    /// ```
-    /// const PAPER: thrum::Skin = thrum::Skin::new(thrum::SpriteAsset::new("frames/paper"), 12.0);
-    /// ```
-    pub const fn new(picture: SpriteAsset, edge: f32) -> Self {
-        Self {
-            picture,
-            edge,
-            wide: edge,
-        }
-    }
-
-    /// Draw the edge this many points wide, for a picture finer or coarser than a texel a point.
-    ///
-    /// ```
-    /// const PIXELS: thrum::Skin = thrum::Skin::new(thrum::SpriteAsset::new("frames/pixel"), 4.0).wide(12.0);
-    /// ```
-    pub const fn wide(mut self, points: f32) -> Self {
-        self.wide = points;
-        self
-    }
 }
 
 impl Style {

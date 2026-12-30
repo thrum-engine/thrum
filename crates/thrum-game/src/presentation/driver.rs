@@ -4,7 +4,7 @@
 use super::Presentation;
 #[cfg(not(thrum_flat))]
 use crate::frame::standing::Standing;
-use crate::game::definition::FrameRecipe;
+use crate::game::screen::recipe::FrameRecipe;
 mod camera;
 #[cfg(not(thrum_flat))]
 mod camera3d;
@@ -253,7 +253,7 @@ impl FrameDriver<'_> {
                 confirmed,
                 names: self.definition.program().names(),
                 events: inputs.events().unwrap_or(&empty),
-                reached: crate::frame::events::reached(committed, behind),
+                reached: crate::run::events::reached(committed, behind),
                 frame,
                 index: world,
                 page: &page,
@@ -361,7 +361,7 @@ impl FrameDriver<'_> {
         let mut lights = std::mem::take(&mut screen.looks.get_mut().lights);
         let looks = screen.looks.borrow();
         let standing = screen.standing(state, inputs.published().slots());
-        let showing = standing.dressed(alpha, &looks);
+        let showing = standing.dressed(alpha, &looks.poses);
         let pose = |handle, entity| {
             let stood = (!state.hierarchy.tree.is_disabled(entity))
                 .then(|| showing.place::<crate::Transform2d>(handle, entity))??;
@@ -409,7 +409,7 @@ impl FrameDriver<'_> {
             return;
         };
         let mut particles = looks.particles.take().unwrap_or_default();
-        let uses = screen.with_value::<draw3d::UsesDraw3d, _>(|uses| {
+        let uses = screen.with_value::<draw3d::writer::UsesDraw3d, _>(|uses| {
             uses.map(|uses| (uses.settle, uses.thrown.get(), uses.shapes.borrow().clone()))
         });
         if let (Some((settle, thrown, shapes)), Some(view)) = (uses, screen.view3d) {
@@ -432,7 +432,7 @@ impl FrameDriver<'_> {
                     now: screen.seconds_f64,
                     dt,
                     eye: view.eye,
-                    showing: standing.showing(alpha, Some(&looks)),
+                    showing: standing.showing(alpha, Some(&looks.poses)),
                     events: inputs.events(),
                     most_particles,
                     amount: thrown * screen.with_value::<Particles, _>(Particles::share),
@@ -477,7 +477,7 @@ impl FrameDriver<'_> {
         let mut lamps = std::mem::take(&mut screen.looks.get_mut().lamps);
         let looks = screen.looks.borrow();
         let standing = screen.standing(state, inputs.published().slots());
-        let showing = standing.dressed(alpha, &looks);
+        let showing = standing.dressed(alpha, &looks.poses);
         let place = |handle, entity| {
             (!state.hierarchy.tree.is_disabled(entity))
                 .then(|| showing.shown::<crate::Transform3d>(handle, entity))?
@@ -505,7 +505,7 @@ impl FrameDriver<'_> {
                 page,
                 eye: screen.view3d.map_or([0.0; 3], |view| view.eye),
                 limit: inputs.look().lamps as usize,
-                models: &looks.models,
+                models: &looks.poses.models,
                 level: &state.environment.level3d.recipe,
                 place: &place,
                 carrier: &carrier,
@@ -534,7 +534,7 @@ impl FrameDriver<'_> {
         poses.clear();
         let looks = screen.looks.borrow();
         let standing = screen.standing(state, inputs.published().slots());
-        let showing = standing.dressed(alpha, &looks);
+        let showing = standing.dressed(alpha, &looks.poses);
         page.visit2::<Stored<Sprite>, Stored<Shape2d>>(|handle, stable, sprite, shape| {
             let entity = crate::Entity(stable.0);
             if sprite.is_none() && shape.is_none() || state.hierarchy.tree.is_disabled(entity) {
@@ -571,7 +571,9 @@ fn settle_drawing(
 
 /// The doorways that a leaf stands in, and how much each muffles.
 #[cfg(not(thrum_flat))]
-fn shut_doors(page: &thrum_core::sim::PublicationPage) -> Vec<(crate::doors3d::Doorway, f32)> {
+fn shut_doors(
+    page: &thrum_core::sim::PublicationPage,
+) -> Vec<(crate::definition::door::Doorway, f32)> {
     let mut doors = Vec::new();
     page.visit2::<Stored<crate::Door3d>, Stored<crate::Transform3d>>(|_, _, door, _| {
         let door = door.map(|door| &door.0);
@@ -605,11 +607,13 @@ pub(crate) fn finish_sound(presentation: &mut Presentation, [alpha, dt]: [f32; 2
     let mut places = smallvec::SmallVec::<[Place<'_>; 4]>::new();
     for screen in screens.iter() {
         let looks = screen.looks.borrow();
-        let showing = screen.standing(state, index).showing(alpha, Some(&looks));
+        let showing = screen
+            .standing(state, index)
+            .showing(alpha, Some(&looks.poses));
         let mut speaker = screen.speaker.borrow_mut();
         if deep {
             // What the player holds is nearer than any wall.
-            let held: Vec<_> = looks.models.held().collect();
+            let held: Vec<_> = looks.poses.models.held().collect();
             let carried = showing.standing.carried_by(held.iter().copied());
             speaker.in_hand(held.into_iter().chain(carried));
         }
@@ -649,7 +653,7 @@ pub(crate) fn finish_sound(presentation: &mut Presentation, [alpha, dt]: [f32; 2
     let music = screen.with_value::<crate::Music, _>(|music| music.cloned().unwrap_or_default());
     let looks = screen.looks.borrow();
     let standing = screen.standing(state, index);
-    let showing = standing.dressed(alpha, &looks);
+    let showing = standing.dressed(alpha, &looks.poses);
     // Where this picture shows each entity, and through that what it is heard from.
     let stands = |handle, entity| {
         if deep {

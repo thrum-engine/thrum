@@ -6,7 +6,10 @@ use thrum_sim2d::{CONTACT_TOLERANCE, Circle, CircleContact, QueryError, Shape};
 use crate::{Data, Entity, Error, Num, Rect, Vec2, vec2};
 
 #[cfg(feature = "dev")]
-use crate::dev::seen::{self, Asked, Met, Reach};
+use crate::{
+    fault::seen,
+    observation::marks::{Asked, Met, Reach},
+};
 
 use super::filter::{Filter, Layers};
 use super::trajectory::Path;

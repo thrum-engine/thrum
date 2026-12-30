@@ -63,7 +63,7 @@ pub(super) fn picture_lights(
 /// lit, at the view's own extent when any lit scene is sharp, holding the most lights any lit
 /// scene declares. A scene that is not lit gives each picture white ambient light and none.
 pub(super) fn scene_lighting(
-    views: &[super::super::super::definition::SceneView],
+    views: &[super::super::super::screen::recipe::SceneView],
 ) -> Option<thrum_render::sprite::SpriteLighting> {
     views.iter().filter_map(|view| view.lighting).fold(
         None,

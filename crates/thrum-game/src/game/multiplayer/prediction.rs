@@ -2,100 +2,53 @@ pub(crate) mod births;
 mod controller;
 pub(in crate::game::multiplayer) use controller::ControllerRules;
 mod emissions;
+mod snapshot;
 pub(crate) mod told;
 pub(crate) mod whole;
-use crate::runtime::EmissionRange;
 pub(crate) use emissions::{Happened, ScreenEmissions};
+use snapshot::EventHistory;
+pub(crate) use snapshot::Snapshot;
 pub(crate) mod presentation;
 pub(crate) use presentation::Presentation;
 
-use std::{any::TypeId, collections::VecDeque, sync::Arc};
+use std::sync::Arc;
 
-use thrum_network::session::{Client, ControllerInput, PredictedController, World};
+use thrum_network::session::{Client, ControllerInput, ControllerView, PredictedController, World};
 
 use super::world::MatchWorld;
 use crate::{
-    Data, Entity, Player, PlayerStatus,
+    Data, Entity, PlayerStatus,
+    definition::column::controller::Columns,
     input::frame::session::{Sample, Wire, admitted},
-    runtime::{AuthorityState, Resources, ValueRef},
 };
 
-#[derive(Clone, Default)]
-pub(crate) struct Columns(Vec<(TypeId, Option<ValueRef>)>);
-
-impl Columns {
-    pub(crate) fn get<T: Data>(&self) -> Option<&T> {
-        self.0
-            .iter()
-            .find_map(|(_, column)| column.as_ref()?.any().downcast_ref())
+/// Bind each selected column once at the controller boundary. Both the
+/// interpolated pose and the character run sample these same endpoints.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "playout fraction is within 0..=1"
+)]
+pub(super) fn project(view: &ControllerView<Snapshot>) -> presentation::Character<'_> {
+    fn motion<T: Data>(view: &ControllerView<Snapshot>) -> Option<presentation::Motion<'_, T>> {
+        Some(presentation::Motion {
+            to: view.current.columns.get()?,
+            from: view.previous.columns.get(),
+        })
     }
 
-    pub(crate) fn set<T: Data>(&mut self, value: T) {
-        let (_, column) = self
-            .0
-            .iter_mut()
-            .find(|(kind, _)| *kind == TypeId::of::<T>())
-            .expect("declared controller column");
-        *column = Some(Arc::new(value));
-    }
-
-    fn matches(&self, other: &Self) -> bool {
-        self.0.len() == other.0.len()
-            && self
-                .0
-                .iter()
-                .zip(&other.0)
-                .all(|((first, a), (second, b))| {
-                    first == second
-                        && match (a, b) {
-                            (Some(a), Some(b)) => a.equals(b.as_ref()),
-                            (None, None) => true,
-                            _ => false,
-                        }
-                })
-    }
-}
-
-/// One local character and the read state of its registered control lines.
-/// It cannot reach the authoritative world, its slots, or its other rows.
-#[derive(Clone)]
-pub(crate) struct Snapshot {
-    pub(crate) tick: u64,
-    pub(crate) entity: Entity,
-    pub(crate) player: Player,
-    pub(crate) state: AuthorityState,
-    pub(crate) columns: Columns,
-    pub(crate) resources: Arc<Resources>,
-    pub(super) failed: bool,
-    pub(crate) emissions: EventHistory,
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct EventHistory(VecDeque<Arc<emissions::Batch>>);
-
-impl EventHistory {
-    pub(super) fn display(&self, screen: &mut ScreenEmissions, confirmed: u64) {
-        screen.predict(&self.0, confirmed);
-    }
-
-    pub(crate) fn record(
-        &mut self,
-        tick: u64,
-        span: u64,
-        events: crate::runtime::EventBuffers,
-        ranges: Vec<EmissionRange>,
-        answers: Vec<crate::runtime::Answer>,
-    ) {
-        self.0
-            .retain(|batch| batch.tick.saturating_add(span) > tick);
-        if !ranges.is_empty() {
-            self.0.push_back(Arc::new(emissions::Batch {
-                tick,
-                events,
-                ranges,
-                answers,
-            }));
-        }
+    let entity = view.current.entity;
+    let scene_entry = view.current.state.stage.scene_entry;
+    presentation::Character {
+        entity,
+        scene_entry,
+        tick: view.tick,
+        predicted: view.predicted,
+        alpha: view.interpolation as f32,
+        cut: view.previous.entity != entity
+            || view.previous.state.stage.scene_entry != scene_entry
+            || view.current.state.hierarchy.cuts.contains(entity),
+        two: motion(view),
+        three: motion(view),
     }
 }
 
@@ -139,20 +92,9 @@ impl PredictedController<MatchWorld> for Controller {
             .reads(confirmed.stage.scene);
         let bindings = game.session.world().authority().bindings();
         let view = game.session.world().read();
-        let columns = Columns(
-            reads
-                .columns
-                .iter()
-                .map(|column| (column.type_id, (column.keep)(bindings, &view, handle)))
-                .collect(),
-        );
+        let columns = Columns::read(&reads.columns, bindings, &view, handle);
         let state = confirmed.for_controller(occupant.player, entity);
-        let mut resources = Resources::default();
-        for kind in &reads.resources {
-            if let Some(value) = confirmed.resources.value(*kind) {
-                resources.install(value, false);
-            }
-        }
+        let resources = confirmed.resources.project(&reads.resources);
         let player = occupant.player;
         Some(Snapshot {
             tick: world.tick(),

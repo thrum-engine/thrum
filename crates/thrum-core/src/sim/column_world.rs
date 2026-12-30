@@ -9,7 +9,6 @@ pub use image::ImageDirectory;
 mod runs;
 pub(super) use runs::Encoding;
 
-pub use changes::{ChangePoint, ChangedSlots};
 use changes::{DigestParts, Looked, Trail};
 
 use std::{

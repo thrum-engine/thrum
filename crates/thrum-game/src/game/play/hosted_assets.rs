@@ -8,7 +8,7 @@ use super::super::assets::{Assets, Frame};
 #[cfg(not(thrum_flat))]
 use super::hosted::{loading::Loading, props::Props, scene_state::SceneState, shades::Shades};
 #[cfg(not(thrum_flat))]
-use crate::TestGame;
+use crate::game::PublishedView;
 #[cfg(not(thrum_flat))]
 use thrum_render::solid::Solid;
 
@@ -39,29 +39,37 @@ pub(super) struct AssetReader {
     #[cfg(not(thrum_flat))]
     pub(super) shades: Shades,
     #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
-    pub(super) pending_shader: Option<Box<super::hosted::shaders::Promotion>>,
+    pub(super) pending_shader: Option<Box<super::hosted::promotion::Promotion>>,
 }
 
 impl AssetReader {
+    #[cfg(thrum_ui)]
+    pub(super) fn interface_sheets(&self) -> crate::game::screen::interface::Sheets<'_> {
+        crate::game::screen::interface::Sheets {
+            catalog: &self.catalog,
+            lease: self.lease.as_ref(),
+        }
+    }
+
     #[cfg(not(thrum_flat))]
     pub(super) fn prepare(
         catalog: Assets,
         source: Option<CookedSource>,
         scene: &mut SpriteScene,
-        (game, opening): (&TestGame, bool),
+        game: PublishedView<'_>,
+        spatial: bool,
+        opening: bool,
     ) -> Result<(Self, Option<CookedAssets>), thrum_app::GameError> {
         let mut sheets = Vec::new();
         let models = &catalog.models;
         let props = source
             .as_ref()
-            .filter(|_| game.is_3d())
+            .filter(|_| spatial)
             .and_then(|_| Props::new(models, game.definition.art().models))
             .map(Solid::new);
         let assets = if let Some(source) = source {
             let mut config = CookedConfig::new(source, Vec::new());
-            config
-                .notes
-                .clone_from(&game.screens.active().primary().notes);
+            config.notes.clone_from(&game.presentation.primary().notes);
             config.use_cache(std::sync::Arc::clone(&catalog.cache));
             config.instances = props.as_deref().map(Props::list);
             for name in &catalog.sheets {
@@ -77,7 +85,7 @@ impl AssetReader {
         let waited = assets.as_ref().filter(|_| catalog.has_pictures());
         let loading = waited.map(|assets| {
             let loading = Loading::new(
-                game.published_view(),
+                game,
                 models,
                 props.as_deref().map(Props::list),
                 assets.stats(),
@@ -88,8 +96,8 @@ impl AssetReader {
         let refused =
             |why: thrum_render::hook::HookError| thrum_app::GameError::Rejected(why.to_string());
         let mut shades = Shades::default();
-        let shader_names = if game.is_3d() {
-            shades = Shades::new(&catalog.shaders, game.published_view()).map_err(refused)?;
+        let shader_names = if spatial {
+            shades = Shades::new(&catalog.shaders, game).map_err(refused)?;
             Vec::new()
         } else {
             Self::sprite_shaders(&catalog, scene)?

@@ -177,7 +177,7 @@ fn a_shape_with_nothing_to_draw_takes_no_place_and_says_nothing() {
         Model::lathe([[0.5, 0.0]]).size(1, 1, 1),
     ] {
         shelf.mesh(&made(&model), Near::LEVEL, For::Level);
-        let drawn = super::super::solids::parts(&model, crate::Pose3d::default(), [1.0; 3]);
+        let drawn = super::super::pieces::parts(&model, crate::Pose3d::default(), [1.0; 3]);
         assert_eq!(drawn.count(), 0, "{model:?}");
     }
     assert!(shelf.held.borrow().places.is_empty());
@@ -244,7 +244,7 @@ fn pictures(
     count: u64,
     mut see: impl FnMut(u64, &[[u8; 4]]),
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use super::super::{LiveHost, sprite_looks_tests::readback};
+    use super::super::{live::LiveHost, sprite_looks_tests::readback};
 
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = wgpu::Backends::METAL;

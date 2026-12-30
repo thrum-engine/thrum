@@ -9,11 +9,12 @@ use thrum_core::{
 };
 use thrum_dynamics3d::{BodyEntry, BodyKind, CarEntry, ContactPartner, Wish};
 
-use super::{STEP3D_NAME, from_point, refused};
+use super::body::whose;
 use crate::{
-    Data, Entity, Model, Num, Query, Seconds, Vec3,
+    Data, Entity, Model, Num, Seconds, Vec3,
     data::{DataReader, DataWriter, InvalidData},
 };
+use crate::{definition::steps::STEP3D_NAME, physics::motion::refused, space3d::from_point};
 
 /// Which wheels of a [`Car`] its engine turns.
 /// ```
@@ -325,7 +326,7 @@ impl Car {
         self.given.wheels().map(|wheel| Wheel {
             touches: wheel.on.map(|_| from_point(wheel.point)),
             on: match wheel.on {
-                Some(ContactPartner::Body(id)) => Some(super::whose(id)),
+                Some(ContactPartner::Body(id)) => Some(whose(id)),
                 Some(ContactPartner::LevelPiece(_)) | None => None,
             },
             load: Num(wheel.load),
@@ -445,9 +446,9 @@ fn place(bodies: &[BodyEntry], from: usize, id: StableId) -> Option<usize> {
 impl Scratch {
     /// Take in every car, in the order that `write` gives them back. `placed` are the bodies, by
     /// their places in order, that a rule put somewhere else.
-    pub(super) fn gather(
+    pub(super) fn gather<'a>(
         &mut self,
-        cars: &Query<'_, (Entity, &mut Car)>,
+        cars: impl Iterator<Item = (Entity, &'a Car)>,
         bodies: &[BodyEntry],
         placed: &[usize],
         scale: impl Fn(usize) -> N,
@@ -480,18 +481,18 @@ impl Scratch {
     }
 
     /// Give back what the step changed.
-    pub(super) fn write(&mut self, cars: &mut Query<'_, (Entity, &mut Car)>) {
+    pub(super) fn moved<'a>(
+        &mut self,
+        cars: impl Iterator<Item = (Entity, &'a Car)>,
+    ) -> std::vec::Drain<'_, (Entity, Car)> {
         self.moved.clear();
-        for ((entity, car), entry) in cars.iter().zip(&self.entries) {
+        for ((entity, car), entry) in cars.zip(&self.entries) {
             let stepped = car.stepped(&entry.car);
             if stepped != *car {
                 self.moved.push((entity, stepped));
             }
         }
-        for (entity, stepped) in self.moved.drain(..) {
-            let (_, car) = cars.get_mut(entity).expect("a car the step was given");
-            *car = stepped;
-        }
+        self.moved.drain(..)
     }
 }
 
@@ -580,11 +581,11 @@ impl Data for Car {
         content: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result {
         let [name] = field else {
-            return Err(crate::dev::field_missing(field));
+            return Err(crate::ids::value::field_missing(field));
         };
         let setting = SETTINGS.iter().find(|(setting, _)| setting == name);
         let Some((_, setting)) = setting else {
-            return Err(crate::dev::field_missing(field));
+            return Err(crate::ids::value::field_missing(field));
         };
         let mut car = self.given;
         *setting(&mut car) = Num::dev_decode(value, content)?.0;
@@ -621,7 +622,7 @@ fn wheels_seen(car: &thrum_dynamics3d::Car) -> crate::ids::FieldValue {
     let wheels = car.wheels().iter().zip(["fl", "fr", "bl", "br"]);
     let wheels = wheels.map(|(wheel, name)| {
         let on = match wheel.on {
-            Some(ContactPartner::Body(id)) => crate::physics::Resting::id(super::whose(id)),
+            Some(ContactPartner::Body(id)) => crate::physics::Resting::id(whose(id)),
             Some(ContactPartner::LevelPiece(_)) => "level".into(),
             None => crate::ids::FieldValue::Null,
         };

@@ -1,13 +1,12 @@
 use std::{
-    io::{self, Read as _, Write as _},
+    io::{self, Write as _},
     time::{Duration, Instant},
 };
 
 use thrum_app::offscreen::{Offscreen, open_device};
 use thrum_render::capabilities::{DeviceContext, OpenedDevice};
 
-use super::{LaunchOptions, LiveHost};
-use crate::game::crew::Side;
+use super::{LiveHost, output::at_density};
 
 /// Frames in which a still picture settles.
 const REFINED: u32 = 96;
@@ -33,45 +32,16 @@ pub(super) struct SharedDevice {
     capabilities: DeviceContext,
 }
 
-fn companion(shared: SharedDevice, input: impl io::Read) -> Result<(), Box<dyn std::error::Error>> {
-    let mut bytes = Vec::new();
-    input.take(4 * 1024 * 1024).read_to_end(&mut bytes)?;
-    if bytes.is_empty() {
-        // The other executable needs a different engine ABI and ran separately.
-        return Ok(());
-    }
-    let peer: thrum_link::BesideLaunch = serde_json::from_slice(&bytes)?;
-    let given = super::arguments::read(
-        "beside",
-        super::ARGUMENTS,
-        &[super::TOOL],
-        peer.arguments.into_iter().map(Into::into),
-    )
-    .map_err(|why| why.to_string())?;
-    let mut options = LaunchOptions::of(given)?;
-    if !matches!(options.crew_side, Some(Side::Second))
-        || !options.dev_offscreen
-        || options.dev_link.is_none()
-        || options.check_candidate.is_some()
-    {
-        return Err("a comparison requires a second offscreen development session".into());
-    }
-    let game = super::host_dylib::load_game_library(&peer.library)?.game;
-    game.check_beside(&peer.checked_host)?;
-    options.try_shader_edits()?;
-    options.comparison = Comparison::Second(Box::new(shared));
-    super::launch_with_options(game, options)?;
-    Ok(())
-}
-
 pub(super) fn run(
     game: LiveHost,
-    options: &mut LaunchOptions,
+    extent: [u32; 2],
+    density: Option<f64>,
+    comparison: Comparison,
+    beside: Option<
+        impl FnOnce(SharedDevice) -> Result<(), Box<dyn std::error::Error>> + Send + 'static,
+    >,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let extent = options.offscreen_extent();
-    let density = options.shot_density;
-    let first = matches!(options.comparison, Comparison::First);
-    let shared = if let Comparison::Second(device) = std::mem::take(&mut options.comparison) {
+    let shared = if let Comparison::Second(device) = comparison {
         *device
     } else {
         let OpenedDevice {
@@ -86,12 +56,12 @@ pub(super) fn run(
             capabilities,
         }
     };
-    if matches!(options.crew_side, Some(Side::First)) && first {
+    if let Some(beside) = beside {
         let peer = shared.clone();
         let _side = std::thread::Builder::new()
             .name("thrum-beside".into())
             .spawn(move || {
-                if let Err(why) = companion(peer, io::stdin()) {
+                if let Err(why) = beside(peer) {
                     let _reported = writeln!(io::stderr().lock(), "second game: {why}");
                 }
             })?;
@@ -103,7 +73,7 @@ pub(super) fn run(
     } = shared;
     let rate = u64::from(game.rate());
     let mut output = Offscreen::new(game.still(), &device, &capabilities, &queue, extent)?;
-    super::at_density(&mut output, extent, density)?;
+    at_density(&mut output, extent, density)?;
     let step = Duration::from_nanos(1_000_000_000_u64.div_ceil(rate));
     let mut elapsed = Duration::ZERO;
     // Frames drawn since a tool last asked for something.
@@ -114,7 +84,7 @@ pub(super) fn run(
         let wished = output.host().world().wished_extent();
         if let Some(extent) = wished.filter(|wished| *wished != output.extent()) {
             output.resize(extent)?;
-            super::at_density(&mut output, extent, density)?;
+            at_density(&mut output, extent, density)?;
         }
         output.step_at(elapsed)?;
         if output.host().world().builds_up() {

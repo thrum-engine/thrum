@@ -4,9 +4,7 @@
 mod deep;
 
 use crate::{
-    Error, Level2d, LevelMut2d, Placed, Result,
-    level::{LevelEditLoan, LevelEdits},
-    space::looked::Looked,
+    Error, Level2d, LevelMut2d, Placed, Result, level::LevelEditLoan, space::looked::Looked,
 };
 
 use super::params::{Context, Param, ParameterList, ReadContext, ReadOnly};
@@ -54,7 +52,7 @@ unsafe impl Param for LevelMut2d<'_> {
     type Item<'t> = LevelMut2d<'t>;
 
     fn describe(name: &str, list: &mut ParameterList) {
-        list.writer::<LevelEdits>(name);
+        list.writer::<crate::rule::access::LevelWrites>(name);
     }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
         state.prepare(context.tick.number().0);

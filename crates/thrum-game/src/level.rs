@@ -893,7 +893,7 @@ impl FixedKey {
 
 #[doc(hidden)]
 #[derive(Default)]
-pub(crate) struct LevelEdits {
+struct LevelEdits {
     recipe: Option<Recipe>,
     spawns: Vec<(LevelPiece, Placed, u64)>,
 }
@@ -945,14 +945,16 @@ impl LevelMut2d<'_> {
     }
 
     #[cfg_attr(feature = "dev", track_caller)]
-    fn add(&mut self, solid: SolidPiece, sheet: Option<Arc<str>>, feel: Feel) -> LevelPiece {
+    fn add(&mut self, solid: SolidPiece, map: Option<MapPlacement>, feel: Feel) -> LevelPiece {
         if let Some(why) = feel.fault() {
             self.refuse(Error::refused("T0609", "level piece", why, Feel::FIX));
             return LevelPiece(0);
         }
         let limit = self.limit;
-        let recipe = self.recipe();
-        if recipe.pieces.len() >= limit {
+        let prior = self.edits.recipe.as_ref().unwrap_or(self.prior);
+        let replace = matches!(map, Some(MapPlacement::Replace));
+        let used = if replace { 0 } else { prior.pieces.len() };
+        if used >= limit {
             self.refuse(Error::refused(
                 "T0607",
                 "level recipe",
@@ -961,10 +963,15 @@ impl LevelMut2d<'_> {
             ));
             return LevelPiece(0);
         }
-        let Some(next) = recipe.next.checked_add(1) else {
+        let Some(next) = prior.next.checked_add(1) else {
             self.refuse(Error::invalid("level piece", "piece handles are exhausted"));
             return LevelPiece(0);
         };
+        let sheet = map.map(|_| Arc::from(self.tiles.sheet.as_str()));
+        if replace {
+            self.clear();
+        }
+        let recipe = self.recipe();
         recipe.next = next;
         let id = LevelPiece(next);
         let made = Origin::from(Made::here());
@@ -1042,11 +1049,11 @@ impl LevelMut2d<'_> {
 
         // A refused map must neither replace earlier placements nor
         // reserve an order for a valid prefix of its glyphs.
-        if matches!(placement, MapPlacement::Replace) {
-            self.clear();
-        }
-        let sheet = Arc::from(self.tiles.sheet.as_str());
-        let piece = self.add(SolidPiece::Map(key, origin), Some(sheet), Feel::default());
+        let piece = self.add(
+            SolidPiece::Map(key, origin),
+            Some(placement),
+            Feel::default(),
+        );
         if piece.0 == 0 {
             return TileLoad::refused();
         }
@@ -1141,7 +1148,13 @@ impl LevelMut2d<'_> {
     /// fn empty(mut level: LevelMut2d) { level.clear(); }
     /// ```
     pub fn clear(&mut self) {
-        self.recipe().leave();
+        // The next handle survives a clear. An untouched recipe need
+        // not copy the pieces and drawing sheets it is about to drop.
+        let recipe = self.edits.recipe.get_or_insert_with(|| Recipe {
+            next: self.prior.next,
+            pieces: Vec::new(),
+        });
+        recipe.leave();
         self.edits.spawns.clear();
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::{
     Level3d, LevelMut3d, Num, Result,
-    level3d::{Level3dEditLoan, Level3dEdits},
+    level3d::Level3dEditLoan,
     rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly},
 };
 
@@ -43,7 +43,7 @@ unsafe impl Param for LevelMut3d<'_> {
     type Item<'t> = LevelMut3d<'t>;
 
     fn describe(name: &str, list: &mut ParameterList) {
-        list.writer::<Level3dEdits>(name);
+        list.writer::<crate::rule::access::Level3dWrites>(name);
     }
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
         state.prepare(context.tick.number().0, context.executor);

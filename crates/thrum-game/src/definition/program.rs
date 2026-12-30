@@ -1,6 +1,9 @@
 //! An immutable schedule. Its column descriptions are shared, its permits belong to a run.
 use super::column::Column;
-use super::scene::{Duration, Names, SpawnCallback};
+use super::{
+    callbacks::{Duration, SpawnCallback},
+    scene::Names,
+};
 use crate::{
     Error, Result,
     prefab::Catalog,

@@ -9,13 +9,17 @@ use thrum_core::{
     profile::{Number as N, StateDecode, StateEncode},
 };
 use thrum_dynamics3d::{
-    Aim, Body, BodyEntry, Frame, Joint, JointBreak, JointEntry, JointId, JointKind, Motor, Spring,
-    Turn, Vector3,
+    Aim, Body, BodyEntry, Frame, Joint, JointKind, Motor, Spring, Turn, Vector3,
 };
 
-use super::{STEP3D_NAME, TAU, from_point, point, refused};
+#[cfg(feature = "dev")]
+use thrum_dynamics3d::JointEntry;
+
+pub(super) mod drive;
+use super::body::TAU;
+use crate::space3d::point;
 use crate::{
-    Angle, Data, Emit, Entity, Event, Num, Query, Vec3,
+    Angle, Data, Entity, Event, Num, Vec3,
     data::{DataReader, DataWriter, InvalidData},
 };
 
@@ -167,7 +171,7 @@ impl Held {
     }
 
     #[cfg(feature = "dev")]
-    fn seen(&self, unit: Unit) -> crate::dev::FieldValue {
+    fn seen(&self, unit: Unit) -> crate::ids::FieldValue {
         let reading = self.joint.reading();
         let mut seen = serde_json::json!({
             "of": self.of.map(crate::physics::Resting::id),
@@ -268,158 +272,6 @@ trait Jointed: crate::data::WritableComponent<Edit = Self> + Copy {
     const NAME: &'static str;
     fn held(&self) -> &Held;
     fn held_mut(&mut self) -> &mut Held;
-}
-
-/// What a scene's bodies are fitted with, for its one step: the joints between them and the wheels
-/// under them, and the workers that help with it.
-///
-/// ```
-/// use thrum::prelude::*;
-/// fn yard(scene: &mut Scene) { scene.rules(physics3d::step); }
-/// ```
-#[doc(hidden)]
-#[derive(crate::Params)]
-pub struct Joints<'t> {
-    pub(super) work: crate::__derive::StepWork<'t>,
-    hinges: Query<'t, (Entity, &'t mut Hinge3d)>,
-    slides: Query<'t, (Entity, &'t mut Slide3d)>,
-    balls: Query<'t, (Entity, &'t mut Ball3d)>,
-    welds: Query<'t, (Entity, &'t mut Weld3d)>,
-    tethers: Query<'t, (Entity, &'t mut Tether3d)>,
-    pub(super) cars: Query<'t, (Entity, &'t mut super::Car)>,
-    pub(super) limp: Query<
-        't,
-        (
-            Entity,
-            &'t mut super::Ragdoll,
-            &'t mut crate::Transform3d,
-            Option<&'t crate::Model>,
-        ),
-        crate::Without<super::Body3d>,
-    >,
-    pub(super) bodied: Query<
-        't,
-        (Entity, &'t mut super::Ragdoll, Option<&'t crate::Model>),
-        crate::With<super::Body3d>,
-    >,
-    broken: Emit<'t, Broke3d>,
-    pub(super) workers: crate::rule::workers::Workers,
-}
-
-/// What the step keeps of the joints between calls: work, and nothing a later tick depends on.
-#[derive(Default)]
-pub(super) struct Scratch {
-    pub(super) entries: Vec<JointEntry>,
-    held: Vec<Held>,
-    order: Vec<(StableId, usize, N)>,
-    moved: Vec<usize>,
-}
-
-/// What to do about a joint that cannot be.
-const REMEDY: &str = "A joint needs a Body3d with a Collider3d on its own entity, or on the one that `of` names, and on the one that `to` names. Its axis is not zero, its stops go from the lower to the higher, and no length, strength or friction is below zero.";
-
-/// The scale of the body at a place in the step, and whether an entity's body is out of the world.
-type Of<'a> = (&'a dyn Fn(usize) -> N, &'a dyn Fn(Entity) -> bool);
-
-impl Scratch {
-    /// Take in every joint, in the order that `write` gives them back.
-    pub(super) fn gather(
-        &mut self,
-        joints: &Joints<'_>,
-        bodies: &[BodyEntry],
-        scale: impl Fn(usize) -> N,
-        away: impl Fn(Entity) -> bool,
-    ) -> crate::Result {
-        self.entries.clear();
-        self.held.clear();
-        self.order.clear();
-        let of: Of<'_> = (&scale, &away);
-        let gathered = self
-            .gather_kind(&joints.hinges, bodies, of)
-            .and_then(|()| self.gather_kind(&joints.slides, bodies, of))
-            .and_then(|()| self.gather_kind(&joints.balls, bodies, of))
-            .and_then(|()| self.gather_kind(&joints.welds, bodies, of))
-            .and_then(|()| self.gather_kind(&joints.tethers, bodies, of));
-        gathered.map_err(|(entity, why)| refused(STEP3D_NAME, Some(entity), &why, REMEDY))
-    }
-
-    /// Give back what the step changed, and say what broke.
-    pub(super) fn write(&mut self, joints: &mut Joints<'_>, broken: &[JointBreak]) {
-        let next = self.write_kind(&mut joints.hinges, 0);
-        let next = self.write_kind(&mut joints.slides, next);
-        let next = self.write_kind(&mut joints.balls, next);
-        let next = self.write_kind(&mut joints.welds, next);
-        self.write_kind(&mut joints.tethers, next);
-        for broke in broken {
-            joints.broken.send(report(broke));
-        }
-    }
-
-    fn gather_kind<J: Jointed>(
-        &mut self,
-        joints: &Query<'_, (Entity, &mut J)>,
-        bodies: &[BodyEntry],
-        (scale, away): Of<'_>,
-    ) -> Result<(), (Entity, String)> {
-        for (entity, joint) in joints {
-            if self.order.is_empty() {
-                let places = bodies.iter().enumerate();
-                self.order
-                    .extend(places.map(|(at, entry)| (entry.id, at, scale(at))));
-                self.order.sort_unstable_by_key(|body| body.0);
-            }
-            let bodies = Bodies {
-                entries: bodies,
-                order: &self.order,
-                away,
-            };
-            let mut held = *joint.held();
-            let refuse = |why: String| (entity, format!("its {}: {why}", J::NAME));
-            held.take_hold(entity, &bodies).map_err(refuse)?;
-            held.joint.check().map_err(|why| refuse(why.to_string()))?;
-            self.held.push(held);
-            self.entries.push(JointEntry {
-                id: JointId {
-                    owner: StableId(entity.0),
-                    slot: J::SLOT,
-                },
-                joint: held.joint,
-            });
-        }
-        Ok(())
-    }
-
-    /// Give back one kind of joint, `from` being the place of its first. Returns the next kind's.
-    fn write_kind<J: Jointed>(
-        &mut self,
-        joints: &mut Query<'_, (Entity, &mut J)>,
-        from: usize,
-    ) -> usize {
-        self.moved.clear();
-        let mut at = from;
-        for (_, joint) in &*joints {
-            self.held[at].joint = self.entries[at].joint;
-            if *joint.held() != self.held[at] {
-                self.moved.push(at);
-            }
-            at += 1;
-        }
-        for &moved in &self.moved {
-            let owner = Entity(self.entries[moved].id.owner.0);
-            let (_, joint) = joints.get_mut(owner).expect("a joint the step was given");
-            *joint.held_mut() = self.held[moved];
-        }
-        at
-    }
-}
-
-fn report(broke: &JointBreak) -> Broke3d {
-    Broke3d {
-        entity: Entity(broke.id.owner.0),
-        point: from_point(broke.point),
-        load: Num(broke.load),
-        torque: Num(broke.torque),
-    }
 }
 
 /// What every kind of joint has: whom it holds, when it breaks and what it carries.
@@ -544,7 +396,7 @@ macro_rules! joint {
             }
 
             #[cfg(feature = "dev")]
-            fn dev_read(&self) -> crate::dev::FieldValue {
+            fn dev_read(&self) -> crate::ids::FieldValue {
                 self.0.seen(Unit::$unit)
             }
         }
@@ -1124,7 +976,7 @@ pub(crate) fn name(slot: u8) -> &'static str {
 
 /// The joints that hold, the most loaded first, for a person or an agent to read.
 #[cfg(feature = "dev")]
-pub(super) fn seen(entries: &[JointEntry]) -> crate::dev::FieldValue {
+pub(super) fn seen(entries: &[JointEntry]) -> crate::ids::FieldValue {
     /// The most joints that one read lists.
     const LISTED: usize = 32;
     let whole = entries.iter().filter(|entry| !entry.joint.is_broken());

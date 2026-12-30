@@ -14,7 +14,10 @@ use crate::{
 use std::num::NonZeroUsize;
 use thrum_core::sim::{GameRuntime, RuntimeHistory};
 
+pub(crate) mod assembly;
 pub(crate) mod bindings;
+#[cfg(feature = "multiplayer")]
+pub(crate) mod births;
 pub(crate) mod dispatch;
 pub(crate) mod edits;
 pub(crate) mod events;
@@ -22,8 +25,11 @@ pub(crate) mod input;
 #[cfg(feature = "dev")]
 pub(crate) mod makers;
 pub(crate) mod members;
+pub(crate) mod requests;
+#[cfg(feature = "multiplayer")]
 pub(crate) mod restore;
 mod roster;
+pub(crate) mod scratch;
 #[cfg(feature = "dev")]
 pub(crate) mod trace;
 
@@ -332,8 +338,7 @@ impl WorldRun {
     #[cfg(feature = "multiplayer")]
     pub(crate) fn track_prediction(&mut self, births: bool, controls: bool) {
         if births {
-            self.candidate.newborns =
-                Some(crate::game::multiplayer::prediction::births::Newborns::default());
+            self.candidate.newborns = Some(births::Newborns::default());
         }
         if controls {
             self.candidate.control_emissions = Some(Vec::new());

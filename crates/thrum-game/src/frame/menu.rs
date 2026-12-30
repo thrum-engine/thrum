@@ -1,7 +1,7 @@
 //! The menu a finished game has: its pause, and its player's options for sound, controls, picture
 //! and accessibility with the game's own after them.
 //!
-//! [`PauseMenu`] is the whole of it and [`Options`] each part, for a menu of the maker's own. Neither
+//! [`PauseMenu`](crate::PauseMenu) is the whole of it and [`Options`] each part, for a menu of the maker's own. Neither
 //! says where on the screen a menu stands: both describe their rows to a [`Ui`].
 
 use std::{
@@ -21,18 +21,19 @@ use super::{
 use crate::{
     Error, Key, Result,
     runtime::{Resources, ValueRef},
-    settings::{For, Local, Owner, Panel, SettingFields, SettingValue, Shared, split},
+    settings::{For, Local, Owner, Panel, SettingFields, SettingValue, split},
 };
 
-mod pause;
+mod offer;
+pub(crate) mod pause;
 mod player;
-pub use pause::PauseMenu;
+pub(crate) use offer::Offered;
 #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
 pub(crate) use player::Pace;
 pub(crate) use player::PictureOptions;
 pub use player::{Accessibility, Holding, TextSize};
 
-/// A part of the options a finished game offers, for [`PauseMenu::without`].
+/// A part of the options a finished game offers, for [`PauseMenu::without`](crate::PauseMenu::without).
 ///
 /// ```
 /// use thrum::{OptionsPart, PauseMenu};
@@ -92,16 +93,6 @@ impl OptionsPart {
     }
 }
 
-/// What a game's screen offers its player to change, borrowed for one picture.
-#[derive(Clone, Copy)]
-pub(crate) struct Offered<'a> {
-    pub(crate) local: &'a [Local],
-    pub(crate) shared: &'a [Shared],
-    /// Whether this screen may change the options of the world: always alone, and in a match the
-    /// host's.
-    pub(crate) world_is_theirs: bool,
-}
-
 /// Which menu is open, and what its player is doing in it.
 #[derive(Default)]
 struct Standing {
@@ -126,7 +117,7 @@ enum Level {
 /// the game's.
 ///
 /// Each part draws its rows, their values and a way back to the defaults in the `ui` it is given.
-/// What the player changes is kept on their machine. A scene with a [`PauseMenu`] has all of it
+/// What the player changes is kept on their machine. A scene with a [`PauseMenu`](crate::PauseMenu) has all of it
 /// without this.
 ///
 /// ```
@@ -177,7 +168,7 @@ impl<'a> Options<'a> {
         }
     }
 
-    /// Open the options in this scene's [`PauseMenu`], which goes back to what the scene shows.
+    /// Open the options in this scene's [`PauseMenu`](crate::PauseMenu), which goes back to what the scene shows.
     ///
     /// ```
     /// use thrum::prelude::*;
@@ -205,7 +196,7 @@ impl<'a> Options<'a> {
         }
     }
 
-    /// Whether the scene's [`PauseMenu`] is open, its options or the pause itself.
+    /// Whether the scene's [`PauseMenu`](crate::PauseMenu) is open, its options or the pause itself.
     ///
     /// ```
     /// use thrum::prelude::*;

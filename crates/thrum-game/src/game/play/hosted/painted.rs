@@ -43,14 +43,17 @@ impl Source {
         let touch = (!modal)
             .then(|| game.screens.active().eye().input.touch.overlay())
             .flatten();
-        interface.enlarge(&game);
-        interface.renew(&self.assets);
-        let groups =
-            if interface.awaits_art(&self.assets, groups, game.screens.active().eye().observed) {
-                &[]
-            } else {
-                groups
-            };
+        game.screens
+            .active()
+            .primary()
+            .size_interface(&mut interface);
+        let sheets = self.assets.interface_sheets();
+        interface.renew(sheets);
+        let groups = if interface.awaits_art(sheets, groups, game.screens.active().eye().observed) {
+            &[]
+        } else {
+            groups
+        };
         Some(interface.paint(extent, groups, touch.as_ref(), |_| {}))
     }
 }

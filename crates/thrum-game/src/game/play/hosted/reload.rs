@@ -2,8 +2,10 @@
 //! between two pictures, on the device and surface that are open.
 
 use super::{
-    super::super::assets::Assets, LiveHost, Source, World, clock_of, content, outdoors,
-    prepare::SceneRequirements, rejected, scene_lighting,
+    super::super::assets::Assets,
+    Source, World, clock_of, content, outdoors,
+    prepare::{FrameStart, Request, SceneAssembly, SceneRequirements, Start},
+    rejected, scene_lighting,
 };
 use crate::TestGame;
 use thrum_app::{GameError, Gpu};
@@ -16,7 +18,7 @@ use thrum_render::runtime::RenderWorld;
 pub(super) fn apply_pending(host: &mut RenderWorld<World, Source>) {
     let pending = {
         let mut game = host.source().game.borrow_mut();
-        game.session
+        game.tools
             .link_mut()
             .as_mut()
             .and_then(|link| link.pending_code_reload.take())
@@ -168,29 +170,35 @@ pub(super) fn install_checked(
     let cooked = new_assets.store.clone().map(Into::into);
     #[cfg(feature = "multiplayer")]
     let new_test_game = super::RunningGame::Solo(Box::new(new_test_game));
-    let mut candidate =
-        LiveHost::assembling(new_test_game, new_assets, cooked).map_err(rejected)?;
-    candidate
-        .dev_frames
-        .clone_from(&host.world_mut().dev_frames);
-    (candidate.offscreen, candidate.still) = host.source().draw_policy;
-    #[cfg(thrum_ui)]
-    {
-        candidate.reader = host.source().reader.clone();
-        #[cfg(feature = "multiplayer")]
-        candidate
-            .ticket_clipboard
-            .clone_from(&host.source().ticket_clipboard);
-    }
-    let assembly = candidate.assembly.as_mut().expect("unprepared candidate");
-    assembly.opening = false;
-    #[cfg(thrum_ui)]
-    {
-        assembly.output = host.source().interface_output;
-    }
+    let (assembly, _) = SceneAssembly::new(
+        new_test_game,
+        new_assets,
+        cooked,
+        Start::Replacement(requirements),
+    )
+    .map_err(rejected)?;
     let budget = assembly
         .requirements
         .budget(&assembly.game, host.scene_extent());
+    // The existing shell owns its input, controls and worker throughout.
+    // Preparation has no consumer for that pending stream. The temporary
+    // world goes away after transferring only the validated scene.
+    let mut frame = FrameStart::new(host.world().input.pending());
+    frame.dev_frames.clone_from(&host.world().dev_frames);
+    let source = host.source();
+    let (offscreen, still) = source.draw_policy;
+    let candidate = Request {
+        assembly,
+        frame,
+        offscreen,
+        still,
+        #[cfg(thrum_ui)]
+        reader: source.reader.clone(),
+        #[cfg(all(thrum_ui, feature = "multiplayer"))]
+        ticket_clipboard: std::sync::Arc::clone(&source.ticket_clipboard),
+        #[cfg(thrum_ui)]
+        output: source.interface_output,
+    };
     pollster::block_on(host.reassemble::<GameError>(
         budget,
         async move |site, _, _| {
@@ -202,7 +210,7 @@ pub(super) fn install_checked(
                     .surface
                     .ok_or_else(|| rejected("the running window has no surface"))?,
             };
-            let prepared = Box::pin(candidate.prepare_scene(gpu, std::convert::identity)).await?;
+            let prepared = Box::pin(candidate.prepare(gpu)).await?;
             validate(&prepared.host)?;
             Ok(prepared.host)
         },
@@ -223,7 +231,7 @@ fn transfer(world: &mut World, source: &mut Source, prepared: &mut World, next: 
             &mut game,
             &next.assets.catalog,
         );
-        if let Some(link) = game.session.link_mut() {
+        if let Some(link) = game.tools.link_mut() {
             link.cooked = next
                 .assets
                 .report
@@ -232,8 +240,7 @@ fn transfer(world: &mut World, source: &mut Source, prepared: &mut World, next: 
         }
     }
     if let Some(frames) = &world.dev_frames {
-        frames.costs.lock().expect("frame costs").lease =
-            next.assets.report.take().map(|(_, lease)| lease);
+        frames.costs().lease = next.assets.report.take().map(|(_, lease)| lease);
     }
     world.game = next.game.clone();
     #[cfg(thrum_ui)]

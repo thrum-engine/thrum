@@ -54,7 +54,7 @@ impl LevelMut3d<'_> {
     /// }
     /// ```
     pub fn set_height(&mut self, lake: LevelPiece, y: impl Into<Num>) {
-        self.edits.1.push((lake, y.into()));
+        self.edits.stages.push((lake, y.into()));
     }
 
     /// Pour a lake or a river. The level needs a terrain for it to lie on, so
@@ -134,7 +134,7 @@ impl LevelMut3d<'_> {
     /// ```
     #[cfg_attr(feature = "dev", track_caller)]
     pub fn plant(&mut self, plants: Plants) -> LevelPiece {
-        let mut plants = plants.keeping_off(footprints(self.recipe()));
+        let mut plants = plants.keeping_off(footprints(self.current()));
         let feel = plants.take_feel();
         if let Some((fault, fix)) = plants.fault() {
             self.refuse(refused_with("plants", fault, fix));

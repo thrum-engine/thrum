@@ -1,0 +1,466 @@
+//! Coordinate the viewer's local controls with shared edits at admission.
+use serde_json::Value as Json;
+
+use crate::game::{TestGame, TestScreen};
+use crate::{
+    Result,
+    runtime::ValueRef,
+    save::file::KeptFile,
+    settings::{self, Chosen, Owner, Panel, SettingValue},
+};
+
+#[cfg(test)]
+mod tests;
+
+impl crate::game::Game {
+    /// Have the world begin with the options its player keeps in this file. What cannot be read is
+    /// reported once the game has the file, in [`TestGame::use_settings`].
+    pub(crate) fn begin_with(&mut self, file: &KeptFile) {
+        self.description.save_setup.options =
+            crate::game::session::options::kept_in(file).unwrap_or_default();
+    }
+}
+
+impl TestGame {
+    #[cfg(all(
+        thrum_play,
+        feature = "dev",
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    pub(in crate::game) fn has_settings(&self) -> bool {
+        !self.screens.active().local_settings().is_empty()
+            || !self.definition.shared_settings().is_empty()
+    }
+
+    pub(in crate::game) fn initialize_settings(&mut self) -> Result {
+        self.screens.active_mut().install_local_settings();
+        self.settings_panel(true).map(drop)
+    }
+
+    pub(in crate::game) fn settings_panel(&self, shared: bool) -> Result<Panel> {
+        let mut panel = Panel::default();
+        self.fill_settings_panel(&mut panel, shared)?;
+        Ok(panel)
+    }
+
+    pub(in crate::game) fn settings_panel_clamping(
+        &self,
+        shared: bool,
+    ) -> Result<(Panel, Vec<settings::SettingClamp>)> {
+        let mut panel = Panel::collecting_clamps();
+        self.fill_settings_panel(&mut panel, shared)?;
+        let clamps = panel.take_clamps();
+        Ok((panel, clamps))
+    }
+
+    /// The latest admitted shared settings. While rules own the live copy
+    /// the viewer can still read its publication and queue the next request.
+    fn visible_settings(&self) -> &crate::runtime::Resources {
+        self.session.local().map_or_else(
+            || &self.published_view().state().resources.values,
+            |run| &run.state().resources,
+        )
+    }
+
+    fn fill_settings_panel(&self, panel: &mut Panel, shared: bool) -> Result {
+        if let Some(view) = self.screens.get() {
+            view.describe_settings(panel)?;
+        }
+        if shared && !self.definition.shared_settings().is_empty() {
+            let values = self.visible_settings();
+            for setting in self.definition.shared_settings() {
+                panel.register(Owner::Shared(*setting), |panel| {
+                    setting.declare(values, &[], panel)
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The shared settings that stand elsewhere than these rules start them: each key with its value
+    /// now and the one it would start with.
+    pub(in crate::game) fn settings_moved(&self) -> Result<Vec<(String, [serde_json::Value; 2])>> {
+        let values = |resources: &crate::runtime::Resources| -> Result<Vec<serde_json::Value>> {
+            let mut panel = Panel::collecting_clamps();
+            for setting in self.definition.shared_settings() {
+                panel.register(Owner::Shared(*setting), |panel| {
+                    setting.declare(resources, &[], panel)
+                })?;
+            }
+            let mut list =
+                serde_json::from_str::<serde_json::Value>(&panel.controls.describe_json())
+                    .map_err(|why| crate::Error::invalid("settings panel", why.to_string()))?;
+            let rows = list["controls"].as_array_mut();
+            Ok(rows.map_or_default(std::mem::take))
+        };
+        let now = values(self.visible_settings())?;
+        let initial = self.session.local().ok_or_else(|| {
+            crate::Error::invalid(
+                "recording settings",
+                "finish the in-flight tick before beginning a recording",
+            )
+        })?;
+        let started = values(initial.global_resources())?;
+        let moved = now
+            .into_iter()
+            .zip(started)
+            .filter_map(|(mut now, mut started)| {
+                let pair = [now["value"].take(), started["value"].take()];
+                let key = now["key"].as_str()?.to_owned();
+                (pair[0] != pair[1]).then_some((key, pair))
+            });
+        Ok(moved.collect())
+    }
+
+    /// The keys of [`settings_moved`](Self::settings_moved), for a recording to keep.
+    pub(in crate::game) fn moved_settings(&self) -> Result<Vec<String>> {
+        let moved = self.settings_moved()?;
+        Ok(moved.into_iter().map(|(key, _)| key).collect())
+    }
+
+    pub(in crate::game) fn queue_clamped_shared_setting(
+        &mut self,
+        key: &str,
+        value: f32,
+    ) -> Result {
+        let (_, field) = settings::split(key)?;
+        let (panel, _) = self.settings_panel_clamping(true)?;
+        let Some(Owner::Shared(setting)) = panel.owner(key) else {
+            return Err(crate::Error::invalid(key, "no shared setting at that key"));
+        };
+        let next = (setting.edit)(
+            self.visible_settings(),
+            &self.session.controls().inputs.settings,
+            field,
+            SettingValue::Number(value),
+        )?;
+        self.queue_setting(next);
+        Ok(())
+    }
+
+    pub(in crate::game) fn apply_clamped_local_setting(&mut self, key: &str, value: f32) -> Result {
+        let (_, field) = settings::split(key)?;
+        let (panel, _) = self.settings_panel_clamping(false)?;
+        let Some(Owner::Local(setting)) = panel.owner(key) else {
+            return Err(crate::Error::invalid(key, "no local setting at that key"));
+        };
+        setting.change(
+            self.screens
+                .active_mut()
+                .primary_mut()
+                .setting_mut(setting.kind),
+            field,
+            SettingValue::Number(value),
+        )?;
+        self.persist_settings()
+    }
+
+    /// Keep this player's options in a file, and take up what it holds.
+    pub(crate) fn use_settings(&mut self, file: KeptFile) -> Result {
+        self.session.services_mut().settings_storage.attach(file);
+        let options = self.chosen();
+        if options.local.is_empty() && options.shared.is_empty() {
+            // The file belongs to a build that has some. This one neither reads nor writes it.
+            return Ok(());
+        }
+        drop(options);
+        let held = self.session.services().settings_storage.read();
+        self.restore_settings(held, Owner::is_option)
+    }
+
+    /// Take over the local settings of the build this one replaces, as they are now.
+    #[cfg(all(
+        feature = "dev",
+        thrum_play,
+        any(target_os = "macos", target_arch = "wasm32")
+    ))]
+    pub(in crate::game) fn carry_settings(&mut self, from: &mut Self) -> Result {
+        let panel = from.settings_panel(false)?;
+        let values = self
+            .session
+            .services_mut()
+            .settings_storage
+            .carry_on(&mut from.session.services_mut().settings_storage, &panel);
+        // The world comes over whole, or begins with its options, so only what stands on this
+        // screen is taken up here.
+        self.restore_settings(Ok(values), |owner| matches!(owner, Owner::Local(_)))
+    }
+
+    /// The options of the running game, for the next build of it to begin with.
+    #[cfg(all(
+        feature = "dev",
+        thrum_play,
+        any(target_os = "macos", target_arch = "wasm32")
+    ))]
+    pub(in crate::game) fn options_now(&self) -> serde_json::Map<String, Json> {
+        let panel = self.chosen().panel();
+        panel.map_or_else(
+            |_| serde_json::Map::new(),
+            |panel| settings::options(&panel),
+        )
+    }
+
+    /// A replay owns the recorded settings. Live input follows match authority.
+    pub(in crate::game) fn changes_the_world(&self) -> bool {
+        self.check_shared_setting_authority("options").is_ok()
+    }
+
+    /// What this player has chosen, with the world's options only where the world is theirs.
+    fn chosen(&self) -> Chosen<'_> {
+        let own_world = self.changes_the_world();
+        let local = self.screens.active().local_settings().iter().copied();
+        let shared = self.definition.shared_settings().iter().copied();
+        Chosen {
+            local: local
+                .filter(|setting| Owner::Local(*setting).is_option())
+                .map(|setting| settings::Selected {
+                    setting,
+                    value: self.screens.active().primary().setting(setting.kind),
+                })
+                .collect(),
+            shared: shared
+                .filter(|setting| own_world && Owner::Shared(*setting).is_option())
+                .collect(),
+            world: self.visible_settings(),
+            queued: &self.session.controls().inputs.settings,
+        }
+    }
+
+    /// What cannot be read leaves its setting at the game's default, and never stops the game.
+    fn restore_settings(
+        &mut self,
+        held: Result<serde_json::Map<String, Json>>,
+        takes: impl Fn(Owner) -> bool,
+    ) -> Result {
+        let panel = self.settings_panel(true)?;
+        let mut unread = Vec::new();
+        match held {
+            Ok(stored) => {
+                for (key, value) in stored {
+                    let Some(owner) = panel.owner(&key) else {
+                        self.session
+                            .services_mut()
+                            .settings_storage
+                            .undeclared(key, value);
+                        continue;
+                    };
+                    if !takes(owner) {
+                        continue;
+                    }
+                    let (_, field) = settings::split(&key)?;
+                    let restored = match owner {
+                        Owner::Local(setting) => setting.restore(
+                            self.screens
+                                .active_mut()
+                                .primary_mut()
+                                .setting_mut(setting.kind),
+                            field,
+                            &panel,
+                            &key,
+                            value,
+                        ),
+                        // The world began with it.
+                        Owner::Shared(_) => panel.stored(&key, &value).map(drop),
+                    };
+                    if let Err(error) = restored {
+                        unread.push(error.why());
+                    }
+                }
+            }
+            Err(error) => unread.push(error.why()),
+        }
+        if !unread.is_empty() {
+            let kept = self.session.services().settings_storage.keep_aside();
+            self.session.warnings().push(format!(
+                "T0315: settings: this game cannot read what is kept, so it uses its defaults there: {}. It is kept as {kept} when the settings are next written.",
+                unread.join("; ")
+            ));
+        }
+        self.persist_settings()
+    }
+
+    pub(in crate::game) fn persist_settings(&mut self) -> Result {
+        if self.session.services().settings_storage.is_kept() {
+            let mut storage = std::mem::take(&mut self.session.services_mut().settings_storage);
+            let kept = storage.persist(&self.chosen());
+            self.session.services_mut().settings_storage = storage;
+            kept?;
+        }
+        if let Some(why) = self.session.services().settings_storage.failure() {
+            self.session
+                .warnings()
+                .push(format!("T0316: settings could not be kept: {why}."));
+        }
+        Ok(())
+    }
+
+    pub(in crate::game) fn queue_setting(&mut self, value: ValueRef) {
+        if let Some(waiting) = self
+            .session
+            .controls_mut()
+            .inputs
+            .settings
+            .iter_mut()
+            .find(|waiting| waiting.id() == value.id())
+        {
+            *waiting = value;
+        } else {
+            self.session.controls_mut().inputs.settings.push(value);
+        }
+    }
+
+    pub(in crate::game) fn panel_edit(&mut self, key: &str, value: &Json) -> Result<Owner> {
+        self.panel_edit_inner(key, value, None)
+    }
+
+    #[cfg(thrum_play)]
+    pub(in crate::game) fn panel_edit_from_screen(&mut self, key: &str, value: &Json) -> Result {
+        #[cfg(feature = "multiplayer")]
+        {
+            let panel = self.settings_panel(true)?;
+            if matches!(panel.owner(key), Some(Owner::Shared(_)))
+                && self.check_shared_setting_authority(key).is_err()
+            {
+                return Ok(());
+            }
+        }
+        self.panel_edit(key, value).map(|_| ())
+    }
+
+    #[cfg(all(feature = "dev", feature = "multiplayer"))]
+    pub(in crate::game) fn panel_edit_for_dev(
+        &mut self,
+        key: &str,
+        value: &Json,
+        id: u64,
+    ) -> Result<Owner> {
+        self.panel_edit_inner(key, value, Some(id))
+    }
+
+    fn panel_edit_inner(&mut self, key: &str, value: &Json, dev_id: Option<u64>) -> Result<Owner> {
+        let (_, field) = settings::split(key)?;
+        let mut panel = self.settings_panel(true)?;
+        let value = settings::edit_value(&mut panel, key, value)?;
+        let owner = panel.owner(key).expect("registered control");
+        match owner {
+            Owner::Local(setting) => {
+                #[cfg(feature = "multiplayer")]
+                if matches!(
+                    self.session.network().match_screen,
+                    Some(crate::game::multiplayer::MatchScreen::NoWindow)
+                ) {
+                    return Err(crate::Error::invalid(
+                        key,
+                        "a windowless host has no local screen",
+                    ));
+                }
+                setting.change(
+                    self.screens
+                        .active_mut()
+                        .primary_mut()
+                        .setting_mut(setting.kind),
+                    field,
+                    value,
+                )?;
+                self.persist_settings()?;
+            }
+            Owner::Shared(setting) => {
+                self.check_shared_setting_authority(key)?;
+                let next = (setting.edit)(
+                    self.visible_settings(),
+                    &self.session.controls().inputs.settings,
+                    field,
+                    value,
+                )?;
+                #[cfg(all(feature = "dev", feature = "multiplayer"))]
+                if let Some(id) = dev_id
+                    && !matches!(self.session.dev_access(), crate::game::dev::Access::Solo)
+                {
+                    // Several unconditional edits may share one match tick. Preserve each
+                    // accepted step here, before the next request can replace the display.
+                    let document: Json = serde_json::from_str(&panel.controls.describe_json())
+                        .map_err(|why| crate::Error::invalid(key, why.to_string()))?;
+                    let accepted = document["controls"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|row| row["key"] == key)
+                        .ok_or_else(|| crate::Error::invalid(key, "no such control"))?["value"]
+                        .clone();
+                    if let Some(link) = self.tools.link_mut() {
+                        link.edits.wait(id, key.to_owned(), Some(accepted));
+                    }
+                    self.session
+                        .network_mut()
+                        .match_settings
+                        .queue(setting, field, value, id);
+                    return Ok(owner);
+                }
+                let _ = dev_id;
+                #[cfg(feature = "multiplayer")]
+                if self.session.network().match_screen.is_some() {
+                    // This local edit has been checked. The authoritative
+                    // group may still change before it crosses the wire.
+                    self.session
+                        .network_mut()
+                        .match_settings
+                        .screen(setting, field, value);
+                    return Ok(owner);
+                }
+                self.queue_setting(next);
+            }
+        }
+        Ok(owner)
+    }
+
+    pub(in crate::game) fn check_shared_setting_authority(&self, key: &str) -> Result {
+        self.session.require_live_input(key)?;
+        #[cfg(not(feature = "multiplayer"))]
+        return Ok(());
+        #[cfg(feature = "multiplayer")]
+        match self.session.network().match_screen {
+            None => Ok(()),
+            Some(crate::game::multiplayer::MatchScreen::NoWindow) => Err(crate::Error::invalid(
+                key,
+                "a windowless host has no screen; send shared settings from the lowest seat",
+            )),
+            Some(crate::game::multiplayer::MatchScreen::Loading) => Err(crate::Error::invalid(
+                key,
+                "cannot change shared settings before joining the match",
+            )),
+            Some(crate::game::multiplayer::MatchScreen::Seated(_)) => {
+                self.check_seated_setting(key)
+            }
+        }
+    }
+}
+
+impl TestScreen<'_> {
+    /// Read the typed settings controls from this screen and the last committed world.
+    ///
+    /// ```
+    /// let mut game = thrum::Game::new("Room").scene(|_: &mut thrum::Scene| {}).test().unwrap();
+    /// assert!(game.screen().settings_panel().unwrap().value("missing").is_none());
+    /// ```
+    ///
+    /// # Errors
+    /// The game's settings could not be described as controls.
+    pub fn settings_panel(&self) -> Result<Panel> {
+        self.0.settings_panel(true)
+    }
+
+    /// Edit a settings control as a panel does.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// #[derive(Settings)] struct Sun { #[slider(0.0..=90.0, default = 25.0)] angle: f32 }
+    /// let mut game = Game::new("Room").local_settings::<Sun>().scene(|_: &mut Scene| {}).test().unwrap();
+    /// game.screen().edit_setting("sun.angle", 40.0).unwrap();
+    /// ```
+    ///
+    /// # Errors
+    /// The control or value is invalid, or the machine's settings could not be saved.
+    pub fn edit_setting(&mut self, key: &str, value: impl Into<SettingValue>) -> Result {
+        self.0.panel_edit(key, &value.into().json()).map(drop)
+    }
+}

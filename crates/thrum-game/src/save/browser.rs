@@ -7,8 +7,8 @@ use js_sys::{Array, Promise, Uint8Array};
 use wasm_bindgen::{JsCast as _, JsValue, prelude::wasm_bindgen};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
-use super::{Slot, SlotBytes};
 use crate::Error;
+use crate::definition::save::{HEADER_BYTES, MAX_PAYLOAD, Slot, SlotBytes, is_slot};
 
 // The database is scoped to the page's origin and the game's package name.
 // A write completes only when its transaction commits, not when put succeeds.
@@ -109,7 +109,7 @@ fn stored(pair: &Array) -> Option<SlotBytes> {
     pair.get(1)
         .dyn_into::<Uint8Array>()
         .ok()
-        .filter(|bytes| bytes.length() as usize <= super::MAX_PAYLOAD + super::HEADER_BYTES)
+        .filter(|bytes| bytes.length() as usize <= MAX_PAYLOAD + HEADER_BYTES)
         .map(|bytes| SlotBytes(bytes.to_vec()))
 }
 
@@ -143,7 +143,7 @@ impl Browser {
             .lock()
             .map_err(|_| Error::invalid("browser slots", "could not take a consistent snapshot"))?;
         for (name, bytes) in &state.slots {
-            if super::is_slot(name) {
+            if is_slot(name) {
                 add(
                     name,
                     bytes.clone().ok_or_else(|| {
@@ -176,7 +176,7 @@ impl Browser {
     }
 
     /// Keep the slot's value under another name when it is next written, and say which.
-    pub(crate) fn keep_aside(&self, slot: Slot, why: super::Aside) -> String {
+    pub(crate) fn keep_aside(&self, slot: Slot, why: super::receipt::Aside) -> String {
         let mut state = self.state.lock().expect("browser slots");
         if let Some(kept) = state.aside.get(slot.name()) {
             return kept.clone();
@@ -206,13 +206,13 @@ impl Browser {
         spawn_local(async move { browser.drain().await });
     }
 
-    pub(super) fn completed(&self) -> Vec<(String, Result<(), super::WriteFailure>)> {
+    pub(super) fn completed(&self) -> Vec<(String, Result<(), super::receipt::WriteFailure>)> {
         let mut state = self.state.lock().expect("browser slots");
         std::mem::take(&mut state.completed)
             .into_iter()
             .map(|(slot, result)| {
                 // The browser cache changes only after the transaction commits.
-                let result = result.map_err(|reason| super::WriteFailure {
+                let result = result.map_err(|reason| super::receipt::WriteFailure {
                     reason,
                     published: state.slots.get(&slot).cloned().flatten(),
                 });

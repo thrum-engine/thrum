@@ -5,10 +5,7 @@
 //! A wheel that the game made from an asset is drawn among the picture's models instead.
 use glam::{Mat3, Vec3};
 use thrum_core::sim::{PublicationPage, PublishedColumn};
-use thrum_render::{
-    extract::RenderRow,
-    synthetic::{SyntheticMesh, SyntheticVertex},
-};
+use thrum_render::extract::RenderRow;
 
 use crate::{
     Car, Collider3d, Color, Entity, Material, Model, Pose3d, Rot3, Transform3d, data::Stored,
@@ -17,8 +14,8 @@ use crate::{
 
 use super::{
     made::{For, Near, Shelf},
-    meshes::{self, Mesh},
-    solids::{PARTS, parts},
+    meshes::Mesh,
+    pieces::{PARTS, parts},
     surfaces::{Covered, Stands},
 };
 
@@ -386,141 +383,6 @@ pub(super) fn from_assets(
             );
         }
     });
-}
-
-/// The tyre of the engine's own wheel, one metre across and wide, its axle upright: a tread with
-/// four grooves, round shoulders and a wall that leans in to the rim.
-pub(super) fn tyre() -> SyntheticMesh {
-    /// Half of the outline, from the middle of the tread to the bead: radius, height, and the way
-    /// the surface looks there.
-    const HALF: [([f32; 2], [f32; 2]); 13] = [
-        ([0.5, 0.0], [1.0, 0.0]),
-        ([0.5, 0.07], [1.0, 0.0]),
-        ([0.5, 0.07], [0.0, 1.0]),
-        ([0.484, 0.075], [0.0, 1.0]),
-        ([0.484, 0.075], [1.0, 0.0]),
-        ([0.484, 0.12], [1.0, 0.0]),
-        ([0.484, 0.12], [0.0, -1.0]),
-        ([0.4985, 0.125], [0.0, -1.0]),
-        ([0.4985, 0.125], [1.0, 0.03]),
-        ([0.494, 0.34], [1.0, 0.08]),
-        ([0.468, 0.455], [0.62, 0.78]),
-        ([0.42, 0.5], [0.12, 1.0]),
-        ([0.352, 0.44], [-0.55, 0.83]),
-    ];
-    let upper = HALF.iter().rev().copied();
-    let lower = HALF
-        .iter()
-        .map(|&([radius, height], [out, up])| ([radius, -height], [out, -up]));
-    // The bead goes on inside, against the rim, back to where it began.
-    let inside = [([0.352, -0.44], [-1.0, 0.0]), ([0.352, 0.44], [-1.0, 0.0])];
-    let outline: Vec<_> = upper.chain(lower.skip(1)).chain(inside).collect();
-    meshes::lathe(&outline)
-}
-
-/// The rim of the engine's own wheel, in the measure of its tyre: a barrel with a lip, a hub and
-/// five split spokes that fall back toward the hub.
-pub(super) fn rim() -> SyntheticMesh {
-    let barrel = meshes::lathe(&[
-        ([0.319, 0.45], [-0.3, 1.0]),
-        ([0.352, 0.47], [0.2, 1.0]),
-        ([0.36, 0.45], [1.0, 0.3]),
-        ([0.356, 0.43], [1.0, 0.0]),
-        ([0.356, -0.43], [1.0, 0.0]),
-        ([0.356, -0.43], [0.0, -1.0]),
-        ([0.332, -0.43], [0.0, -1.0]),
-        ([0.332, -0.43], [-1.0, 0.0]),
-        ([0.319, 0.38], [-1.0, 0.02]),
-        ([0.319, 0.45], [-1.0, 0.1]),
-        ([0.319, 0.45], [-0.3, 1.0]),
-    ]);
-    let hub = meshes::lathe(&[
-        ([0.0, 0.31], [0.0, 1.0]),
-        ([0.05, 0.31], [0.0, 1.0]),
-        ([0.062, 0.29], [0.7, 0.7]),
-        ([0.095, 0.27], [0.25, 1.0]),
-        ([0.105, 0.24], [1.0, 0.2]),
-        ([0.105, 0.05], [1.0, 0.0]),
-        ([0.105, 0.05], [0.0, -1.0]),
-        ([0.0, 0.05], [0.0, -1.0]),
-    ]);
-    let mut mesh = barrel;
-    add(&mut mesh, &hub);
-    for spoke in 0..5_u8 {
-        for side in [-1.0, 1.0] {
-            let turn = std::f32::consts::TAU * f32::from(spoke) / 5.0;
-            add(&mut mesh, &arm(turn, side));
-        }
-    }
-    mesh
-}
-
-/// One half of a split spoke: a bar from the hub to the barrel that narrows and rises outward.
-fn arm(turn: f32, side: f32) -> SyntheticMesh {
-    let round = |along: f32, across: f32, height: f32| {
-        let (sin, cos) = turn.sin_cos();
-        Vec3::new(
-            along * cos - across * sin,
-            height,
-            along * sin + across * cos,
-        )
-    };
-    // At the hub, then at the barrel: how far out, how far aside, how wide, and its two faces.
-    let ends = [
-        [0.09, 0.022, 0.026, 0.27, 0.12],
-        [0.325, 0.062, 0.020, 0.40, 0.27],
-    ];
-    let mut corners = [[Vec3::ZERO; 4]; 2];
-    for (corners, [along, aside, half, high, low]) in corners.iter_mut().zip(ends) {
-        let aside = aside * side;
-        *corners = [
-            round(along, aside - half, high),
-            round(along, aside + half, high),
-            round(along, aside + half * 1.25, low),
-            round(along, aside - half * 1.25, low),
-        ];
-    }
-    let [near, far] = corners;
-    let mut mesh = SyntheticMesh {
-        vertices: Vec::new(),
-        indices: Vec::new(),
-    };
-    let middle = (near.iter().sum::<Vec3>() + far.iter().sum::<Vec3>()) / 8.0;
-    let mut face = |corners: [Vec3; 4]| {
-        let [a, b, c, d] = corners;
-        let normal = (c - a).cross(d - b).normalize();
-        let centre = (a + b + c + d) / 4.0;
-        let flip = normal.dot(centre - middle) < 0.0;
-        let corners = if flip { [d, c, b, a] } else { corners };
-        let normal = if flip { -normal } else { normal };
-        let base = u32::try_from(mesh.vertices.len()).expect("a few corners");
-        for corner in corners {
-            mesh.vertices
-                .push(meshes::vertex(corner, normal, [0.0, 0.0]));
-        }
-        mesh.indices
-            .extend([0, 1, 2, 0, 2, 3].map(|corner| base + corner));
-    };
-    for at in 0..4 {
-        let next = (at + 1) % 4;
-        face([near[at], near[next], far[next], far[at]]);
-    }
-    face(near);
-    face(far);
-    mesh
-}
-
-fn add(mesh: &mut SyntheticMesh, other: &SyntheticMesh) {
-    let base = u32::try_from(mesh.vertices.len()).expect("a small mesh");
-    mesh.vertices.extend(
-        other
-            .vertices
-            .iter()
-            .copied()
-            .map(|vertex: SyntheticVertex| vertex),
-    );
-    mesh.indices
-        .extend(other.indices.iter().map(|index| base + index));
 }
 
 #[cfg(test)]

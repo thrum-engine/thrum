@@ -1,6 +1,7 @@
 //! The test harness owns a game borrow so it can submit and step.
 //! A picture itself runs in the presenter with the installed endpoints.
 
+mod models;
 use crate::game::{
     TestScreen,
     observation::{Contact, ScreenEvent as Raw},
@@ -1038,7 +1039,7 @@ impl TestScreen<'_> {
     #[doc(hidden)]
     pub fn __sprite_dressing(&self, entity: crate::Entity) -> (Option<crate::Color>, Option<f32>) {
         let looks = self.0.screens.active().primary().looks.borrow();
-        let dressing = looks.dressing.get(&entity);
+        let dressing = looks.poses.dressing.get(&entity);
         (
             dressing.and_then(|value| value.tint),
             dressing
@@ -1280,7 +1281,7 @@ impl TestScreen<'_> {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub fn cut_text(&mut self, size: [u32; 2], density: f64) -> Result<Vec<String>> {
-        use crate::game::play::hosted::interface::{Display, whole_density};
+        use super::interface::{Display, whole_density};
         if !(density.is_finite() && density > 0.0) {
             return Err(crate::Error::invalid(
                 "density",

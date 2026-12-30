@@ -28,6 +28,10 @@ pub struct Material {
 }
 
 impl Material {
+    pub(crate) fn plain_ground() -> Self {
+        Self::matte(Color::GREY)
+    }
+
     /// A dull surface, such as cloth, soil or painted wood.
     ///
     /// ```

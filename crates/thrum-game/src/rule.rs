@@ -1,7 +1,7 @@
 use std::{
     any::{Any, TypeId},
     borrow::Cow,
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     sync::{Arc, Mutex},
 };
 
@@ -18,7 +18,7 @@ mod spatial;
 #[cfg(not(thrum_flat))]
 pub(crate) mod workers;
 
-use access::{Loans, Signature};
+use access::Signature;
 use params::{Context, Param, ParameterList, ReadContext, ReadOnly};
 
 type Invoke<O> = dyn Fn(&mut Context<'_, '_>, &ReadContextParts<'_>) -> Result<O> + Send + Sync;
@@ -123,6 +123,11 @@ impl RuleNames {
         Ok(())
     }
 
+    /// The portable names in the exact order used by a world image.
+    pub(crate) fn counter_names(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(AsRef::as_ref)
+    }
+
     pub(crate) fn run_counters(&self) -> Vec<(&'static str, u64)> {
         // The serialized counter order is by the name the game sees.
         self.0.values().map(|rule| (rule.key, 0)).collect()
@@ -143,7 +148,11 @@ pub(crate) struct ReadContextParts<'a> {
 }
 
 impl<O> Invocation<O> {
-    pub(crate) fn check_module(&self, module: crate::RulesModule, route: &str) -> Result {
+    pub(crate) fn check_module(
+        &self,
+        module: crate::definition::registration::RuleSource,
+        route: &str,
+    ) -> Result {
         module.check(self.name, self.identity.0.is_some(), route)
     }
 
@@ -354,7 +363,7 @@ macro_rules! compile_rule {
             stream,
             signature: list.0,
             invoke: Box::new(move |context, parts| {
-                let mut arguments = std::mem::take(&mut context.candidate.execution.arguments);
+                let mut arguments = context.candidate.execution.take_arguments();
                 let (loans, state) = arguments.get::<($f, $($parameter,)*), ($($parameter::State,)*)>(family);
                 let result = (|| {
                     let read = ReadContext {
@@ -400,7 +409,7 @@ macro_rules! compile_rule {
                     $($parameter::write(&mut state.$index, context)?;)*
                     Ok(output)
                 })();
-                context.candidate.execution.arguments = arguments;
+                context.candidate.execution.return_arguments(arguments);
                 result
             }),
         }
@@ -536,68 +545,6 @@ pub(crate) struct Condition {
     pub(crate) invocation: Invocation<bool>,
 }
 
-/// This belongs to one world and never follows a history entry or a page.
-#[derive(Default)]
-pub(crate) struct ExecutionScratch {
-    #[cfg(feature = "dev")]
-    diagnostics: Option<crate::fault::Diagnostics>,
-    arguments: Arguments,
-    pub(crate) changes: Option<Box<crate::run::edits::Changes>>,
-    conditions: HashMap<usize, (bool, bool)>,
-}
-
-#[derive(Default)]
-struct Arguments(HashMap<TypeId, (Loans, Box<dyn Any + Send>)>);
-
-impl Arguments {
-    fn get<F: 'static, S: Send + Default + 'static>(
-        &mut self,
-        family: bool,
-    ) -> (&mut Loans, &mut S) {
-        let (loans, state) = self
-            .0
-            .entry(TypeId::of::<F>())
-            .or_insert_with(|| (Loans::new(family), Box::new(S::default())));
-        (
-            loans,
-            state
-                .downcast_mut()
-                .expect("one parameter layout per rule type"),
-        )
-    }
-}
-
-impl ExecutionScratch {
-    #[cfg(feature = "dev")]
-    pub(crate) fn observe(&mut self, diagnostics: crate::fault::Diagnostics) {
-        self.diagnostics = Some(diagnostics);
-    }
-
-    #[cfg(feature = "dev")]
-    pub(crate) fn diagnostics(&self) -> crate::fault::Diagnostics {
-        self.diagnostics
-            .clone()
-            .unwrap_or_else(crate::fault::Diagnostics::here)
-    }
-
-    pub(crate) fn begin(&mut self) {
-        self.conditions.clear();
-    }
-
-    pub(crate) fn saved(&self, condition: &Condition) -> Option<(bool, bool)> {
-        self.conditions
-            .get(&std::ptr::from_ref(condition).addr())
-            .copied()
-    }
-
-    pub(crate) fn remember(&mut self, condition: &Condition, decision: (bool, bool)) {
-        // Conditions shared by a group are immutable and live for the entire
-        // schedule. Their addresses are only lookup keys for this attempt.
-        self.conditions
-            .insert(std::ptr::from_ref(condition).addr(), decision);
-    }
-}
-
 impl Condition {
     pub(crate) fn is_own<T: 'static>(&mut self, name: &'static str) {
         self.name = name;
@@ -616,7 +563,7 @@ impl Condition {
         &self,
         names: &mut RuleNames,
         origin: RuleOrigin,
-        module: Option<crate::RulesModule>,
+        module: Option<crate::definition::registration::RuleSource>,
     ) -> Result {
         self.signature.validate_route(self.name, "condition")?;
         if let Some(module) = module {

@@ -1,5 +1,5 @@
 //! What is kept for a seat only while there is something to keep.
-use super::{FIRST_SEATS, SEAT_COUNT};
+use super::capacity::{FIRST_SEATS, SEAT_COUNT};
 use crate::{
     Data,
     data::{DataReader, DataWriter, InvalidData},

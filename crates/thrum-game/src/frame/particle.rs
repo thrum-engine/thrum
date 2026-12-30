@@ -1,22 +1,27 @@
 //! Authored particle effects: closed-form evaluation, bursts, streams, and screen state.
 
 use std::{
-    cell::RefCell,
     cmp::Reverse,
     collections::{BTreeMap, BinaryHeap, HashMap},
     panic::Location,
 };
 
 use crate::{
-    Color, EffectAsset, Vec2,
-    data::schema_id,
+    Color, EffectAsset,
     ids::{
         hash::{mix64, unit_f32},
         location::Made,
     },
 };
 
-use super::look::{Looks, opacity};
+pub(crate) mod argument;
+mod life;
+use crate::definition::picture::opacity;
+pub(crate) use life::ParticleArt;
+use life::{
+    CLOCK_ROUNDING, Deep, LiveParticle, art, burst_seed, factor, flown, nth_seed, sample_range,
+    thrown,
+};
 
 pub(crate) mod deep;
 #[cfg(not(target_arch = "wasm32"))]
@@ -24,8 +29,8 @@ mod spec;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use spec::load_effects_from_dir;
-use thrum_schema::effect::{DeepSpec, EmitFrom, EmitFrom3d, Range};
-pub(crate) use thrum_schema::effect::{EffectSpec, EffectSprite, Look3d};
+use thrum_schema::effect::EmitFrom;
+pub(crate) use thrum_schema::effect::{EffectSpec, EffectSprite};
 
 /// Default maximum number of live particles in a scene.
 pub(crate) const DEFAULT_MAX_PARTICLES: usize = 4_096;
@@ -119,94 +124,6 @@ pub struct DrawnParticle {
     pub life: f32,
 }
 
-/// Which sprite frame or clip a settled particle draws, if not the SDK's soft dot.
-#[cfg_attr(
-    not(thrum_play),
-    expect(dead_code, reason = "only the play host reads particle art")
-)]
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum ParticleArt {
-    SoftDot,
-    Frame(u128),
-    Clip(u128),
-}
-
-/// Settings for a particle stream asked in the current picture, returned by [`crate::Draw2d::emit`].
-///
-/// ```
-/// fn rain(mut draw: thrum::Draw2d) {
-///     draw.emit(thrum::EffectAsset::new("effects/rain"), thrum::Vec2::ZERO)
-///         .direction(-1.4)
-///         .rate(1.0);
-/// }
-/// ```
-pub struct EmitDraw<'a> {
-    pub(crate) looks: &'a RefCell<Looks>,
-    pub(crate) index: usize,
-}
-
-impl EmitDraw<'_> {
-    fn edit(self, change: impl FnOnce(&mut PendingEmit)) -> Self {
-        let mut looks = self.looks.borrow_mut();
-        if let Some(particles) = looks.particles.as_mut()
-            && let Some(emit) = particles.pending_emits.get_mut(self.index)
-        {
-            change(emit);
-        }
-        self
-    }
-
-    /// Multiply the effect's colour keys for particles born from this stream.
-    ///
-    /// ```
-    /// fn tint(draw: thrum::EmitDraw<'_>) { let _ = draw.color(thrum::Color::rgb(0.6, 0.8, 1.0)); }
-    /// ```
-    #[must_use = "the stream emits either way; chain the next setting or end the statement"]
-    pub fn color(self, color: Color) -> Self {
-        self.edit(|emit| emit.color = color)
-    }
-
-    /// Multiply the effect's size keys for particles born from this stream.
-    ///
-    /// ```
-    /// fn big(draw: thrum::EmitDraw<'_>) { let _ = draw.scale(1.5); }
-    /// ```
-    #[must_use = "the stream emits either way; chain the next setting or end the statement"]
-    pub fn scale(self, scale: f32) -> Self {
-        self.edit(|emit| emit.scale = scale)
-    }
-
-    /// Set the base emission direction in radians for particles born from this stream.
-    ///
-    /// ```
-    /// fn gust(draw: thrum::EmitDraw<'_>) { let _ = draw.direction(-1.3); }
-    /// ```
-    #[must_use = "the stream emits either way; chain the next setting or end the statement"]
-    pub fn direction(self, radians: f32) -> Self {
-        self.edit(|emit| emit.direction = Some(radians))
-    }
-
-    /// Multiply the effect's emission rate for this picture.
-    ///
-    /// ```
-    /// fn heavy(draw: thrum::EmitDraw<'_>) { let _ = draw.rate(2.0); }
-    /// ```
-    #[must_use = "the stream emits either way; chain the next setting or end the statement"]
-    pub fn rate(self, scale: f32) -> Self {
-        self.edit(|emit| emit.rate = scale)
-    }
-
-    /// Distinguish streams played from the same call site (for example inside a loop over entities).
-    ///
-    /// ```
-    /// fn trail(draw: thrum::EmitDraw<'_>, id: u64) { let _ = draw.key(id); }
-    /// ```
-    #[must_use = "the stream emits either way; chain the next setting or end the statement"]
-    pub fn key(self, key: u64) -> Self {
-        self.edit(|emit| emit.key = key)
-    }
-}
-
 pub(crate) struct PendingEmit {
     pub(crate) effect: EffectAsset,
     /// Where the stream is. The third axis is zero in 2D.
@@ -219,32 +136,6 @@ pub(crate) struct PendingEmit {
     pub(crate) rate: f32,
     /// What only a 3D stream says.
     pub(crate) deep: Option<deep::Aim>,
-}
-
-#[derive(Clone, Copy)]
-struct LiveParticle {
-    effect: EffectAsset,
-    stream_id: u64,
-    birth_time: f64,
-    life: f64,
-    origin: [f32; 3],
-    offset: [f32; 3],
-    velocity: [f32; 3],
-    spin: f32,
-    scale: f32,
-    color_mul: [f32; 4],
-    unlit_override: bool,
-    seed: u64,
-    /// What a 3D particle has besides.
-    deep: deep::Deep,
-    made: Made,
-}
-
-impl LiveParticle {
-    /// The last moment this particle is alive.
-    fn dies(&self) -> f64 {
-        self.birth_time + self.life + CLOCK_ROUNDING
-    }
 }
 
 struct StreamState {
@@ -261,9 +152,6 @@ struct StreamState {
     /// Which of [`ScreenParticles::groups`] a 3D stream is.
     group: Option<u32>,
 }
-
-/// Seconds that one moment may differ by between two picture rates, from adding up their steps.
-const CLOCK_ROUNDING: f64 = 1e-5;
 
 /// The most births one stream catches up on in a picture after a very long gap.
 const MOST_CAUGHT_UP: f64 = 65_536.0;
@@ -295,14 +183,6 @@ pub(crate) struct ScreenParticles {
     repeated_reported: bool,
     /// CPU time in nanoseconds spent settling particles in the latest picture.
     pub(crate) last_settle_ns: u64,
-}
-
-fn sample_range(range: Range, seed: u64, channel: u64) -> f32 {
-    if (range.max - range.min).abs() <= f32::EPSILON {
-        range.min
-    } else {
-        range.min + (range.max - range.min) * unit_f32(seed, channel)
-    }
 }
 
 fn sample_from(from: EmitFrom, seed: u64) -> [f32; 2] {
@@ -383,80 +263,8 @@ fn spawn_one(
         color_mul,
         unlit_override,
         seed,
-        deep: deep::Deep::NONE,
+        deep: Deep::NONE,
         made: Made::default(),
-    }
-}
-
-/// A multiplier as a frame function gave it, or one for what is no size or count.
-fn factor(value: f32) -> f32 {
-    if value.is_finite() && value >= 0.0 {
-        value
-    } else {
-        1.0
-    }
-}
-
-/// How many particles a burst of `count` throws.
-fn thrown(count: u32, rate: f32, amount: f32) -> usize {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "nonnegative scaled particle count"
-    )]
-    let count = (f64::from(count) * f64::from(factor(rate)) * f64::from(amount)).round() as usize;
-    count
-}
-
-/// The seed of a burst and of its particle at `index`.
-fn burst_seed(effect: EffectAsset, burst: u64) -> u64 {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "folding 128-bit asset ID into a 64-bit seed"
-    )]
-    let effect = (effect.id as u64) ^ ((effect.id >> 64) as u64).rotate_left(17);
-    mix64(effect ^ burst.wrapping_mul(0x9e37_79b9_7f4a_7c15))
-}
-
-fn nth_seed(base: u64, index: u64) -> u64 {
-    mix64(base ^ index.wrapping_mul(0x517c_c1b7_2722_0a95))
-}
-
-/// How far a particle has flown at `age`: what its first speed is multiplied by, and what a steady
-/// push is. The exact answer under drag, so the picture rate does not change it.
-fn flown(age: f64, drag: f32) -> (f64, f64) {
-    let drag = f64::from(drag.max(0.0));
-    if drag == 0.0 {
-        return (age, 0.5 * age * age);
-    }
-    let x = drag * age;
-    if x < 1e-4 {
-        let a = age * (1.0 - x * (0.5 - x * (1.0 / 6.0 - x / 24.0)));
-        let b = age * age * (0.5 - x * (1.0 / 6.0 - x * (1.0 / 24.0 - x / 120.0)));
-        (a, b)
-    } else {
-        let em = (-x).exp();
-        let a = (1.0 - em) / drag;
-        let b = (age - a) / drag;
-        (a, b)
-    }
-}
-
-/// The frame, clip or soft dot that a particle of this seed draws.
-fn art(sprite: Option<&EffectSprite>, seed: u64) -> ParticleArt {
-    match sprite {
-        None => ParticleArt::SoftDot,
-        Some(EffectSprite::Frame(name)) => ParticleArt::Frame(schema_id(name, &[])),
-        Some(EffectSprite::Frames(names)) if names.is_empty() => ParticleArt::SoftDot,
-        Some(EffectSprite::Frames(names)) => {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "index modulo small frame list"
-            )]
-            let idx = (seed as usize) % names.len();
-            ParticleArt::Frame(schema_id(&names[idx], &[]))
-        }
-        Some(EffectSprite::Clip(name)) => ParticleArt::Clip(schema_id(name, &[])),
     }
 }
 
@@ -827,43 +635,6 @@ impl ScreenParticles {
             });
             self.settled_made.push(p.made);
             self.settled_art.push(art(spec.sprite.as_ref(), p.seed));
-        }
-    }
-}
-
-impl crate::Draw2d<'_> {
-    /// Play a continuous particle stream at the supplied world position for as long as this
-    /// frame function asks for it each picture. When it is no longer asked, no more particles
-    /// are born and those alive live out their lives. The first particle is born one interval of
-    /// the effect's `rate` after the first ask, at any picture rate.
-    ///
-    /// ```
-    /// fn rain(mut draw: thrum::Draw2d) {
-    ///     draw.emit(thrum::EffectAsset::new("effects/rain"), thrum::Vec2::ZERO);
-    /// }
-    /// ```
-    #[track_caller]
-    pub fn emit(&mut self, effect: EffectAsset, at: Vec2) -> EmitDraw<'_> {
-        let caller = Location::caller();
-        let mut looks = self.looks.borrow_mut();
-        let particles = looks
-            .particles
-            .get_or_insert_with(|| Box::new(ScreenParticles::default()));
-        let index = particles.pending_emits.len();
-        particles.pending_emits.push(PendingEmit {
-            effect,
-            at: [at.x.float(), at.y.float(), 0.0],
-            caller,
-            key: 0,
-            color: Color::WHITE,
-            scale: 1.0,
-            direction: None,
-            rate: 1.0,
-            deep: None,
-        });
-        EmitDraw {
-            looks: self.looks,
-            index,
         }
     }
 }

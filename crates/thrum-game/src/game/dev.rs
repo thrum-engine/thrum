@@ -21,6 +21,11 @@ mod point;
 mod point_nowhere;
 pub(super) mod solid;
 pub(crate) mod stopped;
+#[cfg(all(
+    thrum_ui,
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+pub(super) mod trace;
 pub(crate) mod tuned;
 mod world;
 
@@ -51,14 +56,14 @@ fn a_lost_shader_worker_is_distinct_from_a_completed_no_change() -> Result {
         .scene(|_: &mut Scene| {})
         .test()?;
     game.session.services_mut().hosted = true;
-    *game.session.link_mut() = Some(Box::new(Connection::new(thrum_link::Link::in_page())));
+    *game.tools.link_mut() = Some(Box::new(Connection::new(thrum_link::Link::in_page())));
     for (id, completes) in [(12, true), (13, false), (14, true)] {
         assert!(matches!(
             game.dev_request(id, Request::ReloadEngineShaders)?,
             Reply::Defer
         ));
         assert!(game.dev_request(99, Request::ReloadEngineShaders).is_err());
-        let link = game.session.link_mut().as_mut().unwrap();
+        let link = game.tools.link_mut().as_mut().unwrap();
         assert!(link.waits_for_a_frame());
         let worker = link.start_engine_reload().unwrap();
         assert!(link.start_engine_reload().is_none());
@@ -66,7 +71,7 @@ fn a_lost_shader_worker_is_distinct_from_a_completed_no_change() -> Result {
         assert!(link.engine_worker_busy());
         game.answer_engine_shaders();
         assert_eq!(
-            game.session.link_mut().as_mut().unwrap().take_test_reply(),
+            game.tools.link_mut().as_mut().unwrap().take_test_reply(),
             ""
         );
         if completes {
@@ -75,7 +80,7 @@ fn a_lost_shader_worker_is_distinct_from_a_completed_no_change() -> Result {
         drop(worker);
         game.answer_engine_shaders();
         game.answer_engine_shaders();
-        let body = game.session.link_mut().as_mut().unwrap().take_test_reply();
+        let body = game.tools.link_mut().as_mut().unwrap().take_test_reply();
         let answer: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(answer["id"], id);
         assert_eq!(answer["tick"], game.committed_tick());
@@ -97,69 +102,28 @@ const MAX_PENDING_ACTIONS: usize = 1024;
 const MOST_TICKS: u32 = 120;
 
 #[cfg(feature = "multiplayer")]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Access {
-    Solo,
-    MatchListenHost,
-    MatchHeadlessHost,
-    MatchGuest { windowed_host: bool },
-}
-
-#[cfg(feature = "multiplayer")]
-#[derive(Clone, Debug)]
-pub(super) struct PeerNetworkSnapshot {
-    pub(super) seat: Option<usize>,
-    pub(super) link_id: u64,
-    pub(super) rtt_ms: f64,
-    pub(super) loss_rate: f64,
-    pub(super) delay_ms: u64,
-    pub(super) jitter_ms: u64,
-    pub(super) loss_ppm: u32,
-}
-
-#[cfg(feature = "multiplayer")]
-#[derive(Clone, Debug)]
-pub(super) struct MatchNetworkState {
-    pub(super) delay_ms: u64,
-    pub(super) jitter_ms: u64,
-    pub(super) loss_ppm: u32,
-    pub(super) pending_recondition: Option<(Option<usize>, thrum_transport::memory::Conditioner)>,
-    pub(super) rtt_ms: f64,
-    pub(super) loss_rate: f64,
-    pub(super) ticks_ahead: u64,
-    pub(super) corrections: u64,
-    /// What the screen told of a tick that then came out otherwise.
-    pub(super) taken_back: u64,
-    /// Whether the whole world is played ahead of the host, and the reason in words.
-    pub(super) whole: bool,
-    pub(super) why: String,
-    pub(super) peers: Vec<PeerNetworkSnapshot>,
-}
-
-#[cfg(feature = "multiplayer")]
-impl Default for MatchNetworkState {
-    fn default() -> Self {
-        Self {
-            delay_ms: 0,
-            jitter_ms: 0,
-            loss_ppm: 0,
-            pending_recondition: None,
-            rtt_ms: 0.0,
-            loss_rate: 0.0,
-            ticks_ahead: 0,
-            corrections: 0,
-            taken_back: 0,
-            whole: false,
-            why: String::new(),
-            peers: Vec::new(),
-        }
-    }
-}
+pub(super) use super::session::network::{Access, MatchNetworkState, PeerNetworkSnapshot};
 
 enum Reply {
     Now(Value),
     /// The host, or a later picture, answers.
     Defer,
+}
+
+impl LinkedAction {
+    fn eligible(&self, screen: &crate::frame::input::ScreenInput) -> bool {
+        self.epoch.is_some() && self.epoch == screen.binding_epoch(self.context)
+    }
+}
+
+impl TestGame {
+    pub(super) fn set_link(&mut self, link: Option<Box<Connection>>) {
+        *self.tools.link_mut() = link;
+        #[cfg(any(target_os = "ios", target_arch = "wasm32"))]
+        if let Some(link) = self.tools.link_mut() {
+            link.observe(self.session.diagnostics());
+        }
+    }
 }
 
 impl TestGame {
@@ -182,15 +146,15 @@ impl TestGame {
             && (self.committed_tick() == 0
                 || self.session.record().initial_image.is_some()
                     && self.session.record().initial_digest == Some(self.digest()))
-            && self.session.record().playback.is_none()
-            && !self.session.record().replay_finished
+            && !self.session.replaying()
+            && !self.session.replay_finished()
         {
             self.retain_inputs()?;
         }
-        self.session
-            .set_link(Some(Box::new(Connection::open(address).map_err(
-                |error| Error::invalid("dev link", error.to_string()),
-            )?)));
+        self.set_link(Some(Box::new(
+            Connection::open(address)
+                .map_err(|error| Error::invalid("dev link", error.to_string()))?,
+        )));
         self.session.world_mut().stop_profiling();
         Ok(())
     }
@@ -205,7 +169,7 @@ impl TestGame {
     #[doc(hidden)]
     pub fn __dev_pump(&mut self) -> bool {
         self.say_stopped();
-        let Some(link) = self.session.link_mut() else {
+        let Some(link) = self.tools.link_mut() else {
             return false;
         };
         self.screens
@@ -244,7 +208,7 @@ impl TestGame {
                 drop((library, pass));
                 #[cfg(all(thrum_play, target_os = "macos"))]
                 if self.session.services().hosted
-                    && let Some(link) = self.session.link_mut()
+                    && let Some(link) = self.tools.link_mut()
                     && link.pending_code_reload.is_none()
                 {
                     link.pending_code_reload = Some(dev::PendingCodeReload { id, library, pass });
@@ -255,7 +219,7 @@ impl TestGame {
                     "in-place code reload requires a running native host with no other reload in flight",
                 );
                 let response = stopped::refusal(id, self.session.world().tick(), &error);
-                self.session
+                self.tools
                     .link_mut()
                     .as_mut()
                     .expect("attached tool")
@@ -269,7 +233,7 @@ impl TestGame {
                 Ok(Reply::Defer) => continue,
                 Err(error) => stopped::refusal(id, self.session.world().tick(), &error),
             };
-            self.session
+            self.tools
                 .link_mut()
                 .as_mut()
                 .expect("attached tool")
@@ -277,10 +241,10 @@ impl TestGame {
         }
         #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
         self.answer_engine_shaders();
-        let link = self.session.link_mut().as_mut().expect("attached tool");
+        let link = self.tools.link_mut().as_mut().expect("attached tool");
         link.flush();
         if link.closed() {
-            let link = self.session.link_mut().take().expect("attached tool");
+            let link = self.tools.link_mut().take().expect("attached tool");
             self.screens.active_mut().primary_mut().tool_hold = None;
             self.hold_carried(false);
             for hold in link.actions {
@@ -310,7 +274,7 @@ impl TestGame {
     /// Answer a request that was left for the host.
     pub(super) fn dev_answer(&mut self, id: u64, result: Result<Value>) {
         let tick = self.session.world().tick();
-        if let Some(link) = self.session.link_mut() {
+        if let Some(link) = self.tools.link_mut() {
             link.send(&match result {
                 Ok(result) => json!({"id": id, "tick": tick, "result": result}),
                 Err(error) => stopped::refusal(id, tick, &error),
@@ -323,7 +287,7 @@ impl TestGame {
     #[cfg(all(thrum_play, target_os = "macos"))]
     pub(super) fn dev_say(&mut self, id: u64, part: &str) {
         let tick = self.session.world().tick();
-        if let Some(link) = self.session.link_mut() {
+        if let Some(link) = self.tools.link_mut() {
             link.send(&json!({"id": id, "progress": {"tick": tick, "part": part}}));
             link.flush();
         }
@@ -341,7 +305,7 @@ impl TestGame {
                 format!("size is [width, height], each from 16 to {LONGEST} pixels"),
             ));
         }
-        let link = self.session.link_mut().as_mut();
+        let link = self.tools.link_mut().as_mut();
         if link.is_some_and(|link| link.take_size(size)) {
             return Ok(());
         }
@@ -360,7 +324,7 @@ impl TestGame {
             return Ok(());
         }
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.session.network().dev_access, Access::Solo) {
+        if !matches!(self.session.dev_access(), Access::Solo) {
             return Err(Error::invalid(
                 "dev picture",
                 "a picture can step ticks only in a solo game",
@@ -379,7 +343,7 @@ impl TestGame {
     /// captured submission is the one whose host call committed them.
     #[cfg(thrum_play)]
     pub(super) fn run_picture_steps(&mut self, armed: Option<u64>) -> Result {
-        let Some(link) = self.session.link_mut() else {
+        let Some(link) = self.tools.link_mut() else {
             return Ok(());
         };
         if link.walking && link.picture.is_some() {
@@ -399,7 +363,7 @@ impl TestGame {
     #[cfg(thrum_play)]
     pub(super) fn step_for_minds(&mut self) -> Result {
         let link = self
-            .session
+            .tools
             .link_mut()
             .as_mut()
             .filter(|link| link.picture.is_some());
@@ -425,7 +389,7 @@ impl TestGame {
     /// Draw these over every picture from now on.
     fn dev_show(&mut self, wanted: dev::Layers) -> Result<Reply> {
         self.check_layers(wanted)?;
-        self.session
+        self.tools
             .link_mut()
             .as_mut()
             .expect("attached tool")
@@ -458,7 +422,7 @@ impl TestGame {
     #[doc(hidden)]
     #[must_use]
     pub fn __dev_cost_call(&self) -> Option<dev::costs::Call> {
-        let link = self.session.link()?;
+        let link = self.tools.link()?;
         if !link.costs.armed() {
             return None;
         }
@@ -469,7 +433,7 @@ impl TestGame {
 
     fn sync_profile_activity(&mut self) {
         let wanted = self
-            .session
+            .tools
             .link()
             .is_some_and(|link| !link.profiles.is_empty() || link.costs.armed());
         self.session.world_mut().time_rules(wanted);
@@ -477,7 +441,7 @@ impl TestGame {
 
     fn dev_frame_costs(&mut self, asked: dev::CostsAsked) -> Result<Value> {
         let gpu = asked.gpu.unwrap_or(true);
-        let link = self.session.link_mut().as_mut().expect("attached tool");
+        let link = self.tools.link_mut().as_mut().expect("attached tool");
         match asked.operation {
             dev::CostOperation::Start => {
                 link.costs.arm(gpu);
@@ -527,7 +491,7 @@ impl TestGame {
             result["stopped"] = stopped.told["error"].clone();
         }
         let tick = self.screens.active().published().current().page.id().tick;
-        if let Some(link) = self.session.link_mut()
+        if let Some(link) = self.tools.link_mut()
             && link.picture == Some(id)
         {
             link.picture = None;
@@ -560,7 +524,7 @@ impl TestGame {
 
     #[cfg(all(thrum_play, target_os = "macos"))]
     pub(super) fn dev_open_tools(&mut self) {
-        if let Some(link) = self.session.link_mut() {
+        if let Some(link) = self.tools.link_mut() {
             link.send(&json!({"event": "open_tools"}));
         }
     }
@@ -570,7 +534,7 @@ impl TestGame {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(super) fn publish_dev_frame(&mut self, sample: &thrum_render::runtime::FrameSample) {
-        let Some(link) = self.session.link_mut() else {
+        let Some(link) = self.tools.link_mut() else {
             return;
         };
         let rows = thrum_app::profile::completed_pass_rows(sample);
@@ -584,7 +548,7 @@ impl TestGame {
     }
 
     pub(super) fn publish_dev_tick(&mut self) {
-        let Some(link) = self.session.link() else {
+        let Some(link) = self.tools.link() else {
             return;
         };
         if link.watches.is_empty() && link.profiles.is_empty() {
@@ -620,7 +584,7 @@ impl TestGame {
                 ),
             );
         }
-        let link = self.session.link_mut().as_mut().expect("attached tool");
+        let link = self.tools.link_mut().as_mut().expect("attached tool");
         for message in messages {
             link.send(&message);
         }
@@ -629,12 +593,13 @@ impl TestGame {
 
     pub(super) fn sample_dev_actions(&mut self, poll: bool) -> Result {
         self.hold_again();
-        let Some((world, controls, link)) = self.session.tool_controls() else {
+        let Some(link) = self.tools.link_mut().as_deref_mut() else {
             if poll {
                 self.poll_devices();
             }
             return Ok(());
         };
+        let (world, controls) = self.session.tool_controls();
         let first = self.screens.active().primary().seats.seating.people()[0].player;
         let screen = &self.screens.active().primary().input;
         let roster = &world.state().players.roster;
@@ -668,7 +633,9 @@ impl TestGame {
         }
         let sampled = |player| {
             let hands = screen.hands_of(first, player);
-            hands.filter(|hands| poll && hands.speaks())
+            hands
+                .filter(|hands| poll && hands.speaks())
+                .map(|device| -> &dyn crate::input::device::DeviceSource { device })
         };
         for index in (0..link.actions.len()).rev() {
             if link.actions[index].action.ticks == Some(0) {
@@ -805,7 +772,7 @@ impl TestGame {
         map: &str,
         field: &str,
     ) -> Option<crate::Aim> {
-        let link = self.session.link()?;
+        let link = self.tools.link()?;
         let map = crate::names::presented(map);
         link.actions
             .iter()
@@ -823,7 +790,7 @@ impl TestGame {
     }
 
     pub(super) fn count_dev_action_tick(&mut self) {
-        if let Some(link) = self.session.link_mut() {
+        if let Some(link) = self.tools.link_mut() {
             for action in &mut link.actions {
                 if action.eligible(&self.screens.active().primary().input)
                     && let Some(left) = &mut action.action.ticks
@@ -864,14 +831,18 @@ impl TestGame {
     }
 
     #[cfg(feature = "multiplayer")]
-    pub(super) fn clear_match_dev_state(&mut self, mut abandoned: Vec<u64>) {
+    pub(super) fn clear_match_dev_state(&mut self, abandoned: Vec<u64>) {
         self.session.network_mut().match_network = MatchNetworkState::default();
+        self.refuse_match_inputs(abandoned, "left the match before the change committed");
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(super) fn refuse_match_inputs(&mut self, abandoned: Vec<u64>, reason: &'static str) {
         let tick = self.session.world().tick();
-        abandoned.extend(self.session.network_mut().abandon_edits());
-        if let Some(link) = self.session.link_mut()
+        if let Some(link) = self.tools.link_mut()
             && !abandoned.is_empty()
         {
-            let err = Error::invalid("dev match", "left the match before the change committed");
+            let err = Error::invalid("dev match", reason);
             for id in abandoned {
                 let _key = link.edits.take(id);
                 link.send(&stopped::refusal(id, tick, &err));
@@ -883,7 +854,7 @@ impl TestGame {
     #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     fn dev_reload_content(&mut self, id: u64) -> Result<Reply> {
         if self.session.services().hosted
-            && let Some(link) = self.session.link_mut()
+            && let Some(link) = self.tools.link_mut()
             && link.pending_content.is_none()
         {
             link.pending_content = Some(id);
@@ -899,7 +870,7 @@ impl TestGame {
     #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
     fn dev_reload_shader(&mut self, id: u64, shaders: BTreeMap<String, String>) -> Result<Reply> {
         if self.session.services().hosted
-            && let Some(link) = self.session.link_mut()
+            && let Some(link) = self.tools.link_mut()
             && link.pending_shader.is_none()
         {
             link.pending_shader = Some((id, shaders));
@@ -916,7 +887,7 @@ impl TestGame {
     #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
     fn dev_reload_engine_shaders(&mut self, id: u64) -> Result<Reply> {
         if self.session.services().hosted
-            && let Some(link) = self.session.link_mut()
+            && let Some(link) = self.tools.link_mut()
             && link.queue_engine_reload(id)
         {
             Ok(Reply::Defer)
@@ -932,7 +903,7 @@ impl TestGame {
     #[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
     fn answer_engine_shaders(&mut self) {
         let tick = self.session.world().tick();
-        let Some(link) = self.session.link_mut() else {
+        let Some(link) = self.tools.link_mut() else {
             return;
         };
         let Some((id, outcome)) = link.take_engine_reply() else {
@@ -987,7 +958,7 @@ impl TestGame {
 
     /// Begin one of the attached tool's watches, under the ID of the request that asked for it.
     fn watch(&mut self, of: impl FnOnce(&mut Connection) -> &mut BTreeSet<u64>, id: u64) -> Reply {
-        of(self.session.link_mut().as_mut().expect("attached tool")).insert(id);
+        of(self.tools.link_mut().as_mut().expect("attached tool")).insert(id);
         self.sync_profile_activity();
         Reply::Now(Value::Null)
     }
@@ -1108,7 +1079,7 @@ impl TestGame {
             } => self.watch_entity(id, &entity, components, field),
             Request::WatchProfile => Ok(self.watch(|link| &mut link.profiles, id)),
             Request::Stop { subscription } => {
-                let link = self.session.link_mut().as_mut().expect("attached tool");
+                let link = self.tools.link_mut().as_mut().expect("attached tool");
                 link.watches.remove(&subscription);
                 link.profiles.remove(&subscription);
                 link.minds.remove(&subscription);
@@ -1192,7 +1163,7 @@ impl TestGame {
             components,
             field,
         };
-        let link = self.session.link_mut().as_mut().expect("attached tool");
+        let link = self.tools.link_mut().as_mut().expect("attached tool");
         link.watches.insert(id, watch);
         Ok(Reply::Now(Value::Null))
     }
@@ -1215,7 +1186,7 @@ impl TestGame {
 
     fn dev_pause(&mut self) -> Result {
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.session.network().dev_access, Access::Solo) {
+        if !matches!(self.session.dev_access(), Access::Solo) {
             self.check_match_pause_authority()?;
             if !self.session.world().state().paused() {
                 self.pause();
@@ -1247,7 +1218,7 @@ impl TestGame {
     )]
     pub(super) fn dev_resume(&mut self) -> Result {
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.session.network().dev_access, Access::Solo) {
+        if !matches!(self.session.dev_access(), Access::Solo) {
             self.check_match_pause_authority()?;
             if self.session.world().state().paused() {
                 self.unpause();
@@ -1268,7 +1239,7 @@ impl TestGame {
 
     pub(super) fn dev_step(&mut self, ticks: u32) -> Result {
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.session.network().dev_access, Access::Solo) {
+        if !matches!(self.session.dev_access(), Access::Solo) {
             return Err(Error::invalid(
                 "dev step",
                 "stepping ticks is not supported in a match",
@@ -1279,6 +1250,20 @@ impl TestGame {
                 "dev step",
                 format!("step at most {MOST_TICKS} ticks at a time"),
             ));
+        }
+        if self.session.replay_finished() {
+            return Ok(());
+        }
+        // The clock and a tool must consume the same stream. A large
+        // request stops at the last recorded tick, before any live input.
+        if self.session.replaying() {
+            for _ in 0..ticks {
+                self.replay_commit()?;
+                if !self.session.replaying() {
+                    break;
+                }
+            }
+            return Ok(());
         }
         for _ in 0..ticks {
             if self.is_carrying() {
@@ -1306,7 +1291,7 @@ impl TestGame {
 
     #[cfg(all(target_os = "macos", thrum_play, feature = "multiplayer"))]
     pub(crate) fn in_match(&self) -> bool {
-        !matches!(self.session.network().dev_access, Access::Solo)
+        !matches!(self.session.dev_access(), Access::Solo)
     }
 
     #[cfg(feature = "multiplayer")]
@@ -1354,22 +1339,16 @@ impl TestGame {
     fn dev_status_value(&self) -> Value {
         #[cfg(feature = "multiplayer")]
         let (in_match, role, windowed_host, can_edit_shared, can_edit_world, seat, ticket) = {
-            let in_match = !matches!(self.session.network().dev_access, Access::Solo);
-            let role = match self.session.network().dev_access {
-                Access::Solo => "solo",
-                Access::MatchListenHost | Access::MatchHeadlessHost => "host",
-                Access::MatchGuest { .. } => "guest",
+            let access = self.session.dev_access();
+            let (role, windowed_host) = match access {
+                Access::Solo => ("solo", true),
+                Access::MatchListenHost => ("host", true),
+                Access::MatchHeadlessHost => ("host", false),
+                Access::MatchGuest { windowed_host } => ("guest", windowed_host),
             };
-            let windowed_host = match self.session.network().dev_access {
-                Access::Solo | Access::MatchListenHost => true,
-                Access::MatchHeadlessHost => false,
-                Access::MatchGuest { windowed_host } => windowed_host,
-            };
+            let in_match = !matches!(access, Access::Solo);
             let can_edit_shared = self.check_shared_setting_authority("status").is_ok();
-            let can_edit_world = matches!(
-                self.session.network().dev_access,
-                Access::Solo | Access::MatchListenHost
-            );
+            let can_edit_world = matches!(access, Access::Solo | Access::MatchListenHost);
             let seat = self.my_player().ok().map(crate::Player::index);
             (
                 in_match,
@@ -1382,8 +1361,16 @@ impl TestGame {
             )
         };
         #[cfg(not(feature = "multiplayer"))]
-        let (in_match, role, windowed_host, can_edit_shared, can_edit_world, seat, ticket) =
-            (false, "solo", true, true, true, Some(0usize), None::<&str>);
+        let (in_match, role, windowed_host, can_edit_shared, can_edit_world, seat, ticket) = (
+            false,
+            "solo",
+            true,
+            self.check_shared_setting_authority("status").is_ok(),
+            true,
+            Some(0usize),
+            None::<&str>,
+        );
+        let can_edit_world = can_edit_world && self.session.require_live_input("status").is_ok();
         let mut status = json!({
             "version": dev::VERSION,
             "digest": (in_match || self.session.record().recording.is_some()).then(|| format!("{:016x}", self.digest())),
@@ -1393,9 +1380,9 @@ impl TestGame {
             "tick_rate": self.definition.program().rate(),
             "profile_work": self.session.world().authority().profile.as_ref().map_or(0, dev::Profile::work),
             "late_work": self.session.world().authority().profile.as_ref().map_or(0, dev::Profile::late_work),
-            "profile_watchers": self.session.link().map_or(0, |link| link.profiles.len()),
-            "frame_cost_work": self.session.link().map_or(0, |link| link.costs.work()),
-            "frame_costs": self.session.link().map(|link| json!({
+            "profile_watchers": self.tools.link().map_or(0, |link| link.profiles.len()),
+            "frame_cost_work": self.tools.link().map_or(0, |link| link.costs.work()),
+            "frame_costs": self.tools.link().map(|link| json!({
                 "armed": link.costs.armed(),
                 "gpu": link.costs.wants_gpu(),
                 "retained": link.costs.retained(),
@@ -1411,7 +1398,7 @@ impl TestGame {
         if let Some(stopped) = self.stopped() {
             status["stopped"] = Value::Object(stopped.told.clone());
         }
-        if let Some(link) = self.session.link() {
+        if let Some(link) = self.tools.link() {
             // What can be drawn over the game, and whether every picture has it.
             let (can, on) = (self.layers(), link.always_shows);
             let layers = [
@@ -1423,16 +1410,16 @@ impl TestGame {
             let listed = listed.map(|(name, _, on)| ((*name).to_owned(), Value::from(*on)));
             status["shows"] = Value::Object(listed.collect());
         }
-        if let Some(parts) = self.session.link().and_then(|link| link.look.as_ref()) {
+        if let Some(parts) = self.tools.link().and_then(|link| link.look.as_ref()) {
             let looks = self.screens.active().primary().looks.borrow();
             let lamps = &looks.lamps;
             status["look"] = json!({
                 "parts": parts,
                 "lamps": {"shown": lamps.lit, "left_out": lamps.dropped, "most": self.screens.active().look().lamps},
-                "rate": self.session.link().and_then(|link| link.rate.as_ref()),
+                "rate": self.tools.link().and_then(|link| link.rate.as_ref()),
             });
         }
-        if let Some(adapter) = self.session.link().and_then(|link| link.adapter.as_ref()) {
+        if let Some(adapter) = self.tools.link().and_then(|link| link.adapter.as_ref()) {
             status["adapter"] = adapter.clone();
             #[cfg(all(thrum_play, target_arch = "wasm32"))]
             if let Some(raw) = super::play::web::dev_string("thrumNavigation")
@@ -1442,7 +1429,7 @@ impl TestGame {
             }
         }
         #[cfg(all(thrum_play, any(target_os = "macos", target_arch = "wasm32")))]
-        if let Some(stats) = self.session.link().and_then(|link| link.cooked.as_ref()) {
+        if let Some(stats) = self.tools.link().and_then(|link| link.cooked.as_ref()) {
             let stats = stats.lock().expect("cooked asset stats");
             status["assets"] = json!({"generation":stats.drawn,"manifest":stats.drawn_manifest_hash.map(|hash|hash.to_string()),
                 "device_generation":stats.drawn_device_generation,"failures":stats.failures,"error":stats.errors.last()});
@@ -1478,7 +1465,7 @@ impl TestGame {
         #[cfg(feature = "multiplayer")]
         let (can_edit_shared, shared_authority, can_edit_local) = (
             self.check_shared_setting_authority("settings").is_ok(),
-            match self.session.network().dev_access {
+            match self.session.dev_access() {
                 Access::Solo
                 | Access::MatchListenHost
                 | Access::MatchGuest {
@@ -1489,10 +1476,14 @@ impl TestGame {
                     windowed_host: false,
                 } => "lowest_seat",
             },
-            !matches!(self.session.network().dev_access, Access::MatchHeadlessHost),
+            !matches!(self.session.dev_access(), Access::MatchHeadlessHost),
         );
         #[cfg(not(feature = "multiplayer"))]
-        let (can_edit_shared, shared_authority, can_edit_local) = (true, "host", true);
+        let (can_edit_shared, shared_authority, can_edit_local) = (
+            self.check_shared_setting_authority("settings").is_ok(),
+            "host",
+            true,
+        );
         for control in document["controls"]
             .as_array_mut()
             .expect("typed controls array")
@@ -1522,7 +1513,7 @@ impl TestGame {
                 "pausing is disabled in this match",
             )),
             super::Pausing::Host => {
-                if matches!(self.session.network().dev_access, Access::MatchListenHost) {
+                if matches!(self.session.dev_access(), Access::MatchListenHost) {
                     Ok(())
                 } else {
                     Err(Error::invalid(
@@ -1553,13 +1544,13 @@ impl TestGame {
         }
         #[cfg(feature = "multiplayer")]
         {
-            if matches!(self.session.network().dev_access, Access::Solo) {
+            if matches!(self.session.dev_access(), Access::Solo) {
                 return Err(Error::invalid(
                     "dev network",
                     "network conditions are only available in a match",
                 ));
             }
-            let role = match self.session.network().dev_access {
+            let role = match self.session.dev_access() {
                 Access::MatchListenHost | Access::MatchHeadlessHost => "host",
                 Access::MatchGuest { .. } => "guest",
                 Access::Solo => unreachable!(),
@@ -1629,7 +1620,7 @@ impl TestGame {
         }
         #[cfg(feature = "multiplayer")]
         {
-            if matches!(self.session.network().dev_access, Access::Solo) {
+            if matches!(self.session.dev_access(), Access::Solo) {
                 return Err(Error::invalid(
                     "dev network",
                     "network conditions are only available in a match",
@@ -1658,11 +1649,11 @@ impl TestGame {
 
     fn dev_admit_request(&mut self, id: u64, edit: DevEdit) -> Result<Reply> {
         #[cfg(feature = "multiplayer")]
-        match self.session.network().dev_access {
+        match self.session.dev_access() {
             Access::Solo => {}
             Access::MatchListenHost => {
                 drop(self.prepare_recorded_edit(&edit)?);
-                self.session.network_mut().queue_edit(&edit, id)?;
+                self.session.network_mut().edits.queue(&edit, id)?;
                 return Ok(Reply::Defer);
             }
             Access::MatchHeadlessHost => {
@@ -1723,7 +1714,7 @@ impl TestGame {
 
     fn queue_dev_action(&mut self, mut action: dev::SeatAction) -> Result<Value> {
         #[cfg(feature = "multiplayer")]
-        if !matches!(self.session.network().dev_access, Access::Solo) {
+        if !matches!(self.session.dev_access(), Access::Solo) {
             let local_seat = self.my_player().map(crate::Player::seat).map_err(|_| {
                 Error::invalid("dev input", "this screen has no player seat in the match")
             })?;
@@ -1781,7 +1772,7 @@ impl TestGame {
             ));
         }
         let pending = &mut self
-            .session
+            .tools
             .link_mut()
             .as_mut()
             .expect("attached tool")
@@ -1844,6 +1835,7 @@ impl TestGame {
     }
 
     fn dev_admit(&mut self, edit: DevEdit) -> Result<Value> {
+        self.session.require_live_input("dev edit")?;
         if self.session.controls().inputs.edit.is_some() || self.session.record().has_waiting_edit()
         {
             return Err(Error::invalid(
@@ -2168,6 +2160,137 @@ mod paused_edit_tests {
             );
             Ok(())
         })
+    }
+
+    fn scoring() -> Game {
+        Game::new("Playback")
+            .add(crate::RulesModule::declared(
+                module_path!(),
+                "crate::game::dev::paused_edit_tests",
+                Some("ordering"),
+                None,
+                (None, None, "thrum", None),
+            ))
+            .resource(Score { points: 2 })
+            .scene(|_: &mut Scene| {})
+    }
+
+    fn change_score() -> super::Request {
+        super::Request::SetResource {
+            name: "Score".into(),
+            field: vec!["points".into()],
+            value: serde_json::json!(9),
+        }
+    }
+
+    #[test]
+    fn a_live_edit_cannot_steal_a_tick_from_recorded_input() -> Result {
+        let mut game = scoring().test()?;
+        game.start_recording()?;
+        game.pause();
+        game.step()?;
+        game.unpause();
+        game.step()?;
+        let expected = game.digest();
+        let recording = game.finish_recording().unwrap();
+        let mut replay = scoring().open_recording(recording)?;
+        for tick in 0..=2 {
+            let before = replay.digest();
+            let refused = replay.dev_request(37 + tick, change_score()).is_err();
+            let points = replay.resource::<Score>()?.points;
+            assert!(
+                refused,
+                "edit at {tick} reached tick {} with {points} points",
+                replay.committed_tick()
+            );
+            assert_eq!(points, 2);
+            assert_eq!((replay.committed_tick(), replay.digest()), (tick, before));
+            let report = replay.dev_status_value();
+            assert_eq!(report["can_edit_world"], false);
+            assert_eq!(report["can_edit_shared"], false);
+            if tick < 2 {
+                replay.replay_commit()?;
+            }
+        }
+        assert_eq!(replay.digest(), expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_completed_headless_play_hands_input_back_to_the_caller() -> Result {
+        let mut game = scoring().test()?;
+        game.start_recording()?;
+        game.step()?;
+        let mut solo = scoring().play_run(game.finish_recording().unwrap())?;
+        solo.dev_request(42, change_score())?;
+        assert_eq!(
+            (solo.committed_tick(), solo.resource::<Score>()?.points),
+            (2, 9)
+        );
+        solo.dev_request(43, super::Request::Step { ticks: 1 })?;
+        assert_eq!(solo.committed_tick(), 3);
+        Ok(())
+    }
+
+    #[cfg(feature = "multiplayer")]
+    #[test]
+    fn session_mode_alone_determines_the_tool_endpoint() -> Result {
+        let mut game = scoring().test()?;
+        game.session.join_match(false);
+        let guest = game.dev_status_value();
+        assert_eq!(guest["role"], "guest");
+        assert_eq!(guest["windowed_host"], false);
+        assert_eq!(guest["can_edit_world"], false);
+        game.session.host_match(true);
+        let host = game.dev_status_value();
+        assert_eq!(host["role"], "host");
+        assert_eq!(host["windowed_host"], true);
+        assert_eq!(host["can_edit_world"], true);
+        #[cfg(thrum_play)]
+        {
+            game.session.leave_match();
+            assert_eq!(game.dev_status_value()["role"], "solo");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn one_tool_step_and_one_clock_step_share_the_same_recorded_input() -> Result {
+        let build = || {
+            Game::new("Recorded controls")
+                .add(crate::RulesModule::declared(
+                    module_path!(),
+                    "crate::game::dev::paused_edit_tests",
+                    Some("recorded_controls"),
+                    None,
+                    (None, None, "thrum", None),
+                ))
+                .scene(|_: &mut Scene| {})
+        };
+        let mut original = build().test()?;
+        original.start_recording()?;
+        original.pause();
+        original.step()?;
+        let paused = original.digest();
+        original.unpause();
+        original.step()?;
+        let finished = original.digest();
+        let mut replay = build().open_recording(original.finish_recording().unwrap())?;
+
+        replay.dev_request(37, super::Request::Step { ticks: 1 })?;
+        assert_eq!(replay.committed_tick(), 1);
+        assert!(
+            replay.session.world().state().paused(),
+            "tool stepped the live controls while a recorded pause was due"
+        );
+        assert_eq!(replay.digest(), paused);
+        replay.replay_commit()?;
+        assert_eq!(replay.committed_tick(), 2);
+        assert_eq!(replay.digest(), finished);
+        assert!(replay.session.replay_finished());
+        replay.dev_request(38, super::Request::Step { ticks: 2 })?;
+        assert_eq!((replay.committed_tick(), replay.digest()), (2, finished));
+        Ok(())
     }
 
     #[test]

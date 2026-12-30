@@ -10,7 +10,7 @@
 //! its links do. An entity in a world where nothing is attached is read and nothing more.
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
 };
 
 use thrum_core::{
@@ -30,7 +30,25 @@ use crate::{
     vec3,
 };
 
-use super::{held::Shrink, look::Looks};
+use super::{dressing::Dressings, held::Shrink};
+
+/// Only the state that can change the pose of a placed entity on this screen.
+/// It stays borrowed for the full placement walk, including parents.
+#[derive(Default)]
+pub(crate) struct Poses {
+    pub(crate) dressing: Dressings,
+    /// What frame functions change about 3D models in the current picture.
+    pub(crate) models: super::model::ModelDressings,
+    /// How much further round its own up axis this screen shows each figure than the rules have
+    /// it, in radians, while its body follows a sharp turn.
+    pub(crate) turning: HashMap<Entity, f32>,
+    /// Where the figures of the last picture had their hands and heads, in the space of the entity
+    /// whose body it is, by the entity that has the [`Socket`](crate::Socket).
+    pub(crate) sockets: HashMap<Entity, Carried>,
+    /// How far from where the world has it a thing is drawn that a hand has just taken or let go
+    /// of, along the world's axes.
+    pub(crate) eased: HashMap<Entity, Carried>,
+}
 
 /// Which of the world's values a place is worked out from.
 #[derive(Clone, Copy)]
@@ -271,19 +289,19 @@ impl<'a> Standing<'a> {
     }
 
     /// One picture, `alpha` of the way to this tick, as frame functions have dressed it so far.
-    pub(crate) fn showing(self, alpha: f32, looks: Option<&'a Looks>) -> Showing<'a> {
+    pub(crate) fn showing(self, alpha: f32, poses: Option<&'a Poses>) -> Showing<'a> {
         Showing {
             asking: self.kept.ask(),
             standing: self,
             alpha: self.state.way_through(alpha),
-            looks,
+            poses,
         }
     }
 
     /// After frame callbacks finish, lights, sound and sprites see the same
     /// pose on this screen. Reads during dressing still get their own answers.
-    pub(crate) fn dressed(self, alpha: f32, looks: &'a Looks) -> Showing<'a> {
-        let mut showing = self.showing(alpha, Some(looks));
+    pub(crate) fn dressed(self, alpha: f32, poses: &'a Poses) -> Showing<'a> {
+        let mut showing = self.showing(alpha, Some(poses));
         if let Some((at, key)) = self.kept.final_picture
             && at == alpha.to_bits()
         {
@@ -616,7 +634,7 @@ fn hanging(trees: &[&Tree], entities: impl IntoIterator<Item = Entity>) -> Vec<E
 pub(crate) struct Showing<'a> {
     pub(crate) standing: Standing<'a>,
     pub(crate) alpha: f32,
-    pub(crate) looks: Option<&'a Looks>,
+    pub(crate) poses: Option<&'a Poses>,
     asking: u64,
 }
 
@@ -634,7 +652,7 @@ impl Showing<'_> {
 
     /// How a thing held through a field of view of its own is drawn.
     pub(crate) fn shrink(self, held: Option<f32>) -> Option<Shrink> {
-        Some(self.looks?.models.hand()?.shrink(held?))
+        Some(self.poses?.models.hand()?.shrink(held?))
     }
 
     /// Whether this screen, ahead of the world, runs the entity itself.
@@ -810,7 +828,7 @@ impl Placed for Transform2d {
         parent: Option<&Stood<Self>>,
         own: Pose2d,
     ) -> Option<Stood<Self>> {
-        let dressing = showing.looks?.dressing.get(&entity)?;
+        let dressing = showing.poses?.dressing.get(&entity)?;
         // A sprite is dressed. An entity that shows only a shape takes nothing from it.
         let standing = showing.standing;
         if !dressing.carries()
@@ -898,7 +916,7 @@ impl Placed for Transform3d {
         parent: Option<&Stood<Self>>,
         own: Pose3d,
     ) -> Option<Stood<Self>> {
-        let looks = showing.looks?;
+        let looks = showing.poses?;
         let turning = looks.turning.get(&entity).copied();
         let socket = looks.sockets.get(&entity).filter(|_| parent.is_some());
         let eased = looks.eased.get(&entity);
@@ -942,7 +960,7 @@ impl Placed for Transform3d {
 
     fn eases(showing: Showing<'_>, entity: Entity) -> bool {
         showing
-            .looks
+            .poses
             .is_some_and(|looks| looks.eased.contains_key(&entity))
     }
 }

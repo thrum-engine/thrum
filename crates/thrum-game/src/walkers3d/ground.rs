@@ -29,6 +29,15 @@ use crate::{
 /// The layers a walker walks on, every one when none is named.
 pub(super) type On = [Option<Layer>; 4];
 
+/// Up to four layers, in an order of their own, and whether that was all of them.
+pub(super) fn four(layers: &crate::Layers) -> (On, bool) {
+    let mut named: smallvec::SmallVec<[Layer; 4]> = layers.iter().collect();
+    named.sort_unstable();
+    named.dedup();
+    let on: On = std::array::from_fn(|index| named.get(index).copied());
+    (on, named.len() <= on.len())
+}
+
 /// The highest step a walker takes, as a move does unless told otherwise.
 pub(super) const STEP: Num = num(0.3);
 /// Work a tick spends on ground never made, and on ground that has changed, in the tile price.
@@ -1804,7 +1813,7 @@ impl Data for WalkersGround3d {
 
     /// How much ground is made and what waits, for each sort of walker.
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         let sorts: Vec<_> = self
             .memory
             .sorts

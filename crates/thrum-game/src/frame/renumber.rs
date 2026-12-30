@@ -33,8 +33,8 @@ impl ViewerScreen {
             self.set_value(camera);
         }
         let looks = self.looks.get_mut();
-        looks.dressing.renumber(renumbered);
-        looks.models.renumber(renumbered);
+        looks.poses.dressing.renumber(renumbered);
+        looks.poses.models.renumber(renumbered);
         if let Some(particles) = &mut looks.particles {
             particles.renumber(renumbered);
         }

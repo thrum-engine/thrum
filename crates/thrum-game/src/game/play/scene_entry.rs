@@ -65,13 +65,10 @@ pub(super) fn input(folder: &std::path::Path, events: &super::hosted::SharedInpu
         };
         #[cfg(all(thrum_ui, feature = "multiplayer"))]
         if action == "paste" {
-            events
-                .lock()
-                .expect("SDK proof input")
-                .push(DeviceEvent::Interface(thrum_ui::Event::Text(
-                    key.to_owned(),
-                    thrum_ui::TextSource::Paste,
-                )));
+            events.push(DeviceEvent::Interface(thrum_ui::Event::Text(
+                key.to_owned(),
+                thrum_ui::TextSource::Paste,
+            )));
             continue;
         }
         let key = match key {
@@ -90,10 +87,7 @@ pub(super) fn input(folder: &std::path::Path, events: &super::hosted::SharedInpu
             "up" => Some(false),
             _ => None,
         } {
-            events
-                .lock()
-                .expect("SDK proof input")
-                .push(DeviceEvent::Key(key, pressed));
+            events.push(DeviceEvent::Key(key, pressed));
         }
     }
 }

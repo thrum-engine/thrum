@@ -24,9 +24,9 @@ use super::World;
 #[cfg(not(thrum_flat))]
 use super::{outdoors, solids::Solids};
 #[cfg(not(thrum_flat))]
-use crate::frame::draw3d::UsesDraw3d;
+use crate::frame::draw3d::writer::UsesDraw3d;
 #[cfg(not(thrum_flat))]
-use thrum_render::runtime::{RenderWorld, SceneFrame, SceneSource};
+use thrum_render::runtime::{RenderWorld, SceneFrame};
 
 pub(super) const fn config(gpu: &Gpu<'_>) -> FrameConfig {
     FrameConfig {
@@ -53,13 +53,12 @@ pub(super) fn too_large(limit: u32, error: FrameError) -> GameError {
 
 /// Prepare the window of a 3D game.
 #[cfg(not(thrum_flat))]
-pub(super) async fn prepare3d<V: SceneSource<Arc<PublicationPage>>>(
+pub(super) async fn prepare3d(
     gpu: Gpu<'_>,
     world: World,
     mut source: Source,
     governed: bool,
-    map_source: impl FnOnce(Source) -> V,
-) -> Result<(RenderWorld<World, V>, Option<outdoors::Parts>), GameError> {
+) -> Result<(RenderWorld<World, Source>, Option<outdoors::Parts>), GameError> {
     let solids = source.solids()?;
     let (look, reconstruction) = solids.look();
     let limit = solids.limit();
@@ -76,7 +75,7 @@ pub(super) async fn prepare3d<V: SceneSource<Arc<PublicationPage>>>(
         gpu.queue,
         config(&gpu),
         world,
-        map_source(source),
+        source,
         scene,
         device_picture::FALLBACK_EXPOSURE,
     )
@@ -162,7 +161,7 @@ fn report_rate(host: &RenderWorld<World, Source>, solids: &Solids) {
         budget: frame.budget,
     });
     let rate = rate(governed, hertz);
-    if let Some(link) = host.source().game.borrow_mut().session.link_mut() {
+    if let Some(link) = host.source().game.borrow_mut().tools.link_mut() {
         link.rate = Some(rate);
     }
 }
@@ -178,7 +177,7 @@ pub(super) fn report_look(host: &RenderWorld<World, Source>) {
     let Some(parts) = solids.report(host.resolved_look()) else {
         return;
     };
-    if let Some(link) = source.game.borrow_mut().session.link_mut() {
+    if let Some(link) = source.game.borrow_mut().tools.link_mut() {
         link.look = Some(parts);
     }
 }
@@ -226,13 +225,20 @@ impl Source {
         if game.frozen_trace() {
             // A replay on a page needs the rigs before it can continue.
             #[cfg(not(thrum_flat))]
-            self.lend_gaits(game.screens.active_mut().viewers_mut());
+            if let Some(props) = &self.assets.props {
+                props.lend_gaits(
+                    &self.assets.catalog.models,
+                    game.screens.active_mut().viewers_mut(),
+                );
+            }
         } else {
             #[cfg(feature = "dev")]
             let dt = game.picture_dt(dt, extent);
             game.draw_sample_with(dt, Some(alpha), Some(extent), |viewers| {
                 #[cfg(not(thrum_flat))]
-                self.lend_gaits(viewers);
+                if let Some(props) = &self.assets.props {
+                    props.lend_gaits(&self.assets.catalog.models, viewers);
+                }
                 #[cfg(thrum_flat)]
                 let _ = viewers;
             })
@@ -268,7 +274,7 @@ impl Source {
             {
                 let answer = std::rc::Rc::new(std::cell::Cell::new(None));
                 self.clipboard_reply.replace(std::rc::Rc::clone(&answer));
-                super::super::web::copy_text(&text, answer);
+                super::super::web::clipboard::copy_text(&text, answer);
             }
         }
         self.drawn.set(true);
@@ -307,8 +313,21 @@ impl Source {
             .map_err(FrameError::Scene)?;
         self.assets
             .shades
-            .show(self.game.borrow_mut().published_view(), solids);
-        self.show_props(source, alpha);
+            .show(self.game.borrow_mut().published_view(), solids.layout());
+        if let Some(props) = &self.assets.props {
+            let models = &self.assets.catalog.models;
+            let made = (&models[..], self.assets.shades.surfaces.as_ref());
+            let shown = props.show(
+                made,
+                &solids.cuts(),
+                self.game.borrow_mut().published_view(),
+                source,
+                alpha,
+            );
+            if let Some(loading) = &self.assets.loading {
+                loading.borrow_mut().shown(&shown);
+            }
+        }
         #[cfg(feature = "dev")]
         self.show_overlay(source, alpha, extent);
         if let Some(outdoors) = &self.outdoors {

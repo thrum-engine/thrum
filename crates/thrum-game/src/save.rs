@@ -15,36 +15,13 @@ pub(crate) use crate::definition::save::{HEADER_BYTES, SlotBytes};
 pub use crate::definition::save::{
     Loaded, SaveCheck, SaveHeader, SaveStatus, SaveType, Slot, read_save_data, read_saved,
 };
-#[cfg(any(thrum_play, not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 use crate::definition::save::{MAX_PAYLOAD, is_slot};
 pub use params::{Restored, Saving};
 
-/// Why what a file holds is kept beside what is written next.
-#[derive(Clone, Copy)]
-pub(crate) enum Aside {
-    /// The game can't read it.
-    Unreadable,
-    /// It is from later ticks of a play that went back and on another way.
-    #[cfg(feature = "dev")]
-    Later,
-}
-
-impl Aside {
-    /// The word its other name has.
-    const fn word(self) -> &'static str {
-        match self {
-            Self::Unreadable => "unreadable",
-            #[cfg(feature = "dev")]
-            Self::Later => "later",
-        }
-    }
-}
-
-/// A failed write may follow a successful publication the game has not observed yet.
-pub(crate) struct WriteFailure {
-    pub(crate) reason: String,
-    pub(crate) published: Option<SlotBytes>,
-}
+mod receipt;
+pub(crate) use receipt::Aside;
+use receipt::WriteFailure;
 
 #[derive(Clone, Default)]
 pub(crate) enum Backend {

@@ -26,6 +26,22 @@ use crate::{
 /// How much brighter than sunlit white a surface with a glow of one is. Much brighter and the
 /// picture's curve bleaches its colour, as film does.
 pub(super) const GLOW: f32 = 1.2;
+/// How much brighter than white a surface with a glow of one is.
+pub(super) const MODEL_GLOW: f32 = 2.5;
+
+/// The luminance of a white surface lying in this sky's light, in steps of a quarter stop so
+/// that a slow sunset does not write every glowing row in every picture.
+pub(super) fn white_in(sky: crate::Sky) -> f32 {
+    let stops = (sky.daylight() / std::f32::consts::PI).log2();
+    ((stops * 4.0).round() / 4.0).exp2()
+}
+
+/// What a glow of 1 is worth in this picture: in the material table of the shapes, and in a model's own.
+pub(super) fn glow(sky: crate::Sky) -> [f32; 2] {
+    let light = white_in(sky);
+    [GLOW * light, MODEL_GLOW]
+}
+
 /// The most pictures that lie on shapes at once.
 const MOST_PICTURES: usize = 64;
 

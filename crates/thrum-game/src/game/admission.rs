@@ -62,14 +62,7 @@ impl TestGame {
             .requested_scene
             .get_mut()
             .take_if(|intent| intent.from.is_some_and(retired));
-        if self
-            .session
-            .saves()
-            .restore
-            .as_ref()
-            .is_some_and(|transfer| transfer.from.is_some_and(retired))
-        {
-            self.session.saves_mut().restore = None;
+        if self.session.saves_mut().retire(retired) {
             self.session.controls_mut().inputs.cancel_restore = true;
         }
     }
@@ -144,12 +137,13 @@ impl TestGame {
     pub fn step_report(&mut self) -> Result<StepReport> {
         let admission = self.admit_tick()?;
         #[cfg(feature = "dev")]
-        let _listens = self.session.link().map(|link| link.seen.listen());
+        let _listens = self.tools.link().map(|link| link.seen.listen());
         let stepped = self.session.step(admission.policy);
         self.settle_tick(admission, stepped)
     }
 
     pub(super) fn admit_tick(&mut self) -> Result<Admission> {
+        self.session.require_live_input("live step")?;
         if self.session.controls().inputs.pause.len() > TickInputs::MAX_PAUSES {
             self.session.controls_mut().inputs.pause.clear();
             return Err(Error::invalid(
@@ -251,7 +245,7 @@ impl TestGame {
                     .storage
                     .fail(&piece.slot, error.to_string());
             }
-            self.session.saves_mut().restore = None;
+            self.session.saves_mut().cancel();
             self.session.controls_mut().inputs.scene = None;
             self.session.controls_mut().inputs.cancel_restore = true;
             if policy.digest {
@@ -290,7 +284,7 @@ impl TestGame {
         if self.screens.get().is_some() && samples_dev_actions {
             self.count_dev_action_tick();
             #[cfg(thrum_play)]
-            if let Some(link) = self.session.link_mut()
+            if let Some(link) = self.tools.link_mut()
                 && (link.has_no_display()
                     || self.screens.active().primary().tool_hold.is_some() && tool_stepped)
             {

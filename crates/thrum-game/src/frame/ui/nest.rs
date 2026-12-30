@@ -5,64 +5,7 @@ use std::cell::RefCell;
 
 use super::{Align, Element, Group, Interface, Panel, Place, Ui};
 
-/// A box in the description. What is between it and its [`Element::Close`] stands inside.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Nest {
-    pub(crate) kind: Kind,
-    pub(crate) gap: Option<f32>,
-    pub(crate) align: Option<Align>,
-    /// How wide and how tall it is, in points, where it says.
-    pub(crate) size: [Option<f32>; 2],
-    pub(crate) panel: Option<Panel>,
-    pub(crate) motion: Motion,
-}
-
-/// How a box sets what is inside.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Kind {
-    Row,
-    Column,
-    /// So many equal cells across.
-    Grid(u16),
-    /// A column that is at most this tall, in points, and then scrolls.
-    List(f32),
-    /// A column that is pressed as one. The control comes first in it.
-    Tile,
-    Map(super::map::Chart),
-}
-
-/// Where a box is on its way in or out: how clear, how far aside and how large.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Motion {
-    pub(crate) alpha: f32,
-    /// In points, to the right and down.
-    pub(crate) offset: [f32; 2],
-    pub(crate) grown: f32,
-}
-
-impl Default for Motion {
-    fn default() -> Self {
-        Self {
-            alpha: 1.0,
-            offset: [0.0; 2],
-            grown: 1.0,
-        }
-    }
-}
-
-impl Nest {
-    pub(super) fn new(kind: Kind) -> Self {
-        Self {
-            kind,
-            gap: None,
-            align: None,
-            size: [None; 2],
-            panel: None,
-            motion: Motion::default(),
-        }
-    }
-}
-
+use super::{Kind, Nest};
 pub(super) const fn sound(value: f32, otherwise: f32) -> f32 {
     if value.is_finite() { value } else { otherwise }
 }

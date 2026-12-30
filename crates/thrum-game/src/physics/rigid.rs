@@ -9,101 +9,18 @@ use std::{
 };
 use thrum_core::{
     Handle,
-    sim::{RuleBarrier, WorldRead},
+    sim::{RuleBarrier, WorldRead, WorldTxn},
 };
 
-use super::Body2d;
+use super::{Body2d, motion::Rigid};
 use crate::{
-    Collider2d, Component, Data, Entity, Error, Result,
+    Collider2d, Data, Entity, Error, Result,
     data::Stored,
-    definition::column::component,
+    definition::column::{Bindings, Column, component},
     entity::family::{Climb, Tree},
     prefab::Prepared,
-    rule::{
-        access::{Bindings, Column},
-        params::Context,
-    },
-    run::edits::{ShapeEdits, ShapeLane},
     transform::Transform,
 };
-
-/// A rigid body component beside its collider and transform.
-pub(crate) trait Rigid: Component + Copy {
-    type Collider: Component + Copy;
-    type Transform: Transform;
-    /// What to do about a body that cannot be made.
-    const REMEDY: &'static str;
-
-    /// What is wrong with an entity's body and collider where they are, if anything.
-    fn fault(
-        body: Option<Self>,
-        collider: Option<Self::Collider>,
-        at: Self::Transform,
-    ) -> Option<String>;
-    /// The body with its shape, mass, place and turn from what it is spawned or replaced on.
-    fn shaped_by(self, collider: Self::Collider, at: Self::Transform) -> Self;
-    /// The body with the shape and mass of its entity's new collider, where it stood.
-    fn reshaped_by(
-        self,
-        old: Option<Self::Collider>,
-        collider: Self::Collider,
-        at: Self::Transform,
-    ) -> Self;
-    /// Whether the body has the shape of this collider.
-    fn matches_collider(&self, collider: Self::Collider, at: Self::Transform) -> bool;
-    /// Whether a rule put another body in the place of `old`, which has to be shaped.
-    fn needs_shaping(&self, old: &Self) -> bool;
-    /// Say that a stationary support changed, so that what rests on it wakes.
-    fn mark_support_changed(&mut self);
-}
-
-/// How a body whose entity is attached to another stands on it: the two transforms that its place
-/// in the world was last worked out from. It tells the step a rule's write to the entity from the
-/// parent's own motion, whatever the world's place rounds to.
-#[derive(Data, Copy)]
-#[thrum_schema("thrum::__internal::physics::Seat", "physics::rigid")]
-pub(crate) struct Seat<T: Transform> {
-    /// What the entity is attached to.
-    pub(crate) parent: Entity,
-    /// Where that stands in the world.
-    pub(crate) onto: T,
-    /// The entity's own transform, relative to it.
-    pub(crate) own: T,
-}
-
-/// What moved a body since its last step.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Moved {
-    /// A rule wrote the entity's own transform.
-    Itself,
-    /// What the entity is attached to moved, turned or grew, and the entity went with it.
-    WithParent,
-    /// The entity was attached or let go, and is in its new place without going there.
-    Rehung,
-}
-
-impl<T: Transform> Seat<T> {
-    /// The entity's place in the world.
-    pub(crate) fn place(self) -> T {
-        self.onto.compose(self.own)
-    }
-
-    /// What moved a body since it stood as `was`. The caller knows whether one that is attached to
-    /// nothing has left its place.
-    pub(crate) fn moved(was: Option<Self>, now: Option<Self>, left: bool) -> Option<Moved> {
-        match (was, now) {
-            (None, None) => left.then_some(Moved::Itself),
-            (Some(was), Some(now)) if was.parent == now.parent => {
-                if was.own.same_place(now.own) {
-                    (was.onto != now.onto).then_some(Moved::WithParent)
-                } else {
-                    Some(Moved::Itself)
-                }
-            }
-            _ => Some(Moved::Rehung),
-        }
-    }
-}
 
 /// Operations belonging to each of the two physics adapters.
 pub(crate) struct Hooks {
@@ -121,13 +38,33 @@ impl Hooks {
     /// The physics adapters know which registered columns take part.
     pub(crate) fn for_column(id: TypeId) -> Option<&'static Self> {
         if id == TypeId::of::<Body2d>() {
-            const FLAT: Hooks = Hooks::of::<Body2d>();
-            return Some(&FLAT);
+            return Some(&TWO);
         }
         #[cfg(not(thrum_flat))]
         if id == TypeId::of::<crate::Body3d>() {
-            const SOLID: Hooks = Hooks::of::<crate::Body3d>();
-            return Some(&SOLID);
+            return Some(&THREE);
+        }
+        None
+    }
+
+    /// The compiler binds a registered body whenever a rule can write its
+    /// transform or collider. Check that binding once before visiting rows.
+    /// A polygon in 2D still needs validation when there is no body at all.
+    fn for_write(id: TypeId, bindings: &Bindings) -> Option<&'static Self> {
+        fn applies<B: Rigid>(id: TypeId, bindings: &Bindings) -> bool {
+            let shape = id == TypeId::of::<B>() || id == TypeId::of::<B::Collider>();
+            if shape && TypeId::of::<B>() == TypeId::of::<Body2d>() {
+                return true;
+            }
+            (shape || id == TypeId::of::<B::Transform>()) && bindings.try_read::<B>().is_some()
+        }
+
+        if applies::<Body2d>(id, bindings) {
+            return Some(&TWO);
+        }
+        #[cfg(not(thrum_flat))]
+        if applies::<crate::Body3d>(id, bindings) {
+            return Some(&THREE);
         }
         None
     }
@@ -178,28 +115,9 @@ impl Hooks {
     }
 }
 
-/// What to do about a body that a step cannot move.
-pub(crate) const MOVED: &str =
-    "Correct the rule that moved the body last, and despawn a body that leaves the level.";
-/// What to do about a scene's settings that a step cannot take.
-pub(crate) const SETTINGS: &str = "Give the scene's physics, or the rule that changes it, a finite gravity and a report threshold of zero or more.";
-
-/// Refuse a tick that no step can take.
-pub(crate) fn refused(
-    step: &str,
-    entity: Option<Entity>,
-    why: &str,
-    remedy: &'static str,
-) -> Error {
-    let step = step.trim_start_matches("thrum::");
-    let object = entity.map_or_else(
-        || step.to_owned(),
-        |entity| format!("{step}, entity {entity}"),
-    );
-    Error::refused("T0252", object, why, remedy)
-}
-
 static TWO: Hooks = Hooks::of::<Body2d>();
+#[cfg(not(thrum_flat))]
+static THREE: Hooks = Hooks::of::<crate::Body3d>();
 
 /// The bodies of a game with these components. Those in 2D are always among them, since a
 /// polygon collider is refused where it has no body.
@@ -230,6 +148,62 @@ pub(crate) fn placed_fault(prefab: &Prepared) -> Option<String> {
         .find_map(|hooks| (hooks.fault)(prefab))
 }
 
+/// Consequences of structural and direct edits in one ordered rule.
+/// Each dimension supplies a typed buffer only when it is first needed.
+#[derive(Default)]
+pub(crate) struct ShapeEdits {
+    lanes: [Option<Box<dyn ShapeLane>>; 2],
+    rule: String,
+}
+
+trait ShapeLane: Any + Send + Sync {
+    fn is_empty(&self) -> bool;
+    fn clear(&mut self);
+    fn settle(
+        &mut self,
+        barrier: &mut RuleBarrier<'_>,
+        bindings: &Bindings,
+        tree: &Tree,
+        rule: &str,
+    ) -> Result;
+}
+
+impl ShapeEdits {
+    fn for_dimension<L: ShapeLane + Default>(&mut self, rank: usize) -> &mut L {
+        let lane = self.lanes[rank].get_or_insert_with(|| Box::new(L::default()));
+        (lane.as_mut() as &mut dyn Any)
+            .downcast_mut()
+            .expect("one solver per dimension")
+    }
+    pub(crate) fn pending(&self) -> bool {
+        self.lanes.iter().flatten().any(|lane| !lane.is_empty())
+    }
+    pub(crate) fn name_rule(&mut self, name: &str) {
+        if self.pending() && self.rule != name {
+            name.clone_into(&mut self.rule);
+        }
+    }
+    pub(crate) fn clear(&mut self) {
+        for lane in self.lanes.iter_mut().flatten() {
+            lane.clear();
+        }
+    }
+    pub(crate) fn settle(
+        &mut self,
+        barrier: &mut RuleBarrier<'_>,
+        bindings: &Bindings,
+        tree: &Tree,
+    ) -> Result {
+        for lane in self.lanes.iter_mut().flatten() {
+            if !lane.is_empty() {
+                lane.settle(barrier, bindings, tree, &self.rule)?;
+                lane.clear();
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The rule journals changes. Nothing in a projection reads a sibling
 /// projection's partly written geometry.
 #[derive(Clone, Copy)]
@@ -240,6 +214,29 @@ pub(crate) enum Change {
 }
 
 impl ShapeEdits {
+    /// Each mutable argument contributes only its changed rows. A solver has
+    /// already written the exact solver state and must never reshape its output.
+    pub(crate) fn note_written<'a, T: Data>(
+        &mut self,
+        name: &str,
+        world: Option<&WorldTxn<'_>>,
+        bindings: &Bindings,
+        rows: impl Iterator<Item = (Entity, Handle, &'a T)>,
+    ) {
+        if crate::definition::steps::is_step(name) {
+            return;
+        }
+        let id = TypeId::of::<T>();
+        let Some(hooks) = Hooks::for_write(id, bindings) else {
+            return;
+        };
+        let world = world.expect("rule world").read();
+        for (entity, handle, value) in rows {
+            (hooks.written)(self, &world, bindings, entity, handle, id, value);
+        }
+        self.name_rule(name);
+    }
+
     fn lane<B: Rigid>(&mut self) -> &mut Affected<B> {
         self.for_dimension(usize::from(
             TypeId::of::<B::Collider>() != TypeId::of::<Collider2d>(),
@@ -360,35 +357,11 @@ fn written<B: Rigid>(
         if old.as_ref() != value.downcast_ref::<B::Collider>() {
             shapes.lane::<B>().resized(entity, old);
         }
-    } else if bindings.try_read::<B>().is_some()
-        && component::<B::Transform>(world, bindings, handle).as_ref()
-            != value.downcast_ref::<B::Transform>()
+    } else if component::<B::Transform>(world, bindings, handle).as_ref()
+        != value.downcast_ref::<B::Transform>()
     {
         shapes.lane::<B>().moved(entity, false);
     }
-}
-
-/// Each mutable argument contributes only its changed rows. A solver has
-/// already written the exact solver state and must never reshape its output.
-pub(crate) fn note_written<'a, T: Data>(
-    context: &mut Context<'_, '_>,
-    rows: impl Iterator<Item = (Entity, Handle, &'a T)>,
-) {
-    if super::is_step(context.name) {
-        return;
-    }
-    let id = TypeId::of::<T>();
-    let Some(hooks) = bodies(context.columns).find(|hooks| {
-        id == hooks.collider_id || id == (hooks.body)().type_id || id == (hooks.transform)().type_id
-    }) else {
-        return;
-    };
-    let world = context.world.as_ref().expect("rule world").read();
-    let shapes = &mut context.candidate.shapes;
-    for (entity, handle, value) in rows {
-        (hooks.written)(shapes, &world, context.bindings, entity, handle, id, value);
-    }
-    shapes.name_rule(context.name);
 }
 
 impl<B: Rigid> ShapeLane for Affected<B> {
@@ -487,3 +460,6 @@ impl<B: Rigid> ShapeLane for Affected<B> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

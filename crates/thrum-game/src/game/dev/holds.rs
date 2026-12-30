@@ -3,108 +3,36 @@
 //! The world comes with the input that its last tick read, so a key that was down is down. Only the link knows
 //! that a tool holds it, and for how many ticks more.
 
-use serde::{Deserialize, Serialize};
-
 use super::TestGame;
-use crate::{
-    Aim, Angle, Heading, Player,
-    dev::{ActionEdit, LinkedAction, SeatAction},
-    num,
-    player::RecordingPlayer,
-};
-
-/// One control that a tool holds, as the page or the app after it takes it over.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Held {
-    #[serde(with = "RecordingPlayer")]
-    player: Player,
-    map: String,
-    field: String,
-    edit: Edit,
-    ticks: Option<u32>,
-    epoch: Option<u64>,
-}
-
-/// The edits that last. Angles are in turns.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Edit {
-    Hold,
-    Steer(f32, f32),
-    Heading(f32),
-    Aim(f32, f32),
-    Zoom(f32),
-}
-
-impl Held {
-    fn of(held: &LinkedAction) -> Option<Self> {
-        let edit = match held.action.edit {
-            ActionEdit::Hold { .. } => Edit::Hold,
-            ActionEdit::Steer { x, y } => Edit::Steer(x, y),
-            ActionEdit::Heading { angle } => Edit::Heading(angle.turns_f32()),
-            ActionEdit::Aim { aim } => Edit::Aim(aim.yaw.turns_f32(), aim.pitch.turns_f32()),
-            ActionEdit::Zoom { times } => Edit::Zoom(times),
-            // They are over with the tick that reads them.
-            ActionEdit::Press | ActionEdit::Release => return None,
-        };
-        Some(Self {
-            player: held.player,
-            map: held.action.map.clone(),
-            field: held.action.field.clone(),
-            edit,
-            ticks: held.action.ticks,
-            epoch: held.epoch,
-        })
-    }
-}
-
+use crate::dev::LinkedAction;
+pub(in crate::game) use crate::game::session::held::Held;
 impl TestGame {
     /// What the attached tool holds now.
     pub(in crate::game) fn held_by_the_tool(&self) -> Vec<Held> {
-        let held = self
-            .session
-            .link()
-            .into_iter()
-            .flat_map(|link| &link.actions);
-        held.filter_map(Held::of).collect()
+        let held = self.tools.link().into_iter().flat_map(|link| &link.actions);
+        held.filter_map(|hold| Held::of(&hold.action, hold.player, hold.epoch))
+            .collect()
     }
 
     /// Give a tool that has attached what it held in the game before this one. An action that the new code
     /// no longer has is dropped.
     pub(super) fn hold_again(&mut self) {
-        if self.session.link().is_none() {
+        if self.tools.link().is_none() {
             return;
         }
         for held in std::mem::take(&mut self.session.services_mut().held_before) {
-            let turns = |turns| Angle::turns(num(turns));
-            let action = SeatAction {
-                seat: held.player.seat(),
-                map: held.map,
-                field: held.field,
-                edit: match held.edit {
-                    Edit::Hold => ActionEdit::Hold { edge: false },
-                    Edit::Steer(x, y) => ActionEdit::Steer { x, y },
-                    Edit::Heading(angle) => ActionEdit::Heading {
-                        angle: Heading::of(turns(angle)).angle(),
-                    },
-                    Edit::Aim(yaw, pitch) => ActionEdit::Aim {
-                        aim: Aim::of(turns(yaw), turns(pitch)),
-                    },
-                    Edit::Zoom(times) => ActionEdit::Zoom { times },
-                },
-                ticks: held.ticks,
-            };
+            let (player, action, epoch) = held.into_action();
             let known = self
                 .session
                 .controls()
                 .sampler
-                .validate_dev_control(held.player, &action);
-            if let (Ok((_, context, _)), Some(link)) = (known, self.session.link_mut()) {
+                .validate_dev_control(player, &action);
+            if let (Ok((_, context, _)), Some(link)) = (known, self.tools.link_mut()) {
                 link.actions.push(LinkedAction {
                     action,
-                    player: held.player,
+                    player,
                     context,
-                    epoch: held.epoch,
+                    epoch,
                 });
             }
         }

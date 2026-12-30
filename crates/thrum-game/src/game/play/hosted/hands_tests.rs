@@ -129,7 +129,7 @@ impl Shown {
         self.display.draw_layout(game, EXTENT, false);
         game.screen().__picture_submitted();
         if let Some(hands) = game
-            .session
+            .tools
             .link_mut()
             .as_mut()
             .and_then(|link| link.hands.as_mut())

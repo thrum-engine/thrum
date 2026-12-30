@@ -8,7 +8,7 @@ use crate::{
     data::{DataReader, DataWriter, InvalidData},
 };
 
-use super::orders::Order;
+use super::actor::orders::Order;
 
 /// Something kept beside the world for the tools. It is no part of the world: it is in no digest, no save
 /// and no image, and two that differ count as the same.

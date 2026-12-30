@@ -5,7 +5,7 @@ use std::time::Duration;
 use thrum_app::KeyCode;
 use thrum_ui::{Contact, Event};
 
-use super::super::{Display, Identity, OutputMetrics, layout::Part};
+use super::{Display, OutputMetrics};
 use crate::{self as thrum, TestGame, frame::pad::PadIntent};
 use thrum::prelude::*;
 
@@ -137,25 +137,18 @@ impl Shown {
     }
 
     fn track(&self, at: usize) -> [f64; 4] {
-        let mut tracks = self.display.placed.grips.iter().filter_map(|grip| {
-            if let Part::Track(track) = grip.part {
-                Some(track)
-            } else {
-                None
-            }
-        });
-        tracks.nth(at).expect("a slider's track")
+        self.display.slider(at)
     }
 
     fn scrolled(&self) -> f64 {
-        self.display.placed.bands[0].at
+        self.display.geometry().bands[0].at
     }
 
     /// Whether the control that keys work is wholly in sight.
     pub(super) fn focus_seen(&self) -> bool {
-        let id = self.display.router.focus().expect("a focused control");
-        let bounds = self.display.router.bounds(id).expect("its box");
-        let [_, y, _, high] = self.display.placed.bands[0].view;
+        let id = self.display.focus_node().expect("a focused control");
+        let bounds = self.display.node_bounds(id);
+        let [_, y, _, high] = self.display.geometry().bands[0].view;
         bounds.origin[1] >= y - 1.0 && bounds.origin[1] + bounds.size[1] <= y + high + 1.0
     }
 }
@@ -166,7 +159,7 @@ const PHONE: ([u32; 2], f64) = ([2532, 1170], 3.0);
 fn a_pad_alone_goes_down_a_long_menu_and_back_with_its_line_in_sight() {
     for (extent, density) in [([960, 540], 1.0), PHONE] {
         let mut shown = Shown::new(long, extent, density);
-        assert!(!shown.display.placed.bands.is_empty(), "{extent:?}");
+        assert!(!shown.display.geometry().bands.is_empty(), "{extent:?}");
         for _ in 0..17 {
             shown.pad(PadIntent::Down);
             shown.settle();
@@ -193,22 +186,6 @@ fn a_pad_alone_goes_down_a_long_menu_and_back_with_its_line_in_sight() {
         assert_eq!(shown.scrolled().to_bits(), 0.0_f64.to_bits());
         shown.pad(PadIntent::Right);
         assert_eq!(shown.level(0), "5%");
-    }
-}
-
-#[test]
-fn a_column_stops_where_a_row_begins_with_the_heading_over_it() {
-    // Four rows of 44 points, 8 apart, with a heading over the third.
-    let rows = [0.0, 52.0, 130.0, 182.0].map(|top| (0, [top, top + 44.0]));
-    let to = |row, at| super::super::reach::in_sight(&rows, row, 96.0, at);
-    let walk = [(1, 0.0, 0.0), (2, 0.0, 104.0), (3, 104.0, 130.0)];
-    let back = [(2, 130.0, 104.0), (1, 104.0, 52.0), (0, 52.0, 0.0)];
-    for (row, at, there) in walk.into_iter().chain(back) {
-        assert_eq!(
-            to(row, at).to_bits(),
-            f64::to_bits(there),
-            "{row} from {at}"
-        );
     }
 }
 
@@ -307,10 +284,9 @@ fn a_wheel_scrolls_and_what_is_out_of_sight_cannot_be_pressed() {
     // The rows that went under the title are still there for the keys, not for a pointer.
     let id = shown
         .display
-        .router
-        .focus()
+        .focus_node()
         .expect("the first slider keeps the focus");
-    let bounds = shown.display.router.bounds(id).expect("its box");
+    let bounds = shown.display.node_bounds(id);
     let at = [bounds.origin[0] + 20.0, bounds.origin[1] + 20.0];
     shown.drag(Contact::Pointer(0), at, at);
     assert_eq!(shown.level(0), "0%");
@@ -338,7 +314,7 @@ fn a_page_of_words_alone_is_read_with_keys_too() {
         shown.pad(PadIntent::Down);
         shown.settle();
     }
-    let band = &shown.display.placed.bands[0];
+    let band = &shown.display.geometry().bands[0];
     assert_eq!(band.at.to_bits(), band.most.round().to_bits());
     for _ in 0..14 {
         shown.pad(PadIntent::Up);
@@ -385,8 +361,7 @@ impl Shown {
                 .map(|control| control.id)
         };
         let id = id.unwrap_or_else(|| panic!("no {label} here"));
-        let node = self.display.identities[&Identity::Control(id, 0)];
-        let at = self.display.router.bounds(node).expect("its box");
+        let at = self.display.hit_box(id);
         [0, 1].map(|axis| at.origin[axis] + at.size[axis] / 2.0)
     }
 
@@ -434,10 +409,10 @@ fn a_mouse_button_is_the_answer_to_an_action_that_waits() {
 
     // Back on the mouse. What is under the pointer takes no focus and is not pressed as well.
     shown.click(0, "Throw");
-    let (focus, over) = (shown.display.router.focus(), shown.middle("Jump"));
+    let (focus, over) = (shown.display.focus_node(), shown.middle("Jump"));
     shown.event(Event::Hover(over));
     shown.pictures(1);
-    assert_eq!(shown.display.router.focus(), focus);
+    assert_eq!(shown.display.focus_node(), focus);
     shown.click(0, "Jump");
     assert_eq!(shown.reads("Throw"), "Left click, RT");
     assert_eq!(shown.reads("Jump"), "Space, A");

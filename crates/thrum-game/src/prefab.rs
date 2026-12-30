@@ -2,6 +2,9 @@ mod access;
 mod patch;
 pub(crate) mod staging;
 
+#[cfg(test)]
+mod defaults;
+
 use std::{
     any::{Any, TypeId},
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -1006,6 +1009,9 @@ pub(crate) struct SpawnPatch<'a> {
 pub(crate) trait SpawnPatches {
     fn place(&mut self, placement: PlacementEdits) -> Result;
     fn set(&mut self, field: &dyn Field) -> Result;
+    /// A file contributes a default only for fields the prefab and
+    /// earlier edits left unspecified.
+    fn set_if_missing(&mut self, field: &dyn Field) -> Result;
     fn tweak(&mut self, tweak: &dyn FieldTweak) -> Result;
 }
 
@@ -1424,6 +1430,13 @@ impl SpawnPatches for Prepared {
 
     fn set(&mut self, field: &dyn Field) -> Result {
         self.set(field.copy_field().into());
+        Ok(())
+    }
+
+    fn set_if_missing(&mut self, field: &dyn Field) -> Result {
+        if self.field(field.column()).is_none() {
+            SpawnPatches::set(self, field)?;
+        }
         Ok(())
     }
 

@@ -15,7 +15,7 @@ use thrum_nav::OverlayPolygon;
 use thrum_nav_overlay::{NavOverlay, OverlayFeed, OverlayLayers, OverlaySolid, OverlayStyle};
 use thrum_render::{contribution::FeatureEntry, extract::SourceTick};
 
-use super::{DevFrames, Source, World};
+use super::DevFrames;
 use crate::{
     TestGame,
     dev::{Connection, Layers},
@@ -37,17 +37,17 @@ pub(super) struct Overlay {
 }
 
 /// What the tools can ask to see, to be drawn over the scene, when there are tools to ask.
-pub(super) fn over(game: &TestGame, world: &mut World) -> Option<Box<dyn FeatureEntry>> {
-    world.overlay = None;
-    let frames = world.dev_frames.as_ref()?;
+pub(super) fn over(
+    frames: &Arc<DevFrames>,
+    spatial: bool,
+) -> (Overlay, Option<Box<dyn FeatureEntry>>) {
     let mut made = Overlay {
         feed: None,
         frames: Arc::clone(frames),
         solid: Arc::default(),
     };
-    if !game.is_3d() {
-        world.overlay = Some(made);
-        return None;
+    if !spatial {
+        return (made, None);
     }
     let overlay = NavOverlay::new(OverlayStyle {
         // As wide as a hand, so that the ways of many can be told apart.
@@ -60,15 +60,14 @@ pub(super) fn over(game: &TestGame, world: &mut World) -> Option<Box<dyn Feature
     let feed = overlay.feed();
     feed.set_visible(false);
     made.feed = Some(feed);
-    world.overlay = Some(made);
-    Some(Box::new(overlay))
+    (made, Some(Box::new(overlay)))
 }
 
 impl Overlay {
     /// Begin a frame with what the tools want to see now. Returns whether the picture that they
     /// asked for can be taken of it, or has to wait for the ground to be on its way.
     pub(super) fn begin(&self, game: &mut TestGame) -> crate::Result<bool> {
-        let link = game.session.link();
+        let link = game.tools.link();
         let wanted = link.map_or_default(Connection::shows);
         let Some(feed) = &self.feed else {
             return Ok(true);
@@ -141,8 +140,14 @@ impl Overlay {
     }
 
     /// Show what is solid, and what holds and carries the bodies, each where this picture has it.
-    fn show_bodies(&self, game: &TestGame, source: SourceTick, alpha: f32, extent: [u32; 2]) {
-        let wanted = game.session.link().map_or_default(Connection::shows);
+    pub(super) fn show_bodies(
+        &self,
+        game: &TestGame,
+        source: SourceTick,
+        alpha: f32,
+        extent: [u32; 2],
+    ) {
+        let wanted = game.tools.link().map_or_default(Connection::shows);
         let mut painted = self.solid.lock().unwrap_or_else(PoisonError::into_inner);
         if !(wanted.physics || wanted.solid) {
             painted.clear();
@@ -155,10 +160,10 @@ impl Overlay {
             return;
         }
         let looks = game.screens.active().primary().looks.borrow();
-        let showing = game.standing(&page).showing(alpha, Some(&looks));
+        let showing = game.standing(&page).showing(alpha, Some(&looks.poses));
         let mut marks = Vec::new();
         let mut told = Vec::new();
-        let asked = self.frames.pictures.lock().expect("dev pictures").asked();
+        let asked = self.frames.pictures().asked();
         if wanted.physics && self.feed.is_some() {
             let seen = physics::Seen::of(game, &page, showing);
             if let Some(view) = game.screens.active().primary().view3d.filter(|_| asked) {
@@ -187,7 +192,7 @@ impl Overlay {
         if let Some(feed) = &self.feed {
             feed.set_marks(&marks);
         }
-        let mut pictures = self.frames.pictures.lock().expect("dev pictures");
+        let mut pictures = self.frames.pictures();
         for (name, told) in told {
             pictures.name(name, told);
         }
@@ -197,14 +202,5 @@ impl Overlay {
     #[cfg(thrum_ui)]
     pub(super) fn painted(&self) -> std::sync::MutexGuard<'_, solid::Shown> {
         self.solid.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl Source {
-    /// Show over this picture what the tools want to see of it.
-    pub(super) fn show_overlay(&self, source: SourceTick, alpha: f32, extent: [u32; 2]) {
-        if let Some(overlay) = &self.overlay {
-            overlay.show_bodies(&self.game.borrow_mut(), source, alpha, extent);
-        }
     }
 }

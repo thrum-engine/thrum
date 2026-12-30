@@ -3,17 +3,19 @@
 //! A trail keeps the points where its way bent and nothing between them, so a straight one costs
 //! two points however long it is. Its front is where the last picture had the spot, and its back
 //! end is cut at the exact moment that it is as old as the trail lasts.
-use std::{cell::RefCell, collections::VecDeque, panic::Location};
+pub(crate) mod argument;
+use super::{
+    line::{DrawnLineKind3d, Joint, Strokes},
+    settling::{Caller, Notices, Settling},
+};
+use std::collections::VecDeque;
 
 use glam::Vec3 as Point;
 
-use crate::{Color, Seconds, Spot3d, frame::particle::stream_id};
+use crate::{Color, Spot3d, frame::particle::stream_id};
 
 #[cfg(not(thrum_flat))]
 use super::roof;
-use super::{
-    Caller, Draw3d, Drawings, DrawnLineKind3d, Joint, Looks, Settling, drawings, finite, length,
-};
 
 /// The most points that the trails of a screen keep. The oldest gives way.
 const MOST: usize = 2048;
@@ -61,115 +63,6 @@ pub(super) struct Trails {
     asked: Vec<Asked>,
     all: Vec<Trail>,
     repeated: Vec<Caller>,
-}
-
-impl Draw3d<'_> {
-    /// Leave a ribbon behind a moving place for as long as this is asked in each picture. It fades
-    /// towards its end and glows with its colour, or lies on the ground with [`TrailDraw::flat`].
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// #[derive(Component)] struct Rocket;
-    /// fn trails(rockets: Query<Entity, With<Rocket>>, mut draw: Draw3d) {
-    ///     for rocket in &rockets {
-    ///         draw.trail(Spot3d::on(rocket, [0.0, 0.0, 0.4])).width(0.12).lasting(seconds(0.6));
-    ///     }
-    /// }
-    /// ```
-    #[track_caller]
-    pub fn trail(&mut self, at: impl Into<Spot3d>) -> TrailDraw<'_> {
-        let mut all = drawings(self.looks);
-        all.trails.asked.push(Asked {
-            spot: at.into(),
-            width: 0.05,
-            lasting: 0.3,
-            color: Color::WHITE,
-            flat: false,
-            key: 0,
-            caller: Location::caller(),
-        });
-        TrailDraw {
-            index: all.trails.asked.len() - 1,
-            looks: self.looks,
-        }
-    }
-}
-
-/// A trail asked for in this picture of a 3D scene.
-///
-/// ```
-/// use thrum::prelude::*;
-/// fn skid(mut draw: Draw3d, car: Entity) {
-///     for (key, x) in [(0, -0.7), (1, 0.7)] {
-///         draw.trail(Spot3d::on(car, [x, 0.0, 1.2])).flat().key(key).width(0.2)
-///             .color(Color::rgba(0.02, 0.02, 0.02, 0.8)).lasting(seconds(20));
-///     }
-/// }
-/// ```
-pub struct TrailDraw<'a> {
-    looks: &'a RefCell<Looks>,
-    index: usize,
-}
-
-#[expect(
-    clippy::return_self_not_must_use,
-    reason = "the trail is asked for already, and each call only refines it"
-)]
-impl TrailDraw<'_> {
-    fn edit(self, change: impl FnOnce(&mut Asked)) -> Self {
-        change(&mut drawings(self.looks).trails.asked[self.index]);
-        self
-    }
-
-    /// Its width in metres: 0.05 unless set.
-    ///
-    /// ```
-    /// fn wide(trail: thrum::TrailDraw) { trail.width(0.3); }
-    /// ```
-    pub fn width(self, width: f32) -> Self {
-        self.edit(|trail| trail.width = finite([width; 3])[0].max(0.0))
-    }
-
-    /// How long each part of it shows after the place has passed, 0.3 seconds unless set.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn long(trail: thrum::TrailDraw) { trail.lasting(seconds(2)); }
-    /// ```
-    pub fn lasting(self, time: Seconds) -> Self {
-        self.edit(|trail| trail.lasting = length(time))
-    }
-
-    /// Its colour, white unless set. How opaque the colour is counts too.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn fiery(trail: thrum::TrailDraw) { trail.color(Color::rgb(1.0, 0.5, 0.1)); }
-    /// ```
-    pub fn color(self, color: Color) -> Self {
-        self.edit(|trail| trail.color = color)
-    }
-
-    /// Lay it on the ground, lit as the ground is, in place of a glow that faces the camera: a skid
-    /// mark, a snail's track. Give it a spot at the foot of a wheel, and it follows the level within
-    /// half a metre over or under that.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// fn slime(trail: thrum::TrailDraw) { trail.flat().lasting(seconds(30)); }
-    /// ```
-    pub fn flat(self) -> Self {
-        self.edit(|trail| trail.flat = true)
-    }
-
-    /// Tell apart trails asked from one line of code on one entity, or on plain places.
-    ///
-    /// ```
-    /// fn wheel(trail: thrum::TrailDraw, wheel: u64) { trail.key(wheel); }
-    /// ```
-    pub fn key(self, key: u64) -> Self {
-        self.edit(|trail| trail.key = key)
-    }
 }
 
 impl Trail {
@@ -266,12 +159,16 @@ impl Trail {
     }
 }
 
-impl Drawings {
-    pub(super) fn settle_trails(&mut self, picture: &Settling<'_>) {
-        let mut trails = std::mem::take(&mut self.trails);
-        for asked in std::mem::take(&mut trails.asked) {
+impl Trails {
+    pub(super) fn draw(
+        &mut self,
+        picture: &Settling<'_>,
+        strokes: &mut Strokes<'_>,
+        notes: &mut Notices,
+    ) {
+        for asked in std::mem::take(&mut self.asked) {
             let Some(place) = picture.place(asked.spot) else {
-                self.lost("trail", asked.spot, asked.caller);
+                notes.lost("trail", asked.spot, asked.caller);
                 continue;
             };
             let id = trail_id(&asked, asked.spot.of(picture.showing));
@@ -286,20 +183,20 @@ impl Drawings {
             let up = place.turn.map_or(Point::Y, |turn| turn * Point::Y);
             #[cfg(not(thrum_flat))]
             let (at, up) = ground.unwrap_or((at, up));
-            let known = trails.all.iter_mut().find(|trail| trail.id == id);
+            let known = self.all.iter_mut().find(|trail| trail.id == id);
             let to = Passed {
                 at,
                 up,
                 time: picture.now,
             };
             let Some(trail) = known else {
-                trails.all.push(Trail::new(id, to, &asked));
+                self.all.push(Trail::new(id, to, &asked));
                 continue;
             };
             if trail.asked {
-                if !trails.repeated.contains(&asked.caller) {
-                    trails.repeated.push(asked.caller);
-                    self.notices.push(format!(
+                if !self.repeated.contains(&asked.caller) {
+                    self.repeated.push(asked.caller);
+                    notes.messages.push(format!(
                         "Draw3d::trail at {}:{}: one trail was asked for twice in this picture, and only the first ask counts. Give each trail of one call its own .key(..).",
                         asked.caller.file(),
                         asked.caller.line()
@@ -312,9 +209,9 @@ impl Drawings {
             trail.lasting = asked.lasting;
             trail.go_on(to);
         }
-        trails.settle(picture.now);
-        for trail in &trails.all {
-            self.add_ribbon(
+        self.settle(picture.now);
+        for trail in &self.all {
+            strokes.add_ribbon(
                 DrawnLineKind3d::Trail,
                 trail.joints(picture.now),
                 trail.width,
@@ -323,7 +220,6 @@ impl Drawings {
                 trail.caller,
             );
         }
-        self.trails = trails;
     }
 }
 

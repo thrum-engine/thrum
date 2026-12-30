@@ -29,6 +29,37 @@ mod laps {
     }
 }
 
+#[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
+#[test]
+fn refusal_before_or_after_a_commit_cannot_turn_a_replay_into_live_input() -> crate::Result {
+    for mismatch_after in [true, false] {
+        let mut original = laps::game().test()?;
+        original.start_recording()?;
+        original.step_ticks(2)?;
+        let mut recorded = original.finish_recording().unwrap();
+        if mismatch_after {
+            recorded.0.ticks[0].digest ^= 1;
+        } else {
+            recorded.0.ticks[0].tick += 1;
+        }
+        let mut replay = laps::game().open_recording(recorded)?;
+        let error = replay.replay_commit().unwrap_err().to_string();
+        let tick = u64::from(mismatch_after);
+        assert_eq!(replay.committed_tick(), tick);
+        assert!(
+            replay.replay_commit().is_err(),
+            "clock lost replay refusal after {error}"
+        );
+        assert!(
+            replay.dev_step(1).is_err(),
+            "tool took live input after {error}"
+        );
+        assert_eq!(replay.committed_tick(), tick);
+        assert!(!replay.session.replay_finished());
+    }
+    Ok(())
+}
+
 #[cfg(all(thrum_play, target_os = "macos"))]
 #[test]
 fn a_recording_cut_off_in_its_last_outcome_replays_the_input_once() {
@@ -214,4 +245,50 @@ fn a_recorded_scene_is_found_by_the_name_the_game_writes() -> crate::Result {
         .read_scene(&input.name, &input.bytes)?;
     assert_eq!(restored.id(), std::any::TypeId::of::<Opening>());
     Ok(())
+}
+
+mod model_command {
+    use crate::{RulesModule, prelude::*};
+
+    #[derive(Command)]
+    struct Pick<T: Data>(T);
+
+    fn choose(mut commands: Commands<'_, Pick<ModelAsset>>) {
+        let _ = commands.read().count();
+    }
+
+    fn museum() -> Game {
+        Game::new("Museum")
+            .add(RulesModule::declared(
+                module_path!(),
+                "crate::game::recording::tests::model_command",
+                Some("museum"),
+                None,
+                (None, None, "thrum", None),
+            ))
+            .scene(|scene: &mut Scene| scene.rules(choose))
+    }
+
+    #[test]
+    fn a_model_inside_a_command_keeps_its_original_recording_name() -> Result {
+        const OLD: &str = "thrum::frame::model::asset::ModelAsset";
+        const MOVED: &str = "thrum::frame::model::asset::geometry::ModelAsset";
+        const CRATE: ModelAsset = ModelAsset::new("props/crate", [-0.5; 3], [0.5; 3]);
+        let mut game = museum().test()?;
+        game.start_recording()?;
+        assert_eq!(game.send(Pick(CRATE)), Delivery::Queued);
+        game.step()?;
+        let run = game.finish_recording().unwrap();
+        let text = serde_json::to_string(&run.0).unwrap();
+        let old = text.replace(MOVED, OLD);
+        assert_eq!(old.matches(OLD).count(), 1);
+        for spelling in [OLD, MOVED] {
+            let bytes = old.replace(OLD, spelling);
+            let replay = museum().play_run(crate::Recording::from_bytes(bytes.as_bytes())?)?;
+            assert_eq!(replay.committed_tick(), 1);
+            assert_eq!(replay.digest(), game.digest());
+        }
+        assert_eq!(text, old);
+        Ok(())
+    }
 }

@@ -1,16 +1,21 @@
 //! The bounded input admitted to a tick and retained for its replay.
+use crate::input::frame::OfferedFrame;
+#[cfg(feature = "dev")]
+mod edit;
 use crate::player::{RosterChange, SEAT_COUNT};
-#[derive(Default)]
+#[cfg(feature = "dev")]
+pub(crate) use edit::WorldEdit;
+
 pub(crate) struct TickInputs {
     pub(crate) settings: Vec<crate::data::value::ValueRef>,
     #[cfg(feature = "dev")]
-    pub(crate) edit: Option<crate::runtime::WorldEdit>,
+    pub(crate) edit: Option<WorldEdit>,
     #[cfg(feature = "dev")]
-    pub(crate) recorded_edit: Option<crate::game::recording::DevEdit>,
+    pub(crate) recorded_edit: Option<crate::input::orders::DevEdit>,
     #[cfg(feature = "dev")]
     pub(crate) time_step: bool,
     /// Pause requests in the order admitted, each applied to the record as it stands.
-    pub(crate) pause: Vec<crate::runtime::PauseRequest>,
+    pub(crate) pause: Vec<crate::input::orders::PauseRequest>,
     pub(crate) scene: Option<crate::data::value::ValueRef>,
     pub(crate) restore: Option<crate::input::orders::RestorePiece>,
     pub(crate) cancel_restore: bool,
@@ -21,7 +26,41 @@ pub(crate) struct TickInputs {
     pub(crate) commands: Vec<crate::input::command::Message>,
     pub(crate) replies: Vec<crate::input::offer::Reply>,
     pub(crate) roster: Vec<RosterChange>,
-    pub(crate) frames: Box<[crate::input::frame::OfferedFrame; SEAT_COUNT]>,
+    pub(crate) frames: Box<[OfferedFrame; SEAT_COUNT]>,
+}
+
+impl Default for TickInputs {
+    fn default() -> Self {
+        Self::from_frames(Box::new([OfferedFrame::Neutral; SEAT_COUNT]))
+    }
+}
+
+/// A fresh sampled frame has no outstanding requests. Prediction and
+/// authority must start from the same empty set before applying orders.
+impl TickInputs {
+    pub(crate) fn from_frames(frames: Box<[OfferedFrame; SEAT_COUNT]>) -> Self {
+        Self {
+            frames,
+            settings: Vec::new(),
+            #[cfg(feature = "dev")]
+            edit: None,
+            #[cfg(feature = "dev")]
+            recorded_edit: None,
+            #[cfg(feature = "dev")]
+            time_step: false,
+            pause: Vec::new(),
+            scene: None,
+            restore: None,
+            cancel_restore: false,
+            #[cfg(feature = "multiplayer")]
+            lobby_continue: false,
+            #[cfg(feature = "multiplayer")]
+            profile: crate::input::profile::Input::default(),
+            commands: Vec::new(),
+            replies: Vec::new(),
+            roster: Vec::new(),
+        }
+    }
 }
 
 pub(crate) struct AdmittedInput<'a>(&'a TickInputs);
@@ -94,25 +133,46 @@ impl Clone for TickInputs {
     }
 
     fn clone_from(&mut self, source: &Self) {
-        self.pause.clone_from(&source.pause);
-        self.settings.clone_from(&source.settings);
+        let Self {
+            frames,
+            settings,
+            #[cfg(feature = "dev")]
+            edit,
+            #[cfg(feature = "dev")]
+            recorded_edit,
+            #[cfg(feature = "dev")]
+            time_step,
+            pause,
+            scene,
+            restore,
+            cancel_restore,
+            #[cfg(feature = "multiplayer")]
+            lobby_continue,
+            #[cfg(feature = "multiplayer")]
+            profile,
+            commands,
+            replies,
+            roster,
+        } = source;
+        self.pause.clone_from(pause);
+        self.settings.clone_from(settings);
         #[cfg(feature = "dev")]
         {
-            self.edit.clone_from(&source.edit);
-            self.recorded_edit.clone_from(&source.recorded_edit);
-            self.time_step = source.time_step;
+            self.edit.clone_from(edit);
+            self.recorded_edit.clone_from(recorded_edit);
+            self.time_step = *time_step;
         }
-        self.scene.clone_from(&source.scene);
-        self.restore.clone_from(&source.restore);
-        self.cancel_restore = source.cancel_restore;
+        self.scene.clone_from(scene);
+        self.restore.clone_from(restore);
+        self.cancel_restore = *cancel_restore;
         #[cfg(feature = "multiplayer")]
         {
-            self.lobby_continue = source.lobby_continue;
-            self.profile.clone_from(&source.profile);
+            self.lobby_continue = *lobby_continue;
+            self.profile.clone_from(profile);
         }
-        self.commands.clone_from(&source.commands);
-        self.replies.clone_from(&source.replies);
-        self.roster.clone_from(&source.roster);
-        self.frames.copy_from_slice(source.frames.as_slice());
+        self.commands.clone_from(commands);
+        self.replies.clone_from(replies);
+        self.roster.clone_from(roster);
+        self.frames.copy_from_slice(frames.as_slice());
     }
 }

@@ -67,7 +67,7 @@ fn a_controller_hit_is_not_sounded_again_when_the_world_catches_up() -> Result {
 }
 
 fn hit_across_modes(cost: Seconds, following: Seconds) -> Result {
-    use crate::game::multiplayer::ahead::Cost;
+    use crate::game::multiplayer::guesses::Cost;
     let mut table = TestMatch::setup(|| fixture_game(game()))
         .tick_cost(cost)
         .start_match()?;

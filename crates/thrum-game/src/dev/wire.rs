@@ -10,7 +10,7 @@ use serde_json::json;
 use thrum_link::Link;
 
 use super::SeatAction;
-use crate::game::{Hand, Hands};
+use crate::game::observation::hands::{Hand, Hands};
 
 pub(crate) use thrum_link::VERSION;
 

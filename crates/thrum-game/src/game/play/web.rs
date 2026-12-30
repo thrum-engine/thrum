@@ -9,9 +9,11 @@ use thrum_render::products::CookedSource;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::HtmlCanvasElement;
 
-use super::{Game, hosted::LiveHost};
+use super::{Game, hosted::live::LiveHost};
 use crate::{Error, Result};
 
+#[cfg(all(thrum_ui, feature = "multiplayer"))]
+pub(super) mod clipboard;
 #[cfg(thrum_ui)]
 mod reader;
 
@@ -191,7 +193,7 @@ pub(super) fn launch(game: Game) -> Result {
             if let Some(browser) = bindings {
                 use crate::save::file::KeptFile;
                 game.use_bindings(KeptFile::browser(
-                    super::super::bindings::SLOT,
+                    crate::game::host::bindings::SLOT,
                     browser.clone(),
                 ));
                 game.use_settings(KeptFile::browser(crate::settings::SLOT, browser))
@@ -315,7 +317,7 @@ fn join_tools(
     live: bool,
     paused: bool,
 ) -> std::result::Result<(), JsValue> {
-    if game.session.record().playback.is_some() || game.session.record().replay_finished {
+    if game.session.replaying() || game.session.replay_finished() {
         #[cfg(thrum_ui)]
         if paused {
             game.park_trace(super::super::assets::Assets::load(module).map_err(js)?);
@@ -325,7 +327,7 @@ fn join_tools(
     } else if !live {
         game.retain_inputs().map_err(js)?;
     }
-    if paused && !game.session.record().replay_finished {
+    if paused && !game.session.replay_finished() {
         let brought = game.session.world().state().paused();
         // The page before was held, and its pause came along, unless it is the player's own.
         if !brought
@@ -342,8 +344,7 @@ fn join_tools(
             game.step().map_err(js)?;
         }
     }
-    game.session
-        .set_link(Some(Box::new(crate::dev::Connection::browser())));
+    game.set_link(Some(Box::new(crate::dev::Connection::browser())));
     Ok(())
 }
 
@@ -536,8 +537,6 @@ fn publish(window: &web_sys::Window, canvas: &HtmlCanvasElement, page: PageGame<
             .borrow()
             .game
             .input()
-            .lock()
-            .expect("proof input")
             .push(super::hosted::DeviceEvent::Rewind(ticks as usize));
     });
     set(&api, "rewind", &rewind.into_js_value());
@@ -902,37 +901,6 @@ impl super::hosted::PadRoute for WebPad {
         set(&effect, "weakMagnitude", &JsValue::from(pulse.strength));
         let _played = play.call2(&actuator, &"dual-rumble".into(), &effect);
     }
-}
-
-/// Write text to the browser's clipboard through `navigator.clipboard.writeText`.
-#[cfg(all(thrum_ui, feature = "multiplayer"))]
-pub(super) fn copy_text(text: &str, result: Rc<std::cell::Cell<Option<bool>>>) {
-    use wasm_bindgen::JsCast as _;
-    let write = || -> Option<js_sys::Promise> {
-        let window = web_sys::window()?;
-        let clipboard = Reflect::get(
-            &Reflect::get(&window, &"navigator".into()).ok()?,
-            &"clipboard".into(),
-        )
-        .ok()?;
-        let write = Reflect::get(&clipboard, &"writeText".into())
-            .ok()?
-            .dyn_into::<js_sys::Function>()
-            .ok()?;
-        write
-            .call1(&clipboard, &JsValue::from_str(text))
-            .ok()?
-            .dyn_into::<js_sys::Promise>()
-            .ok()
-    };
-    let Some(promise) = write() else {
-        result.set(Some(false));
-        return;
-    };
-    wasm_bindgen_futures::spawn_local(async move {
-        let written = wasm_bindgen_futures::JsFuture::from(promise).await.is_ok();
-        result.set(Some(written));
-    });
 }
 
 /// An invite link opens the game's page with the code as its fragment. A reload keeps

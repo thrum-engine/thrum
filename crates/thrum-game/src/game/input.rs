@@ -1,7 +1,7 @@
+//! Test controls and sampled input, independent of how each seat reads its device.
 use crate::{
-    Action, Actions, Aim, Angle, Axis, Button, Heading, Num, Player, Players, Pull, Stick,
-    TestGame, Vec2,
-    frame::{aim::LiveLook, input as frame_input},
+    Action, Actions, Aim, Angle, Axis, Button, Heading, Num, Player, Players, Pull, Stick, Vec2,
+    input::device::DeviceSource,
     input::frame::{Maps, OfferedFrame},
     player::{Roster, SEAT_COUNT},
     vec2,
@@ -52,7 +52,7 @@ impl Sampler {
     }
 
     /// Sample one player's devices.
-    pub(super) fn poll_devices(&mut self, player: Player, input: &frame_input::ScreenInput) {
+    pub(super) fn poll_devices(&mut self, player: Player, input: &dyn DeviceSource) {
         self.maps.poll_devices(player, input, &self.controls);
     }
 
@@ -70,16 +70,11 @@ impl Sampler {
     pub(super) fn dev_control(
         &mut self,
         player: Player,
-        action: &crate::dev::SeatAction,
-        sampled: Option<&frame_input::ScreenInput>,
+        action: &crate::ids::action::SeatAction,
+        sampled: Option<&dyn DeviceSource>,
     ) -> crate::Result {
         self.maps
-            .dev_control(
-                player,
-                action,
-                &action.edit,
-                sampled.map(|screen| -> &dyn crate::input::device::DeviceSource { screen }),
-            )
+            .dev_control(player, action, &action.edit, sampled)
             .map(drop)
     }
 
@@ -89,7 +84,7 @@ impl Sampler {
     pub(super) fn work_control(
         &mut self,
         player: Player,
-        action: &crate::dev::SeatAction,
+        action: &crate::ids::action::SeatAction,
     ) -> crate::Result {
         for maps in [&mut self.maps, &mut self.controls] {
             maps.dev_control(player, action, &action.edit, None)?;
@@ -100,15 +95,15 @@ impl Sampler {
     #[cfg(feature = "dev")]
     pub(super) fn neutralize_dev_control(
         &mut self,
-        hold: &crate::dev::LinkedAction,
-        sampled: Option<&frame_input::ScreenInput>,
+        hold: &crate::input::linked::LinkedAction,
+        sampled: Option<&dyn DeviceSource>,
     ) -> crate::Result {
         self.maps
             .dev_control(
                 hold.player,
                 &hold.action,
-                &crate::dev::ActionEdit::Release,
-                sampled.map(|screen| -> &dyn crate::input::device::DeviceSource { screen }),
+                &crate::ids::action::ActionEdit::Release,
+                sampled,
             )
             .map(drop)
     }
@@ -117,11 +112,11 @@ impl Sampler {
     pub(super) fn validate_dev_control(
         &self,
         player: Player,
-        action: &crate::dev::SeatAction,
+        action: &crate::ids::action::SeatAction,
     ) -> crate::Result<(
         &'static str,
         Option<crate::InputContext>,
-        crate::dev::ActionEdit,
+        crate::ids::action::ActionEdit,
     )> {
         self.maps
             .clone()
@@ -129,9 +124,9 @@ impl Sampler {
     }
 
     /// Where the test's own controls steered a player's look, if they did.
-    fn steered(&self, player: Player, look: &LiveLook) -> Option<Aim> {
+    pub(super) fn steered(&self, player: Player, map: &str, field: &str) -> Option<Aim> {
         self.controls
-            .look(player, look.map, look.field)
+            .look(player, map, field)
             .filter(|aim| *aim != Aim::default())
     }
 
@@ -153,301 +148,6 @@ impl Sampler {
     }
 }
 
-impl TestGame {
-    /// Sample the devices of everybody who plays at this machine, which is in no match.
-    pub(super) fn poll_devices(&mut self) {
-        let first = self.first_here();
-        let input = &self.screens.active().primary().input;
-        if input.speaks() {
-            self.session
-                .controls_mut()
-                .sampler
-                .poll_devices(first, input);
-        }
-        for friend in &input.friends {
-            if friend.input.speaks() {
-                self.session
-                    .controls_mut()
-                    .sampler
-                    .poll_devices(friend.player, &friend.input);
-            }
-        }
-    }
-
-    #[cfg_attr(
-        not(feature = "multiplayer"),
-        expect(
-            clippy::unused_self,
-            reason = "only a match must refuse locally authored paused gameplay input"
-        )
-    )]
-    fn accepts_match_action(&self) -> bool {
-        #[cfg(feature = "multiplayer")]
-        if self.session.network().match_screen.is_some() {
-            return !self.session.world().state().paused();
-        }
-        true
-    }
-
-    fn local_controls(&mut self) -> TestPlayer<'_> {
-        #[cfg(feature = "multiplayer")]
-        if self.session.network().match_screen.is_some() {
-            return match self.my_player() {
-                Ok(player) => self.player(player),
-                Err(_) => TestPlayer {
-                    sampler: None,
-                    player: Player::FIRST,
-                },
-            };
-        }
-        self.player(self.first_here())
-    }
-
-    /// Whether recorded hands move this game's players, whatever this machine's devices do.
-    pub(crate) fn is_playing_back(&self) -> bool {
-        #[cfg(feature = "dev")]
-        if self.is_carrying() {
-            return true;
-        }
-        self.session.record().playback.is_some()
-    }
-
-    /// Where this screen's player looks now, ahead of the tick that will admit it. A camera reads
-    /// it to turn in the picture the hand moves in.
-    ///
-    /// The mouse, stick or finger turns it, unless a test or a linked tool steers the action. A
-    /// replay, whose screen has no device, shows the look its last tick admitted.
-    pub(crate) fn live_look(&self, look: &LiveLook) -> Aim {
-        #[cfg(feature = "multiplayer")]
-        let player = self.my_player().ok();
-        #[cfg(not(feature = "multiplayer"))]
-        let player = Some(
-            self.screens
-                .active()
-                .primary()
-                .player
-                .unwrap_or(Player::FIRST),
-        );
-        let on_device = || look.on_device(&self.screens.active().primary().input);
-        let Some(player) = player else {
-            return on_device();
-        };
-        #[cfg(feature = "dev")]
-        let linked = self.linked_look(player, look.map, look.field);
-        #[cfg(not(feature = "dev"))]
-        let linked: Option<Aim> = None;
-        linked
-            .or_else(|| self.session.controls().sampler.steered(player, look))
-            .or_else(|| {
-                (!self.screens.active().primary().input.speaks() || self.is_playing_back())
-                    .then(|| {
-                        self.session
-                            .world()
-                            .state()
-                            .players
-                            .input
-                            .look(player, look.map, look.field)
-                    })
-                    .flatten()
-            })
-            .unwrap_or_else(on_device)
-            .within(look.limits)
-    }
-
-    #[cfg(not(thrum_flat))]
-    pub(super) fn project_looks(&mut self, viewer: usize) {
-        let mut turns = std::mem::take(&mut self.screens.active_mut().viewers_mut()[viewer].turns);
-        turns.clear();
-        #[cfg(feature = "multiplayer")]
-        let player = self.my_player().ok();
-        #[cfg(not(feature = "multiplayer"))]
-        let player = Some(
-            self.screens
-                .active()
-                .primary()
-                .player
-                .unwrap_or(Player::FIRST),
-        );
-        let player = if viewer == 0 {
-            player
-        } else {
-            self.screens.active().viewers()[viewer].player
-        };
-        if let Some(player) = player {
-            let maps = &self.session.world().state().players.input;
-            let controls = &self.session.controls().sampler.controls;
-            let replay = self.is_playing_back();
-            for map in maps.actions() {
-                for field in map.fields {
-                    let current = maps.look(player, map.name, field.name);
-                    let steered = controls
-                        .look(player, map.name, field.name)
-                        .filter(|aim| *aim != Aim::default());
-                    #[cfg(feature = "dev")]
-                    let linked = self.linked_look(player, map.name, field.name);
-                    #[cfg(not(feature = "dev"))]
-                    let linked = None;
-                    let chosen = linked.or(steered);
-                    if chosen.is_some() || current.is_some() {
-                        turns.push(frame_input::ViewTurn {
-                            map: map.name,
-                            field: field.name,
-                            chosen,
-                            current,
-                            replay,
-                        });
-                    }
-                }
-            }
-        }
-        self.screens.active_mut().viewers_mut()[viewer].turns = turns;
-    }
-}
-
-impl TestGame {
-    /// Supply input for one current or joining player. Input for a departed player is ignored.
-    ///
-    /// ```
-    /// # use thrum::prelude::*;
-    /// # #[derive(Actions)] struct Controls {
-    /// #     #[bind(Key::Space)] jump: Button,
-    /// #     #[bind(Keys::A_D)] move_x: Axis,
-    /// # }
-    /// # fn read(_: Inputs<'_, Controls>) {}
-    /// # let mut game = Game::new("Arena").scene(|scene: &mut Scene| scene.rules(read)).test().unwrap();
-    /// let mut peer = game.player(Player::FIRST);
-    /// peer.press(Controls::JUMP);
-    /// ```
-    pub fn player(&mut self, player: Player) -> TestPlayer<'_> {
-        let current = if self.session.controls().inputs.roster.is_empty() {
-            self.session
-                .world()
-                .state()
-                .players
-                .roster
-                .get(player)
-                .is_some()
-        } else {
-            self.input_roster().get(player).is_some()
-        };
-        TestPlayer {
-            sampler: current.then_some(&mut self.session.controls_mut().sampler),
-            player,
-        }
-    }
-
-    /// Hold the first player's button until released.
-    ///
-    /// ```
-    /// # use thrum::prelude::*;
-    /// # #[derive(Actions)] struct Controls {
-    /// #     #[bind(Key::Space)] jump: Button,
-    /// #     #[bind(Keys::A_D)] move_x: Axis,
-    /// # }
-    /// # fn read(_: Inputs<'_, Controls>) {}
-    /// # let mut game = Game::new("Arena").scene(|scene: &mut Scene| scene.rules(read)).test().unwrap();
-    /// game.hold(Controls::JUMP);
-    /// ```
-    pub fn hold<A: Actions>(&mut self, action: Action<A, Button>) {
-        if self.accepts_match_action() {
-            self.local_controls().hold(action);
-        }
-    }
-
-    /// Release the first player's button.
-    ///
-    /// ```
-    /// # use thrum::prelude::*;
-    /// # #[derive(Actions)] struct Controls {
-    /// #     #[bind(Key::Space)] jump: Button,
-    /// #     #[bind(Keys::A_D)] move_x: Axis,
-    /// # }
-    /// # fn read(_: Inputs<'_, Controls>) {}
-    /// # let mut game = Game::new("Arena").scene(|scene: &mut Scene| scene.rules(read)).test().unwrap();
-    /// game.release(Controls::JUMP);
-    /// ```
-    pub fn release<A: Actions>(&mut self, action: Action<A, Button>) {
-        self.local_controls().release(action);
-    }
-
-    /// Press the first player's button for the next tick.
-    ///
-    /// ```
-    /// # use thrum::prelude::*;
-    /// # #[derive(Actions)] struct Controls {
-    /// #     #[bind(Key::Space)] jump: Button,
-    /// #     #[bind(Keys::A_D)] move_x: Axis,
-    /// # }
-    /// # fn read(_: Inputs<'_, Controls>) {}
-    /// # let mut game = Game::new("Arena").scene(|scene: &mut Scene| scene.rules(read)).test().unwrap();
-    /// game.press(Controls::JUMP);
-    /// ```
-    pub fn press<A: Actions>(&mut self, action: Action<A, Button>) {
-        if self.accepts_match_action() {
-            self.local_controls().press(action);
-        }
-    }
-
-    /// Supply the first player's direction, axis, heading or aim.
-    ///
-    /// An axis takes a number. A stick takes a `Stick` such as `Stick::RIGHT`, a `Vec2` or an
-    /// `(x, y)` pair. A heading takes a `Heading` or an `Angle`. An aim takes an `Aim` or a
-    /// `(yaw, pitch)` pair of angles, and stops at its pitch limits.
-    ///
-    /// ```
-    /// # use thrum::prelude::*;
-    /// # #[derive(Actions)] struct Controls {
-    /// #     #[bind(Key::Space)] jump: Button,
-    /// #     #[bind(Keys::A_D)] move_x: Axis,
-    /// # }
-    /// # fn read(_: Inputs<'_, Controls>) {}
-    /// # let mut game = Game::new("Arena").scene(|scene: &mut Scene| scene.rules(read)).test().unwrap();
-    /// game.steer(Controls::MOVE_X, 1);
-    /// ```
-    ///
-    /// ```
-    /// # use thrum::prelude::*;
-    /// # #[derive(Actions)] struct Pilot {
-    /// #     #[bind(Keys::WASD)] walk: Stick,
-    /// # }
-    /// # fn read(_: Inputs<'_, Pilot>) {}
-    /// # let mut game = Game::new("Arena").scene(|scene: &mut Scene| scene.rules(read)).test().unwrap();
-    /// game.steer(Pilot::WALK, Stick::RIGHT);
-    /// game.steer(Pilot::WALK, vec2(0, 1));
-    /// ```
-    ///
-    /// ```
-    /// # use thrum::prelude::*;
-    /// # #[derive(Actions)] struct Walk {
-    /// #     #[bind(Mouse::look())] look: Aim,
-    /// # }
-    /// # fn read(_: Inputs<'_, Walk>) {}
-    /// # let mut game = Game::new("Arena").scene(|scene: &mut Scene| scene.rules(read)).test().unwrap();
-    /// game.steer(Walk::LOOK, (Angle::degrees(90), Angle::degrees(-20)));
-    /// ```
-    pub fn steer<A: Actions, T: Steering<V>, V>(&mut self, action: Action<A, T>, value: V) {
-        if self.accepts_match_action() {
-            self.local_controls().steer(action, value);
-        }
-    }
-
-    /// Lose a number of consecutive frames from the first player.
-    ///
-    /// ```
-    /// # use thrum::prelude::*;
-    /// # #[derive(Actions)] struct Controls {
-    /// #     #[bind(Key::Space)] jump: Button,
-    /// #     #[bind(Keys::A_D)] move_x: Axis,
-    /// # }
-    /// # fn read(_: Inputs<'_, Controls>) {}
-    /// # let mut game = Game::new("Arena").scene(|scene: &mut Scene| scene.rules(read)).test().unwrap();
-    /// game.stall_input(2);
-    /// ```
-    pub fn stall_input(&mut self, ticks: u64) {
-        self.local_controls().stall_input(ticks);
-    }
-}
-
 /// Input controls for one player in the headless harness.
 ///
 /// ```
@@ -466,13 +166,15 @@ pub struct TestPlayer<'a> {
     player: Player,
 }
 
+impl<'a> TestPlayer<'a> {
+    pub(super) fn new(sampler: Option<&'a mut Sampler>, player: Player) -> Self {
+        Self { sampler, player }
+    }
+}
 impl TestPlayer<'_> {
     #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
     pub(super) fn for_bot(sampler: &mut Sampler, player: Player) -> TestPlayer<'_> {
-        TestPlayer {
-            sampler: Some(sampler),
-            player,
-        }
+        TestPlayer::new(Some(sampler), player)
     }
     /// Edit one field of this player's sample, and the same field of the test's own controls,
     /// which a screen's devices are added to when the screen is sampled.

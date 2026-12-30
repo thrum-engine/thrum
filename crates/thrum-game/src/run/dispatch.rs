@@ -18,8 +18,9 @@ use crate::{
 
 use super::bindings::BoundSlot;
 use crate::definition::{
+    callbacks::Duration,
     program::{Program, SpawnAt, Step},
-    scene::{Duration, Landing},
+    scene::Landing,
 };
 impl Program {
     pub(crate) fn prepare_manual<O>(
@@ -125,7 +126,7 @@ impl Program {
             phase_time: call.candidate.state.stage.phase_clock.time(self.rate()),
         };
         let entities = Arc::clone(&call.candidate.entities);
-        let mut scratch = call.candidate.execution.changes.take().unwrap_or_default();
+        let mut scratch = call.candidate.execution.take_changes();
         scratch.reset();
         let run = if invocation.signature.random_parameter().is_none() {
             0
@@ -215,7 +216,7 @@ impl Program {
             Err(error) => Err(error.failed(at)),
         })();
         scratch.return_prefab_buffers();
-        call.candidate.execution.changes = Some(scratch);
+        call.candidate.execution.return_changes(scratch);
         result
     }
 
@@ -427,12 +428,15 @@ impl Program {
         call.candidate.heard_a_hand();
         let mut answers = false;
         for condition in &rule.conditions {
-            let (holds, heard) = if let Some(value) = call.candidate.execution.saved(condition) {
+            // Conditions shared by a group have one decision, even if an earlier rule
+            // changes a resource that decision read.
+            let key = Arc::as_ptr(condition).addr();
+            let (holds, heard) = if let Some(value) = call.candidate.execution.saved(key) {
                 value
             } else {
                 let holds = self.invoke(&condition.invocation, stage, call)?;
                 let decision = (holds, call.candidate.heard_a_hand());
-                call.candidate.execution.remember(condition, decision);
+                call.candidate.execution.remember(key, decision);
                 decision
             };
             answers |= heard;
@@ -547,7 +551,12 @@ impl Program {
                     candidate.state.resources.install(resource.as_ref(), true);
                 }
                 let state = &mut candidate.state;
-                crate::weather::enter(state, self.rate(), candidate.restored.is_some());
+                crate::weather::enter(
+                    &mut state.resources,
+                    &mut state.environment.air,
+                    self.rate(),
+                    candidate.restored.is_some(),
+                );
                 for player in crate::Players(&state.players.roster).iter() {
                     let entry = state
                         .players
@@ -587,13 +596,18 @@ impl Program {
         if let WorldEdit::Resource(value, _) = edit {
             let state = &mut call.candidate.state;
             state.resources.update(value.as_ref())?;
-            crate::weather::enter(state, self.rate(), false);
+            crate::weather::enter(
+                &mut state.resources,
+                &mut state.environment.air,
+                self.rate(),
+                false,
+            );
             return Ok(());
         }
         let world = call.world.read();
         call.candidate.list_entities(&world);
         let entities = Arc::clone(&call.candidate.entities);
-        let mut changes = call.candidate.execution.changes.take().unwrap_or_default();
+        let mut changes = call.candidate.execution.take_changes();
         changes.reset();
         changes.prepare_player_edits(call.candidate, &entities, world.capacity());
         let result = (|| {
@@ -620,7 +634,7 @@ impl Program {
             );
         }
         changes.return_prefab_buffers();
-        call.candidate.execution.changes = Some(changes);
+        call.candidate.execution.return_changes(changes);
         result
     }
 
@@ -636,7 +650,7 @@ impl Program {
                 .ok_or_else(|| {
                     Error::invalid(&piece.name, "save type has no registered capture")
                 })?;
-            let payload = crate::run::restore::Assembly::admit(
+            let payload = crate::run::assembly::Assembly::admit(
                 &mut call.candidate.state.restoring,
                 piece,
                 *decoder,
@@ -718,7 +732,7 @@ impl Program {
                     })
                 }));
             let entities = Arc::clone(&call.candidate.entities);
-            let mut scratch = call.candidate.execution.changes.take().unwrap_or_default();
+            let mut scratch = call.candidate.execution.take_changes();
             scratch.reset();
             let result = self.apply_player_edits(call, &entities, &mut scratch, "admit the roster");
             scratch.release_directory();
@@ -732,7 +746,7 @@ impl Program {
                 );
             }
             scratch.return_prefab_buffers();
-            call.candidate.execution.changes = Some(scratch);
+            call.candidate.execution.return_changes(scratch);
             result?;
         }
         #[cfg(feature = "multiplayer")]

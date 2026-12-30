@@ -12,9 +12,8 @@ use std::{
 
 use serde_json::Value;
 use thrum_core::profile::Digest;
-use thrum_playtest::explore::Spot;
+use thrum_playtest::explore::{Hands, Spot};
 
-use super::player::Known;
 use crate::{Entity, Player, Transform2d, Transform3d, game::TestGame, runtime::collect_entities};
 
 /// The longest text that is a word's value and not a name made for one thing.
@@ -163,6 +162,39 @@ impl Reading {
                 (before.map(|before| before.whole) != Some(word.whole)).then_some((word, before))
             })
             .collect()
+    }
+}
+
+/// What every pair of hands knows of the game.
+#[derive(Clone)]
+pub(super) struct Known {
+    pub(super) controls: Vec<Hands>,
+    pub(super) body: Body,
+    /// Words that change by themselves or all the time, and so say nothing of where a play stands.
+    pub(super) idle: BTreeSet<u64>,
+    /// Things that stay where they are and are few, such as keys: what kind, and where each is.
+    pub(super) things: Vec<(Kind, Vec<[f32; 3]>)>,
+    /// How wide a cell of the level is, and how tall the player.
+    pub(super) cell: f32,
+    pub(super) height: f32,
+    /// What the player is, in words. None for a game where nobody could be found.
+    pub(super) player: Option<String>,
+    /// Whether the screen reads the pointer.
+    pub(super) screen: bool,
+}
+
+impl Default for Known {
+    fn default() -> Self {
+        Self {
+            controls: Vec::new(),
+            body: Body::Character,
+            idle: BTreeSet::new(),
+            things: Vec::new(),
+            cell: 1.0,
+            height: 1.0,
+            player: None,
+            screen: false,
+        }
     }
 }
 

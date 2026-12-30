@@ -9,11 +9,48 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use super::{Changes, Entity, FamilyEdit, Reparent, TransformChange};
+use crate::{Entity, Part, prefab::Pose};
 use crate::{
     data::Stored,
     transform::{Transform, Transform2d, Transform3d, preserve},
 };
+
+#[derive(Clone, Copy)]
+pub(super) enum Reparent {
+    World,
+    Local,
+    At(Pose),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum TransformChange {
+    Two(Option<Stored<Transform2d>>),
+    Three(Option<Stored<Transform3d>>),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum FamilyEdit {
+    SetTransform(Entity, TransformChange),
+    Move(Entity, Option<Entity>, Reparent, Option<Part>),
+    Disable(Entity, bool),
+    Retire(Entity),
+}
+
+/// The rule may look up a pose in its own pending spawns. It does not
+/// need to borrow the rest of the queue or any live world to do so.
+pub(super) struct Source<'a, B> {
+    pub(super) spawns: &'a [(Entity, B)],
+    pub(super) moves: Option<&'a [FamilyEdit]>,
+}
+pub(super) fn index<B>(spawns: &[(Entity, B)], entity: Entity) -> Option<usize> {
+    spawns.binary_search_by_key(&entity, |birth| birth.0).ok()
+}
+
+impl<B> Source<'_, B> {
+    fn birth_index(&self, entity: Entity) -> Option<usize> {
+        index(self.spawns, entity)
+    }
+}
 
 /// What a rule has learned of the places of its own spawns.
 #[derive(Default)]
@@ -73,18 +110,18 @@ impl<T: Transform> Births<T> {
     /// The place in the world of something this rule spawned, or of anything older as `before` gives it.
     pub(super) fn world(
         &mut self,
-        changes: &Changes,
+        changes: &Source<'_, impl Sized>,
         entity: Entity,
         before: &dyn Fn(Entity) -> T,
+        own: impl Fn(usize) -> Option<T>,
     ) -> T {
         let Some(birth) = changes.birth_index(entity) else {
             return before(entity);
         };
-        let own = |birth: usize| changes.spawns[birth].1.get::<T>(&changes.staging);
-        if !changes.has_moves {
+        let Some(moves) = changes.moves else {
             // Nothing is attached yet, and what the rule sets goes straight into the spawn.
             return own(birth).unwrap_or(T::ORIGIN);
-        }
+        };
         for birth in self.rows.len()..changes.spawns.len() {
             self.rows.push(Birth {
                 own: own(birth),
@@ -93,14 +130,19 @@ impl<T: Transform> Births<T> {
                 place: None,
             });
         }
-        while let Some(&edit) = changes.family_edits.get(self.taken) {
+        while let Some(&edit) = moves.get(self.taken) {
             self.taken += 1;
             self.take(changes, edit, before);
         }
         self.place(changes, birth, before)
     }
 
-    fn take(&mut self, changes: &Changes, edit: FamilyEdit, before: &dyn Fn(Entity) -> T) {
+    fn take(
+        &mut self,
+        changes: &Source<'_, impl Sized>,
+        edit: FamilyEdit,
+        before: &dyn Fn(Entity) -> T,
+    ) {
         match edit {
             FamilyEdit::SetTransform(entity, change) => {
                 let change: &dyn Any = match &change {
@@ -156,7 +198,7 @@ impl<T: Transform> Births<T> {
     }
 
     /// Whether `entity` is this birth, or is attached to it or to anything that it carries.
-    fn hangs_on(&self, changes: &Changes, entity: Entity, birth: usize) -> bool {
+    fn hangs_on(&self, changes: &Source<'_, impl Sized>, entity: Entity, birth: usize) -> bool {
         let up = |&at: &usize| changes.birth_index(self.rows[at].parent?);
         let mut chain = std::iter::successors(changes.birth_index(entity), up);
         if self.rows[birth].carries {
@@ -166,7 +208,12 @@ impl<T: Transform> Births<T> {
         }
     }
 
-    fn place(&mut self, changes: &Changes, birth: usize, before: &dyn Fn(Entity) -> T) -> T {
+    fn place(
+        &mut self,
+        changes: &Source<'_, impl Sized>,
+        birth: usize,
+        before: &dyn Fn(Entity) -> T,
+    ) -> T {
         self.walk.clear();
         let mut at = birth;
         let mut above = loop {

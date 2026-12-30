@@ -110,7 +110,7 @@ pub(super) fn record(hosted: LiveHost, output: &Path, extent: [u32; 2]) -> Resul
     } = pollster::block_on(open_device(&hosted))?;
     let rate = u64::from(hosted.rate());
     let mut offscreen = Offscreen::new(hosted.offscreen(), &device, &capabilities, &queue, extent)?;
-    super::settle(&mut offscreen, Duration::ZERO)?;
+    super::output::settle(&mut offscreen, Duration::ZERO)?;
     offscreen.set_timing_requested(true);
     for index in 1..=2 * WARM {
         picture(&mut offscreen, index, rate, |_| ())?;
@@ -239,7 +239,7 @@ fn open_turns(
     let rate = u64::from(hosted.rate());
     let mut offscreen = Offscreen::new(hosted.offscreen(), &device, &capabilities, &queue, output)?;
     // The world waits for its files, and two programs would start it at different pictures.
-    super::settle(&mut offscreen, Duration::ZERO)?;
+    super::output::settle(&mut offscreen, Duration::ZERO)?;
     offscreen.set_timing_requested(true);
     let scale = RenderScale::STEPS
         .into_iter()

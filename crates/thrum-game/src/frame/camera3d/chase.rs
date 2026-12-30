@@ -12,9 +12,21 @@ use std::f32::consts::PI;
 
 use glam::{EulerRot, Quat, Vec3 as Point};
 
-use super::{
-    BACK_OUT, CLEARANCE, Camera3d, DEFAULT_EXTENT, Followed, Room, View, finite, shortest,
-};
+use super::motion::{BACK_OUT, CLEARANCE, DEFAULT_EXTENT, Followed, View, shortest};
+use crate::definition::picture::finite;
+
+/// Only the geometry the chase rig reads. It cannot reach the orbit rig or the camera history.
+pub(super) struct Lens {
+    pub(super) yaw: f32,
+    pub(super) pitch: f32,
+    pub(super) offset: [f32; 3],
+    pub(super) distance: f32,
+    pub(super) height: f32,
+    pub(super) fov: f32,
+    pub(super) near: f32,
+    pub(super) viewport: Option<[f32; 2]>,
+    pub(super) bend: f32,
+}
 
 /// How long the frame takes to turn most of the way, unless the rig's damping says.
 pub(super) const TURNS: f32 = 0.16;
@@ -112,9 +124,9 @@ impl Chase {
     /// The view from its place, nearer where something stands in the way.
     pub(super) fn view(
         &mut self,
-        camera: &Camera3d,
+        camera: &Lens,
         middle: Option<Point>,
-        room: Room<'_>,
+        clear_way: impl FnOnce(Point, Point, f32) -> f32,
     ) -> View {
         let aside = finite(camera.yaw, 0.0).to_radians();
         let frame = Quat::from_euler(EulerRot::YXZ, self.yaw + aside, self.tip, 0.0);
@@ -141,7 +153,7 @@ impl Chase {
         let from = self.at + middle.unwrap_or(Point::Y * clearance);
         let eye = self.at - surge + frame * (up + back) + rotation * offset;
         let way = eye - from;
-        let blocked = way.length() * (1.0 - room.clear_way(from, eye, clearance));
+        let blocked = way.length() * (1.0 - clear_way(from, eye, clearance));
         self.drawn_in = self.drawn_in.max(blocked).min(way.length());
         View {
             eye: (eye - way.normalize_or_zero() * self.drawn_in).to_array(),

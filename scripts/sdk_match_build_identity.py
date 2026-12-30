@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from sdk_outside_game import ROOT, process, wait_for
-from rust_compiler import CHANNEL
+from rust_compiler import CHANNEL, rustc
 
 SWEEP = "crates/thrum-sim2d/src/sweep.rs"
 # The other build takes the normal at an entered segment from the place it touched, as every build did once. A segment's
@@ -18,7 +18,40 @@ NO_FACE = "None"
 TEST = "game::multiplayer::tests::build_identity::the_collision_build_is_part_of_negotiation"
 
 
-def build(tree, target, binary):
+def screen_identity(tree, rows):
+    """Run the same build script against the isolated checkout without another compile."""
+    package = tree / "crates/thrum-game"
+    (artifact,) = [row for row in rows if row["reason"] == "compiler-artifact"
+                   and row["target"]["kind"] == ["custom-build"]
+                   and Path(row["target"]["src_path"]).resolve() == (package / "build.rs").resolve()]
+    (script,) = [name for name in artifact["filenames"] if Path(name).is_file() and os.access(name, os.X_OK)]
+    (stock,) = [dict(row["env"])["THRUM_SIMULATION_BUILD"] for row in rows
+                if row["reason"] == "build-script-executed" and row["package_id"] == artifact["package_id"]]
+    env = dict(os.environ, RUSTC=str(rustc(tree)), CARGO_MANIFEST_DIR=str(package),
+               CARGO_FEATURE_MULTIPLAYER="1", CARGO_PKG_NAME="thrum-game",
+               CARGO_PKG_VERSION=artifact["package_id"].split("#")[-1].split("@")[-1])
+
+    def edited(source):
+        path = package / "src/game" / source
+        original = path.read_bytes()
+        try:
+            path.write_bytes(original + b"\n// Build identity control.\n")
+            output = subprocess.check_output([script], cwd=package, env=env, text=True)
+        finally:
+            path.write_bytes(original)
+        prefix = "cargo:rustc-env=THRUM_SIMULATION_BUILD="
+        (identity,) = [line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
+        return identity
+
+    for source in ("play/hosted/presenter.rs", "screen/ribbon.rs", "screen/interface/paint.rs",
+                   "screen/interface/layout/page.rs"):
+        assert edited(source) == stock, f"drawing {source} changed the simulation identity"
+    for source in ("screen/interface/route.rs", "screen/interface/layout/ways.rs",
+                   "screen/focus.rs", "screen/keys.rs"):
+        assert edited(source) != stock, f"input {source} was omitted from the simulation identity"
+
+
+def build(tree, target, binary, *, check_screen=False):
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_BUILD_BUILD_DIR=str(target),
                CARGO_PROFILE_TEST_DEBUG="0", CARGO_PROFILE_DEV_DEBUG="0", CARGO_INCREMENTAL="0",
                RUSTC_WRAPPER="")
@@ -26,7 +59,10 @@ def build(tree, target, binary):
         ["rustup", "run", CHANNEL, "cargo", "test", "--locked", "--offline",
          "-p", "thrum-game", "--lib", "--features", "multiplayer,dev", "--no-run",
          "--message-format=json"], cwd=tree, env=env, text=True)
-    (executable,) = [row["executable"] for row in map(json.loads, output.splitlines())
+    rows = list(map(json.loads, output.splitlines()))
+    if check_screen:
+        screen_identity(tree, rows)
+    (executable,) = [row["executable"] for row in rows
                      if row["reason"] == "compiler-artifact" and row.get("executable")]
     shutil.copyfile(executable, binary)
     binary.chmod(0o755)
@@ -58,7 +94,7 @@ def verify(work, evidence):
     subprocess.run(["git", "clone", "--quiet", "--shared", str(ROOT), str(tree)], check=True)
     target = work / "target"
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tree, text=True).strip()
-    stock = build(tree, target, work / "stock")
+    stock = build(tree, target, work / "stock", check_screen=True)
     sweep = (tree / SWEEP).read_text()
     assert sweep.count(FACE) == 1, f"{SWEEP} no longer reads {FACE} once: choose another change to its answers"
     (tree / SWEEP).write_text(sweep.replace(FACE, NO_FACE))
