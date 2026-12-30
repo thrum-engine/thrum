@@ -277,8 +277,7 @@ fn compose_aerial(
         String::new()
     };
     format!(
-        "{}{}{}\n{geometry}\n{}\n{}\n{}",
-        pass.directive(cfg!(target_arch = "wasm32")),
+        "{}{}\n{geometry}\n{}\n{}\n{}",
         concat!(
             wgsl!("atmosphere/storage.wgsl"),
             "\n",
@@ -449,8 +448,24 @@ fn compose_bounce(
     source
 }
 
-pub(crate) fn material_program(variant: crate::shaders::SceneVariant, reader: &str) -> String {
-    forward(variant, ForwardPass::Primary, reader)
+/// Compose the directive last because lighting charts can prepend a constant.
+/// Keep it on line one so diagnostics still point at the same lines of authored code.
+pub(crate) fn program(
+    variant: crate::shaders::SceneVariant,
+    secondary: bool,
+    reader: &str,
+    browser: bool,
+) -> String {
+    let (pass, body) = if secondary {
+        (ForwardPass::Mirror, secondary_program(variant, reader))
+    } else {
+        let pass = ForwardPass::Primary;
+        (pass, forward(variant, pass, reader))
+    };
+    match pass.directive(browser) {
+        "" => body,
+        directive => format!("{directive}{body}"),
+    }
 }
 fn sheet(enabled: bool) -> &'static str {
     if enabled {
@@ -635,7 +650,7 @@ pub(super) fn secondary_source(base: &str) -> String {
     )
 }
 
-pub(crate) fn secondary_program(variant: crate::shaders::SceneVariant, reader: &str) -> String {
+fn secondary_program(variant: crate::shaders::SceneVariant, reader: &str) -> String {
     let atmosphere = variant.atmosphere.present();
     let shadowed_air = variant.atmosphere.air_shadow();
     let cloud = variant.cloud.present();
@@ -1174,6 +1189,55 @@ mod ambient_occlusion_selection {
                     panic!(
                         "validation failed for lighting={label} occlusion={occlusion:?}: {err:?}"
                     )
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn webgpu_directives_precede_chart_declarations_on_primary_and_mirror_draws() {
+        for lighting in [Lighting::Clear, Lighting::Overlay, Lighting::OverlayAndHaze] {
+            for secondary in [false, true] {
+                let variant = SceneVariant {
+                    lighting,
+                    atmosphere: AtmosphereVariant::Clear,
+                    cloud: CloudVariant::Absent,
+                    charts: overlay::ChartBindings::Uniform,
+                    wetness: None,
+                    sun_path: None,
+                    shadows: SunShadows::Enabled,
+                    mapped_sun: MappedSunFilter::WideGather,
+                    sun: SunShadowMethod::Maps,
+                    lamps: None,
+                    soft_sun: false,
+                    occlusion: None,
+                    bounce: false,
+                    probes: false,
+                    translucent: false,
+                    reflections: false,
+                    laid: false,
+                    view_sheet: false,
+                    rain: true,
+                };
+                let source = program(
+                    variant,
+                    secondary,
+                    crate::contribution::TABLE_MATERIAL_WGSL,
+                    true,
+                );
+                assert!(
+                    source.starts_with(ForwardPass::Primary.directive(true)),
+                    "directives follow declarations on {lighting:?} secondary={secondary}"
+                );
+                let module = wgpu::naga::front::wgsl::parse_str(&source)
+                    .unwrap_or_else(|err| panic!("parse failed: {}", err.emit_to_string(&source)));
+                wgpu::naga::valid::Validator::new(
+                    wgpu::naga::valid::ValidationFlags::all(),
+                    wgpu::naga::valid::Capabilities::all(),
+                )
+                .validate(&module)
+                .unwrap_or_else(|err| {
+                    panic!("validation failed for {lighting:?} secondary={secondary}: {err:?}")
                 });
             }
         }

@@ -150,6 +150,7 @@ thrum-land-gpu	among::tests::a_blade_ends_where_a_piece_of_the_level_begins	work
 thrum-land-gpu	grass::tests::a_blade_leans_in_the_gust_that_a_rule_reads_there	workspace
 thrum-land-gpu::it	drawn_gpu::a_change_of_level_does_not_show	workspace
 thrum-land-gpu::it	drawn_gpu::a_hut_whose_floor_is_the_hills_is_dark	workspace
+thrum-land-gpu::it	drawn_gpu::a_meadow_draws_without_sun_maps	workspace
 thrum-land-gpu::it	drawn_gpu::a_view_beside_the_picture_has_the_ground_above_its_plane	workspace
 thrum-land-gpu::it	drawn_gpu::a_walk_that_only_captures_saw_leaves_no_shade_behind	workspace
 thrum-land-gpu::it	drawn_gpu::ground_that_comes_late_has_no_hole	workspace

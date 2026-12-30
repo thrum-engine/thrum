@@ -291,7 +291,7 @@ fn grass_shade(input: GrassOutput, shadowed: bool) -> FragmentOutput {
         let cloud = grass_clouds(input.world_position);
         if cloud > 0.002 {
             var seen = 1.0;
-            if shadowed { seen = grass_sun_fast(input.world_position, slope); }
+            if shadowed { seen = grass_sun(input.world_position, slope); }
             sun_seen = seen;
             if seen > 0.0 {
                 arrives = sun_irradiance(input.world_position) * (cloud * seen);

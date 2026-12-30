@@ -74,7 +74,19 @@ impl Shader {
     /// Whether every sample reads the sparse levels and takes its light from the cache, so that a
     /// program can leave out all else.
     fn has_one_way(&self) -> bool {
-        self.stops == Stops::SparseSky && self.has_coarse && self.light_requests.is_some()
+        self.stops == Stops::SparseSky
+            && self.local_volumes
+            && !self.shapes
+            && self.has_coarse
+            && self.light_requests.is_some()
+    }
+
+    fn reader(choices: bool) -> &'static str {
+        if choices {
+            crate::weather_volume::READ_SHADER
+        } else {
+            crate::weather_volume::SPARSE_READ_SHADER
+        }
     }
 
     fn keyed(&self, source: String, choices: bool) -> String {
@@ -86,6 +98,7 @@ impl Shader {
         let source = layer_shader(
             &self.environment,
             TRACE_SHADER,
+            Self::reader(choices),
             self.shapes,
             self.stops.ground(),
             false,
@@ -100,11 +113,16 @@ impl Shader {
                 )
             },
         );
+        let incident = if choices {
+            include_str!("incident.wgsl")
+        } else {
+            include_str!("incident_cached.wgsl")
+        };
         let surface = self.stops.per_pixel();
         let ground = self.stops.ground();
         self.keyed(
             format!(
-                "{light_cache}\n{source}\n{entries}\nconst SURFACE_STOPS: bool = {surface};\nconst GROUND_STOPS: bool = {ground};\n{}",
+                "{light_cache}\n{incident}\n{source}\n{entries}\nconst SURFACE_STOPS: bool = {surface};\nconst GROUND_STOPS: bool = {ground};\n{}",
                 self.deck_light.constant()
             ),
             choices,
@@ -119,6 +137,7 @@ impl Shader {
         let source = layer_shader(
             &self.environment,
             FILL_LIGHT_SHADER,
+            Self::reader(choices),
             false,
             false,
             false,

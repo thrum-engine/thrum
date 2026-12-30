@@ -743,6 +743,11 @@ fn sun_irradiance(world: vec3<f32>) -> vec3<f32> { return vec3(1.0); }
         ),
         (
             shader(Stops::SparseSky, false, false, true, [true, true]),
+            false,
+            &["trace_sky", "trace_surface", "fill_light_cache"],
+        ),
+        (
+            shader(Stops::SparseSky, false, false, true, [true, true]),
             true,
             &["trace_sky", "trace_surface", "fill_light_cache"],
         ),
@@ -761,6 +766,15 @@ fn sun_irradiance(world: vec3<f32>) -> vec3<f32> { return vec3(1.0); }
             // One program holds one entry point, so no pass compiles another's.
             let made: Vec<_> = module.entry_points.iter().map(|it| &it.name).collect();
             assert_eq!(made, [entry]);
+            if !choices
+                && shader.stops == Stops::SparseSky
+                && shader.has_coarse
+                && shader.light_requests.is_some()
+            {
+                let weights = thrum_shader_check::weight::weigh_module(&module);
+                let weight = &weights[entry];
+                assert!(weight.total < 40_000, "{entry} weighs {weight}");
+            }
         }
     }
 }

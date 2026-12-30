@@ -22,6 +22,17 @@ pub(crate) const PASS: &str = "cloud weather volume";
 pub(crate) const READ_SHADER: &str = concat!(
     include_str!("weather_volume/read.wgsl"),
     "\n",
+    include_str!("weather_volume/walk.wgsl"),
+    "\n",
+    include_str!("weather_volume/plume_life.wgsl")
+);
+/// Density outside the published levels for a program that cannot
+/// change how it follows formations at run time.
+pub(crate) const SPARSE_READ_SHADER: &str = concat!(
+    include_str!("weather_volume/read.wgsl"),
+    "\n",
+    include_str!("weather_volume/sparse_edge.wgsl"),
+    "\n",
     include_str!("weather_volume/plume_life.wgsl")
 );
 const READ_TEXTURES: &str = include_str!("weather_volume/read_textures.wgsl");

@@ -1,3 +1,5 @@
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod budget_tests;
 pub(super) mod camera;
 mod carried;
 #[cfg(test)]
@@ -11,6 +13,7 @@ pub(super) use passes::{WaterDrawKey, WaterPassKey};
 mod portable;
 mod river_helpers;
 mod spray;
+mod surface;
 use super::{river_work, underwater::glass::Glass};
 use pipeline::{SurfaceDraw, create_pipeline};
 pub(super) mod support;
@@ -97,6 +100,8 @@ pub(super) struct WaterWorldState {
     rain_streaks: Option<thrum_render::runtime::RenderPipeline>,
     rain_streaks_group: Option<wgpu::BindGroup>,
     pub(super) surface_sampled_textures: Option<usize>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(super) river_operations: Option<u64>,
     pub(super) wet_ground: Option<thrum_render::wetness::PreparedWetness>,
     standing_film: bool,
     pub(super) underwater: Option<UnderwaterPipelines>,
@@ -133,6 +138,8 @@ pub(super) struct UnderwaterPipelines {
 
 struct SurfacePipelines {
     sampled_textures: Option<usize>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    river_operations: Option<u64>,
     sheet: thrum_render::runtime::RenderPipeline,
     sea_depth: Option<thrum_render::runtime::RenderPipeline>,
     river: Option<thrum_render::runtime::RenderPipeline>,
@@ -1310,6 +1317,8 @@ pub(super) fn new(
         rain_streaks: pipelines.rain_streaks,
         rain_streaks_group: rain_streaks_resources.map(|(_, group)| group),
         surface_sampled_textures: pipelines.sampled_textures,
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        river_operations: pipelines.river_operations,
         wet_ground: wet_ground.cloned(),
         standing_film,
         underwater: pipelines.underwater,
@@ -1460,7 +1469,8 @@ const RIVER_LENS_CELLS: i32 = 10;
 const UNUSED_UNDERSIDE: &str = "
     const RIVER_LENS = false;
     fn river_submerged(_pixel: vec2<i32>) -> bool {return false;}
-    fn water_underside(input: VertexOut, n: vec3<f32>, v: vec3<f32>, variance: f32, foam: f32) -> vec4<f32> { return vec4(0.0); }
+    fn water_underside(input: VertexOut, n: vec3<f32>, v: vec3<f32>, variance: f32, foam: f32,
+    sky: vec3<f32>, surface_sun: vec3<f32>) -> vec4<f32> { return vec4(0.0); }
     fn previous_lens_clip(world: vec3<f32>) -> vec3<f32> { return vec3(0.0); }
     fn switched_lens_medium(pixel: vec2<u32>, before: vec3<f32>) -> bool { return false; }
 ";
@@ -1567,7 +1577,16 @@ fn surface_pipelines(
             interaction.is_some(),
             foam,
             optics,
-            (waves, track_history, pattern, depth_first),
+            (
+                waves,
+                track_history,
+                depth_first,
+                surface::Sheet {
+                    pattern,
+                    plunging,
+                    cached: cache.is_some(),
+                },
+            ),
             flow.is_some(),
             falls,
         ));
@@ -1598,11 +1617,13 @@ fn surface_pipelines(
             "\nconst SEA_RECEIVES_RIVER: bool = {sea_receives_river};\nconst RIVER_LENS_CELLS = {RIVER_LENS_CELLS}.0;\nconst RIVER_LENS_CORE = 3.0;"
         )
         .expect("write shader source");
-        suffix.push_str(concat!(
-            include_str!("map_gpu/river_carriage.wgsl"),
-            include_str!("map_gpu/river_surface_waves.wgsl"),
-            include_str!("map_gpu/river_surface_depth.wgsl"),
-        ));
+        suffix.push_str(include_str!("map_gpu/river_carriage.wgsl"));
+        suffix.push_str(if map.is_some_and(MapGpu::unjoined_river) {
+            include_str!("map_gpu/isolated_waves.wgsl")
+        } else {
+            include_str!("map_gpu/river_surface_waves.wgsl")
+        });
+        suffix.push_str(include_str!("map_gpu/river_surface_depth.wgsl"));
         suffix.push_str(if matches!(waves, SurfaceWaves::Still) {
             "fn river_swell(_point: vec2<f32>, _spacing: f32, _row: SurfaceRow) -> f32 { return 0.0; }\n"
         } else {
@@ -1826,7 +1847,13 @@ fn surface_pipelines(
     let lens_shader = lens_source
         .as_ref()
         .map(|lens| module(assemble(optics, false) + &suffix + lens));
-    let shader = lens_source.map(|lens| module(source + &lens));
+    let lens_surface = lens_source.map(|lens| source + &lens);
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let river_operations = lens_surface
+        .as_deref()
+        .filter(|_| has_rivers)
+        .map(|text| thrum_shader_check::weight::weigh(text)["river_fragment"].total);
+    let shader = lens_surface.map(module);
     let underwater = shader.as_ref().map(|shader| UnderwaterPipelines {
         surface: create_pipeline(surface, layout, environment, shader, sheet),
         river: has_rivers.then(|| create_pipeline(surface, layout, environment, shader, river)),
@@ -1844,6 +1871,8 @@ fn surface_pipelines(
     });
     Ok(SurfacePipelines {
         sampled_textures,
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        river_operations,
         sheet: pipeline,
         sea_depth,
         river: river_pipeline,
@@ -1912,15 +1941,16 @@ fn overlay_source(
 
 /// What rings and freezes the surface under weather, and the light steps that read it. Where the
 /// scene has no weather or no shadow uniform, the source has no word of it.
-fn rain_rings(surface: &SceneSurface<'_>, shadowed: bool) -> [&'static str; 3] {
+fn rain_rings(surface: &SceneSurface<'_>, shadowed: bool) -> [&'static str; 4] {
     if surface.rain && shadowed && surface.shadow.is_some() {
         [
             surface.rain_rings_shader(shadowed),
+            include_str!("surface/ice_warp.wgsl"),
             include_str!("surface/rain_rings.wgsl"),
             include_str!("surface/weather_ice.wgsl"),
         ]
     } else {
-        [""; 3]
+        [""; 4]
     }
 }
 
@@ -1940,10 +1970,11 @@ fn shader_source(
     wake: bool,
     foam: Option<&Foam>,
     optics: ShaderOptics,
-    (waves, track_history, pattern, depth_first): (SurfaceWaves, bool, bool, bool),
+    (waves, track_history, depth_first, sheet): (SurfaceWaves, bool, bool, surface::Sheet),
     flow: bool,
     falls: Option<&falls::Falls>,
 ) -> String {
+    let plunging = sheet.plunging;
     let gather = matches!(optics, ShaderOptics::Surface);
     let rain = matches!(waves, SurfaceWaves::RainAndWind);
     let waves = !matches!(waves, SurfaceWaves::Still);
@@ -1951,10 +1982,11 @@ fn shader_source(
     let has_hollows = map.is_some_and(|map| map.hollows_entry().is_some());
     let has_rivers = map.is_some_and(MapGpu::has_rivers);
     let spill = map.is_some_and(MapGpu::has_spillway);
+    let isolated = map.and_then(MapGpu::isolated_flow).is_some();
     let shadowed = has_hollows || has_rivers || surface.sun_path.is_some() || surface.rain;
     let sun_visibility = surface.point_sun_visibility_shader(shadowed);
     let wind_speed = river_helpers::weather_wind_speed(surface);
-    let [ring, ringed, iced] = rain_rings(surface, shadowed);
+    let [ring, ice_warp, ringed, iced] = rain_rings(surface, shadowed);
     // The opt-out composition reproduces the existing surface source byte for byte.
     let (rain_geometry, rain_normal) = if rain {
         (
@@ -1985,18 +2017,33 @@ fn shader_source(
         )
     };
     let fall_optics = falls.is_some() && matches!(optics, ShaderOptics::Surface);
+    let paths: &str = match optics {
+        ShaderOptics::Disabled => &optics::DEEP_COLUMN,
+        ShaderOptics::Surface | ShaderOptics::Film => OPTICAL_PATHS,
+    };
+    let reflectors = match optics {
+        ShaderOptics::Disabled => "",
+        ShaderOptics::Surface if fall_optics => include_str!("falls/reflect.wgsl"),
+        ShaderOptics::Surface | ShaderOptics::Film => include_str!("optics/scenery.wgsl"),
+    };
     format!(
-        "{}\n{sun}\n{sun_visibility}\n{wind_speed}\nconst FALL_OPTICS = {fall_optics};\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{sun}\n{sun_visibility}\n{wind_speed}\nconst FALL_OPTICS = {fall_optics};\n{reflectors}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         library,
         super::VIEW_RECORDS,
-        include_str!("fresnel.wgsl").to_owned() + ring,
+        include_str!("fresnel.wgsl").to_owned() + ring + ice_warp,
         if rain {
             if flow {
-                concat!(include_str!("sampling_weights.wgsl"),
-                    include_str!("flow/sampling_wind.wgsl"), include_str!("sampling_shared.wgsl"))
+                concat!(
+                    include_str!("sampling_weights.wgsl"),
+                    include_str!("flow/sampling_wind.wgsl"),
+                    include_str!("sampling_shared.wgsl")
+                )
             } else {
-                concat!(include_str!("sampling_weights.wgsl"),
-                    include_str!("sampling_wind.wgsl"), include_str!("sampling_shared.wgsl"))
+                concat!(
+                    include_str!("sampling_weights.wgsl"),
+                    include_str!("sampling_wind.wgsl"),
+                    include_str!("sampling_shared.wgsl")
+                )
             }
         } else {
             concat!(
@@ -2004,7 +2051,7 @@ fn shader_source(
                 include_str!("sampling.wgsl")
             )
         },
-        crate::records::SURFACE_FIELD.to_owned()+include_str!("surface/footprint.wgsl"),
+        crate::records::SURFACE_FIELD.to_owned() + include_str!("surface/footprint.wgsl"),
         Interaction::surface_source(wake, track_history, has_rivers),
         crate::flow::carriage_source(flow).into_owned()
             + include_str!("surface/field_math.wgsl")
@@ -2078,8 +2125,16 @@ fn shader_source(
             + ringed
             + if spill { include_str!("surface/spillway.wgsl") } else { "" }
             + include_str!("surface_lighting.wgsl")
+            + if plunging {
+                include_str!("surface/sheet_lighting.wgsl")
+            } else {
+                include_str!("surface/level_lighting.wgsl")
+            }
+            + include_str!("surface/interface.wgsl")
             + if flow { include_str!("foam/river_contact.wgsl") } else { "" }
             + include_str!("surface/radiance.wgsl")
+            + if plunging { include_str!("surface/jet.wgsl") } else { "" }
+            + include_str!("surface/highlights.wgsl")
             + iced
             + if falls.is_some() && gather { include_str!("falls/pool_light.wgsl") } else { "" }
             + if has_hollows && gather {
@@ -2087,7 +2142,18 @@ fn shader_source(
             } else {
                 ""
             }
+            + if isolated {
+                // A chart is drawn in slot one. Only the sea has a horizon skirt in slot zero.
+                "    let air = environment_aerial(input.world, uv);\n"
+            } else {
+                include_str!("surface/horizon.wgsl")
+            }
             + include_str!("surface_atmosphere.wgsl")
+            + match optics {
+                ShaderOptics::Disabled => "    var opacity = surface_opacity(row,input.world,v.y);\n",
+                ShaderOptics::Surface | ShaderOptics::Film =>
+                    "    var opacity = smoothstep(0.0,OPAQUE_WATER_DEPTH,paths.edge_depth);\n",
+            }
             + if spill && gather {
                 include_str!("surface/spill_contact.wgsl")
             } else { "" }
@@ -2100,95 +2166,10 @@ fn shader_source(
                 ""
             }
             + include_str!("surface_composite.wgsl"),
-        match optics {
-            ShaderOptics::Surface | ShaderOptics::Film => OPTICAL_PATHS,
-            ShaderOptics::Disabled => &optics::DEEP_COLUMN,
-        },
-        map.map_or_else(
-            || include_str!("open_surface.wgsl").to_owned(),
-            |map| {
-                let mut source = map.sampling_source(3)
-                    + include_str!("mapped_surface.wgsl")
-                    + if flow { include_str!("flow/surface_row.wgsl") } else { include_str!("map_gpu/surface_row.wgsl") }
-                    + "        owned, swash, loss, loss_without_long, row.water.yz, map_wave_track(point, body, row.water.yz)"
-                    + if flow { ", body, limit_flow(raw_flow, depth, swash));\n" } else if has_rivers { ", body);\n" } else { ");\n" }
-                    + include_str!("mapped_surface_geometry.wgsl");
-                if has_hollows {
-                    let motion = if rain {
-                        include_str!("map_gpu/hollows_rain_motion.wgsl")
-                    } else {
-                        "    let rain = vec2f(0.0);\n"
-                    };
-                    source.push_str(include_str!("map_gpu/hollows_surface.wgsl"));
-                    source.push_str(motion);
-                    source.push_str(include_str!("map_gpu/hollows_motion.wgsl"));
-                    source.push_str(include_str!("map_gpu/hollows_surface_pixel.wgsl"));
-                }
-                if let Some(kind)=map.isolated_flow().filter(|_|flow && !has_hollows){
-                    source.push_str(&kind.pixel());
-                } else {
-                    source.push_str(include_str!("mapped_surface_pixel.wgsl"));
-                }
-                source
-            },
-        ),
-        foam_shader(foam, falls, pattern, flow, spill),
+        paths,
+        surface::map_source(map, flow, rain),
+        surface::foam_shader(foam, falls, sheet, flow, spill, isolated),
     )
-}
-
-fn foam_shader(
-    foam: Option<&Foam>,
-    falls: Option<&falls::Falls>,
-    pattern: bool,
-    flow: bool,
-    spill: bool,
-) -> String {
-    if let Some(foam) = foam {
-        let lace = if flow {
-            let receiver = falls.map_or_else(String::new, |falls| {
-                format!("    let fall_receiver_mask = {}u;\n", falls.receiver_mask)
-                    + include_str!("falls/receiver_lace.wgsl")
-            });
-            format!(
-                "    var lace: f32;\n{receiver}{}",
-                include_str!("foam/river_lace.wgsl")
-            )
-        } else {
-            include_str!("foam/lace.wgsl").into()
-        };
-        foam.sample_source()
-            + if pattern {
-                include_str!("foam/appearance_bindings.wgsl")
-            } else {
-                include_str!("foam/procedural.wgsl")
-            }
-            + concat!(
-                include_str!("foam/noise.wgsl"),
-                include_str!("foam/wash.wgsl"),
-                include_str!("foam/wake_film.wgsl"),
-                include_str!("foam/swash.wgsl"),
-                include_str!("foam/appearance.wgsl")
-            )
-            + &lace
-            + include_str!("foam/film.wgsl")
-            + include_str!("foam/agitation.wgsl")
-            + if flow {
-                include_str!("foam/river_appearance.wgsl")
-            } else {
-                ""
-            }
-    } else {
-        // The surf helpers are parsed even when the fragment skips foam.
-        let agitate = if spill || flow {
-            include_str!("foam/agitation.wgsl")
-        } else {
-            "fn foam_agitation(_p:vec2<f32>, _current:vec2<f32>, _size:f32, _power:f32)->vec3<f32> {return vec3(0.);}"
-        };
-        include_str!("foam/noise.wgsl").to_owned() + agitate + "const FOAM_ENABLED: bool = false;
-         fn opposing_foam(_p:vec3<f32>, _level:f32)->vec3<f32> {return vec3(0.);}
-         fn foam_surface(_p: vec3<f32>, _rest: vec2<f32>, _material:vec4<f32>, _r: SurfaceRow, _dx: vec2<f32>, _dy: vec2<f32>, _d: f32,
-             _face: f32, _incline: f32, _folded: bool, _distant: f32, _grain:ptr<function,vec4<f32>>, _plume:ptr<function,vec2<f32>>) -> vec4<f32> { return vec4(0.0); }"
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2221,8 +2202,7 @@ fn sampled_textures(source: &str, entry: &str) -> usize {
         .count()
 }
 
-// A fall only adds tagged reflectors to the same optical path. The
-// shader compiler folds those branches away on a scene without them.
+// Shared by the ordinary and falling-film reflectors selected above.
 const OPTICAL_PATHS: &str = concat!(
     include_str!("optics/column.wgsl"),
     include_str!("optics/regions.wgsl"),
@@ -2233,8 +2213,9 @@ const OPTICAL_PATHS: &str = concat!(
     include_str!("optics/reflection.wgsl"),
     "\n",
     include_str!("optics/surface_paths.wgsl"),
+    include_str!("optics/basin.wgsl"),
+    include_str!("optics/transmission.wgsl"),
     "\n",
-    include_str!("falls/reflect.wgsl"),
 );
 
 /// A film is drawn either over the beach, over hollows, or over both.

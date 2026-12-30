@@ -67,6 +67,7 @@ ISOLATED_TESTS = (
 LIGHT_TESTS = "synthetic::preparation::light_group_binding::"
 WATER_TESTS = "prepare::portable::tests::"
 STAGE_BUDGETS = (
+    Case("thrum-clouds", "", "layer::tests::each_cloud_program_is_valid_and_has_one_entry_point"),
     Case("thrum-shader-check", "", "weight::tests::a_function_counts_once_for_every_place_it_is_called_from"),
     Case("thrum-shader-check", "", "tests::the_fragment_cost_limit_follows_every_expanded_call_and_saturates"),
     Case("thrum-render", "", "binding::tests::the_four_webgpu_ceilings_apply_per_stage_across_groups_and_arrays"),

@@ -1,27 +1,25 @@
-// A scene ray can see through the part of a registered body that fades.
-fn registered_source(hit: GatherHit) -> bool {
-    if !hit.registered || !FALL_OPTICS || optics.shaft_extent.z == 0u { return hit.registered; }
-    let count = u32(optics.reach_slope_scene.w);
-    for (var index = 0u; index < count; index++) {
-        let source = optics.sources[index];
-        if all(hit.pixel >= source.xy) && all(hit.pixel < source.zw)
-            && in_box(hit.point, optics.bodies[index])
-            && (!FALL_OPTICS || source_matches(hit, optics.bodies[index])) {
-            return true;
-        }
-    }
-    return false;
+
+fn fall_coverage(hit: GatherHit) -> f32 {
+    return textureLoad(gathered_radiance, gather_texel(hit.pixel), 0).a;
 }
 
-fn trace_source(
-    hit: GatherHit, origin: vec3<f32>, body: OpticsBody, registered: bool, side: f32,
-) -> bool {
-    if registered {
-        return in_box(hit.point, body) && (side == 0.0 || side * (hit.point.y - origin.y) > 0.0);
-    }
-    if side > 0.0 { return hit.point.y > origin.y && !registered_source(hit); }
-    if side < 0.0 { return hit.point.y < origin.y - 0.01 && !registered_source(hit); }
-    return hit.point.y > origin.y - 0.04 && !registered_source(hit);
+// The depth-writing core is over half opaque once airborne.
+// Only a continuous supported film writes a lesser opacity.
+fn supported_fall(pixel: vec2u) -> bool {
+    let cover = textureLoad(gathered_radiance, gather_texel(pixel), 0).a;
+    return cover > 0.018 && cover < 0.51;
+}
+
+// Registered traces are already clipped to one body. A scenery
+// sample instead has to exclude any registered source on its ray.
+fn body_source(hit: GatherHit, origin: vec3<f32>, body: OpticsBody, side: f32) -> bool {
+    return in_box(hit.point, body) && (side == 0.0 || side * (hit.point.y - origin.y) > 0.0);
+}
+
+fn scene_side(y: f32, surface: f32, side: f32) -> bool {
+    if side > 0.0 { return y > surface; }
+    if side < 0.0 { return y < surface - 0.01; }
+    return y > surface - 0.04;
 }
 
 // The opaque depth at a hit must be near the ray itself. A foreground
@@ -77,14 +75,22 @@ fn trace(
             continue;
         }
         hit.point = gather_point(hit.pixel, hit.distance);
-        let scene = !registered && side == 0.0;
-        if scene && registered_source(hit) {
-            previous = t;
-            clear = true;
-            continue;
+        var eligible: bool;
+        if registered {
+            eligible = body_source(hit, origin, body, side);
+        } else {
+            eligible = scene_side(hit.point.y, origin.y, side);
+            // Along the surface, even a point below the ray clears
+            // this bracket when it belongs to a fading hull.
+            if (side == 0.0 || eligible) && registered_source(hit) {
+                if side == 0.0 {
+                    previous = t;
+                    clear = true;
+                    continue;
+                }
+                eligible = false;
+            }
         }
-        var eligible = hit.point.y > origin.y - 0.04;
-        if !scene { eligible = trace_source(hit, origin, body, registered, side); }
         if low_scene && eligible && delta >= 0.0 {
             let occ_along = dot(hit.point - origin, ray);
             if occ_along > 0.02 && occ_along <= interval.y && delta < low_occ_delta {
@@ -119,26 +125,34 @@ fn trace(
             var right = t;
             var best = hit;
             let refine = select(select(7u, 5u, registered && side == 0.0), 5u, optics.trace_budget.x <= 16u);
-            for (var j = 0u; j < refine; j++) {
-                let middle = 0.5 * (left + right);
+            // The final sample is only for a hull crossing the surface.
+            // If refinement landed below the waterline, look up the air
+            // side of that same bracket, without a screen offset.
+            for (var j = 0u; j <= refine; j++) {
+                let recover = j == refine;
+                if recover && (!air_body || body_source(best, origin, body, side)) { break; }
+                let middle = select(0.5 * (left + right), left, recover);
                 let q = origin + ray * middle;
-                let candidate = gather_at(optics_project(q).xy + offset);
+                let projected_uv = optics_project(q).xy;
+                let candidate = gather_at(select(projected_uv + offset, projected_uv, recover));
+                if recover {
+                    best = candidate;
+                    break;
+                }
                 if candidate.distance > 0.0 && length(q - view.camera_xyz_time.xyz) >= candidate.distance
                     && ((registered && (side == 0.0 || in_box(candidate.point, body)))
-                        || (!registered && trace_source(candidate, origin, body, false, side))) {
+                        || (!registered && scene_side(candidate.point.y, origin.y, side)
+                            && !registered_source(candidate))) {
                     right = middle;
                     best = candidate;
                 } else {
                     left = middle;
                 }
             }
-            if air_body && !trace_source(best, origin, body, true, side) {
-                best = gather_at(optics_project(origin + ray * left).xy);
-                if best.distance == 0.0 || !trace_source(best, origin, body, true, side) {
-                    previous = t;
-                    clear = false;
-                    continue;
-                }
+            if air_body && (best.distance == 0.0 || !body_source(best, origin, body, side)) {
+                previous = t;
+                clear = false;
+                continue;
             }
             let along = dot(best.point - origin, ray);
             let error = length(best.point - origin - along * ray);
@@ -174,28 +188,39 @@ fn trace(
     return near_texel;
 }
 
-fn trace_bodies(origin: vec3<f32>, ray: vec3<f32>, reach: f32, mask: u32, side: f32) -> GatherHit {
+struct RayHits {
+    body: GatherHit,
+    scenery: GatherHit,
+}
+
+// A lens ray (nonzero side) tests scenery after all registered
+// reflectors. A surface ray handles scenery separately because its
+// direction can differ from the one used to reflect a nearby hull.
+fn trace_sources(origin: vec3f, ray: vec3f, reach: f32, mask: u32, side: f32) -> RayHits {
     var remaining = mask & GATHER_BODY_MASK;
     var closest = reach;
     var best = empty_hit();
-    while remaining != 0u {
-        let index = firstTrailingBit(remaining);
-        remaining &= remaining - 1u;
-        if optics.sources[index].z == 0u { continue; }
-        let body = optics.bodies[index];
-        let start = select(0.015, 0.0, side > 0.0);
-        let interval = box_interval(origin, ray, body, vec2(start, closest));
-        var hit = empty_hit();
-        if FALL_OPTICS && body.low.w > 0.0 {
-            if side != 0.0 || ray.y <= 0.0 { continue; }
-            hit = reflected_fall(origin, ray, interval, body);
+    loop {
+        let registered = remaining != 0u;
+        var body: OpticsBody;
+        var interval: vec2f;
+        if registered {
+            let index = firstTrailingBit(remaining);
+            remaining &= remaining - 1u;
+            if optics.sources[index].z == 0u { continue; }
+            body = optics.bodies[index];
+            let start = select(0.015, 0.0, side > 0.0);
+            interval = box_interval(origin, ray, body, vec2(start, closest));
         } else {
-            hit = trace(origin, ray, interval, body, true, vec2(0.0), side);
+            if side == 0.0 { break; }
+            interval = vec2(0.03, select(reach, closest, best.edge >= 1.0));
         }
+        let hit = trace_source(origin, ray, interval, body, registered, side);
+        if !registered { return RayHits(best, hit); }
         if hit.distance > 0.0 {
             closest = dot(hit.point - origin, ray);
             best = hit;
         }
     }
-    return best;
+    return RayHits(best, empty_hit());
 }

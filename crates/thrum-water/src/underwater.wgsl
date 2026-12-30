@@ -35,12 +35,18 @@ fn water_path_integral(length_m: f32, start_depth: f32, end_depth: f32) -> vec3<
     return length_m * exp(-min(first, last)) * select(exact, small, delta < vec3(0.01));
 }
 
-fn under_sun(point: vec3<f32>) -> vec3<f32> {
-    return water_sun(point) * max(0.0, environment_sun_direction().y);
+struct UnderwaterLight {
+    total: vec3f,
+    sun: vec3f,
 }
 
-fn under_incident(point: vec3<f32>) -> vec3<f32> {
-    return environment_diffuse(vec3(0.0, 1.0, 0.0)) + under_sun(point);
+fn surface_incident(sky: vec3f, surface_sun: vec3f) -> UnderwaterLight {
+    let sun = surface_sun * max(0.0, environment_sun_direction().y);
+    return UnderwaterLight(sky + sun, sun);
+}
+
+fn under_incident(point: vec3<f32>) -> UnderwaterLight {
+    return surface_incident(environment_diffuse(vec3(0.0, 1.0, 0.0)), water_sun(point));
 }
 
 fn water_path(
@@ -53,13 +59,13 @@ fn water_path(
 }
 
 fn combine_underwater_light(
-    path_light: vec3<f32>, shaft_light: vec3<f32>, sun_point: vec3<f32>,
+    path_light: vec3<f32>, shaft_light: vec3<f32>, sun: vec3<f32>,
     length_m: f32, start_depth: f32, end_depth: f32,
 ) -> vec3<f32> {
     if all(shaft_light >= vec3(0.0)) { return path_light + shaft_light; }
     // The reduced-resolution march can span farther than this pixel at a
     // silhouette. Its signed correction can remove only this path's Sun.
-    let scatter = under_sun(sun_point) * water.scatter.rgb * optics.extinction_sight.xyz / 3.14159265;
+    let scatter = sun * water.scatter.rgb * optics.extinction_sight.xyz / 3.14159265;
     let sun_path = scatter * water_path_integral(length_m, start_depth, end_depth);
     return path_light + max(shaft_light, -sun_path);
 }
@@ -107,10 +113,11 @@ fn water_to_gather(eye: LensPoint, uv: vec2<f32>) -> vec3<f32> {
         body = hit_light(hit) * exp(-optics.downwelling_mirror.xyz * end_depth);
     }
     let surface = vec3(eye.point.x, eye.surface, eye.point.z);
-    let incident=under_incident(surface);
+    let incoming = under_incident(surface);
+    let incident = incoming.total;
     let light = water_path(body, incident, length_m, start_depth, end_depth);
     let shaft_light = shaft_scattering(uv, eye.surface, ray, length_m, start_depth, end_depth);
-    let clear=combine_underwater_light(light, shaft_light, surface, length_m, start_depth, end_depth);
+    let clear=combine_underwater_light(light, shaft_light, incoming.sun, length_m, start_depth, end_depth);
     return entrained_path(clear,incident,ray,length_m,eye,end_depth);
 }
 
@@ -143,64 +150,78 @@ fn interface_fresnel(cosine: f32, transmitted: f32) -> f32 {
 
 fn air_path_to(light: vec3<f32>, start: vec3<f32>, end: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     let camera = view.camera_xyz_time.xyz;
-    let end_air = environment_aerial(end, uv);
-    let start_air = environment_aerial(camera + normalize(end - camera) * length(start - camera), uv);
+    // Evaluate the segment endpoints in far-to-near order with one
+    // copy of the complete sky and cloud integration.
+    var ends: array<EnvironmentAerial, 2>;
+    for (var i = 0u; i < 2u; i++) {
+        var point = end;
+        if i != 0u { point = camera + normalize(end - camera) * length(start - camera); }
+        ends[i] = environment_aerial(point, uv);
+    }
+    let end_air = ends[0];
+    let start_air = ends[1];
     let inverse = 1.0 / max(start_air.transmission, vec3(0.001));
     return light * min(vec3(1.0), end_air.transmission * inverse)
         + max(vec3(0.0), end_air.scatter - start_air.scatter) * inverse;
 }
 
 fn underside_light(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, variance: f32,
-    footprint: f32, foam: f32, eye: LensPoint) -> vec3<f32> {
+    footprint: f32, foam: f32, eye: LensPoint, incoming: UnderwaterLight) -> vec3<f32> {
     let normal = select(n, -n, dot(n, v) < 0.0);
     let cosine = clamp(dot(normal, v), 0.0001, 1.0);
     let critical = sqrt(1.0 - 1.0 / (WATER_INDEX * WATER_INDEX));
     let rough = min(0.15, sqrt(variance) * 0.75);
     let boundary = max(0.001, rough);
     let window = smoothstep(critical - boundary, critical + boundary, cosine);
-    let incident = under_incident(world);
+    let incident = incoming.total;
     let reach = optics.reach_slope_scene.x;
-    let scenery = OpticsBody(vec4(0.0), vec4(0.0));
     // The receiving mask was built for rays from above. Rays from below
     // can meet any visible body, including one enclosing their origin.
     let bodies = (1u << u32(optics.reach_slope_scene.w)) - 1u;
     var transmitted = vec3(0.0);
     var transmission = 0.0;
-    if window > 0.0 {
-        let c = max(cosine, critical + 0.0001);
-        let out_cos = sqrt(max(0.0, 1.0 - WATER_INDEX * WATER_INDEX * (1.0 - c * c)));
-        let ray = normalize(-v * WATER_INDEX + (WATER_INDEX * cosine - out_cos) * normal);
-        var body = empty_hit();
-        if BODY_OPTICS {
-            body = trace_bodies(world, ray, reach, bodies, 1.0);
+    // Both sides of the interface march the bodies first, then the
+    // scenery up to the nearest opaque body. Total internal reflection
+    // starts directly on the second ray.
+    var reflected: vec3<f32>;
+    var bank: f32;
+    var body: GatherHit;
+    var hit: GatherHit;
+    for (var path = select(1u, 0u, window > 0.0); path < 2u; path++) {
+        let air = path == 0u;
+        let side = select(-1.0, 1.0, air);
+        var ray: vec3<f32>;
+        var limit = reach;
+        var c: f32;
+        var out_cos: f32;
+        if air {
+            c = max(cosine, critical + 0.0001);
+            out_cos = sqrt(max(0.0, 1.0 - WATER_INDEX * WATER_INDEX * (1.0 - c * c)));
+            ray = normalize(-v * WATER_INDEX + (WATER_INDEX * cosine - out_cos) * normal);
+        } else {
+            reflected = reflect(-v, normal);
+            ray = reflected;
+            bank = bank_crossing(world, reflected, min(reach, optics.extinction_sight.w));
+            limit = bank + 0.06;
         }
-        let scene_reach = select(reach, dot(body.point - world, ray), body.edge >= 1.0);
-        let hit = trace(world, ray, vec2(0.03, scene_reach), scenery, false, vec2(0.0), 1.0);
-        transmitted = environment_sky_radiance(normalize(vec3(ray.x, max(0.001, ray.y), ray.z)));
-        // Both sources can contribute where a body hit fades. Composite the
-        // nearer source last so scenery behind the hull cannot erase it.
-        let body_along = dot(body.point - world, ray);
-        let scene_along = dot(hit.point - world, ray);
-        var back = hit;
-        var front = body;
-        if hit.distance > 0.0 && scene_along < body_along {
-            back = body;
-            front = hit;
+        let hits = trace_sources(world, ray, limit, select(0u, bodies, BODY_OPTICS), side);
+        body = hits.body;
+        hit = hits.scenery;
+        let along = dot(body.point - world, ray);
+        if air {
+            transmitted = environment_sky_radiance(normalize(vec3(ray.x, max(0.001, ray.y), ray.z)));
+            // A fading hull and scenery can both contribute. Always
+            // composite the nearer source last, preserving ties.
+            let closer = hit.distance > 0.0 && dot(hit.point - world, ray) < along;
+            for (var layer = 0u; layer < 2u; layer++) {
+                var sample = hit;
+                if closer == (layer == 0u) { sample = body; }
+                transmitted = refracted_air_hit(transmitted, sample, world);
+            }
+            transmission = window * (1.0 - interface_fresnel(c, out_cos));
         }
-        transmitted = refracted_air_hit(transmitted, back, world);
-        transmitted = refracted_air_hit(transmitted, front, world);
-        transmission = window * (1.0 - interface_fresnel(c, out_cos));
-    }
-    let reflected = reflect(-v, normal);
-    let reflection_reach = min(reach, optics.extinction_sight.w);
-    let bank = bank_crossing(world, reflected, reflection_reach);
-    var body = empty_hit();
-    if BODY_OPTICS {
-        body = trace_bodies(world, reflected, bank + 0.06, bodies, -1.0);
     }
     let body_along = dot(body.point - world, reflected);
-    let scene_reach = select(bank + 0.06, body_along, body.edge >= 1.0);
-    let hit = trace(world, reflected, vec2(0.03, scene_reach), scenery, false, vec2(0.0), -1.0);
     let depth = max(0.0, -reflected.y * bank);
     let screen_uv = optics_project(world).xy;
     let unseen_bed = gathered_bed_light(world, clamp(screen_uv.x, 0.0, 1.0));
@@ -231,7 +252,7 @@ fn underside_light(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, variance: f32,
     let start_depth = max(0.0, eye.surface - camera.y);
     let path_light = water_path(mix(light, ceiling, foam), incident, length_m, start_depth, 0.0);
     let shaft_light = shaft_scattering(screen_uv, eye.surface, -v, length_m, start_depth, 0.0);
-    let clear=combine_underwater_light(path_light, shaft_light, world, length_m, start_depth, 0.0);
+    let clear=combine_underwater_light(path_light, shaft_light, incoming.sun, length_m, start_depth, 0.0);
     return entrained_path(clear,incident,-v,length_m,eye,0.0);
 }
 
@@ -250,23 +271,28 @@ fn reflected_water_hit(
     return mix(background, water_path(source, incident, distance, 0.0, depth), hit.edge * weight);
 }
 
-fn water_underside(input: VertexOut, n: vec3<f32>, v: vec3<f32>, variance: f32, foam: f32) -> vec4<f32> {
+fn water_underside(input: VertexOut, n: vec3<f32>, v: vec3<f32>, variance: f32, foam: f32,
+    sky: vec3<f32>, surface_sun: vec3<f32>) -> vec4<f32> {
     let eye = read_lens(vec2<u32>(input.clip.xy));
     let pixel_depth = max(fwidth(eye.signed_depth), 0.00001);
     let footprint = max(length(dpdx(input.world)), length(dpdy(input.world)));
     let coverage = lens_coverage(eye.signed_depth, pixel_depth);
+    // Blend into the submerged view over a 3 mm meniscus, bounded
+    // in screen space. Only the visible sheet carries this rim.
+    let width = min(0.003, 16.0 * pixel_depth);
+    if coverage == 0.0 && (eye.signed_depth <= -width || !river_meniscus(eye.point.xz)) {
+        return vec4(0.0);
+    }
+    let grazing = lens_grazing_light(-v);
     if coverage == 0.0 {
-        // Blend into the submerged view over a 3 mm meniscus, bounded
-        // in screen space. Only the visible sheet carries this rim.
-        let width = min(0.003, 16.0 * pixel_depth);
-        if eye.signed_depth <= -width || !river_meniscus(eye.point.xz) { return vec4(0.0); }
         let edge = smoothstep(-width, 0.0, eye.signed_depth);
         let medium = water_to_gather(eye, optics_uv(vec2<u32>(input.clip.xy)));
         let reflection = water_fresnel(clamp(dot(n, v), 0.0, 1.0));
-        let light = mix(medium, lens_grazing_light(-v), 0.13 * edge + reflection * 1.5 * edge * (1.0 - edge));
+        let light = mix(medium, grazing, 0.13 * edge + reflection * 1.5 * edge * (1.0 - edge));
         return vec4(light * environment_storage_scale(), edge);
     }
-    let light = underside_light(input.world, n, v, variance, footprint, foam, eye);
-    let colour = mix(lens_grazing_light(-v), light, coverage);
+    let incoming = surface_incident(sky, surface_sun);
+    let light = underside_light(input.world, n, v, variance, footprint, foam, eye, incoming);
+    let colour = mix(grazing, light, coverage);
     return vec4(colour * environment_storage_scale(), coverage);
 }

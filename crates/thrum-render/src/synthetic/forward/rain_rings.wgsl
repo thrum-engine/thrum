@@ -7,16 +7,19 @@ const RAIN_RING_CELL: f32 = 0.34;
 const RAIN_RING_LIFE: f32 = 0.65;
 const RAIN_RING_WIDTH: f32 = 0.013;
 
+// Each component mixes in the preceding result, in x, y, z order.
+fn rain_scramble(v: vec3<u32>) -> vec3<u32> {
+    let x = v.x + v.y * v.z;
+    let y = v.y + v.z * x;
+    let z = v.z + x * y;
+    return vec3(x, y, z);
+}
+
 fn rain_random(cell: vec2<i32>, turn: u32) -> vec3<f32> {
-    var v = vec3(bitcast<u32>(cell.x), bitcast<u32>(cell.y), turn) * 1664525u + 1013904223u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v = v ^ (v >> vec3(16u));
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    return vec3<f32>(v >> vec3(8u)) / 16777216.0;
+    let seed = vec3(bitcast<u32>(cell.x), bitcast<u32>(cell.y), turn) * 1664525u + 1013904223u;
+    let first = rain_scramble(seed);
+    let last = rain_scramble(first ^ (first >> vec3(16u)));
+    return vec3<f32>(last >> vec3(8u)) / 16777216.0;
 }
 
 fn rain_noise(at: vec2<f32>) -> f32 {
@@ -24,8 +27,14 @@ fn rain_noise(at: vec2<f32>) -> f32 {
     let part = at - first;
     let s = part * part * (3.0 - 2.0 * part);
     let c = vec2<i32>(first);
-    return mix(mix(rain_random(c, 7u).x, rain_random(c + vec2(1, 0), 7u).x, s.x),
-        mix(rain_random(c + vec2(0, 1), 7u).x, rain_random(c + vec2(1, 1), 7u).x, s.x), s.y);
+    // Read left to right on each row. The same hash serves all four
+    // corners without four inlined copies at every use of this noise.
+    var h: vec4<f32>;
+    for (var i = 0u; i < 4u; i++) {
+        let corner = c + vec2<i32>(vec2(i & 1u, i >> 1u));
+        h[i] = rain_random(corner, 7u).x;
+    }
+    return mix(mix(h.x, h.y, s.x), mix(h.z, h.w, s.x), s.y);
 }
 
 // 2D Voronoi returning (distance to nearest plate boundary, cell hash 0..1) for crystalline

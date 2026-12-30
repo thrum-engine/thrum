@@ -1,13 +1,16 @@
-
-fn fall_coverage(hit: GatherHit) -> f32 {
-    return textureLoad(gathered_radiance, gather_texel(hit.pixel), 0).a;
-}
-
-// The depth-writing core is over half opaque once airborne.
-// Only a continuous supported film writes a lesser opacity.
-fn supported_fall(pixel: vec2u) -> bool {
-    let cover = textureLoad(gathered_radiance, gather_texel(pixel), 0).a;
-    return cover > 0.018 && cover < 0.51;
+// A scene ray can see through the part of a registered body that fades.
+fn registered_source(hit: GatherHit) -> bool {
+    if !hit.registered || optics.shaft_extent.z == 0u { return hit.registered; }
+    let count = u32(optics.reach_slope_scene.w);
+    for (var index = 0u; index < count; index++) {
+        let source = optics.sources[index];
+        if all(hit.pixel >= source.xy) && all(hit.pixel < source.zw)
+            && in_box(hit.point, optics.bodies[index])
+            && source_matches(hit, optics.bodies[index]) {
+            return true;
+        }
+    }
+    return false;
 }
 
 fn source_matches(hit: GatherHit, body: OpticsBody) -> bool {
@@ -55,4 +58,14 @@ fn reflected_fall(origin: vec3f, ray: vec3f, interval: vec2f, body: OpticsBody) 
         }
     }
     return best;
+}
+
+fn trace_source(
+    origin: vec3f, ray: vec3f, interval: vec2f, body: OpticsBody, registered: bool, side: f32,
+) -> GatherHit {
+    if registered && body.low.w > 0.0 {
+        if side != 0.0 || ray.y <= 0.0 { return empty_hit(); }
+        return reflected_fall(origin, ray, interval, body);
+    }
+    return trace(origin, ray, interval, body, registered, vec2(0.0), side);
 }

@@ -27,19 +27,31 @@ fn wake_plane(world: vec2<f32>, window: vec4<f32>, base: u32, channel: u32) -> v
     }
     let at = vec2<u32>(floor(grid));
     let w = fract(grid);
-    let a = wake_cell(at, base, channel);
-    let b = wake_cell(at + vec2(1u, 0u), base, channel);
-    let c = wake_cell(at + vec2(0u, 1u), base, channel);
-    let d = wake_cell(at + vec2(1u, 1u), base, channel);
+    var centre: array<f32, 4>;
+    for (var i = 0u; i < 4u; i++) {
+        centre[i] = wake_cell(at + vec2(i & 1u, i >> 1u), base, channel);
+    }
+    let a = centre[0];
+    let b = centre[1];
+    let c = centre[2];
+    let d = centre[3];
     let value = mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
     if all(vec4(a,b,c,d) == vec4(0.0)) { return vec4(value, 0.0, 0.0, 0.0); }
     // Interpolate the centred derivatives, so normals agree on both sides
     // of a sample-cell edge even at the narrow reflection of the Sun.
     let p = vec2<i32>(at);
-    let outside_a = vec2(wake_neighbour(p - vec2(1, 0), base, channel), wake_neighbour(p - vec2(0, 1), base, channel));
-    let outside_b = vec2(wake_neighbour(p + vec2(2, 0), base, channel), wake_neighbour(p + vec2(1, -1), base, channel));
-    let outside_c = vec2(wake_neighbour(p + vec2(-1, 1), base, channel), wake_neighbour(p + vec2(0, 2), base, channel));
-    let outside_d = vec2(wake_neighbour(p + vec2(2, 1), base, channel), wake_neighbour(p + vec2(1, 2), base, channel));
+    let offsets = array(
+        vec2(-1, 0), vec2(0, -1), vec2(2, 0), vec2(1, -1),
+        vec2(-1, 1), vec2(0, 2), vec2(2, 1), vec2(1, 2),
+    );
+    var outside: array<f32, 8>;
+    for (var i = 0u; i < 8u; i++) {
+        outside[i] = wake_neighbour(p + offsets[i], base, channel);
+    }
+    let outside_a = vec2(outside[0], outside[1]);
+    let outside_b = vec2(outside[2], outside[3]);
+    let outside_c = vec2(outside[4], outside[5]);
+    let outside_d = vec2(outside[6], outside[7]);
     let slope_a = vec2(b, c) - outside_a;
     let slope_b = (vec2(a, d) - outside_b) * vec2(-1., 1.);
     let slope_c = (vec2(d, a) - outside_c) * vec2(1., -1.);

@@ -1,4 +1,6 @@
 //! Shared input for a profiler and its live scene fixture.
+pub mod fixture;
+
 use std::time::Duration;
 use thrum_render::{capabilities::AmbientOcclusionSelection, runtime::FrameSample};
 

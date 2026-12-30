@@ -276,3 +276,39 @@ fn wet_front_surface_and_film_share_the_portable_limits() {
         }
     }
 }
+
+#[test]
+fn only_falling_films_need_opacity_during_a_water_trace() {
+    // An ordinary hull has its tag in the captured depth. A falling
+    // film also needs coverage, in the alpha of the radiance texture.
+    let trace = concat!(
+        include_str!("../../optics/regions.wgsl"),
+        include_str!("../../optics/paths.wgsl"),
+        include_str!("../../optics/trace.wgsl"),
+        include_str!("reflectors.wgsl"),
+    );
+    for (reflectors, expected) in [
+        (include_str!("../../optics/scenery.wgsl"), &[4][..]),
+        (include_str!("../../falls/reflect.wgsl"), &[3, 4][..]),
+    ] {
+        let source = format!("{trace}\n{reflectors}");
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .expect("water trace");
+        let mut reads: Vec<_> = module
+            .global_variables
+            .iter()
+            .filter_map(|(id, global)| {
+                let slot = global.binding?;
+                (slot.group == 1 && !info.get_entry_point(0)[id].is_empty()).then_some(slot.binding)
+            })
+            .collect();
+        reads.sort_unstable();
+        assert_eq!(reads, expected);
+    }
+}

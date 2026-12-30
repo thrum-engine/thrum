@@ -30,10 +30,7 @@
             let p_ice = input.rest;
             // Organic multi-scale crystalline edge perturbation (non-blob, jagged angular crystal shelves).
             let shelf_lobe = rain_noise(p_ice * 0.18 + vec2(4.7, 1.3));
-            let edge_warp = vec2(
-                rain_noise(p_ice * 0.68 + vec2(2.1, 8.3)) - 0.5,
-                rain_noise(p_ice * 0.68 + vec2(9.4, 3.7)) - 0.5,
-            );
+            let edge_warp = ice_warp(p_ice * 0.68, vec2(2.1, 8.3), vec2(9.4, 3.7));
             // Sharp ridge-folded crystalline edge perturbation (angular crystal facets without a
             // 3x3 Voronoi loop inlined ahead of water lighting).
             let crystal_edge = abs(

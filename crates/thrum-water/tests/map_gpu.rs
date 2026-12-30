@@ -290,6 +290,8 @@ fn moving_either_lake_writes_no_survey_texels() {
     let (device, queue) = thrum_test_support::device_without_gpu();
     let mut map = two_basins();
     let mut products = thrum_water::map_gpu::MapGpu::new(&device, &queue, &map).expect("GPU map");
+    let surveyed = products.source(3);
+    assert_ne!(surveyed, thrum_water::map_gpu::declarations());
     let mut stages = [0.; 64];
     for (slot, level) in [
         (0, -0.5),
@@ -306,6 +308,7 @@ fn moving_either_lake_writes_no_survey_texels() {
         assert_eq!(products.write_display(&queue, &map).expect("display"), 0);
         assert_eq!(products.lake_stage_upload_bytes(), 0);
     }
+    assert_eq!(products.source(3), surveyed);
 }
 
 fn lake_slots(gpu: &thrum_test_support::Opened) {

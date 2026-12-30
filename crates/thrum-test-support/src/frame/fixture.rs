@@ -1,3 +1,4 @@
+//! A single grid and a deterministic clock shared by render preparation and device tests.
 use std::time::Duration;
 use thrum_core::{
     WorldEpoch,
@@ -12,22 +13,28 @@ use thrum_render::{
     synthetic::{FrameLighting, OUTPUT_FORMAT, SyntheticScene, SyntheticView},
 };
 
-pub(crate) struct Clock {
+/// Monotone world time with a replaceable publication timeline.
+pub struct Clock {
     tick: u64,
     interpolate: bool,
-    pub(crate) timeline: u64,
+    /// Change this number to start a fresh presentation history.
+    pub timeline: u64,
     now: Duration,
 }
 
 impl Clock {
-    pub(crate) fn endpoint(&self, tick: u64) -> SourceTick {
+    /// An endpoint on the current timeline.
+    #[must_use]
+    pub fn endpoint(&self, tick: u64) -> SourceTick {
         SourceTick {
             tick,
             ..self.source()
         }
     }
 
-    pub(crate) fn new(interpolate: bool) -> Self {
+    /// Begin on tick zero with optional interpolation.
+    #[must_use]
+    pub fn new(interpolate: bool) -> Self {
         Self {
             tick: 0,
             interpolate,
@@ -100,9 +107,12 @@ impl FrameWorld for Clock {
     }
 }
 
-pub(crate) struct Source {
-    pub(crate) view: SyntheticView,
-    pub(crate) lighting: FrameLighting,
+/// Camera and light for each sample of the test clock.
+pub struct Source {
+    /// Camera for this sample.
+    pub view: SyntheticView,
+    /// Daylight for this sample.
+    pub lighting: FrameLighting,
 }
 impl SceneSource<SourceTick> for Source {
     fn extract(&self, into: &mut RenderExtractor, page: &SourceTick) -> ExtractReport {
@@ -124,14 +134,32 @@ impl SceneSource<SourceTick> for Source {
     }
 }
 
-pub(crate) const QUERY_EXTENT: [u32; 2] = [96, 64];
+/// Small render target used by the shared tests.
+pub const QUERY_EXTENT: [u32; 2] = [96, 64];
 
-pub(crate) fn query_host(
+/// Prepare a single grid with the default sky.
+pub fn query_host(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     caps: &DeviceContext,
     clock: Clock,
     extent: [u32; 2],
+) -> (RenderWorld<Clock, Source>, wgpu::TextureView) {
+    query_host_with(device, queue, caps, clock, extent, |_, sky| sky)
+}
+
+/// Configure the scene and daylight before the renderer chooses its pipelines.
+///
+/// # Panics
+///
+/// Panics if the fixture or the configured scene cannot be prepared on this device.
+pub fn query_host_with(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    caps: &DeviceContext,
+    clock: Clock,
+    extent: [u32; 2],
+    configure: impl FnOnce(&mut SyntheticScene, AtmosphereFrame) -> AtmosphereFrame,
 ) -> (RenderWorld<Clock, Source>, wgpu::TextureView) {
     let target = device
         .create_texture(&wgpu::TextureDescriptor {
@@ -149,7 +177,7 @@ pub(crate) fn query_host(
             view_formats: &[],
         })
         .create_view(&wgpu::TextureViewDescriptor::default());
-    let scene = SyntheticScene::grid(1).expect("fixture");
+    let mut scene = SyntheticScene::grid(1).expect("fixture");
     let view = SyntheticView::perspective(
         [-8.0, 4.0, 0.0],
         [1.0, 0.0, 0.0],
@@ -160,9 +188,10 @@ pub(crate) fn query_host(
         500.0,
     )
     .expect("camera");
-    let lighting = FrameLighting::Atmosphere(
+    let lighting = FrameLighting::Atmosphere(configure(
+        &mut scene,
         AtmosphereFrame::new([0.3, 0.93, 0.2], 100_000.0, [1.0; 3], 55.0, 1).expect("noon"),
-    );
+    ));
     let host = pollster::block_on(RenderWorld::new(
         caps,
         queue,

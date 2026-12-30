@@ -42,10 +42,13 @@ impl SceneVariant {
 
     fn program(self, secondary: bool, reader: &str) -> String {
         #[cfg(not(thrum_flat))]
-        if secondary {
-            crate::synthetic::scene_source::secondary_program(self, reader)
-        } else {
-            crate::synthetic::scene_source::material_program(self, reader)
+        {
+            crate::synthetic::scene_source::program(
+                self,
+                secondary,
+                reader,
+                cfg!(target_arch = "wasm32"),
+            )
         }
         #[cfg(thrum_flat)]
         {

@@ -211,27 +211,3 @@ fn foam_surface(point: vec3<f32>, rest: vec2<f32>, material:vec4<f32>, row: Surf
     var air = clamp(stocks.x, 0., 1.);
     var wake = 0.;
     var wet = 0.;
-    if !SURF_CACHE_ENABLED && row.track.w == 0. {
-        wet = smoothstep(0.002, 0.021, sample.stocks.w);
-        if wet > 0. {
-            let flow = row.current + wake_velocity(point.xz, 0.);
-            let carried = wake_reading(sample.stocks, point.xz, flow, row.current, footprint);
-            *plume = wake_plume(air, carried, footprint, wet);
-            wake = wake_lace(carried, sample.stocks, footprint, grain);
-            if wet == 1. {
-                return vec4(air, wake, fresh_share(sample.stocks), stocks.w);
-            }
-            *grain *= wet;
-        }
-    }
-    // The swash, authored ranks and tracked river patterns carry their
-    // own breakup. Fade into that response at the edge of a slick.
-    let churn = max(smoothstep(0.010, 0.10, stocks.w),
-        smoothstep(0.05, 0.36, stocks.x) * (1.0 - smoothstep(0.0, 5.0, length(foam_settings.time_wind.zw))));
-    if churn > 0.0 {
-        let bubbles = point.xz * vec2(1.33, 2.80) + vec2(1.8 * stocks.x, 2.3 * stocks.w);
-        let pockets = 0.79 * foam_noise(bubbles) + 0.21 * foam_noise(bubbles * 2.63 + 17.0);
-        let porous = mix(0.14, 0.94, smoothstep(0.32, 0.66, pockets));
-        stocks = vec4(stocks.x, stocks.y * mix(1.0, porous, churn),
-            stocks.z * mix(1.0, porous, churn), stocks.w);
-    }

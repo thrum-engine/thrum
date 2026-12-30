@@ -12,7 +12,7 @@ if OPTICS_ENABLED && ws.x > 0.01 && im < 0.995 {
   let surf_luma = dot(surf_spec, luma_w);
   var ref_spec = surf_spec;
   if sun_visibility < 0.98 && bed_luma > surf_luma * 0.95 {
-   let full_spec = max((sky_light + water_sun(input.world) * max(l.y, 0.0)) * 0.31830989, surf_spec);
+   let full_spec = max((sky_light + surface_sun * max(l.y, 0.0)) * 0.31830989, surf_spec);
    ref_spec = mix(surf_spec, full_spec, smoothstep(0.95, 1.55, bed_luma / max(surf_luma, 1e-3)));
   }
   let ba = bed_raw / ref_spec;
@@ -61,12 +61,11 @@ if im > 0.004 || ie > 0.004 {
   var micro_n = 0.5; var crystal_grain = 0.5;
   if mac > 0.005 {
    let aa = max(0.006, px * 0.14);
-   let wa = vec2(rain_noise(p0 * 0.16 + vec2(1.7, 9.2)), rain_noise(p0 * 0.16 + vec2(8.3, 2.8))) - 0.5;
+   let wa = ice_warp(p0 * 0.16, vec2(1.7, 9.2), vec2(8.3, 2.8));
    wy = wa.y + 0.5; tn = rain_noise(p0 * 0.14 + wa * 1.1 + vec2(4.2, 8.7));
    var wb = vec2(0.0);
    if ws.w >= 0.5 {
-    wb = vec2(rain_noise(p0 * 0.82 + wa * 2.6 + vec2(5.1, 3.4)),
-     rain_noise(p0 * 0.82 + wa * 2.6 + vec2(11.7, 6.9))) - 0.5;
+    wb = ice_warp(p0 * 0.82 + wa * 2.6, vec2(5.1, 3.4), vec2(11.7, 6.9));
     if mic > 0.005 {
      micro_n = rain_noise(p0 * 3.4 + wa * 1.6 + vec2(6.3, 1.9));
      let frost_n = rain_noise(p0 * 9.2 + vec2(tn * 2.1, micro_n * 1.7));
@@ -176,7 +175,7 @@ if im > 0.004 || ie > 0.004 {
     let surf_luma_i = dot(surf_spec_i, luma_wi);
     var ref_spec_i = surf_spec_i;
     if sun_visibility < 0.98 && bed_luma_i > surf_luma_i * 0.95 {
-     let full_spec_i = max((sky_light + water_sun(input.world) * max(l.y, 0.0)) * 0.31830989, surf_spec_i);
+     let full_spec_i = max((sky_light + surface_sun * max(l.y, 0.0)) * 0.31830989, surf_spec_i);
      ref_spec_i = mix(surf_spec_i, full_spec_i, smoothstep(0.95, 1.55, bed_luma_i / max(surf_luma_i, 1e-3)));
     }
     let ba_i = bed_raw_i / ref_spec_i;
@@ -207,7 +206,7 @@ if im > 0.004 || ie > 0.004 {
   ib += sunlight * vec3(0.72, 0.90, 1.00) * (bg * 0.078 * (1.0 - 0.60 * md));
   var ni = vec3(0.0, 1.0, 0.0);
   if ws.w >= 0.5 && mic > 0.005 {
-   let mn = (vec2(rain_noise(p0 * 4.2 + vec2(1.1, 6.4)), rain_noise(p0 * 4.2 + vec2(7.9, 2.3))) - 0.5)
+   let mn = ice_warp(p0 * 4.2, vec2(1.1, 6.4), vec2(7.9, 2.3))
     * ((0.048 + 0.028 * shore_nuc) * mic * (1.0 - 0.7 * md));
    ni = normalize(vec3(mn.x, 1.0, mn.y));
   }
@@ -223,7 +222,7 @@ if im > 0.004 || ie > 0.004 {
   var mp_w = 0.0;
   if ws.z > 0.05 {
    let on = smoothstep(0.05, 0.28, ws.z);
-   let mw = vec2(rain_noise(p0 * 0.24 + vec2(11.3, 5.2)), rain_noise(p0 * 0.24 + vec2(4.7, 17.9))) - 0.5;
+   let mw = ice_warp(p0 * 0.24, vec2(11.3, 5.2), vec2(4.7, 17.9));
    let mp = mat2x2(0.85, -0.25, 0.35, 1.15) * p0 + mw * 2.3;
    let p1 = rain_noise(mp * 0.19 + vec2(6.1, 13.4));
    let p2 = rain_noise(mp * 0.58 + vec2(-mw.y * 1.5, mw.x * 1.5) + vec2(3.1, 14.7));

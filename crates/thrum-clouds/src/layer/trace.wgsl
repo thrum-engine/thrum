@@ -159,6 +159,20 @@ fn cloud_step_share(seen: f32, depth: f32) -> f32 {
     return behind * clamp(0.15 / max(depth, 1e-4), 1.0, 2.5);
 }
 
+// One occupied step in the march. Footprints differ when long steps
+// spread the material filter over more than the projected pixel.
+struct CloudLightPoint {
+    point: vec3<f32>, world: vec3<f32>, footprint: f32, material_footprint: f32,
+    upper_sigma: f32, placed: f32, column_depths: vec2<f32>, solar: vec3<f32>,
+    at: f32, transmission: f32, twilight: f32, refine_light: f32, sun_alignment: f32,
+    fog_depth: f32, samples: u32, sparse: bool, valley_plume: bool, ground_plume: bool, direct: bool,
+}
+
+struct CloudIncident {
+    sun: vec2<f32>, diffuse: vec3<f32>, solar: vec3<f32>, vertical: vec2<f32>,
+    sky: vec2<f32>, shared_sun: f32,
+}
+
 fn trace_texel(texel: vec2<u32>, depths: vec4<f32>, all_sky: bool) {
     let span = cloud_span(texel, depths, all_sky);
     if !span.marches { return; }
@@ -418,8 +432,6 @@ fn trace_texel(texel: vec2<u32>, depths: vec4<f32>, all_sky: bool) {
                     // part of the bank. The shared cache still lights the
                     // small residual contribution deeper on that ray.
                     let refine_light = smoothstep(0.012, 0.08, transmission);
-                    var sun_depths=vec2(0.0);
-                    var diffuse=vec3(0.0,0.0,1.0);
                     // The valley's local light comes from the local light cache:
                     // one read at each cache level the sample blends. The tap
                     // path remains as the `cloud local light` knob's diagnostic.
@@ -429,71 +441,17 @@ fn trace_texel(texel: vec2<u32>, depths: vec4<f32>, all_sky: bool) {
                     if cached && ((sunlit && daylight < 1.0) || low_source || (daylight > 0.0 && sunlit)) {
                         cache = cloud_light_cache_read(point, at, deck_fraction);
                     }
-                    // Where daylight and low Sun blend, the daylight light
-                    // reuses the low-Sun path's Sun depth: one Sun-path read.
-                    var shared_sun = -1.0;
-                    if sunlit && daylight < 1.0 {
-                        if cached {
-                            sun_depths = cloud_valley_low_cached(world, point, cache, at, twilight, refine_light);
-                            shared_sun = sun_depths.x;
-                            diffuse = vec3(sun_depths, 1.0);
-                        } else if valley_plume {
-                            sun_depths = cloud_valley_low_sun(point, world, material_footprint, at, twilight, refine_light);
-                            diffuse = vec3(sun_depths, 1.0);
-                        } else if sparse && cloud.light_samples == 0u {
-                            let bank_sun = cloud_bank_sun(point, world, material_footprint, at);
-                            sun_depths = vec2(bank_sun.beam_depth, bank_sun.bank_depths.y);
-                            diffuse = vec3(bank_sun.bank_depths, 1.0);
-                        } else if ground_plume {
-                            sun_depths = cloud_plume_sun(point, world, material_footprint, at, twilight, refine_light);
-                            diffuse = vec3(sun_depths, 1.0);
-                        } else {
-                            // Behind mist a puff's own way to the Sun answers for two samples. Rays run in
-                            // groups that wait for each other, so all of them ask at the same steps.
-                            if !GROUND_STOPS || WEATHER_SHARED_KEYS || placed.x > 0.0 || held_sun.x < 0.0
-                                || (samples & 1u) == 1u {
-                                held_sun = cloud_local_sun(point, world, at, footprint, sun_alignment, placed.x > 0.0);
-                            }
-                            sun_depths = held_sun;
-                            diffuse=vec3(sun_depths,1.0);
-                            if placed.x>0.0 && cloud.light_samples>0u {
-                                diffuse=cloud_placed_diffuse(point,world,footprint,sun_alignment,sun_depths,placed.x/upper_sigma);
-                            }
-                        }
-                        if GROUND_STOPS {
-                            sun_depths += vec2(fog_depth);
-                            diffuse = vec3(diffuse.xy + vec2(fog_depth), diffuse.z);
-                        }
-                    }
-                    var vertical = select(column.yz, max(column.yz, diffuse.xy * vec2(0.6, 0.35)), sparse);
-                    var sky_depths = vec2(0.0);
-                    var high_sky = 0.0;
-                    var low_solar = solar;
-                    if ground_plume {
-                        sky_depths = cloud_plume_sky_depths(point, material_footprint, upper_sigma, twilight);
-                        vertical = sky_depths * vec2(2.2, 1.0);
-                        // Warm indirect light should not erase the difference
-                        // between a transmitting rim and the recessed body.
-                        let escape = exp(-mix(0.15, 0.35, twilight) * max(sky_depths.x, 0.25 * sun_depths.x));
-                        diffuse.z *= mix(mix(0.42, 0.19, twilight), 1.0, escape);
-                        // Warm direct scatter is strongest at thin exposed
-                        // walls. Do not spread it across a thick shoulder
-                        // merely because the far Sun cache remains open.
-                        let shelter = 0.16 * sky_depths.x + 0.09 * sun_depths.x;
-                        // Limit the unattenuated forward scatter at very
-                        // thin, grazing walls. Background transmission
-                        // still comes from the same material extinction.
-                        let exposed_fringe = exp(-1.6 * sun_depths.x) * transmission;
-                        low_solar *= mix(1.0, exp(-shelter) * (1.0 - 0.24 * exposed_fringe), twilight);
-                    }
+                    let light = CloudLightPoint(point, world, footprint, material_footprint, upper_sigma,
+                        placed.x, column.yz, solar, at, transmission, twilight, refine_light, sun_alignment,
+                        fog_depth, samples, sparse, valley_plume, ground_plume, sunlit && daylight < 1.0);
+                    let incident = cloud_incident(light, cache, cached, &held_sun);
+                    let sun_depths = incident.sun;
+                    let diffuse = incident.diffuse;
+                    let low_solar = incident.solar;
+                    let vertical = incident.vertical;
                     var source = vec3(0.0);
                     if low_source {
-                        var low_light = CloudLowLight(0.0, vec3(0.0), 0.0);
-                        if cached {
-                            low_light = cloud_valley_low_cached_light(cache, at, transmission);
-                        } else {
-                            low_light = cloud_valley_low_taps(point, material_footprint, at, transmission, twilight);
-                        }
+                        let low_light = cloud_low_sky(light, cache, cached);
                         source = cloud_heap_light(point, low_light, solar * sunlight, phase, upper_sigma,
                             sun_depths.x, sun_alignment, twilight, at, horizon_light, ray_sky);
                     } else if heaped && (daylight < 1.0 || !sunlit) {
@@ -502,10 +460,8 @@ fn trace_texel(texel: vec2<u32>, depths: vec4<f32>, all_sky: bool) {
                         if ground_plume && twilight > 0.0 {
                             // Replace only the deck-model ambient. The direct Sun
                             // still uses the shared optical path and phase function.
-                            if transmission > 0.012 {
-                                high_sky = cloud_plume_high_sky(point, material_footprint, upper_sigma, upper_direction);
-                            }
-                            let ambient = cloud_plume_ambient(sky_depths, high_sky, horizon_light, high_sky_light);
+                            let high_sky = cloud_high_sky(light, upper_direction);
+                            let ambient = cloud_plume_ambient(incident.sky, high_sky, horizon_light, high_sky_light);
                             source += twilight * (ambient - cloud_ambient_light(vertical));
                         }
                         if WEATHER_SHARED_KEYS && placed.x == 0.0 && sunlit {
@@ -519,12 +475,7 @@ fn trace_texel(texel: vec2<u32>, depths: vec4<f32>, all_sky: bool) {
                         }
                     }
                     if daylight > 0.0 && sunlit {
-                        var day_light = CloudDaylightLight(0.0, 0.0, vec3(0.0));
-                        if cached {
-                            day_light = cloud_daylight_cached(world, cache, at, transmission, shared_sun);
-                        } else {
-                            day_light = cloud_daylight_taps(point, world, material_footprint, at, transmission);
-                        }
+                        let day_light = cloud_day_sky(light, cache, cached, incident.shared_sun);
                         let heaped_source = cloud_heap_light(point,
                             CloudLowLight(day_light.local, day_light.probes, 0.0), solar * sunlight, phase,
                             upper_sigma, day_light.sun_depth + fog_depth, sun_alignment, twilight, at,

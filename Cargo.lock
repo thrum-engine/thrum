@@ -3962,6 +3962,7 @@ dependencies = [
  "thrum-cook",
  "thrum-core",
  "thrum-render",
+ "thrum-shader-check",
  "thrum-test-support",
  "wgpu",
 ]
@@ -4432,6 +4433,7 @@ name = "thrum-test-support"
 version = "0.1.0"
 dependencies = [
  "pollster",
+ "thrum-core",
  "thrum-render",
  "thrum-shader-check",
  "tracing",
@@ -4487,6 +4489,7 @@ dependencies = [
  "thrum-render",
  "thrum-sea",
  "thrum-sea-model",
+ "thrum-shader-check",
  "thrum-test-support",
  "thrum-water-model",
  "web-time",

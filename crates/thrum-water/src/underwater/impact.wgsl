@@ -229,7 +229,7 @@ fn pocket_wall(p:AirPlume, id:u32, empty:AirVertex) -> AirVertex {
             amount *= (1.-smoothstep(1.-0.5*width,1.+0.5*width,q))*(0.21+0.78*rim);
         }
     }
-    let incident = under_incident(vec3f(in.world.x,level,in.world.z));
+    let incident = under_incident(vec3f(in.world.x,level,in.world.z)).total;
     let source = incident * colour * (glow/3.14159265) * exp(-optics.downwelling_mirror.xyz*depth);
     let result = water_path(source,incident,dist,eye.signed_depth,depth);
     return Output(vec4f(result*environment_storage_scale(),amount),vec2f(0.),amount);

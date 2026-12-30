@@ -184,9 +184,11 @@ fn cloud_drawn_deck(solar: vec3<f32>, phases: vec3<f32>, column: vec2<f32>, up: 
 // ground's, about half of what the deck gives on the whole, and so the deck has no edge where the
 // air hides it.
 fn cloud_air(world: vec3<f32>, uv: vec2<f32>) -> EnvironmentAerial {
-    if !SHARED_LIGHT || environment_light.sky_diffuse[2].w == 0.0 { return environment_aerial(world, uv); }
-    let cover = environment_light.sky_diffuse[4].w;
+    // The ordinary aerial sample is the cloud endpoint with zero cover.
+    let covered = SHARED_LIGHT && environment_light.sky_diffuse[2].w != 0.0;
+    let cover = select(0.0, environment_light.sky_diffuse[4].w, covered);
     var air = environment_aerial_to_cloud(world, uv, cover);
+    if !covered { return air; }
     let under = UNDER_DECK * environment_light.horizontal_irradiance.rgb * (1.0 - air.transmission)
         * cloud_air_under_tower(world);
     air.scatter = mix(air.scatter, under, smoothstep(0.8, 1.0, cover));

@@ -42,8 +42,14 @@ fn filtered_layer(t:texture_2d_array<f32>,s:sampler,uv:vec2<f32>,dx:vec2<f32>,dy
         let moments=textureSampleGrad(t,s,uv,layer+3,dx,dy);
         return FilteredLayer(derivative.xy,moments.xyz,vec3(derivative.zw,moments.w));
     }
-    let derivative=sample_field(t,s,uv,layer+1,dx,dy);
-    let moments=sample_field(t,s,uv,layer+3,dx,dy);
+    // Cubic reconstruction visits the derivative then its moments
+    // with the same footprint and the same tap order for both.
+    var filtered: array<vec4f, 2>;
+    for (var i = 0; i < 2; i++) {
+        filtered[i] = sample_field(t,s,uv,layer + 1 + 2*i,dx,dy);
+    }
+    let derivative = filtered[0];
+    let moments = filtered[1];
     return FilteredLayer(derivative.xy,moments.xyz,vec3(derivative.zw,moments.w));
 }
 // A magnified cubic reconstruction has an intrinsic width of one

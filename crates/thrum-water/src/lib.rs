@@ -228,6 +228,8 @@ pub struct WaterReport {
     pub resources: Vec<(String, u64)>,
     /// Fragment-stage sampled textures used by the prepared rain water surface.
     pub surface_sampled_textures: Option<usize>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    river_operations: Option<u64>,
     /// Whether the surface's direct Sun reads the scene's Ground band at the water. `None`
     /// when the scene has no Ground band; `Some(false)` when the surface's own bindings with
     /// the band's exceed a per-stage limit of the device, so the band's fog above the water
@@ -1289,6 +1291,8 @@ impl Water {
                 .prepared
                 .as_ref()
                 .and_then(|p| p.surface_sampled_textures),
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            river_operations: self.prepared.as_ref().and_then(|p| p.river_operations),
             surface_reads_ground_band: self
                 .prepared
                 .as_ref()

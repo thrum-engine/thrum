@@ -591,13 +591,14 @@ impl FrameStages {
     }
 }
 
-/// WGSL declarations and sampling functions, with map resources in group 3.
+/// Ordinary map shader declarations with map resources in group 3.
+/// Use [MapGpu::source] for a map with a lake survey or other optional products.
 pub fn declarations() -> String {
     declarations_at(3)
 }
 
 /// Ordinary map shader declarations with the specified resource group.
-/// Use [MapGpu::source] for maps with a spillway, hollows or sampled rivers.
+/// Use [MapGpu::source] for maps with surveyed lakes, a spillway, hollows or sampled rivers.
 pub fn declarations_at(group: u32) -> String {
     map_source(
         group,
@@ -606,7 +607,7 @@ pub fn declarations_at(group: u32) -> String {
         false,
         BankSource::Ordinary,
         false,
-        LakeSource::Surveyed,
+        LakeSource::Fixed,
     )
 }
 
@@ -619,6 +620,7 @@ enum BankSource {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ChartSource {
     Independent,
+    UnjoinedRiver,
     Steady,
     River,
     LevelJoins,
@@ -671,8 +673,8 @@ impl MapRecord {
     )]
     fn sampling_charts(&self, rivers: bool) -> ChartSource {
         let charts = self.bodies.iter().filter(|b| b.layers[0] == 2);
-        let result = if rivers {
-            ChartSource::LevelJoins
+        let mut result = if rivers {
+            ChartSource::UnjoinedRiver
         } else {
             ChartSource::Independent
         };
@@ -684,6 +686,7 @@ impl MapRecord {
                 if self.bodies[join[0] as usize].layers[0] == 2 {
                     return ChartSource::River;
                 }
+                result = ChartSource::LevelJoins;
             }
         }
         result
@@ -710,7 +713,7 @@ fn map_source(
     } else {
         "fn spill_row(_cell: Cell, _body: BodyRecord, row: MapRow) -> MapRow { return row; }"
     };
-    let level_joins = matches!(charts, ChartSource::LevelJoins);
+    let level_joins = matches!(charts, ChartSource::UnjoinedRiver | ChartSource::LevelJoins);
     let rivers = level_joins || matches!(charts, ChartSource::River);
     let sample_hollows = if hollows {
         "    let local = hollows_sample(point);\n    if local.has_bed { return local; }\n"
@@ -735,7 +738,7 @@ fn map_source(
         include_str!("map_gpu/steady_cell_coordinates.wgsl")
     };
     let chart_join = match charts {
-        ChartSource::Independent => "row",
+        ChartSource::Independent | ChartSource::UnjoinedRiver => "row",
         ChartSource::Steady => "chart_row(point, body, row, rows)",
         ChartSource::River | ChartSource::LevelJoins => "river_chart_row(point, body, row, rows)",
     };
@@ -1044,6 +1047,12 @@ impl MapGpu {
         self.source_for(group, charts)
     }
 
+    /// The prepared record counts only connected ends. A brink opens onto
+    /// a fall and carries no wave phase from a receiving chart.
+    pub(super) fn unjoined_river(&self) -> bool {
+        self.record.sampling_charts(self.has_rivers()) == ChartSource::UnjoinedRiver
+    }
+
     /// The prepared graph fixes joins for its lifetime. A river flowing
     /// into a sea or basin can read the receiving level and gains straight
     /// from that body. Keep the row history when one chart feeds another.
@@ -1071,7 +1080,12 @@ impl MapGpu {
             },
         );
         if self.flow {
-            source + include_str!("map_gpu/flow.wgsl")
+            let flow = if charts == ChartSource::UnjoinedRiver {
+                include_str!("map_gpu/unjoined_flow.wgsl")
+            } else {
+                include_str!("map_gpu/flow.wgsl")
+            };
+            source + include_str!("map_gpu/chart_flow.wgsl") + flow
         } else {
             source
         }
@@ -1586,7 +1600,11 @@ pub(super) mod tests {
         map.bodies[1].layers[0] = 1;
         map.bodies[3].layers[0] = 2;
         assert_eq!(map.sampling_charts(false), ChartSource::Independent);
-        assert_eq!(map.sampling_charts(true), ChartSource::LevelJoins);
+        assert_eq!(map.sampling_charts(true), ChartSource::UnjoinedRiver);
+        // The displayed gauge uses the fourth lane without adding an end.
+        map.bodies[3].joins[0][3] = 8.0;
+        map.bodies[3].joins[1][3] = 0.75;
+        assert_eq!(map.sampling_charts(true), ChartSource::UnjoinedRiver);
         map.bodies[3].layers[3] = 2;
         map.bodies[3].joins[0][0] = 1.0;
         map.bodies[3].joins[1][0] = 2.0;

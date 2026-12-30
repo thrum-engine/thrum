@@ -458,6 +458,7 @@ const OVERLAY_SHADER: &str = concat!(
 pub(super) fn layer_shader(
     environment_shader: &str,
     transport: &str,
+    reader: &str,
     shapes: bool,
     ground: bool,
     coarse: bool,
@@ -467,7 +468,7 @@ pub(super) fn layer_shader(
     format!(
         "{environment_shader}\n{}\n{transport}\n{}\n{}\n{}\n{}\n{}\n{}\n{placed}\n{}",
         include_str!("params.wgsl"),
-        density_and_light_source(2, use_textures, ground),
+        light_source(2, use_textures, ground, reader),
         include_str!("light.wgsl"),
         super::SCATTERING,
         include_str!("transport.wgsl"),
@@ -535,6 +536,7 @@ pub(super) fn overlay_source(
     let source = layer_shader(
         &environment.shader_source,
         OVERLAY_SHADER,
+        crate::weather_volume::READ_SHADER,
         shapes,
         ground,
         true,
@@ -811,6 +813,15 @@ fn field_pipeline(
 }
 
 pub(crate) fn density_and_light_source(group: u32, use_textures: bool, ground: bool) -> String {
+    light_source(
+        group,
+        use_textures,
+        ground,
+        crate::weather_volume::READ_SHADER,
+    )
+}
+
+fn light_source(group: u32, use_textures: bool, ground: bool, reader: &str) -> String {
     format!(
         "@group({group}) @binding(1) var columns: texture_2d_array<f32>;
          @group({group}) @binding(2) var optical: texture_2d_array<f32>;
@@ -820,7 +831,7 @@ pub(crate) fn density_and_light_source(group: u32, use_textures: bool, ground: b
          {}\n{}\n{}\n{}\n{}\n{}",
         if ground { 35 } else { 2 },
         crate::weather_volume::read_bindings(group, 20, 21, 22, use_textures),
-        crate::weather_volume::READ_SHADER,
+        reader,
         crate::weather_volume::read_impl(use_textures),
         include_str!("../weather_volume/density.wgsl"),
         include_str!("../weather_volume/threshold.wgsl"),

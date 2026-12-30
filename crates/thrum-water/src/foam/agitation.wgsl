@@ -29,9 +29,15 @@ fn foam_agitation(p:vec2<f32>,current:vec2<f32>,size:f32,energy:f32)->vec3<f32>{
         // Variance, not amplitude, adds under filtering.
         result.z+=power*(1.-retain*retain);
         if retain>0. {
-            var g=agitated_band((axes*reading.first)*f,omega);
-            if any(current!=vec2(0.)){
-                let b=agitated_band((axes*reading.second)*f,omega);
+            let moving = any(current != vec2(0.));
+            var bands: array<vec2f, 2>;
+            for (var j = 0u; j < select(1u, 2u, moving); j++) {
+                let point = select(reading.first, reading.second, j == 1u);
+                bands[j] = agitated_band((axes*point)*f,omega);
+            }
+            var g = bands[0];
+            if moving {
+                let b = bands[1];
                 let w=reading.weight;
                 // Normalize the two carried readings once they cease
                 // to overlap. At zero speed the readings coincide.

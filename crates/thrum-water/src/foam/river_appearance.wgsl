@@ -51,9 +51,12 @@ fn river_foam_grain(point: vec2<f32>, direction: vec2<f32>, fine: vec2<f32>) -> 
     let cluster_field = foam_noise(point * 3.5 + vec2(19.7,5.3));
     let grain = point * 11.6 + vec2(1.18,-0.83)*cluster_field;
     let along = direction * 0.87;
-    let thread = 0.27 * foam_noise(grain - along)
-        + 0.46 * foam_noise(grain)
-        + 0.27 * foam_noise(grain + along);
+    let points = array(grain - along, grain, grain + along);
+    var taps: vec3f;
+    for (var i = 0u; i < 3u; i++) {
+        taps[i] = foam_noise(points[i]);
+    }
+    let thread = 0.27 * taps.x + 0.46 * taps.y + 0.27 * taps.z;
     // Renew both edges and openings on the same pair of material readings.
     // Successive scales lose contrast when a pixel covers their spacing.
     var pores = 0.5;
@@ -155,9 +158,11 @@ fn river_foam_cover(stocks: vec4<f32>, hit: vec3f, current: vec2<f32>, track: ve
     let bubble = 1. - smoothstep(0.0015,0.0044,footprint);
     var relief = vec4(0.);
     if bubble>0. {
-        let q = river_windows(u, a.xy, footprint);
-        let p = river_windows(v, b.xy, footprint);
-        relief = mix(p, q, reading.weight) * (bubble * sqrt(retained.y));
+        var panes: array<vec4f, 2>;
+        for (var i = 0u; i < 2u; i++) {
+            panes[i] = river_windows(select(u, v, i == 1u), readings[i].xy, footprint);
+        }
+        relief = mix(panes[1], panes[0], reading.weight) * (bubble * sqrt(retained.y));
     }
     let blur = sqrt(0.0625 + 0.35*(1.-bubble) + 0.48*(1.-fine.x) +
         0.31*(1.-retained.w) + 0.47*crossing + 2. * smoothstep(0.045,0.16,footprint));

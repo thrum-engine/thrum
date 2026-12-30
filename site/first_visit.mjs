@@ -15,11 +15,15 @@
 //   --after 20  seconds of play that are watched        --keys KeyW:3,Space:0.2   what is pressed meanwhile
 //   --list 12   the pipelines that took longest         --serial   make them one after another, to time each by itself
 //   --rate N    bytes a second over the line            --stills P  a picture at the end      --unused  made and not used
+//   --weigh PATH  check WGSL entries requested up to the first picture. Build PATH with
+//                ./dev cargo build -p thrum-test-support --no-default-features --example weigh_shader
+//                Record cold timings on a separate visit without this flag.
+import { FIRST_PICTURE_LIMIT, weighPage } from './shader_weights.mjs';
 import fs from 'node:fs/promises'; import os from 'node:os'; import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process'; import { parseArgs } from 'node:util';
 import { delay, openChrome, openTab } from '../scripts/release_page_browser.mjs';
 const { values: f, positionals: [folder, label, ...slugs] } = parseArgs({ allowPositionals: true, options: {
-  cold: { type: 'boolean' }, both: { type: 'boolean' }, serial: { type: 'boolean' }, after: { type: 'string', default: '6' },
+  weigh: { type: 'string' }, cold: { type: 'boolean' }, both: { type: 'boolean' }, serial: { type: 'boolean' }, after: { type: 'string', default: '6' },
   rate: { type: 'string' }, keys: { type: 'string' }, limit: { type: 'string', default: '90' }, list: { type: 'string', default: '0' }, query: { type: 'string' }, stills: { type: 'string' }, trace: { type: 'string' }, unused: { type: 'boolean' } } });
 if ((f.cold || f.both) && !/for Testing/.test(process.env.CHROME ?? '')) throw Error('--cold and --both need CHROME to name Google Chrome for Testing');
 const HERE = 'tmp/visit';
@@ -34,12 +38,13 @@ const HOOK = `(() => { if (!globalThis.GPUDevice || globalThis.__hooked) return;
   for (const name of ['createRenderPipelineAsync', 'createComputePipelineAsync', 'createRenderPipeline', 'createComputePipeline']) {
     const old = GPUDevice.prototype[name];
     GPUDevice.prototype[name] = function (d) { const e = { name, label: d.label, vs: d.vertex?.entryPoint, fs: d.fragment?.entryPoint, cs: d.compute?.entryPoint, code: (d.fragment ?? d.compute ?? d.vertex)?.module?.__size, asked: now(), from: now(), to: null };
+      ${f.weigh ? 'e.programs = [d.vertex, d.fragment, d.compute].filter(Boolean).map(s => [s.module.__module, s.entryPoint]);' : ''}
       P.push(e);
       if (${!!f.serial} && name.endsWith('Async')) return chain = chain.catch(() => 0).then(() => { e.from = now(); return old.call(this, d); }).then(x => { e.to = now(); return x; });
       const r = old.call(this, d); if (r?.then) return r.then(x => { e.to = now(); x.__of = e; return x; }); e.to = now(); r.__of = e; return r; };
   }
   for (const enc of [GPUComputePassEncoder, GPURenderPassEncoder, GPURenderBundleEncoder]) { const set = enc.prototype.setPipeline; enc.prototype.setPipeline = function (p) { if (p.__of && !p.__of.used) p.__of.used = now(); return set.call(this, p); }; }
-  const m = GPUDevice.prototype.createShaderModule; GPUDevice.prototype.createShaderModule = function (d) { const r = m.call(this, d); try { r.__size = d.code.length; } catch {} return r; };
+  const m = GPUDevice.prototype.createShaderModule; GPUDevice.prototype.createShaderModule = function (d) { const r = m.call(this, d); try { r.__size = d.code.length; ${f.weigh ? 'r.__module = (top.__wgsl ??= []).push(d.code) - 1;' : ''} } catch {} return r; };
   const s = GPUQueue.prototype.submit; const D = top.__done ??= []; const S = top.__sent ??= [];
   GPUQueue.prototype.submit = function (...w) { const r = s.apply(this, w); S.push(now()); this.onSubmittedWorkDone().then(() => D.push(now()), () => 0); return r; };
 })()`;
@@ -94,6 +99,14 @@ async function run(slug, cold) {
     }
     if (f.stills) { const { data } = await tab.call('Page.captureScreenshot', { format: 'webp', quality: 90 }); await fs.writeFile(`${f.stills}-${slug}.webp`, Buffer.from(data, 'base64')); }
     const [pipes, done, gaps] = JSON.parse(await tab.evaluate('JSON.stringify([top.__pipes ?? [], top.__done ?? [], top.__t])'));
+    if (f.weigh) {
+      const weights = await weighPage(f.weigh, tab, pipes, playing);
+      const above = weights.filter(({ operations }) => operations >= FIRST_PICTURE_LIMIT);
+      await fs.writeFile(path.join(HERE, 'weights-' + label + '-' + slug + '.json'), JSON.stringify(weights, null, 2));
+      console.log(slug, weights.length, 'first-picture entries. Heaviest', weights[0].entry, weights[0].operations, 'operations.');
+      for (const { entry, operations, label } of above) console.error(slug, label, entry, 'needs', operations, 'operations, limit is below', FIRST_PICTURE_LIMIT);
+      if (above.length) process.exitCode = 1;
+    }
     const at = time => Number(((time - began) / 1000).toFixed(2));
     const worst = gaps.reduce((a, b) => b[1] > a[1] ? b : a, [0, 0]);
     let slow = [0, 0]; const seen = done.filter(t => t > playing - 100);

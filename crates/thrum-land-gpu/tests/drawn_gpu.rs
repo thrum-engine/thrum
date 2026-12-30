@@ -181,7 +181,7 @@ impl Stage {
         )?;
         let device = (&opened.capabilities, &opened.queue);
         let bounce = GlobalIlluminationRequest::Off;
-        Some(Self::on(device, extent, shown, bounce, LIGHT, rows))
+        Some(Self::on(device, extent, shown, bounce, LIGHT, rows, true))
     }
 
     fn on(
@@ -191,12 +191,13 @@ impl Stage {
         bounce: GlobalIlluminationRequest,
         light: FrameLighting,
         rows: Vec<RenderRow>,
+        shadows: bool,
     ) -> Self {
         let feed = Feed::default();
         feed.show(Some(shown));
         let slots = u32::try_from(rows.len()).expect("few").max(1);
         let mut scene = SyntheticScene::grid(slots).expect("scene");
-        scene.sun_shadows = true;
+        scene.sun_shadows = shadows;
         scene.global_illumination = bounce;
         scene.materials[0] = MaterialRecord {
             base_rgba: [0.8, 0.8, 0.8, 1.0],
@@ -316,6 +317,34 @@ pub(crate) fn changed(before: &[u8], after: &[u8], by: u8) -> usize {
         .count()
 }
 
+/// The ordinary and fast ground entries draw grass even when the scene binds no Sun maps.
+#[test]
+fn a_meadow_draws_without_sun_maps() {
+    let Some(opened) = thrum_test_support::open(
+        "grass without Sun maps",
+        Some(wgpu::Backend::Metal),
+        thrum_test_support::Profile::Portable,
+        &thrum_test_support::Restriction::default(),
+    ) else {
+        return;
+    };
+    let mut stage = Stage::on(
+        (&opened.capabilities, &opened.queue),
+        [400, 224],
+        crate::grass_gpu::field(crate::grass_gpu::MEADOW),
+        GlobalIlluminationRequest::Off,
+        LIGHT,
+        Vec::new(),
+        false,
+    );
+    stage.feed.wait(true);
+    let [full, fewer] = [100, 35].map(|share| {
+        stage.blades(share);
+        stage.picture([0.0, 3.5, 0.0], [0.0, 0.0, -7.0])
+    });
+    assert!(changed(&full, &fewer, 12) > 400 * 224 / 20);
+}
+
 #[test]
 fn ground_that_comes_late_has_no_hole() {
     let red = soil(Pictures::None, [0.55, 0.10, 0.08]);
@@ -433,6 +462,7 @@ fn a_hut_whose_floor_is_the_hills_is_dark() {
             GlobalIlluminationRequest::Probes { reach: 2.0 },
             noon,
             hut(),
+            true,
         );
         let traced = stage.host.global_illumination_selection().ray_provider;
         assert_eq!(traced, Some(rays));

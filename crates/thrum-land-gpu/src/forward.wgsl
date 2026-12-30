@@ -505,93 +505,11 @@ fn ground_surface_fast(input: GroundOutput, world_dx: vec3<f32>, world_dy: vec3<
     return ground_finish_surface(surface, input, place, v);
 }
 
-// Fast mapped-shadow lighting path for Performance/Balanced terrain (`grass_wider > 1.38`) and
-// planar mirror reflections (`!GROUND_HAS_BLADES`): keeps full rain/puddle/snow/frost wetting,
-// underwater water transmission, local lamps, sky IBL, and aerial perspective while replacing the
-// heavy PCSS blocker search + wide outline filter with 4-tap bilinear slope-adjusted PCF (1-tap in
-// mirror reflections) and skipping shadow lookups entirely under closed overcast (`closed_deck` or
-// `cloud <= 0.002`).
-fn ground_shade_fast(plain: VertexOutput, surface: GroundSurface, front_facing: bool,
-    shadowed: bool, world_dx: vec3<f32>, world_dy: vec3<f32>) -> vec4<f32> {
-    let surface_ao = clamp(surface.occlusion, 0.0, 1.0);
-    var surface_base = surface.colour;
-    var metalness = surface.metal;
-    var roughness = surface.roughness;
-    var n = surface.normal;
-    var v = vec3(0.0, 0.0, -1.0);
-    var h = light.half_vector_fresnel.xyz;
-    var fresnel_power = light.half_vector_fresnel.w;
-    if view_aux.flags.x == 1u {
-        v = normalize(view.camera_xyz_time.xyz - plain.world_position);
-        let hv = light.direction_to_light.xyz + v;
-        h = v;
-        if dot(hv, hv) > 0.000001 { h = normalize(hv); }
-        fresnel_power = surface_sheen * pow(clamp(1.0 - dot(v, h), 0.0, 1.0), 5.0);
-    }
-    let rained = ground_wet_surface(plain.world_position, plain.normal, surface_base, metalness,
-        roughness, n, world_dx, world_dy);
-    surface_base = rained.base;
-    metalness = rained.metalness;
-    roughness = rained.roughness;
-    // Snow and moving puddles can tip a previously visible normal away
-    // from the eye. Apply the same final lift as shade_texels after wetting.
-    n = rained.normal;
-    if front_facing {
-        let lift = max(0.0, 0.01 - dot(n, v));
-        n = normalize(n + lift * v);
-    }
-    let l = light.direction_to_light.xyz;
-    let path = ground_sun_path(plain.world_position, l);
-    let submerged = path.y > 0.5;
-    let closed_deck = environment_light.sky_diffuse[2].w != 0.0
-        && environment_light.sky_diffuse[4].w >= 0.97;
-    let nl = dot(n, l);
-    var sun_factor = 0.0;
-    var raw_sun = vec3(0.0);
-    var cloud = 0.0;
-    if !closed_deck && (nl > 0.0 || rained.snow > 0.05) {
-        cloud = grass_clouds(plain.world_position);
-        if cloud > 0.002 {
-            raw_sun = sun_irradiance(plain.world_position);
-            if any(raw_sun * scene_storage_scale() > vec3(1e-7)) {
-                if shadowed {
-                    sun_factor = ground_fast_sun(plain.world_position, plain.normal, !GROUND_HAS_BLADES);
-                } else {
-                    sun_factor = 1.0;
-                }
-            }
-        }
-    }
-    let direct_factor = sun_factor * path.x;
-    var sun = vec3(0.0);
-    if nl > 0.0 && direct_factor > 0.0 && cloud > 0.002 {
-        sun = direct_brdf(surface_base, metalness, roughness, n, l, v,
-            raw_sun * (direct_factor * cloud), h, fresnel_power);
-    }
-    sun += ground_weather_extra(plain.world_position, plain.normal, surface_base, metalness,
-        roughness, n, v, rained.snow, direct_factor, raw_sun);
-    return opaque_radiance(plain, surface_base, metalness, roughness, n, v, surface_ao,
-        sun, vec3(0.0), submerged);
-}
-
 fn ground_shade_fast_with_derivs(input: GroundOutput, plain: VertexOutput, front_facing: bool,
     shadowed: bool, world_dx: vec3<f32>, world_dy: vec3<f32>) -> vec4<f32> {
     let surface = ground_surface_fast(input, world_dx, world_dy);
     surface_sheen = 1.0 - surface.grown;
-    if GROUND_FAST_SHADOWS {
-        return ground_shade_fast(plain, surface, front_facing, shadowed, world_dx, world_dy);
-    }
-    var receiver = unshadowed_receiver(plain);
-    if shadowed {
-        receiver = ShadowReceiver(plain.world_position, world_dx, world_dy, plain.normal);
-    }
-    var material: MaterialRecord;
-    material.base = vec4(1.0);
-    material.surface = vec4(1.0);
-    return shade_texels(plain, receiver, front_facing, shadowed, material,
-        surface.normal,
-        vec4(surface.colour, 1.0), vec4(surface.occlusion, surface.roughness, surface.metal, 1.0),
-        vec4(0.0));
+    return ground_shade_fast(plain, surface, front_facing, shadowed, world_dx, world_dy);
 }
 
 fn ground_shade_fast_entry(input: GroundOutput, plain: VertexOutput, front_facing: bool,

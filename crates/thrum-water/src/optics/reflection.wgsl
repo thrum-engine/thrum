@@ -1,21 +1,31 @@
 // Locate the first mapped bank crossing, including a crossing hidden from
 // the camera. The depth march alone can step over it at a grazing angle.
 fn bank_crossing(origin: vec3<f32>, ray: vec3<f32>, reach: f32) -> f32 {
-    var previous = 0.06;
-    for (var i = 1u; i <= 24u; i++) {
-        let phase = f32(i) / 24.0;
-        let t = mix(0.06, reach, phase * phase);
-        let p = origin + ray * t;
-        if p.y > reflection_bed(p.xz) { previous = t; continue; }
-
-        var lo = previous;
-        var hi = t;
-        for (var j = 0u; j < 7u; j++) {
-            let mid = (lo + hi) * 0.5;
-            let q = origin + ray * mid;
-            if q.y > reflection_bed(q.xz) { lo = mid; } else { hi = mid; }
+    var lo = 0.06;
+    var hi = reach;
+    var remaining = 0u;
+    // Search in 24 quadratically spaced steps. Once the first
+    // crossing is bracketed, visit its seven midpoints in order.
+    for (var i = 1u; i <= 24u || remaining != 0u; i++) {
+        let refining = remaining != 0u;
+        var t: f32;
+        if refining {
+            t = (lo + hi) * 0.5;
+        } else {
+            let phase = f32(i) / 24.0;
+            t = mix(0.06, reach, phase * phase);
         }
-        return hi;
+        let p = origin + ray * t;
+        if p.y > reflection_bed(p.xz) {
+            lo = t;
+        } else {
+            hi = t;
+            if !refining { remaining = 7u; }
+        }
+        if refining {
+            remaining--;
+            if remaining == 0u { return hi; }
+        }
     }
     return reach;
 }
@@ -48,18 +58,9 @@ fn reflect_layer(layer: ReflectionLayer, background: vec3<f32>, fresnel: f32) ->
     return mix(background, fresnel * hit_light(layer.hit), layer.weight);
 }
 
-fn mapped_agreement(hit: GatherHit, point: vec3<f32>) -> f32 {
-    if hit.distance <= 0.0 || registered_source(hit) { return 0.0; }
-    let height = abs(above_bank(hit.point));
+fn mapped_agreement(hit: GatherHit, point: vec3<f32>, height: f32) -> f32 {
     let offset = length(hit.point.xz - point.xz);
-    return (1.0 - smoothstep(0.21, 0.32, height)) * (1.0 - smoothstep(1.4, 2.0, offset));
-}
-
-// Only a nearer opaque hit above the mapped bed can hide this crossing.
-fn hides_bank(hit: GatherHit, point: vec3<f32>) -> bool {
-    return hit.distance > 0.0
-        && hit.distance < length(point - view.camera_xyz_time.xyz) - 0.15
-        && above_bank(hit.point) > 0.32;
+    return (1.0 - smoothstep(0.21, 0.32, abs(height))) * (1.0 - smoothstep(1.4, 2.0, offset));
 }
 
 // The hidden texel supplies no ground colour. Walk out from it in source
@@ -119,29 +120,58 @@ fn trace_scene(
 }
 
 fn scene_reflection(
-    origin: vec3<f32>, ray: vec3<f32>, reach: f32, still: f32, body_layer: ReflectionLayer,
+    origin: vec3<f32>, ray: vec3<f32>, reach: f32, still: f32, body_layer: ReflectionLayer, low_trace: bool,
 ) -> ReflectionLayer {
-    let limit = select(reach, body_layer.along, body_layer.weight >= 1.0);
+    let far = select(reach, min(reach, 135.0), low_trace);
+    let limit = select(far, body_layer.along, body_layer.weight >= 1.0);
     if limit <= 0.06 { return no_reflection(reach); }
-    let crossing = bank_crossing(origin, ray, limit);
-    let mapped = crossing < limit;
-    let point = origin + ray * crossing;
-    let projected = optics_project(point);
-    let bank_border = scene_edge(projected.xy);
+
+    // Low traces use just the central ray. Only a detailed trace
+    // also searches the mapped bank and retries an occluded crossing.
+    var crossing = limit;
+    var mapped = false;
+    var point: vec3<f32>;
+    var projected: vec3<f32>;
+    var bank_border = 0.0;
     var bank = empty_hit();
     var agreement = 0.0;
     var hidden = false;
-    if mapped && projected.z >= 0.0 && bank_border > 0.0 {
-        bank = gather_at(projected.xy);
-        agreement = mapped_agreement(bank, point);
-        hidden = agreement == 0.0 && hides_bank(bank, point);
-        if hidden {
-            bank = nearby_bank(point, projected.xy);
-            agreement = bank.edge;
+    if !low_trace {
+        crossing = bank_crossing(origin, ray, limit);
+        mapped = crossing < limit;
+        point = origin + ray * crossing;
+        projected = optics_project(point);
+        bank_border = scene_edge(projected.xy);
+        if mapped && projected.z >= 0.0 && bank_border > 0.0 {
+            bank = gather_at(projected.xy);
+            // The same mapped bed determines support and occlusion.
+            // A registered object can hide the bank but cannot support it.
+            if bank.distance > 0.0 {
+                let object = registered_source(bank);
+                let nearer = bank.distance < length(point - view.camera_xyz_time.xyz) - 0.15;
+                if !object || nearer {
+                    let height = above_bank(bank.point);
+                    if !object { agreement = mapped_agreement(bank, point, height); }
+                    hidden = agreement == 0.0 && nearer && height > 0.32;
+                }
+            }
+            if hidden {
+                bank = nearby_bank(point, projected.xy);
+                agreement = bank.edge;
+            }
         }
     }
 
     var hit = trace_scene(origin, ray, limit, crossing, hidden);
+    if low_trace {
+        if hit.distance <= 0.0 { return no_reflection(reach); }
+        let along = dot(hit.point - origin, ray);
+        let uv_hit = optics_uv(hit.pixel);
+        let margin = min(uv_hit, 1.0 - uv_hit);
+        let border = smoothstep(0.0, 0.016, margin.y);
+        let weight = still * reach_weight(along, limit) * border * hit.edge;
+        return ReflectionLayer(hit, along, weight);
+    }
     var along = select(crossing, dot(hit.point - origin, ray), hit.distance > 0.0);
     var border = scene_edge(optics_uv(hit.pixel));
     var strength = hit.edge;
@@ -167,7 +197,11 @@ fn scene_reflection(
             let resolved = gather_at(uv);
             strength = max(strength, agreement * ground);
             if resolved.distance <= 0.0 || any(resolved.pixel != hit.pixel) {
-                strength *= mapped_agreement(resolved, point);
+                var fit = 0.0;
+                if resolved.distance > 0.0 && !registered_source(resolved) {
+                    fit = mapped_agreement(resolved, point, above_bank(resolved.point));
+                }
+                strength *= fit;
             }
             hit = resolved;
             along = mix(along, crossing, contribution);

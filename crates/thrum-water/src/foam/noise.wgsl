@@ -4,12 +4,23 @@ fn noise_hash(at: vec2<f32>) -> f32 {
     p += dot(p, p.yzx + 33.33);
     return fract((p.x + p.y) * p.z);
 }
+// Read the four corners in bilinear order. Keep the scalar hash
+// (including its dot product) identical for values and derivatives.
+fn foam_corners(tile: vec2<f32>) -> vec4<f32> {
+    let offsets = array(tile, tile + vec2(1.0, 0.0), tile + vec2(0.0, 1.0), tile + 1.0);
+    var values: vec4<f32>;
+    for (var i = 0u; i < 4u; i++) {
+        values[i] = noise_hash(offsets[i]);
+    }
+    return values;
+}
+
 fn foam_noise(p: vec2<f32>) -> f32 {
     let tile = floor(p);
     let f = fract(p);
     let w = f*f*(3.0 - 2.0*f);
-    return mix(mix(noise_hash(tile), noise_hash(tile + vec2(1.0, 0.0)), w.x),
-        mix(noise_hash(tile + vec2(0.0, 1.0)), noise_hash(tile + 1.0), w.x), w.y);
+    let h = foam_corners(tile);
+    return mix(mix(h.x, h.y, w.x), mix(h.z, h.w, w.x), w.y);
 }
 
 // The value and both derivatives share four hash evaluations.
@@ -18,10 +29,11 @@ fn foam_grain(p:vec2<f32>)->vec3<f32>{
     let f=fract(p);
     let w=f*f*(3.0-2.0*f);
     let d=6.0*f*(1.0-f);
-    let a=noise_hash(i);
-    let b=noise_hash(i+vec2(1.0,0.0));
-    let c=noise_hash(i+vec2(0.0,1.0));
-    let e=noise_hash(i+vec2(1.0,1.0));
+    let h = foam_corners(i);
+    let a=h.x;
+    let b=h.y;
+    let c=h.z;
+    let e=h.w;
     return vec3(mix(mix(a,b,w.x),mix(c,e,w.x),w.y),
         d.x*mix(b-a,e-c,w.y),d.y*mix(c-a,e-b,w.x));
 }

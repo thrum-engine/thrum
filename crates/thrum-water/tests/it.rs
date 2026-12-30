@@ -1,6 +1,6 @@
 //! The package's integration tests, one module a file, built into one program. Declare a new test file here.
 
-mod frame_fixture;
+use thrum_test_support::frame::fixture as frame_fixture;
 mod interaction_fixture;
 mod probe_support;
 mod swash_gpu;
