@@ -37,6 +37,7 @@ use super::{
         WorldUndo,
     },
     publication::{PublicationCapture, PublicationPage},
+    snapshot::TimelineId,
     snapshot_ring::{PublicationBusy, PublicationLane},
     transaction::{Edit, EditError, EditScratch, EditWriter, ValidatedEdits},
 };
@@ -69,7 +70,7 @@ pub struct RuntimeEndpoint {
     nonce: u64,
     tick: u64,
     revision: u64,
-    timeline: u64,
+    timeline: TimelineId,
 }
 
 impl RuntimeEndpoint {
@@ -844,7 +845,7 @@ pub struct GameRuntime<G: TickGame> {
     initial_published: bool,
     publication_state: PublicationState,
     tick: u64,
-    timeline: u64,
+    timeline: TimelineId,
     revision: u64,
     next_revision: u64,
     executor: Executor,
@@ -939,7 +940,7 @@ impl<G: TickGame> GameRuntime<G> {
     fn restore(&mut self, capture: &RuntimeCapture) -> Result<(), RuntimeError> {
         let following_timeline = self
             .timeline
-            .checked_add(1)
+            .successor()
             .ok_or(RuntimeError::RuntimeExhausted)?;
         self.world.restore(&capture.world)?;
         self.tick = capture.tick;
@@ -991,7 +992,7 @@ impl<G: TickGame> GameRuntime<G> {
         }
         let timeline = self
             .timeline
-            .checked_add(1)
+            .successor()
             .ok_or(RuntimeError::RuntimeExhausted)?;
         let mut tick = self.tick;
         let mut revision = self.revision;
@@ -1067,7 +1068,7 @@ impl<G: TickGame> GameRuntime<G> {
     /// The last page still provides the exact diff, even when several edits
     /// land before a reader releases a lease. Its poses have no adjacency to
     /// the new branch. A deferred tick's preimages belong to the old branch.
-    fn begin_timeline(&mut self, timeline: u64) {
+    fn begin_timeline(&mut self, timeline: TimelineId) {
         self.timeline = timeline;
         self.structural_journal.clear();
         self.publication_state = PublicationState::Skipped;
@@ -1076,7 +1077,7 @@ impl<G: TickGame> GameRuntime<G> {
 
     /// Current presentation branch generation.
     pub fn timeline(&self) -> u64 {
-        self.timeline
+        self.timeline.number()
     }
 
     fn from_blueprint(
@@ -1122,7 +1123,7 @@ impl<G: TickGame> GameRuntime<G> {
             initial_published: false,
             publication_state: PublicationState::Current,
             tick: 0,
-            timeline: 0,
+            timeline: TimelineId::FIRST,
             revision: 0,
             next_revision: 1,
             executor: Executor::serial(),
@@ -1549,7 +1550,7 @@ impl<G: TickGame> GameRuntime<G> {
         candidate: &mut G::Candidate,
         undo: Option<&RuntimeUndo>,
         publication: PublicationMode,
-        timeline: u64,
+        timeline: TimelineId,
     ) {
         if self.timeline != timeline {
             self.begin_timeline(timeline);
@@ -1644,7 +1645,7 @@ impl<G: TickGame> GameRuntime<G> {
         &self,
         game: &G,
         advance: bool,
-    ) -> Result<(u64, u64, u64), TickError<G::Error>> {
+    ) -> Result<(u64, u64, TimelineId), TickError<G::Error>> {
         self.assert_usable();
         let next = self
             .tick
@@ -1658,10 +1659,13 @@ impl<G: TickGame> GameRuntime<G> {
             return Err(TickError::BaselineRequired);
         }
         let continuous = advance && !game.starts_timeline();
-        let timeline = self
-            .timeline
-            .checked_add(u64::from(!continuous))
-            .ok_or(TickError::RevisionExhausted)?;
+        let timeline = if continuous {
+            self.timeline
+        } else {
+            self.timeline
+                .successor()
+                .ok_or(TickError::RevisionExhausted)?
+        };
         Ok((next, following_revision, timeline))
     }
 
@@ -1997,7 +2001,7 @@ fn capture_publication_page(
     outbound_dirty: DirtyPage<'_>,
     source: Option<&PublicationPage>,
     tick: u64,
-    timeline: u64,
+    timeline: TimelineId,
     final_undo: Option<&WorldUndo>,
     final_events: &[StructuralChange],
     executor: Executor,

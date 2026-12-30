@@ -63,7 +63,7 @@ fn publish_in(
                     outbound_dirty,
                     source,
                     tick,
-                    timeline,
+                    timeline: super::TimelineId::for_test(timeline),
                     final_undo: undo,
                     final_events: events,
                     executor: crate::sim::Executor::of(if parallel { 4 } else { 1 }),

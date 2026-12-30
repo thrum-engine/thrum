@@ -11,6 +11,7 @@ use super::{
     column_world::{ColumnWorld, WorldUndo},
     dense_directory::DenseDirectory,
     live_words::LiveWords,
+    snapshot::TimelineId,
     snapshot_ring::{WordIndex, word_slots},
 };
 
@@ -913,7 +914,7 @@ impl PublicationChanges {
 #[derive(Clone, Debug)]
 pub struct PublicationStamp {
     lineage: std::sync::Arc<()>,
-    at: (SnapshotId, u64),
+    at: (SnapshotId, TimelineId),
 }
 
 impl PublicationStamp {
@@ -936,7 +937,7 @@ pub struct PublicationPage {
     lineage: std::sync::Arc<()>,
     columns: PublicationColumns,
     id: SnapshotId,
-    timeline: u64,
+    timeline: TimelineId,
     previous_id: Option<SnapshotId>,
     ids: Vec<Option<StableId>>,
     generations: Vec<u64>,
@@ -957,8 +958,8 @@ pub struct PublicationPage {
     live: usize,
     initialized: bool,
     baseline: bool,
-    patch_source: Option<(SnapshotId, u64)>,
-    source_endpoint: Option<(SnapshotId, u64)>,
+    patch_source: Option<(SnapshotId, TimelineId)>,
+    source_endpoint: Option<(SnapshotId, TimelineId)>,
     parallel_columns: usize,
     #[cfg(debug_assertions)]
     columns_resolved: std::sync::atomic::AtomicUsize,
@@ -973,7 +974,7 @@ pub(super) struct PublicationCapture<'a> {
     pub(super) outbound_dirty: DirtyPage<'a>,
     pub(super) source: Option<&'a PublicationPage>,
     pub(super) tick: u64,
-    pub(super) timeline: u64,
+    pub(super) timeline: TimelineId,
     pub(super) final_undo: Option<&'a WorldUndo>,
     pub(super) final_events: &'a [StructuralChange],
     /// Split the warm row loop across the world's crew.
@@ -1069,7 +1070,7 @@ impl PublicationPage {
             pair: vec![0; words],
             dirty,
             id: SnapshotId { epoch, tick: 0 },
-            timeline: 0,
+            timeline: TimelineId::FIRST,
             previous_id: None,
             ids: vec![None; capacity],
             generations: vec![0; capacity],
@@ -1097,7 +1098,7 @@ impl PublicationPage {
     }
     /// Replay branch generation.
     pub fn timeline(&self) -> u64 {
-        self.timeline
+        self.timeline.number()
     }
     /// Previous adjacent tick, absent when its preimages were unavailable.
     pub fn previous_id(&self) -> Option<SnapshotId> {
@@ -1109,11 +1110,12 @@ impl PublicationPage {
     }
     /// Old branch endpoint updated by this inverse patch, when applicable.
     pub fn patch_source(&self) -> Option<(SnapshotId, u64)> {
-        self.patch_source
+        self.patch_source.map(|(id, branch)| (id, branch.number()))
     }
     /// Last published endpoint used to derive this page's exact differences.
     pub fn source_endpoint(&self) -> Option<(SnapshotId, u64)> {
         self.source_endpoint
+            .map(|(id, branch)| (id, branch.number()))
     }
     /// Number of live entities.
     pub fn len(&self) -> usize {

@@ -43,7 +43,7 @@ impl PublicationIndex {
             return 0;
         }
         if !Arc::ptr_eq(&self.page.lineage, &next.lineage)
-            || next.source_endpoint() != Some((self.page.id(), self.page.timeline()))
+            || next.source_endpoint != Some((self.page.id(), self.page.timeline))
         {
             *self = Self::new(next);
             return self.page.len();

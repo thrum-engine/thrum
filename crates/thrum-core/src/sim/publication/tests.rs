@@ -601,7 +601,7 @@ fn source_endpoint_tracks_same_timeline_and_retired_publications() {
                         outbound_dirty,
                         source,
                         tick,
-                        timeline,
+                        timeline: super::TimelineId::for_test(timeline),
                         final_undo: None,
                         final_events: &[],
                         executor: crate::sim::Executor::serial(),

@@ -274,6 +274,7 @@ fn same_tick_edits_fork_the_timeline_without_an_interpolation_pair() {
     let held = runtime.latest().expect("published");
     let old_page = bytes(&held);
     let at = runtime.timeline();
+    assert_eq!(held.timeline(), at);
     let handle = game.handles[0];
     assert!(held.pair_valid(handle.slot));
     let handles = std::mem::take(&mut game.handles);
@@ -297,6 +298,7 @@ fn same_tick_edits_fork_the_timeline_without_an_interpolation_pair() {
     }
     assert!(runtime.publish_current_if_available(&mut game, &mut ()));
     let edited = runtime.latest().unwrap();
+    assert_eq!(edited.timeline(), at + 2);
     assert_eq!(edited.patch_source(), Some((held.id(), at)));
     assert_eq!(edited.previous_id(), None);
     assert!(!edited.pair_valid(handle.slot));
