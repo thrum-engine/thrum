@@ -16,10 +16,10 @@ use std::{
 };
 
 use super::{
-    Ended, changes,
+    changes,
     child::{Running, native_two_part},
     mac_reload,
-    program::Program,
+    program::{Ended, Program},
     web,
 };
 use crate::{

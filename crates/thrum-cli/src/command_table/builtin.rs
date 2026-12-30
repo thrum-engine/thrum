@@ -1,6 +1,29 @@
 //! The commands that `thrum` itself brings: what each is for, its flags and its usage lines.
 
-use super::entry::{BuiltinCli, CliEntry, FORMAT, Flag};
+use crate::command_entry::{BuiltinCli, CliEntry, CliRun, FORMAT, Flag, HelpLine};
+
+fn builtin(
+    kind: BuiltinCli,
+    summary: &'static str,
+    flags: &'static [Flag],
+    extra_flags: &'static [Flag],
+    help: &[(usize, &'static str)],
+) -> CliEntry {
+    CliEntry {
+        summary,
+        flags,
+        extra_flags,
+        help: help
+            .iter()
+            .map(|&(order, text)| HelpLine {
+                text,
+                order: Some(order),
+            })
+            .collect(),
+        validate: None,
+        run: CliRun::Builtin(kind),
+    }
+}
 
 /// Flags the proof and capture harnesses pass to `run`, `serve` and `shot`.
 const PROOF_FLAGS: &[Flag] = &[
@@ -68,7 +91,7 @@ fn play_commands() -> Vec<(&'static str, CliEntry)> {
     vec![
         (
             "new",
-            CliEntry::builtin(
+            builtin(
                 BuiltinCli::New,
                 "Make a new game in a folder from a template.",
                 const {
@@ -90,7 +113,7 @@ fn play_commands() -> Vec<(&'static str, CliEntry)> {
         ),
         (
             "run",
-            CliEntry::builtin(
+            builtin(
                 BuiltinCli::Run,
                 "Build and play the game in this folder, and bring in each save. Runs until the game closes.",
                 const {
@@ -133,7 +156,7 @@ fn play_commands() -> Vec<(&'static str, CliEntry)> {
         ),
         (
             "serve",
-            CliEntry::builtin(
+            builtin(
                 BuiltinCli::Serve,
                 "Host a match without a window. Runs until the match ends.",
                 const {
@@ -156,7 +179,7 @@ fn make_commands() -> Vec<(&'static str, CliEntry)> {
     vec![
         (
             "check",
-            CliEntry::builtin(
+            builtin(
                 BuiltinCli::Check,
                 "Check the game's rules and art without running it.",
                 const {
@@ -174,7 +197,7 @@ fn make_commands() -> Vec<(&'static str, CliEntry)> {
         ),
         (
             "inspect",
-            CliEntry::builtin(
+            builtin(
                 BuiltinCli::Inspect,
                 "Report on one model, animation rig or instance list, or on the file kinds the cooker reads, or write where a model's joints and vertices are at a moment.",
                 const {
@@ -209,7 +232,7 @@ fn make_commands() -> Vec<(&'static str, CliEntry)> {
         ),
         (
             "shot",
-            CliEntry::builtin(
+            builtin(
                 BuiltinCli::Shot,
                 "Write one picture of the game to a PNG file, or film what a player does.",
                 const {
@@ -245,7 +268,7 @@ fn make_commands() -> Vec<(&'static str, CliEntry)> {
         ),
         (
             "export",
-            CliEntry::builtin(
+            builtin(
                 BuiltinCli::Export,
                 "Build the game for players.",
                 const {
@@ -271,7 +294,7 @@ fn make_commands() -> Vec<(&'static str, CliEntry)> {
         ),
         (
             "trace",
-            CliEntry::builtin(
+            builtin(
                 BuiltinCli::Trace,
                 "Explain one tick: the input, each rule that ran or why it did not, what its queries matched, and what changed.",
                 const {
@@ -309,7 +332,7 @@ fn ask_commands() -> Vec<(&'static str, CliEntry)> {
     vec![
         (
             "tools",
-            CliEntry::builtin(
+            builtin(
                 BuiltinCli::Tools,
                 "Open the tools page of the game that `thrum run` has open here.",
                 &[FORMAT],
@@ -319,7 +342,7 @@ fn ask_commands() -> Vec<(&'static str, CliEntry)> {
         ),
         (
             "mcp",
-            CliEntry::builtin(
+            builtin(
                 BuiltinCli::Mcp,
                 "Serve an agent over standard input and output, with the tools that `thrum describe tools` lists. Runs until the client closes.",
                 &[],
@@ -329,7 +352,7 @@ fn ask_commands() -> Vec<(&'static str, CliEntry)> {
         ),
         (
             "docs",
-            CliEntry::builtin(
+            builtin(
                 BuiltinCli::Docs,
                 "Look up a chapter, SDK item, error code, command or tool in this SDK's book, or search it.",
                 const {
@@ -348,7 +371,7 @@ fn ask_commands() -> Vec<(&'static str, CliEntry)> {
         ),
         (
             "describe",
-            CliEntry::builtin(
+            builtin(
                 BuiltinCli::Describe,
                 "Say whether a game can do something, in any words, or list this Thrum's capabilities, commands, tools, errors and settings.",
                 &[FORMAT],
@@ -361,7 +384,7 @@ fn ask_commands() -> Vec<(&'static str, CliEntry)> {
         ),
         (
             "help",
-            CliEntry::builtin(
+            builtin(
                 BuiltinCli::Help,
                 "List every command, or describe one.",
                 &[FORMAT],

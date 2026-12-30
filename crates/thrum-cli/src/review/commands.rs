@@ -7,7 +7,7 @@ use thrum_review::{MarkerPoint, TakeId};
 
 use crate::{
     Result,
-    command_table::{CliContext, CliEntry, CommandEntry, FORMAT, Flag, McpContext, McpEntry, Need},
+    command_entry::{CliContext, CliEntry, CommandEntry, FORMAT, Flag, McpContext, McpEntry, Need},
     mcp::{
         arguments,
         experiment::{

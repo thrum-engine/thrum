@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     ProcessEnvironment, Result,
-    command_table::{CliContext, CliEntry, CommandEntry, FORMAT, Flag, McpContext, McpEntry},
+    command_entry::{CliContext, CliEntry, CommandEntry, FORMAT, Flag, McpContext, McpEntry},
     mcp::{
         arguments,
         schemas::{text, whole},

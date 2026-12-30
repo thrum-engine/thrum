@@ -4,7 +4,8 @@
 use super::{Connection, Session, arguments, brief, experiment::moment::Moment};
 use crate::{
     ProcessEnvironment, Result,
-    command_table::{CommandTable, McpContext, McpRun},
+    command_entry::{McpContext, McpRun},
+    command_table::CommandTable,
     refusal::{self, Refusal, nearest},
     source,
 };

@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use crate::{
-    command_table::McpEntry,
+    command_entry::McpEntry,
     refusal::{Refusal, nearest},
 };
 

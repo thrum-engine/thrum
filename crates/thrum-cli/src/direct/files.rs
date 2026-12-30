@@ -1,8 +1,8 @@
 //! Follow Rust module and include edges from resolved library targets. No directory
 //! traversal. An include we cannot resolve gives the decision back to Cargo.
 
-use super::{Cargo, Result, fs, resolution};
-use crate::metadata::has_kind;
+use super::resolution;
+use crate::{Result, engine::Cargo, fs, metadata::has_kind};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,

@@ -163,29 +163,6 @@ impl CliEntry {
         self
     }
 
-    pub(super) fn builtin(
-        kind: BuiltinCli,
-        summary: &'static str,
-        flags: &'static [Flag],
-        extra_flags: &'static [Flag],
-        help: &[(usize, &'static str)],
-    ) -> Self {
-        Self {
-            summary,
-            flags,
-            extra_flags,
-            help: help
-                .iter()
-                .map(|&(order, text)| HelpLine {
-                    text,
-                    order: Some(order),
-                })
-                .collect(),
-            validate: None,
-            run: CliRun::Builtin(kind),
-        }
-    }
-
     /// All `--flag` names this CLI command accepts, including `--help`.
     pub(crate) fn accepted_flags(&self) -> Vec<&'static str> {
         self.flags

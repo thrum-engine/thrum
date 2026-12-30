@@ -14,7 +14,7 @@ use thrum_hearing::{Report, recording, wav};
 use crate::{
     Result,
     args::{GameCommand, take_format},
-    command_table::{CliContext, CliEntry, FORMAT, Flag},
+    command_entry::{CliContext, CliEntry, FORMAT, Flag},
     fs,
     refusal::Refusal,
     review,

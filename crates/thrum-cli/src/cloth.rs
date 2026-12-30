@@ -5,7 +5,7 @@ use std::{fmt::Write as _, process::ExitCode};
 use serde_json::{Value, json};
 
 use crate::{
-    command_table::{CliContext, CliEntry, FORMAT},
+    command_entry::{CliContext, CliEntry, FORMAT},
     refusal::Refusal,
 };
 

@@ -2,7 +2,7 @@
 //! receipt. A refused write cannot settle an earlier one. A revert must
 //! reach the host even when it matches the last confirmed files exactly.
 
-use super::{Bridge, Result, changes::Plan};
+use crate::{Result, launch::changes::Plan, tools_page::Bridge};
 use serde_json::Value;
 use std::{collections::BTreeSet, time::Duration};
 

@@ -7,8 +7,8 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use thrum_schema::Diagnostic;
 
-use super::Diagnostic;
 use crate::{CookError, document::guarded, material::Model};
 
 /// The catalog records, or the first mistake found.

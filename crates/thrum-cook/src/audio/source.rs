@@ -5,8 +5,8 @@ mod wav;
 use rubato::{
     Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
 };
+use thrum_asset::audio::SAMPLE_RATE;
 
-use super::SAMPLE_RATE;
 use pcm::Source;
 
 /// How many frames the filter reads for each one it writes.

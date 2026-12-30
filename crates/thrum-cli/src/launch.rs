@@ -23,7 +23,6 @@ use child::{Running, native};
 use edits::Edits;
 pub(crate) use live::AgentGame;
 use live::open::launch_game;
-pub(crate) use program::Ended;
 
 use crate::{
     Result,

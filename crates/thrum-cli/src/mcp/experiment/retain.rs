@@ -10,7 +10,8 @@ use thrum_review::{
     StartStateKind, TakeEvent, TakeId, TakeInput, TakeReading, TakeStore, rule_set_to_hex,
 };
 
-use super::{Plan, Result};
+use super::plan::Plan;
+use crate::Result;
 
 /// The most events one turn keeps. A turn that reports more is not kept in part.
 const MAX_TURN_EVENTS: usize = 16_384;

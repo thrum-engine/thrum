@@ -3,10 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use thrum_schema::{
-    Diagnostic, at, distance,
-    sheet::{self, Kind, Sheet, SheetRecord, load},
-};
+use thrum_schema::sheet::{self, Kind, Sheet, SheetRecord, load};
 
 use super::{
     Description, Frame, PreparedSheet, Sampling, default_page_size, frame_rect, invalid, pages,
@@ -442,8 +439,8 @@ mod sound {
     };
 
     use serde_json::{Value, json};
+    use thrum_schema::{Diagnostic, at, distance};
 
-    use super::{Diagnostic, at, distance};
     use crate::audio::is_stand_in;
 
     pub(super) fn is_recording(path: &Path) -> bool {

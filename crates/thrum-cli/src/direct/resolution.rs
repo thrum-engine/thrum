@@ -1,7 +1,8 @@
 //! Cargo reports every workspace member. A command only belongs to the graph below this game.
 //! Reaching a path dependency never grants a reason to walk the directory containing it.
 
-use super::{Cargo, Result, Value, source};
+use crate::{Result, engine::Cargo, source};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Missing or unfamiliar cfg keys are conservative. In particular a dependency on a

@@ -20,7 +20,7 @@ use thrum_cook::{
 use crate::{
     Result,
     args::{GameCommand, Mode, take_format},
-    command_table::{CliContext, CliEntry, FORMAT, Flag},
+    command_entry::{CliContext, CliEntry, FORMAT, Flag},
     fs,
     refusal::Refusal,
     stages,

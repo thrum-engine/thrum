@@ -13,6 +13,7 @@ mod bind;
 mod book;
 mod catalog;
 mod cloth;
+mod command_entry;
 #[doc(hidden)]
 pub mod command_table;
 mod describe;
@@ -52,10 +53,11 @@ mod versions;
 mod view;
 mod written;
 
-use args::{Action, ExportTarget};
+use args::{Action, ExportTarget, parser::parse};
 #[doc(hidden)]
 pub use catalog::asset_catalog;
-use command_table::{CliContext, CliRun, CommandTable, CommandTableError};
+use command_entry::{CliContext, CliRun};
+use command_table::{CommandTable, CommandTableError};
 #[doc(hidden)]
 pub use engine::compile_one;
 use refusal::{Refusal, Result};
@@ -123,7 +125,7 @@ pub fn entry_with_table(
     };
     let input: Vec<String> = input.into_iter().collect();
     let json = args::wants_json(&input);
-    let action = match args::parse(&table, input, legacy.is_some()) {
+    let action = match parse(&table, input, legacy.is_some()) {
         Ok(action) => action,
         Err(error) => {
             let refusal = Refusal::new("invalid-command", error);
@@ -388,7 +390,7 @@ pub fn command_refusal(input: impl IntoIterator<Item = String>) -> Option<String
         Ok(table) => table,
         Err(error) => return Some(error.to_string()),
     };
-    match args::parse(&table, input, false) {
+    match parse(&table, input, false) {
         Err(error) => Some(error),
         Ok(Action::Trace(options)) => mcp::trace::option_refusal(&options),
         Ok(_) => None,

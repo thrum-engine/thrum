@@ -1,6 +1,12 @@
 //! Decide what the running game needs from one saved edition.
 
-use super::{Assets, Cargo, Result, catalog, changes};
+use super::receipt;
+use crate::{
+    Result,
+    catalog::{self, Assets},
+    engine::Cargo,
+    launch::changes,
+};
 use std::sync::MutexGuard;
 
 pub(super) struct Prepared {
@@ -14,7 +20,7 @@ pub(super) fn prepare<'a>(
     project: &Cargo<'_>,
     changes: &mut changes::Changes,
     accepted: &changes::Edition,
-    unconfirmed: &super::Unconfirmed,
+    unconfirmed: &receipt::Unconfirmed,
     admit: impl FnOnce() -> MutexGuard<'a, ()>,
 ) -> Result<Prepared> {
     changes.retarget(project)?;
@@ -108,9 +114,9 @@ mod tests {
                 let mut changes = changes::Changes::new(&project).unwrap();
                 let prior = changes.read(false).unwrap();
                 place(2.0);
-                let mut pending = super::super::Unconfirmed::default();
+                let mut pending = receipt::Unconfirmed::default();
                 if unconfirmed {
-                    pending.sent(super::super::Write::Program);
+                    pending.sent(receipt::Write::Program);
                 }
                 let update = prepare(&project, &mut changes, &prior, &pending, || {
                     if edit {

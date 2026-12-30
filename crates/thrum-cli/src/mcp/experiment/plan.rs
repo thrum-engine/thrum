@@ -1,6 +1,7 @@
 //! Validate the complete schedule before an edit or step. A request may
 //! contain seat actions and a read. Never forward arbitrary broker commands.
-use super::{Result, Value, json};
+use crate::Result;
+use serde_json::{Value, json};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Plan {

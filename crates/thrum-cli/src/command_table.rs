@@ -9,13 +9,11 @@ use std::{collections::HashMap, fmt};
 use serde_json::{Value, json};
 
 mod builtin;
-mod entry;
 
-pub use entry::{
+pub use crate::command_entry::{
     ArgValidator, CliContext, CliEntry, CliHandler, CommandEntry, Flag, McpContext, McpEntry,
     McpHandler, Need,
 };
-pub(crate) use entry::{BuiltinCli, CliRun, FORMAT, McpRun};
 
 /// Errors raised when assembling or validating the tool's command table.
 #[derive(Debug, Clone, PartialEq, Eq)]

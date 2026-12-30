@@ -10,9 +10,14 @@ use std::{
 
 use serde_json::Value;
 
-use super::{Browser, http::reply};
+use super::http::reply;
 use crate::fs::Run as _;
-use crate::{Result, process::Recent, refusal, review::stage::Turns};
+use crate::{
+    Result,
+    process::{Browser, Recent},
+    refusal,
+    review::stage::Turns,
+};
 
 /// The game that is played, and where its tools answer.
 pub(super) struct Keeper {

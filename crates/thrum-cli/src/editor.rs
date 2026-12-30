@@ -24,7 +24,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     ProcessEnvironment, Result,
     catalog::Assets,
-    command_table::{CliContext, CliEntry},
+    command_entry::{CliContext, CliEntry},
     engine::{self, Cargo, Set, Stage},
     fs::{self, Run as _},
     metadata::{self, has_kind, text},

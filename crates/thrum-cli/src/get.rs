@@ -11,7 +11,7 @@ use serde_json::json;
 use crate::{
     Result,
     args::take_format,
-    command_table::{CliContext, CliEntry, FORMAT, Flag},
+    command_entry::{CliContext, CliEntry, FORMAT, Flag},
     editor,
     engine::Cargo,
     engine::{self, PAGE, Stage, parts, release::Release},

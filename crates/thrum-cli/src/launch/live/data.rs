@@ -1,7 +1,14 @@
 //! A data save has one destination. A native replay uses the accepted values
 //! kept here. A page reopened by its user or by a replay reads its own edition.
-use super::{Bridge, Promotion, Result, Unconfirmed, Write, catalog, changes, elapsed};
-use crate::launch::web::Server;
+use super::{
+    outcome::{Promotion, elapsed},
+    receipt::{Unconfirmed, Write},
+};
+use crate::{
+    Result, catalog,
+    launch::{changes, web::Server},
+    tools_page::Bridge,
+};
 use serde_json::{Value, json};
 use std::{path::Path, time::Instant};
 

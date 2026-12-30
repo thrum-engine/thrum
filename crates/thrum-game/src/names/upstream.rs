@@ -139,31 +139,31 @@ pub(super) const MOVED: &[(&str, &str)] = &[
         "thrum_bench::record::RunWarmth",
     ),
     (
-        "thrum_cli::command_table::entry::CliContext",
+        "thrum_cli::command_entry::CliContext",
         "thrum_cli::command_table::CliContext",
     ),
     (
-        "thrum_cli::command_table::entry::CliEntry",
+        "thrum_cli::command_entry::CliEntry",
         "thrum_cli::command_table::CliEntry",
     ),
     (
-        "thrum_cli::command_table::entry::CommandEntry",
+        "thrum_cli::command_entry::CommandEntry",
         "thrum_cli::command_table::CommandEntry",
     ),
     (
-        "thrum_cli::command_table::entry::Flag",
+        "thrum_cli::command_entry::Flag",
         "thrum_cli::command_table::Flag",
     ),
     (
-        "thrum_cli::command_table::entry::McpContext",
+        "thrum_cli::command_entry::McpContext",
         "thrum_cli::command_table::McpContext",
     ),
     (
-        "thrum_cli::command_table::entry::McpEntry",
+        "thrum_cli::command_entry::McpEntry",
         "thrum_cli::command_table::McpEntry",
     ),
     (
-        "thrum_cli::command_table::entry::Need",
+        "thrum_cli::command_entry::Need",
         "thrum_cli::command_table::Need",
     ),
     (

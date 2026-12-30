@@ -1,9 +1,9 @@
 //! Offer an ordinary experiment plan for button holds and digital steering.
 //! Leave a range intact if a roster change, analogue value, partial hold or
 //! more complex edge pattern can't be expressed by timed tool input.
+use super::plan::Plan;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
-
-use super::{Plan, Value, json};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Control {

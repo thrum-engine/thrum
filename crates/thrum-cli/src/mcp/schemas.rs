@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::command_table::{McpEntry, Need};
+use crate::command_entry::{McpEntry, Need};
 
 /// An argument: its name, its shape and whether every call needs it.
 type Field = (&'static str, Value, bool);
