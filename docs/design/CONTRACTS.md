@@ -406,7 +406,7 @@ The network admits ordered input to the match, while the session owns save and r
 - **Every queue, pool and message has a limit chosen in advance,** and reaching it is refused or counted, never silent.
   The crate that allocates owns the limit. Also: 128 MiB for a recording (`thrum-game/src/game/recording.rs`), 65,536 bytes
   for a reliable message and 1,000 for a datagram (`thrum-transport/src/link.rs`), and 4 MiB by default for the world
-  image a joiner gets (`thrum-network/src/session.rs`).
+  image a joiner gets (`thrum-network/src/session/protocol.rs`).
 - **Unsafe code is denied** across the workspace (`Cargo.toml`). An exception carries its reason where it stands.
 - **Watching must not change what is watched.** A capture copies a frame that was submitted in the ordinary way, and
   never advances the world (`thrum-render/src/runtime/submitted_capture.rs`). It records which tick, timeline and
@@ -415,7 +415,7 @@ The network admits ordered input to the match, while the session owns save and r
 ## C13 Network authority and replication — N1 with F1/W1/P6
 
 - **A match shares inputs, not state.** The host collects each tick's inputs, commits the tick and only then sends the
-  set it admitted. Every machine steps the same sets with the same rules (`thrum-network/src/session.rs`). This works
+  set it admitted. Every machine steps the same sets with the same rules (`thrum-network/src/session/protocol.rs`). This works
   because rules are exact (C01), and its cost does not grow with the number of entities. Sending changed state to each
   player lost: it needs a second description of the world and grows with it ([sessions](../plans/SESSION/DESIGN.md)).
 - **Joining needs the same rules.** A peer whose protocol or rule set differs is refused before it plays. A joiner gets

@@ -1,10 +1,14 @@
 use std::{collections::VecDeque, num::NonZeroUsize, sync::Arc};
 
+use thrum_core::profile::StateBytes;
 use thrum_transport::{CloseReason, DATAGRAM_LIMIT, Event, Lane, Link, LinkError, RELIABLE_LIMIT};
 
 use super::{
-    CHUNK, Close, DigestPart, Divergence, EndReason, MATCH_EPOCH, PROTOCOL, PlayerToken, Refusal,
-    Roster, RosterEvents, SLOTS, SessionError, Settings, World, binding, frame,
+    clock::Playout,
+    protocol::{
+        CHUNK, Close, DigestPart, Divergence, EndReason, MATCH_EPOCH, PROTOCOL, PlayerToken,
+        Refusal, Roster, RosterEvents, SLOTS, SessionError, Settings, World, binding, frame,
+    },
     wire::{self, Connection, Read, SET_PREFIX, SlotResult},
 };
 use crate::{
@@ -476,10 +480,10 @@ impl<W: World, Codec: ActionWire<W::Action>> Host<W, Codec> {
     }
 
     /// Sample the authority's local display position between its committed endpoints.
-    pub fn playout(&self, now: u64) -> super::Playout {
+    pub fn playout(&self, now: u64) -> Playout {
         let tick = self.world.tick();
         if self.state != HostState::Running || tick == 0 {
-            return super::Playout {
+            return Playout {
                 position: tick as f64,
                 rate: 0.0,
             };
@@ -488,7 +492,7 @@ impl<W: World, Codec: ActionWire<W::Action>> Host<W, Codec> {
         let elapsed = now
             .saturating_sub(self.next.saturating_sub(period))
             .min(period);
-        super::Playout {
+        Playout {
             position: (tick - 1) as f64 + elapsed as f64 / f64::from(self.settings.tick_us),
             rate: 1.0,
         }
@@ -572,7 +576,7 @@ impl<W: World, Codec: ActionWire<W::Action>> Host<W, Codec> {
             }
             input.actions.push(action);
         }
-        let mut buffer = [0; super::INPUT_BATCH_BYTES];
+        let mut buffer = [0; wire::INPUT_BATCH_BYTES];
         input_batch::encode(
             &[EncodeRecord {
                 frame: &input,
@@ -1014,7 +1018,7 @@ impl<W: World, Codec: ActionWire<W::Action>> Host<W, Codec> {
     fn image(&mut self) -> Option<Arc<[u8]>> {
         if self.image.is_none() {
             let limit = self.settings.image_limit as usize;
-            let mut output = super::StateBytes::new(limit);
+            let mut output = StateBytes::new(limit);
             self.world.image(&mut output).ok()?;
             let bytes = output.into_bytes()?;
             self.image = (bytes.len() <= limit).then(|| bytes.into());

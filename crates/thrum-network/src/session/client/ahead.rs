@@ -8,14 +8,13 @@ use std::collections::VecDeque;
 
 use thrum_core::sim::InputFrame;
 
-use super::{Client, ClientState, Replica};
+use super::replica::{Fault, Replica};
 use crate::{
     input_batch::ActionWire,
     session::{
-        CorrectionCause, MATCH_EPOCH, PlayedAhead, PredictedController, PredictionEvent, SLOTS,
-        Settings, World,
         clock::{Playout, Stall},
-        frame,
+        prediction::PredictionEvent,
+        protocol::{MATCH_EPOCH, PlayedAhead, SLOTS, Settings, World, frame},
     },
 };
 
@@ -83,7 +82,7 @@ impl<A> Ahead<A> {
     }
 
     /// The ticks the world stands past the last one confirmed.
-    pub(super) fn guessed(&self) -> u64 {
+    fn guessed(&self) -> u64 {
         self.guesses.len() as u64
     }
 
@@ -146,7 +145,13 @@ impl<A> Ahead<A> {
     }
 
     /// Whether the world may be played ahead, by what a tick of it costs and how many are guessed.
-    fn choose(&mut self, now: u64, cost: Option<f64>, ticks: u64, settings: Settings) -> bool {
+    pub(super) fn choose(
+        &mut self,
+        now: u64,
+        cost: Option<f64>,
+        ticks: u64,
+        settings: Settings,
+    ) -> bool {
         let Some(cost) = cost else {
             return false;
         };
@@ -174,7 +179,7 @@ impl<A> Ahead<A> {
         false
     }
 
-    fn forget(&mut self) {
+    pub(super) fn forget(&mut self) {
         self.on = false;
         self.stalled = None;
         self.dear_since = None;
@@ -189,127 +194,85 @@ fn bill(cost: f64, ticks: u64) -> f64 {
     cost * (ticks + 1) as f64
 }
 
-impl<W: World, Codec: ActionWire<W::Action>, P: PredictedController<W>> Client<W, Codec, P> {
-    /// What this client plays ahead of the host and what it goes by, once it has a match.
-    pub fn played_ahead(&self) -> Option<PlayedAhead> {
-        let settings = self.settings?;
-        Some(PlayedAhead {
-            world: self.ahead.on,
-            ticks: self.last_target.saturating_sub(self.stepped()),
-            tick_cost: self.replica.world.step_cost(),
+impl<A: Clone + PartialEq> Ahead<A> {
+    pub(super) fn summary(
+        &self,
+        settings: Settings,
+        ticks: u64,
+        tick_cost: Option<f64>,
+    ) -> PlayedAhead {
+        PlayedAhead {
+            world: self.on,
+            ticks,
+            tick_cost,
             allowance: f64::from(settings.tick_us)
-                * if self.ahead.on {
-                    STOPS_ABOVE
-                } else {
-                    STARTS_BELOW
-                },
-        })
+                * if self.on { STOPS_ABOVE } else { STARTS_BELOW },
+        }
     }
 
-    /// The last tick this client's world has from the host. A world played ahead stands past it.
-    pub fn stepped(&self) -> u64 {
-        self.world().tick() - self.ahead.guessed()
+    pub(super) fn stepped(&self, world: &impl World<Action = A>) -> u64 {
+        world.tick() - self.guessed()
     }
 
-    /// Take back everything guessed, so that the world is as the host last confirmed it. The next advance guesses
-    /// again.
-    pub fn settle(&mut self) {
-        let guessed = self.ahead.guessed();
+    pub(super) fn settle<W: World<Action = A>, Codec>(&mut self, replica: &mut Replica<W, Codec>) {
+        let guessed = self.guessed();
         if guessed == 0 {
             return;
         }
         // A world that cannot go back over its own guesses is of no more use than one that differs from the host's.
-        if self.replica.world.take_back(guessed).is_err() {
-            self.replica.fault = Some(super::Fault {
-                tick: self.world().tick(),
+        if replica.world.take_back(guessed).is_err() {
+            replica.fault = Some(Fault {
+                tick: replica.world.tick(),
                 actual: None,
                 parts: Vec::new(),
             });
         }
-        while let Some(frames) = self.ahead.guesses.pop_front() {
-            self.ahead.spare.push(frames);
+        while let Some(frames) = self.guesses.pop_front() {
+            self.spare.push(frames);
         }
     }
 
-    /// Stop playing ahead, and give the player's own character back to the rule that runs it alone.
-    pub(super) fn stop_ahead(&mut self) {
-        if !self.ahead.on {
-            return;
-        }
-        self.settle();
-        self.ahead.forget();
-        if let Some(prediction) = &mut self.prediction {
-            prediction.install(
-                self.replica.world.tick(),
-                P::read(&self.replica.world, self.slot),
-                self.replica.axes[self.slot],
-            );
-        }
+    pub(super) fn start(&mut self, now: u64, settings: Settings) {
+        self.on = true;
+        self.rate = 1.0;
+        self.at = now;
+        self.position = self.line(now, settings);
     }
 
-    /// Choose whether the world is played ahead now. Only a seated player's is, and one that keeps up.
-    pub(super) fn plays_ahead(&mut self, now: u64, settings: Settings) -> bool {
-        let stepped = self.stepped();
-        let able = self.replica.own_present
-            && self.ending.is_none()
-            && self.lead.is_some()
-            && self.last_target > stepped
-            && self.held - stepped <= u64::from(settings.behind);
-        let ticks = self.last_target.saturating_sub(self.held.max(stepped));
-        let cost = self.replica.world.step_cost();
-        let on = able && self.ahead.choose(now, cost, ticks, settings);
-        if on && !self.ahead.on {
-            self.ahead.on = true;
-            self.ahead.rate = 1.0;
-            self.ahead.at = now;
-            self.ahead.position = self.ahead.line(now, settings);
-            self.clock = None;
-            if let Some(prediction) = &mut self.prediction {
-                prediction.suspend(false);
-            }
-        } else if !on {
-            self.stop_ahead();
-        }
-        on
-    }
-
-    /// Take every set there is, and guess on from the last to the picture's tick.
-    pub(super) fn step_ahead(
+    /// Keep confirmed guesses in order, then replay from the first disagreement.
+    pub(super) fn reconcile<W: World<Action = A>, Codec: ActionWire<A>, State>(
         &mut self,
-        now: u64,
-        display_at: u64,
+        replica: &mut Replica<W, Codec>,
+        slot: usize,
+        held: u64,
         settings: Settings,
-        observe: &mut impl FnMut(PredictionEvent<P::State>),
-    ) {
-        let slot = self.slot;
-        while self.ahead.guessed() > 0
-            && self.stepped() < self.held
-            && self
-                .replica
-                .guessed_right(&self.ahead.guesses[0], self.stepped() + 1, slot)
-            && self.replica.world.keep(self.stepped() + 1)
+        observe: &mut impl FnMut(PredictionEvent<State>),
+    ) -> Option<u64> {
+        while self.guessed() > 0
+            && self.stepped(&replica.world) < held
+            && replica.guessed_right(&self.guesses[0], self.stepped(&replica.world) + 1, slot)
+            && replica.world.keep(self.stepped(&replica.world) + 1)
         {
-            let tick = self.stepped() + 1;
-            self.replica.accept(tick);
-            let frames = self.ahead.guesses.pop_front().expect("checked guess");
-            self.ahead.spare.push(frames);
+            let tick = self.stepped(&replica.world) + 1;
+            replica.accept(tick);
+            let frames = self.guesses.pop_front().expect("checked guess");
+            self.spare.push(frames);
             observe(PredictionEvent::Compared {
                 tick,
                 admitted: true,
                 equal: true,
             });
         }
-        if self.stepped() < self.held {
-            let first = self.stepped() + 1;
-            let ticks = self.ahead.guessed();
+        if self.stepped(&replica.world) < held {
+            let first = self.stepped(&replica.world) + 1;
+            let ticks = self.guessed();
             let cause = self
-                .ahead
                 .guesses
                 .front()
-                .and_then(|guess| self.replica.mistaken(guess, first, slot));
-            self.settle();
+                .and_then(|guess| replica.mistaken(guess, first, slot));
+            self.settle(replica);
             for _ in 0..settings.catch_up {
-                if self.replica.fault.is_some() || !self.replica.commit(slot, &mut |_, _, _| {}) {
+                if replica.fault.is_some() || !replica.commit(slot, &mut |_, _, _| {}) {
                     break;
                 }
             }
@@ -321,36 +284,41 @@ impl<W: World, Codec: ActionWire<W::Action>, P: PredictedController<W>> Client<W
                 });
             }
         }
-        if self.replica.fault.is_some() {
-            return;
+        if replica.fault.is_some() {
+            return None;
         }
-        let stepped = self.stepped();
-        while self
-            .ahead
-            .own
-            .front()
-            .is_some_and(|own| own.tick <= stepped)
-        {
-            self.ahead.own.pop_front();
+        let stepped = self.stepped(&replica.world);
+        while self.own.front().is_some_and(|own| own.tick <= stepped) {
+            self.own.pop_front();
         }
-        if self.held - stepped > u64::from(settings.behind) {
-            self.stop_ahead();
-            self.state = ClientState::Behind;
-            return;
-        }
-        self.state = ClientState::Playing;
-        let head = self.ahead.follow(display_at.max(now), stepped, settings);
-        while self.world().tick() < head {
-            if !self.guess(settings.digest_interval) {
+        Some(stepped)
+    }
+
+    pub(super) fn play<W: World<Action = A>, Codec>(
+        &mut self,
+        replica: &mut Replica<W, Codec>,
+        own_slot: usize,
+        at: u64,
+        stepped: u64,
+        settings: Settings,
+    ) {
+        let head = self.follow(at, stepped, settings);
+        while replica.world.tick() < head {
+            if !self.guess(replica, own_slot, settings.digest_interval) {
                 break;
             }
         }
     }
 
     /// Step once on this player's input and on what the others were last known to do.
-    fn guess(&mut self, interval: u16) -> bool {
-        let tick = self.world().tick() + 1;
-        let mut frames = self.ahead.spare.pop().unwrap_or_else(|| {
+    fn guess<W: World<Action = A>, Codec>(
+        &mut self,
+        replica: &mut Replica<W, Codec>,
+        own_slot: usize,
+        interval: u16,
+    ) -> bool {
+        let tick = replica.world.tick() + 1;
+        let mut frames = self.spare.pop().unwrap_or_else(|| {
             Box::new(std::array::from_fn(|slot| {
                 frame(slot, MATCH_EPOCH, tick, tick, [0.0; 3])
             }))
@@ -358,97 +326,32 @@ impl<W: World, Codec: ActionWire<W::Action>, P: PredictedController<W>> Client<W
         for (slot, frame) in frames.iter_mut().enumerate() {
             frame.tick = tick;
             frame.origin.sequence = tick;
-            frame.axes = self.replica.axes[slot];
+            frame.axes = replica.axes[slot];
             frame.actions.clear();
-            if slot != self.slot {
-                frame.actions.extend(self.replica.hands[slot].clone());
-            } else if let Some(last) = self.ahead.guesses.back() {
+            if slot != own_slot {
+                frame.actions.extend(replica.hands[slot].clone());
+            } else if let Some(last) = self.guesses.back() {
                 frame.axes = last[slot].axes;
             }
         }
-        if let Ok(index) = self.ahead.own.binary_search_by_key(&tick, |own| own.tick) {
-            let own = &self.ahead.own[index];
-            frames[self.slot].axes = own.axes;
-            frames[self.slot].actions.clone_from(&own.actions);
+        if let Ok(index) = self.own.binary_search_by_key(&tick, |own| own.tick) {
+            let own = &self.own[index];
+            frames[own_slot].axes = own.axes;
+            frames[own_slot].actions.clone_from(&own.actions);
         }
         // A rule that refuses a guess has done nothing. The next set may give it something it can step.
         let due = tick.is_multiple_of(u64::from(interval));
-        let stepped = self.replica.world.guess_with_digest(&frames, due).is_ok();
+        let stepped = replica.world.guess_with_digest(&frames, due).is_ok();
         if stepped {
-            self.ahead.guesses.push_back(frames);
+            self.guesses.push_back(frames);
         } else {
-            self.ahead.spare.push(frames);
+            self.spare.push(frames);
         }
         stepped
     }
 
-    /// Where the picture is while the world is played ahead.
-    pub(super) fn sample_ahead(&self, now: u64) -> Option<Playout> {
-        let settings = self.settings.filter(|_| self.ahead.on)?;
-        Some(self.ahead.sample(now, self.world().tick(), settings))
+    pub(super) fn take_stall(&mut self, limit: u64) -> Option<Stall> {
+        let ended = self.position < limit as f64;
+        self.stalled.take_if(|_| ended)
     }
-
-    pub(super) fn take_stall_ahead(&mut self) -> Option<Stall> {
-        let ended = self.ahead.position
-            < (self.stepped() + self.settings?.prediction_ticks() as u64) as f64;
-        self.ahead.stalled.take_if(|_| ended)
-    }
-}
-
-impl<W: World, Codec: ActionWire<W::Action>> Replica<W, Codec> {
-    /// Whether the set for this tick says what it was guessed from and asks for nothing more.
-    fn guessed_right(&self, guess: &[InputFrame<W::Action>; SLOTS], tick: u64, own: usize) -> bool {
-        self.set(tick).is_some_and(|set| {
-            set.digest
-                .is_none_or(|expected| self.world.guessed_digest(tick) == Some(expected))
-                && set.events == crate::session::RosterEvents::default()
-                && (0..SLOTS).all(|slot| same(&guess[slot], &set.frames[slot], slot == own))
-        })
-    }
-
-    /// What the guess for this tick got wrong, or `None` when only its digest is wanted.
-    fn mistaken(
-        &self,
-        guess: &[InputFrame<W::Action>; SLOTS],
-        tick: u64,
-        slot: usize,
-    ) -> Option<CorrectionCause> {
-        let set = self.set(tick)?;
-        let changed = set.events != crate::session::RosterEvents::default();
-        if !same(&guess[slot], &set.frames[slot], true) {
-            Some(if set.results[slot].commands != 0 {
-                CorrectionCause::Command
-            } else {
-                CorrectionCause::HeldFrame
-            })
-        } else if changed
-            || (0..SLOTS).any(|other| !same(&guess[other], &set.frames[other], other == slot))
-        {
-            Some(CorrectionCause::Others)
-        } else {
-            None
-        }
-    }
-
-    fn set(&self, tick: u64) -> Option<&crate::session::wire::Set<W::Action>> {
-        let index = usize::try_from(tick % self.sets.len() as u64).expect("bounded backlog");
-        self.sets[index]
-            .as_ref()
-            .filter(|stored| stored.tick == tick && stored.ready)
-            .map(|stored| &*stored.set)
-    }
-
-    /// Let go of the set for a tick whose guess is kept.
-    fn accept(&mut self, tick: u64) {
-        let index = usize::try_from(tick % self.sets.len() as u64).expect("bounded backlog");
-        let stored = self.sets[index].take().expect("checked ready set");
-        self.spare.push(stored.set);
-    }
-}
-
-/// Whether a guess steps the world as what was admitted does. Another player is guessed to go on as they were, which
-/// is also what the host makes of a frame that did not come.
-fn same<A: PartialEq>(guess: &InputFrame<A>, admitted: &InputFrame<A>, own: bool) -> bool {
-    guess.axes.map(f32::to_bits) == admitted.axes.map(f32::to_bits)
-        && (guess.actions == admitted.actions || !own && admitted.actions.is_empty())
 }

@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use super::Settings;
+use super::protocol::Settings;
 
 pub(super) const INITIAL_BUFFER: u64 = 4;
 

@@ -21,9 +21,10 @@ match sends each tick therefore does not grow with the size of the crowd. Only t
 
 | Where | What it holds |
 |---|---|
-| `src/session.rs` | `Settings`, the `World` a game supplies, roster types, refusals and results |
+| `src/session/protocol.rs` | `Settings`, the `World` a game supplies, roster types, refusals and results |
 | `src/session/host.rs` | `Host`: owns the one true world, admits input, commits ticks, sends sets and images |
-| `src/session/client.rs` | `Client`: a copy of the world that changes only by an image or by the next set |
+| `src/session/client.rs` | `Client` runs the connection and decides how far to advance |
+| `src/session/client/replica.rs` | The replica checks complete packets, orders receipts and advances its world by an image or the next set |
 | `src/session/clock.rs` | `Lead`, how far ahead a client writes input, and `Clock`, the tick its picture shows |
 | `src/session/client/ahead.rs` | The whole world, played ahead of the host while a tick of it is cheap |
 | `src/session/prediction.rs` | The player's own character alone, run ahead of the confirmed world |
@@ -112,7 +113,7 @@ seconds after the grace period, and the player reads why. Any other close is fin
   at one tick rate as at another, and the counts on this page are the ones at 60 ticks a second. An SDK game sets only
   its tick rate, grace and seats (`game/host/matches/world.rs`, `host`). Its clients take `image_limit` from
   `Settings::default()` and not from the welcome, so changing it for a host alone leaves the two sides unequal.
-- **Raise `PROTOCOL` in `session.rs` when any message changes.** Two builds that disagree about bytes must be refused at
+- **Raise `PROTOCOL` in `session/protocol.rs` when any message changes.** Two builds that disagree about bytes must be refused at
   the hello. That includes a new `Refusal` or `EndReason`, since `client.rs` closes the link on a number it does not
   know. Their words for a player, and those for each `Close`, are in the SDK's `closing.rs`.
 - **A match that ends tells everybody.** After `Host::stop`, keep advancing until `Host::stream` has let every link go:
@@ -303,7 +304,7 @@ joining, going away and leaving mean, and whether play pauses. The session's tic
 
 ## Known limits
 
-- **Sixteen players.** The masks in `wire.rs` and `session.rs` have sixteen bits, and the SDK has its own `SEAT_COUNT`
+- **Sixteen players.** The masks in `wire.rs` and `protocol.rs` have sixteen bits, and the SDK has its own `SEAT_COUNT`
   (`thrum-game/src/player.rs`). With everybody steering, a host sends sixteen players a little over 3 megabits a second.
 - **Every machine steps and holds the whole world,** so the slowest device a game supports sets the size of its crowd.
 - **The match ends with its host.** There is no host migration or spectating.

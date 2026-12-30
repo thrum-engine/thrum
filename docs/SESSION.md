@@ -9,7 +9,7 @@ clocks and repair, and lists what must hold. `tests/match-proof` is a whole matc
 
 ## Supply a world
 
-Implement `World` (`crates/thrum-network/src/session.rs`) for your running rules.
+Implement `World` (`crates/thrum-network/src/session/protocol.rs`) for your running rules.
 
 - **`identity`** is a hash of everything that decides how the rules behave: their sources and constants, the crates under
   them, the compiler, the action bytes, and any setting read from outside the world. Make it at build time, as

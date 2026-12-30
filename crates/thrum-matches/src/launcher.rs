@@ -13,7 +13,7 @@ use std::{
 use serde::Deserialize;
 use thrum_transport::{TICKET_LIMIT, Ticket};
 
-use crate::{Service, http::Refusal};
+use crate::{directory::Directory, http::Refusal};
 
 const HOUSEKEEPING: Duration = Duration::from_millis(10);
 const REPORT_BYTES: usize = 4096;
@@ -132,7 +132,7 @@ fn enqueue_diagnostic(row: crate::log::HostRow<'_>) {
 fn drain(
     pipe: impl Read,
     report: Option<SyncSender<Option<ReportLine>>>,
-    service: &Service,
+    hosts: &Directory,
     port: u16,
     stream: &str,
 ) {
@@ -142,15 +142,15 @@ fn drain(
         let complete =
             (bounded_line(&mut reader, &mut bytes, REPORT_BYTES) == Some(true)).then(|| {
                 ReportLine {
-                    arrived: (service.clock)(),
+                    arrived: (hosts.clock)(),
                     bytes: std::mem::take(&mut bytes),
                 }
             });
         drop(report.try_send(complete));
     }
-    if service.config.host_logs {
+    if hosts.config.host_logs {
         let prefix = format!("host {port} {stream} ");
-        drain_log(reader, &service.log, prefix.as_bytes());
+        drain_log(reader, &hosts.log, prefix.as_bytes());
     } else {
         drop(std::io::copy(&mut reader, &mut std::io::sink()));
     }
@@ -173,7 +173,7 @@ impl ChildLifetime {
 
     fn keep(
         &mut self,
-        service: &Service,
+        hosts: &Directory,
         port: u16,
         report: &mpsc::Receiver<Option<ReportLine>>,
         expected: &str,
@@ -181,10 +181,10 @@ impl ChildLifetime {
     ) -> Refusal {
         let mut failure = Refusal::HostDidNotStart;
         loop {
-            let now = (service.clock)();
+            let now = (hosts.clock)();
             match self.child.try_wait() {
                 Ok(Some(status)) => {
-                    service.log(format!("host {port} exit {status}"));
+                    hosts.log.event(format!("host {port} exit {status}"));
                     break;
                 }
                 Ok(None) => {}
@@ -195,17 +195,17 @@ impl ChildLifetime {
                 }
             }
             if self.stopping.is_none() {
-                if service.stopping()
+                if hosts.stopping()
                     || self
                         .live
-                        .is_some_and(|then| now.saturating_sub(then) >= service.config.longest)
+                        .is_some_and(|then| now.saturating_sub(then) >= hosts.config.longest)
                 {
                     self.stop(now);
                 } else if self.live.is_none() {
                     let result = match report.try_recv() {
                         Ok(Some(row)) => Some(
                             row.before(self.report_deadline)
-                                .and_then(|row| check_report(&row, service, port, expected)),
+                                .and_then(|row| check_report(&row, hosts, port, expected)),
                         ),
                         Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
                             Some(Err(Refusal::HostDidNotStart))
@@ -218,7 +218,7 @@ impl ChildLifetime {
                     match result {
                         Some(Ok(ticket)) => {
                             self.live = Some(now);
-                            service.ready(port, &ticket);
+                            hosts.ready(port, &ticket);
                             drop(created.try_send(Ok(ticket)));
                         }
                         Some(Err(reason)) => {
@@ -230,7 +230,7 @@ impl ChildLifetime {
                 }
             } else if self
                 .stopping
-                .is_some_and(|then| now.saturating_sub(then) >= service.config.stop_wait)
+                .is_some_and(|then| now.saturating_sub(then) >= hosts.config.stop_wait)
             {
                 drop(self.child.kill());
             }
@@ -242,14 +242,14 @@ impl ChildLifetime {
 
 fn check_report(
     report: &Report,
-    service: &Service,
+    hosts: &Directory,
     port: u16,
     expected: &str,
 ) -> Result<Ticket, Refusal> {
     checked_ticket(
         report,
-        SocketAddr::new(service.config.bind_ip, port),
-        SocketAddr::new(service.config.public_ip, port),
+        SocketAddr::new(hosts.config.bind_ip, port),
+        SocketAddr::new(hosts.config.public_ip, port),
         expected,
     )
 }
@@ -277,12 +277,12 @@ pub(crate) fn checked_ticket(
 }
 
 fn run(
-    service: &Arc<Service>,
+    hosts: &Directory,
     port: u16,
     expected: &str,
     created: &SyncSender<Result<Ticket, Refusal>>,
 ) -> Refusal {
-    let config = &service.config;
+    let config = &hosts.config;
     let address = SocketAddr::new(config.bind_ip, port);
     let Ok(mut child) = Command::new(&config.host)
         .args(&config.host_args)
@@ -302,8 +302,10 @@ fn run(
     else {
         return Refusal::HostDidNotStart;
     };
-    let started = (service.clock)();
-    service.log(format!("host {port} start pid={}", child.id()));
+    let started = (hosts.clock)();
+    hosts
+        .log
+        .event(format!("host {port} start pid={}", child.id()));
     let output = child.stdout.take().expect("piped host stdout");
     let errors = child.stderr.take().expect("piped host stderr");
     let (send, report) = mpsc::sync_channel(1);
@@ -314,19 +316,19 @@ fn run(
         stopping: None,
     };
     thread::scope(|scope| {
-        scope.spawn(|| drain(output, Some(send), service, port, "stdout"));
-        scope.spawn(|| drain(errors, None, service, port, "stderr"));
-        lifetime.keep(service, port, &report, expected, created)
+        scope.spawn(|| drain(output, Some(send), hosts, port, "stdout"));
+        scope.spawn(|| drain(errors, None, hosts, port, "stderr"));
+        lifetime.keep(hosts, port, &report, expected, created)
     })
 }
 
 pub(crate) fn launch(
-    service: &Arc<Service>,
+    hosts: &Arc<Directory>,
     port: u16,
     expected: String,
 ) -> Result<Ticket, Refusal> {
     let (send, receive) = mpsc::sync_channel(1);
-    let worker = Arc::clone(service);
+    let worker = Arc::clone(hosts);
     if thread::Builder::new()
         .spawn(move || {
             let result = if worker.stopping() {
@@ -339,7 +341,7 @@ pub(crate) fn launch(
         })
         .is_err()
     {
-        service.release(port);
+        hosts.release(port);
         return Err(Refusal::HostDidNotStart);
     }
     receive.recv().unwrap_or(Err(Refusal::HostDidNotStart))

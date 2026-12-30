@@ -111,7 +111,7 @@ What slices 2 and 3 built, and what the next need:
 - **What is solid and what is drawn** both read the cut terrain, the scene's own ground too. The ground a rule gave is never changed, so a removed river leaves no trench.
 - **The shore** is a map of one pixel a cell that the survey paints, and `.shore` is a soil painted with it. It replaced two weights in the mesh's texture coordinate: soils, drawn by the ground's own shader, came first.
 
-**Size.** Water is laid over all of a terrain at once, so one of more than 1,025 × 1,025 heights is refused (T0622). A match sends the raw heights to each joiner inside a 4 MiB image (`thrum-network/src/session.rs:85`), so a multiplayer game refuses a terrain of more than 1,000 × 1,000 heights at `load`, with T0609.
+**Size.** Water is laid over all of a terrain at once, so one of more than 1,025 × 1,025 heights is refused (T0622). A match sends the raw heights to each joiner inside a 4 MiB image (`thrum-network/src/session/protocol.rs`), so a multiplayer game refuses a terrain of more than 1,000 × 1,000 heights at `load`, with T0609.
 
 ## Weather
 

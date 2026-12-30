@@ -1,4 +1,7 @@
-use super::{MATCH_EPOCH, RosterEvents, SLOTS, Settings, frame};
+use super::protocol::{
+    DigestPart, MATCH_EPOCH, MAX_DIGEST_PARTS, PROTOCOL, PlayerToken, RosterEvents, SLOTS,
+    Settings, World, frame,
+};
 use crate::{
     envelope::{self, Header, Kind},
     input_batch::{ActionView, ActionWire, MAX_ACTION_BYTES, MAX_ACTIONS, dequantize, quantize},
@@ -7,7 +10,13 @@ use thrum_core::sim::InputFrame;
 use thrum_transport::{Lane, Link, LinkError, RELIABLE_LIMIT};
 
 pub(super) const SET_PREFIX: usize = 10;
-pub(super) const INPUT_PREFIX: usize = 16;
+const INPUT_PREFIX: usize = 16;
+/// Space for an encoded input batch in one transport datagram.
+pub const INPUT_BATCH_BYTES: usize =
+    thrum_transport::DATAGRAM_LIMIT - envelope::HEADER_BYTES - INPUT_PREFIX;
+/// Space for all actions, including their headers, when staging one local frame.
+pub const LOCAL_ACTION_BYTES: usize = INPUT_BATCH_BYTES - crate::input_batch::SINGLE_FRAME_HEADER;
+
 /// What a set says at least: its flags, whose frames came and that none of them holds anything new.
 pub(super) const MIN_SET: usize = 3;
 pub(super) const MAX_SET: usize =
@@ -354,12 +363,12 @@ pub(super) fn scratch() -> Box<[u8]> {
 #[cfg(test)]
 mod tests;
 
-pub(super) fn read_hello(bytes: &[u8]) -> Option<(u16, [u8; 32], Option<super::PlayerToken>)> {
+pub(super) fn read_hello(bytes: &[u8]) -> Option<(u16, [u8; 32], Option<PlayerToken>)> {
     let mut input = Read::new(bytes);
     let protocol = input.u16()?;
     let identity = input.fixed()?;
     // Other protocol versions need only the negotiation prefix to be refused.
-    if protocol != super::PROTOCOL {
+    if protocol != PROTOCOL {
         return Some((protocol, identity, None));
     }
     let token = input.fixed()?;
@@ -367,15 +376,11 @@ pub(super) fn read_hello(bytes: &[u8]) -> Option<(u16, [u8; 32], Option<super::P
     Some((
         protocol,
         identity,
-        (token != [0; 16]).then_some(super::PlayerToken(token)),
+        (token != [0; 16]).then_some(PlayerToken(token)),
     ))
 }
 
-pub(super) fn write_divergence(
-    out: &mut Vec<u8>,
-    actual: Option<u64>,
-    parts: &[super::DigestPart],
-) {
+pub(super) fn write_divergence(out: &mut Vec<u8>, actual: Option<u64>, parts: &[DigestPart]) {
     out.clear();
     out.push(u8::from(actual.is_some()));
     if let Some(digest) = actual {
@@ -387,7 +392,7 @@ pub(super) fn write_divergence(
     }
 }
 
-pub(super) fn read_divergence(bytes: &[u8]) -> Option<(Option<u64>, Vec<super::DigestPart>)> {
+pub(super) fn read_divergence(bytes: &[u8]) -> Option<(Option<u64>, Vec<DigestPart>)> {
     let mut data = Read::new(bytes);
     let actual = match data.byte()? {
         0 => return data.done().map(|()| (None, Vec::new())),
@@ -395,7 +400,7 @@ pub(super) fn read_divergence(bytes: &[u8]) -> Option<(Option<u64>, Vec<super::D
         _ => return None,
     };
     let bytes = data.rest();
-    if !bytes.len().is_multiple_of(24) || bytes.len() / 24 > super::MAX_DIGEST_PARTS {
+    if !bytes.len().is_multiple_of(24) || bytes.len() / 24 > MAX_DIGEST_PARTS {
         return None;
     }
     let mut parts = Vec::with_capacity(bytes.len() / 24);
@@ -409,10 +414,10 @@ pub(super) fn read_divergence(bytes: &[u8]) -> Option<(Option<u64>, Vec<super::D
     Some((actual, parts))
 }
 
-pub(super) fn digest_parts<W: super::World>(world: &W, parts: &mut Vec<super::DigestPart>) -> u64 {
+pub(super) fn digest_parts<W: World>(world: &W, parts: &mut Vec<DigestPart>) -> u64 {
     parts.clear();
     let digest = world.digest_with_parts(&mut |part| {
-        if parts.len() < super::MAX_DIGEST_PARTS {
+        if parts.len() < MAX_DIGEST_PARTS {
             parts.push(part);
         }
     });

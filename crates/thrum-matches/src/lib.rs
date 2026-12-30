@@ -1,6 +1,7 @@
 //! The match directory and launcher. Players connect to hosts directly.
 
 mod config;
+mod directory;
 mod http;
 mod invite;
 mod launcher;
@@ -12,33 +13,18 @@ pub use config::{Config, ConfigError, ProxyNetwork};
 use std::{
     collections::HashMap,
     io,
-    net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
+    net::{IpAddr, Shutdown, TcpListener, TcpStream},
+    sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
 
+use directory::Directory;
 use http::{Head, Refusal, Reply, Request};
 use log::Log;
 use rates::Rates;
 use serde::Deserialize;
 use serde_json::json;
-use thrum_transport::Ticket;
-
-struct Match {
-    code: [u8; 8],
-    rule_set: String,
-    ticket: Option<Ticket>,
-}
-
-#[derive(Default)]
-struct Matches {
-    by_port: HashMap<u16, Match>,
-    by_code: HashMap<[u8; 8], u16>,
-}
 
 /// Who a limit counts: an IPv4 address, or the network a home or a phone is given, whose machines may take any of
 /// 2^64 addresses in it.
@@ -66,7 +52,7 @@ impl Lease<'_> {
     fn attribute(&mut self, client: IpAddr) -> Result<(), Refusal> {
         let mut pending = self.service.admission.lock().expect("admission");
         let count = pending.by_client.entry(client).or_default();
-        if *count >= self.service.config.unfinished_per_ip {
+        if *count >= self.service.hosts.config.unfinished_per_ip {
             return Err(Refusal::Busy);
         }
         *count += 1;
@@ -90,102 +76,28 @@ impl Drop for Lease<'_> {
 }
 
 struct Service {
-    config: Config,
-    stop: AtomicBool,
+    hosts: Arc<Directory>,
     admission: Mutex<Admission>,
-    matches: Mutex<Matches>,
-    /// Held by the one create that tries the ports, which nobody else waits for.
-    probe: Mutex<()>,
-    /// Ports in the range that another program held when they were last tried.
-    foreign: AtomicUsize,
     creates: Mutex<Rates>,
     misses: Mutex<Rates>,
-    clock: Arc<dyn Fn() -> Duration + Send + Sync>,
-    log: Log,
 }
 
 impl Service {
-    fn log(&self, line: String) {
-        self.log.event(line);
-    }
-
-    fn stopping(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
-    }
-
-    /// Try each port no match of ours holds: how many another program does, and the first free one.
-    fn try_ports(&self) -> Option<u16> {
-        let ours: Vec<_> = {
-            let matches = self.matches.lock().expect("matches");
-            matches.by_port.keys().copied().collect()
-        };
-        let (mut foreign, mut first) = (0, None);
-        for port in self.config.ports.clone() {
-            if ours.contains(&port) {
-                continue;
-            }
-            if UdpSocket::bind(SocketAddr::new(self.config.bind_ip, port)).is_ok() {
-                first.get_or_insert(port);
-            } else {
-                foreign += 1;
-            }
-        }
-        self.foreign.store(foreign, Ordering::Relaxed);
-        first
-    }
-
-    fn in_use(&self) -> usize {
-        self.matches.lock().expect("matches").by_port.len() + self.foreign.load(Ordering::Relaxed)
-    }
-
-    fn reserve(&self, rule_set: String) -> Result<(u16, [u8; 8]), Refusal> {
-        // One create at a time, so that two never find the same port.
-        let _probe = self.probe.lock().expect("port probe");
-        let port = self.try_ports();
-        let port = port
-            .filter(|_| self.in_use() < self.config.matches)
-            .ok_or(Refusal::Full)?;
-        let mut matches = self.matches.lock().expect("matches");
-        let code = invite::unique(|code| matches.by_code.contains_key(code))
-            .map_err(|_| Refusal::HostDidNotStart)?;
-        matches.by_port.insert(
-            port,
-            Match {
-                rule_set,
-                code,
-                ticket: None,
-            },
-        );
-        matches.by_code.insert(code, port);
-        Ok((port, code))
-    }
-
-    fn ready(&self, port: u16, ticket: &Ticket) {
-        if let Some(host) = self.matches.lock().expect("matches").by_port.get_mut(&port) {
-            host.ticket = Some(ticket.clone());
-        }
-    }
-
-    fn release(&self, port: u16) {
-        let mut matches = self.matches.lock().expect("matches");
-        if let Some(host) = matches.by_port.remove(&port) {
-            matches.by_code.remove(&host.code);
-        }
-    }
-
     fn admit(&self, socket: &TcpStream, direct: Option<IpAddr>) -> Result<Lease<'_>, Refusal> {
         let mut pending = self.admission.lock().expect("admission");
         let total = pending.sockets.len();
-        if total >= self.config.unfinished {
-            if self.config.request_logs {
-                self.log.request(format!("request busy unfinished={total}"));
+        if total >= self.hosts.config.unfinished {
+            if self.hosts.config.request_logs {
+                self.hosts
+                    .log
+                    .request(format!("request busy unfinished={total}"));
             }
             return Err(Refusal::Busy);
         }
         let cancel = socket.try_clone().map_err(|_| Refusal::Busy)?;
         if let Some(client) = direct {
             let count = pending.by_client.entry(client).or_default();
-            if *count >= self.config.unfinished_per_ip {
+            if *count >= self.hosts.config.unfinished_per_ip {
                 return Err(Refusal::Busy);
             }
             *count += 1;
@@ -201,7 +113,7 @@ impl Service {
     }
 
     fn stop_requests(&self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.hosts.stop();
         for socket in self.admission.lock().expect("admission").sockets.values() {
             // Shutdown affects both handles and wakes a worker blocked on either
             // the head or body. The lease still owns admission until it returns.
@@ -210,11 +122,16 @@ impl Service {
     }
 
     fn trusted(&self, address: IpAddr) -> bool {
-        self.config.proxies.iter().any(|net| net.contains(address))
+        self.hosts
+            .config
+            .proxies
+            .iter()
+            .any(|net| net.contains(address))
     }
 
     fn forwarded(&self, peer: IpAddr, head: &Head) -> Result<IpAddr, Refusal> {
         let Some(value) = self
+            .hosts
             .config
             .proxy_header
             .as_ref()
@@ -230,20 +147,20 @@ impl Service {
             .ok_or(Refusal::NotUnderstood)
     }
 
-    fn create(self: &Arc<Self>, address: IpAddr, rule_set: String) -> Result<Reply, Refusal> {
-        if self.stopping() {
+    fn create(&self, address: IpAddr, rule_set: String) -> Result<Reply, Refusal> {
+        if self.hosts.stopping() {
             return Err(Refusal::Busy);
         }
-        let now = (self.clock)();
+        let now = (self.hosts.clock)();
         {
             let mut rates = self.creates.lock().expect("create rates");
-            if !rates.available(address, now, self.config.creates_per_minute) {
+            if !rates.available(address, now, self.hosts.config.creates_per_minute) {
                 return Err(Refusal::TooManyRequests);
             }
             rates.count(address, now);
         }
-        let (port, code) = self.reserve(rule_set.clone())?;
-        let ticket = launcher::launch(self, port, rule_set)?;
+        let (port, code) = self.hosts.reserve(rule_set.clone())?;
+        let ticket = launcher::launch(&self.hosts, port, rule_set)?;
         let code = std::str::from_utf8(&code).expect("ASCII invite code");
         Ok(Reply::json(
             &json!({"code": code, "ticket": ticket.to_string()}),
@@ -251,28 +168,23 @@ impl Service {
     }
 
     fn resolve(&self, address: IpAddr, request: &Resolve) -> Result<Reply, Refusal> {
-        let now = (self.clock)();
+        let now = (self.hosts.clock)();
         {
             let mut rates = self.misses.lock().expect("resolve rates");
-            if !rates.available(address, now, self.config.misses_per_minute) {
+            if !rates.available(address, now, self.hosts.config.misses_per_minute) {
                 return Err(Refusal::TooManyRequests);
             }
         }
-        let found = invite::normalize(&request.code).and_then(|code| {
-            let matches = self.matches.lock().expect("matches");
-            let host = matches.by_port.get(matches.by_code.get(&code)?)?;
-            Some((host.rule_set.clone(), host.ticket.clone()?))
-        });
-        if let Some((rule_set, ticket)) = found {
+        if let Some((rule_set, ticket)) = self.hosts.find(&request.code) {
             return if request.rule_set == rule_set {
                 Ok(Reply::json(&json!({"ticket": ticket.to_string()})))
             } else {
                 Err(Refusal::OtherBuild)
             };
         }
-        let now = (self.clock)();
+        let now = (self.hosts.clock)();
         let mut rates = self.misses.lock().expect("resolve rates");
-        if !rates.available(address, now, self.config.misses_per_minute) {
+        if !rates.available(address, now, self.hosts.config.misses_per_minute) {
             return Err(Refusal::TooManyRequests);
         }
         rates.count(address, now);
@@ -280,7 +192,7 @@ impl Service {
     }
 
     fn dispatch(
-        self: &Arc<Self>,
+        &self,
         address: IpAddr,
         head: &Head,
         request: &mut Request<'_>,
@@ -316,30 +228,25 @@ impl Service {
                 self.resolve(address, &body)
             }
             ("GET", "/health") if body.is_empty() => Ok(Reply::json(
-                &json!({"in_use": self.in_use(), "allowed": self.config.matches}),
+                &json!({"in_use": self.hosts.in_use(), "allowed": self.hosts.config.matches}),
             )),
             _ => Err(Refusal::NotUnderstood),
         }
     }
 
-    fn handle(
-        self: &Arc<Self>,
-        socket: TcpStream,
-        peer: IpAddr,
-        mut lease: Lease<'_>,
-        accepted: Duration,
-    ) {
+    fn handle(&self, socket: TcpStream, peer: IpAddr, mut lease: Lease<'_>, accepted: Duration) {
         let mut request = Request::new(
             socket,
-            &*self.clock,
+            &*self.hosts.clock,
             accepted,
-            self.config.request_wait,
-            self.config.request_bytes,
+            self.hosts.config.request_wait,
+            self.hosts.config.request_bytes,
         );
         let mut origin = None;
         let reply = request.head().and_then(|head| {
             origin = head.field("origin").and_then(|origin| {
-                self.config
+                self.hosts
+                    .config
                     .origins
                     .iter()
                     .find(|allowed| *allowed == origin)
@@ -354,9 +261,10 @@ impl Service {
             };
             self.dispatch(address, &head, &mut request, origin)
         });
-        if self.config.request_logs {
+        if self.hosts.config.request_logs {
             let unfinished = self.admission.lock().expect("admission").sockets.len();
-            self.log
+            self.hosts
+                .log
                 .request(format!("request answered unfinished={unfinished}"));
         }
         drop(
@@ -409,20 +317,17 @@ pub fn serve(
     config.validate().map_err(io::Error::other)?;
     listener.set_nonblocking(true)?;
     let (log, logs) = Log::open();
-    let service = Arc::new(Service {
-        config,
-        clock: Arc::new(clock),
-        log,
-        stop: AtomicBool::new(false),
+    let service = Service {
+        hosts: Arc::new(Directory::new(config, Arc::new(clock), log)),
         admission: Mutex::default(),
-        matches: Mutex::default(),
-        probe: Mutex::default(),
-        foreign: AtomicUsize::new(0),
         creates: Mutex::default(),
         misses: Mutex::default(),
-    });
-    service.try_ports();
-    service.log(format!("listening {}", listener.local_addr()?));
+    };
+    service.hosts.try_ports();
+    service
+        .hosts
+        .log
+        .event(format!("listening {}", listener.local_addr()?));
     let result = thread::scope(|scope| {
         let result = loop {
             if stop() {
@@ -435,7 +340,7 @@ pub fn serve(
                     if socket.set_nonblocking(false).is_err() {
                         continue;
                     }
-                    let accepted = (service.clock)();
+                    let accepted = (service.hosts.clock)();
                     let peer = peer.ip().to_canonical();
                     let direct = (!service.trusted(peer)).then(|| client(peer));
                     match service.admit(&socket, direct) {
@@ -455,15 +360,15 @@ pub fn serve(
                 Err(error) => break Err(error),
             }
         };
-        let stopping = (service.clock)();
+        let stopping = (service.hosts.clock)();
         drop(listener);
         service.stop_requests();
         (result, stopping)
     });
-    while !service.matches.lock().expect("matches").by_port.is_empty() {
+    while !service.hosts.is_empty() {
         thread::sleep(Duration::from_millis(10));
     }
-    let clock = Arc::clone(&service.clock);
+    let clock = Arc::clone(&service.hosts.clock);
     drop(service);
     let (result, stopping) = result;
     logs.finish(stopping, &*clock);

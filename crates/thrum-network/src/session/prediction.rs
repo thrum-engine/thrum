@@ -2,7 +2,10 @@ use std::collections::VecDeque;
 
 use thrum_core::sim::InputFrame;
 
-use super::{Settings, World, wire::SlotResult};
+use super::{
+    protocol::{Settings, World},
+    wire::SlotResult,
+};
 
 /// The input available to a controller rule. Axes have passed wire conversion.
 pub struct ControllerInput<'a, A> {
