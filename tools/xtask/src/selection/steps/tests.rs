@@ -67,6 +67,20 @@ fn assert_every_step(selection: &CheckSelection) {
 }
 
 #[test]
+fn check_runs_the_independent_page_contract_even_when_the_recipe_and_engine_agree() {
+    let recipe = "crates/thrum-cli/tests/fixtures/page-features.tsv";
+    let engine = "crates/thrum-engine/engine.rs";
+    let reader = "test_repo_check.py";
+    assert!(chosen(&[recipe]).suites.includes(reader));
+    assert!(chosen(&[recipe, engine]).suites.includes(reader));
+    assert!(
+        !chosen(&["crates/thrum-cli/tests/fixtures/other.tsv"])
+            .suites
+            .includes(reader)
+    );
+}
+
+#[test]
 fn quick_runs_the_guard_fixtures_when_a_guard_or_its_dependencies_change() {
     let inputs = [
         ("shape_rules.py", "test_shape_rules.py"),

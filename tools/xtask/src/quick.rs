@@ -45,7 +45,7 @@ struct Scope {
     packages: BTreeSet<String>,
     /// The packages whose examples the change can break.
     examples: BTreeSet<String>,
-    /// Script suites that consume a changed tool or a file outside the packages.
+    /// Script suites that read a changed input, including a file in a package.
     suites: suites::Selection,
     chapters: Vec<String>,
     /// A path that reaches further than a quick run looks, and why.
@@ -65,22 +65,13 @@ impl Scope {
             .filter_map(|path| cpu_tests::packages(graph, std::slice::from_ref(path)))
             .flatten()
             .collect();
-        // The script guards read xtask's parser. The tools poll test imports the
-        // CLI's page module. Keep these paths without pulling in unrelated packages.
-        let script_inputs: Vec<String> = paths
-            .iter()
-            .filter(|path| {
-                graph.owner(path).is_none_or(|owner| owner.name == "xtask")
-                    || suites::TOOLS_POLL_INPUTS.contains(&path.as_str())
-            })
-            .cloned()
-            .collect();
         Self {
             packages,
             examples: BTreeSet::new(),
-            suites: suites::select_read(root, graph, &script_inputs),
+            // The input table also owns script reads of package files.
+            suites: suites::select_read(root, graph, paths),
             // A chapter that the change takes away has no examples to compile.
-            chapters: script_inputs
+            chapters: paths
                 .iter()
                 .filter(|path| root.join(path).is_file())
                 .filter_map(|path| path.strip_prefix("book/")?.strip_suffix(".md"))
