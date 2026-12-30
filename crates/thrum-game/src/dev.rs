@@ -3,11 +3,9 @@
 pub use crate::ids::action::ActionEdit;
 pub(crate) use crate::ids::action::SeatAction;
 pub use crate::ids::value::{FieldValue, field_unknown, fields_value, variants_shape};
-pub(crate) use crate::ids::value::{
-    array, field_missing, names_match, scalar, select_field, sequence_shape, short_type,
-};
+pub(crate) use crate::ids::value::{names_match, short_type};
 
-pub(crate) use crate::observation::profile::{Instant, Profile, RuleTime};
+pub(crate) use crate::observation::profile::{Instant, Profile};
 
 pub(crate) use crate::input::linked::LinkedAction;
 pub use thrum_link::costs;

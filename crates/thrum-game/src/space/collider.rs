@@ -120,7 +120,7 @@ impl Data for Geometry {
         }
     }
 
-    fn write(&self, writer: &mut crate::__derive::DataWriter<'_, '_>) {
+    fn write(&self, writer: &mut crate::data::DataWriter<'_, '_>) {
         match self {
             Self::Circle(radius) => {
                 0_u32.write(writer);
@@ -146,8 +146,8 @@ impl Data for Geometry {
     }
 
     fn read(
-        reader: &mut crate::__derive::DataReader<'_, '_>,
-    ) -> Result<Self, crate::__derive::InvalidData> {
+        reader: &mut crate::data::DataReader<'_, '_>,
+    ) -> Result<Self, crate::data::InvalidData> {
         Ok(match u32::read(reader)? {
             0 => Self::Circle(reader.field("0")?),
             1 => Self::Rect(reader.field("0")?),
@@ -160,7 +160,7 @@ impl Data for Geometry {
                 }
                 Self::Polygon(points, count)
             }
-            _ => return Err(crate::__derive::InvalidData),
+            _ => return Err(crate::data::InvalidData),
         })
     }
 }

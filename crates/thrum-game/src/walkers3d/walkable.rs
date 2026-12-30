@@ -5,8 +5,8 @@ use std::sync::Mutex;
 use thrum_nav::Spot;
 
 use crate::{
-    __derive::{Context, Param, ParameterList, ReadContext},
     Layers, Level3d, Num, Random, Result, Vec3,
+    execution::params::{Context, Param, ParameterList, ReadContext},
     space3d::{from_point, point},
 };
 

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use crate::{
     Data, Player, Resource, SaveType, Slot,
     data::{DataReader, DataWriter, InvalidData},
+    definition::save::SlotBytes,
     player::Seated,
-    save::SlotBytes,
 };
 
 pub(crate) const MAX_PROFILE_TRANSFER: usize = 64 * 1024 * 1024;
@@ -36,7 +36,7 @@ impl Spec {
     pub(crate) fn of<T: Resource + SaveType + Default>(slot: Slot) -> Self {
         Self {
             slot,
-            limit: T::MAX_BYTES + crate::save::HEADER_BYTES,
+            limit: T::MAX_BYTES + crate::definition::save::HEADER_BYTES,
             kind: TypeId::of::<crate::PerPlayer<T>>(),
             apply: |stored, player, bytes, catalog| {
                 let (value, _) = super::restore::initial::<T>(bytes, catalog);

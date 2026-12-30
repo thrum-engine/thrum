@@ -319,7 +319,7 @@ impl AuthorityState {
     pub(crate) fn dev_resource(&self, name: &str) -> crate::Result<(&dyn Value, bool)> {
         let mut values = self
             .dev_resources()
-            .filter(|(value, _)| crate::dev::names_match(value.label(), name));
+            .filter(|(value, _)| crate::ids::value::names_match(value.label(), name));
         let found = values.next().ok_or_else(|| {
             let known = self.dev_resources().map(|(value, _)| value.label());
             crate::error::unknown_name("active resource", name, known)

@@ -1,5 +1,5 @@
 //! Match-only profile and lobby restoration.
-use crate::{Error, Result, save::SlotBytes};
+use crate::{Error, Result, definition::save::SlotBytes};
 use crate::{
     Player,
     definition::{

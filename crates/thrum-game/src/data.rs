@@ -185,7 +185,7 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
         field: &[String],
         layers: &crate::ids::layer::LayerNames,
     ) -> crate::Result<crate::ids::FieldValue> {
-        crate::dev::select_field(self.dev_read_in(layers), field)
+        crate::ids::value::select_field(self.dev_read_in(layers), field)
     }
 
     #[cfg(feature = "dev")]
@@ -197,7 +197,7 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
         content: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result {
         if !field.is_empty() {
-            return Err(crate::dev::field_missing(field));
+            return Err(crate::ids::value::field_missing(field));
         }
         *self = Self::dev_decode(value, content)?;
         Ok(())
@@ -219,7 +219,7 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     #[cfg(feature = "dev")]
     #[doc(hidden)]
     fn dev_shape() -> crate::ids::FieldValue {
-        crate::dev::short_type(crate::names::registered::<Self>()).into()
+        crate::ids::value::short_type(crate::names::registered::<Self>()).into()
     }
 
     /// Whether this value contains seats that follow the current roster.
@@ -422,7 +422,7 @@ pub trait SceneType: Data {
     /// assert!(Play::__fields().is_empty());
     /// ```
     #[doc(hidden)]
-    fn __fields() -> Vec<crate::__derive::AuthoredField> {
+    fn __fields() -> Vec<crate::ids::AuthoredField> {
         Vec::new()
     }
 }
@@ -722,7 +722,7 @@ macro_rules! profile_data {
 
             #[cfg(feature = "dev")]
             fn dev_decode(value: &crate::ids::FieldValue, _: &mut crate::ids::layer::EditNames<'_>) -> crate::Result<Self> {
-                crate::dev::scalar(&[], value).or_else(|error| {
+                crate::ids::value::scalar(&[], value).or_else(|error| {
                     value.as_str().and_then(|value| value.parse::<Self>().ok()).ok_or(error)
                 })
             }
@@ -831,7 +831,7 @@ impl<T: Data> Data for Option<T> {
         } else if field.is_empty() {
             Ok(serde_json::Value::Null)
         } else {
-            Err(crate::dev::field_missing(field))
+            Err(crate::ids::value::field_missing(field))
         }
     }
 
@@ -853,7 +853,7 @@ impl<T: Data> Data for Option<T> {
             }
         }
         self.as_mut()
-            .ok_or_else(|| crate::dev::field_missing(field))?
+            .ok_or_else(|| crate::ids::value::field_missing(field))?
             .dev_edit(field, value, content)
     }
 
@@ -944,7 +944,7 @@ impl<T: Data, const N: usize> Data for [T; N] {
             .parse::<usize>()
             .ok()
             .and_then(|index| self.get(index))
-            .ok_or_else(|| crate::dev::field_missing(field))?
+            .ok_or_else(|| crate::ids::value::field_missing(field))?
             .dev_field(rest, layers)
     }
 
@@ -963,7 +963,7 @@ impl<T: Data, const N: usize> Data for [T; N] {
             .parse::<usize>()
             .ok()
             .and_then(|index| self.get_mut(index))
-            .ok_or_else(|| crate::dev::field_missing(field))?
+            .ok_or_else(|| crate::ids::value::field_missing(field))?
             .dev_edit(rest, value, content)
     }
 
@@ -972,7 +972,7 @@ impl<T: Data, const N: usize> Data for [T; N] {
         value: &crate::ids::FieldValue,
         content: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result<Self> {
-        let values = crate::dev::array(value, N..=N)?;
+        let values = crate::ids::value::array(value, N..=N)?;
         let mut items = [const { None }; N];
         for (item, value) in items.iter_mut().zip(values) {
             *item = Some(T::dev_decode(value, content)?);
@@ -982,7 +982,7 @@ impl<T: Data, const N: usize> Data for [T; N] {
 
     #[cfg(feature = "dev")]
     fn dev_shape() -> crate::ids::FieldValue {
-        crate::dev::sequence_shape(T::dev_shape(), "length", N)
+        crate::ids::value::sequence_shape(T::dev_shape(), "length", N)
     }
 
     fn update_players(&mut self, players: impl PlayerSeats, new_tick: bool) {
@@ -1038,7 +1038,7 @@ macro_rules! tuple_data {
                 match field.split_first() {
                     None => Ok(self.dev_read_in(layers)),
                     $(Some((index, rest)) if index == stringify!($index) => self.$index.dev_field(rest,layers),)+
-                    _ => Err(crate::dev::field_missing(field)),
+                    _ => Err(crate::ids::value::field_missing(field)),
                 }
             }
 
@@ -1050,14 +1050,14 @@ macro_rules! tuple_data {
                         Ok(())
                     }
                     $(Some((index, rest)) if index == stringify!($index) => self.$index.dev_edit(rest, value, content),)+
-                    _ => Err(crate::dev::field_missing(field)),
+                    _ => Err(crate::ids::value::field_missing(field)),
                 }
             }
 
             #[cfg(feature = "dev")]
             fn dev_decode(value: &crate::ids::FieldValue, content: &mut crate::ids::layer::EditNames<'_>) -> crate::Result<Self> {
                 let count = [$(stringify!($index)),+].len();
-                let values = crate::dev::array(value, count..=count)?;
+                let values = crate::ids::value::array(value, count..=count)?;
                 Ok(($($ty::dev_decode(&values[$index], content)?,)+))
             }
 

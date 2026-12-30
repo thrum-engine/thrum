@@ -160,13 +160,13 @@ impl<T: ContentType> Data for Id<T> {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         self.key.dev_read()
     }
 
     #[cfg(feature = "dev")]
     fn dev_decode(
-        value: &crate::dev::FieldValue,
+        value: &crate::ids::FieldValue,
         content: &mut crate::ids::layer::EditNames<'_>,
     ) -> Result<Self> {
         let key = u128::dev_decode(value, content)?;
@@ -233,67 +233,6 @@ impl IdDeclaration {
     pub fn register(&'static self) {
         crate::library::register_id(self);
     }
-}
-
-/// Run a function before `main` of the program or library that holds this code.
-///
-/// ```standalone_crate
-/// extern "C" fn early() {}
-/// thrum::__at_startup!(early);
-/// ```
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __at_startup {
-    ($register:ident) => {
-        // Each section contains C-ABI startup functions with static storage.
-        #[used]
-        #[cfg_attr(
-            target_vendor = "apple",
-            unsafe(link_section = "__DATA,__mod_init_func,mod_init_funcs")
-        )]
-        #[cfg_attr(
-            any(target_os = "linux", target_os = "android", target_family = "wasm"),
-            unsafe(link_section = ".init_array")
-        )]
-        #[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
-        static REGISTER: extern "C" fn() = $register;
-    };
-}
-
-/// Declare typed record names that startup checks even in untaken rule branches.
-///
-/// ```standalone_crate
-/// use thrum::prelude::*;
-/// #[derive(Content)] struct Enemy;
-/// ids! { const BAT: Id<Enemy> = "bat"; }
-/// assert_eq!(BAT, test_id::<Enemy>("bat"));
-/// fn later(tick: Tick, enemies: Content<'_, Enemy>) {
-///     if tick.seconds() > seconds(100) {
-///         let _ = enemies.get(BAT);
-///     }
-/// }
-/// let error = Game::new("Untaken ID")
-///     .scene(|scene: &mut Scene| scene.rules(later))
-///     .test()
-///     .err()
-///     .expect("the linked ID must resolve before the first tick");
-/// assert_eq!(error.code(), "T0602");
-/// assert!(error.to_string().contains("BAT"));
-/// ```
-#[macro_export]
-macro_rules! ids {
-    ($( $(#[$attribute:meta])* $visibility:vis const $constant:ident: $ty:ty = $name:literal;)+) => {$(
-        $(#[$attribute])*
-        $visibility const $constant: $ty = {
-            static DECLARATION: $crate::__derive::IdDeclaration = <$ty>::__declare(
-                $name, concat!(module_path!(), " at ", file!(), ":", line!()), stringify!($constant),
-            );
-            extern "C" fn register() { DECLARATION.register(); }
-
-            $crate::__at_startup!(register);
-            <$ty>::__declared(&DECLARATION)
-        };
-    )+};
 }
 
 impl<T: ContentType> Id<T> {

@@ -54,14 +54,17 @@ unsafe impl Param for PlayersMut<'_> {
         state.writer()
     }
 
-    fn journal(state: &mut Self::State, _: &mut crate::__derive::Context<'_, '_>) -> crate::Result {
+    fn journal(
+        state: &mut Self::State,
+        _: &mut crate::execution::params::Context<'_, '_>,
+    ) -> crate::Result {
         state.end_loan();
         Ok(())
     }
 
     fn write(
         state: &mut Self::State,
-        context: &mut crate::__derive::Context<'_, '_>,
+        context: &mut crate::execution::params::Context<'_, '_>,
     ) -> crate::Result {
         state.commit_to(&mut context.candidate.player_edits);
         Ok(())

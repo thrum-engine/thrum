@@ -147,7 +147,7 @@ pub fn step(
 /// ```
 #[derive(Params)]
 pub struct Footing<'t> {
-    work: crate::__derive::StepWork<'t>,
+    work: crate::execution::params::StepWork<'t>,
     ground: Walkable3d<'t>,
     noises: crate::ResMut<'t, Noises3d>,
     doors: Doors<'t>,

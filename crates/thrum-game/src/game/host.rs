@@ -86,6 +86,7 @@ pub(in crate::game) mod screen;
 mod screen_events;
 mod sent;
 mod settings;
+mod startup;
 #[cfg(all(
     feature = "dev",
     thrum_ui,

@@ -5,8 +5,8 @@ impl Program {
     pub(crate) fn profile_rows(
         &self,
         scene: usize,
-        profile: &crate::dev::Profile,
-    ) -> Vec<crate::dev::RuleTime> {
+        profile: &crate::observation::profile::Profile,
+    ) -> Vec<crate::observation::profile::RuleTime> {
         let starting_scene = profile.starting_scene();
         let mut rows: Vec<_> = self
             .slots()
@@ -18,7 +18,7 @@ impl Program {
                 (starting_scene == at || scene == at).then(|| {
                     (
                         (at != starting_scene, rule.written_order),
-                        crate::dev::RuleTime {
+                        crate::observation::profile::RuleTime {
                             scene: crate::names::presented(self.plans()[at].label),
                             phase: self.profile_phase(at, phase, rule),
                             rule: crate::names::presented(rule.invoke.name),
@@ -36,8 +36,8 @@ impl Program {
     pub(crate) fn call_costs(
         &self,
         ticks: u32,
-        timed: &[crate::dev::late::Ran],
-    ) -> crate::dev::costs::Call {
+        timed: &[crate::observation::profile::Ran],
+    ) -> thrum_link::costs::Call {
         let mut rows: Vec<_> = timed
             .iter()
             .filter_map(|ran| {
@@ -45,7 +45,7 @@ impl Program {
                 let (at, phase, rule) = step.profile_rule()?;
                 Some((
                     (at, rule.written_order),
-                    crate::dev::costs::RuleCost {
+                    thrum_link::costs::RuleCost {
                         scene: crate::names::presented(self.plans()[at].label).into_owned(),
                         phase: self.profile_phase(at, phase, rule),
                         rule: crate::names::presented(rule.invoke.name).into_owned(),
@@ -56,7 +56,7 @@ impl Program {
             })
             .collect();
         rows.sort_unstable_by_key(|row| row.0);
-        crate::dev::costs::Call {
+        thrum_link::costs::Call {
             ticks,
             rules: rows.into_iter().map(|(_, row)| row).collect(),
         }
@@ -77,7 +77,7 @@ impl Program {
         scene: usize,
         phase: Option<usize>,
         rule: &Rule,
-    ) -> Option<crate::dev::FieldValue> {
+    ) -> Option<crate::ids::FieldValue> {
         let phases = &self.names().ordered()[scene].phase_values;
         if let Some(index) = phase {
             return Some(phases[index].read_fields(&self.layers));

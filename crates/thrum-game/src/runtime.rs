@@ -90,7 +90,7 @@ pub(crate) struct Authority {
     #[cfg(feature = "dev")]
     pub(crate) layers: crate::ids::layer::LayerNames,
     #[cfg(feature = "dev")]
-    pub(crate) profile: Option<crate::dev::Profile>,
+    pub(crate) profile: Option<crate::observation::profile::Profile>,
     pub(crate) state: AuthorityState,
     pub(crate) operation: Operation,
     pub(crate) program: Arc<crate::execution::program::Program>,

@@ -38,7 +38,7 @@ impl Layer {
         value: &crate::ids::FieldValue,
         edit: &mut EditNames<'_>,
     ) -> crate::Result<Self> {
-        let name: String = crate::dev::scalar(&[], value)?;
+        let name: String = crate::ids::value::scalar(&[], value)?;
         if name.starts_with("unnamed ") {
             let why = "expected the name of a layer, as `Layer::new` has it";
             return Err(crate::Error::invalid("layer", why));

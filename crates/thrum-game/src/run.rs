@@ -304,7 +304,7 @@ impl WorldRun {
         self.authority
             .profile
             .get_or_insert_with(|| {
-                let mut profile = crate::dev::Profile::new(slots);
+                let mut profile = crate::observation::profile::Profile::new(slots);
                 profile.active = false;
                 profile
             })
@@ -322,7 +322,7 @@ impl WorldRun {
         let profile = self
             .authority
             .profile
-            .get_or_insert_with(|| crate::dev::Profile::new(slots));
+            .get_or_insert_with(|| crate::observation::profile::Profile::new(slots));
         profile.active = true;
     }
 }

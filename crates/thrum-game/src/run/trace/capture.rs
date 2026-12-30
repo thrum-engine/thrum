@@ -357,7 +357,7 @@ impl RuleTrace {
 }
 
 use crate::{
-    dev::short_type,
+    ids::value::short_type,
     rule::access::{Matches, Signature},
 };
 impl Inputs {

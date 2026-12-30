@@ -162,7 +162,7 @@ pub trait SaveType: Clone + std::fmt::Debug + PartialEq + Send + Sync + 'static 
     ///     columns.len()
     /// }
     /// ```
-    fn __kept_columns(_: &mut Vec<crate::__derive::Column>) {}
+    fn __kept_columns(_: &mut Vec<crate::definition::column::Column>) {}
 
     #[doc(hidden)]
     /// The version that writes this value.

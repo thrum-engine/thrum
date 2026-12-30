@@ -343,7 +343,7 @@ impl<T: Data, const N: usize> Data for List<T, N> {
             .parse::<usize>()
             .ok()
             .and_then(|index| self.get(index))
-            .ok_or_else(|| crate::dev::field_missing(field))?
+            .ok_or_else(|| crate::ids::value::field_missing(field))?
             .dev_field(rest, layers)
     }
 
@@ -363,7 +363,7 @@ impl<T: Data, const N: usize> Data for List<T, N> {
             .ok()
             .and_then(|index| self.items.get_mut(index))
             .and_then(Option::as_mut)
-            .ok_or_else(|| crate::dev::field_missing(field))?
+            .ok_or_else(|| crate::ids::value::field_missing(field))?
             .dev_edit(rest, value, content)
     }
 
@@ -373,7 +373,7 @@ impl<T: Data, const N: usize> Data for List<T, N> {
         content: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result<Self> {
         let mut list = Self::new();
-        for value in crate::dev::array(value, 0..=N)? {
+        for value in crate::ids::value::array(value, 0..=N)? {
             list.push(T::dev_decode(value, content)?);
         }
         Ok(list)
@@ -381,7 +381,7 @@ impl<T: Data, const N: usize> Data for List<T, N> {
 
     #[cfg(feature = "dev")]
     fn dev_shape() -> crate::ids::FieldValue {
-        crate::dev::sequence_shape(T::dev_shape(), "most", N)
+        crate::ids::value::sequence_shape(T::dev_shape(), "most", N)
     }
 
     fn update_players(&mut self, players: impl crate::data::PlayerSeats, new_tick: bool) {

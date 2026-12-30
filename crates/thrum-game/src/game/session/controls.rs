@@ -25,7 +25,7 @@ pub(in crate::game) struct InputQueue {
     pub(in crate::game) sampler: Sampler,
     pub(in crate::game) input_scene: Option<u64>,
     /// The pads a test or a tool plugged in, beside those of the machine.
-    pub(in crate::game) pretended: Vec<(crate::PadId, crate::__derive::PadReading)>,
+    pub(in crate::game) pretended: Vec<(crate::PadId, crate::input::pad::PadReading)>,
     pub(in crate::game) pads_made: u64,
 }
 

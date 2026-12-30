@@ -4,7 +4,7 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use crate::{__derive::ScreenActions, Action, Button, Result, ids::location::Made};
+use crate::{Action, Button, Result, ids::location::Made, input::device::ScreenActions};
 
 use super::input::{DeviceInput, ScreenInput};
 

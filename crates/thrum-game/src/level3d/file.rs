@@ -12,8 +12,9 @@ use thrum_scenery::{Kind, Level, Thing, Value, Wish};
 
 use super::{Feel, Solid};
 use crate::{
-    __derive::{ContentField, WritableComponent},
     Collider3d, Data, Light3d, Mark, Model, ModelAsset, Prefab, Result, SolidLayer, Transform3d,
+    content::ContentField,
+    data::WritableComponent,
     data::{DataWriter, schema_id},
     ids::location::Made,
     prefab::{self, FieldTweak, Prepared},

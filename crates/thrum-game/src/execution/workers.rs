@@ -3,8 +3,8 @@
 use thrum_core::sim::Executor;
 
 use crate::{
-    __derive::{Param, ParameterList, ReadContext, ReadOnly},
     Result,
+    execution::params::{Param, ParameterList, ReadContext, ReadOnly},
 };
 
 /// The workers of a tick, as a step of the engine takes them.

@@ -681,7 +681,7 @@ fn write_attached(
 #[doc(hidden)]
 #[derive(crate::Params)]
 pub struct Around<'w> {
-    work: crate::__derive::StepWork<'w>,
+    work: crate::execution::params::StepWork<'w>,
     level: Level2d<'w>,
     family: Family<'w>,
 }

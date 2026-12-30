@@ -155,7 +155,7 @@ impl<N: Data> Data for Prefab<N> {
         value: &crate::ids::FieldValue,
         content: &mut crate::ids::layer::EditNames<'_>,
     ) -> Result<Self> {
-        let name: String = crate::dev::scalar(&[], value)?;
+        let name: String = crate::ids::value::scalar(&[], value)?;
         content
             .prefabs
             .named(&name)
@@ -230,42 +230,6 @@ impl Declaration {
     pub fn __register(&'static self) {
         crate::library::register_prefab(self);
     }
-}
-
-/// Declare the typed names a game defines before play.
-///
-/// ```standalone_crate
-/// use thrum::prelude::*;
-/// prefabs! { const BIRD: Prefab = "bird"; }
-/// let mut game = Game::new("Birds").prefab(BIRD, ()).scene(|_: &mut Scene| {}).test().unwrap();
-/// let bird = game.spawn(BIRD.at(2, 3)).unwrap();
-/// assert!(game.alive(bird));
-/// ```
-#[macro_export]
-macro_rules! prefabs {
-    ($($visibility:vis const $constant:ident: $ty:ty = $name:literal;)+) => {$(
-        $visibility const $constant: $ty = {
-            static DECLARATION: $crate::__derive::Declaration = $crate::__derive::Declaration::new(
-                $name,
-                concat!(module_path!(), " at ", file!(), ":", line!()),
-                stringify!($constant),
-                <$ty>::__requirement(),
-            )
-            .with_requirement_name(<$ty>::__requirement_name());
-            extern "C" fn register() {
-                DECLARATION.__register();
-            }
-
-            // SAFETY: Each section expects a pointer to a C-ABI startup
-            // function. The pointer and declaration both have static storage.
-            #[used]
-            #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__mod_init_func,mod_init_funcs"))]
-            #[cfg_attr(any(target_os = "linux", target_os = "android", target_family = "wasm"), unsafe(link_section = ".init_array"))]
-            #[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
-            static REGISTER: extern "C" fn() = register;
-            <$ty>::__declared(&DECLARATION)
-        };
-    )+};
 }
 
 impl<N: Data> Prefab<N> {

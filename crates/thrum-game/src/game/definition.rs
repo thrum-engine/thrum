@@ -20,7 +20,7 @@ use thrum_core::sim::TickGame;
 pub(super) struct WorldPlan<G: TickGame, P, C> {
     pub(super) program: Arc<P>,
     pub(super) blueprint: thrum_core::sim::RuntimeBlueprint<G>,
-    pub(super) defaults: crate::runtime::Resources,
+    pub(super) defaults: crate::definition::resources::Resources,
     pub(super) persisted: Arc<[progress::Persisted]>,
     pub(super) capacity: usize,
     pub(super) captures: Vec<C>,
@@ -114,7 +114,7 @@ impl<G: TickGame, F, P, C> GameDefinition<G, F, P, C> {
         &self.world.blueprint
     }
 
-    pub(super) fn defaults(&self) -> crate::runtime::Resources {
+    pub(super) fn defaults(&self) -> crate::definition::resources::Resources {
         self.world.defaults.clone()
     }
 

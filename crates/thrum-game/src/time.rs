@@ -174,7 +174,7 @@ impl Data for Seconds {
         value: &crate::ids::FieldValue,
         _: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result<Self> {
-        let seconds = crate::dev::scalar::<f64>(&[], value)?;
+        let seconds = crate::ids::value::scalar::<f64>(&[], value)?;
         if !seconds.is_finite()
             || !(0.0..=(u64::MAX as f64 / NANOS_PER_SECOND as f64)).contains(&seconds)
         {
@@ -189,12 +189,12 @@ impl Data for Seconds {
     fn same_encoding(&self, other: &Self) -> bool {
         self == other
     }
-    fn write(&self, writer: &mut crate::__derive::DataWriter<'_, '_>) {
+    fn write(&self, writer: &mut crate::data::DataWriter<'_, '_>) {
         self.0.write(writer);
     }
     fn read(
-        reader: &mut crate::__derive::DataReader<'_, '_>,
-    ) -> Result<Self, crate::__derive::InvalidData> {
+        reader: &mut crate::data::DataReader<'_, '_>,
+    ) -> Result<Self, crate::data::InvalidData> {
         u64::read(reader).map(Self)
     }
 }
@@ -327,7 +327,7 @@ struct Window {
 }
 
 impl Window {
-    fn write_fields(&self, writer: &mut crate::__derive::DataWriter<'_, '_>) {
+    fn write_fields(&self, writer: &mut crate::data::DataWriter<'_, '_>) {
         if let Some(tick) = writer.save_tick {
             let duration = self.end.0.wrapping_sub(self.start.0);
             let left = self.end.0.saturating_sub(tick.number).min(duration);
@@ -340,13 +340,13 @@ impl Window {
     }
 
     fn read_fields(
-        reader: &mut crate::__derive::DataReader<'_, '_>,
-    ) -> Result<Self, crate::__derive::InvalidData> {
+        reader: &mut crate::data::DataReader<'_, '_>,
+    ) -> Result<Self, crate::data::InvalidData> {
         if let Some(tick) = reader.2 {
             let duration = Seconds::read(reader)?.ticks(tick.rate);
             let left = Seconds::read(reader)?.ticks(tick.rate);
             if left > duration {
-                return Err(crate::__derive::InvalidData);
+                return Err(crate::data::InvalidData);
             }
             Ok(Self {
                 start: TickNumber(tick.number.wrapping_sub(duration - left)),

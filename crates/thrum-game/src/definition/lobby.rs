@@ -3,8 +3,8 @@ use super::restore::{Decoder, RestoredValue};
 use crate::{
     Data, Resource, Result, SaveType, Tick, TickNumber,
     data::{DataReader, DataWriter, InvalidData, value::DecodeValue},
+    definition::save::SlotBytes,
     names::registered,
-    save::SlotBytes,
 };
 use std::{any::TypeId, sync::Arc};
 // Lobby-local and never copied per picture. Leaving the scene releases the
@@ -15,7 +15,7 @@ pub(crate) struct LobbyCheckpoint {
     schema: u128,
 }
 
-const MAX: usize = 64 * 1024 + crate::save::HEADER_BYTES;
+const MAX: usize = 64 * 1024 + crate::definition::save::HEADER_BYTES;
 
 impl Data for LobbyCheckpoint {
     const SCHEMA: &'static str = "thrum::__internal::lobby::LobbyCheckpoint";

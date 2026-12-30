@@ -762,14 +762,13 @@ impl<T: Data + Default> Resource for PerPlayer<T> {}
 
 impl<T: Data + Default> Data for PerPlayer<T> {
     const SCHEMA: &'static str = "thrum::PerPlayer";
-    const SCHEMA_ID: u128 = crate::__derive::schema_id(Self::SCHEMA, &[T::SCHEMA_ID, 2]);
+    const SCHEMA_ID: u128 = crate::ids::schema_id(Self::SCHEMA, &[T::SCHEMA_ID, 2]);
     const SPATIAL: bool = T::SPATIAL;
     const TRACKS_PLAYERS: bool = true;
-    const FORMER_SCHEMA_ID: u128 =
-        crate::__derive::schema_id(Self::SCHEMA, &[T::FORMER_SCHEMA_ID, 2]);
-    const SAVED_ID: u128 = crate::__derive::schema_id(Self::SCHEMA, &[T::SAVED_ID, 2]);
+    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::SCHEMA, &[T::FORMER_SCHEMA_ID, 2]);
+    const SAVED_ID: u128 = crate::ids::schema_id(Self::SCHEMA, &[T::SAVED_ID, 2]);
     const SAVED_WITH_CONTENT_PATHS: u128 =
-        crate::__derive::schema_id(Self::SCHEMA, &[T::SAVED_WITH_CONTENT_PATHS, 2]);
+        crate::ids::schema_id(Self::SCHEMA, &[T::SAVED_WITH_CONTENT_PATHS, 2]);
 
     fn __spatial_content(path: &mut Vec<std::any::TypeId>) -> bool {
         T::__spatial_content(path)
@@ -786,7 +785,7 @@ impl<T: Data + Default> Data for PerPlayer<T> {
                 .all(|(left, right)| left.same_encoding(right))
     }
 
-    fn write(&self, writer: &mut crate::__derive::DataWriter<'_, '_>) {
+    fn write(&self, writer: &mut crate::data::DataWriter<'_, '_>) {
         let (first, further) = self.seats.split_at(FIRST_SEATS);
         for (player, _) in first {
             player.write(writer);
@@ -809,9 +808,9 @@ impl<T: Data + Default> Data for PerPlayer<T> {
     }
 
     fn read(
-        reader: &mut crate::__derive::DataReader<'_, '_>,
-    ) -> Result<Self, crate::__derive::InvalidData> {
-        use crate::__derive::InvalidData;
+        reader: &mut crate::data::DataReader<'_, '_>,
+    ) -> Result<Self, crate::data::InvalidData> {
+        use crate::data::InvalidData;
 
         let mut players = [None; FIRST_SEATS];
         for player in &mut players {
@@ -888,19 +887,19 @@ impl<T: Data + Default> Data for PerPlayer<T> {
                 .parse::<usize>()
                 .ok()
                 .and_then(|index| self.departed.values().get(index))
-                .ok_or_else(|| crate::dev::field_missing(field))?;
+                .ok_or_else(|| crate::ids::value::field_missing(field))?;
             (*player, value, path)
         } else {
             let player = self
                 .dev_player(seat)
-                .ok_or_else(|| crate::dev::field_missing(field))?;
+                .ok_or_else(|| crate::ids::value::field_missing(field))?;
             (player, &self[player], rest)
         };
         match rest.split_first() {
             None => Ok(player_value(player, value, layers)),
             Some((name, path)) if name == "value" => value.dev_field(path, layers),
             Some((name, path)) if name == "player" => player.dev_field(path, layers),
-            _ => Err(crate::dev::field_missing(field)),
+            _ => Err(crate::ids::value::field_missing(field)),
         }
     }
 
@@ -917,13 +916,16 @@ impl<T: Data + Default> Data for PerPlayer<T> {
         {
             return self[player].dev_edit(path, value, content);
         }
-        Err(crate::dev::field_missing(field))
+        Err(crate::ids::value::field_missing(field))
     }
 
     #[cfg(feature = "dev")]
     fn dev_shape() -> crate::ids::FieldValue {
-        let row = || crate::dev::fields_value([("value", T::dev_shape())]);
-        crate::dev::fields_value([("<seat>", row()), ("departed", serde_json::json!([row()]))])
+        let row = || crate::ids::value::fields_value([("value", T::dev_shape())]);
+        crate::ids::value::fields_value([
+            ("<seat>", row()),
+            ("departed", serde_json::json!([row()])),
+        ])
     }
 
     fn __players_current(&self, players: impl crate::data::PlayerSeats, new_tick: bool) -> bool {
@@ -966,7 +968,7 @@ fn player_value<T: Data>(
     value: &T,
     layers: &crate::ids::layer::LayerNames,
 ) -> crate::ids::FieldValue {
-    crate::dev::fields_value([
+    crate::ids::value::fields_value([
         ("player", player.dev_read_in(layers)),
         ("value", value.dev_read_in(layers)),
     ])

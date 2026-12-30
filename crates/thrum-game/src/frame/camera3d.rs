@@ -590,7 +590,7 @@ impl Camera3d {
     /// let _camera = Camera3d::eyes_of_my_character().look(Walk::LOOK);
     /// ```
     #[must_use]
-    pub fn look<A: crate::__derive::ScreenActions, T: crate::__derive::Look>(
+    pub fn look<A: crate::input::device::ScreenActions, T: crate::input::device::Look>(
         mut self,
         action: crate::Action<A, T>,
     ) -> Self {

@@ -1,8 +1,8 @@
 //! What a game registered for its saves. No storage or running session is needed to decode one.
 use crate::{
     Error, Loaded, Resource, Result, SaveType, Slot,
+    definition::save::SlotBytes,
     names::{registered, type_name},
-    save::SlotBytes,
 };
 use std::{
     any::{Any, TypeId},
@@ -69,7 +69,7 @@ impl Decoder {
             name: registered::<T>(),
             #[cfg(feature = "multiplayer")]
             layout: T::LAYOUT,
-            max: T::MAX_BYTES + crate::save::HEADER_BYTES,
+            max: T::MAX_BYTES + crate::definition::save::HEADER_BYTES,
             read: |bytes, content, prefabs, tick| match bytes.read_at::<T>(
                 content,
                 Some(prefabs),

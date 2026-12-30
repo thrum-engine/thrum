@@ -30,33 +30,6 @@ impl SceneryCatalog {
     }
 }
 
-/// Carry the bytes of `src/art.world` in the program. The generated asset catalog says this.
-///
-/// ```standalone_crate
-/// thrum::__scenery!(&thrum::__derive::NO_SCENERY);
-/// ```
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __scenery {
-    ($bytes:expr) => {
-        static __THRUM_SCENERY: $crate::__derive::ScenerySource =
-            $crate::__derive::ScenerySource::new(|| {
-                let bytes: &'static [u8] = $bytes;
-                bytes.into()
-            });
-        const _: () = {
-            #[cfg_attr(
-                                target_family = "wasm",
-                                unsafe(export_name = concat!("thrum scenery of ", module_path!()))
-                            )]
-            extern "C" fn register() {
-                $crate::__derive::carry_scenery(&__THRUM_SCENERY);
-            }
-            $crate::__at_startup!(register);
-        };
-    };
-}
-
 /// A file of no models, for an example.
 ///
 /// ```

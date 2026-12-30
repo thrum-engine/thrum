@@ -1,7 +1,7 @@
 //! Pictures in the interface: on their own, in the cells of a hotbar or an inventory, and in tiles
 //! that are pressed as one.
 
-use crate::{__derive::ScreenActions, Action, Angle, Button, Color, Device, SpriteAsset};
+use crate::{Action, Angle, Button, Color, Device, SpriteAsset, input::device::ScreenActions};
 
 use super::{
     ButtonView, Control, Element, Glyph, Handle, Kind, Nest, Prompt, Ui, Works,

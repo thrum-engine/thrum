@@ -79,7 +79,7 @@ impl<T: Data> Data for Seated<T> {
     }
 
     #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::dev::FieldValue {
+    fn dev_read(&self) -> crate::ids::FieldValue {
         serde_json::Value::Array(self.written().iter().map(Data::dev_read).collect())
     }
 }

@@ -674,7 +674,7 @@ impl Projection {
         let mut requirements: Vec<_> = columns
             .iter()
             .map(|(form, column, wanted)| {
-                let name = crate::dev::short_type(column.name);
+                let name = crate::ids::value::short_type(column.name);
                 let text = if form.starts_with('&') {
                     format!("{form}{name}")
                 } else {

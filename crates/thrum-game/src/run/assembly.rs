@@ -2,8 +2,8 @@
 use crate::{
     Error, Result,
     definition::restore::{Decoder, Decoders},
+    definition::save::SlotBytes,
     input::orders::RestorePiece as Piece,
-    save::SlotBytes,
 };
 use std::sync::Arc;
 pub(crate) const PIECE_BYTES: usize = 512;

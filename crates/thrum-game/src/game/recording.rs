@@ -122,7 +122,7 @@ pub(super) struct RecordedRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) start: Option<Start>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) image: Option<super::reload::ReloadImage>,
+    pub(super) image: Option<super::session::handoff::ReloadImage>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) ended_at_reload: bool,
     /// Where each action sits in the recorded frames, so that rules which declare others can still
@@ -178,14 +178,15 @@ impl RecordedRun {
     /// A kept moment and a sent play carry the same facts about their first tick.
     fn handoff(
         &self,
-        entry_image: Option<&super::reload::ReloadImage>,
+        entry_image: Option<&super::session::handoff::ReloadImage>,
         restart: Option<&restart::Restart>,
         seconds: f64,
-    ) -> Option<super::reload::ReloadHandoff> {
+    ) -> Option<super::session::handoff::ReloadHandoff> {
         let image = self.image.as_ref().or(entry_image)?;
         let restart = restart.or(self.restart.as_ref());
-        let origin = super::reload::RecordingOrigin::new(self.initial_digest, self.moved.clone());
-        Some(super::reload::ReloadHandoff::at(
+        let origin =
+            super::session::handoff::RecordingOrigin::new(self.initial_digest, self.moved.clone());
+        Some(super::session::handoff::ReloadHandoff::at(
             image.clone(),
             restart.cloned(),
             seconds,
@@ -796,7 +797,7 @@ impl Recording {
     /// The handoff is malformed, or the recording does not hold its tick and world.
     #[doc(hidden)]
     pub fn __starting_from(self, handoff_json: &str) -> Result<Self> {
-        let handoff: super::reload::ReloadHandoff = serde_json::from_str(handoff_json)
+        let handoff: super::session::handoff::ReloadHandoff = serde_json::from_str(handoff_json)
             .map_err(|error| Error::invalid("start state", error.to_string()))?;
         let tick = handoff.image.tick;
         let initial_digest = self

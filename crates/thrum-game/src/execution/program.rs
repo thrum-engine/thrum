@@ -48,7 +48,7 @@ pub(crate) enum Step {
     SelectPhase,
     EnterPhase(usize, usize, Rule),
     Length(usize, usize, Duration),
-    Deal(usize, crate::__derive::Deal),
+    Deal(usize, crate::execution::Deal),
     FinishRules,
 }
 

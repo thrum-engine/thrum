@@ -7,9 +7,8 @@ use serde_json::{Map, Value as Json};
 use thrum_controls::{ControlError, Controls, Kind, Spec, Value};
 
 use crate::{
-    Error, Num, Resource, Result,
+    Error, Num, Resource, Result, data::value::ValueRef, definition::resources::Resources,
     names::type_name,
-    runtime::{Resources, ValueRef},
 };
 
 #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]

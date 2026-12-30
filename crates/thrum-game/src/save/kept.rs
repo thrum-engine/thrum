@@ -199,7 +199,7 @@ impl<N: Data + Fields> Kept<N> {
     /// ```
     /// assert_ne!(thrum::Kept::<thrum::Transform2d>::__LAYOUT, 0);
     /// ```
-    pub const __LAYOUT: u128 = crate::__derive::schema_id("thrum::Kept v1", &[N::SAVED_ID]);
+    pub const __LAYOUT: u128 = crate::ids::schema_id("thrum::Kept v1", &[N::SAVED_ID]);
 
     #[doc(hidden)]
     /// The kept layout from saves that still included content modules.
@@ -207,7 +207,7 @@ impl<N: Data + Fields> Kept<N> {
     /// assert_ne!(thrum::Kept::<thrum::Transform2d>::__LAYOUT_WITH_CONTENT_PATHS, 0);
     /// ```
     pub const __LAYOUT_WITH_CONTENT_PATHS: u128 =
-        crate::__derive::schema_id("thrum::Kept v1", &[N::SAVED_WITH_CONTENT_PATHS]);
+        crate::ids::schema_id("thrum::Kept v1", &[N::SAVED_WITH_CONTENT_PATHS]);
 
     #[doc(hidden)]
     /// The layout written before a save's identity left out how its fields are declared.
@@ -215,7 +215,7 @@ impl<N: Data + Fields> Kept<N> {
     /// assert_ne!(thrum::Kept::<thrum::Transform2d>::__FORMER_LAYOUT, 0);
     /// ```
     pub const __FORMER_LAYOUT: u128 =
-        crate::__derive::schema_id("thrum::Kept v1", &[N::FORMER_SCHEMA_ID]);
+        crate::ids::schema_id("thrum::Kept v1", &[N::FORMER_SCHEMA_ID]);
 
     #[doc(hidden)]
     /// Collect the component columns read during capture.

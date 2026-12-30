@@ -457,7 +457,7 @@ impl Data for Num {
         value: &crate::ids::FieldValue,
         _: &mut crate::ids::layer::EditNames<'_>,
     ) -> crate::Result<Self> {
-        let number = crate::dev::scalar::<f32>(&[], value)?;
+        let number = crate::ids::value::scalar::<f32>(&[], value)?;
         if !number.is_finite() {
             return Err(crate::Error::invalid("Num", "expected a finite number"));
         }

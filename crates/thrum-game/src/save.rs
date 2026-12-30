@@ -16,7 +16,9 @@ pub(crate) mod tests;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::Error;
 use crate::Result;
-pub(crate) use crate::definition::save::{HEADER_BYTES, SlotBytes};
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub(crate) use crate::definition::save::HEADER_BYTES;
+pub(crate) use crate::definition::save::SlotBytes;
 pub use crate::definition::save::{
     Loaded, SaveCheck, SaveHeader, SaveStatus, SaveType, Slot, read_save_data, read_saved,
 };

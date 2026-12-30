@@ -38,7 +38,7 @@ pub(crate) struct Plan {
     /// The scene says what its players are, so it is no menu.
     pub(crate) players: bool,
     pub(crate) accepts: std::collections::BTreeMap<TypeId, &'static str>,
-    pub(crate) deals: Vec<crate::__derive::Deal>,
+    pub(crate) deals: Vec<crate::execution::Deal>,
     pub(crate) ground: Option<crate::Ground>,
 }
 

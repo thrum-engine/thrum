@@ -458,7 +458,9 @@ impl Program {
         }
         call.marked_reader = rule.even_when_paused;
         #[cfg(feature = "dev")]
-        let start = call.profile.map(crate::dev::Profile::clock);
+        let start = call
+            .profile
+            .map(crate::observation::profile::Profile::clock);
         #[cfg(feature = "dev")]
         let born = call.candidate.spawned_entities.len();
         let result = self.invoke(&rule.invoke, stage, call);
@@ -1422,7 +1424,7 @@ struct Call<'a, 'w, 'e> {
     marked_reader: bool,
     controlling: bool,
     #[cfg(feature = "dev")]
-    profile: Option<&'a crate::dev::Profile>,
+    profile: Option<&'a crate::observation::profile::Profile>,
     player: Option<(crate::Player, Option<crate::Entity>)>,
 }
 

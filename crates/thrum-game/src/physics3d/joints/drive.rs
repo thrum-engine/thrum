@@ -19,7 +19,7 @@ use crate::{
 #[doc(hidden)]
 #[derive(crate::Params)]
 pub struct Joints<'t> {
-    pub(in super::super) work: crate::__derive::StepWork<'t>,
+    pub(in super::super) work: crate::execution::params::StepWork<'t>,
     hinges: Query<'t, (Entity, &'t mut Hinge3d)>,
     slides: Query<'t, (Entity, &'t mut Slide3d)>,
     balls: Query<'t, (Entity, &'t mut Ball3d)>,

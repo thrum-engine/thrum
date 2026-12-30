@@ -17,14 +17,14 @@ pub(super) enum Entry {
     },
     Fresh,
     Resume(Restart),
-    Reload(Box<super::reload::ReloadHandoff>),
+    Reload(Box<super::session::handoff::ReloadHandoff>),
     Replay {
         epoch: crate::ids::Epoch,
         start: Restart,
         restore_counts: bool,
         headless: bool,
     },
-    ReplayImage(super::reload::ReloadImage),
+    ReplayImage(super::session::handoff::ReloadImage),
 }
 
 impl Entry {

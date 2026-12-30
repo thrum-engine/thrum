@@ -24,7 +24,10 @@ unsafe impl<T: ContentType> Param for Content<'_, T> {
     fn item<'t>(state: &'t mut Self::State, _: &ReadContext<'_>) -> Self::Item<'t> {
         state.as_deref().expect("prepared content catalog").read()
     }
-    fn journal(state: &mut Self::State, _: &mut crate::__derive::Context<'_, '_>) -> Result {
+    fn journal(
+        state: &mut Self::State,
+        _: &mut crate::execution::params::Context<'_, '_>,
+    ) -> Result {
         *state = None;
         Ok(())
     }

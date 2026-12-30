@@ -70,7 +70,7 @@ impl Data for Rot3 {
         }
         let angle = |name: &str| match fields.get(name) {
             None => Ok(0.0),
-            Some(value) => crate::dev::scalar::<f32>(&[], value).map(f32::to_radians),
+            Some(value) => crate::ids::value::scalar::<f32>(&[], value).map(f32::to_radians),
         };
         Ok(Self::turned([
             angle("tip")?,
