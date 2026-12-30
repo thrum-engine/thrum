@@ -283,7 +283,7 @@ pub struct PublicationPage {
     source_endpoint: Option<(SnapshotId, TimelineId)>,
     parallel_columns: usize,
     #[cfg(debug_assertions)]
-    columns_resolved: std::sync::atomic::AtomicUsize,
+    columns_resolved: std::sync::atomic::AtomicU64,
 }
 
 /// Capture inputs are engine-owned dirty unions and final-tick undo data.
@@ -409,7 +409,7 @@ impl PublicationPage {
             source_endpoint: None,
             parallel_columns: 0,
             #[cfg(debug_assertions)]
-            columns_resolved: std::sync::atomic::AtomicUsize::new(0),
+            columns_resolved: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -472,8 +472,11 @@ impl PublicationPage {
     /// Diagnostic work since this page was captured, across all of its readers.
     #[cfg(debug_assertions)]
     pub fn columns_resolved(&self) -> usize {
-        self.columns_resolved
-            .load(std::sync::atomic::Ordering::Relaxed)
+        usize::try_from(
+            self.columns_resolved
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+        .unwrap_or(usize::MAX)
     }
 
     /// Bind an inert, typed address for a scoped read-only projection.

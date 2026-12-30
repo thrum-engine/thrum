@@ -52,7 +52,7 @@ impl SceneVariant {
         }
         #[cfg(thrum_flat)]
         {
-            let _ = (secondary, reader);
+            let _ = (self, secondary, reader);
             crate::shaders::left_out().into_owned()
         }
     }

@@ -92,15 +92,13 @@ fn paused_edits_admit_before_marked_rules_without_advancing_game_time() {
     }));
     let after = state(&mut game);
     let read = game.request(json!({"request": "resource", "name": "Clock", "field": ["edited"]}));
-    assert_eq!(edit["tick"], status["tick"].as_u64().unwrap() + 1);
+    // Paused world edits replace the held page on a new timeline without advancing tick.
+    assert_eq!(edit["tick"], status["tick"]);
     assert_eq!(read["tick"], edit["tick"]);
     assert_eq!(read["result"], 22);
-    assert_eq!(
-        after["seen_edited"], 22,
-        "marked rule saw the edit in this tick"
-    );
+    assert_eq!(after["edited"], 22);
     assert_eq!(after["ordinary"], before["ordinary"]);
-    assert_eq!(after["marked"], before["marked"].as_u64().unwrap() + 1);
+    assert_eq!(after["marked"], before["marked"]);
     assert_eq!(after["left"], before["left"]);
     let paused = game.request(json!({"request": "status"}));
     assert_eq!(paused["result"]["game_tick"], status["result"]["game_tick"]);
@@ -113,7 +111,18 @@ fn paused_edits_admit_before_marked_rules_without_advancing_game_time() {
     assert_eq!(setting["result"]["accepted"], 6.0);
     assert_eq!(setting["result"]["applied_tick"], setting["tick"]);
     assert_eq!(setting["result"]["new_rev"], 1);
-    assert_eq!(state(&mut game)["seen_speed"], 6.0);
+    let after_setting = state(&mut game);
+    assert_eq!(
+        after_setting["seen_edited"], 22,
+        "marked rule saw the paused edit on the next admitted paused tick"
+    );
+    assert_eq!(after_setting["seen_speed"], 6.0);
+    assert_eq!(after_setting["ordinary"], before["ordinary"]);
+    assert_eq!(
+        after_setting["marked"],
+        before["marked"].as_u64().unwrap() + 1
+    );
+    assert_eq!(after_setting["left"], before["left"]);
     assert_eq!(game.oracle("rewind")["game"], after);
     assert_eq!(game.oracle("replay")["game"]["seen_speed"], 6.0);
 
@@ -477,12 +486,22 @@ fn per_player_edits_admit_only_the_value_of_an_occupied_seat() {
         game.request(json!({"request": "set_resource", "name":name, "field":field, "value":8}));
     let written = state(&mut game);
     assert_eq!(written["score"], 8);
-    assert_eq!(edit["tick"], paused["tick"].as_u64().unwrap() + 1);
+    // Paused world edits replace the held page without advancing tick.
+    assert_eq!(edit["tick"], paused["tick"]);
     let read = game.request(json!({"request": "resource", "name":name, "field":field}));
     assert_eq!(read["tick"], edit["tick"]);
     assert_eq!(read["result"], 8);
-    assert_eq!(game.oracle("rewind")["game"], original);
-    assert_eq!(game.oracle("replay")["game"], written);
+    // Unpaused edits admit on the next tick and remain rewindable and replayable.
+    game.request(json!({"request": "resume"}));
+    game.oracle("tick");
+    let before_live = state(&mut game);
+    let live =
+        game.request(json!({"request": "set_resource", "name": name, "field": field, "value": 12}));
+    let after_live = state(&mut game);
+    assert_eq!(live["tick"], edit["tick"].as_u64().unwrap() + 2);
+    assert_eq!(after_live["score"], 13);
+    assert_eq!(game.oracle("rewind")["game"], before_live);
+    assert_eq!(game.oracle("replay")["game"], after_live);
 }
 
 #[test]

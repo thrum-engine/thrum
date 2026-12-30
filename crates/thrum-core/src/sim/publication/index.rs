@@ -118,7 +118,7 @@ impl PublicationPage {
             source_endpoint: self.source_endpoint,
             parallel_columns: self.parallel_columns,
             #[cfg(debug_assertions)]
-            columns_resolved: std::sync::atomic::AtomicUsize::new(0),
+            columns_resolved: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }

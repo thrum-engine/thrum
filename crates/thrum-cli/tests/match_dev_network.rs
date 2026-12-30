@@ -169,18 +169,51 @@ fn mcp_network_tool_sets_and_reads_conditions_and_figures() {
             drop(socket.set_nonblocking(false));
             drop(socket.set_read_timeout(Some(Duration::from_secs(1))));
             let mut reader = BufReader::new(&mut socket);
+            let mut request_line = String::new();
+            if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+                continue;
+            }
             let mut header = String::new();
             let mut length = 0usize;
+            let mut client = None;
+            let mut auth = None;
             while reader.read_line(&mut header).is_ok_and(|n| n > 0) {
                 if header == "\r\n" {
                     break;
                 }
-                if let Some((k, v)) = header.split_once(':')
-                    && k.eq_ignore_ascii_case("content-length")
-                {
-                    length = v.trim().parse().unwrap_or(0);
+                if let Some((k, v)) = header.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        length = v.trim().parse().unwrap_or(0);
+                    } else if k.eq_ignore_ascii_case("x-thrum-client") {
+                        client = Some(v.trim().to_owned());
+                    } else if k.eq_ignore_ascii_case("authorization") {
+                        auth = Some(v.trim().to_owned());
+                    }
                 }
                 header.clear();
+            }
+            let token = "Bearer 0123456789abcdef0123456789abcdef";
+            if request_line.starts_with("GET /__thrum/launch ") {
+                if client.as_deref() == Some("mcp") {
+                    drop(write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{token}",
+                        token.len()
+                    ));
+                } else {
+                    drop(write!(
+                        socket,
+                        "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    ));
+                }
+                continue;
+            }
+            if auth.as_deref() != Some(token) {
+                drop(write!(
+                    socket,
+                    "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                ));
+                continue;
             }
             let mut body = vec![0u8; length];
             if reader.read_exact(&mut body).is_err() {
@@ -208,7 +241,7 @@ fn mcp_network_tool_sets_and_reads_conditions_and_figures() {
     let fixture = Command::new(fixture_exe)
         .args([
             "--exact",
-            "game::multiplayer::tests::dev_network::real_loopback_match_for_mcp_network_tool",
+            "game::host::matches::tests::dev_network::real_loopback_match_for_mcp_network_tool",
             "--nocapture",
         ])
         .env("THRUM_WP31_DEV_ADDR", dev_addr.to_string())
