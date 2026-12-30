@@ -248,13 +248,13 @@ impl Sample {
         (self.schema == LOBBY_READY).then(|| self.bytes.as_slice() == [1])
     }
 
-    pub(crate) fn lobby_setup(setup: &dyn crate::data::value::Value) -> Option<Self> {
+    pub(crate) fn lobby_setup(setup: &crate::data::value::ValueRef) -> Option<Self> {
         let mut bytes = thrum_core::profile::StateBytes::new(ACTION_BYTES);
         bytes.record(|digest| setup.encode_value(digest));
         Some(Self {
             schema: LOBBY_SETUP,
             bytes: SmallVec::from_vec(bytes.into_bytes()?),
-            value: Some(Arc::from(setup.copy_box())),
+            value: Some(Arc::clone(setup)),
         })
     }
 

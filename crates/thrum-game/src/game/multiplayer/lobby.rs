@@ -13,6 +13,7 @@ use thrum_network::session::Refusal;
 use super::{Game, MatchScreen, NewGame, Result};
 use crate::{
     Error, Players, Request, Scene, SceneType, Screen, TestGame, Ui,
+    input::frame::session::Sample,
     runtime::{Value, ValueRef},
 };
 
@@ -218,8 +219,39 @@ pub(super) struct Panel {
     local: Option<crate::Player>,
     ready_requested: Option<bool>,
     can_configure: bool,
-    setup_requested: Option<ValueRef>,
+    setup: setup::Draft,
     paste_prompt: bool,
+}
+
+impl Panel {
+    /// Consume only the orders that fit. Entry follows setup because the
+    /// selected scene can depend on the most recent setup value.
+    fn stage(&mut self, orders: &mut Vec<Sample>, limit: usize) -> bool {
+        let start = orders.len();
+        while orders.len() < limit
+            && let Some(order) = self.next_order()
+        {
+            orders.push(order);
+        }
+        orders.len() != start
+    }
+
+    fn next_order(&mut self) -> Option<Sample> {
+        if let Some(ready) = self.ready_requested.take() {
+            return Some(Sample::lobby_ready(ready));
+        }
+        if let Some(order) = self.setup.send() {
+            return Some(order);
+        }
+        if self.setup.blocked() {
+            return None;
+        }
+        match self.enter.take() {
+            Some(Entry::Checkpoint) => Some(Sample::lobby_continue()),
+            Some(Entry::Fresh) => Some(Sample::lobby_start()),
+            Some(Entry::Unavailable) | None => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -444,6 +476,10 @@ fn match_actions(ui: &mut Ui<'_>, panel: &mut Panel, session: &super::Session<'_
     {
         panel.ready_requested = Some(!ready);
     }
+    if panel.setup.blocked() {
+        ui.text("Setup is too large to share. Reduce it before starting.");
+        return;
+    }
     if panel.entry == Entry::Checkpoint
         && ui
             .button("Continue")
@@ -521,7 +557,7 @@ impl TestGame {
             .setting_clone::<Panel>()
             .unwrap_or_default();
         panel.solo_start = if self.session.network().match_screen.is_none() {
-            self.choose_start(panel.setup_requested.as_slice())
+            self.choose_start(panel.setup.value().map_or(&[], std::slice::from_ref))
         } else {
             None
         };
@@ -570,25 +606,18 @@ impl TestGame {
         self.screens.active_mut().primary_mut().set_value(panel);
     }
 
-    pub(super) fn lobby_orders(&mut self, orders: &mut Vec<crate::input::frame::session::Sample>) {
-        use crate::input::frame::session::Sample;
-        let Some(mut panel) = self.screens.active().primary().setting_clone::<Panel>() else {
-            return;
-        };
-        if let Some(ready) = panel.ready_requested.take() {
-            orders.push(Sample::lobby_ready(ready));
-        }
-        if let Some(setup) = panel.setup_requested.take()
-            && let Some(order) = Sample::lobby_setup(setup.as_ref())
+    pub(super) fn lobby_orders(&mut self, orders: &mut Vec<Sample>, limit: usize) {
+        if orders.len() < limit
+            && let Some(mut panel) = self.screens.active().primary().setting_clone::<Panel>()
+            && panel.stage(orders, limit)
         {
-            orders.push(order);
+            self.screens.active_mut().primary_mut().set_value(panel);
         }
-        match panel.enter.take() {
-            Some(Entry::Checkpoint) => orders.push(Sample::lobby_continue()),
-            Some(Entry::Fresh) => orders.push(Sample::lobby_start()),
-            Some(Entry::Unavailable) | None => {}
-        }
-        if !orders.is_empty() {
+    }
+
+    pub(super) fn confirm_lobby_setup(&mut self, count: usize) {
+        if let Some(mut panel) = self.screens.active().primary().setting_clone::<Panel>() {
+            panel.setup.confirm(count);
             self.screens.active_mut().primary_mut().set_value(panel);
         }
     }
@@ -606,7 +635,7 @@ impl TestGame {
                 .requested_scene
                 .get_mut()
                 .is_some()
-            && let Some(setup) = panel.setup_requested.take()
+            && let Some(setup) = panel.setup.take_solo()
         {
             self.session.controls_mut().inputs.settings.push(setup);
             self.screens.active_mut().primary_mut().set_value(panel);
@@ -734,19 +763,18 @@ impl TestGame {
             .content
             .check_value(&setup, || wire.name.to_owned())?;
         crate::data::value::check_value(&setup)?;
-        if crate::input::frame::session::Sample::lobby_setup(&setup).is_none() {
-            return Err(Error::invalid(
-                wire.name,
-                "the lobby setup exceeds one ordered action",
-            ));
-        }
         let mut panel = self
             .screens
             .active()
             .primary()
             .setting_clone::<Panel>()
             .unwrap_or_default();
-        panel.setup_requested = Some(Arc::new(setup));
+        if !panel.setup.offer(setup) {
+            return Err(Error::invalid(
+                wire.name,
+                "the lobby setup exceeds one ordered action",
+            ));
+        }
         self.screens.active_mut().primary_mut().set_value(panel);
         Ok(())
     }
@@ -789,4 +817,68 @@ pub(super) fn validate(game: &Game, start: &dyn Value) -> Result {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, Panel, Sample};
+
+    #[test]
+    fn only_confirmation_of_the_newest_order_releases_the_local_draft() {
+        #[derive(crate::Resource)]
+        struct Setup(u16);
+        let mut panel = Panel::default();
+        for n in [1, 2, 1] {
+            assert!(panel.setup.offer(Setup(n)));
+            assert!(panel.setup.send().is_some());
+        }
+        panel.setup.confirm(1);
+        assert!(panel.setup.value().is_some());
+        assert!(panel.setup.offer(Setup(3)));
+        panel.setup.confirm(2);
+        assert!(
+            panel.setup.value().is_some(),
+            "still editing the next choice"
+        );
+        assert!(panel.setup.send().is_some());
+        panel.setup.confirm(1);
+        assert!(panel.setup.value().is_none());
+    }
+
+    #[test]
+    fn each_batch_consumes_only_its_share_of_the_lobby_requests() {
+        #[derive(crate::Resource)]
+        struct Setup(u16);
+        for entry in [Entry::Checkpoint, Entry::Fresh] {
+            for remaining in 0..=3 {
+                let mut panel = Panel {
+                    ready_requested: Some(true),
+                    enter: Some(entry),
+                    ..Panel::default()
+                };
+                assert!(panel.setup.offer(Setup(8)));
+                let mut first = vec![Sample::lobby_ready(false)];
+                assert_eq!(panel.stage(&mut first, 1 + remaining), remaining > 0);
+                assert_eq!(first.len(), 1 + remaining);
+                let mut next = Vec::new();
+                panel.stage(&mut next, 3);
+                first.extend(next);
+                assert_eq!(first.len(), 4);
+                assert_eq!(first[0].admits_ready(), Some(false));
+                assert_eq!(first[1].admits_ready(), Some(true));
+                assert_eq!(
+                    first[2]
+                        .admitted_setup()
+                        .unwrap()
+                        .any()
+                        .downcast_ref::<Setup>()
+                        .unwrap()
+                        .0,
+                    8
+                );
+                assert_eq!(first[3].lobby_entry(), Some(entry == Entry::Checkpoint));
+                assert!(!panel.stage(&mut Vec::new(), 3));
+            }
+        }
+    }
 }

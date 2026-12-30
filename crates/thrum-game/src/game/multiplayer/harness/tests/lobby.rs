@@ -300,6 +300,170 @@ fn ready_and_setup_travel_with_the_match_and_everyone_returns() {
 }
 
 #[test]
+fn a_full_lobby_batch_defers_start_until_after_the_new_setup() {
+    use super::super::{Link, TestMatch};
+
+    for room in 0..=2 {
+        let mut table = TestMatch::setup(|| fixture_game(routes()))
+            .with_content("cave", MapChoice { number: 8 })
+            .start_match()
+            .unwrap();
+        let peer = table.join(Link::default()).unwrap();
+        table.step_for(seconds(1)).unwrap();
+        table.host().screen().click("Ready").unwrap();
+        table.peer(peer).screen().click("Ready").unwrap();
+        table.step_for(seconds(0.5)).unwrap();
+        table.host().start().unwrap();
+        table.host().set_setup(Setup(8)).unwrap();
+        // One order carries the host controls. Fill the rest so this tick can
+        // fit neither lobby order, only setup, or both setup and Start.
+        for _ in 1 + room..thrum_network::input_batch::MAX_ACTIONS {
+            table
+                .host()
+                .request_pause(crate::runtime::PauseAsk::Switch(false));
+        }
+        table.step_for(seconds(0.5)).unwrap();
+        assert!(table.digests_agree());
+        assert_eq!(table.host().resource::<Setup>().unwrap().0, 8);
+        assert_eq!(table.peer(peer).resource::<Setup>().unwrap().0, 8);
+        assert!(
+            table.host().in_scene::<RegionA>(),
+            "host lost Start with {room} free action slots"
+        );
+        assert!(table.peer(peer).in_scene::<RegionA>());
+    }
+}
+
+#[derive(Resource, Default)]
+struct Options {
+    rooms: u16,
+    turns: u16,
+    extension: Option<[u64; 32]>,
+}
+
+fn choose_options(ui: &mut Ui<'_>, draft: &mut Options) {
+    if ui.button("Rooms").clicked() {
+        draft.rooms = 6;
+    }
+    if ui.button("Turns").clicked() {
+        draft.turns = 9;
+    }
+    if ui.button("Oversized").clicked() {
+        draft.extension = Some([3; 32]);
+    }
+    if ui.button("Trim").clicked() {
+        draft.extension = None;
+    }
+}
+
+fn options_game() -> Game {
+    fixture_game(
+        Game::new("Edit setup")
+            .max_entities(8)
+            .multiplayer(Multiplayer::players(1..=2))
+            .lobby(
+                Lobby::standard()
+                    .starts(RegionA(1))
+                    .host_panel(choose_options),
+            )
+            .scene(|_: &mut Scene<RegionA>| {}),
+    )
+}
+
+#[test]
+fn the_solo_panel_also_composes_choices_without_a_wire_limit() {
+    let mut game = options_game().test().unwrap();
+    game.screen().click("Rooms").unwrap();
+    game.screen().click("Turns").unwrap();
+    game.screen().click("Oversized").unwrap();
+    game.screen().click("Play alone").unwrap();
+    game.step().unwrap();
+    let options = game.resource::<Options>().unwrap();
+    assert_eq!((options.rooms, options.turns), (6, 9));
+    assert!(options.extension.is_some());
+}
+
+#[test]
+fn the_host_can_edit_two_setup_fields_before_a_step() {
+    use super::super::{Link, TestMatch};
+
+    let mut table = TestMatch::new(options_game).unwrap();
+    let peer = table.join(Link::default()).unwrap();
+    table.step_for(seconds(1)).unwrap();
+    table.host().screen().click("Rooms").unwrap();
+    table.host().screen().click("Turns").unwrap();
+    table.host().start().unwrap();
+    table.step_for(seconds(0.5)).unwrap();
+    assert!(table.digests_agree());
+    assert!(table.host().in_scene::<RegionA>());
+    let here = table.host().resource::<Options>().unwrap();
+    let there = table.peer(peer).resource::<Options>().unwrap();
+    assert_eq!(
+        (here.rooms, here.turns, there.rooms, there.turns),
+        (6, 9, 6, 9)
+    );
+}
+
+#[test]
+fn the_host_can_edit_again_while_the_first_choice_travels() {
+    use super::super::{Link, TestMatch};
+
+    let mut table = TestMatch::setup(options_game)
+        .start_match_with_no_window()
+        .unwrap();
+    let seat = table.join(Link::delayed(seconds(0.06))).unwrap();
+    let second = table.join(Link::default()).unwrap();
+    table.step_for(seconds(0.5)).unwrap();
+    table.peer(seat).screen().click("Rooms").unwrap();
+    table.step_for(seconds(0.04)).unwrap();
+    assert_eq!(table.peer(seat).resource::<Options>().unwrap().rooms, 0);
+    table.peer(seat).screen().click("Turns").unwrap();
+    table.step_for(seconds(0.75)).unwrap();
+    assert!(table.digests_agree());
+    for chosen in [
+        table.host().resource::<Options>().unwrap().clone(),
+        table.peer(seat).resource::<Options>().unwrap().clone(),
+        table.peer(second).resource::<Options>().unwrap().clone(),
+    ] {
+        assert_eq!((chosen.rooms, chosen.turns), (6, 9));
+    }
+}
+
+#[test]
+fn an_oversized_setup_cannot_start_the_match_with_stale_options() {
+    use super::super::{Link, TestMatch};
+
+    let mut table = TestMatch::new(options_game).unwrap();
+    let peer = table.join(Link::default()).unwrap();
+    table.step_for(seconds(1)).unwrap();
+    table.host().screen().click("Oversized").unwrap();
+    assert!(table.host().start().is_err());
+    assert!(
+        table
+            .host()
+            .screen()
+            .has_text("Setup is too large to share. Reduce it before starting.")
+    );
+    table.step_for(seconds(0.5)).unwrap();
+    assert!(table.digests_agree());
+    assert!(
+        table.host().in_scene::<Lobby>(),
+        "the host started with stale options"
+    );
+    assert!(table.peer(peer).in_scene::<Lobby>());
+    table.host().screen().click("Trim").unwrap();
+    table.step_for(seconds(0.1)).unwrap();
+    assert!(
+        table.host().in_scene::<Lobby>(),
+        "a rejected Start must not fire later"
+    );
+    table.host().start().unwrap();
+    table.step_for(seconds(0.5)).unwrap();
+    assert!(table.host().in_scene::<RegionA>());
+    assert!(table.peer(peer).in_scene::<RegionA>());
+}
+
+#[test]
 fn continue_selects_the_saved_region_and_refuses_an_outside_selector() {
     use super::super::{Link, TestMatch};
 

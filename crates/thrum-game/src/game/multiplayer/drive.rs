@@ -297,13 +297,7 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
             .in_flight_edit_replies
             .push_back(id);
     }
-    if orders.len() < max_orders {
-        let mut lobby = Vec::new();
-        game.lobby_orders(&mut lobby);
-        for order in lobby.into_iter().take(max_orders - orders.len()) {
-            orders.push(order);
-        }
-    }
+    game.lobby_orders(&mut orders, max_orders);
     if orders.len() < max_orders {
         let replies = game
             .screens

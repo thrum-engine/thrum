@@ -434,6 +434,7 @@ impl super::TestGame {
         let mut setting_replies: Vec<(u64, Result)> = Vec::new();
         #[cfg(feature = "dev")]
         let mut edit_replies: Vec<(u64, Result)> = Vec::new();
+        let mut local_setups = 0;
         if frames
             .iter()
             .flat_map(|frame| &frame.actions)
@@ -449,7 +450,6 @@ impl super::TestGame {
                 .definition
                 .multiplayer()
                 .map_or(Pausing::Nobody, |options| options.pausing);
-            #[cfg(feature = "dev")]
             let local_seat = self.my_player().ok().map(crate::Player::seat);
             for (seat, frame) in frames.iter().enumerate() {
                 let Some(entry) = roster.occupant(seat) else {
@@ -475,6 +475,9 @@ impl super::TestGame {
                     } else if let Some(setup) = action.admitted_setup() {
                         if self.controls_lobby(entry.player) {
                             input.settings.push(Arc::clone(setup));
+                        }
+                        if local_seat == Some(seat) {
+                            local_setups += 1;
                         }
                     } else if let Some(resume) = action.lobby_entry() {
                         if input.scene.is_none()
@@ -613,6 +616,9 @@ impl super::TestGame {
         }
         if let Some(recorded) = recorded {
             self.record_commit(recorded);
+        }
+        if local_setups > 0 {
+            self.confirm_lobby_setup(local_setups);
         }
         #[cfg(feature = "dev")]
         self.send_match_dev_replies(setting_replies, edit_replies);
