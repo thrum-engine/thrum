@@ -1401,6 +1401,21 @@ test_role="fixtures"
         self.runtime_case("game", {"playtest.rs": "fn bot(_: impl FnMut(&mut TestGame)) {} "
                            "fn turn(_: impl FnMut(BotTurn<'_>)) {}"}, set())
 
+    def test_every_frame_consumer_takes_a_publication(self):
+        for module in ("frame", "frame/labels", "game/screen", "game/figures/driver", "game/adapters", "sketch", "sound"):
+            with self.subTest(module=module):
+                self.runtime_case("game", {module + ".rs": "impl crate::game::TestGame {}"},
+                                  {"live-authority"})
+                self.runtime_case("game", {module + ".rs": "type S = crate::game::session::RunSession; fn show(_: &S) {}"},
+                                  {"live-authority"})
+                for kind, expected in (("PublicationPage", set()), ("WorldRun", {"live-authority"})):
+                    files = {"run.rs": f"pub struct {kind}; pub struct Scene(pub {kind});",
+                             module + ".rs": "fn show(_: &crate::run::Scene) {}"}
+                    self.runtime_case("game", files, expected, "run.rs")
+        # Host adapters can drive a frame. A cutscene called frame is still game policy.
+        for module in ("game/host/screen", "game/host/frame"):
+            self.runtime_case("game", {module + ".rs": "impl crate::game::TestGame {}"}, set())
+
     def test_readers_can_receive_rules_but_cannot_recover_the_live_game(self):
         for module in ("presentation", "playtest/turn"):
             for stored, expected in [

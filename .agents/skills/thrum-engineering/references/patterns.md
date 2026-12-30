@@ -282,7 +282,10 @@ with the old spelling. Check the [name mapping](../../../../crates/thrum-game/sr
 inline modules. A round trip using only the new writer can miss a broken reader.
 
 Never substitute the live column ID for `SAVED_ID` or discard the former-layout fallback.
-A presenter takes a published pair. A bot receives a read through `BotTurn` (`live-authority`). Keep mutable state with its owner
+A presenter takes a published pair. The `live-authority` check covers the entire presentation layer,
+including frame parameters, screens, sound and figures. A bot reads through `BotTurn`. Try giving a
+presenter a record that holds a `WorldRun` and check just the file declaring the record.
+Keep mutable state with its owner
 (`runtime-registry`), select shader functions by typed configuration (`shader-sniff`) and give a narrow
 `#[expect]` its reason (`lint-suppression`).
 

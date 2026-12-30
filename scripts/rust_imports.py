@@ -549,7 +549,9 @@ class Crate:
                                     for record in records)
                             for name in required):
                         yield "exhaustive-owner", path, line
-                if PRESENTER.search("::".join(owner)):
+                # New presentation roots inherit the same publication boundary. A few
+                # host extractors and bot turns also operate as readers.
+                if self.rank(owner) == self.rank(("presentation",)) or PRESENTER.search("::".join(owner)):
                     readers = [data["types"]]
                 else:
                     # In a mixed module only the migrated bot turn is a reader. The legacy
