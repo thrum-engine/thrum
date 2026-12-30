@@ -1553,20 +1553,22 @@ mod drawing { use crate::synthetic::Draw; }
         self.write(".config/architecture.toml", "")
         self.assertEqual(len(self.sites("test-readback")), 2)
 
-    def test_test_readback_exempts_a_named_function_only(self):
-        from unittest import mock
-        import shape_matchers
-        code = ('fn retire(b: &wgpu::Buffer) {\n    let f = |x| { x };\n'
-                '    b.map_async(wgpu::MapMode::Read, .., |_| {});\n}\n'
-                'fn read(b: &wgpu::Buffer) { b.map_async(wgpu::MapMode::Read, .., |_| {}); }\n')
-        self.write("crates/engine/tests/gpu.rs", code)
-        self.assertEqual(len(self.sites("test-readback")), 2)
-        exempt = {("crates/engine/tests/gpu.rs", "retire"): "maps a range inside the host's retirement loop"}
-        with mock.patch.dict(shape_matchers.TEST_READBACK_EXEMPT, exempt):
-            self.assertEqual(len(self.sites("test-readback")), 1)
-        other = {("crates/engine/tests/other.rs", "retire"): "another file"}
-        with mock.patch.dict(shape_matchers.TEST_READBACK_EXEMPT, other):
-            self.assertEqual(len(self.sites("test-readback")), 2)
+    def test_browser_retirement_cannot_map_around_the_shared_readback(self):
+        path = "tests/mirror/tests/pool_gpu/retire.rs"
+        header = '#[cfg(target_arch = "wasm32")]\nasync fn copy_buffer() {\n'
+        for call in ("buffer.map_async(wgpu::MapMode::Read, .., |_| {});",
+                     "encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Read, .., |_| {});"):
+            self.write(path, header + "    " + call + "\n}\n")
+            with self.subTest(call=call, scan="full"):
+                self.assertEqual(len(self.sites("test-readback")), 1)
+            with self.subTest(call=call, scan="changed"):
+                self.assertIn(f"{path}:3: test-readback:", "\n".join(self.found("test-readback", path)))
+        self.write(path, header +
+                   "    let copy = thrum_test_support::readback::Readback::buffer(device, &mut encoder, source, ..);\n"
+                   "    queue.submit([encoder.finish()]);\n"
+                   "    copy.wait_async(device, timeout, Instant::now, pause).await;\n}\n")
+        self.assertEqual(self.sites("test-readback"), [])
+        self.assertEqual(self.found("test-readback", path), [])
 
     def test_test_readback_is_frozen(self):
         self.frozen("test-readback", self.READBACK,

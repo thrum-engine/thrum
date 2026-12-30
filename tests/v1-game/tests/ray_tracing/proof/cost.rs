@@ -104,35 +104,34 @@ fn rendered_builds(
 ) -> usize {
     let mut count = 0;
     let deadline = Instant::now() + Duration::from_secs(45);
-    loop {
-        render_frame(game);
-        let stats = stats.lock().expect("stats");
-        assert!(stats.errors.is_empty(), "{:?}", stats.errors);
-        let samples = probe.take_recorded();
-        count += samples.len();
-        for sample in &samples {
-            let switched = stats.drawn == Some(goal);
-            assert!(
-                phase != "initial" || !switched,
-                "mesh built in the first published frame"
-            );
-            report_build(
-                metal,
-                sample,
-                phase,
-                stats.submitted_frames,
-                stats.drawn,
-                switched,
-            );
-        }
-        if stats.drawn == Some(goal) {
-            return count;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "valley did not publish generation {goal}"
-        );
-    }
+    thrum_test_support::wait::until_at(
+        format_args!("valley did not publish generation {goal}"),
+        deadline,
+        || {},
+        || {
+            render_frame(game);
+            let stats = stats.lock().expect("stats");
+            assert!(stats.errors.is_empty(), "{:?}", stats.errors);
+            let samples = probe.take_recorded();
+            count += samples.len();
+            for sample in &samples {
+                let switched = stats.drawn == Some(goal);
+                assert!(
+                    phase != "initial" || !switched,
+                    "mesh built in the first published frame"
+                );
+                report_build(
+                    metal,
+                    sample,
+                    phase,
+                    stats.submitted_frames,
+                    stats.drawn,
+                    switched,
+                );
+            }
+            (stats.drawn == Some(goal)).then_some(count)
+        },
+    )
 }
 
 fn report_build(

@@ -86,6 +86,18 @@ fn readback_buffer_whole_and_byte_ranges() {
     });
     queue.write_buffer(&source, 0, &data);
     assert_eq!(super::buffer(&device, &queue, &source, ..), data);
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let copy = Readback::buffer(&device, &mut encoder, &source, ..);
+    queue.submit([encoder.finish()]);
+    let bytes = pollster::block_on(copy.wait_async(
+        &device,
+        super::WAIT,
+        std::time::Instant::now,
+        || std::future::ready(()),
+    ));
+    assert_eq!(bytes, data);
+
     // Unaligned starts and ends return exactly the bytes asked for.
     for range in [3..13, 0..1, 250..256, 17..17] {
         assert_eq!(
@@ -120,6 +132,25 @@ fn readback_appends_to_the_callers_encoder_after_its_work() {
         [[9; 8], [0; 8], [0; 8], [0; 8], [0; 8], [9; 8]].concat()
     );
     assert_eq!(before.wait(&device, submission), [9; 64]);
+    // A caller can retain one staging allocation across frames. A read of
+    // the old copy, a late callback or a buffer left mapped all fail here.
+    let staging = super::staging(&device, 64);
+    for marker in [17, 91] {
+        queue.write_buffer(&source, 0, &[marker; 64]);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_buffer_to_buffer(&source, 0, &staging, 0, staging.size());
+        let copy = Readback::staged(&staging).submit(&queue, encoder);
+        #[cfg(not(target_arch = "wasm32"))]
+        if marker == 17 {
+            let pending = crate::progress::Pending::new(
+                "retained staging",
+                format_args!("copy {:?}", copy.index()),
+            );
+            assert_eq!(copy.wait_pending(&device, pending), [marker; 64]);
+            continue;
+        }
+        assert_eq!(copy.wait(&device, super::WAIT), [marker; 64]);
+    }
 }
 
 #[test]

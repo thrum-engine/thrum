@@ -71,6 +71,7 @@ pub(super) fn draw(
     queue: &wgpu::Queue,
     target: &wgpu::Texture,
 ) -> (Vec<u8>, FrameSample) {
+    use thrum_test_support::readback::{Mip, Readback};
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     let output = SurfaceOutput {
         view: &view,
@@ -114,44 +115,19 @@ pub(super) fn draw(
         Some(())
     });
     // Copy the actual submitted blit target, not a separate diagnostic render.
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("submitted pause frame"),
-        size: 640 * 360 * 4,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    encoder.copy_texture_to_buffer(
-        target.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &readback,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(640 * 4),
-                rows_per_image: Some(360),
-            },
-        },
-        target.size(),
-    );
-    let (send, receive) = std::sync::mpsc::channel();
-    encoder.map_buffer_on_submit(&readback, wgpu::MapMode::Read, .., move |result| {
-        send.send(result).expect("readback receiver alive");
-    });
-    let submission = queue.submit([encoder.finish()]);
-    Pending::new(
+    let copy =
+        Readback::texture(device, &mut encoder, target, Mip::level(0), ..).submit(queue, encoder);
+    let pending = Pending::new(
         "copy submitted pause frame",
-        format_args!("tick {tick}, copy {submission:?}"),
-    )
-    .mapped(device, receive);
+        format_args!("tick {tick}, copy {:?}", copy.index()),
+    );
+    let mapped = copy.wait_pending(device, pending);
     let sample = Pending::new("retire pause frame", identity)
         .wait(|_| host.poll_completed())
         .expect("retire original pause frame");
     assert_eq!(sample.tick, tick);
     assert_eq!(host.pending_frames(), 0);
-    let mapped = readback
-        .slice(..)
-        .get_mapped_range()
-        .expect("submitted pixels");
     let pixels: Vec<_> = mapped
         .as_chunks::<4>()
         .0

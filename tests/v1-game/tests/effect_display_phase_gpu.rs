@@ -377,36 +377,39 @@ fn submitted_effects_consume_unclamped_clock_phase_inline_and_threaded() {
                 }
                 let target = due + Duration::from_millis(30);
                 let admission_deadline = Instant::now() + Duration::from_secs(3);
-                let (observation, lead) = loop {
-                    let observation = origin.elapsed();
-                    let lead = match i % 12 {
-                        0 => Duration::ZERO,
-                        1 => Duration::from_millis(50),
-                        _ => target.saturating_sub(observation),
-                    };
-                    host.set_presentation_lead(lead);
-                    let report = host
-                        .drive(observation, Some(&surface))
-                        .expect("threaded frame");
-                    assert!(
-                        report.overload.is_none(),
-                        "threaded clock refusal: {report:?}"
-                    );
-                    if report.submitted {
-                        assert!(report.surface_presented, "threaded surface: {report:?}");
-                        break (observation, lead);
-                    }
-                    // A threaded drive can omit the optional view while the world
-                    // has no matching publication. Wait for admission before GPU completion.
-                    controls
-                        .check_health()
-                        .expect("threaded world after skipped view");
-                    assert!(
-                        Instant::now() < admission_deadline,
-                        "threaded frame was not submitted at {refresh} Hz, step {i}: {report:?}"
-                    );
-                    std::thread::sleep(Duration::from_millis(1));
-                };
+                let (observation, lead) = thrum_test_support::wait::observe(
+                    admission_deadline,
+                    || std::thread::sleep(Duration::from_millis(1)),
+                    || {
+                        let observation = origin.elapsed();
+                        let lead = match i % 12 {
+                            0 => Duration::ZERO,
+                            1 => Duration::from_millis(50),
+                            _ => target.saturating_sub(observation),
+                        };
+                        host.set_presentation_lead(lead);
+                        let report = host
+                            .drive(observation, Some(&surface))
+                            .expect("threaded frame");
+                        assert!(
+                            report.overload.is_none(),
+                            "threaded clock refusal: {report:?}"
+                        );
+                        if report.submitted {
+                            assert!(report.surface_presented, "threaded surface: {report:?}");
+                            return Ok((observation, lead));
+                        }
+                        // A threaded drive can omit the optional view while the world
+                        // has no matching publication. Wait for admission before GPU completion.
+                        controls
+                            .check_health()
+                            .expect("threaded world after skipped view");
+                        Err(report)
+                    },
+                )
+                .unwrap_or_else(|report| {
+                    panic!("threaded frame was not submitted at {refresh} Hz, step {i}: {report:?}")
+                });
                 let sample = complete(&mut host);
                 identity(&sample);
                 let time = handle.lock().expect("effect").time.expect("delivered time");

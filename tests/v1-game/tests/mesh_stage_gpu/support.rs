@@ -662,21 +662,16 @@ impl Scene<'_> {
     }
 
     pub(super) fn rejections(&self) -> [u32; CULL_OUTCOMES] {
+        use thrum_test_support::readback::Readback;
         let source = self.rejections.lock().expect("witness");
         let source = source.as_ref().expect("cull witness");
         assert_eq!(source.size(), size_of::<[u32; CULL_OUTCOMES]>() as u64);
-        let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("object-stage cull count readback"),
-            size: source.size(),
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let mut encoder = self
             .gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encoder.copy_buffer_to_buffer(source, 0, &buffer, 0, source.size());
-        let bytes = read_buffer(self.gpu, encoder, &buffer);
+        let copy = Readback::buffer(&self.gpu.device, &mut encoder, source, ..);
+        let bytes = submit_copy(self.gpu, encoder, copy);
         std::array::from_fn(|i| {
             u32::from_le_bytes(bytes[i * 4..(i + 1) * 4].try_into().expect("counter word"))
         })
@@ -782,29 +777,12 @@ impl<'a> Scene<'a> {
 }
 
 fn read(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<u8> {
-    let stride = SIDE * 8;
-    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("mesh proof temporal input readback"),
-        size: u64::from(stride * SIDE),
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
+    use thrum_test_support::readback::{Mip, Readback};
     let mut encoder = gpu
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(stride),
-                rows_per_image: Some(SIDE),
-            },
-        },
-        texture.size(),
-    );
-    read_buffer(gpu, encoder, &buffer)
+    let copy = Readback::texture(&gpu.device, &mut encoder, texture, Mip::level(0), ..);
+    submit_copy(gpu, encoder, copy)
 }
 
 pub(super) fn read_buffer(
@@ -812,17 +790,23 @@ pub(super) fn read_buffer(
     encoder: wgpu::CommandEncoder,
     buffer: &wgpu::Buffer,
 ) -> Vec<u8> {
-    let (send, receive) = std::sync::mpsc::channel();
-    encoder.map_buffer_on_submit(buffer, wgpu::MapMode::Read, .., move |result| {
-        send.send(result).expect("map");
-    });
-    let submission = gpu.queue.submit([encoder.finish()]);
-    thrum_test_support::progress::Pending::new(
-        "mesh-stage submitted copy",
-        format_args!("copy {submission:?}"),
+    // The valley route reuses this allocation on every frame.
+    submit_copy(
+        gpu,
+        encoder,
+        thrum_test_support::readback::Readback::staged(buffer),
     )
-    .mapped(&gpu.device, receive);
-    let bytes = buffer.get_mapped_range(..).expect("proof bytes").to_vec();
-    buffer.unmap();
-    bytes
+}
+
+fn submit_copy(
+    gpu: &Gpu,
+    encoder: wgpu::CommandEncoder,
+    copy: thrum_test_support::readback::Readback,
+) -> Vec<u8> {
+    let submitted = copy.submit(&gpu.queue, encoder);
+    let pending = thrum_test_support::progress::Pending::new(
+        "mesh-stage submitted copy",
+        format_args!("copy {:?}", submitted.index()),
+    );
+    submitted.wait_pending(&gpu.device, pending)
 }

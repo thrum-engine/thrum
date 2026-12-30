@@ -6,6 +6,7 @@ use crate::support;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+use thrum_test_support::wait;
 
 use support::cooked::{Game, Host, Opener, Sources, Tree, device, game};
 use thrum_asset::Profile;
@@ -82,29 +83,33 @@ fn wait_for(
 ) -> u32 {
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut frames = 0;
-    loop {
-        if stats.lock().expect("stats").drawn == Some(generation) {
-            return frames;
-        }
-        let errors = stats.lock().expect("stats").errors.clone();
-        assert!(errors.is_empty(), "loader errors: {errors:?}");
-        assert!(
-            Instant::now() < deadline,
-            "generation {generation} never drawn"
-        );
-        *clock += Duration::from_millis(16);
-        host.drive(*clock, None).expect("frame");
-        frames += 1;
-        while host.pending_frames() >= 2 {
-            device
-                .poll(wgpu::PollType::Wait {
-                    submission_index: None,
-                    timeout: Some(Duration::from_secs(10)),
-                })
-                .expect("GPU wait");
-            host.poll_completed().expect("GPU progress");
-        }
-    }
+    wait::until_at(
+        format_args!("generation {generation} never drawn"),
+        deadline,
+        || {
+            *clock += Duration::from_millis(16);
+            host.drive(*clock, None).expect("frame");
+            frames += 1;
+            while host.pending_frames() >= 2 {
+                device
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(Duration::from_secs(10)),
+                    })
+                    .expect("GPU wait");
+                host.poll_completed().expect("GPU progress");
+            }
+        },
+        || {
+            if stats.lock().expect("stats").drawn == Some(generation) {
+                return Some(());
+            }
+            let errors = stats.lock().expect("stats").errors.clone();
+            assert!(errors.is_empty(), "loader errors: {errors:?}");
+            None
+        },
+    );
+    frames
 }
 
 fn changed_pixels(a: &[u8], b: &[u8]) -> usize {
@@ -302,21 +307,22 @@ fn off_screen_meshlets_are_culled_and_bc7_is_drawn_where_supported_case(
         wait_for(&mut host, &device, &stats, 1, &mut clock);
         let deadline = Instant::now() + Duration::from_secs(10);
         if path == CookedDrawPath::Indirect {
-            let (visible, total) = loop {
-                if let Some(counts) = stats.lock().expect("stats").visible_meshlets {
-                    break counts;
-                }
-                assert!(Instant::now() < deadline, "no cull readback");
-                clock += Duration::from_millis(16);
-                host.drive(clock, None).expect("frame");
-                device
-                    .poll(wgpu::PollType::Wait {
-                        submission_index: None,
-                        timeout: Some(Duration::from_secs(10)),
-                    })
-                    .expect("GPU wait");
-                host.poll_completed().expect("GPU progress");
-            };
+            let (visible, total) = wait::until_at(
+                "no cull readback",
+                deadline,
+                || {
+                    clock += Duration::from_millis(16);
+                    host.drive(clock, None).expect("frame");
+                    device
+                        .poll(wgpu::PollType::Wait {
+                            submission_index: None,
+                            timeout: Some(Duration::from_secs(10)),
+                        })
+                        .expect("GPU wait");
+                    host.poll_completed().expect("GPU progress");
+                },
+                || stats.lock().expect("stats").visible_meshlets,
+            );
 
             assert!(
                 visible > total / 5 && visible < total * 4 / 5,
@@ -342,13 +348,12 @@ fn off_screen_meshlets_are_culled_and_bc7_is_drawn_where_supported_case(
 /// Wait, without rendering, until the loader has staged `generation`.
 fn wait_staged(stats: &Mutex<CookedStats>, generation: u64) {
     let deadline = Instant::now() + Duration::from_secs(30);
-    while stats.lock().expect("stats").staged != Some(generation) {
-        assert!(
-            Instant::now() < deadline,
-            "generation {generation} never staged"
-        );
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    wait::until_at(
+        format_args!("generation {generation} never staged"),
+        deadline,
+        || std::thread::sleep(Duration::from_millis(2)),
+        || (stats.lock().expect("stats").staged == Some(generation)).then_some(()),
+    );
 }
 
 /// Wait for the mapped publication prepared from the given base to be fully queued.
@@ -359,7 +364,7 @@ fn wait_filled_staging(
     base: Option<u64>,
 ) {
     let mut previous_progress = None;
-    thrum_test_support::wait::until(
+    wait::until(
         &format!("generation {generation} based on {base:?} fully queued"),
         Duration::from_secs(30),
         || {
@@ -505,76 +510,79 @@ fn discarded_frames_leave_no_trace_on_cooked_uploads_case(
         let mut copy_bytes = [0; 2];
         let mut final_copy_discarded = false;
         let deadline = Instant::now() + Duration::from_secs(30);
-        for submission in 1.. {
-            assert!(
-                Instant::now() < deadline,
-                "generation {generation} never drawn"
-            );
-            clock += Duration::from_millis(16);
-            submitted += 1;
-            let mut drawn = [None; 2];
-            for (index, (host, stats)) in hosts.iter_mut().enumerate() {
-                assert!(host.drive(clock, Some(&output)).expect("frame").submitted);
-                settle(host, &device);
-                let stats = stats.lock().expect("stats");
-                assert_eq!(stats.submitted_frames, submitted);
-                drawn[index] = stats.drawn;
-                let bytes = stats.last_frame_copy_bytes;
-                if submission == 1 {
-                    assert_eq!(stats.drawn, Some(base), "the edit is still uploading");
-                    assert!(bytes > 0, "part of the edit was committed");
-                }
-                copy_bytes[index] += bytes;
-            }
-            assert_eq!(drawn[0], drawn[1], "{path:?} submission {submission}");
-            if drawn[0] == Some(generation) {
-                eprintln!(
-                    "{path:?} switched to generation {generation} on paired submission {submission}"
-                );
-                break;
-            }
-            assert_eq!(drawn[0], Some(base));
-
-            // Repeat the mid-upload discard after the first committed part, then discard
-            // before each retry so the final copy is witnessed before any switch.
-            let discards = if submission == 1 { 12 } else { 1 };
-            for _ in 0..discards {
+        let mut submission = 0;
+        wait::drive_until(
+            format_args!("generation {generation} never drawn"),
+            deadline,
+            || {
+                submission += 1;
                 clock += Duration::from_millis(16);
-                let (discarding, stats) = &mut hosts[0];
-                let recorded = stats.lock().expect("stats").recorded_frames;
-                let encoded = discarding
-                    .advance(clock)
-                    .expect("advance")
-                    .encode_scene()
-                    .expect("encode");
-                let last_copy = {
+                submitted += 1;
+                let mut drawn = [None; 2];
+                for (index, (host, stats)) in hosts.iter_mut().enumerate() {
+                    assert!(host.drive(clock, Some(&output)).expect("frame").submitted);
+                    settle(host, &device);
                     let stats = stats.lock().expect("stats");
-                    assert_eq!(stats.recorded_frames, recorded + 1);
-                    stats.recorded_last_copy
-                };
-                assert!(
-                    encoded.skip().dropped_view,
-                    "the encoded frame was discarded"
-                );
-                if submission == 1 {
-                    assert_eq!(last_copy, None, "the repeated discards are mid-upload");
+                    assert_eq!(stats.submitted_frames, submitted);
+                    drawn[index] = stats.drawn;
+                    let bytes = stats.last_frame_copy_bytes;
+                    if submission == 1 {
+                        assert_eq!(stats.drawn, Some(base), "the edit is still uploading");
+                        assert!(bytes > 0, "part of the edit was committed");
+                    }
+                    copy_bytes[index] += bytes;
                 }
-                final_copy_discarded |= last_copy == Some(generation);
-                hosts[1]
-                    .0
-                    .advance_without_rendering(clock)
-                    .expect("advance");
-                for (_, stats) in &hosts {
-                    let stats = stats.lock().expect("stats");
-                    assert_eq!(stats.submitted_frames, submitted, "nothing was submitted");
-                    assert_eq!(
-                        stats.drawn,
-                        Some(base),
-                        "a discarded frame publishes nothing"
+                assert_eq!(drawn[0], drawn[1], "{path:?} submission {submission}");
+                if drawn[0] == Some(generation) {
+                    eprintln!(
+                        "{path:?} switched to generation {generation} on paired submission {submission}"
                     );
+                    return Some(());
                 }
-            }
-        }
+                assert_eq!(drawn[0], Some(base));
+
+                // Repeat the mid-upload discard after the first committed part, then discard
+                // before each retry so the final copy is witnessed before any switch.
+                let discards = if submission == 1 { 12 } else { 1 };
+                for _ in 0..discards {
+                    clock += Duration::from_millis(16);
+                    let (discarding, stats) = &mut hosts[0];
+                    let recorded = stats.lock().expect("stats").recorded_frames;
+                    let encoded = discarding
+                        .advance(clock)
+                        .expect("advance")
+                        .encode_scene()
+                        .expect("encode");
+                    let last_copy = {
+                        let stats = stats.lock().expect("stats");
+                        assert_eq!(stats.recorded_frames, recorded + 1);
+                        stats.recorded_last_copy
+                    };
+                    assert!(
+                        encoded.skip().dropped_view,
+                        "the encoded frame was discarded"
+                    );
+                    if submission == 1 {
+                        assert_eq!(last_copy, None, "the repeated discards are mid-upload");
+                    }
+                    final_copy_discarded |= last_copy == Some(generation);
+                    hosts[1]
+                        .0
+                        .advance_without_rendering(clock)
+                        .expect("advance");
+                    for (_, stats) in &hosts {
+                        let stats = stats.lock().expect("stats");
+                        assert_eq!(stats.submitted_frames, submitted, "nothing was submitted");
+                        assert_eq!(
+                            stats.drawn,
+                            Some(base),
+                            "a discarded frame publishes nothing"
+                        );
+                    }
+                }
+                None
+            },
+        );
         assert!(
             final_copy_discarded,
             "{path:?} never discarded the edit's final copy"
@@ -662,18 +670,19 @@ fn presented_frame(
     };
     assert!(host.drive(*clock, Some(&output)).expect("frame").submitted);
     let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some(sample) = host.poll_completed().expect("GPU progress") {
-            return sample;
-        }
-        assert!(Instant::now() < deadline, "frame never completed");
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(Duration::from_secs(10)),
-            })
-            .expect("GPU wait");
-    }
+    wait::until_at(
+        "frame never completed",
+        deadline,
+        || {
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(Duration::from_secs(10)),
+                })
+                .expect("GPU wait");
+        },
+        || host.poll_completed().expect("GPU progress"),
+    )
 }
 
 /// Frames until the next swap, checking every completed frame's timing and the history flag.
@@ -686,10 +695,12 @@ fn until_swap(
 ) {
     let swaps = stats.lock().expect("stats").swaps.len();
     let deadline = Instant::now() + Duration::from_secs(30);
-    while stats.lock().expect("stats").swaps.len() == swaps {
-        assert!(Instant::now() < deadline, "no swap");
-        timed(&presented_frame(host, device, view, clock), device, false);
-    }
+    wait::until_at(
+        "no swap",
+        deadline,
+        || timed(&presented_frame(host, device, view, clock), device, false),
+        || (stats.lock().expect("stats").swaps.len() != swaps).then_some(()),
+    );
     let stats = stats.lock().expect("stats");
     assert!(stats.errors.is_empty(), "loader errors: {:?}", stats.errors);
     assert_eq!(
@@ -925,12 +936,12 @@ fn captures_never_establish_history_and_cull_counts_follow_their_set_case(
             }
             visible
         };
-        let mut before = None;
-        while path == CookedDrawPath::Indirect && before.is_none() {
-            assert!(Instant::now() < deadline, "no cull count");
-            presented_frame(&mut host, &device, &view, &mut clock);
-            before = counted(&stats);
-        }
+        let before = (path == CookedDrawPath::Indirect).then(|| {
+            wait::drive_until("no cull count", deadline, || {
+                presented_frame(&mut host, &device, &view, &mut clock);
+                counted(&stats)
+            })
+        });
         demo::write_grid_gltf(&cook.source.join("meshes"), "terrain", 32, 1.0).expect("edit mesh");
         let report = cooker
             .cook_changed(&[
@@ -941,29 +952,25 @@ fn captures_never_establish_history_and_cull_counts_follow_their_set_case(
         assert!(report.failed.is_empty(), "{:?}", report.failed);
         assert_eq!(report.published.map(|head| head.generation), Some(2));
         let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            let (drawn, visible, errors) = {
-                let stats = stats.lock().expect("stats");
-                (
-                    stats.drawn,
-                    stats.visible_meshlets,
-                    (stats.staged, stats.errors.clone()),
-                )
-            };
-            assert!(
-                Instant::now() < deadline,
-                "new total never reported: drawn {drawn:?}, count {visible:?}, before {before:?}, \
-                 errors {errors:?}"
-            );
+        let timeout = std::fmt::from_fn(|f| {
+            let status = stats.lock().expect("stats");
+            write!(
+                f,
+                "new total never reported: drawn {:?}, count {:?}, before {before:?}, \
+                 errors {:?}",
+                status.drawn,
+                status.visible_meshlets,
+                (status.staged, &status.errors)
+            )
+        });
+        wait::drive_until(timeout, deadline, || {
             presented_frame(&mut host, &device, &view, &mut clock);
             let now = counted(&stats);
-            if stats.lock().expect("stats").drawn == Some(2)
+            (stats.lock().expect("stats").drawn == Some(2)
                 && (path == CookedDrawPath::Direct
-                    || now.map(|(_, total)| total) < before.map(|(_, total)| total))
-            {
-                break;
-            }
-        }
+                    || now.map(|(_, total)| total) < before.map(|(_, total)| total)))
+            .then_some(())
+        });
     });
 }
 
@@ -1402,26 +1409,25 @@ fn bad_saves_keep_pixels_and_recover_on_mapped_and_fetched_hosts() {
                 );
                 for (host, stats, clock) in &mut hosts {
                     let deadline = Instant::now() + Duration::from_secs(15);
-                    loop {
-                        let reason = stats
-                            .lock()
-                            .expect("stats")
-                            .errors
-                            .iter()
-                            .find(|error| {
-                                error.contains("extent exceeds this device's texture limit")
-                            })
-                            .cloned();
-                        if let Some(reason) = reason {
-                            eprintln!("{fault}: {reason}");
-                            break;
-                        }
-                        assert!(
-                            Instant::now() < deadline,
-                            "GPU did not report volume refusal"
-                        );
-                        presented_frame(host, &device, &view, clock);
-                    }
+                    let reason = wait::until_at(
+                        "GPU did not report volume refusal",
+                        deadline,
+                        || {
+                            presented_frame(host, &device, &view, clock);
+                        },
+                        || {
+                            stats
+                                .lock()
+                                .expect("stats")
+                                .errors
+                                .iter()
+                                .find(|error| {
+                                    error.contains("extent exceeds this device's texture limit")
+                                })
+                                .cloned()
+                        },
+                    );
+                    eprintln!("{fault}: {reason}");
                 }
             } else {
                 let (reported, reason) = bad.failed.first().expect("named cook failure");
@@ -1506,19 +1512,18 @@ fn wait_presented_generation(
     clock: &mut Duration,
 ) {
     let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let state = stats.lock().expect("stats");
-        assert!(state.errors.is_empty(), "loader errors: {:?}", state.errors);
-        if state.drawn == Some(generation) {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "generation {generation} never drawn"
-        );
-        drop(state);
-        presented_frame(host, device, view, clock);
-    }
+    wait::until_at(
+        format_args!("generation {generation} never drawn"),
+        deadline,
+        || {
+            presented_frame(host, device, view, clock);
+        },
+        || {
+            let state = stats.lock().expect("stats");
+            assert!(state.errors.is_empty(), "loader errors: {:?}", state.errors);
+            (state.drawn == Some(generation)).then_some(())
+        },
+    );
 }
 
 fn install_bad_source(fault: &str, source: &Path, original: &[u8], device: &wgpu::Device) {
@@ -1666,13 +1671,14 @@ fn a_publication_larger_than_staging_streams_through_the_bounded_ring_case(
 /// Wait, without rendering, until the loader has posted `generation`.
 fn wait_posted(stats: &Mutex<CookedStats>, generation: u64) {
     let deadline = Instant::now() + Duration::from_secs(30);
-    while stats.lock().expect("stats").staged != Some(generation) {
-        assert!(
-            Instant::now() < deadline,
+    wait::until_at(
+        format_args!(
             "generation {generation} never posted while an older upload was still filling"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        ),
+        deadline,
+        || std::thread::sleep(Duration::from_millis(5)),
+        || (stats.lock().expect("stats").staged == Some(generation)).then_some(()),
+    );
 }
 
 /// A newer publication supersedes an upload whose staging is still being filled: with no frames
@@ -1727,7 +1733,7 @@ fn a_newer_publication_supersedes_an_upload_still_being_filled_case(
         publish(&mut cooker, 2);
         // With no frames submitted since generation 1, the loader can fill the ring but
         // cannot finish the larger upload. Wait for that pressure before publishing again.
-        thrum_test_support::wait::until(
+        wait::until(
             "generation 2 fills staging",
             Duration::from_secs(30),
             || (stats.lock().expect("stats").staging_bytes == STAGING_BOUND).then_some(()),

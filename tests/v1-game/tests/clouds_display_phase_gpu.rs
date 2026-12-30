@@ -1,10 +1,7 @@
 //! Submitted game frames interpolate shade without refreshing its products.
 use crate::support;
 
-use std::{
-    sync::mpsc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use thrum_render::runtime::{FrameConfig, FrameSample};
 use v1_game::{CloudSelection, GameHost, GameScene, GameSetup, GameWorld};
 
@@ -12,15 +9,16 @@ type Host = thrum_render::runtime::RenderWorld<GameWorld, GameScene>;
 
 fn complete(host: &mut Host, device: &wgpu::Device) -> FrameSample {
     let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        if let Some(sample) = host.poll_completed().expect("completion") {
-            return sample;
-        }
-        assert!(Instant::now() < deadline);
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("Metal");
-    }
+    thrum_test_support::wait::until_at(
+        "submitted cloud frame completion",
+        deadline,
+        || {
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("Metal");
+        },
+        || host.poll_completed().expect("completion"),
+    )
 }
 
 #[test]
@@ -196,24 +194,7 @@ fn ramp_mapping_uses_predicted_ticks_and_repeated_ticks_write_no_products() {
 }
 
 fn mapping(device: &wgpu::Device, queue: &wgpu::Queue, source: &wgpu::Buffer) -> Vec<f32> {
-    let target = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("submitted shade mapping readback"),
-        size: source.size(),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    encoder.copy_buffer_to_buffer(source, 0, &target, 0, source.size());
-    queue.submit([encoder.finish()]);
-    let (send, receive) = mpsc::channel();
-    target.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-        send.send(r).expect("receiver");
-    });
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .expect("Metal");
-    receive.recv().expect("callback").expect("map");
-    let bytes = target.slice(..).get_mapped_range().expect("readback");
+    let bytes = thrum_test_support::readback::buffer(device, queue, source, ..);
     bytes
         .as_chunks::<4>()
         .0

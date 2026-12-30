@@ -396,15 +396,19 @@ fn paused_adoption_drains_only_the_already_accepted_backlog() {
         WorldLane::start_with_clock(world, 0, move || origin.elapsed(), || {})
             .expect("paused adoption");
     let deadline = Instant::now() + Duration::from_secs(1);
-    let progress = loop {
-        let progress = lane.poll(origin.elapsed()).expect("paused world progress");
-        if progress.tick == 3 {
-            break progress;
-        }
-        assert!(progress.tick < 3, "paused clock admitted new time");
-        assert!(Instant::now() < deadline, "accepted backlog did not drain");
-        std::thread::yield_now();
-    };
+    let progress = thrum_test_support::wait::until_at(
+        "accepted backlog did not drain",
+        deadline,
+        std::thread::yield_now,
+        || {
+            let progress = lane.poll(origin.elapsed()).expect("paused world progress");
+            if progress.tick == 3 {
+                return Some(progress);
+            }
+            assert!(progress.tick < 3, "paused clock admitted new time");
+            None
+        },
+    );
     assert_eq!(progress.queued_ticks, 0);
     assert_eq!(lane.current_page(), Some(3));
     // Observing a later display time cannot restart a paused authority.

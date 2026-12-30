@@ -248,13 +248,18 @@ fn the_watcher_publishes_an_edited_source() {
     };
     let wait_for = |generation: u64| {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !published.lock().expect("log").contains(&generation) {
-            assert!(
-                Instant::now() < deadline,
-                "generation {generation} not published"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        thrum_test_support::wait::until_at(
+            format_args!("generation {generation} not published"),
+            deadline,
+            || std::thread::sleep(Duration::from_millis(5)),
+            || {
+                published
+                    .lock()
+                    .expect("log")
+                    .contains(&generation)
+                    .then_some(())
+            },
+        );
     };
     wait_for(1);
     let before = store

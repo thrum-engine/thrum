@@ -6,6 +6,9 @@
 //! `thrum-projects/thrum-games/v1-game` and is built
 //! and verified against Thrum through `python3 scripts/game_gate.py v1-game`.
 
+// Proving that a device pipeline can cross threads reaches through wgpu’s resource types.
+#![recursion_limit = "256"]
+
 #[cfg(target_arch = "wasm32")]
 mod browser;
 mod camera;

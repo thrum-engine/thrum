@@ -196,6 +196,7 @@ impl Decoder {
         width: u32,
         height: u32,
     ) -> Vec<u8> {
+        use thrum_test_support::readback::{Mip, Readback};
         let extent = wgpu::Extent3d {
             width,
             height,
@@ -210,13 +211,6 @@ impl Decoder {
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
-        });
-        let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("readback"),
-            size: u64::from(row * height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
         });
         let mut encoder = self
             .device
@@ -240,34 +234,9 @@ impl Decoder {
             pass.set_bind_group(0, bind, &[]);
             pass.draw(0..3, 0..1);
         }
-        encoder.copy_texture_to_buffer(
-            target.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: Some(height),
-                },
-            },
-            extent,
-        );
-        self.queue.submit([encoder.finish()]);
-        buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {
-            result.expect("map");
-        });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("GPU wait");
-        let mapped = buffer
-            .slice(..)
-            .get_mapped_range()
-            .expect("mapped readback");
-        mapped
-            .chunks_exact(row as usize)
-            .flat_map(|line| &line[..(width * 4) as usize])
-            .copied()
-            .collect()
+        let copy = Readback::texture(&self.device, &mut encoder, &target, Mip::level(0), ..);
+        let submission = self.queue.submit([encoder.finish()]);
+        copy.wait(&self.device, submission)
     }
 }
 

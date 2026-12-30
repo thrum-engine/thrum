@@ -103,13 +103,18 @@ fn detached_extent_keeps_ready_rows_and_commits_after_candidate_preparation() {
             )
             .unwrap();
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
-            while rows.status(1) != Some(MeshRowStatus::Ready) {
-                assert_eq!(live.capture_pixels().expect("write"), old);
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "row write did not finish"
-                );
-            }
+            thrum_test_support::wait::until_at(
+                "row write did not finish",
+                deadline,
+                || {},
+                || {
+                    if rows.status(1) == Some(MeshRowStatus::Ready) {
+                        return Some(());
+                    }
+                    assert_eq!(live.capture_pixels().expect("write"), old);
+                    None
+                },
+            );
             assert!(rows.offer(1));
             if committed {
                 assert_ne!(live.capture_pixels().expect("commit"), old);

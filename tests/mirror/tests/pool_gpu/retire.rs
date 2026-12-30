@@ -43,33 +43,10 @@ pub(crate) async fn copy_buffer(
     queue: &wgpu::Queue,
     source: &wgpu::Buffer,
 ) -> Vec<u8> {
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("view proof readback"),
-        size: source.size(),
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
+    use thrum_test_support::readback::Readback;
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    encoder.copy_buffer_to_buffer(source, 0, &buffer, 0, source.size());
+    let copy = Readback::buffer(device, &mut encoder, source, ..);
     queue.submit([encoder.finish()]);
-    let (tx, rx) = std::sync::mpsc::channel();
-    buffer.map_async(wgpu::MapMode::Read, .., move |result| {
-        tx.send(result).expect("map caller");
-    });
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        device.poll(wgpu::PollType::Poll).expect("poll map");
-        match rx.try_recv() {
-            Ok(result) => {
-                result.expect("map");
-                break;
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                assert!(Instant::now() < deadline, "map timed out");
-                pause().await;
-            }
-            Err(error) => panic!("map callback: {error}"),
-        }
-    }
-    buffer.get_mapped_range(..).expect("mapped bytes").to_vec()
+    copy.wait_async(device, Duration::from_secs(15), Instant::now, pause)
+        .await
 }

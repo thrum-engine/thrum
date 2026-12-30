@@ -60,26 +60,35 @@ fn world_and_lane_sample_their_clock_without_advancing_it() {
         .expect("resident lane");
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut observed = 0;
-    while observed < 6 {
-        let observation = origin.elapsed();
-        lane.poll(observation).expect("snapshot");
-        if lane.is_interpolating() {
-            let phase = lane.display_phase_at(Duration::from_millis(30));
-            if phase < 4.0 {
-                // Expected directly from observation + 30 ms, never alpha.
-                let display = (lane.tick() as f64 - 1.0 + f64::from(phase)) / 60.0;
-                assert!((display - (observation.as_secs_f64() + 0.030 - 1.0 / 60.0)).abs() < 1e-6);
-                assert_eq!(
-                    lane.presentation_alpha_at(Duration::from_millis(30)),
-                    phase.min(1.0)
-                );
-                assert_eq!(lane.current_page(), Some(lane.tick()));
-                observed += 1;
+    thrum_test_support::wait::until_at(
+        "six interpolated phases",
+        deadline,
+        || std::thread::sleep(Duration::from_millis(5)),
+        || {
+            if observed == 6 {
+                return Some(());
             }
-        }
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+            let observation = origin.elapsed();
+            lane.poll(observation).expect("snapshot");
+            if lane.is_interpolating() {
+                let phase = lane.display_phase_at(Duration::from_millis(30));
+                if phase < 4.0 {
+                    // Expected directly from observation + 30 ms, never alpha.
+                    let display = (lane.tick() as f64 - 1.0 + f64::from(phase)) / 60.0;
+                    assert!(
+                        (display - (observation.as_secs_f64() + 0.030 - 1.0 / 60.0)).abs() < 1e-6
+                    );
+                    assert_eq!(
+                        lane.presentation_alpha_at(Duration::from_millis(30)),
+                        phase.min(1.0)
+                    );
+                    assert_eq!(lane.current_page(), Some(lane.tick()));
+                    observed += 1;
+                }
+            }
+            None
+        },
+    );
 }
 
 #[test]
@@ -91,10 +100,12 @@ fn delayed_observation_retains_a_causal_pair_and_later_poll_reports_all_progress
             .expect("world lane");
     let observation = Duration::ZERO;
     let deadline = Instant::now() + Duration::from_secs(3);
-    while controls.check_health().expect("authority remains active") < 2 {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    thrum_test_support::wait::until_at(
+        "two authority ticks",
+        deadline,
+        || std::thread::sleep(Duration::from_millis(1)),
+        || (controls.check_health().expect("authority remains active") >= 2).then_some(()),
+    );
     let delayed = lane.poll(observation).expect("old observation");
     assert_eq!(delayed.tick, 0);
     assert_eq!(delayed.completed_ticks, 0);
@@ -108,16 +119,17 @@ fn delayed_observation_retains_a_causal_pair_and_later_poll_reports_all_progress
     assert!(controls.check_health().expect("owner was never stopped") >= 2);
 
     let mut completed = 0_u64;
-    let (fresh_observation, latest) = loop {
-        let observation = origin.elapsed();
-        let report = lane.poll(observation).expect("fresh observation");
-        completed += u64::from(report.completed_ticks);
-        if report.tick >= 2 {
-            break (observation, report);
-        }
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(1));
-    };
+    let (fresh_observation, latest) = thrum_test_support::wait::until_at(
+        "a fresh observation of both ticks",
+        deadline,
+        || std::thread::sleep(Duration::from_millis(1)),
+        || {
+            let observation = origin.elapsed();
+            let report = lane.poll(observation).expect("fresh observation");
+            completed += u64::from(report.completed_ticks);
+            (report.tick >= 2).then_some((observation, report))
+        },
+    );
     assert_eq!(completed, latest.tick);
     assert_eq!(lane.current_page(), Some(latest.tick));
     let repeated = lane.poll(fresh_observation).expect("retained pair");
@@ -146,10 +158,12 @@ fn every_delayed_poll_advances_to_at_least_the_previously_seen_pair() {
         let observation = origin.elapsed();
         let first_future_tick = u64::try_from(observation.as_nanos() * 60 / 1_000_000_000 + 1)
             .expect("short running-clock test");
-        while controls.check_health().expect("running owner") < first_future_tick {
-            assert!(Instant::now() < deadline, "owner must keep committing");
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        thrum_test_support::wait::until_at(
+            "owner must keep committing",
+            deadline,
+            || std::thread::sleep(Duration::from_millis(1)),
+            || (controls.check_health().expect("running owner") >= first_future_tick).then_some(()),
+        );
         let newest = controls.check_health().expect("published progress");
         let report = lane.poll(observation).expect("delayed poll");
         assert!(report.tick < newest, "newest endpoint is not yet due");

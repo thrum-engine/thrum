@@ -2,7 +2,7 @@
 //! acquired-format texture. A real window/swapchain is exercised separately.
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::{io::Write as _, sync::mpsc, time::Duration};
+use std::{io::Write as _, time::Duration};
 
 use thrum_test_support::progress::Pending;
 
@@ -67,6 +67,7 @@ async fn render_surface(
     queue: &wgpu::Queue,
     format: wgpu::TextureFormat,
 ) -> (Vec<u8>, Vec<u8>) {
+    use thrum_test_support::readback::{Mip, Readback};
     let mut host = GameSetup::default()
         .prepare_on(
             device,
@@ -119,50 +120,15 @@ async fn render_surface(
         }))
         .expect("one committed presented frame");
     assert!(report.submitted && report.surface_presented);
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("surface-format test readback"),
-        size: u64::from(ROW_BYTES) * u64::from(SIZE),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture: &surface,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(ROW_BYTES),
-                rows_per_image: Some(SIZE),
-            },
-        },
-        wgpu::Extent3d {
-            width: SIZE,
-            height: SIZE,
-            depth_or_array_layers: 1,
-        },
-    );
-    let (send, receive) = mpsc::channel();
-    encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Read, .., move |result| {
-        let _ = send.send(result);
-    });
-    let submitted = queue.submit([encoder.finish()]);
-    Pending::new(
+    let copy =
+        Readback::texture(device, &mut encoder, &surface, Mip::level(0), ..).submit(queue, encoder);
+    let submitted = copy.index().clone();
+    let pending = Pending::new(
         "surface copy and map",
         format_args!("{format:?}, tick {}, copy {submitted:?}", report.tick),
-    )
-    .mapped(device, receive);
-    let bytes = buffer
-        .slice(..)
-        .get_mapped_range()
-        .expect("mapped surface bytes")
-        .to_vec();
-    buffer.unmap();
+    );
+    let bytes = copy.wait_pending(device, pending);
     let (completed, image) = Pending::new(
         "retire and capture presented surface",
         format_args!("{format:?}, tick {}", report.tick),

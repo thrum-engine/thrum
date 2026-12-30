@@ -128,16 +128,19 @@ fn realtime_records_consumed_targets_including_expired_opportunity() {
                 continue;
             }
             let deadline = Instant::now() + Duration::from_secs(60);
-            let image = loop {
-                drop(driver.completed().expect("completion"));
-                if let Some(image) = driver.image().expect("submitted image") {
-                    break image;
-                }
-                assert!(Instant::now() < deadline);
-                device
-                    .poll(wgpu::PollType::wait_indefinitely())
-                    .expect("Metal");
-            };
+            let image = thrum_test_support::wait::until_at(
+                "submitted image",
+                deadline,
+                || {
+                    device
+                        .poll(wgpu::PollType::wait_indefinitely())
+                        .expect("Metal");
+                },
+                || {
+                    drop(driver.completed().expect("completion"));
+                    driver.image().expect("submitted image")
+                },
+            );
             let sample = &image.sample;
             assert_eq!(sample.platform_target, Some(target));
             assert_eq!(sample.presentation_lead, image.presentation_lead);

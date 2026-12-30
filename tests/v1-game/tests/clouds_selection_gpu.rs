@@ -11,15 +11,16 @@ type Host = thrum_render::runtime::RenderWorld<GameWorld, GameScene>;
 
 fn completed(host: &mut Host, device: &wgpu::Device) -> FrameSample {
     let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        if let Some(sample) = host.poll_completed().expect("frame completion") {
-            return sample;
-        }
-        assert!(Instant::now() < deadline, "frame completion timeout");
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("Metal completion");
-    }
+    thrum_test_support::wait::until_at(
+        "frame completion timeout",
+        deadline,
+        || {
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("Metal completion");
+        },
+        || host.poll_completed().expect("frame completion"),
+    )
 }
 
 #[test]

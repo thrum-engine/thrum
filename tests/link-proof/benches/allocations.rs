@@ -46,7 +46,9 @@ fn main() {
 
 #[divan::bench(sample_count = 100, sample_size = 1)]
 fn warmed_send_and_drain(bencher: divan::Bencher<'_, '_>) {
+    use std::thread::yield_now;
     use std::time::{Duration, Instant};
+    use thrum_test_support::wait::until_at;
     use thrum_transport::{Controller, Lane, Profile, native};
     let profile = Profile {
         controller: if std::env::var(CONTROLLER).is_ok_and(|v| v == "cubic") {
@@ -59,37 +61,20 @@ fn warmed_send_and_drain(bencher: divan::Bencher<'_, '_>) {
     let host = native::Host::start("127.0.0.1:0".parse().expect("address"), profile.clone())
         .expect("host");
     let deadline = Instant::now() + Duration::from_secs(5);
-    let mut ticket = loop {
-        if let Some(ticket) = host.ticket() {
-            break ticket;
-        }
-        assert!(Instant::now() < deadline, "host startup");
-        std::thread::yield_now();
-    };
+    let mut ticket = until_at("host startup", deadline, yield_now, || host.ticket());
     let _relay = relay(&mut ticket);
     let client = native::connect(&ticket, profile).expect("client");
-    let peer = loop {
-        if let Some(peer) = host.accept() {
-            break peer;
-        }
-        assert!(Instant::now() < deadline, "link startup");
-        std::thread::yield_now();
-    };
-    while !client.is_open() {
-        assert!(Instant::now() < deadline, "client startup");
-        std::thread::yield_now();
-    }
+    let peer = until_at("link startup", deadline, yield_now, || host.accept());
+    until_at("client startup", deadline, yield_now, || {
+        client.is_open().then_some(())
+    });
     let operation = || {
         client.send(Lane::Reliable, &[7; 189], 0).expect("send");
         let deadline = Instant::now() + Duration::from_secs(1);
-        loop {
-            if let Some(bytes) = peer.receive(Lane::Reliable) {
-                assert_eq!(bytes, [7; 189]);
-                break;
-            }
-            assert!(Instant::now() < deadline, "drain");
-            std::thread::yield_now();
-        }
+        let bytes = until_at("drain", deadline, yield_now, || {
+            peer.receive(Lane::Reliable)
+        });
+        assert_eq!(bytes, [7; 189]);
     };
     for _ in 0..10 {
         operation();

@@ -480,11 +480,18 @@ fn lost_encoded_frame_abandons_staging_without_a_queue_submit() {
         assert!(encoded.can_acquire_surface());
         device.destroy();
         let deadline = Instant::now() + Duration::from_secs(2);
-        while !lost.load(Ordering::Acquire) {
-            device.poll(wgpu::PollType::Poll).expect("loss maintenance");
-            assert!(Instant::now() < deadline, "device loss was not observed");
-            std::thread::yield_now();
-        }
+        thrum_test_support::wait::until_at(
+            "device loss was not observed",
+            deadline,
+            std::thread::yield_now,
+            || {
+                if lost.load(Ordering::Acquire) {
+                    return Some(());
+                }
+                device.poll(wgpu::PollType::Poll).expect("loss maintenance");
+                None
+            },
+        );
         encoded.abandon_lost_device();
         assert_eq!(attempts(), initial + 1, "no flush on the destroyed queue");
         assert_eq!(host.world.source(), before);

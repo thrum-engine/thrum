@@ -67,54 +67,19 @@ fn half(bytes: &[u8]) -> f32 {
 }
 
 fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<Pixel> {
-    use std::sync::mpsc;
+    use thrum_test_support::readback::{Mip, Readback};
     assert_eq!(texture.format(), wgpu::TextureFormat::Rgba16Float);
-    let stride = (texture.width() * 8).div_ceil(256) * 256;
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("cloud frame contract readback"),
-        size: u64::from(stride) * u64::from(texture.height()),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(stride),
-                rows_per_image: Some(texture.height()),
-            },
-        },
-        wgpu::Extent3d {
-            depth_or_array_layers: 1,
-            ..texture.size()
-        },
-    );
-    let (send, receive) = mpsc::channel();
-    encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Read, .., move |r| {
-        send.send(r).expect("receiver");
-    });
-    let submission = queue.submit([encoder.finish()]);
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(Duration::from_secs(60)),
-        })
-        .expect("Metal readback");
-    receive
-        .recv_timeout(Duration::from_secs(60))
-        .expect("callback")
-        .expect("mapped");
-    let mapped = buffer.get_mapped_range(..).expect("mapped range");
-    let mut result = Vec::new();
-    for row in mapped.chunks_exact(stride as usize) {
-        for pixel in row[..texture.width() as usize * 8].as_chunks::<8>().0 {
-            result.push(std::array::from_fn(|i| half(&pixel[i * 2..i * 2 + 2])));
-        }
-    }
-    result
+    let copy = Readback::texture(device, &mut encoder, texture, Mip::layer(0, 0), ..);
+    let bytes = copy
+        .submit(queue, encoder)
+        .wait(device, Duration::from_secs(60));
+    bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|pixel| std::array::from_fn(|i| half(&pixel[i * 2..i * 2 + 2])))
+        .collect()
 }
 
 fn frame(
@@ -135,18 +100,17 @@ fn frame(
         .clone();
     let values = pixels(device, queue, &witness);
     let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        if let Some(sample) = host.poll_completed().expect("completion") {
-            return (sample, values);
-        }
-        assert!(
-            Instant::now() < deadline,
-            "submitted cloud frame completion"
-        );
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("completion");
-    }
+    let sample = thrum_test_support::wait::until_at(
+        "submitted cloud frame completion",
+        deadline,
+        || {
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("completion");
+        },
+        || host.poll_completed().expect("completion"),
+    );
+    (sample, values)
 }
 
 struct Projection {
@@ -409,18 +373,16 @@ fn visible_layer_prepares_physical_light_and_submits_late_transport() {
                 .submitted
         );
         let deadline = Instant::now() + Duration::from_secs(60);
-        let sample = loop {
-            if let Some(sample) = game.poll_completed().expect("completion") {
-                break sample;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "submitted cloud frame completion"
-            );
-            device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .expect("Metal completion");
-        };
+        let sample = thrum_test_support::wait::until_at(
+            "submitted cloud frame completion",
+            deadline,
+            || {
+                device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .expect("Metal completion");
+            },
+            || game.poll_completed().expect("completion"),
+        );
         let timings = sample.gpu_pass_ns.expect("named GPU timings");
         let names: Vec<&str> = timings.passes().iter().map(|p| p.name.as_ref()).collect();
         let positions = ["cloud hemisphere light", "cloud trace", "cloud compose"].map(|name| {

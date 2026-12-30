@@ -189,26 +189,29 @@ fn metal_cooked_volume_w3_uses_production_forward_reactive_attachment() {
                 .expect("submitted temporal diagnostic tap");
             let mut clock = Duration::ZERO;
             let deadline = Instant::now() + Duration::from_secs(30);
-            loop {
-                let image = submitted(&mut host, &device, &surface, &mut clock);
-                host.recycle_submitted_image(image);
-                let stats = stats.lock().expect("cooked status");
-                assert!(stats.errors.is_empty(), "{:?}", stats.errors);
-                if stats.drawn == Some(1) {
-                    assert!(
-                        stats
-                            .swaps
-                            .last()
-                            .expect("drawn publication")
-                            .volume_profile
-                            .is_some()
-                    );
-                    break;
-                }
-                assert!(Instant::now() < deadline, "volume never drawn");
-                drop(stats);
-                std::thread::yield_now();
-            }
+            thrum_test_support::wait::until_at(
+                "volume never drawn",
+                deadline,
+                std::thread::yield_now,
+                || {
+                    let image = submitted(&mut host, &device, &surface, &mut clock);
+                    host.recycle_submitted_image(image);
+                    let stats = stats.lock().expect("cooked status");
+                    assert!(stats.errors.is_empty(), "{:?}", stats.errors);
+                    if stats.drawn == Some(1) {
+                        assert!(
+                            stats
+                                .swaps
+                                .last()
+                                .expect("drawn publication")
+                                .volume_profile
+                                .is_some()
+                        );
+                        return Some(());
+                    }
+                    None
+                },
+            );
             // Two steady submitted frames eliminate initial scene/sky invalidation.
             let warm = submitted(&mut host, &device, &surface, &mut clock);
             host.recycle_submitted_image(warm);

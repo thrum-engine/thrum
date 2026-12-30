@@ -201,6 +201,128 @@ fn wait_returns_the_first_value_and_fails_at_its_deadline() {
 }
 
 #[test]
+fn an_absolute_wait_retries_only_after_a_miss_and_never_renews_a_shared_deadline() {
+    use std::time::{Duration, Instant};
+    let mut retries = 0;
+    let mut attempts = 0;
+    let value = super::wait::until_at(
+        "final byte",
+        Instant::now() + Duration::from_secs(5),
+        || retries += 1,
+        || {
+            attempts += 1;
+            (attempts == 4).then_some(7)
+        },
+    );
+    assert_eq!((value, attempts, retries), (7, 4, 3));
+
+    let deadline = Instant::now();
+    let no_retry = || panic!("retried past the deadline");
+    assert_eq!(
+        super::wait::until_at("byte", deadline, no_retry, || Some(8)),
+        8
+    );
+    assert_eq!(
+        super::wait::observe::<(), _>(deadline, no_retry, || Err(79)),
+        Err(79)
+    );
+    let failure = std::panic::catch_unwind(|| {
+        super::wait::until_at::<()>("hung peer", deadline, no_retry, || None);
+    })
+    .expect_err("a peer that never sends must fail");
+    assert_eq!(failure.downcast_ref::<String>().unwrap(), "hung peer");
+}
+
+#[test]
+fn retry_can_take_the_producers_lock_and_preserves_a_hung_peers_last_observation() {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    let state = Mutex::new(0);
+    let deadline = Instant::now() + Duration::from_millis(10);
+    let result = super::wait::observe::<(), _>(
+        deadline,
+        || {
+            *state.try_lock().expect("miss released its lock") += 1;
+            std::thread::yield_now();
+        },
+        || Err(state.lock().expect("observer")),
+    );
+    let last = *result.unwrap_err();
+    assert!(Instant::now() >= deadline);
+    assert_eq!(last, *state.lock().unwrap());
+}
+
+#[test]
+fn an_expired_submission_budget_never_starts_another_frame() {
+    use std::time::{Duration, Instant};
+    let mut frames = 0;
+    let last = super::wait::drive_until(
+        "two frames",
+        Instant::now() + Duration::from_secs(5),
+        || {
+            frames += 1;
+            (frames == 2).then_some(frames)
+        },
+    );
+    assert_eq!((last, frames), (2, 2));
+    let failure = std::panic::catch_unwind(|| {
+        super::wait::drive_until("frame budget", Instant::now(), || Some(3))
+    })
+    .expect_err("no third submission after the deadline");
+    assert_eq!(failure.downcast_ref::<String>().unwrap(), "frame budget");
+}
+
+#[test]
+fn an_async_wait_suspends_and_takes_the_timers_last_delivery_before_expiring() {
+    use std::{
+        cell::Cell,
+        future::poll_fn,
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+
+    for arrives in [true, false] {
+        let clock = Cell::new(0);
+        let timers = Cell::new(0);
+        let attempts = Cell::new(0);
+        let mut wait = pin!(super::wait::until_async(
+            "map timed out",
+            1,
+            || clock.get(),
+            || {
+                timers.set(timers.get() + 1);
+                poll_fn(|_| {
+                    if clock.get() == 0 {
+                        Poll::Pending
+                    } else {
+                        Poll::Ready(())
+                    }
+                })
+            },
+            || {
+                attempts.set(attempts.get() + 1);
+                (arrives && clock.get() == 1).then_some(42)
+            },
+        ));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert_eq!(wait.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!((attempts.get(), timers.get()), (1, 1));
+        clock.set(1);
+        if arrives {
+            assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(42));
+        } else {
+            let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                wait.as_mut().poll(&mut cx)
+            }))
+            .expect_err("the missed callback must expire");
+            assert_eq!(failure.downcast_ref::<String>().unwrap(), "map timed out");
+        }
+        assert_eq!((attempts.get(), timers.get()), (2, 1));
+    }
+}
+
+#[test]
 fn scratch_is_new_and_removed_when_dropped_even_on_panic() {
     let first = super::Scratch::new("kit-test");
     let second = super::Scratch::new("kit-test");

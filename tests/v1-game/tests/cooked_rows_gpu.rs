@@ -185,31 +185,37 @@ fn edit(cook: &CookConfig, cooker: &mut Cooker, size: u32, amplitude: f32) -> u6
 
 fn staged(stats: &Stats, generation: u64) {
     let deadline = Instant::now() + Duration::from_secs(90);
-    while stats.lock().expect("stats").staged != Some(generation) {
-        assert!(
-            Instant::now() < deadline,
-            "loader never prepared generation {generation}"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    thrum_test_support::wait::until_at(
+        format_args!("loader never prepared generation {generation}"),
+        deadline,
+        || {
+            std::thread::sleep(Duration::from_millis(1));
+        },
+        || (stats.lock().expect("stats").staged == Some(generation)).then_some(()),
+    );
 }
 
 fn only_old_or_new(live: &mut Host, stats: &Stats, generation: u64, old: &[u8], new: &[u8]) {
     let deadline = Instant::now() + Duration::from_secs(90);
-    loop {
-        let image = live.capture_pixels().expect("publication frame");
-        assert!(
-            image == old || image == new,
-            "a submitted frame mixed or drew uncommitted geometry"
-        );
-        let stats = stats.lock().expect("stats");
-        assert!(stats.errors.is_empty(), "{:?}", stats.errors);
-        if stats.drawn == Some(generation) {
-            assert_eq!(image, new);
-            break;
-        }
-        assert!(Instant::now() < deadline, "publication never switched");
-    }
+    thrum_test_support::wait::until_at(
+        "publication never switched",
+        deadline,
+        || {},
+        || {
+            let image = live.capture_pixels().expect("publication frame");
+            assert!(
+                image == old || image == new,
+                "a submitted frame mixed or drew uncommitted geometry"
+            );
+            let stats = stats.lock().expect("stats");
+            assert!(stats.errors.is_empty(), "{:?}", stats.errors);
+            if stats.drawn == Some(generation) {
+                assert_eq!(image, new);
+                return Some(());
+            }
+            None
+        },
+    );
 }
 
 #[test]
@@ -277,18 +283,23 @@ fn live_reservation_fits_the_edited_rows_of_a_recreated_store_with_the_same_gene
         let new = settle(&mut fresh, &fresh_stats, next.generation);
         assert_ne!(old, new);
         let deadline = Instant::now() + Duration::from_secs(90);
-        loop {
-            let image = live.capture_pixels().expect("epoch frame");
-            assert!(
-                image == old || image == new,
-                "store epoch produced a mixed frame"
-            );
-            if stats.lock().expect("stats").swaps.len() == 2 {
-                assert_eq!(image, new);
-                break;
-            }
-            assert!(Instant::now() < deadline, "new store epoch never switched");
-        }
+        thrum_test_support::wait::until_at(
+            "new store epoch never switched",
+            deadline,
+            || {},
+            || {
+                let image = live.capture_pixels().expect("epoch frame");
+                assert!(
+                    image == old || image == new,
+                    "store epoch produced a mixed frame"
+                );
+                if stats.lock().expect("stats").swaps.len() == 2 {
+                    assert_eq!(image, new);
+                    return Some(());
+                }
+                None
+            },
+        );
         assert_eq!(updates.report().reserved_bytes, reserved);
     });
 }
@@ -462,12 +473,20 @@ fn supersession_discarded_protected_switch_and_retired_space_reuse() {
         let middle = endpoint(protected).await;
         assert_ne!(old, middle, "the protected row must change the frame");
         let deadline = Instant::now() + Duration::from_secs(90);
-        while updates.status(protected)
-            != Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Ready)
-        {
-            assert_eq!(live.capture_pixels().expect("readying frame"), old);
-            assert!(Instant::now() < deadline, "row never became ready");
-        }
+        thrum_test_support::wait::until_at(
+            "row never became ready",
+            deadline,
+            || {},
+            || {
+                if updates.status(protected)
+                    == Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Ready)
+                {
+                    return Some(());
+                }
+                assert_eq!(live.capture_pixels().expect("readying frame"), old);
+                None
+            },
+        );
         live.advance(Duration::from_millis(16))
             .expect("advance")
             .encode_scene()
@@ -568,29 +587,31 @@ fn refusal_keeps_the_whole_publication_then_recovers_resizes_and_replaces_device
             .expect("texture edit");
         let refused = edit(&cook, &mut cooker, 256, 1.4);
         let deadline = Instant::now() + Duration::from_secs(90);
-        loop {
-            assert_eq!(
-                live.capture_pixels().expect("refused frame"),
-                old,
-                "a refused publication changed pixels"
-            );
-            let stats = stats.lock().expect("stats");
-            if !stats.errors.is_empty() {
-                assert!(
-                    stats
-                        .errors
-                        .last()
-                        .expect("reason")
-                        .ends_with(&MeshRowError::Capacity.to_string())
+        thrum_test_support::wait::until_at(
+            "arena refusal was never recorded",
+            deadline,
+            || {},
+            || {
+                assert_eq!(
+                    live.capture_pixels().expect("refused frame"),
+                    old,
+                    "a refused publication changed pixels"
                 );
-                assert_eq!(stats.drawn, Some(first));
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "arena refusal was never recorded"
-            );
-        }
+                let stats = stats.lock().expect("stats");
+                if !stats.errors.is_empty() {
+                    assert!(
+                        stats
+                            .errors
+                            .last()
+                            .expect("reason")
+                            .ends_with(&MeshRowError::Capacity.to_string())
+                    );
+                    assert_eq!(stats.drawn, Some(first));
+                    return Some(());
+                }
+                None
+            },
+        );
         for _ in 0..3 {
             assert_eq!(live.capture_pixels().expect("held frame"), old);
         }
@@ -844,54 +865,57 @@ fn edited_rows_equal_fresh_game(mode: CullMode, coupled: bool) {
             let deadline = Instant::now() + Duration::from_secs(90);
             let mut discarded_switch = false;
             let mut row_only_frames = 0;
-            loop {
-                let ready = updates.status(generation)
-                    == Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Ready);
-                if ready && !discarded_switch {
-                    clock += Duration::from_millis(16);
-                    let before = stats.lock().expect("stats").drawn;
-                    live.advance(clock)
-                        .expect("advance")
-                        .encode_scene()
-                        .expect("switch recording")
-                        .skip();
-                    assert_eq!(
-                        stats.lock().expect("stats").drawn,
-                        before,
-                        "discard committed a switch"
+            thrum_test_support::wait::until_at(
+                "edit timed out",
+                deadline,
+                std::thread::yield_now,
+                || {
+                    let ready = updates.status(generation)
+                        == Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Ready);
+                    if ready && !discarded_switch {
+                        clock += Duration::from_millis(16);
+                        let before = stats.lock().expect("stats").drawn;
+                        live.advance(clock)
+                            .expect("advance")
+                            .encode_scene()
+                            .expect("switch recording")
+                            .skip();
+                        assert_eq!(
+                            stats.lock().expect("stats").drawn,
+                            before,
+                            "discard committed a switch"
+                        );
+                        assert_eq!(
+                            updates.status(generation),
+                            Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Ready)
+                        );
+                        discarded_switch = true;
+                    }
+                    let image = live.capture_pixels().expect("edit frame");
+                    assert!(
+                        updates.report().max_write_bytes
+                            <= thrum_render::synthetic::mesh_rows::ROW_WRITE_BYTES
                     );
-                    assert_eq!(
-                        updates.status(generation),
-                        Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Ready)
+                    assert!(
+                        image == old || image == new,
+                        "mixed or non-fresh frame {mode:?}, coupled {coupled}, size {size}"
                     );
-                    discarded_switch = true;
-                }
-                let image = live.capture_pixels().expect("edit frame");
-                assert!(
-                    updates.report().max_write_bytes
-                        <= thrum_render::synthetic::mesh_rows::ROW_WRITE_BYTES
-                );
-                assert!(
-                    image == old || image == new,
-                    "mixed or non-fresh frame {mode:?}, coupled {coupled}, size {size}"
-                );
-                let observed = stats.lock().expect("stats");
-                if observed.last_frame_copy_bytes == 0
-                    && updates.report().last_write_bytes != 0
-                    && updates.status(generation)
-                        == Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Writing)
-                {
-                    row_only_frames += 1;
-                }
-                assert!(observed.errors.is_empty(), "{:?}", observed.errors);
-                if observed.drawn == Some(generation) {
-                    assert_eq!(image, new);
-                    break;
-                }
-                assert!(Instant::now() < deadline, "edit timed out");
-                drop(observed);
-                std::thread::yield_now();
-            }
+                    let observed = stats.lock().expect("stats");
+                    if observed.last_frame_copy_bytes == 0
+                        && updates.report().last_write_bytes != 0
+                        && updates.status(generation)
+                            == Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Writing)
+                    {
+                        row_only_frames += 1;
+                    }
+                    assert!(observed.errors.is_empty(), "{:?}", observed.errors);
+                    if observed.drawn == Some(generation) {
+                        assert_eq!(image, new);
+                        return Some(());
+                    }
+                    None
+                },
+            );
             assert!(discarded_switch, "the switch frame must be discarded once");
             if coupled && size == 256 {
                 assert!(
@@ -1061,25 +1085,31 @@ fn visual_rebuild_preserves_rows(mode: CullMode, phase: u8) {
         let next = edit(&cook, &mut cooker, 128, 1.4);
         staged(&stats, next);
         let deadline = Instant::now() + Duration::from_secs(90);
-        loop {
-            let status = updates.status(next);
-            let reached = match phase {
-                0 => {
-                    status == Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Writing)
-                        && updates.report().last_write_bytes != 0
+        thrum_test_support::wait::until_at(
+            format_args!("rebuild stage {phase} never reached"),
+            deadline,
+            || {},
+            || {
+                let status = updates.status(next);
+                let reached = match phase {
+                    0 => {
+                        status == Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Writing)
+                            && updates.report().last_write_bytes != 0
+                    }
+                    1 | 2 => {
+                        status == Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Ready)
+                    }
+                    _ => {
+                        status == Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Committed)
+                    }
+                };
+                if reached {
+                    return Some(());
                 }
-                1 | 2 => status == Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Ready),
-                _ => status == Some(thrum_render::synthetic::mesh_rows::MeshRowStatus::Committed),
-            };
-            if reached {
-                break;
-            }
-            render_frame(&mut live);
-            assert!(
-                Instant::now() < deadline,
-                "rebuild stage {phase} never reached"
-            );
-        }
+                render_frame(&mut live);
+                None
+            },
+        );
         if phase == 2 {
             live.advance(Duration::from_millis(16))
                 .expect("advance")

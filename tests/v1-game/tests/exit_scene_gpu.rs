@@ -206,18 +206,17 @@ fn exit_scene_uses_cooked_rows_and_matches_the_cpu_frustum() {
             }
         };
         let ready = std::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            drop(sample(&mut host));
-            let stats = stats.lock().expect("scene stats");
-            assert!(stats.errors.is_empty(), "{:?}", stats.errors);
-            if stats.drawn == Some(1) {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < ready,
-                "cooked scene did not draw"
-            );
-        }
+        thrum_test_support::wait::until_at(
+            "cooked scene did not draw",
+            ready,
+            || {},
+            || {
+                drop(sample(&mut host));
+                let stats = stats.lock().expect("scene stats");
+                assert!(stats.errors.is_empty(), "{:?}", stats.errors);
+                (stats.drawn == Some(1)).then_some(())
+            },
+        );
         let layout: Layout =
             serde_json::from_str(include_str!("../assets/exit/layout.json")).expect("layout");
         let initial_pipelines = host.pipeline_creation_count();

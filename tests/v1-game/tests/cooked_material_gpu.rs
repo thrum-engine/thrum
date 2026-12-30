@@ -121,16 +121,22 @@ fn drive_until_drawn(
     clock: &mut Duration,
 ) {
     let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let drawn = stats.lock().expect("stats").drawn.is_some();
-        let errors = stats.lock().expect("stats").errors.clone();
-        assert!(errors.is_empty(), "loader errors: {errors:?}");
-        assert!(Instant::now() < deadline, "cooked set never drawn");
-        live_frame(host, device, clock);
-        if drawn {
-            return;
-        }
-    }
+    // Submit the last live frame even when its publication is already visible.
+    let mut drawn = false;
+    thrum_test_support::wait::until_at(
+        "cooked set never drawn",
+        deadline,
+        || live_frame(host, device, clock),
+        || {
+            if drawn {
+                return Some(());
+            }
+            drawn = stats.lock().expect("stats").drawn.is_some();
+            let errors = stats.lock().expect("stats").errors.clone();
+            assert!(errors.is_empty(), "loader errors: {errors:?}");
+            None
+        },
+    );
 }
 
 /// Render frames (captures or live frames) until `serial` has an outcome; returns it and every
@@ -142,18 +148,20 @@ fn until_outcome(
 ) -> (MaterialOutcome, Vec<MaterialOutcome>) {
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut seen = Vec::new();
-    loop {
-        frame();
-        seen.extend(drain(material));
-        if let Some(outcome) = seen.iter().find(|outcome| outcome.serial() == Some(serial)) {
-            return (outcome.clone(), seen);
-        }
-        assert!(
-            Instant::now() < deadline,
-            "reload {serial} had no outcome: {seen:?}"
-        );
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    let outcome = thrum_test_support::wait::observe(
+        deadline,
+        || std::thread::sleep(Duration::from_millis(2)),
+        || {
+            frame();
+            seen.extend(drain(material));
+            seen.iter()
+                .find(|outcome| outcome.serial() == Some(serial))
+                .cloned()
+                .ok_or(())
+        },
+    )
+    .unwrap_or_else(|()| panic!("reload {serial} had no outcome: {seen:?}"));
+    (outcome, seen)
 }
 
 fn changed_pixels(a: &[u8], b: &[u8]) -> usize {
@@ -475,13 +483,17 @@ fn a_material_ready_before_content_is_drawn_only_with_the_first_mesh_case(path: 
         assert_eq!(stats.lock().expect("stats").draw_path, Some(path));
         let mut clock = Duration::ZERO;
         let deadline = Instant::now() + Duration::from_secs(30);
-        while material.ready() != Some(serial) {
-            assert!(Instant::now() < deadline, "the material never became ready");
-            clock += STEP;
-            host.drive(clock, None).expect("frame");
-            settle(&mut host, &device);
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        thrum_test_support::wait::until_at(
+            "the material never became ready",
+            deadline,
+            || {
+                clock += STEP;
+                host.drive(clock, None).expect("frame");
+                settle(&mut host, &device);
+                std::thread::sleep(Duration::from_millis(2));
+            },
+            || (material.ready() == Some(serial)).then_some(()),
+        );
         let assert_held = |submission| {
             let outcomes = drain(&material);
             assert!(
@@ -638,10 +650,14 @@ fn a_skipped_frame_never_promotes_a_ready_material_case(path: CookedDrawPath) {
         assert_eq!(stats.lock().expect("stats").draw_path, Some(path));
         let mut clock = Duration::ZERO;
         let deadline = Instant::now() + Duration::from_secs(30);
-        while stats.lock().expect("stats").drawn.is_none() {
-            assert!(Instant::now() < deadline, "cooked set never drawn");
-            present(&mut host, &mut clock);
-        }
+        thrum_test_support::wait::until_at(
+            "cooked set never drawn",
+            deadline,
+            || {
+                present(&mut host, &mut clock);
+            },
+            || (stats.lock().expect("stats").drawn.is_some()).then_some(()),
+        );
         present(&mut host, &mut clock);
         let serial = material.request(hook("skip/green.wgsl", GREEN));
         let submitted = stats.lock().expect("stats").submitted_frames;
@@ -653,11 +669,15 @@ fn a_skipped_frame_never_promotes_a_ready_material_case(path: CookedDrawPath) {
         // Skipped frames until the validated material is held, then one more: each records the
         // resident mesh with it.
         let deadline = Instant::now() + Duration::from_secs(30);
-        while material.ready() != Some(serial) {
-            assert!(Instant::now() < deadline, "the material never became ready");
-            skip(&mut host, &mut clock);
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        thrum_test_support::wait::until_at(
+            "the material never became ready",
+            deadline,
+            || {
+                skip(&mut host, &mut clock);
+                std::thread::sleep(Duration::from_millis(2));
+            },
+            || (material.ready() == Some(serial)).then_some(()),
+        );
         skip(&mut host, &mut clock);
         assert_eq!(stats.lock().expect("stats").submitted_frames, submitted);
         assert_eq!(drain(&material), Vec::<MaterialOutcome>::new());

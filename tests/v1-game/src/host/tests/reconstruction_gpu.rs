@@ -54,33 +54,16 @@ fn submitted_sdr(
     queue: &wgpu::Queue,
     surface: &SurfaceOutput<'_>,
 ) -> Vec<u8> {
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("M3 submitted identity-present copy"),
-        size: 640 * 360 * 4,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
+    use thrum_test_support::readback::{self, Mip, Readback};
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    encoder.copy_texture_to_buffer(
-        surface.view.texture().as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(640 * 4),
-                rows_per_image: Some(360),
-            },
-        },
-        surface.view.texture().size(),
+    let copy = Readback::texture(
+        device,
+        &mut encoder,
+        surface.view.texture(),
+        Mip::level(0),
+        ..,
     );
-    let (send, receive) = std::sync::mpsc::channel();
-    encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Read, .., move |result| {
-        send.send(result).unwrap();
-    });
-    queue.submit([encoder.finish()]);
-    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    receive.recv().unwrap().unwrap();
-    let mut bytes = buffer.slice(..).get_mapped_range().unwrap().to_vec();
+    let mut bytes = copy.submit(queue, encoder).wait(device, readback::WAIT);
     for pixel in bytes.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }

@@ -193,13 +193,12 @@ fn fixture(fail_tick: Option<u64>, publication_busy: bool, backlog: Backlog) -> 
 
 fn wait_until(mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(2);
-    while !ready() {
-        assert!(
-            Instant::now() < deadline,
-            "world owner did not make progress"
-        );
-        thread::yield_now();
-    }
+    thrum_test_support::wait::until_at(
+        "world owner did not make progress",
+        deadline,
+        thread::yield_now,
+        || ready().then_some(()),
+    );
 }
 
 fn reply(controls: &Controls) -> WorldLifecycleReply {

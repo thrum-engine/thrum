@@ -163,37 +163,9 @@ MAP_READ = re.compile(r'\bMapMode\s*::\s*Read\b')
 DEADLINE_ASSERT = re.compile(r'\bassert\s*!\s*\(\s*(?:(?:::\s*)?std\s*::\s*time\s*::\s*)?Instant\s*::\s*now\s*\(\s*\)\s*<')
 
 
-# Test readbacks that do a different job from the kit's, by file and enclosing function, each with its reason.
-# Add one only for a site that is not a readback the kit could do; see docs/plans/GATE-TIME/DESIGN.md#the-kit.
-TEST_READBACK_EXEMPT = {
-    ("tests/mirror/tests/pool_gpu/retire.rs", "copy_buffer"):
-        "the wasm view fixture's readback; it yields to a browser timer between polls, which a blocking wait cannot",
-}
-FUNCTION = re.compile(r'\bfn\s+(\w+)')
-
-
-def enclosing_function(code, offset):
-    """Name of the innermost function whose body holds `offset`, in masked code."""
-    name = None
-    for function in FUNCTION.finditer(code, 0, offset):
-        body = code.find("{", function.end())
-        if body < 0 or body > offset:
-            continue
-        end, depth = body + 1, 1
-        while end < len(code) and depth:
-            depth += (code[end] == "{") - (code[end] == "}")
-            end += 1
-        if end > offset:
-            name = function.group(1)
-    return name
-
-
-def readback_sites(code, relative=""):
-    """Offsets of a buffer mapped for reading: a map call whose arguments name `MapMode::Read`, outside the
-    sites `TEST_READBACK_EXEMPT` names."""
+def readback_sites(code):
+    """Offsets of map calls whose arguments name MapMode::Read."""
     for match in MAP_CALL.finditer(code):
-        if (relative, enclosing_function(code, match.start())) in TEST_READBACK_EXEMPT:
-            continue
         end, depth = match.end(), 1
         while end < len(code) and depth:
             depth += (code[end] == "(") - (code[end] == ")")
@@ -677,7 +649,7 @@ def local_sites(relative, text, is_test):
             yield "path-attribute", match.start()
         for match in re.finditer(r'#!\s*\[\s*cfg\s*\([^\]]*\b(?:target_(?:os|family)\s*=|(?:unix|windows)\b)', code):
             yield "whole-file-gpu-gate", match.start()
-        for offset in readback_sites(code, relative):
+        for offset in readback_sites(code):
             yield "test-readback", offset
         for match in DEADLINE_ASSERT.finditer(code) if "Instant" in code else ():
             yield "test-deadline", match.start()

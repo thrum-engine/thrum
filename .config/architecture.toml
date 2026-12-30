@@ -584,6 +584,7 @@ dev_only_workspace_dependencies = ["thrum-test-support"]
 [packages.link-proof]
 manifest = "tests/link-proof/Cargo.toml"
 allowed_workspace_dependencies = ["thrum-transport"]
+dev_only_workspace_dependencies = ["thrum-test-support"]
 
 [packages.thrum-cli]
 manifest = "crates/thrum-cli/Cargo.toml"

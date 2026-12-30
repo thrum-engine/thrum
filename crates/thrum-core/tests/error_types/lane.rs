@@ -132,21 +132,18 @@ fn assert_source(fault: &WorldLaneFault, expected: Failure) {
 
 fn wait_fault(controls: &WorldLaneControls<Task>, lifecycle: bool) -> WorldLaneFault {
     let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let result = if lifecycle {
-            controls.poll_lifecycle_reply().map(|_| ())
-        } else {
-            controls.check_health().map(|_| ())
-        };
-        if let Err(error) = result {
-            return error;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "worker did not return the injected failure"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    thrum_test_support::wait::until_at(
+        "worker did not return the injected failure",
+        deadline,
+        || std::thread::sleep(Duration::from_millis(1)),
+        || {
+            if lifecycle {
+                controls.poll_lifecycle_reply().err()
+            } else {
+                controls.check_health().err()
+            }
+        },
+    )
 }
 
 #[test]

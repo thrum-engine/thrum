@@ -1892,6 +1892,7 @@ dependencies = [
  "divan",
  "js-sys",
  "serde_json",
+ "thrum-test-support",
  "thrum-transport",
  "tokio",
  "url",

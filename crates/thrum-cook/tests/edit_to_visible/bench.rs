@@ -239,10 +239,12 @@ fn edit_loop(root: &Path, report: &mut String, metrics: &mut Metrics) -> bool {
         })
     };
     let deadline = Instant::now() + Duration::from_secs(30);
-    while publications.lock().expect("log").is_empty() {
-        assert!(Instant::now() < deadline, "initial cook never published");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    thrum_test_support::wait::until_at(
+        "initial cook never published",
+        deadline,
+        || std::thread::sleep(Duration::from_millis(5)),
+        || (!publications.lock().expect("log").is_empty()).then_some(()),
+    );
 
     let start = Instant::now();
     let Some(thrum_test_support::Opened {

@@ -239,29 +239,6 @@
     "test-deadline": {
       "version": 1,
       "files": {
-        "crates/thrum-cook/tests/edit_to_visible/bench.rs": 1,
-        "crates/thrum-cook/tests/serve_and_watch.rs": 1,
-        "crates/thrum-core/src/sim/clocked_world/tests.rs": 1,
-        "crates/thrum-core/src/sim/world_lane/tests/lifecycle.rs": 1,
-        "crates/thrum-core/tests/display_phase/world.rs": 4,
-        "crates/thrum-core/tests/error_types/lane.rs": 1,
-        "crates/thrum-render/src/runtime/tests/device.rs": 1,
-        "crates/thrum-render/src/runtime/tests/device/mesh_rows.rs": 1,
-        "tests/link-proof/benches/allocations.rs": 4,
-        "tests/mirror/tests/pool_gpu/retire.rs": 1,
-        "tests/v1-game/src/host/world_thread/tests.rs": 8,
-        "tests/v1-game/tests/capture_display_phase_gpu.rs": 1,
-        "tests/v1-game/tests/clouds_display_phase_gpu.rs": 1,
-        "tests/v1-game/tests/clouds_frame_contract_gpu.rs": 2,
-        "tests/v1-game/tests/clouds_selection_gpu.rs": 1,
-        "tests/v1-game/tests/cooked_assets_gpu.rs": 11,
-        "tests/v1-game/tests/cooked_material_gpu.rs": 5,
-        "tests/v1-game/tests/cooked_rows_gpu.rs": 7,
-        "tests/v1-game/tests/effect_display_phase_gpu.rs": 1,
-        "tests/v1-game/tests/exit_scene_gpu.rs": 1,
-        "tests/v1-game/tests/lent_products_gpu.rs": 4,
-        "tests/v1-game/tests/ray_tracing/proof/cost.rs": 1,
-        "tests/v1-game/tests/temporal_volume_gpu.rs": 1
       }
     },
     "test-flags": {
@@ -272,15 +249,6 @@
     "test-readback": {
       "version": 1,
       "files": {
-        "crates/thrum-asset-gpu/tests/cooked_texture_quality.rs": 1,
-        "tests/v1-game/src/host/tests/gpu_support.rs": 1,
-        "tests/v1-game/src/host/tests/reconstruction_gpu.rs": 1,
-        "tests/v1-game/tests/clouds_display_phase_gpu.rs": 1,
-        "tests/v1-game/tests/clouds_frame_contract_gpu.rs": 1,
-        "tests/v1-game/tests/lent_products_gpu.rs": 1,
-        "tests/v1-game/tests/mesh_stage_gpu/support.rs": 1,
-        "tests/v1-game/tests/ray_tracing/proof.rs": 1,
-        "tests/v1-game/tests/surface_gpu.rs": 1
       }
     },
     "whole-file-gpu-gate": {

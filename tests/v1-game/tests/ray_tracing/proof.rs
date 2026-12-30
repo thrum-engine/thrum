@@ -433,24 +433,11 @@ fn read(
     buffer: &wgpu::Buffer,
     submission: &wgpu::SubmissionIndex,
 ) -> Vec<u8> {
-    let pending = Pending::new(
+    thrum_test_support::readback::Readback::staged(buffer).wait_pending(
+        device,
+        submission,
         "ray-tracing result copy",
-        format_args!("copy {submission:?}"),
-    );
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    buffer
-        .slice(..)
-        .map_async(wgpu::MapMode::Read, move |result| {
-            tx.send(result).expect("mapping channel");
-        });
-    pending.mapped(device, rx);
-    let bytes = buffer
-        .slice(..)
-        .get_mapped_range()
-        .expect("mapped range")
-        .to_vec();
-    buffer.unmap();
-    bytes
+    )
 }
 
 #[derive(PartialEq)]

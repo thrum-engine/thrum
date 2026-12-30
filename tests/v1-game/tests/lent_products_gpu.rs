@@ -153,49 +153,36 @@ fn until(
     predicate: impl Fn() -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(90);
-    while !predicate() {
-        assert!(Instant::now() < deadline, "publication timed out");
-        // Discard every upload recording, including the one carrying the last copy. None
-        // may offer an unsubmitted set; the following ordinary frame re-records its copies.
-        let before = lease.offered();
-        *clock += Duration::from_millis(16);
-        host.advance(*clock)
-            .expect("advance discard")
-            .encode_scene()
-            .expect("encode discard")
-            .skip();
-        let after = lease.offered();
-        assert!(
-            match (&before, &after) {
-                (None, None) => true,
-                (Some(before), Some(after)) => Arc::ptr_eq(before, after),
-                _ => false,
-            },
-            "discarded last-copy recording must keep the previous offer"
-        );
-        frame(host, device, clock);
-    }
+    thrum_test_support::wait::until_at(
+        "publication timed out",
+        deadline,
+        || {
+            // Discard every upload recording, including the one carrying the last copy. None
+            // may offer an unsubmitted set; the following ordinary frame re-records its copies.
+            let before = lease.offered();
+            *clock += Duration::from_millis(16);
+            host.advance(*clock)
+                .expect("advance discard")
+                .encode_scene()
+                .expect("encode discard")
+                .skip();
+            let after = lease.offered();
+            assert!(
+                match (&before, &after) {
+                    (None, None) => true,
+                    (Some(before), Some(after)) => Arc::ptr_eq(before, after),
+                    _ => false,
+                },
+                "discarded last-copy recording must keep the previous offer"
+            );
+            frame(host, device, clock);
+        },
+        || predicate().then_some(()),
+    );
 }
 
 fn read(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &wgpu::Buffer) -> Vec<u8> {
-    let target = device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: buffer.size(),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    encoder.copy_buffer_to_buffer(buffer, 0, &target, 0, buffer.size());
-    queue.submit([encoder.finish()]);
-    let (tx, rx) = std::sync::mpsc::channel();
-    target.map_async(wgpu::MapMode::Read, .., move |result| {
-        tx.send(result).expect("map result");
-    });
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .expect("map completion");
-    rx.recv().expect("callback").expect("map");
-    target.get_mapped_range(..).expect("mapped").to_vec()
+    thrum_test_support::readback::buffer(device, queue, buffer, ..)
 }
 
 fn assert_texels(
@@ -454,10 +441,14 @@ fn overlapping_edits_case(compressed: bool, remote: bool, consumer_first: bool) 
             .expect("discard switch")
             .skip();
         let deadline = Instant::now() + Duration::from_secs(30);
-        while stats.lock().expect("stats").staged != Some(3) {
-            assert!(Instant::now() < deadline, "newer HEAD not prepared");
-            std::thread::park_timeout(Duration::from_millis(1));
-        }
+        thrum_test_support::wait::until_at(
+            "newer HEAD not prepared",
+            deadline,
+            || {
+                std::thread::park_timeout(Duration::from_millis(1));
+            },
+            || (stats.lock().expect("stats").staged == Some(3)).then_some(()),
+        );
         host.capture_pixels().expect("capture generation 2 switch");
         assert_eq!(stats.lock().expect("stats").drawn, Some(2));
         assert_edit_upload(&cook, &ready.products[0], &stats.lock().expect("stats"));
@@ -672,13 +663,14 @@ fn leased_texels_case(compressed: bool, consumer_first: bool) {
             }
             assert_eq!(cooker.cook_all().expect("superseding cook").failed, []);
             let deadline = Instant::now() + Duration::from_secs(30);
-            while stats.lock().expect("stats").staged != Some(generation) {
-                assert!(
-                    Instant::now() < deadline,
-                    "loader never posts newer generation"
-                );
-                std::thread::park_timeout(Duration::from_millis(1));
-            }
+            thrum_test_support::wait::until_at(
+                "loader never posts newer generation",
+                deadline,
+                || {
+                    std::thread::park_timeout(Duration::from_millis(1));
+                },
+                || (stats.lock().expect("stats").staged == Some(generation)).then_some(()),
+            );
         }
         until(&lease, &mut host, &device, &mut clock, || {
             stats.lock().expect("stats").drawn == Some(4)
@@ -794,37 +786,42 @@ fn placement_and_lease_switch_together_in_both_contribution_orders() {
             let mut discarded = false;
             let mut clock = Duration::ZERO;
             let deadline = Instant::now() + Duration::from_secs(60);
-            loop {
-                if !discarded && lease.offered().is_some_and(|set| set.generation == 2) {
-                    clock += Duration::from_millis(16);
-                    host.advance(clock)
-                        .expect("advance switch")
-                        .encode_scene()
-                        .expect("record switch")
-                        .skip();
-                    assert_eq!(stats.lock().expect("stats").drawn, Some(1));
-                    discarded = true;
-                }
-                let pixels = host.capture_pixels().expect("edit frame");
-                let words = read(
-                    &device,
-                    &queue,
-                    &witness.lock().expect("witness").outputs[0],
-                );
-                frames.push((pixels, words));
-                if stats.lock().expect("stats").drawn == Some(2) {
-                    frames.push((
-                        host.capture_pixels().expect("after switch"),
-                        read(
-                            &device,
-                            &queue,
-                            &witness.lock().expect("witness").outputs[0],
-                        ),
-                    ));
-                    break;
-                }
-                assert!(Instant::now() < deadline, "edit never switches");
-            }
+            thrum_test_support::wait::until_at(
+                "edit never switches",
+                deadline,
+                || {},
+                || {
+                    if !discarded && lease.offered().is_some_and(|set| set.generation == 2) {
+                        clock += Duration::from_millis(16);
+                        host.advance(clock)
+                            .expect("advance switch")
+                            .encode_scene()
+                            .expect("record switch")
+                            .skip();
+                        assert_eq!(stats.lock().expect("stats").drawn, Some(1));
+                        discarded = true;
+                    }
+                    let pixels = host.capture_pixels().expect("edit frame");
+                    let words = read(
+                        &device,
+                        &queue,
+                        &witness.lock().expect("witness").outputs[0],
+                    );
+                    frames.push((pixels, words));
+                    if stats.lock().expect("stats").drawn == Some(2) {
+                        frames.push((
+                            host.capture_pixels().expect("after switch"),
+                            read(
+                                &device,
+                                &queue,
+                                &witness.lock().expect("witness").outputs[0],
+                            ),
+                        ));
+                        return Some(());
+                    }
+                    None
+                },
+            );
             assert!(discarded, "switch recording was discarded");
             let mut fresh = GameSetup::default()
                 .prepare(&device, &queue, &caps, presenting())

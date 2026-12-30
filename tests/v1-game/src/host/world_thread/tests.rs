@@ -7,6 +7,7 @@ use std::{
 use super::{WorldClient, WorldControls};
 use crate::{host::world::WorldDriver, scene};
 use thrum_core::sim::{WorldLaneFault, WorldLifecycle, WorldLifecycleReply};
+use thrum_test_support::wait;
 
 fn transition(controls: &WorldControls, request: WorldLifecycle) -> WorldLifecycleReply {
     controls
@@ -17,17 +18,14 @@ fn transition(controls: &WorldControls, request: WorldLifecycle) -> WorldLifecyc
         Err(WorldLaneFault::Busy)
     ));
     let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        if let Some(reply) = controls.poll_lifecycle_reply().expect("world transition") {
-            assert_eq!(reply.request, request);
-            return reply;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "world transition did not complete"
-        );
-        thread::sleep(Duration::from_millis(1));
-    }
+    let reply = wait::until_at(
+        "world transition did not complete",
+        deadline,
+        || thread::sleep(Duration::from_millis(1)),
+        || controls.poll_lifecycle_reply().expect("world transition"),
+    );
+    assert_eq!(reply.request, request);
+    reply
 }
 
 #[test]
@@ -56,24 +54,28 @@ fn world_advances_and_accepts_controls_while_render_is_idle() {
     thread::sleep(Duration::from_millis(85));
     let deadline = Instant::now() + Duration::from_secs(1);
     let mut observed_tick = initial_tick;
-    let advanced = loop {
-        let advanced = client.poll(origin.elapsed()).expect("world status");
-        assert_eq!(
-            u64::from(advanced.completed_ticks),
-            advanced.tick - observed_tick,
-            "each world tick is reported once"
-        );
-        observed_tick = advanced.tick;
-        if observed_tick - initial_tick >= 3 {
-            break advanced;
-        }
-        assert!(
-            Instant::now() < deadline,
+    let advanced = wait::observe(
+        deadline,
+        || thread::sleep(Duration::from_millis(5)),
+        || {
+            let advanced = client.poll(origin.elapsed()).expect("world status");
+            assert_eq!(
+                u64::from(advanced.completed_ticks),
+                advanced.tick - observed_tick,
+                "each world tick is reported once"
+            );
+            observed_tick = advanced.tick;
+            (observed_tick - initial_tick >= 3)
+                .then_some(advanced)
+                .ok_or(())
+        },
+    )
+    .unwrap_or_else(|()| {
+        panic!(
             "world failed to advance without render: {:?}",
             controls.check_health()
-        );
-        thread::sleep(Duration::from_millis(5));
-    };
+        )
+    });
     assert!(
         controls
             .check_health()
@@ -121,15 +123,19 @@ fn conversion_preserves_held_controls_until_a_new_valid_input() {
     // Observe actual progress; scheduling under concurrent GPU preparation
     // does not promise the worker has run after a fixed sleep.
     let deadline = Instant::now() + Duration::from_secs(3);
-    while client
-        .poll(origin.elapsed())
-        .expect("held control progress")
-        .tick
-        == 0
-    {
-        assert!(Instant::now() < deadline, "held controls did not advance");
-        thread::sleep(Duration::from_millis(1));
-    }
+    wait::until_at(
+        "held controls did not advance",
+        deadline,
+        || thread::sleep(Duration::from_millis(1)),
+        || {
+            (client
+                .poll(origin.elapsed())
+                .expect("held control progress")
+                .tick
+                != 0)
+                .then_some(())
+        },
+    );
     let moved = client.published_page().expect("moved page");
     let moved_x = moved.position(handle).expect("moved position").0[0];
     assert!(moved_x > initial_x, "handoff kept the held control");
@@ -137,28 +143,36 @@ fn conversion_preserves_held_controls_until_a_new_valid_input() {
     controls.set_controls([0.0; 3]).expect("reset held control");
     let target = client.tick() + 3;
     let deadline = Instant::now() + Duration::from_secs(1);
-    while client
-        .poll(origin.elapsed())
-        .expect("reset control progress")
-        .tick
-        < target
-    {
-        assert!(Instant::now() < deadline, "reset controls did not advance");
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait::until_at(
+        "reset controls did not advance",
+        deadline,
+        || thread::sleep(Duration::from_millis(5)),
+        || {
+            (client
+                .poll(origin.elapsed())
+                .expect("reset control progress")
+                .tick
+                >= target)
+                .then_some(())
+        },
+    );
     let stopped = client.published_page().expect("stopped page");
     let stopped_x = stopped.position(handle).expect("stopped position").0[0];
     drop(stopped);
     let target = client.tick() + 1;
-    while client
-        .poll(origin.elapsed())
-        .expect("stable control progress")
-        .tick
-        < target
-    {
-        assert!(Instant::now() < deadline, "stable controls did not advance");
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait::until_at(
+        "stable controls did not advance",
+        deadline,
+        || thread::sleep(Duration::from_millis(5)),
+        || {
+            (client
+                .poll(origin.elapsed())
+                .expect("stable control progress")
+                .tick
+                >= target)
+                .then_some(())
+        },
+    );
     let still = client.published_page().expect("stable page");
     assert_eq!(
         still.position(handle).expect("stable position").0[0],
@@ -180,17 +194,17 @@ fn first_overload_refusal_remains_visible_after_stopped_clock_polls() {
     )
     .expect("resident world");
     let deadline = Instant::now() + Duration::from_secs(1);
-    let refused = loop {
-        if let Some(refused) = client
-            .poll(origin.elapsed())
-            .expect("world status")
-            .overload
-        {
-            break refused;
-        }
-        assert!(Instant::now() < deadline, "overload was not reported");
-        thread::sleep(Duration::from_millis(5));
-    };
+    let refused = wait::until_at(
+        "overload was not reported",
+        deadline,
+        || thread::sleep(Duration::from_millis(5)),
+        || {
+            client
+                .poll(origin.elapsed())
+                .expect("world status")
+                .overload
+        },
+    );
     assert!(refused > 0);
     assert!(matches!(
         controls
@@ -270,10 +284,12 @@ fn native_pause_retains_authority_and_controls_without_render_callbacks() {
     let initial_id = initial.id();
     drop(initial);
     let deadline = Instant::now() + Duration::from_secs(3);
-    while client.poll(origin.elapsed()).unwrap().tick < 2 {
-        assert!(Instant::now() < deadline, "initial world progress");
-        thread::sleep(Duration::from_millis(1));
-    }
+    wait::until_at(
+        "initial world progress",
+        deadline,
+        || thread::sleep(Duration::from_millis(1)),
+        || (client.poll(origin.elapsed()).unwrap().tick >= 2).then_some(()),
+    );
     let paused = transition(&controls, WorldLifecycle::Pause);
     assert_eq!(paused.id.epoch, initial_id.epoch);
     assert_eq!(paused.clock.alpha_at(Duration::MAX), 1.0);
@@ -308,10 +324,12 @@ fn native_pause_retains_authority_and_controls_without_render_callbacks() {
     assert_eq!(resumed.clock.alpha_at(Duration::MAX), 1.0);
     let target = resumed.id.tick + 2;
     let deadline = Instant::now() + Duration::from_secs(3);
-    while client.poll(origin.elapsed()).unwrap().tick < target {
-        assert!(Instant::now() < deadline, "resumed world progress");
-        thread::sleep(Duration::from_millis(1));
-    }
+    wait::until_at(
+        "resumed world progress",
+        deadline,
+        || thread::sleep(Duration::from_millis(1)),
+        || (client.poll(origin.elapsed()).unwrap().tick >= target).then_some(()),
+    );
     let final_pause = transition(&controls, WorldLifecycle::Pause);
     client.poll(origin.elapsed()).unwrap();
     let page = client.published_page().unwrap();

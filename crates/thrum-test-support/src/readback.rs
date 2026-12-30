@@ -58,6 +58,53 @@ pub struct Readback {
     lead: usize,
 }
 
+/// A submitted copy whose map callback was attached to its command encoder.
+/// Keep the completion token and callback together until its bytes are read.
+#[must_use = "wait for the submitted copy before reusing its staging buffer"]
+pub struct Submitted {
+    copy: Readback,
+    submission: wgpu::SubmissionIndex,
+    mapped: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+}
+
+impl Submitted {
+    /// The submission that includes this copy.
+    #[must_use]
+    pub fn index(&self) -> &wgpu::SubmissionIndex {
+        &self.submission
+    }
+
+    /// Wait for the submission and its map callback with the caller's timeout for each.
+    ///
+    /// # Panics
+    /// Fails if either wait expires or the device or map reports an error.
+    #[must_use]
+    pub fn wait(self, device: &wgpu::Device, timeout: Duration) -> Vec<u8> {
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(self.submission),
+                timeout: Some(timeout),
+            })
+            .expect("readback submission");
+        self.mapped
+            .recv_timeout(timeout)
+            .expect("readback callback")
+            .expect("readback map");
+        self.copy.packed_bytes()
+    }
+
+    /// Drive callbacks under the caller's watchdog, keeping its operation and frame identity.
+    ///
+    /// # Panics
+    /// Fails on device or mapping failure, or if the producer disconnects.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn wait_pending(self, device: &wgpu::Device, pending: super::progress::Pending) -> Vec<u8> {
+        pending.mapped(device, self.mapped);
+        self.copy.packed_bytes()
+    }
+}
+
 fn bounds(range: &impl RangeBounds<u64>, len: u64) -> Range<u64> {
     let start = match range.start_bound() {
         Bound::Included(&start) => start,
@@ -90,6 +137,26 @@ fn staging(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
 }
 
 impl Readback {
+    /// Read all bytes of an existing `MAP_READ` staging buffer. The caller has already
+    /// encoded the copy. This retains a handle to the same allocation and unmaps it for reuse.
+    pub fn staged(buffer: &wgpu::Buffer) -> Self {
+        let len = usize_from(buffer.size());
+        Self::contiguous(buffer.clone(), len, 0)
+    }
+
+    fn contiguous(staging: wgpu::Buffer, len: usize, lead: usize) -> Self {
+        Self {
+            staging,
+            rows: Rows {
+                packed: len,
+                padded: len,
+                count: 1,
+            },
+            bytes: 0..len,
+            lead,
+        }
+    }
+
     /// Append a copy of `range` of `buffer`, which needs `COPY_SRC`, to `encoder`.
     ///
     /// # Panics
@@ -109,17 +176,11 @@ impl Readback {
         if end > start {
             encoder.copy_buffer_to_buffer(buffer, start, &staging, 0, end - start);
         }
-        let len = usize_from(range.end - range.start);
-        Self {
+        Self::contiguous(
             staging,
-            rows: Rows {
-                packed: len,
-                padded: len,
-                count: 1,
-            },
-            bytes: 0..len,
-            lead: usize_from(range.start - start),
-        }
+            usize_from(range.end - range.start),
+            usize_from(range.start - start),
+        )
     }
 
     /// Append a copy of one mip, or one layer of it, of a 2D, 3D or array `texture`, which needs `COPY_SRC`,
@@ -206,6 +267,21 @@ impl Readback {
         }
     }
 
+    /// Attach the map to the encoder holding this copy and submit it. Use this when
+    /// the test observes publication and copy completion on the same queue.
+    pub fn submit(self, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) -> Submitted {
+        let (send, mapped) = std::sync::mpsc::channel();
+        encoder.map_buffer_on_submit(&self.staging, wgpu::MapMode::Read, .., move |result| {
+            drop(send.send(result));
+        });
+        let submission = queue.submit([encoder.finish()]);
+        Submitted {
+            copy: self,
+            submission,
+            mapped,
+        }
+    }
+
     /// Wait at most [`WAIT`] for `submission`, the one holding this copy, and return the packed bytes.
     ///
     /// # Panics
@@ -235,6 +311,44 @@ impl Readback {
             })
             .expect("readback map callback after its submission completed");
         mapped.expect("readback staging buffer mapped");
+        self.packed_bytes()
+    }
+
+    /// Read an already submitted copy without blocking the event loop that runs its map callback.
+    /// The caller supplies a monotonic clock and a timer to await between polls. The timeout starts
+    /// after registration. A result delivered during the last suspension still wins.
+    ///
+    /// # Panics
+    /// Fails if polling or mapping fails, the callback disconnects or the timeout expires.
+    pub async fn wait_async<I, F>(
+        self,
+        device: &wgpu::Device,
+        timeout: Duration,
+        now: impl Fn() -> I,
+        pause: impl FnMut() -> F,
+    ) -> Vec<u8>
+    where
+        I: Ord + std::ops::Add<Duration, Output = I>,
+        F: Future<Output = ()>,
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.staging
+            .map_async(wgpu::MapMode::Read, .., move |result| {
+                tx.send(result).expect("map caller");
+            });
+        let deadline = now() + timeout;
+        crate::wait::until_async("map timed out", deadline, now, pause, || {
+            device.poll(wgpu::PollType::Poll).expect("poll map");
+            match rx.try_recv() {
+                Ok(result) => {
+                    result.expect("map");
+                    Some(())
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(error) => panic!("map callback: {error}"),
+            }
+        })
+        .await;
         self.packed_bytes()
     }
 
