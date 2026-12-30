@@ -19,6 +19,8 @@ pub(in crate::game) struct InputQueue {
     #[cfg(feature = "dev")]
     turn: Option<TurnRequests>,
     pending_commands: Vec<Message>,
+    /// The player who turned on the game's switch while a tool held time.
+    held_switch: Option<Player>,
     pub(in crate::game) inputs: TickInputs,
     pub(in crate::game) sampler: Sampler,
     pub(in crate::game) input_scene: Option<u64>,
@@ -33,12 +35,36 @@ impl InputQueue {
             #[cfg(feature = "dev")]
             turn: None,
             pending_commands: Vec::new(),
+            held_switch: None,
             inputs: TickInputs::default(),
             sampler,
             input_scene: None,
             pretended: Vec::new(),
             pads_made: 0,
         }
+    }
+
+    /// Leave devices and the sampler connected. A restored branch inherits
+    /// neither a partly admitted turn nor anything waiting for its next tick.
+    pub(super) fn discard_staged(&mut self) {
+        let Self {
+            #[cfg(feature = "dev")]
+            turn,
+            pending_commands,
+            held_switch,
+            inputs,
+            sampler: _,
+            input_scene: _,
+            pretended: _,
+            pads_made: _,
+        } = self;
+        #[cfg(feature = "dev")]
+        {
+            *turn = None;
+        }
+        pending_commands.clear();
+        *held_switch = None;
+        inputs.discard_staged();
     }
 
     pub(super) fn queue_command(
@@ -59,6 +85,29 @@ impl InputQueue {
         };
         self.pending_commands.push(message);
         Delivery::Queued
+    }
+
+    pub(in crate::game) fn switch_while_held(&mut self, player: Option<Player>) {
+        self.held_switch = player;
+    }
+
+    /// The switch holding the clock can belong to a different player.
+    /// After the tool decides whether to step, release and reclaim that
+    /// switch in one tick. Replay needs only the two ordinary requests.
+    pub(in crate::game) fn admit_held_switch(&mut self, current: Option<Player>) -> crate::Result {
+        use crate::input::orders::{PauseAsk, PauseRequest};
+        if let Some(player) = self.held_switch
+            && current != Some(player)
+        {
+            self.check_pause_limit(2)?;
+            let switch = |on| PauseRequest {
+                player,
+                ask: PauseAsk::Switch(on),
+            };
+            self.inputs.pause.splice(..0, [switch(false), switch(true)]);
+        }
+        self.held_switch = None;
+        Ok(())
     }
 
     /// A rejected batch of local pause requests cannot fit on a retry either.

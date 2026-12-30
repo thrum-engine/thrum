@@ -1,13 +1,13 @@
 //! The surface shader that a material wears, and the values that one thing has of its own.
 use crate::{Data, Num, ShaderInput};
-use thrum_shader_check::{OWN_VALUES, field_key};
+use thrum_shader_check::{OWN_VALUES as OWN, field_key};
 
 /// A surface shader of the game's, by its [`field_key`], and the values that go with this material.
 #[derive(Data, Copy)]
 #[thrum_schema("thrum::__internal::model::Shade", "frame::model::shade")]
 pub(crate) struct Shade {
     pub(crate) shader: u32,
-    pub(crate) own: [Given; OWN_VALUES],
+    pub(crate) own: [Given; OWN],
 }
 
 /// What one field of a shader is: the field's [`field_key`], or zero for no field.
@@ -29,7 +29,7 @@ impl Shade {
     pub(crate) const fn new(shader: &str) -> Self {
         Self {
             shader: field_key(shader),
-            own: [Given::NOTHING; OWN_VALUES],
+            own: [Given::NOTHING; OWN],
         }
     }
 
@@ -38,7 +38,7 @@ impl Shade {
         let place = |named| self.own.iter().position(|own| own.field == named);
         let slot = place(field).or_else(|| place(0)).unwrap_or_else(|| {
             self.own.rotate_left(1);
-            OWN_VALUES - 1
+            OWN - 1
         });
         self.own[slot] = Given { field, value };
     }

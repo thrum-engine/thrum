@@ -103,13 +103,11 @@ impl Presentation {
         self.tool_hold.take()
     }
 
-    /// The player can move the displayed switch without releasing the tool's clock.
-    pub(crate) fn pause_while_held(&mut self, pause: bool) -> bool {
-        let Some(own) = &mut self.tool_hold else {
-            return false;
-        };
-        *own = pause;
-        true
+    /// Return the previous setting when a tool owns the clock.
+    pub(crate) fn pause_while_held(&mut self, pause: bool) -> Option<bool> {
+        self.tool_hold
+            .as_mut()
+            .map(|own| std::mem::replace(own, pause))
     }
 
     /// Screen time advances once per picture, including pictures that reuse
@@ -287,7 +285,9 @@ impl Presentation {
                     .iter_mut()
                     .find(|f| f.player == player)
                 {
-                    friend.input.paused(pause);
+                    if self.tool_hold.is_none() {
+                        friend.input.paused(pause);
+                    }
                     switches.push((player, pause));
                 }
             }

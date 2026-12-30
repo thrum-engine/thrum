@@ -36,6 +36,13 @@ pub trait Actions: Data + super::device::ScreenActions + Default {
     /// fn fields<A: ::thrum::Actions>() -> usize { A::SLOTS.len() }
     /// ```
     const SLOTS: &'static [(&'static str, u128, usize, usize)];
+    /// The field identities used before the digest epoch changed, in the same order as the slots.
+    #[doc(hidden)]
+    ///
+    /// ```
+    /// fn former<A: ::thrum::Actions>() -> usize { A::FORMER_VALUES.len() }
+    /// ```
+    const FORMER_VALUES: &'static [u128] = &[];
     /// Each bound field and what it is: `button`, `axis`, `stick` or `heading`.
     #[cfg(feature = "dev")]
     #[doc(hidden)]

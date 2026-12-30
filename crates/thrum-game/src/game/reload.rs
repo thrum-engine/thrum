@@ -87,7 +87,8 @@ impl TestGame {
             crate::game::host::description::Launch {
                 diagnostics: crate::fault::Diagnostics::default(),
                 value: self.definition.first(),
-                overrides: Vec::new(),
+                #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+                trial_settings: BTreeMap::new(),
                 setup,
                 crew: None,
                 mode: crate::game::session::SessionMode::Solo,

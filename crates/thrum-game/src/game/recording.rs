@@ -188,7 +188,7 @@ impl RecordedRun {
 /// rules already, or when an older run does not say.
 fn reading(actions: &Layout, root: Option<&Part>, maps: &Maps) -> Option<(Carry, Before)> {
     let current = maps.frame_layout();
-    if actions.is_empty() || *actions == current {
+    if actions.is_empty() || actions.fits_current(&current) {
         return None;
     }
     Some((Carry::between(actions, &current)?, Before::root(root)))

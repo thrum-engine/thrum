@@ -132,3 +132,71 @@ fn dragging_still_snaps_and_existing_choice_names_and_indices_still_read() -> Re
     );
     Ok(())
 }
+
+#[derive(crate::Resource, Default)]
+struct AtEntry(Num, Difficulty);
+
+mod rules {
+    use super::{AtEntry, Tuning};
+    #[expect(clippy::needless_pass_by_value, reason = "rule inputs are loans")]
+    pub(super) fn note(tuning: crate::Res<'_, Tuning>, mut start: crate::ResMut<'_, AtEntry>) {
+        *start = AtEntry(tuning.force, tuning.difficulty);
+    }
+}
+
+fn options() -> Game {
+    Game::new("Trial options")
+        .add(crate::RulesModule::declared(
+            module_path!(),
+            "crate::game::host::playtest::launch::tests::rules",
+            Some("note"),
+            None,
+            (None, None, "thrum-game", None),
+        ))
+        .options::<Tuning>()
+        .resource(AtEntry::default())
+        .scene(|scene: &mut Scene| scene.on_enter(rules::note))
+}
+
+#[test]
+fn variant_changes_one_recorded_option_before_entry_and_replays_its_image() -> Result {
+    use super::Hands;
+    let scratch = thrum_test_support::Scratch::new("trial-variants");
+    let file = scratch.join("options.json");
+    std::fs::write(
+        &file,
+        r#"{"tuning.force":7000,"tuning.difficulty":"VeryHard"}"#,
+    )
+    .unwrap();
+    let mut live = options().test_setup().settings_file(&file).start()?;
+    assert_eq!(
+        live.resource::<AtEntry>()?,
+        AtEntry(7000.into(), Difficulty::VeryHard)
+    );
+    live.start_recording()?;
+    live.step()?;
+    let run = scratch.join("hands.thrum-rec");
+    live.finish_recording().unwrap().write(&run)?;
+    let trials = options().trials(Epoch::Canonical)?;
+    for (settings, force) in [
+        (Settings::new(), 7000),
+        (Settings::from([("tuning.force".into(), json!(9000))]), 9000),
+        (Settings::new(), 7000),
+    ] {
+        let hands = Hands::read(&run)?;
+        let mut world =
+            trials.start_play(&mut Playtest::bare(17), &settings, Some(&hands), true)?;
+        assert_eq!(
+            world.resource::<AtEntry>()?,
+            AtEntry(force.into(), Difficulty::VeryHard)
+        );
+        world.start_recording()?;
+        let mut inputs = hands.play(&world);
+        assert!(inputs.step(&mut world)?);
+        let recording = world.finish_recording().unwrap();
+        assert_eq!(recording.0.image.is_some(), !settings.is_empty());
+        let again = options().play_run(recording)?;
+        assert_eq!(again.digest(), world.digest());
+    }
+    Ok(())
+}

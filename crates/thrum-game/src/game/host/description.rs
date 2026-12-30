@@ -87,7 +87,8 @@ pub(in crate::game) struct Launch {
     #[cfg(feature = "dev")]
     pub(in crate::game) diagnostics: crate::fault::Diagnostics,
     pub(in crate::game) value: ValueRef,
-    pub(in crate::game) overrides: Vec<ValueRef>,
+    #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+    pub(in crate::game) trial_settings: thrum_playtest::protocol::Settings,
     pub(in crate::game) setup: save::Setup,
     pub(in crate::game) crew: Option<CrewPolicy>,
     pub(in crate::game) mode: SessionMode,

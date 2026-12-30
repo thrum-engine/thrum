@@ -54,7 +54,10 @@ pub fn layer_names(_: TokenStream) -> TokenStream {
 ///
 /// It brings `Clone`, `PartialEq` and `Debug`, so derive none of them beside it. An enum of plain
 /// names is also a `Choice` a player can make, whose words `#[label("..")]` on a name replaces.
-#[proc_macro_derive(Data, attributes(data, label, thrum_schema, thrum_spatial))]
+#[proc_macro_derive(
+    Data,
+    attributes(data, label, thrum_schema, thrum_spatial, thrum_former_private)
+)]
 pub fn data(input: TokenStream) -> TokenStream {
     derive_data(input, None)
 }
@@ -262,6 +265,7 @@ fn expand_actions(input: &DeriveInput, shared: bool) -> syn::Result<Tokens> {
     let mut action_bytes = Vec::new();
     let (mut action_fields, mut action_slots) = (Vec::new(), Vec::new());
     let (mut sent_fields, mut sent_slots) = (Vec::new(), Vec::new());
+    let (mut former_actions, mut former_sent) = (Vec::new(), Vec::new());
     let mut wire_roles = Vec::new();
     let mut field_bindings = Vec::new();
     let mut dev_bindings = Vec::new();
@@ -331,11 +335,13 @@ fn expand_actions(input: &DeriveInput, shared: bool) -> syn::Result<Tokens> {
         if sent {
             action_bytes.push(quote!(<#ty as ::thrum::Data>::MAX_ENCODED_BYTES));
             sent_slots.push(slot(field, sent));
+            former_sent.push(quote!(<#ty as ::thrum::Data>::FORMER_SCHEMA_ID));
             sent_fields.push(field_name);
         } else {
             axis_bits.push(quote!(<#ty as ::thrum::__derive::ActionField>::AXIS_BITS));
             action_bytes.push(quote!(<#ty as ::thrum::__derive::ActionField>::ACTION_BYTES));
             action_slots.push(slot(field, sent));
+            former_actions.push(quote!(<#ty as ::thrum::Data>::FORMER_SCHEMA_ID));
             action_fields.push(field_name);
             limits.push(aim);
             zoom_limits.push(zoom);
@@ -356,6 +362,8 @@ fn expand_actions(input: &DeriveInput, shared: bool) -> syn::Result<Tokens> {
                 const ACTION_BYTES: usize = 0_usize #(.saturating_add(#action_bytes))*;
                 const SLOTS: &'static [(&'static str, u128, usize, usize)] =
                     &[#(#action_slots,)* #(#sent_slots),*];
+                const FORMER_VALUES: &'static [u128] =
+                    &[#(#former_actions,)* #(#former_sent),*];
 
                 ::thrum::__derive::dev_fields! {
                     fn dev_kinds() -> &'static [(&'static str, &'static str)] {
@@ -1066,6 +1074,32 @@ fn schema_names(
             quote!(module_path!()),
             Tokens::new(),
         )
+    };
+    // Before epoch 2 a field's Rust visibility was part of its declaration.
+    // These engine fields needed parent access only after a module split.
+    let private;
+    let declaration = if let Some(attr) = input
+        .attrs
+        .iter()
+        .find(|a| a.path().is_ident("thrum_former_private"))
+    {
+        let Data::Struct(body) = &input.data else {
+            return Err(syn::Error::new_spanned(attr, "expected an engine struct"));
+        };
+        if check_path.is_empty() || !matches!(attr.meta, syn::Meta::Path(_)) {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "only an engine struct can pin former visibility",
+            ));
+        }
+        let mut fields = body.fields.clone();
+        for field in &mut fields {
+            field.vis = syn::Visibility::Inherited;
+        }
+        private = quote!(#fields);
+        &private
+    } else {
+        declaration
     };
     Ok((
         current,

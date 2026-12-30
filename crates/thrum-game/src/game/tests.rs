@@ -37,7 +37,8 @@ fn one_program_serves_two_worlds_with_opposite_conditions_and_private_loans() {
         #[cfg(feature = "dev")]
         diagnostics: crate::fault::Diagnostics::default(),
         value: Arc::clone(&launch.value),
-        overrides: Vec::new(),
+        #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+        trial_settings: std::collections::BTreeMap::new(),
         setup: super::save::Setup::default(),
         crew: None,
         mode: crate::game::session::SessionMode::Solo,

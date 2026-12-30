@@ -38,6 +38,52 @@ impl Default for TickInputs {
 /// A fresh sampled frame has no outstanding requests. Prediction and
 /// authority must start from the same empty set before applying orders.
 impl TickInputs {
+    /// Exploration can return to a kept world many times. Keep the frame
+    /// allocation and queue capacity while dropping the previous attempt.
+    pub(crate) fn discard_staged(&mut self) {
+        let Self {
+            frames,
+            settings,
+            #[cfg(feature = "dev")]
+            edit,
+            #[cfg(feature = "dev")]
+            recorded_edit,
+            #[cfg(feature = "dev")]
+            time_step,
+            pause,
+            scene,
+            restore,
+            cancel_restore,
+            #[cfg(feature = "multiplayer")]
+            lobby_continue,
+            #[cfg(feature = "multiplayer")]
+            profile,
+            commands,
+            replies,
+            roster,
+        } = self;
+        frames.fill(OfferedFrame::Neutral);
+        settings.clear();
+        #[cfg(feature = "dev")]
+        {
+            *edit = None;
+            *recorded_edit = None;
+            *time_step = false;
+        }
+        pause.clear();
+        *scene = None;
+        *restore = None;
+        *cancel_restore = false;
+        #[cfg(feature = "multiplayer")]
+        {
+            *lobby_continue = false;
+            *profile = crate::input::profile::Input::default();
+        }
+        commands.clear();
+        replies.clear();
+        roster.clear();
+    }
+
     pub(crate) fn from_frames(frames: Box<[OfferedFrame; SEAT_COUNT]>) -> Self {
         Self {
             frames,

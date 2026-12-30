@@ -40,7 +40,7 @@ impl TestGame {
         self.session
             .world_mut()
             .restore_twin(&world.capture, &world.state)?;
-        self.session.controls_mut().clear_commands();
+        self.session.discard_branch_inputs();
         let (live, storage) = self.session.checkpoint();
         storage.rewind(live.state(), world.tick())?;
         self.session.saves_mut().cancel();
@@ -51,10 +51,6 @@ impl TestGame {
         self.screens
             .active_mut()
             .reset_events(world.tick(), self.definition.frames());
-        self.session.controls_mut().inputs.roster.clear();
-        self.session.controls_mut().inputs.pause.clear();
-        self.session.controls_mut().inputs.scene = None;
-        self.session.controls_mut().inputs.settings.clear();
         // The next scene may have the number of the last, and its screen starts anew.
         self.session.controls_mut().input_scene = None;
         self.hold_on();
@@ -67,5 +63,43 @@ impl TestGame {
     /// so, and so does its part of a play that goes the whole way again.
     pub(super) fn hold_on(&mut self) {
         self.session.resume_controls();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::prelude::*;
+
+    #[derive(Resource, Default)]
+    struct Moves(u32);
+
+    #[test]
+    fn putting_back_a_paused_world_discards_a_staged_single_step() -> Result {
+        let mut game = Game::new("Another attempt")
+            .resource(Moves::default())
+            .scene(|scene: &mut Scene| {
+                scene.rules(|mut moves: ResMut<'_, Moves>| moves.0 += 1);
+            })
+            .test()?;
+        game.step()?;
+        let moved = game.resource::<Moves>()?.0;
+        game.pause();
+        game.step()?;
+        let kept = game.keep_world();
+        // Another attempt was going to run one tick through its pause.
+        let staged = &mut game.session.controls_mut().inputs;
+        let frames = staged.frames.as_ptr();
+        staged.time_step = true;
+        staged.cancel_restore = true;
+        game.put_back(&kept)?;
+        let current = &game.session.controls().inputs;
+        assert_eq!(frames, current.frames.as_ptr());
+        assert!(!current.cancel_restore);
+        game.step()?;
+        assert_eq!(game.resource::<Moves>()?.0, moved);
+        game.unpause();
+        game.step()?;
+        assert_eq!(game.resource::<Moves>()?.0, moved + 1);
+        Ok(())
     }
 }

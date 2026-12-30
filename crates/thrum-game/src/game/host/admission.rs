@@ -179,6 +179,14 @@ impl TestGame {
         if self.screens.get().is_some() {
             self.finish_unseen_tick()?;
         }
+        let current = self
+            .session
+            .world()
+            .state()
+            .pause
+            .as_ref()
+            .and_then(|pause| pause.by);
+        self.session.controls_mut().admit_held_switch(current)?;
         let admitted = self.sample_tick();
         #[cfg(feature = "dev")]
         if admitted.is_err() {

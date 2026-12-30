@@ -112,7 +112,6 @@ impl GameDefinition {
         mut value: ValueRef,
         seed: u64,
         setup: save::Setup,
-        overrides: Vec<ValueRef>,
         entry: &restart::Entry,
     ) -> Result<Initial> {
         let program = self.program();
@@ -131,13 +130,6 @@ impl GameDefinition {
                 )
             })?;
         let mut state = AuthorityState::seeded(seed, self.defaults());
-        for value in overrides {
-            crate::data::value::check_value(value.as_ref())?;
-            program
-                .content
-                .check_value(value.as_ref(), || value.label().to_owned())?;
-            state.resources.install(value.as_ref(), false);
-        }
         entry.restore_counts(&mut state);
         let storage = setup.start(
             self.persisted(),
@@ -159,30 +151,36 @@ impl GameDefinition {
         })
     }
 
-    fn enter(
+    #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+    fn apply_trial_settings(
         &self,
-        launch: Launch,
-        seed: u64,
-        history_ticks: NonZeroUsize,
-        entry: &restart::Entry,
-    ) -> Result<Started> {
-        let Launch {
-            #[cfg(feature = "dev")]
-            diagnostics,
-            value,
-            overrides,
-            setup,
-            crew,
-            mut mode,
-        } = launch;
+        state: &mut AuthorityState,
+        trial_settings: &thrum_playtest::protocol::Settings,
+    ) -> Result<()> {
         let program = self.program();
-        let Initial {
-            mut state,
-            mut storage,
-            operation,
-            restart_warning,
-        } = self.initial(value, seed, setup, overrides, entry)?;
-        let _ = &mut storage;
+        // A recorded entry can supply player options. Edit only the requested
+        // fields of that value before the first scene's rules see it.
+        if !trial_settings.is_empty() {
+            let (overrides, _) = crate::settings::Panel::for_trial(
+                state.resources.clone(),
+                self.shared_settings(),
+                trial_settings,
+            )?;
+            for value in overrides {
+                crate::data::value::check_value(value.as_ref())?;
+                program
+                    .content
+                    .check_value(value.as_ref(), || value.label().to_owned())?;
+                state.resources.install(value.as_ref(), false);
+            }
+        }
+        Ok(())
+    }
+
+    fn rule_runtime(
+        &self,
+        crew: Option<thrum_core::sim::CrewPolicy>,
+    ) -> Result<thrum_core::sim::GameRuntime<Authority>> {
         let mut runtime = self
             .blueprint()
             .start_with_rule_boundaries(
@@ -199,6 +197,37 @@ impl GameDefinition {
                 )
             })?;
         runtime.set_crew_policy(crew.unwrap_or_else(|| crew::interactive(None)));
+        Ok(runtime)
+    }
+
+    fn enter(
+        &self,
+        launch: Launch,
+        seed: u64,
+        history_ticks: NonZeroUsize,
+        entry: &restart::Entry,
+    ) -> Result<Started> {
+        let Launch {
+            #[cfg(feature = "dev")]
+            diagnostics,
+            value,
+            #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+            trial_settings,
+            setup,
+            crew,
+            mut mode,
+        } = launch;
+        let program = self.program();
+        let Initial {
+            mut state,
+            mut storage,
+            operation,
+            restart_warning,
+        } = self.initial(value, seed, setup, entry)?;
+        #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+        self.apply_trial_settings(&mut state, &trial_settings)?;
+        let _ = &mut storage;
+        let mut runtime = self.rule_runtime(crew)?;
         let bound = program.bind(&runtime);
         let mut events = (mode.has_viewer() && self.reads_events()).then(EventRing::default);
         state.presentation = self.visible();

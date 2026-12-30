@@ -698,9 +698,7 @@ impl TestGame {
                 record.displaced.rewind(recording, tick, window);
             }
         }
-        self.session.controls_mut().clear_commands();
-        self.session.controls_mut().inputs = TickInputs::default();
-        self.session.record_mut().screen_events.clear();
+        self.session.discard_branch_inputs();
         let (live, storage) = self.session.checkpoint();
         storage.rewind(live.state(), tick)?;
         self.session.saves_mut().cancel();

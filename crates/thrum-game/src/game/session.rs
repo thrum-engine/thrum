@@ -551,6 +551,13 @@ impl RunSession {
             .queue_command(readers, sender, command, reserved)
     }
 
+    /// A branch keeps its committed inputs. Pending screen events and
+    /// next-tick requests belong to the branch that has just been left.
+    pub(super) fn discard_branch_inputs(&mut self) {
+        self.controls.discard_staged();
+        self.record.screen_events.clear();
+    }
+
     pub(super) fn controls(&self) -> &InputQueue {
         &self.controls
     }

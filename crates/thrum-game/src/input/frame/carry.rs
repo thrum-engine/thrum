@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use thrum_core::profile::{StateBytes, StateDecodeError, StateReader};
 
-use super::{ACTION_BYTES, Cursor, Frame, Maps, OfferedFrame, RecordedFrame};
+use super::{ACTION_BYTES, AXIS_BITS, Cursor, Frame, Maps, OfferedFrame, RecordedFrame};
 #[cfg(feature = "dev")]
 use crate::Player;
 use crate::{
@@ -15,22 +15,48 @@ use crate::{
 };
 
 /// Where each action's value sits in a frame.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(try_from = "Vec<MapLayout>")]
 pub(crate) struct Layout(Vec<MapLayout>);
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+impl TryFrom<Vec<MapLayout>> for Layout {
+    type Error = &'static str;
+
+    fn try_from(maps: Vec<MapLayout>) -> Result<Self, Self::Error> {
+        let layout = Self(maps);
+        layout
+            .fits()
+            .then_some(layout)
+            .ok_or("the recorded actions do not fit an input frame")
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct MapLayout {
     name: String,
     fields: Vec<FieldLayout>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct FieldLayout {
     name: String,
     /// The identity of the value's type.
     value: u128,
+    /// Only a live declaration supplies an alternative identity. A recording
+    /// cannot grant itself permission to reinterpret an action.
+    #[serde(skip)]
+    former: Option<u128>,
     bits: usize,
     bytes: usize,
+}
+
+impl FieldLayout {
+    fn accepts(&self, recorded: &Self) -> bool {
+        self.name == recorded.name
+            && self.bits == recorded.bits
+            && self.bytes == recorded.bytes
+            && (self.value == recorded.value || self.former == Some(recorded.value))
+    }
 }
 
 /// One action's room in a frame.
@@ -65,12 +91,32 @@ impl Layout {
         self.0.is_empty()
     }
 
-    pub(super) fn add(&mut self, name: &str, slots: &[(&str, u128, usize, usize)]) {
+    pub(crate) fn fits_current(&self, current: &Self) -> bool {
+        self.0.len() == current.0.len()
+            && self.0.iter().zip(&current.0).all(|(old, now)| {
+                old.name == now.name
+                    && old.fields.len() == now.fields.len()
+                    && old
+                        .fields
+                        .iter()
+                        .zip(&now.fields)
+                        .all(|(old, now)| now.accepts(old))
+            })
+    }
+
+    pub(super) fn add(
+        &mut self,
+        name: &str,
+        slots: &[(&str, u128, usize, usize)],
+        former: &[u128],
+    ) {
         self.0.push(MapLayout {
             name: name.to_owned(),
             fields: slots
                 .iter()
-                .map(|&(name, value, bits, bytes)| FieldLayout {
+                .enumerate()
+                .map(|(index, &(name, value, bits, bytes))| FieldLayout {
+                    former: former.get(index).copied(),
                     name: name.to_owned(),
                     value,
                     bits,
@@ -100,9 +146,23 @@ impl Layout {
     }
 
     fn fits(&self) -> bool {
-        self.rooms().last().is_none_or(|(_, _, room)| {
-            room.axis + room.bits <= 64 && room.action + room.bytes <= ACTION_BYTES
+        let (mut bits, mut bytes) = (1_usize, 0_usize);
+        self.0.iter().flat_map(|map| &map.fields).all(|field| {
+            bits = bits.saturating_add(field.bits);
+            bytes = bytes.saturating_add(field.bytes);
+            bits <= AXIS_BITS && bytes <= ACTION_BYTES
         })
+    }
+
+    // A module move can keep its old controls only if both layouts identify
+    // the map unambiguously. Never give a retired player's button to a sibling.
+    fn unique_short_name(&self, name: &str) -> bool {
+        self.0
+            .iter()
+            .filter(|map| short(&map.name) == short(name))
+            .take(2)
+            .count()
+            == 1
     }
 }
 
@@ -136,15 +196,24 @@ impl Carry {
                         here.iter().find(|(other, action, _)| {
                             (other.name == map.name
                                 || !whole && short(&other.name) == short(&map.name))
-                                && action.name == field.name
-                                && action.value == field.value
+                                && action.accepts(field)
                         })
                     };
+                    let destination = same(true).or_else(|| {
+                        if recorded.unique_short_name(&map.name)
+                            && current.unique_short_name(&map.name)
+                        {
+                            same(false)
+                        } else {
+                            None
+                        }
+                    });
                     Move {
                         name: format!("{}.{}", short(&map.name), field.name),
-                        button: field.value == Button::SCHEMA_ID,
+                        button: field.value == Button::SCHEMA_ID
+                            || field.value == Button::FORMER_SCHEMA_ID,
                         from,
-                        to: same(true).or_else(|| same(false)).map(|(_, _, room)| *room),
+                        to: destination.map(|(_, _, room)| *room),
                     }
                 })
                 .collect(),
@@ -266,7 +335,7 @@ impl Part {
     }
 
     pub(crate) fn fits(&self, maps: &Maps) -> bool {
-        self.layout == maps.frame_layout()
+        self.layout.fits_current(&maps.frame_layout())
     }
 
     /// Read past this part, and keep the actions that `maps` declare too as they were held.
@@ -306,7 +375,11 @@ impl Maps {
     pub(crate) fn frame_layout(&self) -> Layout {
         let mut layout = Layout::default();
         for (map, _) in &self.maps {
-            layout.add(&crate::names::presented(map.name), map.slots);
+            layout.add(
+                &crate::names::presented(map.name),
+                map.slots,
+                map.former_values,
+            );
         }
         layout
     }
@@ -353,8 +426,76 @@ mod tests {
             .map(|&(name, value, bits)| (name, value, bits, 0))
             .collect();
         let mut layout = Layout::default();
-        layout.add("game::rules::Steer", &slots);
+        layout.add("game::rules::Steer", &slots, &[]);
         layout
+    }
+
+    #[test]
+    fn former_axis_and_sent_values_keep_their_rooms_but_retyped_fields_do_not() {
+        use crate::{Actions, Num};
+
+        #[derive(Data, Default)]
+        struct Target(Num);
+
+        #[derive(Actions)]
+        struct Steer {
+            #[sent]
+            target: Target,
+            #[bind(Key::Space)]
+            jump: Button,
+        }
+
+        // Axis(Num) in 59c219a used the pre-canonical declaration of both types.
+        let prior = 268_474_589_566_241_008_519_662_662_509_512_419_142;
+        assert_eq!(Axis::FORMER_SCHEMA_ID, prior);
+        assert_ne!(prior, Axis::SCHEMA_ID);
+        let old = layout(&[("turn", prior, 16)]);
+        let mut current = Layout::default();
+        current.add(
+            "game::rules::Steer",
+            &[("turn", Axis::SCHEMA_ID, 16, 0)],
+            &[prior],
+        );
+        assert!(old.fits_current(&current));
+        current.0[0].fields[0].bits = 15;
+        assert!(!old.fits_current(&current));
+
+        // Bound fields precede sent data on the wire, regardless of declaration order.
+        assert_eq!(
+            Steer::FORMER_VALUES,
+            &[Button::FORMER_SCHEMA_ID, Target::FORMER_SCHEMA_ID]
+        );
+        let mut current = Layout::default();
+        current.add("game::rules::Steer", Steer::SLOTS, Steer::FORMER_VALUES);
+        let mut old = current.clone();
+        for field in &mut old.0[0].fields {
+            field.value = field.former.take().unwrap();
+        }
+        let written = serde_json::to_string(&old).unwrap();
+        assert!(!written.contains("former"));
+        let old: Layout = serde_json::from_str(&written).unwrap();
+        assert!(old.fits_current(&current));
+        let sample = Frame {
+            axes: 1 | (3 << 1),
+            ..Frame::default()
+        };
+        let mut sent = sample;
+        sent.action[..4].copy_from_slice(&[1, 2, 3, 4]);
+        let carry = Carry::between(&old, &current).unwrap();
+        assert_eq!(carry.gone(&sent, &Frame::default()).count(), 0);
+        let last = Frame {
+            axes: 1 | (4 << 1),
+            ..Frame::default()
+        };
+        let sent = carry.frame(&sent, &Frame::default(), &last);
+        assert_eq!(sent.axes, 1 | (7 << 1));
+        assert_eq!(&sent.action[..4], &[1, 2, 3, 4]);
+        current.0[0].fields[1].bytes += 1;
+        let carry = Carry::between(&old, &current).unwrap();
+        assert_eq!(
+            carry.gone(&sent, &Frame::default()).collect::<Vec<_>>(),
+            ["Steer.target"]
+        );
     }
 
     #[test]
@@ -399,5 +540,61 @@ mod tests {
         let carry = Carry::between(&old, &retyped).expect("a layout that fits");
         assert_eq!(carry.gone(&sample, &before).count(), 3);
         assert!(Carry::between(&layout(&[("huge", axis, 99)]), &new).is_none());
+    }
+
+    #[test]
+    fn ambiguous_short_map_names_never_transfer_another_maps_press() {
+        let fields = [("jump", Button::SCHEMA_ID, 3, 0)];
+        let mut both = Layout::default();
+        both.add("game::left::Steer", &fields, &[]);
+        both.add("game::right::Steer", &fields, &[]);
+        let mut right = Layout::default();
+        right.add("game::right::Steer", &fields, &[]);
+        let mut moved = Layout::default();
+        moved.add("game::now::Steer", &fields, &[]);
+        let zero = Frame::default();
+        let press = Frame {
+            axes: 1 | (3 << 1),
+            ..Frame::default()
+        };
+        let other = Frame {
+            axes: 1 | (3 << 4),
+            ..Frame::default()
+        };
+        let lost = Carry::between(&both, &right).unwrap();
+        assert_eq!(lost.frame(&press, &zero, &zero).axes, 1);
+        assert_eq!(lost.gone(&press, &zero).collect::<Vec<_>>(), ["Steer.jump"]);
+        assert_eq!(lost.frame(&other, &zero, &zero).axes, press.axes);
+        let ambiguous = Carry::between(&moved, &both).unwrap();
+        assert_eq!(ambiguous.frame(&press, &zero, &zero).axes, 1);
+        let renamed = Carry::between(&right, &moved).unwrap();
+        assert_eq!(renamed.frame(&press, &zero, &zero).axes, press.axes);
+    }
+
+    #[test]
+    fn invalid_layout_sizes_cannot_wrap_into_the_frame() {
+        let current = layout(&[("jump", Button::SCHEMA_ID, 3)]);
+        let full = layout(&[("jump", Button::SCHEMA_ID, AXIS_BITS - 1)]);
+        assert!(full.fits());
+        for width in [AXIS_BITS, usize::MAX] {
+            let old = layout(&[("jump", Button::SCHEMA_ID, width)]);
+            assert!(Carry::between(&old, &current).is_none());
+            assert!(Layout::try_from(old.0).is_err());
+        }
+        let mut old = Layout::default();
+        old.add(
+            "game::rules::Steer",
+            &[("x", 1, 0, 4), ("y", 1, 0, usize::MAX)],
+            &[],
+        );
+        assert!(Carry::between(&old, &current).is_none());
+        assert!(Layout::try_from(old.0).is_err());
+    }
+
+    #[test]
+    fn oversized_declarations_are_refused_before_replay() {
+        let old = layout(&[("jump", Button::SCHEMA_ID, AXIS_BITS)]);
+        let bytes = serde_json::to_vec(&old).unwrap();
+        assert!(serde_json::from_slice::<Layout>(&bytes).is_err());
     }
 }

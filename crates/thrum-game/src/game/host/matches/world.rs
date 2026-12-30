@@ -10,7 +10,6 @@ use super::Result;
 use crate::{
     Error, TestGame,
     input::frame::session::{HostOrders, Sample, Wire},
-    run::input::TickInputs,
     runtime::AuthorityState,
     save::params::ScreenSaveRole,
 };
@@ -282,9 +281,8 @@ impl TestGame {
             .reset_events(baseline_tick, self.definition.frames());
         self.screens.active_mut().primary_mut().shown_scene = None;
         self.session.controls_mut().input_scene = None;
-        self.session.controls_mut().inputs = TickInputs::default();
+        self.session.discard_branch_inputs();
         self.session.saves_mut().cancel();
-        self.session.controls_mut().clear_commands();
         self.screens.active_mut().discard_branch_requests();
         self.screens.active_mut().primary_mut().last_page = None;
         self.screens.active_mut().primary_mut().reset_pose_cuts();

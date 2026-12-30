@@ -22,7 +22,7 @@ use super::{
     report::{say, unread},
 };
 use {
-    crate::game::host::recording::Hands,
+    crate::game::host::recording::{Hands, TrialInputs},
     crate::{Error, Game, Random, Result, TestGame},
 };
 
@@ -269,7 +269,7 @@ impl Playtest {
         &mut self,
         world: &mut TestGame,
         chances: &mut Random,
-        hands: &mut Option<Hands>,
+        hands: &mut Option<TrialInputs>,
     ) -> std::result::Result<Option<End>, Broken> {
         if let Some(Bot::Turn(bot)) = &mut self.bot {
             let player = world.first_here();
@@ -278,9 +278,17 @@ impl Playtest {
             session.inbox().clear();
         }
         if let Some(Bot::Legacy(bot)) = &mut self.bot {
-            let before = (world.committed_tick(), world.session.record().edits);
+            // A step followed by a rewind returns to the same tick, but
+            // the trial has counted that step and the branch has changed.
+            let state = |game: &TestGame| {
+                (
+                    game.session.world().runtime().endpoint(),
+                    game.session.record().edits,
+                )
+            };
+            let before = state(world);
             bot(world, chances).map_err(by("the bot"))?;
-            if (world.committed_tick(), world.session.record().edits) != before {
+            if state(world) != before {
                 let why = Error::invalid(
                     "bot",
                     "it changed the world or stepped it. A bot only reads the game and works its controls",
@@ -424,7 +432,7 @@ fn run(
         })?;
     let mut test = scenario.play(play.seed);
     test.check(&play.scenario)?;
-    let mut hands = test.recording.as_deref().map(Hands::read).transpose()?;
+    let hands = test.recording.as_deref().map(Hands::read).transpose()?;
     let trials = game.select(hands.as_ref())?;
     let last = test.lasts.ticks(trials.rate()).max(1);
     let started = trials.start_play(
@@ -434,6 +442,7 @@ fn run(
         play.record.is_some(),
     )?;
     let world = world.insert(started);
+    let mut hands = hands.map(|record| record.play(world));
     #[cfg(feature = "sound")]
     if test.listens {
         world.listen()?;
@@ -547,6 +556,45 @@ mod tests {
         }
         let count = test.numbers.pop().unwrap().at_end(&world).ok().unwrap();
         assert_eq!(count.value, Some(13.0));
+    }
+
+    #[test]
+    fn legacy_bot_cannot_hide_a_commit_by_returning_to_the_same_tick() -> crate::Result {
+        let trials = Game::new("Clock")
+            .scene(|scene: &mut crate::Scene| {
+                scene.on_enter(ring);
+                scene.rules(ring);
+            })
+            .trials(crate::ids::Epoch::Canonical)?;
+        for replay in [false, true] {
+            let mut test = Playtest::bare(17);
+            test.count::<Bell>("chimes");
+            test.bot(move |game, _| {
+                if replay {
+                    game.rewind(1)?;
+                    assert!(game.replay_next()?);
+                } else {
+                    game.step()?;
+                    game.rewind(1)?;
+                }
+                Ok(())
+            });
+            let mut world = trials.start_play(&mut test, &Settings::new(), None, false)?;
+            world.step()?;
+            let mut random = crate::Random::for_bot(17);
+            let failure = test
+                .step(&mut world, &mut random, &mut None)
+                .expect_err("a bot committed a tick on a discarded branch");
+            assert_eq!(failure.who.as_deref(), Some("the bot"));
+            assert!(
+                failure
+                    .why
+                    .to_string()
+                    .contains("changed the world or stepped it")
+            );
+            assert_eq!(world.committed_tick(), 1);
+        }
+        Ok(())
     }
 
     #[test]

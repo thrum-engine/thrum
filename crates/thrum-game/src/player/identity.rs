@@ -2,6 +2,7 @@
 /// One player's stay in a seat. A later occupant receives a new identity.
 #[derive(thrum_derive::Data, Copy, Eq, Hash)]
 #[thrum_schema("thrum::Player", "player")]
+#[thrum_former_private]
 #[data(codec = Self)]
 ///
 /// ```

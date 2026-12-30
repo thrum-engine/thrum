@@ -545,7 +545,8 @@ impl Game {
                 #[cfg(feature = "dev")]
                 diagnostics: self.diagnostics,
                 value,
-                overrides: Vec::new(),
+                #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+                trial_settings: std::collections::BTreeMap::new(),
                 setup: save_setup,
                 crew: self.crew,
                 mode: self.mode,

@@ -782,12 +782,31 @@ impl TestGame {
             .submission
             .requested_pause
             .take()?;
-        if self.screens.active_mut().pause_while_held(pause) {
+        if !self.screen_switch(self.first_here(), pause) {
             return None;
         }
         self.screens.active_mut().primary_mut().input.paused(pause);
-        self.request_pause(crate::runtime::PauseAsk::Switch(pause));
         Some(pause)
+    }
+
+    /// Every local seat can change the game's switch while a tool holds time.
+    /// Report whether the window should change its physical input gate.
+    fn screen_switch(&mut self, player: crate::Player, on: bool) -> bool {
+        use crate::runtime::PauseAsk::Switch;
+        match self.screens.active_mut().pause_while_held(on) {
+            None => {
+                self.request_pause_for(player, Switch(on));
+                true
+            }
+            Some(previous) => {
+                if previous != on {
+                    self.session
+                        .controls_mut()
+                        .switch_while_held(on.then_some(player));
+                }
+                false
+            }
+        }
     }
 
     /// Write what the frame functions saved, and what the player chose.
@@ -1046,7 +1065,7 @@ impl TestGame {
 
     fn gather_submissions(&mut self) {
         for (player, pause) in self.screens.active_mut().gather_submissions() {
-            self.request_pause_for(player, crate::runtime::PauseAsk::Switch(pause));
+            self.screen_switch(player, pause);
         }
     }
 }

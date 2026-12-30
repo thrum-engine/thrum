@@ -168,6 +168,7 @@ impl Data for Geometry {
 /// A shape that detects contact in the plane.
 #[derive(Data, Copy)]
 #[thrum_schema("thrum::Collider2d", "space")]
+#[thrum_former_private]
 /// ```
 /// use thrum::prelude::*;
 /// let body = Collider2d::circle(0.5);

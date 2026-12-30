@@ -93,6 +93,27 @@ fn reading_a_slot_keeps_the_earlier_layouts() {
     assert_eq!(Num::SAVED_ID, 0x8a74_f5d0_a8c2_a1a1_39da_c8fe_008a_fdaa);
 }
 
+// Epoch 1 records the actual column ID even when this world has
+// registered the type but has yet to spawn a value of it.
+#[test]
+fn original_images_keep_the_component_ids_from_before_the_module_moves() {
+    fn original<T: Data>() -> u128 {
+        crate::rule::access::Column::of::<T>().schema_id(ids::Epoch::Original)
+    }
+    assert_eq!(
+        original::<Player>(),
+        0x6033_c8ed_89c5_c0c4_ab52_631a_82ba_3eb3
+    );
+    assert_eq!(
+        original::<Collider2d>(),
+        0xa5b0_13b5_3b05_130f_b87e_7324_d7f3_703f
+    );
+    assert_eq!(
+        original::<crate::prefab::Origin>(),
+        0xf974_d6dc_9569_fdd6_5c04_e8d4_7d41_53b6
+    );
+}
+
 #[test]
 fn the_epoch_locks_the_digest_of_a_scene_with_engine_resources() {
     let room = Game::new("Digests")

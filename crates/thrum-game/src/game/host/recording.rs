@@ -479,7 +479,8 @@ impl ReplaySource for &std::sync::Arc<crate::game::host::handle::GameDefinition>
             // This root also serves an explicit time jump. Only open_playback
             // installs a cursor that owns the next input.
             mode: crate::game::session::SessionMode::Solo,
-            overrides: Vec::new(),
+            #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+            trial_settings: std::collections::BTreeMap::new(),
         };
         self.start(launch, seed, crate::game::DEFAULT_HISTORY, &entry)
     }
@@ -553,23 +554,20 @@ pub(in crate::game) fn verify(game: &TestGame, compare: bool, tick: u64, expecte
 #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
 pub(in crate::game) struct Hands {
     start: Start,
-    inputs: std::vec::IntoIter<Committed>,
+    run: RecordedRun,
 }
 
 #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
 impl Hands {
     pub(in crate::game) fn read(file: &Path) -> Result<Self> {
-        let Recording(run) = Recording::read(file)?;
-        let start = run.start.ok_or_else(|| {
+        let Recording(mut run) = Recording::read(file)?;
+        let start = run.start.take().ok_or_else(|| {
             Error::invalid(
                 file.display().to_string(),
                 "it starts from an image of the world, as one does that was begun part way through a play or by a playtest with settings of its own. Use one that starts with its scene, such as `thrum run --record best.thrum-rec` keeps",
             )
         })?;
-        Ok(Self {
-            start,
-            inputs: run.ticks.into_iter(),
-        })
+        Ok(Self { start, run })
     }
 
     pub(in crate::game) fn epoch(&self) -> crate::ids::Epoch {
@@ -595,9 +593,21 @@ impl Hands {
         (entry, crate::game::save::Setup::replay(starting_values))
     }
 
+    /// Settings and seed can differ. The action names still belong to the recording.
+    pub(in crate::game) fn play(self, game: &TestGame) -> TrialInputs {
+        let maps = &game.session.world().state().players.input;
+        TrialInputs(Playback::start(self.run, false, 0, None, maps))
+    }
+}
+
+#[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+pub(in crate::game) struct TrialInputs(Playback);
+
+#[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
+impl TrialInputs {
     /// Play the next recorded tick. False once there is none.
     pub(in crate::game) fn step(&mut self, game: &mut TestGame) -> Result<bool> {
-        let Some(entry) = self.inputs.next() else {
+        let Some(entry) = self.0.read_committed(game.session.world())? else {
             return Ok(false);
         };
         let input = entry.input.decode(game)?;

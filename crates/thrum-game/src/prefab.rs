@@ -19,7 +19,7 @@ use thrum_core::{
 };
 
 use crate::{
-    Angle, Component, Data, Entity, Error, Num, Part, Result, Transform2d, Transform3d, Vec2, Vec3,
+    Angle, Component, Data, Entity, Error, Num, Result, Transform2d, Transform3d, Vec2, Vec3,
     content::Catalog as ContentCatalog,
     data::value::Value,
     data::{DataReader, DataWriter, InvalidData, Stored, WritableComponent, schema_id},
@@ -60,7 +60,7 @@ pub(crate) trait SpawnValue: Send + Sync {
         None
     }
     /// The name that it has under what it is spawned under.
-    fn part(&self) -> Option<Part> {
+    fn part(&self) -> Option<crate::Part> {
         None
     }
 }
@@ -444,7 +444,7 @@ impl From<Vec3> for Place {
 pub(crate) struct Origin {
     pub(crate) prefab: u128,
     pub(crate) child: bool,
-    pub(crate) part: Option<Part>,
+    pub(crate) part: Option<crate::Part>,
 }
 
 pub(crate) trait Field: Send + Sync {
@@ -1172,12 +1172,12 @@ impl<S: Spawn> Decorations for OwnChild<S> {
 
 pub(crate) struct Child {
     spatial: bool,
-    pub(crate) part: Option<Part>,
+    pub(crate) part: Option<crate::Part>,
     pub(crate) spawn: Box<dyn SpawnValue>,
 }
 
 impl Child {
-    fn new<S: Spawn>(part: Option<Part>, spawn: S) -> Self {
+    fn new<S: Spawn>(part: Option<crate::Part>, spawn: S) -> Self {
         Self {
             spatial: S::needs_spatial_set(),
             part,
@@ -1260,7 +1260,7 @@ impl PrefabDef {
     /// use thrum::prelude::*;
     /// let _ = PrefabDef::new(()).part(Part::new("back"), ());
     /// ```
-    pub fn part(mut self, part: Part, spawn: impl Spawn) -> Self {
+    pub fn part(mut self, part: crate::Part, spawn: impl Spawn) -> Self {
         self.children.push(Child::new(Some(part), spawn));
         self
     }
@@ -1313,7 +1313,7 @@ pub(crate) struct Prepared {
 #[derive(Clone)]
 pub(crate) struct PreparedChild {
     pub(crate) value: Arc<Prepared>,
-    pub(crate) part: Option<Part>,
+    pub(crate) part: Option<crate::Part>,
 }
 
 impl Prepared {
@@ -1333,7 +1333,7 @@ impl Prepared {
         &self,
         writer: &mut EntityWriter<'_>,
         child: bool,
-        part: Option<Part>,
+        part: Option<crate::Part>,
         omitted: impl Fn(Column) -> bool,
     ) -> std::result::Result<(), RegisteredWorldError> {
         for field in &self.fields {

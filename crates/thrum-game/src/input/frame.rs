@@ -30,6 +30,7 @@ pub(crate) struct Map {
     bits: usize,
     bytes: usize,
     slots: &'static [(&'static str, u128, usize, usize)],
+    former_values: &'static [u128],
     #[cfg(feature = "multiplayer")]
     schema: u128,
     allocate: fn() -> Box<dyn MapValues>,
@@ -58,6 +59,7 @@ impl Map {
             bits: A::AXIS_BITS,
             bytes: A::ACTION_BYTES,
             slots: A::SLOTS,
+            former_values: A::FORMER_VALUES,
             allocate: || Box::new(Values::<A>::default()),
             capture: (A::CONTEXT, A::MOUSE_LOOK),
             touch: (A::CONTEXT, A::TOUCH_CONTROLS),

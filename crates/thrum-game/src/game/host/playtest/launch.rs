@@ -89,17 +89,6 @@ impl Trials {
         let viewer = viewer || test.listens;
         let mode = crate::game::session::SessionMode::trial(count, test.bot.is_some(), viewer);
         let definition = &self.definition;
-        let overrides = if settings.is_empty() {
-            Vec::new()
-        } else {
-            Panel::for_trial(
-                definition.defaults(),
-                definition.shared_settings(),
-                settings,
-            )?
-            .0
-        };
-        let set = !overrides.is_empty();
         let value = test.scene.take().unwrap_or_else(self.first);
         definition
             .program()
@@ -112,13 +101,13 @@ impl Trials {
         let launch = Launch {
             diagnostics: crate::fault::Diagnostics::default(),
             value,
-            overrides,
+            trial_settings: settings.clone(),
             setup,
             crew: Some(thrum_core::sim::CrewPolicy::Serial),
             mode,
         };
         let mut world = definition.start(launch, test.seed, NonZeroUsize::MIN, &entry)?;
-        if set {
+        if !settings.is_empty() {
             // Settings are part of the world image. The default scene alone cannot recreate them.
             world.session.record_mut().initial_entry = None;
         }
