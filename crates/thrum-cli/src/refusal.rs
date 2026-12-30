@@ -5,6 +5,8 @@ use std::{borrow::Cow, error::Error, fmt, process::ExitCode};
 
 use serde_json::{Map, Value, json};
 
+pub(crate) type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
 /// How a command ended, which is its exit code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ending {

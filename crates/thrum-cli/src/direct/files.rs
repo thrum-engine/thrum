@@ -218,7 +218,9 @@ impl Edges<'_, '_> {
             let Meta::NameValue(pair) = attr else {
                 return None;
             };
-            paths.paths.insert(literal(&pair.value, self.root)?);
+            paths
+                .paths
+                .insert(literal(&pair.value, &self.root.manifest)?);
             paths.selected |= certain;
         } else if attr.path().is_ident("cfg_attr") {
             let Meta::List(args) = attr else {
@@ -366,7 +368,7 @@ impl<'s> Visit<'s> for Edges<'_, '_> {
         let args = mac.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated);
         let Some(name) = args
             .ok()
-            .and_then(|terms| literal(terms.first()?, self.root))
+            .and_then(|terms| literal(terms.first()?, &self.root.manifest))
         else {
             self.scan.complete = false;
             return;

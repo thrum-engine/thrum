@@ -1,8 +1,7 @@
 //! Ordinary ways Rust refers to an include within one source file.
 //! Token expansion and computed paths belong to the compiler.
 
-use super::Root;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 use syn::{Expr, Lit, Token, ext::IdentExt as _, punctuated::Punctuated, visit::Visit};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,7 +41,7 @@ impl<'s> Visit<'s> for Names {
     }
 }
 
-pub(super) fn literal(expr: &Expr, root: &Root) -> Option<String> {
+pub(super) fn literal(expr: &Expr, manifest: &Path) -> Option<String> {
     match expr {
         Expr::Lit(expression) => match &expression.lit {
             Lit::Str(value) => Some(value.value()),
@@ -56,13 +55,13 @@ pub(super) fn literal(expr: &Expr, root: &Root) -> Option<String> {
                 .mac
                 .parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated)
                 .ok()?;
-            parts.iter().map(|part| literal(part, root)).collect()
+            parts.iter().map(|part| literal(part, manifest)).collect()
         }
         Expr::Macro(expr) if expr.mac.path.is_ident("env") => {
             let key = expr.mac.parse_body::<syn::LitStr>().ok()?.value();
             match key.as_str() {
-                "CARGO_MANIFEST_DIR" => Some(root.manifest.parent()?.to_str()?.to_owned()),
-                "CARGO_MANIFEST_PATH" => Some(root.manifest.to_str()?.to_owned()),
+                "CARGO_MANIFEST_DIR" => Some(manifest.parent()?.to_str()?.to_owned()),
+                "CARGO_MANIFEST_PATH" => Some(manifest.to_str()?.to_owned()),
                 _ => None,
             }
         }
