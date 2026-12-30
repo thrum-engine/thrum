@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import tomllib
 
-from repo_check import published_closure
+from cargo_profiles import published_closure
 from rust_compiler import CHANNEL
 
 ROOT = Path(__file__).resolve().parents[1]

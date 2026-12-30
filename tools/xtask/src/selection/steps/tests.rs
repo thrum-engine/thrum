@@ -73,6 +73,10 @@ fn quick_runs_the_guard_fixtures_when_a_guard_or_its_dependencies_change() {
         ("test_shape_rules.py", "test_shape_rules.py"),
         ("rust_imports.py", "test_shape_rules.py"),
         ("shape_matchers.py", "test_shape_rules.py"),
+        ("build_folder.py", "test_dev_launcher.py"),
+        ("child_fixture_exec.sh", "test_dev_launcher.py"),
+        ("dev_cargo.sh", "test_dev_launcher.py"),
+        ("test_dev_launcher.py", "test_dev_launcher.py"),
         ("repo_check.py", "test_repo_check.py"),
         ("cargo_profiles.py", "test_repo_check.py"),
         ("cargo_cases.py", "test_repo_check.py"),
@@ -84,6 +88,7 @@ fn quick_runs_the_guard_fixtures_when_a_guard_or_its_dependencies_change() {
     let roots = [
         "scripts/test_shape_rules.py".to_owned(),
         "scripts/test_repo_check.py".to_owned(),
+        "scripts/test_dev_launcher.py".to_owned(),
     ];
     let dependencies = suites::script_closures(&root(), &changes, &roots).unwrap();
     let selection = suites::select_read(&root(), checkout(), &changes);

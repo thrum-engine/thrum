@@ -1,5 +1,6 @@
 """Violating and corrected fixtures for every shape rule."""
 import contextlib
+from functools import cached_property
 import io
 import json
 import os
@@ -9,18 +10,69 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
+from shape_fixtures import FixtureHistory, scratch_git
 import shape_matchers
 import shape_rules as shapes
 
 
 def setUpModule():
+    unittest.enterModuleContext(scratch_git())
     unittest.enterModuleContext(shapes.rust_imports.parser_session())
 
 
 class Parser(unittest.TestCase):
+    def test_parser_version_changes_when_a_child_changes(self):
+        syntax = shapes.rust_imports
+        with tempfile.TemporaryDirectory() as directory:
+            parser = Path(directory) / "shape_syntax.rs"
+            parser.write_text("mod declarations;")
+            parser.with_suffix("").mkdir()
+            child = parser.with_suffix("") / "declarations.rs"
+            child.write_text("struct Original;")
+            with unittest.mock.patch.object(syntax, "PARSER", parser):
+                with syntax.parser_session():
+                    version = syntax.parser_version()
+                child.write_text("struct Changed;")
+                with syntax.parser_session():
+                    self.assertNotEqual(version, syntax.parser_version())
+
+    def test_only_a_fixed_parser_session_reuses_its_child_list(self):
+        syntax = shapes.rust_imports
+        with tempfile.TemporaryDirectory() as directory:
+            parser = Path(directory) / "shape_syntax.rs"
+            parser.write_text("mod facts;")
+            folder = parser.with_suffix("")
+            folder.mkdir()
+            policy = Path(directory) / "rules.py"
+            policy.write_text("version = 1")
+            walked = []
+            rglob = Path.rglob
+
+            def walk(root, *args, **kwargs):
+                if root == folder:
+                    walked.append(root)
+                return rglob(root, *args, **kwargs)
+
+            with patch.object(syntax, "PARSER", parser), patch.object(Path, "rglob", walk):
+                with syntax.parser_session():
+                    original = syntax.parser_version()
+                    self.assertNotEqual(original, syntax.parser_version(policy))
+                    self.assertEqual(original, syntax.parser_version())
+                    self.assertEqual(len(walked), 1)
+                child = folder / "facts" / "types.rs"
+                child.parent.mkdir()
+                child.write_text("struct Added;")
+                with syntax.parser_session():
+                    added = syntax.parser_version()
+                    self.assertNotEqual(added, original)
+                with patch.object(syntax, "_session", syntax.ContextVar("batch", default=None)):
+                    self.assertEqual(syntax.parser_version(), added)
+                    child.unlink()
+                    self.assertEqual(syntax.parser_version(), original)
+
     def test_stream_keeps_source_boundaries_and_returns_fresh_records(self):
         syntax = shapes.rust_imports
-        version = syntax.hashlib.sha256(syntax.PARSER.read_bytes()).hexdigest()
+        version = syntax.parser_version()
         sources = [b"mod first;\n\nmod second;\n", b"fn {"]
         first, error = syntax.parse(sources, version)
         self.assertEqual(len(first["files"]), 2)
@@ -58,21 +110,96 @@ class Parser(unittest.TestCase):
                 syntax.parse([b"", b""], "current")
 
 
+def source_bytes(text):
+    return shapes.rust_imports.Sources.entry(text.encode())
+
+
+@contextlib.contextmanager
+def snippet_cache():
+    """Give each sequence its own cold cache and fresh decoded records across edits.
+
+    The cache integrity, mtime, untracked and deleted-file tests use real disk caches.
+    """
+    cache = {}
+    syntax = shapes.rust_imports
+
+    def read(path, version):
+        return syntax.cache_records(version, cache[path]) if path in cache else {}
+
+    def write(path, version, records):
+        cache[path] = syntax.cache_bytes(version, records)
+
+    with patch.object(syntax, "read_cache", read), patch.object(syntax, "write_cache", write):
+        yield
+
+
 class Fixture(unittest.TestCase):
-    def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name).resolve()
-        self.write("crates/engine/Cargo.toml", '[package]\nname = "engine"\nversion = "0.1.0"\n[lib]\ntest = false\ndoctest = false\n')
-        self.write("crates/engine/src/lib.rs", "")
+    inputs = None
+
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.folder = Path(directory.name).resolve()
+        cls.runtime = cls.folder / "runtime"
+        (cls.runtime / "target").mkdir(parents=True)
+        cls.examples = cls.folder / "examples"
+        cls.empty = json.dumps({"schema": 1, "rules": {
+            rule: {"version": version, "files": {}} for rule, (version, *_) in shapes.RULES.items()
+        }})
+        cls.baseline = source_bytes(cls.empty)
+        for root in (cls.examples, cls.runtime):
+            (root / shapes.BASELINE).parent.mkdir(parents=True)
+            (root / shapes.BASELINE).write_text(cls.empty)
+        manifest = '[package]\nname = "engine"\nversion = "0.1.0"\n[lib]\ntest = false\ndoctest = false\n'
+        cls.initial = {
+            "crates/engine/Cargo.toml": source_bytes(manifest),
+            "crates/engine/src/lib.rs": source_bytes(""),
+        }
+
+    def snippets(self, *, warm=False):
+        """Use source snapshots and the empty allowance for matcher-only examples."""
+        self.inputs = self.initial.copy()
+        self.root = self.runtime if warm else self.examples
+        if warm:
+            self.enterContext(snippet_cache())
+
+    @cached_property
+    def root(self):
+        # Disk, cache and Git fixtures always see a fresh tree with the real file inventory.
+        directory = tempfile.TemporaryDirectory(dir=self.folder)
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        for path, (_, raw) in self.initial.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_bytes(raw)
+        return root
 
     def write(self, path, text):
-        destination = self.root / path
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(text)
+        if self.inputs is not None:
+            self.inputs[Path(path).as_posix()] = source_bytes(text)
+        else:
+            destination = self.root / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(text)
+
+    def snapshot(self):
+        if self.inputs is None:
+            return {}
+        sources = shapes.rust_imports.Sources(self.root)
+        sources.caching = self.root == self.runtime
+        sources.entries[shapes.BASELINE] = self.baseline
+        sources.entries.update(self.inputs)
+        return {"known": sorted(self.inputs), "sources": sources}
+
+    def inventory(self, only=None, known=None):
+        snapshot = self.snapshot()
+        if known is not None:
+            snapshot["known"] = known
+        return shapes.inventory(self.root, only, **snapshot)
 
     def sites(self, rule):
-        return shapes.inventory(self.root)[1][rule]
+        return self.inventory()[1][rule]
 
     def pair(self, rule, bad, good, path="crates/engine/src/lib.rs"):
         self.write(path, bad)
@@ -85,11 +212,24 @@ class Fixture(unittest.TestCase):
 
     def found(self, rule, path):
         """What `./dev quick` says of one rule in one file whose baseline allows no site."""
-        empty = {rule: {"version": version, "files": {}} for rule, (version, *_) in shapes.RULES.items()}
-        self.write(shapes.BASELINE, json.dumps({"schema": 1, "rules": empty}))
-        return [error for error in shapes.check_files(self.root, [path]) if f": {rule}: " in error]
+        if self.inputs is None and not (self.root / shapes.BASELINE).is_file():
+            self.write(shapes.BASELINE, self.empty)
+        return [error for error in shapes.check_files(self.root, [path], **self.snapshot()) if f": {rule}: " in error]
+
+    def test_only_checks_the_captured_baseline_and_refreshes_on_the_next_run(self):
+        path = "crates/engine/src/lib.rs"
+        self.write(shapes.BASELINE, "{}")
+        snapshot = shapes.rust_imports.Sources(self.root)
+        snapshot.get(shapes.BASELINE)
+        self.write(shapes.BASELINE, self.empty)
+        mismatch = f"{shapes.BASELINE}: rule registry/schema mismatch"
+        self.assertIn(mismatch, "\n".join(shapes.check_files(self.root, [path], sources=snapshot)))
+        self.assertEqual(shapes.check_files(self.root, [path]), [])
+        self.write(shapes.BASELINE, "{}")
+        self.assertIn(mismatch, "\n".join(shapes.check_files(self.root, [path])))
 
     def test_lint_controls_each_own_their_reason(self):
+        self.snippets()
         for root in ("thrum-game", "thrum-network"):
             path = f"crates/{root}/src/lib.rs"
             self.write(f"crates/{root}/Cargo.toml", f'[package]\nname = "{root}"\nversion = "1.0.0"\n')
@@ -110,10 +250,28 @@ class Fixture(unittest.TestCase):
                     self.write(path, attribute + "\nfn observe() {}\n")
                     # The quick path reports a given line once. The inventory counts each attribute.
                     self.assertEqual(bool(self.found("lint-suppression", path)), bool(expected))
-                    counts, _ = shapes.inventory(self.root, known=[path, f"crates/{root}/Cargo.toml"])
+                    counts, _ = self.inventory(known=[path, f"crates/{root}/Cargo.toml"])
                     self.assertEqual(counts["rules"]["lint-suppression"]["files"].get(path, 0), expected)
 
+    def test_device_rows_and_builds_describe_the_captured_test_sources(self):
+        target = "crates/engine/tests/it.rs"
+        inventory = shapes.device_tests.INVENTORY
+        builds = shape_matchers.LONG_TESTS
+        self.write(target, "#[test]\nfn publication() {}")
+        self.write(inventory, "engine::it\tpublication\tfeature:engine:trace\n")
+        self.write(builds, "engine features=trace it\n")
+        sources = shapes.rust_imports.Sources(self.root)
+        for file in (target, inventory, builds):
+            sources.get(file)
+        self.write(inventory, "engine::it\tretired\tfeature:engine:trace\n")
+        self.write(builds, "")
+        self.assertEqual(shapes.inventory(self.root, sources=sources)[1]["refused"], [])
+        fresh = "\n".join(why for _, _, _, why in self.sites("refused"))
+        self.assertIn("retired is no longer a test", fresh)
+        self.assertIn("no build is named feature:engine:trace", fresh)
+
     def test_device_rows_name_tests_that_exist_in_builds_that_exist(self):
+        self.snippets()
         self.write("crates/engine/tests/it.rs", """#[test]
 fn publication() { open_device(); }
 #[cfg_attr(feature = "trace", test)]
@@ -142,6 +300,7 @@ pub fn open_device() {}
                 self.assertIn(why, refused[0][3])
 
     def test_a_script_neither_wakes_the_display_nor_holds_it_awake(self):
+        self.snippets()
         self.pair("display-wake", 'run(["/usr/bin/caffeinate", "-u", "-t", "3"])\n', 'run(["node", "page.mjs"])\n',
                   "scripts/drive.py")
         self.pair("display-wake", '/usr/bin/caffeinate -d sh page.sh\n', '# No caffeinate -d here.\nsh page.sh\n',
@@ -150,6 +309,7 @@ pub fn open_device() {}
         self.assertEqual(self.found("display-wake", shapes.LEASES), [])
 
     def test_shared_shader_records_have_one_declaration(self):
+        self.snippets()
         for name in ("ViewRecord", "ViewAuxRecord", "MaterialRecord", "WeatherFrame", "EnvironmentLight", "InstanceRecord", "Falling"):
             declaration = f"struct {name} {{ sample: vec4f }}"
             self.pair("shader-record", declaration, "// " + declaration, "crates/engine/src/shade.wgsl")
@@ -161,6 +321,7 @@ pub fn open_device() {}
         self.assertEqual(self.sites("shader-record"), [(owner, 1)])
 
     def test_a_shader_brackets_a_shift_beside_another_operator(self):
+        self.snippets()
         path = "crates/engine/src/probe.wgsl"
         self.pair("shader-brackets", "let a = kind | steps.x << 2u;\n", "let a = kind | (steps.x << 2u); // b | c << 2u\n", path)
         self.pair("shader-brackets", "let a = f(b + c << 2u);\n", "let a = f((b + c) << 2u, d[(e >> 1u) & 1u] | g);\n", path)
@@ -231,6 +392,7 @@ pub fn open_device() {}
         self.assertEqual(now({True}), ["ignored:workspace", "ignored:feature:engine:trace", "long:engine:it:release"])
 
     def test_string_errors(self):
+        self.snippets()
         self.pair("string-errors", "pub async fn load() -> Result<\n Vec<(u8, u8)>, String\n> { todo!() }",
                   "pub async fn load() -> Result<Vec<(u8, u8)>, LoadError> { todo!() }")
         self.pair("string-errors", "pub fn load() -> Result<(u8, fn() -> u8), String,> { todo!() }",
@@ -251,6 +413,7 @@ pub fn open_device() {}
         self.assertEqual(self.sites("string-errors"), [])
 
     def test_string_errors_on_public_traits(self):
+        self.snippets()
         self.pair("string-errors", "pub trait Scene { fn frame(&self) -> Result<(), String>; }",
                   "pub trait Scene { fn frame(&self) -> Result<(), FrameError>; }")
         self.pair("string-errors",
@@ -263,6 +426,7 @@ pub fn open_device() {}
         self.assertEqual(self.sites("string-errors"), [])
 
     def test_include_reach_and_path_attribute(self):
+        self.snippets()
         for macro in ("include", "include_str", "include_bytes"):
             with self.subTest(macro=macro):
                 self.pair("package-reach", f'const X: &str = {macro}!("../../other/private.rs");',
@@ -287,6 +451,7 @@ pub fn open_device() {}
             self.assertIn(name, error)
 
     def test_game_names(self):
+        self.snippets()
         self.write('.config/architecture.toml', '''
 [boundaries]
 game_manifest = "examples/example-game/Cargo.toml"
@@ -308,6 +473,7 @@ model.text("garden.label", "Label", "");
                           '// other_game_api, "garden.water_level", "garden.unused"\ngarden.water = 1.0;\n')
 
     def test_manifest_reach_all_kinds(self):
+        self.snippets()
         for table in ("dependencies", "dev-dependencies", "build-dependencies", 'target.\'cfg(unix)\'.dev-dependencies'):
             self.write("crates/engine/Cargo.toml", '[package]\nname="engine"\n[' + table + ']\nrenamed = { package="game", path="../../examples/game" }\n')
             self.assertTrue(self.sites("package-reach"), table)
@@ -318,6 +484,7 @@ model.text("garden.label", "Label", "");
         self.assertTrue(self.sites("package-reach"))
 
     def test_library_env(self):
+        self.snippets()
         for call in ("var", "var_os", "vars"):
             argument = '"SETTING"' if call != "vars" else ''
             self.pair("library-env", f'fn settings() {{ std :: env :: {call}({argument}); }}',
@@ -339,6 +506,7 @@ model.text("garden.label", "Label", "");
         self.assertEqual(self.sites("library-env"), [])
 
     def test_test_crate_edges(self):
+        self.snippets()
         self.write(".config/architecture.toml", '''
 [boundaries]
 proving_ground="ground"
@@ -363,6 +531,7 @@ test_role="fixtures"
                                 self.assertEqual(bool(self.sites("test-crate-edges")), not allowed)
 
     def test_device_request(self):
+        self.snippets()
         for call in ("request_adapter", "request_device"):
             self.pair("device-request", f'fn device() {{ instance . {call}(&options); }}',
                       'fn device() { recipe::request(profile); }')
@@ -371,7 +540,34 @@ test_role="fixtures"
         self.write("crates/thrum-render/src/capabilities/recipe.rs", 'fn device() { instance.request_device(&options); }')
         self.assertEqual(self.sites("device-request"), [])
 
+    def test_library_and_test_modules_use_the_parser_snapshot(self):
+        manifest = "crates/engine/Cargo.toml"
+        parent = "crates/engine/src/lib.rs"
+        child = "crates/engine/src/watch.rs"
+        self.write(manifest, '[package]\nname = "engine"\nversion = "1.0.0"\n')
+        self.write(parent, '#[cfg(target_os = "macos")]\nmod watch;\nfn setting() { std::env::var("A"); }\n')
+        self.write(child, "#[test] fn cpu() {}\n")
+        source = shapes.rust_imports.Sources(self.root)
+        paths = shapes.files_in(self.root)
+        for path in paths:
+            source.get(path)
+        self.write(child, "fn help() {}\n")
+        for only in (None, [parent]):
+            with self.subTest(only=only):
+                saved = shapes.inventory(self.root, only, paths, source)[1]
+                self.assertEqual(saved["whole-file-gpu-gate"], [(parent, 1)])
+                fresh = self.inventory(only)[1]
+                self.assertEqual(fresh["whole-file-gpu-gate"], [])
+                self.assertEqual(fresh["library-env"], [(parent, 3)])
+        (self.root / parent).unlink()
+        for only in (None, [parent]):
+            with self.subTest(only=only):
+                saved = shapes.inventory(self.root, only, paths, source)[1]
+                self.assertEqual(saved["library-env"], [(parent, 3)])
+                self.assertEqual(self.inventory(only)[1]["library-env"], [])
+
     def test_whole_file_gate(self):
+        self.snippets()
         self.pair("whole-file-gpu-gate", '#![cfg(target_os = "macos")]\n#[test] fn cpu() {}',
                   '#[cfg(target_os = "macos")]\n#[test] fn gpu() {}\n#[test] fn cpu() {}',
                   "crates/engine/tests/render.rs")
@@ -387,6 +583,7 @@ test_role="fixtures"
                   "crates/engine/tests/render.rs")
 
     def test_os_condition_on_a_product_module_with_tests(self):
+        self.snippets()
         # The condition sits on a product module whose declared subtree holds a CPU test.
         self.write("crates/engine/src/watch.rs", "#[cfg(test)]\nmod tests;")
         self.write("crates/engine/src/watch/tests.rs", "#[test] fn cpu() {}")
@@ -419,6 +616,8 @@ test_role="fixtures"
         self.write("crates/engine/tests/g2s_runtime.rs", "")
         self.assertIn(("crates/engine/tests/g2s_runtime.rs", 1), self.sites("history-names"))
         (self.root / "crates/engine/tests/g2s_runtime.rs").unlink()
+        self.assertEqual(self.sites("history-names"), [])
+        self.snippets()
         self.pair("history-names", 'fn config() { std::env::var("THRUM_G' + '5_CAPTURE_DIR"); }',
                   'fn config() { std::env::var("THRUM_CAPTURE_DIR"); }')
         for field in ('[[bench]]\nname="g3c_culling"', '[package]\ndescription="A G5 viewer"'):
@@ -443,7 +642,7 @@ test_role="fixtures"
         self.assertTrue(shapes.check(self.root))
         # An archive nested inside a checkout has no history of its own. Git's
         # parent discovery must not inventory the outer checkout or ratchet it.
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        subprocess.run(["git", "init", "--template=", "-q", str(self.root)], check=True)
         self.write("archive/crates/engine/Cargo.toml", '[package]\nname="engine"\n[lib]\ntest=false\ndoctest=false\n')
         self.write("archive/crates/engine/src/lib.rs", 'pub fn fail() -> Result<(), String> { todo!() }')
         archive = self.root / "archive"
@@ -458,6 +657,7 @@ test_role="fixtures"
         return sorted({path for path, _ in self.sites(rule)})
 
     def test_script_caller_refuses_a_script_nothing_names(self):
+        self.snippets()
         self.write("scripts/orphan_tool.py", "print('orphan')\n")
         self.assertEqual(self.sites("script-caller"), [("scripts/orphan_tool.py", 1)])
         # Each caller the design names keeps it out of the count.
@@ -473,7 +673,7 @@ test_role="fixtures"
             with self.subTest(caller=caller):
                 self.write(caller, text)
                 self.assertEqual(self.counted("script-caller"), [])
-                (self.root / caller).unlink()
+                del self.inputs[caller]
         # A design's prose is not a caller.
         self.write("docs/plans/OTHER/DESIGN.md", "Ran `python3 scripts/orphan_tool.py`.\n")
         self.assertEqual(self.counted("script-caller"), ["scripts/orphan_tool.py"])
@@ -512,7 +712,62 @@ test_role="fixtures"
         self.write("crates/engine/Cargo.toml", '[package]\nname="engine"\n[[bench]]\nname="frame"\nharness=false\n'
                    '[[bench]]\nname="valley_culling"\nharness=false\n')
 
+    def test_cached_references_follow_script_membership_the_live_caller_and_control_names(self):
+        (self.root / "target").mkdir()
+        caller = "crates/engine/src/lib.rs"
+        helper = "scripts/helper.py"
+        run = "scripts/run.py"
+        future = "scripts/future.py"
+        controls = "examples/example-game/src/controls.rs"
+        self.write(".config/architecture.toml", '[boundaries]\ngame_manifest="examples/example-game/Cargo.toml"\n')
+        self.write("examples/example-game/Cargo.toml", '[package]\nname="example-game"')
+        self.write(controls, 'model.text("garden.label", "Label", "");')
+        self.write(caller, '// scripts/run.py scripts/future.py\r\nconst CONTROL: &str = "garden.label";\r\n')
+        self.write(helper, "")
+        self.write(run, "import helper\n")
+
+        def check(lines, orphans):
+            _, sites = self.inventory()
+            self.assertEqual(sites["game-names"], [(caller, n) for n in lines])
+            self.assertEqual(sites["script-caller"], [(name, 1) for name in orphans])
+
+        check([2], [])
+        with patch.object(shape_matchers, "named_scripts", side_effect=AssertionError("unchanged caller")):
+            check([2], [])
+        self.write(controls, 'model.text("forest.label", "Label", "");')
+        self.write(future, "")
+        check([], [])
+        self.write(run, "# empty\n")
+        check([], [helper])
+        self.write(caller, '// scripts/future.py\nconst CONTROL: &str = "forest.label";\n')
+        check([2], [helper, run])
+        (self.root / future).unlink()
+        check([2], [helper, run])
+
+    def test_literal_references_see_the_source_snapshot_for_one_inventory(self):
+        self.bench_manifest()
+        self.write(".config/architecture.toml", '[boundaries]\nexternal_game="private_game"\n')
+        caller = "crates/engine/src/lib.rs"
+        helper = "scripts/helper.py"
+        self.write(helper, "")
+        self.write(caller, '// private_game\r\nconst TOOL: &str = "scripts/helper.py";\r\n')
+        self.write("dev", "cargo bench --bench frame --bench valley_culling\n")
+        source = shapes.rust_imports.Sources(self.root)
+        for path in (caller, "dev"):
+            source.get(path)
+            self.write(path, "")
+
+        snapshot = shapes.inventory(self.root, sources=source)[1]
+        self.assertEqual(snapshot["game-names"], [(caller, 1)])
+        self.assertEqual(snapshot["script-caller"], [])
+        self.assertEqual(snapshot["bench-runner"], [])
+        fresh = shapes.inventory(self.root)[1]
+        self.assertEqual(fresh["game-names"], [])
+        self.assertEqual(fresh["script-caller"], [(helper, 1)])
+        self.assertEqual(fresh["bench-runner"], [("crates/engine/Cargo.toml", 4), ("crates/engine/Cargo.toml", 7)])
+
     def test_bench_runner(self):
+        self.snippets()
         self.bench_manifest()
         self.assertEqual(self.sites("bench-runner"),
                          [("crates/engine/Cargo.toml", 4), ("crates/engine/Cargo.toml", 7)])
@@ -525,11 +780,12 @@ test_role="fixtures"
             with self.subTest(runner=runner):
                 self.write(runner, "cargo bench -p engine --bench valley_culling\n")
                 self.assertEqual(self.sites("bench-runner"), [])
-                (self.root / runner).unlink()
+                del self.inputs[runner]
         self.write("docs/plans/OTHER/DESIGN.md", "cargo bench -p engine --bench valley_culling\n")
         self.assertEqual(self.sites("bench-runner"), [("crates/engine/Cargo.toml", 7)])
 
     def test_shader_text_edit(self):
+        self.snippets()
         bad = 'const SHADER: &str = include_str!("lit.wgsl");\nfn variant() -> String { SHADER.replace("LIGHTS", "4") }'
         good = 'const SHADER: &str = include_str!("lit.wgsl");\nfn variant() -> String { format!("const LIGHTS = 4u;\\n{SHADER}") }'
         self.write("crates/engine/src/lit.rs", bad)
@@ -546,6 +802,7 @@ test_role="fixtures"
         self.assertEqual(self.sites("shader-text-edit"), [])
 
     def test_sprite_preparation_only_has_flat_programs(self):
+        self.snippets()
         for file in ("sprite.rs", "sprite/material.rs", "present.rs", "synthetic/readback/copy_timing.rs"):
             path = "crates/thrum-render/src/" + file
             self.write(path, 'use crate::shaders::{Shader as Hidden};')
@@ -556,6 +813,7 @@ test_role="fixtures"
             self.assertFalse(self.found("flat-shader", path))
 
     def test_shader_programs_are_modules_not_editable_templates(self):
+        self.snippets()
         path = "crates/thrum-render/src/synthetic.rs"
         for edit in ('source.replace_range(begin..end, body)', 'source.insert_str(at, code)',
                      'shader_source.split_once("// Decode")', 'source.split_once(HEADER)',
@@ -571,6 +829,7 @@ test_role="fixtures"
                           "crates/thrum-land-gpu/src/gpu.rs")
 
     def test_program_inspection_is_scoped_to_production_shaders(self):
+        self.snippets()
         self.write("crates/thrum-game/src/controls.rs", 'let turns = source.contains("look");')
         parent = "crates/thrum-render/src/layout.rs"
         child = "crates/thrum-render/src/layout/reflection.rs"
@@ -603,6 +862,7 @@ test_role="fixtures"
         self.assertIn(f"{path}:1: layering:", self.refused("layering"))
 
     def test_quick_layering_reads_unchanged_parents_and_children(self):
+        self.snippets()
         parent = "crates/thrum-render/src/graph.rs"
         child = "crates/thrum-render/src/graph/checks.rs"
         self.write(child, "use crate::{synthetic::Draw, atmosphere::Sky};")
@@ -616,6 +876,7 @@ test_role="fixtures"
         self.assertEqual(self.found("layering", child), [])
 
     def test_runtime_layering_follows_use_trees_and_unedited_parents(self):
+        self.snippets()
         for package, lower, higher in [
             ("game", "definition", "host"), ("game", "run", "presentation"),
             ("game", "session", "host"), ("game", "support", "run"),
@@ -639,6 +900,7 @@ test_role="fixtures"
                 self.write(leaf, "use crate::support::Token;")
 
     def test_restricted_visibility_is_not_a_back_edge_to_every_ancestor(self):
+        self.snippets()
         outer = "crates/thrum-game/src/run.rs"
         inner = "crates/thrum-game/src/run/codec/read.rs"
         self.write(outer, "use self::codec::read::take;")
@@ -650,6 +912,7 @@ test_role="fixtures"
             self.assertTrue(self.found("module-cycle", outer))
 
     def test_module_cycles_are_recomputed_for_one_side_and_resolve_reexports(self):
+        self.snippets()
         root = "crates/thrum-game/src"
         a, b = f"{root}/run/a.rs", f"{root}/run/b.rs"
         self.write(f"{root}/lib.rs", "pub use crate::run::b::Thing; pub use host::View;")
@@ -668,18 +931,17 @@ test_role="fixtures"
 
     def runtime_case(self, crate, files, expected, changed=None):
         """One crate's guard decisions on both paths, including a warm unchanged reader."""
-        with tempfile.TemporaryDirectory(dir=self.root) as directory:
-            root = Path(directory)
-            (root / "target").mkdir()
-            prefix = f"crates/thrum-{crate}/src/"
-            for name, source in files.items():
-                target = root / prefix / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(source)
-            changed = changed or next(reversed(files))
+        prefix = f"crates/thrum-{crate}/src/"
+        entries = {prefix + name: source_bytes(source) for name, source in files.items()}
+        changed = changed or next(reversed(files))
+        syntax = shapes.rust_imports
+        with snippet_cache():
             for only in (None, [prefix + changed]):
                 with self.subTest(crate=crate, files=files, only=only):
-                    _, sites = shapes.inventory(root, only)
+                    sources = syntax.Sources(self.runtime)
+                    sources.caching = True
+                    sources.entries.update(entries)
+                    _, sites = shapes.inventory(self.runtime, only, sorted(entries), sources)
                     found = {rule for rule, hits in sites.items() if hits}
                     self.assertEqual(found, set(expected), sites)
 
@@ -705,9 +967,26 @@ test_role="fixtures"
         ):
             self.runtime_case("core", {"world.rs": body}, set())
 
+    def test_external_paths_do_not_depend_on_a_local_module_spelling(self):
+        for body in (
+            "extern crate std as runtime; fn read(){ let _=runtime::time::Instant::now(); }",
+            "fn read(){ extern crate std as rt; let _=rt::time::SystemTime::now(); }",
+            "extern crate std as rt; use rt::collections::*; type Index=HashSet<u32>;",
+            "mod std {} fn read(){ let _=::std::time::Instant::now(); }",
+            "mod std {} use ::std::time as clock; fn read(){ let _=clock::Instant::now(); }",
+            "mod std {} fn read(){ let _=vec![::std::time::Instant::now()]; }",
+        ):
+            self.runtime_case("nav", {"world.rs": "#[cfg(windows)] mod native {" + body + "}"}, {"simulation-import"})
+        for body in (
+            "extern crate std as rt; fn read(){ let _=rt::time::Duration::ZERO; }",
+            "mod std {} use ::std::time as clock; fn read(){ let _=clock::Duration::ZERO; }",
+            "mod std {pub mod time {pub struct Instant;}} fn read(){ let _=std::time::Instant; }",
+        ):
+            self.runtime_case("nav", {"world.rs": "mod native {" + body + "}"}, set())
+
     def test_simulation_rechecks_unchanged_consumers_of_reexports(self):
         base = "crates/thrum-npc/src/"
-        (self.root / "target").mkdir()
+        self.snippets(warm=True)
         provider, caller = base + "clock.rs", base + "run.rs"
         self.write(base + "lib.rs", "mod clock; mod run;")
         self.write(caller, "use crate::clock::source as clock; fn read(){ clock::SystemTime::now(); }")
@@ -715,12 +994,12 @@ test_role="fixtures"
         for source in (local, "pub use std::time as source;", local):
             self.write(provider, source)
             for only in ([provider], [caller], None):
-                sites = shapes.inventory(self.root, only)[1]
+                sites = self.inventory(only)[1]
                 self.assertEqual(sites["simulation-import"], [] if source == local else [(caller, 1)])
 
     def test_one_file_can_be_the_portable_fallback_and_a_test_module(self):
         base = "crates/thrum-core/src/"
-        (self.root / "target").mkdir()
+        self.snippets(warm=True)
         parent, body = base + "profile/lanes.rs", base + "profile/lanes/plain.rs"
         self.write(base + "lib.rs", "mod profile;")
         self.write(base + "profile.rs", "mod lanes;")
@@ -729,7 +1008,7 @@ test_role="fixtures"
                           ("all(test, windows)", False), ("any(test, windows)", True)):
             self.write(parent, f'#[cfg_attr({cfg}, path="lanes/plain.rs")] mod register; #[cfg(test)] mod plain;')
             for only in ([parent], [body], None):
-                sites = shapes.inventory(self.root, only)[1]
+                sites = self.inventory(only)[1]
                 self.assertEqual(sites["runtime-registry"], [(body, 1)] if live else [], (cfg, only))
 
     def test_a_literal_module_path_keeps_its_production_role_and_name(self):
@@ -826,6 +1105,17 @@ test_role="fixtures"
                 dest.write_text(body)
             self.assertEqual(scan(Path(cold)), sites)
             self.assertEqual(scan(self.root), sites)
+            # Adding and removing an inline module shifts host.rs and every later
+            # provider. Keep the cycle through the unchanged host on both edits.
+            definition = base + "definition.rs"
+            for child in ("\nmod private_helper { fn f() { let _ = crate::host::B; } }", ""):
+                body = files["definition.rs"] + child
+                (Path(cold) / definition).write_text(body)
+                self.write(definition, body)
+                expected_sites = scan(Path(cold))
+                with patch.object(imports, "syntax", side_effect=AssertionError):
+                    self.assertEqual(scan(self.root, [definition]), expected_sites)
+                self.assertIn(("module-cycle", base + "host.rs", 1), expected_sites)
         # A concurrent reader may have replaced just one cache. The older binding table
         # has no upward edge. It cannot certify the unchanged definition on the next edit.
         (target / "thrum-game-bindings.json").write_bytes(saved)
@@ -848,8 +1138,7 @@ test_role="fixtures"
     def test_a_local_import_rechecks_every_edge_and_becomes_observable_on_the_next_edit(self):
         imports = shapes.rust_imports
         base = "crates/thrum-game/src/"
-        target = self.root / "target"
-        target.mkdir()
+        self.snippets(warm=True)
         provider, caller = base + "data.rs", base + "definition.rs"
         self.write(base + "lib.rs", "mod data; mod definition; mod host; mod ids;")
         self.write(base + "host.rs", "pub struct H;")
@@ -868,12 +1157,12 @@ test_role="fixtures"
         self.write(provider, "use crate::host::H as X;")
         expected = [(provider, 1), (caller, 1)]
         for only in ([provider], None):
-            sites = shapes.inventory(self.root, only)[1]
+            sites = self.inventory(only)[1]
             self.assertEqual(sorted(sites["module-direction"]), sorted(expected))
 
     def test_a_failed_glob_lookup_and_an_indirect_live_reader_invalidate_local_reuse(self):
         base = "crates/thrum-game/src/"
-        (self.root / "target").mkdir()
+        self.snippets(warm=True)
         provider, caller = base + "data.rs", base + "presentation.rs"
         self.write(base + "lib.rs", "mod data; mod presentation; mod run;")
         self.write(base + "run.rs", "pub struct TestGame; pub struct View;")
@@ -886,24 +1175,67 @@ test_role="fixtures"
                 use = f"use crate::run::{name} as X;" if name else ""
                 self.write(provider, declaration + use)
                 for only in ([provider], None):
-                    sites = shapes.inventory(self.root, only)[1]
+                    sites = self.inventory(only)[1]
                     self.assertEqual(sites["live-authority"], [(caller, 1)] if name == "TestGame" else [])
+
+    def test_body_bindings_do_not_rebuild_the_providers_or_hide_a_new_reference(self):
+        base = "crates/thrum-game/src/"
+        self.snippets(warm=True)
+        changed = base + "definition.rs"
+        self.write(base + "lib.rs", "mod definition; mod host;")
+        self.write(base + "host.rs", "pub struct View;")
+        self.write(changed, "fn read() {}")
+        self.assertFalse(self.found("module-direction", changed))
+        with patch.object(shapes.rust_imports.Crate, "facts", side_effect=AssertionError("full rebuild")):
+            for body, refused in (("let value = 2;", False), ("let value = crate::host::View;", True), ("", False)):
+                self.write(changed, "fn read() {" + body + "}")
+                self.assertEqual(bool(self.found("module-direction", changed)), refused)
+                self.assertEqual(bool(self.sites("module-direction")), refused)
+
+    def test_a_local_declaration_stays_local_until_its_name_is_observed(self):
+        base = "crates/thrum-game/src/"
+        self.snippets(warm=True)
+        provider, caller = base + "data.rs", base + "presentation.rs"
+        self.write(base + "lib.rs", "mod data; mod presentation;")
+        self.write(provider, "")
+        self.write(caller, "fn draw() {}")
+        self.assertFalse(self.found("live-authority", provider))
+        with patch.object(shapes.rust_imports.Crate, "facts", side_effect=AssertionError("full rebuild")):
+            self.write(provider, "pub struct Candidate;")
+            self.assertFalse(self.found("live-authority", provider))
+            self.write(caller, "fn draw(_: &crate::data::Candidate) {}")
+            self.assertFalse(self.found("live-authority", caller))
+        for code, live in (("", True), ("pub struct Candidate;", False)):
+            self.write(provider, code)
+            for only in ([provider], None):
+                sites = self.inventory(only)[1]
+                self.assertEqual(sites["live-authority"], [(caller, 1)] if live else [])
+
+        # The child can be read explicitly or through a type alias declared in
+        # the edited file. On removal the unchanged reader must release its loan.
+        for declaration, ty in [("", "detail::Loan"), ("pub type Lens = detail::Loan;", "Lens")]:
+            self.write(caller, f"fn draw(_: &crate::data::{ty}) {{}}")
+            for child in ("", "pub mod detail { pub type Loan = crate::run::TestGame; }", ""):
+                self.write(provider, declaration + child)
+                for only in ([provider], None):
+                    sites = self.inventory(only)[1]
+                    self.assertEqual(sites["live-authority"], [(caller, 1)] if child else [])
 
     def test_a_renamed_store_updates_the_unchanged_process_cell(self):
         base = "crates/thrum-game/src/"
-        (self.root / "target").mkdir()
+        self.snippets(warm=True)
         provider, setter = base + "run.rs", base + "host.rs"
         self.write(base + "lib.rs", "mod run; mod host;")
         self.write(provider, "pub static DATA: OnceLock<String> = OnceLock::new();")
         for slot in ("OTHER", "DATA", "OTHER"):
             self.write(setter, f"use crate::run::{slot} as KEY; fn save(key:String) {{ KEY.set(key); }}")
             for only in ([setter], None):
-                sites = shapes.inventory(self.root, only)[1]
+                sites = self.inventory(only)[1]
                 self.assertEqual(sites["runtime-registry"], [(provider, 1)] if slot == "DATA" else [])
 
     def test_new_stores_invalidate_unchanged_process_cells_in_the_warm_graph(self):
         base = "crates/thrum-game/src/"
-        (self.root / "target").mkdir()
+        self.snippets(warm=True)
         self.write(base + "lib.rs", "mod run; mod host;")
         self.write(base + "run.rs", "pub static DATA: OnceLock<String> = OnceLock::new();")
         setter = base + "host.rs"
@@ -918,7 +1250,7 @@ test_role="fixtures"
         self.write(parent, "mod item; pub const ID: i32 = 0; fn read() -> i32 { item::part() }")
         self.write(".gitignore", "/target/\n")
         (self.root / "target").mkdir()
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        subprocess.run(["git", "init", "--template=", "-q", str(self.root)], check=True)
         self.assertFalse(self.found("module-cycle", parent))
         self.write(child, "pub fn part() -> i32 { super::ID }")
         self.assertTrue(self.found("module-cycle", parent))
@@ -933,6 +1265,25 @@ test_role="fixtures"
                                    "definition.rs": "#![cfg(test)] mod child;",
                                    "definition/child.rs": "use crate::host::H;",
                                    "host.rs": "pub struct H;"}, set())
+
+    def test_game_children_choose_a_layer_and_only_their_descendants_inherit_it(self):
+        modules = "mod adapters; mod session; mod screen; #[cfg(test)] mod checks {}"
+        read = "mod nested { const _: Option<crate::game::adapters::MakeModels> = None; }"
+        base = {
+            "lib.rs": "mod game;",
+            "game.rs": modules,
+            "game/adapters.rs": "pub(super) struct MakeModels;",
+            "game/screen.rs": read,
+            "game/session.rs": "",
+        }
+        reject = {"module-direction"}
+        self.runtime_case("game", base, set())
+        self.runtime_case("game", {**base, "game/session.rs": read}, reject, "game/adapters.rs")
+        for name in ("scoreboard", "frame"):
+            self.runtime_case("game", {**base, "game.rs": modules + f" mod {name} {{}}"}, reject, "game.rs")
+        self.runtime_case("game", {
+            **base, "game.rs": modules + " mod scoreboard;", "game/scoreboard.rs": "pub(super) struct Panel;",
+        }, reject, "game.rs")
 
     def test_ast_follows_inline_modules_declared_children_and_facade_exports(self):
         for crate, low, high in (("game", "definition", "host"), ("render", "graph", "runtime")):
@@ -998,8 +1349,8 @@ test_role="fixtures"
                     parent: f"{attr} fn use_it() {{ let _ = crate::{high}::H; }}"}, expected)
 
     def test_live_authority_follows_aliases_and_impls_in_presenters_and_bot_turns(self):
-        for owner in ("presentation", "presentation/paint", "game/presentation", "host/extract",
-                      "playtest/bot", "game/playtest/turn"):
+        for owner in ("presentation", "presentation/paint", "game/screen/presentation", "host/extract",
+                      "playtest/bot", "game/session/playtest/turn"):
             for snippet in ("impl crate::TestGame { fn paint(&mut self) {} }",
                             "use crate::{TestGame as Client}; fn paint(_: &mut Client) {}",
                             "use crate::TestGame as Client; type Runner = Client; impl Runner {}",
@@ -1032,13 +1383,13 @@ test_role="fixtures"
 
     def test_reader_rechecks_a_provider_edit_even_when_the_signature_does_not_change(self):
         base = "crates/thrum-game/src/"
-        (self.root / "target").mkdir()
+        self.snippets(warm=True)
         reader = base + "presentation.rs"
         provider = base + "game.rs"
         self.write(reader, "fn read(_: crate::game::Loan) {}")
         for field in ("Page", "TestGame", "Page"):
             self.write(provider, f"pub struct TestGame; pub struct Page; pub struct Loan(pub {field});")
-            sites = shapes.inventory(self.root, [provider])[1]["live-authority"]
+            sites = self.inventory([provider])[1]["live-authority"]
             self.assertEqual({p for p, _ in sites}, {reader} if field == "TestGame" else set())
 
     def test_registry_aliases_and_immutable_or_lock_only_statics(self):
@@ -1212,6 +1563,32 @@ test_role="fixtures"
             self.runtime_case("render", {"lib.rs":"mod graph;",
                 "graph.rs":"#[cfg(test)] mod draw_tests; " + alternative, "graph/draw_tests.rs":code}, rules)
 
+    def test_unchanged_local_matches_use_the_source_digest_and_one_root_per_package(self):
+        (self.root / "target").mkdir()
+        clean = "crates/engine/build.rs"
+        self.write(clean, "// clean\r\n")
+        for stem in ("one", "two"):
+            self.write(f"crates/engine/src/{stem}.rs", f'const A: &str = include_str!("{stem}");')
+        self.assertEqual(self.sites("package-reach"), [])
+        sources = shapes.rust_imports.Sources(self.root)
+        resolved, resolve, text = [], Path.resolve, sources.text
+
+        def resolving(path):
+            resolved.append(path)
+            return resolve(path)
+
+        def reading(path, **options):
+            self.assertNotEqual(clean, path)
+            return text(path, **options)
+
+        with patch.object(sources, "text", reading), patch.object(Path, "resolve", resolving):
+            self.assertEqual(shapes.inventory(self.root, sources=sources)[1]["package-reach"], [])
+        self.assertEqual(resolved.count(self.root / "crates/engine"), 1)
+        for stem in ("one", "two"):
+            self.assertIn(self.root / f"crates/engine/src/{stem}", resolved)
+        self.write(clean, "// clean\r\n#[allow(x)]")
+        self.assertEqual(self.sites("lint-suppression"), [(clean, 2)])
+
     def test_cached_matches_recheck_role_child_tests_and_include_destinations(self):
         (self.root / "target").mkdir()
         base = "crates/engine/src/"
@@ -1252,6 +1629,7 @@ test_role="fixtures"
         self.assertTrue(self.found("shader-brackets", path))
 
     def test_table_cannot_inherit_a_new_default_hook_on_either_side_of_a_quick_edit(self):
+        self.snippets()
         api = "crates/thrum-render/src/contribution.rs"
         table = "crates/thrum-render/src/contribution/list.rs"
         self.write(api, "pub trait FeatureDraw { fn draw(&self) {} fn pick(&self) {} }")
@@ -1263,6 +1641,7 @@ test_role="fixtures"
         self.assertEqual(self.found("feature-forwarding", table), [])
 
     def test_forwarding_follows_a_protocol_out_of_its_reexport(self):
+        self.snippets()
         src = "crates/thrum-render/src/"
         facade, api, table = [src + f for f in ("contribution.rs", "features/entry.rs", "contribution/list.rs")]
         self.write(facade, "pub use crate::features::entry::FeatureDraw;")
@@ -1270,7 +1649,7 @@ test_role="fixtures"
         self.write(table, "impl FeatureDraw for FeatureTable { fn draw(&self) { fn pick() {} } }")
         for changed in (api, table, facade):
             self.assertIn(f"{api}:1: feature-forwarding:", " ".join(self.found("feature-forwarding", changed)))
-        self.assertEqual(shapes.inventory(self.root)[1]["feature-forwarding"], [(api, 1)])
+        self.assertEqual(self.inventory()[1]["feature-forwarding"], [(api, 1)])
         self.write(table, "impl crate::FeatureDraw for FeatureTable { fn draw(&self) {} fn pick(&self) {} }")
         self.assertFalse(self.found("feature-forwarding", table))
         self.write(api, "pub use crate::passes::FeatureDraw;")
@@ -1294,6 +1673,7 @@ test_role="fixtures"
                     self.assertEqual(errors, [])
 
     def test_feature_forwarding_uses_the_declaring_modules_test_condition(self):
+        self.snippets()
         src = "crates/thrum-render/src/"
         root, owner, api, helper = [src + f for f in (
             "lib.rs", "features.rs", "features/draw_tests.rs", "features/helper.rs")]
@@ -1310,6 +1690,7 @@ test_role="fixtures"
         self.check_forwarding(helper, owner)
 
     def test_the_forwarder_becoming_test_only_still_checks_the_live_protocol(self):
+        self.snippets()
         src = "crates/thrum-render/src/"
         root, api, table = [src + f for f in ("lib.rs", "features.rs", "features/forward_tests.rs")]
         self.write(root, "mod features;")
@@ -1321,6 +1702,7 @@ test_role="fixtures"
         self.check_forwarding(api, table)
 
     def test_view_state_and_blanket_can_move_independently_of_the_table(self):
+        self.snippets()
         src = "crates/thrum-render/src/"
         view, erased, table = [src + f for f in ("features/view_state.rs", "features/erased.rs", "contribution/list.rs")]
         self.write(view, "trait RenderFeature { fn create_view(&self) {} } "
@@ -1333,6 +1715,7 @@ test_role="fixtures"
             self.assertIn(f"{view}:1: feature-forwarding:", " ".join(self.found("feature-forwarding", changed)))
 
     def test_production_and_erased_view_hooks_both_need_forwarding(self):
+        self.snippets()
         api = "crates/thrum-render/src/contribution.rs"
         table = "crates/thrum-render/src/contribution/list.rs"
         traits = ("trait RenderFeature { fn create_view(&self) {} }"
@@ -1347,6 +1730,7 @@ test_role="fixtures"
         self.assertTrue(self.found("feature-forwarding", api))
 
     def test_engine_schemas_survive_module_moves_and_have_a_single_owner(self):
+        self.snippets()
         root = "crates/thrum-game/src/"
         file = root + "profile.rs"
         name = '#[thrum_schema("thrum::Seat", "players")]'
@@ -1369,7 +1753,27 @@ test_role="fixtures"
         self.write(root + "lib.rs", "mod witness;")
         self.assertTrue(self.found("engine-schema", file))
 
+    def test_parser_reports_every_required_field_decision(self):
+        # A new owner or method can otherwise fall between the Rust visitor and Python policy.
+        self.snippets()
+        path = "crates/thrum-game/src/game/session/controls.rs"
+        methods = [f"impl {owner} {{ fn {job}(&mut self) {{}} }}"
+                   for owner, jobs in shapes.rust_imports.CODECS.items() for job in sorted(jobs)]
+        self.write(path, "\n".join(methods))
+        reported = set(self.sites("exhaustive-owner"))
+        missing = [method for line, method in enumerate(methods, 1) if (path, line) not in reported]
+        self.assertEqual(missing, [])
+
+    def test_branch_reset_keeps_one_exhaustive_binding(self):
+        self.snippets()
+        path = "crates/thrum-game/src/game/session/controls.rs"
+        start = "impl InputQueue { fn discard_staged(&mut self) { "
+        good = start + "let Self { inputs, sampler: _ } = self; inputs.clear(); } }"
+        self.pair("exhaustive-owner", start + "self.inputs.clear(); } }", good, path)
+        self.pair("exhaustive-owner", start + "let Self { inputs, .. } = self; } }", good, path)
+
     def test_state_codec_must_keep_its_field_check(self):
+        self.snippets()
         path = "crates/thrum-game/src/runtime/image.rs"
         for owner, method in (("RandomStreams", "encode_digest"), ("RosterState", "write_image"),
                               ("OfferBook", "encode_entries"), ("AuthorityState", "encode_with_resources"),
@@ -1391,6 +1795,7 @@ test_role="fixtures"
                   "impl WorldShape { fn compare(&self) { let Self { scenes, maps: _ } = self; } }", path)
 
     def test_state_codec_check_ignores_neighbors_and_test_helpers(self):
+        self.snippets()
         path = "crates/thrum-game/src/run/future_codec.rs"
         self.write(path, "impl RandomStreams { fn advance(&self) { run(self.seed) } } "
                    "impl Score { fn write_image(&self, x: &RandomStreams) { write(x.seed); } } "
@@ -1398,6 +1803,7 @@ test_role="fixtures"
         self.assertEqual(self.found("exhaustive-owner", path), [])
 
     def test_exhaustive_state_and_device_contracts(self):
+        self.snippets()
         path = "crates/thrum-game/src/run/codec.rs"
         self.pair("exhaustive-owner", "impl AuthorityState { fn write_image(&self) { let Self { a, .. } = self; } }",
                   "impl AuthorityState { fn write_image(&self) { let Self { a, b } = self; use_bytes(&a[..]); } }", path)
@@ -1416,6 +1822,7 @@ test_role="fixtures"
                   "crates/thrum-app/src/lib.rs")
 
     def test_no_live_authority_in_a_presenter_or_a_bot_turn(self):
+        self.snippets()
         for module in ("presentation", "host/extract", "game/play/hosted/solids/extract", "playtest/bot"):
             self.pair("live-authority", "fn turn(game: &'a mut crate::TestGame) {}",
                       "fn turn(view: &PublishedWorld) {}", f"crates/thrum-game/src/{module}.rs")
@@ -1423,6 +1830,7 @@ test_role="fixtures"
                   "crates/thrum-game/src/presentation/screen.rs")
 
     def test_only_a_positive_test_ancestor_exempts_a_fixture_registry(self):
+        self.snippets()
         base = "crates/thrum-render/src/"
         self.write(base + "lib.rs", "#[cfg(test)] mod permit;\nmod runtime;")
         self.write(base + "runtime.rs", "#[cfg(all(test, unix))] mod mock;\n#[cfg(any(test, unix))] mod live;")
@@ -1431,10 +1839,11 @@ test_role="fixtures"
         for child in ("permit.rs", "runtime/mock/support.rs", "runtime/live.rs"):
             self.write(base + child, "std::thread_local! { static FLAG: Cell<bool> = Cell::new(false); }")
         self.assertEqual(self.sites("runtime-registry"), [(path, 1)])
-        self.assertEqual(shapes.inventory(self.root, [path])[1]["runtime-registry"], [(path, 1)])
-        self.assertFalse(shapes.inventory(self.root, [base + "runtime/mock/support.rs"])[1]["runtime-registry"])
+        self.assertEqual(self.inventory([path])[1]["runtime-registry"], [(path, 1)])
+        self.assertFalse(self.inventory([base + "runtime/mock/support.rs"])[1]["runtime-registry"])
 
     def test_a_registry_cannot_enter_production_by_changing_only_its_parent(self):
+        self.snippets()
         for crate in ("render", "game", "audio"):
             root = f"crates/thrum-{crate}/src/"
             child = root + "room/watch/id.rs"
@@ -1443,7 +1852,7 @@ test_role="fixtures"
             self.write(root + "room/watch/mod.rs", "mod id;")
             self.write(child, "thread_local! { static FLAG: Cell<bool> = Cell::new(false); }")
             def found(*names):
-                return shapes.inventory(self.root, [root + name for name in names])[1]["runtime-registry"]
+                return self.inventory([root + name for name in names])[1]["runtime-registry"]
 
             self.assertFalse(found("room.rs"))
             self.write(root + "room.rs", "mod watch;")
@@ -1452,6 +1861,7 @@ test_role="fixtures"
             self.assertFalse(found("other.rs"))
 
     def test_runtime_registries_and_shader_sniffing(self):
+        self.snippets()
         for snippet in ("thread_local! { static S: Cell<u32> = 0; }",
                         "static S: std::sync::OnceLock<Mutex<Map>> = OnceLock::new();",
                         "static S: LazyLock<RwLock<Index>> = LazyLock::new(make);",
@@ -1463,6 +1873,7 @@ test_role="fixtures"
                   "crates/thrum-render/src/synthetic.rs")
 
     def test_layering_counts_scoped_use_trees_and_paths(self):
+        self.snippets()
         source = """use crate::{
     synthetic::{First, Second},
     atmosphere as sky,
@@ -1489,6 +1900,7 @@ const LABEL: &str = "crate::synthetic::literal";
         self.assertCountEqual(self.sites("layering"), expected)
 
     def test_layering_ignores_test_only_modules_and_files(self):
+        self.snippets()
         render = "crates/thrum-render/src/"
         self.write(render + "runtime.rs", """#[cfg(all(target_os = "macos", test))]
 mod fixtures;
@@ -1533,6 +1945,7 @@ mod drawing { use crate::synthetic::Draw; }
     READBACK = 'fn read(b: &wgpu::Buffer) { b.slice(..).map_async(wgpu::MapMode::Read, |_| {}); }'
 
     def test_test_readback(self):
+        self.snippets()
         good = 'fn read() -> Vec<u8> { thrum_test_support::readback::buffer(&device, &queue, &source, ..) }'
         self.pair("test-readback", self.READBACK, good, "crates/engine/tests/gpu.rs")
         self.pair("test-readback", 'fn read() { encoder.map_buffer_on_submit(\n        &staging,\n        MapMode::Read,\n        ..,\n        |_| {},\n    );\n}',
@@ -1554,6 +1967,7 @@ mod drawing { use crate::synthetic::Draw; }
         self.assertEqual(len(self.sites("test-readback")), 2)
 
     def test_browser_retirement_cannot_map_around_the_shared_readback(self):
+        self.snippets()
         path = "tests/mirror/tests/pool_gpu/retire.rs"
         header = '#[cfg(target_arch = "wasm32")]\nasync fn copy_buffer() {\n'
         for call in ("buffer.map_async(wgpu::MapMode::Read, .., |_| {});",
@@ -1578,6 +1992,7 @@ mod drawing { use crate::synthetic::Draw; }
     DEADLINE = 'fn settle() { loop { assert!(Instant::now() < deadline, "never settled"); } }'
 
     def test_test_deadline(self):
+        self.snippets()
         good = 'fn settle() { thrum_test_support::wait::until("settled", LIMIT, || done().then_some(())); }'
         self.pair("test-deadline", self.DEADLINE, good, "crates/engine/tests/clock.rs")
         self.pair("test-deadline", 'fn settle() { assert!(\n        std::time::Instant::now() <= deadline\n    );\n}', good,
@@ -1601,19 +2016,18 @@ mod drawing { use crate::synthetic::Draw; }
 
     def committed(self):
         """Record the counts as they stand and commit them, as a landing does."""
-        if not (self.root / ".git").exists():
-            subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        if not hasattr(self, "archive"):
+            self.archive = FixtureHistory(self)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(shapes.check(self.root, tighten=True), [])
-        git = ["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "maintenance.auto=false"]
-        subprocess.run([*git, "add", "-A"], check=True)
-        subprocess.run([*git, "commit", "-qm", "landing"], check=True)
+        self.archive.commit()
 
     def refused(self, rule):
         with contextlib.redirect_stdout(io.StringIO()):
             known = shapes.files_in(self.root)
-            errors = shapes.check(self.root, rule, known=known)
-            whole = shapes.check(self.root, known=known)
+            sources = shapes.rust_imports.Sources(self.root)
+            errors = shapes.check(self.root, rule, known=known, sources=sources)
+            whole = shapes.check(self.root, known=known, sources=sources)
         self.assertTrue(errors, rule)
         self.assertTrue(whole, rule)
         return "\n".join(errors)
@@ -1636,6 +2050,34 @@ filter = \'\'\'
 \'\'\'
 slow-timeout = { period = "10s" }
 """
+
+    def test_controls_limits_and_manifest_lines_use_one_source_snapshot(self):
+        manifest = "crates/engine/Cargo.toml"
+        controls = "examples/example-game/src/controls.rs"
+        nextest = ".config/nextest.toml"
+        engine = "crates/engine/src/lib.rs"
+        self.write(".config/architecture.toml", '[boundaries]\ngame_manifest="examples/example-game/Cargo.toml"')
+        self.write("examples/example-game/Cargo.toml", '[package]\nname="example-game"')
+        self.write(controls, 'model.text("garden.label", "Label", "");')
+        self.write(engine, 'const KEY: &str = "garden.label";')
+        self.write(nextest, self.NEXTEST)
+        package = '[package]\nname="engine"\n[lib]\ntest=false\ndoctest=false\n'
+        separate = '[[test]]\nname="named"\n'
+        self.write(manifest, package + '# Apart: the page loads this binary alone\n' + separate)
+        source = shapes.rust_imports.Sources(self.root)
+        for path in (manifest, controls, nextest):
+            source.get(path)
+        self.write(manifest, package + separate)
+        self.write(controls, "")
+        self.write(nextest, "")
+        frozen = shapes.inventory(self.root, sources=source)[1]
+        self.assertEqual(frozen["game-names"], [(engine, 1)])
+        self.assertEqual(frozen["limit-exempt"], [(nextest, 10), (nextest, 11)])
+        self.assertEqual(frozen["test-binary"], [])
+        fresh = shapes.inventory(self.root)[1]
+        self.assertEqual(fresh["game-names"], [])
+        self.assertTrue(any(rule == "limit-exempt" for _, _, rule, _ in fresh["refused"]))
+        self.assertEqual(fresh["test-binary"], [(manifest, 7)])
 
     def test_limit_exempt_counts_names_and_only_falls(self):
         self.write(".config/nextest.toml", self.NEXTEST)

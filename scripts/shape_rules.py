@@ -17,17 +17,20 @@ import re
 import subprocess
 import sys
 import tomllib
+from typing import NamedTuple
+
 import device_tests
 
 import rust_imports
+from checkout_files import files_in, git, owns_history
+from package_reach import PATTERNS, advice, external_boundary
 from shape_matchers import (
     CODE, NEXTEST, RULES, SOURCE_SUFFIXES, TextSites, architecture_sites, dependency_sites, extra_test_binaries,
-    feature_forwarding, game_names, history_names, limit_exempt, line_of, local_sites, package_for, read,
-    rust_sites, test_edge_sites, test_flags, text_of, uncalled_scripts, unrun_benches,
+    feature_forwarding, game_names, history_names, limit_exempt, line_of,
+    rust_sites, test_edge_sites, test_flags, uncalled_scripts, unrun_benches,
 )
 
 BASELINE = ".config/shape-baseline.json"
-PATTERNS = ".agents/skills/thrum-engineering/references/patterns.md"
 ROOT = Path(__file__).resolve().parents[1]
 # The one script that may wake the display or hold it awake, and what does so when it is started.
 LEASES = "scripts/background_launch.py"
@@ -35,37 +38,13 @@ LEASES = "scripts/background_launch.py"
 WAKES = re.compile(r"""["'](?:/usr/bin/)?caffeinate["']|^\s*(?:exec\s+)?(?:/usr/bin/)?caffeinate\s+-""", re.MULTILINE)
 
 
-def git(root, *args):
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
-
-
-def owns_history(root):
-    # A linked worktree has a .git file. An exported tree or test fixture has neither form.
-    return (root / ".git").exists()
-
-
-def files_in(root):
-    if owns_history(root):
-        result = git(root, "ls-files", "-co", "--exclude-standard", "-z")
-        if result.returncode:
-            raise ValueError(f"cannot inventory Git files: {result.stderr.strip()}")
-        prefix = os.fspath(root) + os.sep
-        return sorted({p for p in result.stdout.split("\0") if p and os.path.isfile(prefix + p)})
-    paths = []
-    for folder, dirs, names in os.walk(root):
-        dirs[:] = [n for n in dirs if n not in {".git", "target", "target.noindex", "tmp", "__pycache__"}]
-        prefix = os.path.relpath(folder, root)
-        prefix = "" if prefix == "." else prefix.replace(os.sep, "/") + "/"
-        paths.extend(prefix + n for n in names)
-    return sorted(paths)
-
-
-def manifests_in(root, paths):
+def manifests_in(root, paths, sources=None):
     """Each package's manifest, by its folder."""
+    sources = sources or rust_imports.Sources(root)
     found = {}
     for path in paths:
         if path == "Cargo.toml" or path.endswith("/Cargo.toml"):
-            manifest = tomllib.loads((root / path).read_text())
+            manifest = tomllib.loads(sources.text(path))
             if "package" in manifest:
                 found[Path(path).parent] = manifest
     return found
@@ -79,8 +58,10 @@ def manifest_paths(paths, only, registry):
     """
     if only is None or device_tests.INVENTORY in only or any(p.endswith("Cargo.toml") for p in only):
         return paths
-    parents = {folder.as_posix() for p in only for folder in Path(p).parents}
     manifests = [p for p in paths if p.endswith("/Cargo.toml")]
+    if not manifests:
+        return []
+    parents = {folder.as_posix() for p in only for folder in Path(p).parents}
     prefixes = tuple(p[:-len("Cargo.toml")] for p in manifests if p.rpartition("/")[0] in parents)
     boundary = registry.get("boundaries", {})
     proving = registry.get("packages", {}).get(boundary.get("proving_ground"), {})
@@ -91,37 +72,40 @@ def manifest_paths(paths, only, registry):
 def inventory(root, only=None, known=None, sources=None):
     """Count each rule's sites. Even a narrow changed-file run checks both complete module DAGs."""
     paths = everything = files_in(root) if known is None else known
-    registry_path = root / ".config/architecture.toml"
-    registry = tomllib.loads(registry_path.read_text()) if registry_path.exists() else {}
-    workspace_path = root / "Cargo.toml"
-    cargo = tomllib.loads(workspace_path.read_text()) if workspace_path.exists() else {}
+    sources = sources or rust_imports.Sources(root)
+
+    def configuration(path):
+        return tomllib.loads(sources.text(path)) if path in everything or (root / path).exists() else {}
+
+    registry = configuration(".config/architecture.toml")
+    cargo = configuration("Cargo.toml")
     workspace = cargo.get("workspace", {}).get("dependencies", {})
     selected = paths if "package" in cargo else manifest_paths(paths, only, registry)
-    manifests = manifests_in(root, selected)
-    game_name = game_names(root, registry, manifests)
+    manifests = manifests_in(root, selected, sources)
+    local = TextSites(sources, reuse=only is None and sources.caching)
+    game_name = game_names(local, registry, manifests)
     sites = {name: [] for name in RULES}
     refusals = []
     test_only = set()
-    sources = sources or rust_imports.Sources(root)
     for rule, path, line in architecture_sites(root, paths, only, test_only, sources):
         sites[rule].append((path, line))
     sites["feature-forwarding"] = list(feature_forwarding(root, only, everything, sources, test_only))
-    text_cache = TextSites(root) if only is None and (root / "target").is_dir() else None
     if only is None:
-        sites["script-caller"] = [(p, 1) for p in uncalled_scripts(root, paths)]
-        sites["bench-runner"] = list(unrun_benches(root, paths, manifests))
-        sites["test-binary"] = extra_test_binaries(root, paths, manifests)
+        sites["script-caller"] = [(p, 1) for p in uncalled_scripts(local, paths)]
+        sites["bench-runner"] = list(unrun_benches(root, paths, manifests, sources))
+        sites["test-binary"] = extra_test_binaries(sources, paths, manifests)
     # A newly added test can silently disappear when the owning library
     # disables its test binary. Inspect every sibling even on a deletion.
     affected = manifests
     if only is not None:
         only = set(only)
-        owners = {parent for name in only if name.endswith((".rs", "Cargo.toml")) for parent in Path(name).parents}
-        affected = {folder: manifest for folder, manifest in manifests.items() if folder in owners}
+        if manifests:
+            owners = {parent for name in only if name.endswith((".rs", "Cargo.toml")) for parent in Path(name).parents}
+            affected = {folder: manifest for folder, manifest in manifests.items() if folder in owners}
         paths = [path for path in paths if path in only]
     refusals += [(path, line, "test-flags", why) for path, line, why in test_flags(everything, affected, sources)]
     if only is None or NEXTEST in only:
-        sites["limit-exempt"], refused = limit_exempt(root, paths)
+        sites["limit-exempt"], refused = limit_exempt(sources, paths)
         refusals += [(path, line, "limit-exempt", why) for path, line, why in refused]
     changed = None if only is None or device_tests.INVENTORY in only else only
     refusals += [(path, line, device_tests.RULE, why)
@@ -131,41 +115,30 @@ def inventory(root, only=None, known=None, sources=None):
         if not path.parts or path.parts[0] not in {"crates", "examples", "tests", "tools", "scripts"} \
                 or path.parts[:2] == ("tests", "fixtures"):
             continue
-        if path.parts[0] == "crates" and game_name is not None:
-            source = read(root, relative) if path.suffix in SOURCE_SUFFIXES | {".toml", ".md", ".json"} else ""
-            last = 0
-            for match in game_name(source):
-                line = line_of(source, match.start())
-                if line != last:
-                    sites["game-names"].append((relative, line))
-                    refusals.append((relative, line, "game-names", f"game name {match[0]!r}"))
-                last = line
+        if path.parts[0] == "crates" and game_name and path.suffix in SOURCE_SUFFIXES | {".toml", ".md", ".json"}:
+            for line, name in game_name(relative):
+                sites["game-names"].append((relative, line))
+                refusals.append((relative, line, "game-names", f"game name {name!r}"))
         # A link is judged where its file is.
         if path.suffix == ".rs" and not (root / path).is_symlink():
-            package = package_for(path, manifests)
-            text = sources.text(relative)
-            # Matchers resolve relative includes from the repository root.
             testing = relative in test_only if rust_imports.RUNTIME.match(relative) else None
-            for rule, offset in rust_sites(root, relative, text, package, manifests.get(package), registry, testing, text_cache):
-                sites[rule].append((relative, text.count("\n", 0, offset) + 1))
+            matches = rust_sites(local, relative, manifests, registry, testing)
+            for rule, line in local.locations(relative, matches):
+                sites[rule].append((relative, line))
         if any(CODE.search(part) for part in path.parts):
             sites["history-names"].append((relative, 1))
         if path.parts[0] == "scripts" and path.suffix != ".md" and not path.stem.startswith("test_") and relative != LEASES:
             sites["display-wake"] += [(relative, line_of(source, match.start()))
-                                      for source in [read(root, relative)]
+                                      for source in [sources.search_text(relative)]
                                       for match in WAKES.finditer(source)]
         if path.suffix in {".py", ".mjs", ".js", ".sh", ".ps1", ".toml", ".html", ".wgsl", ".metal",
                            ".swift", ".c", ".h", ".cpp", ".mm", ".ts", ".tsx", ".jsx", ".kt"}:
-            text = text_of(root / path)
-            if path.suffix == ".wgsl":
-                matches = text_cache.facts(relative, text, None) if text_cache else local_sites(relative, text, None)
-            else:
-                matches = history_names(text)
-            for rule, at in matches:
-                sites[rule].append((relative, line_of(text, at)))
+            matches = local.facts(relative, None) if path.suffix == ".wgsl" else history_names(sources.text(relative))
+            for rule, line in local.locations(relative, matches):
+                sites[rule].append((relative, line))
         if path.name == "Cargo.toml":
             manifest = manifests.get(path.parent, {})
-            text = (root / path).read_text()
+            text = sources.text(relative)
             for alias in test_edge_sites(manifest, workspace, registry):
                 match = re.search(r'(?m)^\s*' + re.escape(alias) + r'\s*=', text)
                 sites["test-crate-edges"].append((relative, text.count("\n", 0, match.start()) + 1 if match else 1))
@@ -192,16 +165,17 @@ def inventory(root, only=None, known=None, sources=None):
                         if destination.is_relative_to(root / "examples") or destination.is_relative_to(root / "tests"):
                             match = re.search(r'(?m)^\s*' + re.escape(name) + r'\s*=', text)
                             sites["package-reach"].append((relative, text.count("\n", 0, match.start()) + 1 if match else 1))
-    if text_cache:
-        text_cache.save()
-    counts = {rule: {"version": RULES[rule][0], "files": dict(sorted(Counter(p for p, _ in sites[rule]).items()))}
-              for rule in RULES}
+    local.save()
+    counts = {}
+    for rule, hits in sites.items():
+        files = dict(sorted(Counter(path for path, _ in hits).items())) if hits else {}
+        counts[rule] = {"version": RULES[rule][0], "files": files}
     # Refusals ride beside the sites: no count records them, and check() fails on any.
     sites["refused"] = refusals
     return {"schema": 1, "rules": counts}, sites
 
 
-def baseline_blobs(root, revisions):
+def stored_baselines(root, revisions):
     """Read the first-parent baselines in one Git process, in log order.
 
     A commit may have deleted the file. Keep looking back through the
@@ -222,6 +196,12 @@ def baseline_blobs(root, revisions):
         data = stream.read(int(size))
         if stream.read(1) != b"\n":
             raise ValueError(f"{ref}: incomplete Git response")
+        yield revision, data
+
+
+def baseline_blobs(root, revisions):
+    for revision, data in history(root).baselines(revisions):
+        ref = f"{revision}:{BASELINE}"
         try:
             past = json.loads(data)
         except ValueError as error:
@@ -255,11 +235,9 @@ def historical_lows(root, revision):
     if saved := rust_imports.read_cache(cache, stamp):
         return {(rule, version, scope): (sum(files.values()), files, at)
                 for rule, version, scope, files, at in saved}
-    revisions = git(root, "log", "--first-parent", "--format=%H", revision, "--", BASELINE)
-    if revisions.returncode:
-        raise ValueError(f"cannot read {BASELINE} history: {revisions.stderr.strip()}")
+    revisions = history(root).revisions(revision)
     lows = {}
-    for revision, past in baseline_blobs(root, revisions.stdout.splitlines()):
+    for revision, past in baseline_blobs(root, revisions):
         for rule, entry in past["rules"].items():
             for scope, files in budgets(rule, entry):
                 key = rule, entry["version"], scope
@@ -271,9 +249,45 @@ def historical_lows(root, revision):
     return lows
 
 
-def head(root):
+class Tip(NamedTuple):
+    shallow: bool
+    revision: str | None
+
+
+class History:
+    """Read immutable commits from the source checkout or its linked worktree."""
+
+    def __init__(self, root):
+        self.root = root
+
+    def head(self):
+        tip = git(self.root, "rev-parse", "--is-shallow-repository", "--verify", "HEAD")
+        lines = tip.stdout.splitlines()
+        return Tip(lines[:1] == ["true"], None if tip.returncode else lines[-1])
+
+    def revisions(self, revision):
+        result = git(self.root, "log", "--first-parent", "--format=%H", revision, "--", BASELINE)
+        if result.returncode:
+            raise ValueError(f"cannot read {BASELINE} history: {result.stderr.strip()}")
+        return result.stdout.splitlines()
+
+    def baselines(self, revisions):
+        return stored_baselines(self.root, revisions)
+
+    def contents(self, revision, path):
+        shown = git(self.root, "show", f"{revision}:{path}")
+        if not shown.returncode:
+            return shown.stdout
+
+
+def history(root):
     if owns_history(root):
-        return git(root, "rev-parse", "--is-shallow-repository", "--verify", "HEAD")
+        return History(root)
+
+
+def head(root):
+    if archive := history(root):
+        return archive.head()
 
 
 def history_errors(root, baseline, sites=None, *, current=None):
@@ -282,12 +296,13 @@ def history_errors(root, baseline, sites=None, *, current=None):
     if current is None:
         return [], "shape_rules: no Git history; tree counts only"
     # Reject shallow history rather than silently lose a rule's accepted low mark.
-    if current.stdout.splitlines()[:1] == ["true"]:
+    shallow, revision = current
+    if shallow:
         return ["shape_rules: fetch full history before checking the ratchet"], ""
-    if current.returncode:
+    if not revision:
         return [], "shape_rules: no committed baseline yet; registering rules"
     try:
-        lows = historical_lows(root, current.stdout.splitlines()[-1])
+        lows = historical_lows(root, revision)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         return [f"{BASELINE}: cannot check historical counts: {error}"], ""
     errors = []
@@ -310,9 +325,9 @@ def history_errors(root, baseline, sites=None, *, current=None):
 @lru_cache(maxsize=32)
 def previous_lines(root, revision, path):
     """Only historical_lows' immutable commit IDs enter this cache."""
-    shown = git(root, "show", f"{revision}:{path}")
-    if not shown.returncode:
-        return frozenset(line.strip() for line in shown.stdout.splitlines())
+    shown = history(root).contents(revision, path)
+    if shown is not None:
+        return frozenset(line.strip() for line in shown.splitlines())
 
 
 def added_lines(root, revision, path, lines):
@@ -332,66 +347,7 @@ def added_lines(root, revision, path, lines):
 
 
 def guidance(rule):
-    _, section, remedy = RULES[rule]
-    return f"{remedy}; read {PATTERNS}#{section}"
-
-
-def external_boundary(game, engine):
-    """Apply package reach and test-edge rules to a detached external consumer.
-
-    Paths between packages of the game are allowed. Paths leaving the game
-    may target registered engine crates. Includes and module paths stay
-    within their own game package.
-    """
-    registry = tomllib.loads((engine / ".config/architecture.toml").read_text())
-    # An external consumer cannot be the engine's registered proving ground,
-    # even if the game's package has the same name as that in-tree package.
-    registry = dict(registry, boundaries={})
-    manifests = {p.parent: tomllib.loads(p.read_text()) for p in game.rglob("Cargo.toml")}
-    workspace_folder = game
-    workspace_manifest = manifests.get(game, {})
-    if "workspace" not in workspace_manifest and (game.parent / "Cargo.toml").is_file():
-        workspace_folder = game.parent
-        workspace_manifest = tomllib.loads((workspace_folder / "Cargo.toml").read_text())
-    workspace = workspace_manifest.get("workspace", {}).get("dependencies", {})
-    registered = {(engine / entry["manifest"]).resolve().parent
-                  for entry in registry.get("packages", {}).values()}
-    errors = []
-    game_root = game.resolve()
-    local_packages = {folder.resolve() for folder, manifest in manifests.items() if "package" in manifest}
-    for folder, manifest in manifests.items():
-        targets = [manifest.get("lib", {})]
-        for kind in ("bin", "test", "bench", "example"):
-            targets.extend(manifest.get(kind, []))
-        build = manifest.get("package", {}).get("build")
-        if isinstance(build, str):
-            targets.append({"path": build})
-        for target in targets:
-            if "path" in target and not (folder / target["path"]).resolve().is_relative_to(game):
-                errors.append(f"{folder.relative_to(game)}/Cargo.toml: package-reach: target source leaves game")
-        for alias, dependency in dependency_sites(manifest, folder):
-            base = folder
-            if isinstance(dependency, dict) and dependency.get("workspace"):
-                if alias not in workspace:
-                    errors.append(f"{folder.relative_to(game)}/Cargo.toml: package-reach: unresolved workspace dependency {alias}")
-                    continue
-                dependency, base = workspace[alias], workspace_folder
-            if isinstance(dependency, dict) and "path" in dependency:
-                destination = (base / dependency["path"]).resolve()
-                if destination.is_relative_to(game_root) and destination in local_packages:
-                    continue
-                if destination not in registered or not destination.is_relative_to((engine / "crates").resolve()):
-                    errors.append(f"{folder.relative_to(game)}/Cargo.toml: package-reach: {alias} must name an engine crates package")
-        for alias in test_edge_sites(manifest, workspace, registry):
-            errors.append(f"{folder.relative_to(game)}/Cargo.toml: test-crate-edges: {alias}: {guidance('test-crate-edges')}")
-    packages = {folder.relative_to(game): manifest for folder, manifest in manifests.items() if "package" in manifest}
-    for path in game.rglob("*.rs"):
-        relative = path.relative_to(game)
-        package = package_for(relative, packages)
-        for rule, offset in rust_sites(game, relative.as_posix(), path.read_text(), package, packages.get(package), registry):
-            if rule == "package-reach":
-                errors.append(f"{relative}:{path.read_text().count(chr(10), 0, offset) + 1}: {rule}: {guidance(rule)}")
-    return errors
+    return advice(RULES[rule])
 
 
 def save_baseline(path, value):
@@ -420,21 +376,24 @@ def valid_registry(data, *, historical=False):
         if not historical and entry["version"] != RULES[name][0]:
             return False
         files = entry.get("files")
-        if not isinstance(files, dict) or not all(type(n) is int and n > 0 for n in files.values()):
+        if not isinstance(files, dict):
             return False
-        if name in MODULE_RULES and any(not p.startswith(tuple(rust_imports.ROOTS)) for p in files):
-            return False
+        for path, count in files.items():
+            if type(count) is not int or count < 1:
+                return False
+            if name in MODULE_RULES and not path.startswith(tuple(rust_imports.ROOTS)):
+                return False
     return True
 
 
-def review_module_moves(root, current):
+def review_module_moves(root, current, tip):
     """Show newly charged paths before rewriting counts. A split or rename can be legitimate."""
-    if not owns_history(root):
+    if not tip or not tip.revision:
         return
-    head = git(root, "show", f"HEAD:{BASELINE}")
-    if head.returncode:
+    previous = history(root).contents(tip.revision, BASELINE)
+    if previous is None:
         return
-    old = json.loads(head.stdout)["rules"]
+    old = json.loads(previous)["rules"]
     for rule in MODULE_RULES:
         entry = current["rules"][rule]
         if old.get(rule, {}).get("version") != entry["version"]:
@@ -447,10 +406,11 @@ def review_module_moves(root, current):
 
 def check_files(root, files, known=None, sources=None):
     """The faults in `files` alone: a refusal, or a rule with more sites in a file than its baseline."""
+    sources = sources or rust_imports.Sources(root)
     current, sites = inventory(root, files, known, sources)
     errors = [f"{path}:{line}: {rule}: {why}; {guidance(rule)}" for path, line, rule, why in sites["refused"]]
     try:
-        recorded = json.loads((root / BASELINE).read_text())
+        recorded = json.loads(sources.text(BASELINE))
     except (OSError, ValueError) as error:
         return errors + [f"{BASELINE}: {error}"]
     if not valid_registry(recorded):
@@ -460,6 +420,8 @@ def check_files(root, files, known=None, sources=None):
     errors.extend(history_errors(root, recorded, sites)[0])
     baseline = recorded["rules"]
     for rule, entry in current["rules"].items():
+        if not entry["files"]:
+            continue
         allowed = baseline.get(rule, {}).get("files", {})
         over = {path for path, count in entry["files"].items() if count > allowed.get(path, 0)}
         if over:
@@ -484,7 +446,7 @@ def check(root, rule=None, tighten=False, *, known=None, sources=None):
     if tighten:
         errors += refused
         if not errors:
-            review_module_moves(root, current)
+            review_module_moves(root, current, tip)
             save_baseline(path, current)
         return sorted(set(errors))
     try:

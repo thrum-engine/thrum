@@ -7,13 +7,12 @@
 without a row here fails there and prints its own `add` command. `tidy` merges repeated rows, drops the ones whose
 test is gone, marks each as its test is marked and sorts the rest; run it after a merge, which keeps the rows of both sides.
 """
-import hashlib
 from pathlib import Path
 import re
 import sys
 
 import rust_imports
-from shape_matchers import main_tier_lines, mask, package_for, test_targets
+from shape_matchers import LONG_TESTS, POLICY, main_tier_lines, mask, package_for, test_targets
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = ".config/device-tests.tsv"
@@ -80,9 +79,9 @@ def tidied(text, kept=lambda binary, case, variants: variants):
                             for (binary, case), variants in sorted(builds.items()))
 
 
-def known_builds(root):
+def known_builds(root, sources=None):
     builds = {"workspace", "draw-probe"}
-    for _, (package, kind, *rest) in main_tier_lines(root, [".config/long-tests.txt"]):
+    for _, (package, kind, *rest) in main_tier_lines(root, [LONG_TESTS], sources):
         if kind.startswith("features="):
             builds.add(f"feature:{package}:{kind.removeprefix('features=')}")
         elif rest:
@@ -93,8 +92,7 @@ def known_builds(root):
 def functions(root, sources, files):
     """Cache per-file test attributes. Reattach them to packages and targets every time."""
     cache = root / "target/device-test-functions.json"
-    script = Path(__file__)
-    version = hashlib.sha256(script.read_bytes() + script.with_name("shape_matchers.py").read_bytes()).hexdigest()
+    version = rust_imports.policy_version(__file__, *POLICY)
     records = rust_imports.read_cache(cache, version)
     dirty = False
     for path, package in files:
@@ -130,11 +128,12 @@ def standing(root, paths, manifests, rows, sources=None):
             if package in wanted:
                 yield path, package
 
+    sources = sources or rust_imports.Sources(root)
     ignored = {}
-    for package, function, skipped in functions(root, sources or rust_imports.Sources(root), owned_files()):
+    for package, function, skipped in functions(root, sources, owned_files()):
         ignored.setdefault((package, function), set()).add(skipped)
     selected = {folder: manifest for folder, manifest in manifests.items() if folders.get(folder.as_posix()) in wanted}
-    targets = {f"{package}::{target}" for package, target, *_ in test_targets(root, paths, selected)}
+    targets = {f"{package}::{target}" for package, target, *_ in test_targets(sources, paths, selected)}
     return ignored, targets
 
 
@@ -158,8 +157,9 @@ def guard(root, paths, manifests, changed=None, sources=None):
     """
     if INVENTORY not in paths:
         return []
+    sources = sources or rust_imports.Sources(root)
     try:
-        rows, older = read_rows((root / INVENTORY).read_text())
+        rows, older = read_rows(sources.text(INVENTORY))
     except ValueError as error:
         return [(INVENTORY, 1, str(error))]
     if changed is not None:
@@ -169,7 +169,7 @@ def guard(root, paths, manifests, changed=None, sources=None):
     refused = [(INVENTORY, number, f"a CPU test needs no row, and a device row has three fields: {TIDY}")
                for number in older[:1]]
     ignored, targets = standing(root, paths, manifests, rows, sources)
-    builds, seen = known_builds(root), set()
+    builds, seen = known_builds(root, sources), set()
     for number, binary, case, variants in rows:
         label = f"{binary} {case}"
         marks = ignored.get(function_of(binary, case))
@@ -200,8 +200,9 @@ def still(root, text):
     # shape_rules runs this module's guard, so it imports this module.
     from shape_rules import files_in, manifests_in
     paths = files_in(root)
-    ignored, targets = standing(root, paths, manifests_in(root, paths), read_rows(text)[0])
-    builds = known_builds(root)
+    sources = rust_imports.Sources(root)
+    ignored, targets = standing(root, paths, manifests_in(root, paths, sources), read_rows(text)[0], sources)
+    builds = known_builds(root, sources)
 
     def kept(binary, case, variants):
         marks = ignored.get(function_of(binary, case))

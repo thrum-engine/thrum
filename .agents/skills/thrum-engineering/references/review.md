@@ -79,6 +79,10 @@ Inspect three paths for a structural rule. Exercise the full inventory, an edit 
 a change to the provider while the reader stays untouched. Include a named alias or a stored reference.
 A compiler error can prove privacy. A clean run of both variants proves the intended caller still works.
 
+When moving code behind a [named check](../../../../scripts/cargo_cases.py), exercise the destination path
+alone. Assert that it still selects the case in [the quick selection tests](../../../../scripts/test_repo_check.py).
+Giving the selector both paths can hide a missing trigger because the old path still selects the case.
+
 ## Visual reviews
 
 Review the captures yourself. Watch moving scenes at 1× and judge whether the movement looks natural and correct.

@@ -2,7 +2,7 @@
 """One place names the compiler: a second name is refused, and the one that is named comes from this computer when it
 is here under another name."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import os
 from pathlib import Path
@@ -76,8 +76,21 @@ class Names(unittest.TestCase):
         self.assertIn("moves by itself", self.tree({}, "1.100")[0])
         self.assertIn("rust-version 1.99.1 is newer", self.tree({}, "1.98.0")[0])
 
+    def test_compiler_checks_the_checkout_without_loading_shape_rules(self):
+        # Scripts that only need the compiler channel must stay independent of the shape checker.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "Cargo.toml").write_text("[workspace]\n")
+            (root / rust_compiler.FILE).write_text('[toolchain]\nchannel = "1.100.1"\n')
+            (root / "dev").write_text("cargo +stable check\n")
+            with (patch.dict(sys.modules, shape_rules=None), patch.object(rust_compiler, "ROOT", root),
+                  patch.object(rust_compiler, "missing", return_value=[]),
+                  patch.object(rust_compiler, "rustc", side_effect=AssertionError), redirect_stderr(io.StringIO()) as errors):
+                self.assertEqual(rust_compiler.main([]), 1)
+            self.assertIn("dev:1:", errors.getvalue())
+
     def test_the_repository_agrees(self):
-        from shape_rules import files_in
+        from checkout_files import files_in
         self.assertEqual(rust_compiler.disagreements(rust_compiler.ROOT, files_in(rust_compiler.ROOT)), [])
 
 

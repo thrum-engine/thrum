@@ -1,11 +1,15 @@
 """Find checkout script inputs by name without importing or executing a suite."""
 
 import ast
+import hashlib
+import io
 import json
 import re
 import sys
+import tempfile
 import tokenize
 from collections import defaultdict
+from contextlib import suppress
 from pathlib import Path, PurePosixPath
 
 SCRIPTS = PurePosixPath("scripts")
@@ -22,7 +26,11 @@ def modules(base, dotted):
 
 
 def imports(source, tree):
-    for node in ast.walk(tree):
+    # Follow every statement body, including handlers and match arms.
+    # An expression cannot contain an import statement.
+    pending = [tree]
+    while pending:
+        node = pending.pop()
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
@@ -31,6 +39,8 @@ def imports(source, tree):
             names.extend(".".join(filter(None, (dotted, alias.name)))
                          for alias in node.names if alias.name != "*")
         else:
+            if not isinstance(node, ast.expr):
+                pending.extend(ast.iter_child_nodes(node))
             continue
         level = node.level if isinstance(node, ast.ImportFrom) else 0
         for dotted in names:
@@ -48,8 +58,41 @@ def imports(source, tree):
                     yield from modules(PurePosixPath("."), dotted)
 
 
+def checksum(version, body):
+    return hashlib.sha256(version + body).hexdigest().encode()
+
+
+def read_cache(path, version):
+    try:
+        stamp, body = path.read_bytes().split(b"\n", 1)
+        if stamp == checksum(version, body):
+            records = json.loads(body)
+            if isinstance(records, dict):
+                return records
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def write_cache(path, version, records):
+    body = json.dumps(records, separators=(",", ":")).encode()
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+            temporary = Path(output.name)
+            output.write(checksum(version, body) + b"\n" + body)
+        temporary.replace(path)
+    except OSError:
+        # A concurrent clean or a read-only target cannot change which tests run.
+        if temporary is not None:
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
+
+
 class ScriptInputs:
-    def __init__(self, candidates):
+    def __init__(self, candidates, prior):
+        self.prior = prior
+        self.current = {}
         self.candidates = set(candidates)
         self.links = {}
         self.by_name = defaultdict(set)
@@ -69,12 +112,22 @@ class ScriptInputs:
         source = PurePosixPath(path)
         edges = set()
         try:
+            data = Path(path).read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            record = self.prior.get(path)
+            if (isinstance(record, list) and len(record) == 2 and record[0] == digest
+                    and isinstance(record[1], list)
+                    and all(isinstance(p, str) and p in self.candidates for p in record[1])):
+                self.current[path] = record
+                return set(record[1])
             if source.suffix == ".py":
-                with tokenize.open(path) as stream:
-                    text = stream.read()
+                stream = io.BytesIO(data)
+                encoding, _ = tokenize.detect_encoding(stream.readline)
+                stream.seek(0)
+                with io.TextIOWrapper(stream, encoding=encoding) as reader:
+                    text = reader.read()
                 edges.update(self.candidates.intersection(imports(source, ast.parse(text, filename=path))))
             else:
-                data = Path(path).read_bytes()
                 if b"\0" in data:  # Binary inputs are leaves, not source.
                     return edges
                 text = data.decode("utf-8")
@@ -91,6 +144,7 @@ class ScriptInputs:
         else:
             for name in self.spelling.findall(text):
                 edges.update(self.by_name[name])
+        self.current[path] = [digest, sorted(edges)]
         return edges
 
     def closure(self, root):
@@ -111,5 +165,13 @@ class ScriptInputs:
 
 if __name__ == "__main__":
     candidates, roots = json.load(sys.stdin)
-    scripts = ScriptInputs(candidates)
+    # A new or deleted name can change how an untouched caller resolves a literal
+    # or an import. Only reuse direct links for an identical reader and name set.
+    cache = Path("target/script-inputs.json")
+    enabled = len(sys.argv) > 1 and cache.parent.is_dir()
+    version = json.dumps([sys.argv[1], sys.version, sorted(candidates)]).encode() if enabled else b""
+    prior = read_cache(cache, version) if enabled else {}
+    scripts = ScriptInputs(candidates, prior)
     json.dump({root: scripts.closure(root) for root in roots}, sys.stdout)
+    if enabled and scripts.current != prior:
+        write_cache(cache, version, scripts.current)

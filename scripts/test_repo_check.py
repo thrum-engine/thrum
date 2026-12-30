@@ -3,7 +3,6 @@ import copy
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +12,7 @@ from unittest.mock import patch
 
 import cargo_cases
 import cargo_profiles
+import cargo_sources
 import ledger
 import repo_check
 import sim2d_profile
@@ -51,7 +51,7 @@ class RuleProfile(unittest.TestCase):
         self.assertLessEqual(required, sim2d_profile.profile_packages(registry).keys())
         self.assertEqual([], sim2d_profile.coverage_errors(registry))
         for name in sorted(required):
-            altered = copy.deepcopy(registry)
+            altered = {**registry, name: registry[name].copy()}
             for flag in ("rule_package", "profile_base"):
                 altered[name].pop(flag, None)
             self.assertIn(name, " ".join(sim2d_profile.coverage_errors(altered)))
@@ -224,69 +224,6 @@ class RuleProfile(unittest.TestCase):
             self.assertEqual([], list((Path(work) / "tmp/sim2d").iterdir()))
 
 
-class DevLauncher(unittest.TestCase):
-    @staticmethod
-    def tool(tools, name, script):
-        """Keep the real dev launcher. Its fake tools only need shell builtins."""
-        (tools / name).symlink_to(Path(__file__).with_name("child_fixture_exec.sh").resolve())
-        (tools / f"{name}.body").write_text("#!/bin/sh\n" + script + "\n")
-
-    @unittest.skipUnless(shutil.which("bash"), "the Unix dev launcher requires Bash")
-    def test_configured_wrapper_is_opt_in_and_explicit_wrapper_is_preserved(self):
-        with tempfile.TemporaryDirectory() as directory:
-            tools = Path(directory)
-            self.tool(tools, "rustup", """
-if [ "$1" = which ]; then
-    echo "${0%/*}/rustc"
-else
-    echo "${RUSTC_WRAPPER-configured-wrapper}"
-fi""")
-            for supplied in [None, "", "/explicit/compiler-wrapper"]:
-                with self.subTest(supplied=supplied):
-                    environment = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"])
-                    environment.pop("RUSTC_WRAPPER", None)
-                    if supplied is not None:
-                        environment["RUSTC_WRAPPER"] = supplied
-                    result = subprocess.run(
-                        ["bash", str(repo_check.ROOT / "dev"), "help"],
-                        env=environment, text=True, capture_output=True, check=True,
-                    )
-                    self.assertEqual(result.stdout, (supplied or "") + "\n")
-
-
-    @unittest.skipUnless(shutil.which("bash"), "the Unix dev launcher requires Bash")
-    def test_a_cargo_command_about_packages_has_the_features_of_the_quick_check(self):
-        shape = ["-p", "dev-features", "--features", "dev-features/lines"]
-        with tempfile.TemporaryDirectory() as directory:
-            tools = Path(directory)
-            self.tool(tools, "rustup", 'echo "${0%/*}/rustc"')
-            self.tool(tools, "cargo", r"""printf '%s\000' "${CARGO_BUILD_INCREMENTAL-unset}" "$@" """)
-            environment = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"])
-            environment.pop("CARGO_BUILD_INCREMENTAL", None)
-
-            def given(command):
-                ran = subprocess.run(["bash", str(repo_check.ROOT / "dev"), "cargo", *command.split()],
-                                     env=environment, text=True, capture_output=True, check=True)
-                variable, *arguments, end = ran.stdout.split("\0")
-                self.assertEqual(end, "")
-                # Cargo hands --config to its own commands, and only a variable reaches the Cargo that nextest starts.
-                if command.startswith("nextest"):
-                    self.assertEqual(variable, "true")
-                    return arguments
-                self.assertEqual((arguments[:2], variable), (["--config", "build.incremental=true"], "unset"))
-                return arguments[2:]
-
-            for before, after in (("test", "-p a --test it -- --release"), ("nextest run", "--profile x --package=a"),
-                                  ("clippy", "-pa --all-targets -- -D warnings"), ("build", "--package a")):
-                with self.subTest(command=f"{before} {after}"):
-                    self.assertEqual(given(f"{before} {after}"), before.split() + shape + after.split())
-            for own in ("test", "test --test it -- -p", "build -p a --release", "build -p a --profile game-dev",
-                        "nextest run -p a --cargo-profile long-tests", "test -p a --no-default-features",
-                        "clippy -p a --target wasm32-unknown-unknown", "run -p a -- -p b", "fetch --locked"):
-                with self.subTest(command=own):
-                    self.assertEqual(given(own), own.split())
-
-
 class PublishedManifests(unittest.TestCase):
     def test_outside_exact_version_requires_a_reason(self):
         declared = {"requirement": "=1.2.3"}
@@ -385,6 +322,61 @@ class RepositoryChecks(unittest.TestCase):
             source.unlink()
             self.assertIn("missing the WorldRun", owners.check(root, routes)[0])
 
+    def test_only_a_production_module_owner_can_satisfy_the_link(self):
+        import runtime_owners as owners
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            guide = root / owners.GUIDE
+            guide.parent.mkdir(parents=True)
+            guide.write_text("[WorldRun](../../../run.rs)")
+            source = root / "run.rs"
+            routes = {"WorldRun": "run.rs"}
+            body = "struct WorldRun { field: u8 }"
+            for example in ["#[cfg(test)] " + body, "#[cfg_attr(all(), cfg(test))] " + body,
+                            "fn example() {" + body + "}", "mod sample {" + body + "}",
+                            "macro_rules! example { () => {" + body + "} }"]:
+                source.write_text(example)
+                self.assertIn("missing the WorldRun", owners.check(root, routes)[0], example)
+            source.write_text("struct r#WorldRun<const N: usize = { 1 + 1 }> {\n"
+                              "pub(in self) local: u8,\npub(crate) wide: [u8;N],\n}")
+            self.assertIn("run.rs:3: keep WorldRun fields private", owners.check(root, routes)[0])
+            source.write_text(source.read_text().replace("pub(crate)", "pub(self)"))
+            self.assertEqual(owners.check(root, routes), [])
+            inventory = owners.rust_imports.Sources(root)
+            inventory.test_only.add("run.rs")
+            self.assertIn("missing the WorldRun", owners.check(root, routes, sources=inventory)[0])
+
+    def test_owner_cache_keeps_only_current_declarations(self):
+        import runtime_owners as owners
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            guide = root / owners.GUIDE
+            guide.parent.mkdir(parents=True)
+            guide.write_text("[WorldRun](../../../run.rs) [View](../../../view.rs)")
+            (root / "target").mkdir()
+            (root / "view.rs").write_text("struct View { value:u64 }")
+            source = root / "run.rs"
+            source.write_text("struct WorldRun {     value:u64 }")
+            routes = {"WorldRun": "run.rs", "View": "view.rs"}
+            parse = owners.rust_imports.parse
+            with patch.object(owners.rust_imports, "parse", wraps=parse) as reader:
+                self.assertEqual(owners.check(root, routes), [])
+                self.assertEqual(owners.check(root, routes), [])
+                self.assertEqual(reader.call_count, 1)
+                source.write_text("struct WorldRun { pub value:u64 }")
+                self.assertIn("fields private", owners.check(root, routes)[0])
+                self.assertEqual(reader.call_count, 2)
+                source.write_text("struct WorldRun {     value:u64 }")
+                self.assertEqual(owners.check(root, routes), [])
+                self.assertEqual(reader.call_count, 3)
+                (root / "target/owner-declarations.json").write_bytes(b"partial")
+                self.assertEqual(owners.check(root, routes), [])
+                self.assertEqual(reader.call_count, 4)
+                source.unlink()
+                self.assertIn("missing the WorldRun", owners.check(root, routes)[0])
+
     def test_compiler_route_resolves_the_method_on_game(self):
         import runtime_owners as owners
 
@@ -398,6 +390,16 @@ class RepositoryChecks(unittest.TestCase):
             source.write_text('impl Game { /* fn compile() {} */ }\nimpl Other { fn compile() {} }')
             self.assertIn("missing Game::compile", owners.check(root, routes)[0])
             source.write_text("impl Game { pub(in crate::game) fn compile(&self) {} }")
+            self.assertEqual(owners.check(root, routes), [])
+
+            for code in ["impl Game { #[cfg(test)] fn compile() {} }",
+                         "#[cfg(test)] impl Game { fn compile() {} }",
+                         "impl Game { fn sample() { fn compile() {} } }",
+                         "impl Make for Game { fn compile() {} }",
+                         "macro_rules! sample { () => { impl Game { fn compile() {} } } }"]:
+                source.write_text(code)
+                self.assertIn("missing Game::compile", owners.check(root, routes)[0], code)
+            source.write_text("impl crate::Game { fn compile<T>(&self) {} }")
             self.assertEqual(owners.check(root, routes), [])
 
     def test_worked_rust_excerpt_tracks_code_changes_without_counting_indentation(self):
@@ -497,6 +499,21 @@ class RepositoryChecks(unittest.TestCase):
             user.write_text("import os.path\nimport numpy\nfrom helper import x\nfrom gone import y\n")
             self.assertEqual(repo_check.check_script_imports(Path(folder), [user]),
                              ["scripts/user.py:4: imports gone, which does not exist"])
+
+    def test_script_imports_visit_match_arms_and_handlers(self):
+        text = """\
+async def read(value):
+    try:
+        match value:
+            case None:
+                import missing_arm as load
+            case _:
+                from . import sibling
+    except ImportError:
+        from fallback.module import load
+    return "import not_an_import"
+"""
+        self.assertEqual(sorted(repo_check.import_sites(text)), [[5, "missing_arm"], [9, "fallback.module"]])
 
     def test_cached_script_imports_follow_content_and_the_current_neighbours(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -713,7 +730,8 @@ class RepositoryChecks(unittest.TestCase):
                         "tiny: unexpected package town", "tiny: unexpected package xtask",
                     ])
 
-    def test_exact_engine_trees_catch_transitive_features_and_device_packages(self):
+    @patch("repo_check.subprocess.run")
+    def test_exact_engine_trees_catch_transitive_features_and_device_packages(self, run):
         for profile in cargo_profiles.profiles(repo_check.ROOT):
             name, package, features, expected = profile
             full = set(expected)
@@ -722,27 +740,28 @@ class RepositoryChecks(unittest.TestCase):
 
             def check(packages):
                 output = "\n".join(f"{p} v0.1.0" for p in packages)
-                with patch("repo_check.subprocess.run") as run:
-                    run.return_value = subprocess.CompletedProcess([], 0, output, "")
-                    meta = {"workspace_members": [], "packages": []}
-                    errors = repo_check.check_feature_trees(".", "stable", [profile], metadata=meta)
-                    flags = run.call_args.args[0]
-                    self.assertIn(package, flags)
-                    self.assertNotIn("--workspace", flags)
-                    if features is None:
-                        self.assertIn("--all-targets", flags)
+                run.reset_mock()
+                run.return_value = subprocess.CompletedProcess([], 0, output, "")
+                meta = {"workspace_members": [], "packages": []}
+                errors = repo_check.check_feature_trees(".", "stable", [profile], metadata=meta)
+                run.assert_called_once()
+                flags = run.call_args.args[0]
+                self.assertIn(package, flags)
+                self.assertNotIn("--workspace", flags)
+                if features is None:
+                    self.assertIn("--all-targets", flags)
+                    self.assertNotIn("--edges", flags)
+                else:
+                    self.assertIn("--no-default-features", flags)
+                    if name.endswith("-tests"):
                         self.assertNotIn("--edges", flags)
                     else:
-                        self.assertIn("--no-default-features", flags)
-                        if name.endswith("-tests"):
-                            self.assertNotIn("--edges", flags)
-                        else:
-                            self.assertIn("normal", flags)
-                        web = name in {"flat-shell", "flat", "indoor", "weather", "water", "weather-water"}
-                        self.assertIn("wasm32-unknown-unknown" if web else "all", flags)
-                        if features:
-                            self.assertIn(features, flags)
-                    return "\n".join(errors)
+                        self.assertIn("normal", flags)
+                    web = name in {"flat-shell", "flat", "indoor", "weather", "water", "weather-water"}
+                    self.assertIn("wasm32-unknown-unknown" if web else "all", flags)
+                    if features:
+                        self.assertIn(features, flags)
+                return "\n".join(errors)
 
             self.assertEqual(check(full), "", name)
             if package == "thrum-core":
@@ -880,17 +899,44 @@ class RepositoryChecks(unittest.TestCase):
         self.assertEqual(cargo_cases.for_changes(["tools/dev-features/Cargo.toml"]), cases)
         self.assertEqual(cargo_cases.for_changes(["crates/thrum-game/src/game/screen.rs"]), ())
 
+    def test_feature_off_selection_follows_the_outdoor_producers(self):
+        def selected(path):
+            rows = cargo_cases.for_quick([path])
+            return {case.name.split("::")[-1]: case.features for case in rows
+                    if case.name.startswith("game::play::hosted::outdoors::")}
+
+        wood = {"drawing_a_wood_needs_only_play": "play,ui,sound"}
+        sky = {"a_game_with_weather_says_which_feature_draws_it": "water"}
+        lake = {"a_game_with_water_says_which_feature_draws_it": "weather"}
+        src = "crates/thrum-game/src/"
+        for path in ("game/host/scene/definition.rs", "game/host/scene.rs", "game/host/compile.rs",
+                     "game/definition.rs", "game/screen/recipe.rs"):
+            self.assertEqual(selected(src + path), sky, path)
+        for path in ("level3d/land.rs", "level3d/shown.rs", "level3d.rs"):
+            self.assertEqual(selected(src + path), wood | lake, path)
+        for path in (src + "game/play/hosted/outdoors/wood.rs", "crates/thrum-asset-gpu/src/wood.rs"):
+            self.assertEqual(selected(path), wood, path)
+        self.assertEqual(selected(src + "game/play/hosted/outdoors.rs"), wood | sky | lake)
+        self.assertEqual(selected(src + "game/play/hosted/outdoors/rain.rs"), {})
+
     def test_every_named_feature_case_has_a_source_that_triggers_it(self):
         root = Path(__file__).resolve().parents[1]
         cases = cargo_cases.ISOLATED_TESTS
         found = set()
+
+        def sources(folder):
+            # Keep all *.rs names, including symlinks. Form the relative path once per directory.
+            for directory, children, files in os.walk(folder):
+                prefix = Path(directory).relative_to(root).as_posix()
+                yield from (f"{prefix}/{name}" for name in children + files if name.endswith(".rs"))
+
         for package, target in {(case.package, case.directory) for case in cases}:
-            folder = root / "crates" / package / target
-            for source in folder.rglob("*.rs"):
-                path = source.relative_to(root).as_posix()
-                for row in cargo_cases.for_changes([path]):
-                    if "fn " + row.name.split("::")[-1] + "(" in source.read_text():
-                        found.add(row)
+            for path in sources(root / "crates" / package / target):
+                if rows := cargo_cases.for_changes([path]):
+                    text = (root / path).read_text()
+                    for row in rows:
+                        if "fn " + row.name.split("::")[-1] + "(" in text:
+                            found.add(row)
         self.assertEqual(found, set(cases))
 
     def test_only_stays_static_and_quick_propagates_an_isolated_failure(self):
@@ -904,6 +950,90 @@ class RepositoryChecks(unittest.TestCase):
                 with patch("sys.stderr"):
                     self.assertEqual(repo_check.main(), 1)
                 run.assert_called_once_with(repo_check.ROOT, cargo_cases.for_changes([source]))
+
+    def test_quick_selects_stage_observers_and_their_providers_once(self):
+        self.enterContext(patch("repo_check.only", return_value=[]))
+        self.enterContext(patch("sys.stdout"))
+        run = self.enterContext(patch("cargo_cases.run", return_value=[]))
+
+        def selected(paths):
+            run.reset_mock()
+            with patch.object(sys, "argv", ["repo_check.py", "--quick", *paths]):
+                self.assertEqual(repo_check.main(), 0)
+            self.assertLessEqual(run.call_count, 1)
+            return run.call_args.args[1] if run.called else ()
+
+        names = {case.name for case in cargo_cases.STAGE_BUDGETS}
+        for path, prefix in [
+            ("crates/thrum-render/src/binding.rs", "binding::tests::"),
+            ("crates/thrum-render/src/capabilities/device.rs", "binding::tests::"),
+            ("crates/thrum-render/src/synthetic/preparation/lighting.rs", "binding::tests::"),
+            ("crates/thrum-render/src/synthetic/preparation/light_group_binding.rs", cargo_cases.WATER_TESTS),
+            ("crates/thrum-render/src/synthetic/secondary_views.rs", cargo_cases.SECONDARY_TESTS),
+            ("crates/thrum-render/src/synthetic/monitor_sheet.rs", cargo_cases.SECONDARY_TESTS),
+            ("crates/thrum-render/src/synthetic/surfaces.rs", cargo_cases.SECONDARY_TESTS),
+            ("crates/thrum-render/src/light_group.rs", cargo_cases.LIGHT_TESTS),
+            ("crates/thrum-render/src/graph.rs", "graph::tests::"),
+            ("crates/thrum-render/src/features/surface.rs", cargo_cases.WATER_TESTS),
+            ("crates/thrum-render/src/synthetic/forward/rain_rings.wgsl", cargo_cases.LIGHT_TESTS),
+            ("crates/thrum-render/src/shaders/display.rs", "hook::tests::"),
+            ("crates/thrum-shader-check/src/reserved.rs", "hook::tests::"),
+            ("crates/thrum-clouds/src/layer.wgsl", "layer::tests::"),
+            ("crates/thrum-water/src/map_gpu/unjoined_flow.wgsl", cargo_cases.WATER_TESTS),
+            ("crates/thrum-test-support/src/frame/fixture.rs", "prepare::budget_tests::"),
+            ("crates/thrum-water/src/optics/reflection.wgsl", "prepare::budget_tests::"),
+            ("crates/thrum-render/src/synthetic/forward/rain_rings.wgsl", "prepare::budget_tests::"),
+            ("crates/thrum-shader-check/src/weight.rs", "prepare::budget_tests::"),
+            ("crates/thrum-water/src/optics/scenery.wgsl", cargo_cases.WATER_TESTS + "only_falling_films"),
+            ("crates/thrum-test-support/examples/weigh_shader.rs", "weight::tests::"),
+            ("site/shader_weights.mjs", "weight::tests::"),
+            ("crates/thrum-shader-check/src/weight.rs", "tests::the_fragment_cost_limit"),
+        ]:
+            with self.subTest(path=path):
+                cases = selected([path, path])
+                self.assertEqual(len(set(cases)), len(cases))
+                self.assertTrue(any(row.name.startswith(prefix) for row in cases))
+                self.assertLess({row.name for row in cases}, names)
+        for path in ["book/example.md", "crates/thrum-render/src/synthetic-peer/file.rs",
+                     "crates/thrum-game/src/game/screen.rs", "crates/thrum-water-model/src/map.rs"]:
+            self.assertEqual(selected([path]), (), path)
+        all_cases = selected(["scripts/cargo_cases.py"])
+        cut = len(cargo_cases.ISOLATED_TESTS)
+        self.assertEqual(all_cases[:cut], cargo_cases.ISOLATED_TESTS)
+        self.assertEqual([row.name for row in all_cases[cut:]], [row.name for row in cargo_cases.STAGE_BUDGETS])
+        for case in all_cases[cut:]:
+            self.assertNotIn("--no-default-features", case.command())
+        for case in cargo_cases.ISOLATED_TESTS + cargo_cases.STAGE_BUDGETS:
+            self.assertIn("--no-default-features", case.command())
+
+    def test_quick_requires_the_checker_and_assembled_river_even_if_one_proof_was_removed(self):
+        source = "crates/thrum-shader-check/src/weight.rs"
+        expected = [case for case in cargo_cases.STAGE_BUDGETS if case.package == "thrum-shader-check"]
+        self.assertEqual(len(expected), 2)
+        expected.append(next(case for case in cargo_cases.STAGE_BUDGETS if case.name.startswith("prepare::budget_tests::")))
+        with patch("repo_check.only", return_value=[]), patch("cargo_cases.subprocess.run") as run:
+            with patch.object(sys, "argv", ["repo_check.py", "--only", source]):
+                self.assertEqual(repo_check.main(), 0)
+                run.assert_not_called()
+            for omitted in expected:
+                with self.subTest(omitted=omitted.name), patch("sys.stderr"), patch.object(
+                        sys, "argv", ["repo_check.py", "--quick", source, source]):
+                    def passes(args, **_):
+                        output = "".join(f"test {row.name} ... ok\n" for row in expected
+                                         if row.name in args and row != omitted)
+                        return subprocess.CompletedProcess(args, 0, output, "")
+                    run.side_effect = passes
+                    self.assertEqual(repo_check.main(), 1)
+                    self.assertEqual(run.call_count, 2)
+                    by_package = {}
+                    for launch in run.call_args_list:
+                        args = launch.args[0]
+                        self.assertIn("--exact", args)
+                        self.assertNotIn("--no-default-features", args)
+                        by_package[args[args.index("--package") + 1]] = args
+                    for case in expected:
+                        self.assertEqual(by_package[case.package].count(case.name), 1)
+                    run.reset_mock()
 
     def test_grouped_budget_cases_cannot_mask_a_filtered_out_neighbour(self):
         cases = [
@@ -1503,6 +1633,38 @@ class RepositoryChecks(unittest.TestCase):
             del policy["packages"]["app"]
             self.assertIn("register the package", check()[0])
 
+    def test_imports_survive_only_unchanged_sources_and_current_package_membership(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "target").mkdir()
+            folder = root / "src/sub"
+            folder.mkdir(parents=True)
+            file = folder / "use.rs"
+            file.write_text("use first::T; use second::S;")
+            dependency = {"name": "first"}
+            metadata = {"workspace_members": ["app"], "packages": [{
+                "id": "app", "name": "app", "manifest_path": str(root / "Cargo.toml"),
+                "dependencies": [dependency],
+            }]}
+
+            def check():
+                return repo_check.check_unused_direct_dependencies(metadata, {"packages": {"app": {}}}, root=root)
+
+            self.assertEqual(check(), [])
+            with patch.object(cargo_sources, "roots", side_effect=AssertionError("unchanged source rescanned")):
+                dependency["rename"] = "second"
+                self.assertEqual(check(), [])
+                (folder / "Cargo.toml").write_text("[package]")
+                self.assertEqual(check(), ["unused direct dependency: app -> second"])
+            (folder / "Cargo.toml").unlink()
+            self.assertEqual(check(), [])
+            path = root / "target/cargo-sources.json"
+            original = path.read_bytes()
+            self.assertIn(b"second", original)
+            path.write_bytes(original.replace(b"second", b"hidden"))
+            self.assertEqual(check(), [])
+            self.assertEqual(path.read_bytes(), original)
+
     def test_dependency_hints_only_choose_which_current_file_to_read_first(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1515,14 +1677,18 @@ class RepositoryChecks(unittest.TestCase):
                 "dependencies": [{"name": "engine"}],
             }]}
 
-            def check():
-                return repo_check.check_unused_direct_dependencies(metadata, {"packages": {"app": {}}}, root=root)
+            def check(snapshot=None):
+                return repo_check.check_unused_direct_dependencies(
+                    metadata, {"packages": {"app": {}}}, root=root, snapshot=snapshot)
 
             one.write_text("  engine::play();\n")
             self.assertEqual(check(), [])
             stamp = one.stat()
+            snapshot = repo_check.rust_imports.Sources(root)
+            snapshot.get("src/one.rs")
             one.write_text("//engine::play();\n")
             os.utime(one, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.assertEqual(check(snapshot), [])
             self.assertEqual(check(), ["unused direct dependency: app -> engine"])
             two.write_text("use engine::play;\n")
             self.assertEqual(check(), [])

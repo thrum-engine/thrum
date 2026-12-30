@@ -2,6 +2,8 @@
 //! positive test requirement can keep a dependency out of a production build on every target.
 //! Policy and cross-file name resolution live in scripts/rust_imports.py.
 
+mod declarations;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, BufRead, Write},
@@ -24,7 +26,10 @@ pub(super) fn run() -> crate::TaskResult {
     writeln!(
         out,
         "{:x}",
-        Sha256::digest(include_bytes!("shape_syntax.rs"))
+        Sha256::new()
+            .chain_update(include_bytes!("shape_syntax.rs"))
+            .chain_update(include_bytes!("shape_syntax/declarations.rs"))
+            .finalize()
     )?;
     for line in io::stdin().lock().lines() {
         let line = line?;
@@ -44,6 +49,7 @@ pub(super) fn run() -> crate::TaskResult {
 
 fn parse(source: &str) -> syn::Result<Value> {
     let mut files = SourceFiles::default();
+    let mut declarations = Value::Null;
     let scopes = match syn::parse_file(source) {
         Ok(file) => {
             let mut scanner = Scanner::default();
@@ -51,6 +57,7 @@ fn parse(source: &str) -> syn::Result<Value> {
             // dependencies below have their own positive test predicate.
             files.visit_file(&file);
             if production(&file.attrs) {
+                declarations = declarations::in_file(&file);
                 scanner.visit_file(&file);
                 scanner.finish();
             }
@@ -66,7 +73,7 @@ fn parse(source: &str) -> syn::Result<Value> {
             scanner.finished
         }
     };
-    Ok(json!({"scopes":scopes, "files":files.links}))
+    Ok(json!({"scopes":scopes, "files":files.links, "declarations":declarations}))
 }
 
 /// Each declaration gives the top-level module selected by a long-test filter,
@@ -329,11 +336,14 @@ impl Module {
 
     // Keep std paths. A fully qualified clock can be the only reference
     // inside a module selected by a parent on another target.
-    fn reference(&mut self, text: String, line: usize) {
+    fn reference(&mut self, mut text: String, line: usize, absolute: bool) {
         if text.ends_with("::type_name")
             || text.ends_with("::module_path")
             || !(text.starts_with("core::") || text.starts_with("alloc::"))
         {
+            if absolute {
+                text.insert_str(0, "::");
+            }
             self.bindings.paths.entry(text).or_insert(line);
         }
     }
@@ -349,6 +359,9 @@ impl Module {
                 initializes_cell |= self.tokens(group.stream());
             }
             if let TokenTree::Ident(id) = t {
+                let absolute = matches!(&tokens[..i],
+                    [.., TokenTree::Punct(a), TokenTree::Punct(b)]
+                        if a.as_char() == ':' && b.as_char() == ':');
                 let mut text = name(id);
                 let line = id.span().start().line;
                 while let [
@@ -370,7 +383,7 @@ impl Module {
                 }
                 initializes_cell |=
                     matches!(tokens.get(i), Some(TokenTree::Ident(last)) if initializes(last));
-                self.reference(text, line);
+                self.reference(text, line, absolute);
             }
             i += 1;
         }
@@ -845,10 +858,17 @@ impl<'a> Visit<'a> for Scanner<'a> {
     }
 
     fn visit_item_extern_crate(&mut self, item: &'a syn::ItemExternCrate) {
-        if item.ident == "self"
-            && let Some((_, id)) = &item.rename
-        {
-            self.current.crate_names.push(name(id));
+        let local = item.rename.as_ref().map_or(&item.ident, |(_, id)| id);
+        if item.ident == "self" {
+            self.current.crate_names.push(name(local));
+        } else {
+            // An extern declaration binds an absolute crate even inside a block.
+            self.current.bindings.imports.push((
+                item.ident.span().start().line,
+                format!("::{}", name(&item.ident)),
+                name(local),
+                !matches!(item.vis, Visibility::Inherited),
+            ));
         }
     }
 
@@ -868,8 +888,16 @@ impl<'a> Visit<'a> for Scanner<'a> {
     }
 
     fn visit_item_use(&mut self, item: &'a syn::ItemUse) {
-        self.current
-            .import(&item.tree, "", !matches!(item.vis, Visibility::Inherited));
+        let prefix = if item.leading_colon.is_some() {
+            "::"
+        } else {
+            ""
+        };
+        self.current.import(
+            &item.tree,
+            prefix,
+            !matches!(item.vis, Visibility::Inherited),
+        );
     }
 
     fn visit_item_type(&mut self, item: &'a syn::ItemType) {
@@ -916,6 +944,7 @@ impl<'a> Visit<'a> for Scanner<'a> {
                 | "restore"
                 | "compare"
                 | "capture"
+                | "discard_staged"
         ) {
             self.codec = Some(Codec {
                 read: matches!(job.as_str(), "read_image" | "read"),
@@ -1127,7 +1156,8 @@ impl<'a> Visit<'a> for Scanner<'a> {
         for segment in p.segments.iter().take(p.segments.len().saturating_sub(1)) {
             self.current.layer(&segment.ident);
         }
-        self.current.reference(path(p), p.span().start().line);
+        self.current
+            .reference(path(p), p.span().start().line, p.leading_colon.is_some());
         visit::visit_path(self, p);
     }
 

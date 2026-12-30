@@ -1,5 +1,6 @@
 """Each isolated proof owns its Cargo binary, features, case name and source inputs."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import cached_property
 import subprocess
 
 from cargo_profiles import PAGE_INPUTS
@@ -8,7 +9,7 @@ from cargo_profiles import PAGE_INPUTS
 @dataclass(frozen=True)
 class Case:
     package: str
-    features: str
+    features: str | None  # None reuses the features that ./dev quick gives the package.
     name: str
     integration: str | None = None
     inputs: tuple[str, ...] = ()
@@ -17,25 +18,30 @@ class Case:
     def directory(self):
         return "tests" if self.integration else "src"
 
-    def affected(self, changed):
-        for source in self.inputs:
-            if source in changed or (source.endswith("/") and any(p.startswith(source) for p in changed)):
-                return True
-        folder = f"crates/{self.package}/{self.directory}/"
-        if folder + (self.integration or "lib") + ".rs" in changed:
-            return True
+    @cached_property
+    def source_paths(self):
+        """Every exact path belonging to this case, even if the change removed the file."""
+        package = f"crates/{self.package}/"
+        folder = package + self.directory + "/"
+        paths = {package + "Cargo.toml", package + "build.rs", folder + (self.integration or "lib") + ".rs"}
         # A Rust module can live inline in any ancestor, in name.rs or in name/mod.rs.
         for part in self.name.split("::")[:-1]:
             folder += part
-            if folder + ".rs" in changed or folder + "/mod.rs" in changed:
-                return True
+            paths.update((folder + ".rs", folder + "/mod.rs"))
             folder += "/"
-        return False
+        return frozenset(paths.union(self.inputs))
+
+    def affected(self, changed):
+        if not self.source_paths.isdisjoint(changed):
+            return True
+        return any(source.endswith("/") and any(p.startswith(source) for p in changed) for source in self.inputs)
 
     def command(self, additional=()):
         target = ["--test", self.integration] if self.integration else ["--lib"]
         args = ["./dev", "cargo", "test", "--offline", "--locked", "--color", "never",
-                "--package", self.package, *target, "--no-default-features"]
+                "--package", self.package, *target]
+        if self.features is not None:
+            args.append("--no-default-features")
         if self.features:
             args += ["--features", self.features]
         return [*args, self.name, "--", "--exact", "--format", "pretty", *additional]
@@ -45,6 +51,15 @@ class Case:
 PAGE_FEATURE_TEST = Case("thrum-cli", "", "engine::tests::web_sets_match_the_checked_shipping_features",
                          inputs=tuple(sorted(PAGE_INPUTS)))
 LEVEL = "scenery3d::a_level_file_comes_in_and_a_save_changes_what_changed"
+# The missing-feature tests consume two different facts. Weather comes from the
+# compiled declarations. A lake or wood can arrive in the current level image.
+GAME = "crates/thrum-game/src/"
+DECLARED_WEATHER = tuple(GAME + path for path in (
+    "game/host/scene/definition.rs", "game/host/scene.rs", "game/host/compile.rs",
+    "game/definition.rs", "game/screen/recipe.rs",
+))
+PUBLISHED_LEVEL = (GAME + "level3d/land.rs", GAME + "level3d/shown.rs", GAME + "level3d.rs")
+WOOD_DRAWER = (GAME + "game/play/hosted/outdoors/wood.rs", "crates/thrum-asset-gpu/src/wood.rs")
 ISOLATED_TESTS = (
     PAGE_FEATURE_TEST,
     Case("thrum-cli", "", "sound_catalog::a_store_cooked_with_other_layers_refuses_startup", integration="it"),
@@ -58,29 +73,79 @@ ISOLATED_TESTS = (
          inputs=("crates/thrum-game/test-fixtures/main.rs", "crates/thrum-game/test-fixtures/level_file.rs")),
     Case("thrum-game", "", "game::assets::tests::a_picture_shader_name_in_a_comment_does_not_change_a_surface_file"),
     Case("thrum-game", "", "game::recording::sent::tests::a_packed_recording_names_the_missing_feature"),
-    Case("thrum-game", "play,ui,sound", "game::play::hosted::outdoors::tests::drawing_a_wood_needs_only_play"),
-    Case("thrum-game", "water", "game::play::hosted::outdoors::tests::a_game_with_weather_says_which_feature_draws_it"),
-    Case("thrum-game", "weather", "game::play::hosted::outdoors::tests::a_game_with_water_says_which_feature_draws_it"),
+    Case("thrum-game", "play,ui,sound", "game::play::hosted::outdoors::tests::drawing_a_wood_needs_only_play",
+         inputs=PUBLISHED_LEVEL + WOOD_DRAWER),
+    Case("thrum-game", "water", "game::play::hosted::outdoors::tests::a_game_with_weather_says_which_feature_draws_it",
+         inputs=DECLARED_WEATHER),
+    Case("thrum-game", "weather", "game::play::hosted::outdoors::tests::a_game_with_water_says_which_feature_draws_it",
+         inputs=PUBLISHED_LEVEL),
 )
 
 
+SECONDARY_TESTS = "synthetic::secondary::tests::limits::"
 LIGHT_TESTS = "synthetic::preparation::light_group_binding::"
 WATER_TESTS = "prepare::portable::tests::"
+# Include the producers a named case reads outside its own Rust module.
+# Folder inputs cover assembled and removed shader fragments.
+RENDER = "crates/thrum-render/src/"
+WATER = "crates/thrum-water/src/"
+CHECKER = "crates/thrum-shader-check/src/"
+WEIGHT_INPUTS = (CHECKER + "weight.rs", CHECKER + "check.rs", "crates/thrum-test-support/examples/weigh_shader.rs",
+                 "site/shader_weights.mjs", "site/first_visit.mjs")
+STAGE_INPUTS = (RENDER + "binding.rs", RENDER + "capabilities/device.rs", RENDER + "features/surface.rs",
+                RENDER + "synthetic/preparation.rs", RENDER + "synthetic/preparation/",
+                RENDER + "synthetic/secondary.rs",
+                RENDER + "synthetic/forward/bindings.rs", WATER + "prepare.rs", WATER + "prepare/portable.rs",
+                WATER + "caustics/shafts.rs")
+LIGHT_INPUTS = STAGE_INPUTS + (RENDER + "features/programs.rs", RENDER + "shaders.rs", RENDER + "shaders/",
+                               RENDER + "abi/light.rs", RENDER + "atmosphere/", RENDER + "synthetic/",
+                               RENDER + "light_group.rs")
+HOOK_INPUTS = (CHECKER + "reserved.rs", CHECKER + "picture.rs", CHECKER + "sprite.rs", CHECKER + "check.rs",
+               RENDER + "shaders/display.rs", RENDER + "sprite.rs", RENDER + "sprite/")
+WATER_INPUTS = STAGE_INPUTS + (WATER, RENDER + "synthetic/forward/")
+
+
 STAGE_BUDGETS = (
-    Case("thrum-clouds", "", "layer::tests::each_cloud_program_is_valid_and_has_one_entry_point"),
-    Case("thrum-shader-check", "", "weight::tests::a_function_counts_once_for_every_place_it_is_called_from"),
-    Case("thrum-shader-check", "", "tests::the_fragment_cost_limit_follows_every_expanded_call_and_saturates"),
-    Case("thrum-render", "", "binding::tests::the_four_webgpu_ceilings_apply_per_stage_across_groups_and_arrays"),
-    Case("thrum-render", "", "abi::light::tests::the_sky_and_weather_have_disjoint_lanes_in_one_binding"),
-    Case("thrum-render", "", "graph::tests::environment_reads_require_every_byte_and_only_the_producers_they_use"),
-    Case("thrum-render", "", "hook::tests::the_checker_reserves_the_display_and_sprite_globals"),
-    Case("thrum-render", "", "hook::tests::the_native_checker_and_the_composed_fragment_use_the_same_interface"),
-    Case("thrum-render", "", LIGHT_TESTS + "view_volume_with_all_providers_stays_within_webgpu_texture_limit"),
-    Case("thrum-render", "", LIGHT_TESTS + "connected_front_fits_the_same_layout_on_wet_dry_and_mirror_draws"),
-    Case("thrum-render", "", LIGHT_TESTS + "layout_and_shaders_match_table"),
-    Case("thrum-render", "", LIGHT_TESTS + "a_page_has_room_for_its_ground_whatever_the_weather"),
-    Case("thrum-water", "", WATER_TESTS + "cloud_lit_shore_fits_the_fragment_budget_even_without_a_mirror"),
-    Case("thrum-water", "", WATER_TESTS + "wet_front_surface_and_film_share_the_portable_limits"),
+    Case("thrum-clouds", "", "layer::tests::each_cloud_program_is_valid_and_has_one_entry_point",
+         inputs=("crates/thrum-clouds/src/",)),
+    Case("thrum-shader-check", "", "weight::tests::a_function_counts_once_for_every_place_it_is_called_from",
+         inputs=WEIGHT_INPUTS),
+    Case("thrum-shader-check", "", "tests::the_fragment_cost_limit_follows_every_expanded_call_and_saturates",
+         inputs=WEIGHT_INPUTS),
+    Case("thrum-render", "", "binding::tests::the_four_webgpu_ceilings_apply_per_stage_across_groups_and_arrays",
+         inputs=STAGE_INPUTS),
+    Case("thrum-render", "", "abi::light::tests::the_sky_and_weather_have_disjoint_lanes_in_one_binding",
+         inputs=(RENDER + "abi/light/",)),
+    Case("thrum-render", "", "graph::tests::environment_reads_require_every_byte_and_only_the_producers_they_use",
+         inputs=(RENDER + "graph/", RENDER + "graph_record.rs", RENDER + "graph_record/")),
+    Case("thrum-render", "", "hook::tests::the_checker_reserves_the_display_and_sprite_globals",
+         inputs=HOOK_INPUTS),
+    Case("thrum-render", "", "hook::tests::the_native_checker_and_the_composed_fragment_use_the_same_interface",
+         inputs=HOOK_INPUTS),
+    Case("thrum-render", "", "synthetic::scene_source::ambient_occlusion_selection::"
+         "webgpu_directives_precede_chart_declarations_on_primary_and_mirror_draws",
+         inputs=LIGHT_INPUTS),
+    Case("thrum-render", "", SECONDARY_TESTS + "secondary_shader_layout_is_bounded_by_the_admission_counts",
+         inputs=LIGHT_INPUTS),
+    Case("thrum-render", "", SECONDARY_TESTS + "the_view_sheet_and_each_fragment_limit_participate_in_admission",
+         inputs=LIGHT_INPUTS),
+    Case("thrum-render", "", LIGHT_TESTS + "view_volume_with_all_providers_stays_within_webgpu_texture_limit",
+         inputs=LIGHT_INPUTS),
+    Case("thrum-render", "", LIGHT_TESTS + "connected_front_fits_the_same_layout_on_wet_dry_and_mirror_draws",
+         inputs=LIGHT_INPUTS),
+    Case("thrum-render", "", LIGHT_TESTS + "layout_and_shaders_match_table",
+         inputs=LIGHT_INPUTS),
+    Case("thrum-render", "", LIGHT_TESTS + "a_page_has_room_for_its_ground_whatever_the_weather",
+         inputs=LIGHT_INPUTS),
+    Case("thrum-water", "", "prepare::budget_tests::the_assembled_river_stays_under_the_first_picture_limit",
+         inputs=WATER_INPUTS + LIGHT_INPUTS + WEIGHT_INPUTS + ("crates/thrum-test-support/src/frame/fixture.rs",)),
+    Case("thrum-water", "", WATER_TESTS + "cloud_lit_shore_fits_the_fragment_budget_even_without_a_mirror",
+         inputs=WATER_INPUTS),
+    Case("thrum-water", "", WATER_TESTS + "wet_front_surface_and_film_share_the_portable_limits",
+         inputs=WATER_INPUTS),
+    Case("thrum-water", "", WATER_TESTS + "only_falling_films_need_opacity_during_a_water_trace",
+         inputs=(WATER + "optics/", WATER + "falls/reflect.wgsl", WATER + "prepare/portable/reflectors.wgsl",
+                 WATER + "prepare/surface.rs")),
 )
 
 
@@ -103,14 +168,25 @@ WORK_BUDGETS = (
 )
 
 
-def for_changes(paths, cases=ISOLATED_TESTS):
+CHECK_INPUTS = {"Cargo.toml", "Cargo.lock", "scripts/repo_check.py", "scripts/cargo_cases.py"}
+FEATURE_INPUTS = CHECK_INPUTS | {
+    "tools/dev-features/Cargo.toml", "crates/thrum-test-support/Cargo.toml", "crates/thrum-game/build.rs",
+    "crates/thrum-game/Cargo.toml", "crates/thrum-cli/Cargo.toml",
+}
+
+
+def for_quick(paths):
+    """Feature cases stay isolated. Shader checks share the following package build."""
+    changed = set(paths)
+    stages = for_changes(changed, STAGE_BUDGETS, CHECK_INPUTS)
+    return for_changes(changed) + tuple(replace(case, features=None) if case.features == "" else case
+                                        for case in stages)
+
+
+def for_changes(paths, cases=ISOLATED_TESTS, shared=FEATURE_INPUTS):
     """Select from the same package and case names as CI, even for deleted source files."""
     changed = set(paths)
-    if changed.intersection({
-        "Cargo.toml", "Cargo.lock", "scripts/repo_check.py", "scripts/cargo_cases.py", "tools/dev-features/Cargo.toml",
-        "crates/thrum-test-support/Cargo.toml", "crates/thrum-game/build.rs",
-        "crates/thrum-game/Cargo.toml", "crates/thrum-cli/Cargo.toml",
-    }):
+    if changed.intersection(shared):
         return cases
     return tuple(case for case in cases if case.affected(changed))
 
@@ -135,5 +211,6 @@ def run(root, cases=ISOLATED_TESTS):
             errors.append(f"{' '.join(args)}: {reason}\n{result.stderr}{result.stdout}")
         else:
             for case in [first, *others]:
-                print(f"{case.package} ({case.features or 'no features'}): {case.name} passed once")
+                features = "quick" if case.features is None else case.features or "no features"
+                print(f"{case.package} ({features}): {case.name} passed once")
     return errors

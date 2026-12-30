@@ -213,7 +213,7 @@ def main(args):
         return 0
     if args:
         move(args[0])
-    from shape_rules import files_in
+    from checkout_files import files_in
     errors = disagreements(ROOT, files_in(ROOT)) + missing()
     if errors:
         print("\n".join(errors), file=sys.stderr)

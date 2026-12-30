@@ -1,7 +1,8 @@
 """The Rust declaration and the contributor entry point for each runtime owner."""
 import re
 
-from shape_matchers import end_brace, line_of, mask, production, text_of
+import rust_imports
+from shape_matchers import text_of
 
 GAME = "crates/thrum-game/src/"
 RENDER = "crates/thrum-render/src/"
@@ -18,21 +19,46 @@ ROUTES = {
     "RenderView": RENDER + "runtime.rs",
 }
 LINK = re.compile(r"\[([^\]\n]+)\]\(([^)#\n]+\.rs)\)")
-VISIBLE = re.compile(r"\bpub\b(?!\s*\(\s*self\s*\))")
 
 
-def declarations(code, name):
-    """Owner records are named structs. Inspect only their own field lists."""
-    start = re.compile(r"\bstruct\s+" + re.escape(name) + r"\b[^;{}]*\{")
-    for record in start.finditer(code):
-        yield record.end(), end_brace(code, record.end())
+def declarations(paths, sources):
+    """Keep the few owner facts needed even on an unrelated edit.
+
+    A cached dependency graph can answer without materialising syntax for
+    these files. Reuse the parser stamp and each file's content digest.
+    """
+    cache = sources.root / "target/owner-declarations.json"
+    version = rust_imports.parser_version()
+    previous = rust_imports.read_cache(cache, version) if sources.caching else {}
+    current = {}
+    pending = []
+    for path in paths:
+        digest, _ = sources.get(path)
+        entry = previous.get(path)
+        if entry and entry[0] == digest:
+            current[path] = entry
+        else:
+            pending.append(path)
+    rust_imports.parse_files(pending, sources)
+    for path in pending:
+        current[path] = [sources.get(path)[0], sources.parsed[path][0]["declarations"]]
+    if sources.caching and current != previous:
+        rust_imports.write_cache(cache, version, current)
+    return {path: facts for path, (_, facts) in current.items()}
 
 
-def check(root, routes=ROUTES):
+def check(root, routes=ROUTES, *, sources=None):
     guide = root / GUIDE
     if not guide.is_file():
         return [f"{GUIDE}: missing the contributor entry point for the runtime owners"]
-    errors, contents, linked = [], {}, set()
+    errors, linked = [], set()
+    sources = sources or rust_imports.Sources(root)
+    paths = sorted({path for path in routes.values()
+                    if path not in sources.test_only and (root / path).is_file()})
+    try:
+        by_path = declarations(paths, sources)
+    except ValueError as error:
+        return [str(error)]
     for number, line in enumerate(text_of(guide).splitlines(), 1):
         for label, destination in LINK.findall(line):
             name = label.strip("`")
@@ -43,22 +69,16 @@ def check(root, routes=ROUTES):
     for name, path in routes.items():
         if name not in linked:
             errors.append(f"{GUIDE}: link {name} to its declaration in {path}")
-        if path not in contents:
-            source = root / path
-            code = mask(text_of(source), strings=True) if source.is_file() else ""
-            skip, _, code = production(code)
-            contents[path] = "" if skip else code
-        code = contents[path]
+        facts = by_path.get(path)
         if name == "Game::compile":
-            if not any(re.search(r"\bfn\s+compile\s*\(", code[m.end():end_brace(code, m.end())])
-                       for m in re.finditer(r"\bimpl\s+Game\s*\{", code)):
+            if not facts or not {"Game::compile", "crate::Game::compile",
+                                 "crate::game::Game::compile", "self::Game::compile"}.intersection(facts["methods"]):
                 errors.append(f"{path}: missing Game::compile")
             continue
-        records = list(declarations(code, name))
-        if not records:
+        if not facts or name not in facts["records"]:
             errors.append(f"{path}: missing the {name} owner declaration")
-        for start, end in records:
-            for field in VISIBLE.finditer(code, start, end):
-                errors.append(f"{path}:{line_of(code, field.start())}: keep {name} fields private. "
-                              "Expose the operation or the specific read needed by its caller.")
+            continue
+        for line in facts["records"][name]:
+            errors.append(f"{path}:{line}: keep {name} fields private. "
+                          "Expose the operation or the specific read needed by its caller.")
     return errors

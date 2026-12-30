@@ -58,6 +58,20 @@ PAGE_PACKAGES = {
 }
 
 
+def published_closure(packages, roots):
+    """The union of all normal/build/optional/target workspace edges, never dev edges."""
+    pending = list(roots)
+    found = set()
+    while pending:
+        name = pending.pop()
+        if name in found or name not in packages:
+            continue
+        found.add(name)
+        pending.extend(dep["name"] for dep in packages[name]["dependencies"]
+                       if dep.get("path") and dep.get("kind") != "dev")
+    return found
+
+
 def profiles(root):
     """Use exactly the page targets and feature sets verified against Fit::features in Rust."""
     rows = (Path(root) / PAGE_SPEC).read_text(encoding="utf-8").splitlines()

@@ -4,13 +4,16 @@ The remaining text matchers mask comments and literals while preserving source l
 from bisect import bisect_left
 from collections import defaultdict
 from functools import lru_cache
-import hashlib
 import os
 from pathlib import Path
 import re
 import tomllib
 
+import package_reach
 import rust_imports
+from package_reach import dependency_sites, line_of, mask, package_for, test_edge_sites
+
+POLICY = (__file__, package_reach.__file__)
 
 
 RULES = {
@@ -26,10 +29,10 @@ RULES = {
     "flat-shader": (1, "shader-source", "compile sprite and presentation programs through FlatShader"),
     "shader-sniff": (1, "runtime-ownership", "select shader modules from the scene's typed configuration"),
     "lint-suppression": (1, "runtime-ownership", "use a narrow expect with a reason"),
-    "test-crate-edges": (1, "tests", "use support only in dev-dependencies and fixtures normally only in the proving ground"),
+    "test-crate-edges": package_reach.RULES["test-crate-edges"],
     "string-errors": (5, "errors", "return a boundary error enum implementing Display and Error"),
     "game-names": (1, "crossing-crate-boundaries", "keep game package names, crate names and control keys at the game boundary"),
-    "package-reach": (1, "crossing-crate-boundaries", "use a public package API or registered shared fixture package"),
+    "package-reach": package_reach.RULES["package-reach"],
     "path-attribute": (1, "tests", "use the normal module tree (foo.rs and foo/)"),
     "library-env": (2, "configuration", "parse settings at the process edge and pass typed values to the library"),
     "layering": (1, "renderer-layering", "keep higher-layer dependencies within the existing count"),
@@ -59,10 +62,6 @@ PROGRAM = r'\b(?:[a-zA-Z0-9_]*_)?(?:source|shader|wgsl|hook|program)\b'
 PROGRAM_EDIT = re.compile(PROGRAM + r'\s*\.\s*(?:split(?:_once)?|r?find|matches|strip_(?:prefix|suffix))\s*\(')
 PROGRAM_QUERY = re.compile(PROGRAM + r'\s*\.\s*contains\s*\(\s*(?:r#*)?"')
 CODE = re.compile(r"(?i)(?:^|[^a-z0-9])(?:g[0-9]+[a-z]?|t2|a1|m[0-9]+[a-z]?)(?=$|[^a-z0-9])")
-# Raw strings, quoted strings, chars (not lifetimes) and comments. Block comments nest, so only their
-# start is matched here.
-LEXEME = re.compile(r'r(#*)".*?"\1|"(?:[^"\\]|\\.)*"|\'(?:\\.[^\'\n]*|[^\'\\\n])\'|//[^\n]*|/\*', re.S)
-NESTED = re.compile(r'/\*|\*/')
 
 
 @lru_cache(maxsize=None)
@@ -75,36 +74,6 @@ def text_of(path):
     """A file's text, read once for as long as the file stays as it is: several rules read every source."""
     stat = os.stat(path)
     return _read(os.fspath(path), stat.st_ctime_ns, stat.st_mtime_ns, stat.st_ino, stat.st_size)
-
-
-def mask(text, strings=False):
-    """The text with comments, and with `strings` its literals too, turned to spaces, newlines kept."""
-    return _masks(text)[strings]
-
-
-@lru_cache(maxsize=None)
-def _masks(text):
-    """Both forms at once: finding the comments and literals is the slow part, and most files need both."""
-    comments, both, kept, kept_both, at = [], [], 0, 0, 0
-    while match := LEXEME.search(text, at):
-        start, at = match.span()
-        if match.group() == "/*":
-            depth = 1
-            while depth and at < len(text):
-                nested = NESTED.search(text, at)
-                if not nested:
-                    at = len(text)
-                    break
-                depth += 1 if nested.group() == "/*" else -1
-                at = nested.end()
-        lexeme = text[start:at]
-        blank = "\n".join([" " * len(line) for line in lexeme.split("\n")]) if "\n" in lexeme else " " * (at - start)
-        both += [text[kept_both:start], blank]
-        kept_both = at
-        if text[start] == "/":
-            comments += [text[kept:start], blank]
-            kept = at
-    return "".join(comments) + text[kept:], "".join(both) + text[kept_both:]
 
 
 def test_file(relative):
@@ -130,14 +99,6 @@ def without_test_modules(code, modules=None):
             end += 1
         chars[match.start():end] = ["\n" if c == "\n" else " " for c in code[match.start():end]]
     return "".join(chars) if chars is not None else code
-
-
-def package_for(path, packages):
-    # The nearest registered ancestor owns this path. Check just its
-    # parents, including the root package of an external game.
-    if path in packages:
-        return path
-    return next((parent for parent in path.parents if parent in packages), None)
 
 
 def device_owner(relative, registry):
@@ -223,14 +184,6 @@ def public_returns(code):
             index += 1
 
 
-def path_attributes(comments, code):
-    """Yield real Rust path attributes and their literal targets."""
-    literal = r'(?:r(\#*)"(.*?)"\1|"((?:\\.|[^"\\])*)")'
-    for match in re.finditer(r'#\s*\[\s*path\s*=\s*' + literal + r'\s*\]', comments, re.S):
-        if code[match.start()] == "#":
-            yield match.start(), match.group(2) if match.group(2) is not None else match.group(3)
-
-
 TEST_DECLARATION = re.compile(r'#\s*\[\s*(?:\w+\s*::\s*)*test\s*\]|\bmacos_gpu_test\s*!')
 PLATFORM = re.compile(r'\b(?:target_os\s*=|target_family\s*=|target_vendor\s*=|(?:unix|windows)\b)')
 # A platform shell's own tests may share its condition when the comment directly
@@ -268,23 +221,26 @@ def child_dir(path):
     return path.parent if path.stem in {"lib", "main", "mod"} else path.with_suffix("")
 
 
-def module_files(path, name):
+def module_files(sources, path, name):
     """Files of `mod name;` declared in `path`, then their declared children."""
+    def present(file):
+        return file.as_posix() in sources.entries or (sources.root / file).is_file()
+
     found, pending = {}, []
     # Crate roots under tests/, benches/ and src/bin/ resolve beside themselves; look there second,
     # so a module isn't taken for its parent's namesake.
     for base in dict.fromkeys((child_dir(path), path.parent)):
-        pending = [child for child in (base / f"{name}.rs", base / name / "mod.rs") if child.is_file()]
+        pending = [child for child in (base / f"{name}.rs", base / name / "mod.rs") if present(child)]
         if pending:
             break
     while pending:
         child = pending.pop()
         if child in found:
             continue
-        found[child] = mask(text_of(child), strings=True)
+        found[child] = mask(sources.text(child.as_posix()), strings=True)
         for declared in DECLARED_MODULE.finditer(found[child]):
             base = child_dir(child)
-            pending += [c for c in (base / f"{declared[1]}.rs", base / declared[1] / "mod.rs") if c.is_file()]
+            pending += [c for c in (base / f"{declared[1]}.rs", base / declared[1] / "mod.rs") if present(c)]
     return found
 
 
@@ -529,7 +485,6 @@ def os_test_module_sites(relative, code, text):
                     yield "check-children", match.start(), *DECLARED_MODULE.findall(code)
 
 
-INCLUDE = re.compile(r'\binclude(?:_str|_bytes)?\s*!\s*\(\s*(?:r(\#*)"(.*?)"\1|"((?:\\.|[^"\\])*)")', re.S)
 ENV_READ = re.compile(r'\bstd\s*::\s*env\s*::\s*(?:var|var_os|vars)\b')
 # These begin with a plain word where they can, or are asked only of a text that holds one: Python finds a
 # word in the whole of the Rust ten times sooner than a pattern that begins with a choice or a `\b`.
@@ -562,26 +517,64 @@ def shader_redeclarations(relative, source, code=None, test_only=None):
 
 
 class TextSites:
-    """File-local facts for full scans. Recheck owners, module links and include targets every time."""
+    """One inventory's local matches and resolved package roots.
 
-    def __init__(self, root):
-        self.cache = root / "target/source-shapes.json"
-        self.version = hashlib.sha256(Path(__file__).read_bytes() + Path(rust_imports.__file__).read_bytes()).hexdigest()
-        self.previous = rust_imports.read_cache(self.cache, self.version)
-        self.current = {}
-        self.changed = False
+    Only file-local candidates can survive a scan. Recheck their owners,
+    module links and include targets against the current tree every time.
+    """
 
-    def facts(self, relative, text, is_test):
-        digest = hashlib.sha256(text.encode()).hexdigest()
+    def __init__(self, sources, *, reuse=False):
+        self.sources = sources
+        self.packages = package_reach.PackageRoots(sources.root)
+        self.cache = sources.root / "target/source-shapes.json" if reuse else None
+        if self.cache:
+            self.version = rust_imports.policy_version(*POLICY, rust_imports.__file__)
+            self.previous = rust_imports.read_cache(self.cache, self.version)
+            self.current = {}
+
+    def locations(self, relative, matches):
+        """Decode a file for line numbers only when the rule actually reports a site."""
+        text = None
+        for rule, offset in matches:
+            if text is None:
+                text = self.sources.text(relative)
+            yield rule, line_of(text, offset)
+
+    def references(self, rule, names, matches):
+        """Keep per-file references only while the names they can mention are unchanged."""
+        if not self.cache:
+            return lambda path: matches(self.sources.search_text(path))
+
+        prior = self.previous.get(rule)
+        previous = prior[1] if prior and prior[0] == names else {}
+        current = {}
+        self.current[rule] = [names, current]
+
+        def search(path):
+            try:
+                digest, _ = self.sources.get(path)
+            except OSError:
+                return ()
+            entry = previous.get(path)
+            if not entry or entry[0] != digest:
+                entry = [digest, list(matches(self.sources.search_text(path)))]
+            current[path] = entry
+            return entry[1]
+
+        return search
+
+    def facts(self, relative, is_test):
+        if not self.cache:
+            return local_sites(relative, self.sources.text(relative), is_test)
+        digest, _ = self.sources.get(relative)
         entry = self.previous.get(relative)
         if not entry or entry[0] != digest or entry[1] != is_test:
-            entry = [digest, is_test, list(local_sites(relative, text, is_test))]
-            self.changed = True
+            entry = [digest, is_test, list(local_sites(relative, self.sources.text(relative), is_test))]
         self.current[relative] = entry
         return entry[2]
 
     def save(self):
-        if self.cache.parent.is_dir() and (self.changed or self.previous.keys() != self.current.keys()):
+        if self.cache and self.cache.parent.is_dir() and self.previous != self.current:
             rust_imports.write_cache(self.cache, self.version, self.current)
 
 
@@ -630,14 +623,7 @@ def local_sites(relative, text, is_test):
                     if re.fullmatch(r'\s*(?:::)?\s*(?:(?:std|alloc)\s*::\s*string\s*::\s*)?String\s*,?\s*', error):
                         yield "string-errors", offset
                     break
-    if "path" in code:
-        for offset, target in path_attributes(comments, code):
-            yield "path-attribute", offset
-            yield "package-reach", offset, target
-    for match in INCLUDE.finditer(comments) if "include" in code else ():
-        if code[match.start():match.start() + 7] == "include":
-            target = match.group(2) if match.group(2) is not None else match.group(3)
-            yield "package-reach", match.start(), target
+    yield from package_reach.path_sites(comments, code)
     if not is_test and "env" in code and ENV_READ.search(code):
         for match in ENV_READ.finditer(without_test_modules(code)):
             yield "library-env", match.start()
@@ -665,26 +651,35 @@ def local_sites(relative, text, is_test):
                     yield "shader-text-edit", match.start()
 
 
-def rust_sites(root, relative, text, package, manifest, registry, test_only=None, cache=None):
+def rust_sites(local, relative, manifests, registry, test_only=None):
     """Resolve the current package, registry and other files for each syntactic candidate."""
+    sources = local.sources
+    root = sources.root
     is_test = test_file(relative) if test_only is None else test_only
-    facts = cache.facts(relative, text, is_test) if cache else local_sites(relative, text, is_test)
-    for rule, offset, *rest in facts:
+    package = None
+    for rule, offset, *rest in local.facts(relative, is_test):
+        if rule in ("package-reach", "library-env") and package is None:
+            package = package_for(Path(relative), manifests)
         if rule == "check-children":
-            if any(has_tests(module_files(root / relative, name)) for name in rest):
+            if any(has_tests(module_files(sources, Path(relative), name)) for name in rest):
                 yield "whole-file-gpu-gate", offset
             continue
         if rule == "package-reach":
-            if not package or (root / Path(relative).parent / rest[0]).resolve().is_relative_to((root / package).resolve()):
+            if not local.packages.outside(relative, package, rest[0]):
                 continue
         elif rule == "library-env":
-            if not manifest or ("lib" not in manifest and not (root / package / "src/lib.rs").exists()):
+            manifest = manifests.get(package)
+            if not manifest:
                 continue
+            if "lib" not in manifest:
+                library = package / "src/lib.rs"
+                if library.as_posix() not in sources.entries and not (root / library).exists():
+                    continue
             name = manifest.get("package", {}).get("name")
             if registry.get("packages", {}).get(name, {}).get("test_role") == "support":
                 continue
-            local = Path(relative).relative_to(package).as_posix()
-            if Path(relative).name == "build.rs" or local == "src/main.rs" or local.startswith("src/bin/"):
+            child = Path(relative).relative_to(package).as_posix()
+            if Path(relative).name == "build.rs" or child == "src/main.rs" or child.startswith("src/bin/"):
                 continue
         elif rule == "device-request" and device_owner(relative, registry):
             continue
@@ -693,42 +688,6 @@ def rust_sites(root, relative, text, package, manifest, registry, test_only=None
         elif rule == "shader-text-edit" and test_only is None and below_test_module(root, relative):
             continue
         yield rule, offset
-
-
-def dependency_sites(manifest, package):
-    """All kinds, including target-specific, renamed and workspace dependencies."""
-    def visit(table):
-        for key, value in table.items():
-            if key in {"dependencies", "dev-dependencies", "build-dependencies"}:
-                yield from value.items()
-            elif isinstance(value, dict):
-                yield from visit(value)
-    yield from visit(manifest)
-
-
-def test_edge_sites(manifest, workspace, registry):
-    """Resolve dependency identities across renamed, inherited and target tables."""
-    roles = {name: entry.get("test_role") for name, entry in registry.get("packages", {}).items()}
-    consumer = manifest.get("package", {}).get("name")
-    proving_ground = registry.get("boundaries", {}).get("proving_ground")
-    if registry.get("packages", {}).get(consumer, {}).get("features_only"):
-        return  # It holds no code, so nothing it names reaches a program.
-
-    def visit(table):
-        for kind, value in table.items():
-            if kind in {"dependencies", "dev-dependencies", "build-dependencies"}:
-                for alias, dependency in value.items():
-                    if isinstance(dependency, dict) and dependency.get("workspace"):
-                        dependency = workspace.get(alias, {})
-                    name = dependency.get("package", alias) if isinstance(dependency, dict) else alias
-                    role = roles.get(name)
-                    if ((role == "support" and kind != "dev-dependencies")
-                            or (role == "fixtures" and (kind == "build-dependencies"
-                                or (kind == "dependencies" and consumer != proving_ground)))):
-                        yield alias
-            elif isinstance(value, dict):
-                yield from visit(value)
-    yield from visit(manifest)
 
 
 TOKEN = re.compile(r'[A-Za-z0-9_.\-]+')
@@ -768,16 +727,7 @@ def runner_file(relative):
             or caller_document(relative))
 
 
-def read(root, relative):
-    try:
-        return text_of(root / relative)
-    except UnicodeDecodeError:
-        return (root / relative).read_text(errors="ignore")
-    except OSError:
-        return ""
-
-
-def game_names(root, registry, manifests):
+def game_names(local, registry, manifests):
     """A search for the names in the registered game's or proving ground's manifest and its literal control
     declarations, or None without a game."""
     boundary = registry.get("boundaries", {})
@@ -794,7 +744,7 @@ def game_names(root, registry, manifests):
     if not package:
         return None
     names = {package, manifest.get("lib", {}).get("name", package.replace("-", "_"))}
-    controls = mask(read(root, folder / "src/controls.rs"))
+    controls = mask(local.sources.search_text((folder / "src/controls.rs").as_posix()))
     keys = set(re.findall(r'\.\s*(?:slider|toggle|readout|text|table)\s*\(\s*"([\w.]+)"', controls))
     def either(names):
         return "|".join(re.escape(name) for name in sorted(names, key=lambda name: (-len(name), name)))
@@ -803,10 +753,20 @@ def game_names(root, registry, manifests):
     pattern = re.compile(rf"(?<![\w-])(?:{either(names)})(?![\w-]){quoted}")
     # Searching for the plain words first passes over the files that hold none of them.
     words = sorted(names | keys)
-    return lambda text: pattern.finditer(text) if any(word in text for word in words) else iter(())
+
+    def occurrences(text):
+        if any(word in text for word in words):
+            last = 0
+            for match in pattern.finditer(text):
+                line = line_of(text, match.start())
+                if line != last:
+                    yield line, match[0]
+                    last = line
+
+    return local.references("game-names", pattern.pattern, occurrences)
 
 
-def uncalled_scripts(root, paths):
+def uncalled_scripts(local, paths):
     """Files under scripts/ that nothing names, as the rule `script-caller` defines it.
 
     A name is a file name spelled out as a whole token, or a Python module imported. Callers: ./dev,
@@ -833,15 +793,21 @@ def uncalled_scripts(root, paths):
                 lone.add(script)
     endings = "|".join(sorted({re.escape(path.suffix or path.name) for path in scripts.values()}))
     ending = re.compile(rf"(?:{endings})(?![A-Za-z0-9_-])")
+
+    def direct(text):
+        return sorted(set(named_scripts(text, ending, filenames, modules)))
+
+    # Rebuild reachability every time, including suites and orphaned helpers.
+    references = local.references("script-caller", sorted(scripts), direct)
     live = {s for s in lone if scripts[s].parent == Path("scripts")}
     for path in paths:
         if not path.startswith("scripts/") and (runner_file(path) or path.endswith(".rs")):
-            live.update(named_scripts(read(root, path), ending, filenames, modules))
+            live.update(references(path))
     # A caller or suite can make another script reachable. Visit each once.
     pending = list(live)
     while pending:
         script = pending.pop()
-        calls = set(named_scripts(read(root, script), ending, filenames, modules))
+        calls = set(references(script))
         calls.update(suites.get(script, ()))
         pending.extend(calls - live)
         live.update(calls)
@@ -864,22 +830,23 @@ def bench_names_in(text):
     return names
 
 
-def unrun_benches(root, paths, manifests):
+def unrun_benches(root, paths, manifests, sources=None):
     """[[bench]] targets that no script, ./dev command, CI workflow or document names.
 
     Yields (manifest path, line) for each, as the rule `bench-runner` defines it.
     """
+    sources = sources or rust_imports.Sources(root)
     wanted = {bench.get("name") for manifest in manifests.values() for bench in manifest.get("bench", [])} - {None, ""}
     for relative in paths:
         if not wanted:
             break
         if relative.startswith("scripts/") or runner_file(relative):
-            text = read(root, relative)
+            text = sources.search_text(relative)
             if any(name in text for name in wanted):
                 wanted.difference_update(bench_names_in(text))
     for folder, manifest in sorted(manifests.items()):
         relative = (folder / "Cargo.toml").as_posix()
-        text = read(root, relative)
+        text = sources.search_text(relative)
         for bench in manifest.get("bench", []):
             name = bench.get("name", "")
             if name in wanted:
@@ -956,10 +923,6 @@ def mixed_shader_operators(text):
     return sorted(found + list(mixed(text, 0)))
 
 
-def line_of(text, offset):
-    return text.count("\n", 0, max(offset, 0)) + 1
-
-
 def seconds(duration):
     """A cargo-nextest duration such as `10s` or `1m 30s`, in seconds; None if it reads otherwise."""
     if not isinstance(duration, str) or not re.fullmatch(r'(?:\s*' + DURATION.pattern + r')+\s*', duration):
@@ -982,7 +945,7 @@ def default_limit_line(text):
     return line_of(text, header.end() + key.start()) if key else line_of(text, header.start())
 
 
-def limit_exempt(root, paths):
+def limit_exempt(sources, paths):
     """The tests exempt from the limit on one test, and the overrides that cannot be counted.
 
     Returns ([(path, line)] for each test an override names, [(path, line, why)] refused outright).
@@ -990,7 +953,7 @@ def limit_exempt(root, paths):
     """
     if NEXTEST not in paths:
         return [], []
-    text = read(root, NEXTEST)
+    text = sources.search_text(NEXTEST)
     try:
         config = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
@@ -1024,12 +987,13 @@ def limit_exempt(root, paths):
     return sites, refused
 
 
-def main_tier_lines(root, paths):
+def main_tier_lines(root, paths, sources=None):
     """Each entry of the long-test list, as (line, fields)."""
     if LONG_TESTS not in paths:
         return []
     entries = []
-    for number, line in enumerate(read(root, LONG_TESTS).splitlines(), 1):
+    sources = sources or rust_imports.Sources(root)
+    for number, line in enumerate(sources.search_text(LONG_TESTS).splitlines(), 1):
         fields = line.split("#", 1)[0].split()
         if fields:
             entries.append((number, fields))
@@ -1044,7 +1008,7 @@ def under(ordered, prefix):
         i += 1
 
 
-def test_targets(root, paths, manifests):
+def test_targets(sources, paths, manifests):
     """Each integration test target as Cargo finds it: (package, name, source path, manifest line).
 
     A `[[test]]` table is a target; with `autotests` on (Cargo's default), so is each `tests/<name>.rs`
@@ -1060,7 +1024,7 @@ def test_targets(root, paths, manifests):
         if not name:
             continue
         relative = (folder / "Cargo.toml").as_posix()
-        text = read(root, relative)
+        text = sources.search_text(relative)
         explicit_names, explicit_paths = set(), set()
         for table in manifest.get("test", []):
             target = table.get("name")
@@ -1096,11 +1060,11 @@ def test_targets(root, paths, manifests):
 APART = re.compile(r"(?m)^# Apart: \S+(?: \S+){4}.*\n(?:#.*\n)*\[\[test\]\]\n(?:(?!\[).*\n)*?name\s*=\s*[\"']([^\"']+)")
 
 
-def extra_test_binaries(root, paths, manifests):
+def extra_test_binaries(sources, paths, manifests):
     """[(path, line)] of the test targets beside their package's `it` that give no reason in Cargo.toml."""
     apart = {(manifest["package"]["name"], target) for folder, manifest in manifests.items()
-             for target in APART.findall(read(root, (folder / "Cargo.toml").as_posix()))}
-    return [(path, line) for package, name, _, path, line in test_targets(root, paths, manifests)
+             for target in APART.findall(sources.search_text((folder / "Cargo.toml").as_posix()))}
+    return [(path, line) for package, name, _, path, line in test_targets(sources, paths, manifests)
             if name != "it" and (package, name) not in apart]
 
 UNIT_TEST = re.compile(r"(?m)^\s*(?:#\[test\]|macos_gpu_test!)|_test!\s*[({]")

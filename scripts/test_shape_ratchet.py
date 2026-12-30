@@ -9,10 +9,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from shape_fixtures import FixtureHistory, scratch_git
 import shape_rules as shapes
 
 
 def setUpModule():
+    unittest.enterModuleContext(scratch_git())
     unittest.enterModuleContext(shapes.rust_imports.parser_session())
 
 
@@ -27,22 +29,31 @@ class Ratchet(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name) / "repo"
-        # Every test gets an independent, writable Git history, starting at the same real commit.
+        self.archive = FixtureHistory(self)
         if self.initial.exists():
             shutil.copytree(self.initial, self.root)
+            self.archive.tip = self.first
             return
         self.root.mkdir()
-        self.git("init", "-q")
-        self.git("config", "user.email", "fixture@example.invalid")
-        self.git("config", "user.name", "Shape fixture")
         self.write("crates/engine/Cargo.toml", '[package]\nname="engine"\n[lib]\ntest=false\ndoctest=false\n')
         self.write("crates/engine/src/lib.rs", 'pub fn first() -> Result<(), String> { todo!() }')
         self.assertEqual(self.tighten(), [])
         self.commit()
+        type(self).first = self.archive.tip
         shutil.copytree(self.root, self.initial)
 
+    def checkout(self, revision, branch=None):
+        target = Path(self.directory.name) / "other"
+        return self.archive.store.checkout(target, revision, branch)
+
+    def use_checkout(self, revision, branch=None):
+        self.root = self.checkout(revision, branch)
+        self.archive = None
+
     def git(self, *args):
-        return subprocess.check_output(["git", "-C", str(self.root), "-c", "maintenance.auto=false", *args], text=True, stderr=subprocess.STDOUT)
+        command = ["git", "-C", str(self.root), "-c", "maintenance.auto=false",
+                   "-c", "user.email=fixture@example.invalid", "-c", "user.name=Shape fixture", *args]
+        return subprocess.check_output(command, text=True, stderr=subprocess.STDOUT)
 
     def write(self, relative, text):
         path = self.root / relative
@@ -50,16 +61,19 @@ class Ratchet(unittest.TestCase):
         path.write_text(text)
 
     def commit(self):
-        self.git("add", ".")
-        self.git("commit", "-qm", "fixture")
+        if self.archive:
+            self.archive.commit()
+        else:
+            self.git("add", ".")
+            self.git("commit", "-qm", "fixture")
 
-    def tighten(self):
+    def tighten(self, known=None):
         with contextlib.redirect_stdout(io.StringIO()):
-            return shapes.check(self.root, tighten=True)
+            return shapes.check(self.root, tighten=True, known=known)
 
-    def check(self, root=None):
+    def check(self, root=None, *, known=None):
         with contextlib.redirect_stdout(io.StringIO()):
-            return shapes.check(root or self.root)
+            return shapes.check(root or self.root, known=known)
 
     def inflate(self):
         self.write("crates/engine/src/new.rs", '// new source\npub fn second() -> Result<(), String> { todo!() }')
@@ -74,8 +88,8 @@ class Ratchet(unittest.TestCase):
         self.assertIn("crates/engine/src/new.rs:2: string-errors:", "\n".join(self.check()))
         self.commit()
         self.assertTrue(self.check())
-        other = Path(self.directory.name) / "other"
-        self.git("worktree", "add", "--detach", str(other), "HEAD")
+        other = self.checkout(self.archive.tip)
+        self.assertTrue((other / ".git").is_file())
         self.assertTrue(self.check(other))
         (self.root / "crates/engine/src/new.rs").unlink()
         self.assertEqual(self.tighten(), [])
@@ -109,8 +123,7 @@ class Ratchet(unittest.TestCase):
         self.assertEqual(sum(current["rules"]["module-direction"]["files"].values()), 3)
         self.assertEqual(sum(current["rules"]["module-cycle"]["files"].values()), 4)
         shapes.save_baseline(self.root / shapes.BASELINE, current)
-        self.git("add", ".")
-        self.git("commit", "--amend", "--no-edit", "-q")
+        self.archive.commit(replace=True)
 
     def test_reducing_game_cannot_fund_new_render_cycles_even_after_commit(self):
         self.register_graph()
@@ -180,8 +193,7 @@ class Ratchet(unittest.TestCase):
             if index:
                 self.commit()
             else:
-                self.git("add", shapes.BASELINE)
-                self.git("commit", "--amend", "--no-edit", "-q")
+                self.archive.commit(replace=True)
         errors = "\n".join(shapes.history_errors(self.root, baseline)[0])
         for name in shapes.MODULE_RULES:
             self.assertIn(f"{name}: crates/thrum-game/src/ total 6 exceeds historical low 5", errors)
@@ -193,27 +205,30 @@ class Ratchet(unittest.TestCase):
             self.assertIn(f"{name}: total 10 exceeds historical low 9", errors)
 
     def test_warm_history_still_checks_the_live_baseline_and_new_commits(self):
+        self.use_checkout(self.first)
         path = "crates/engine/src/lib.rs"
         self.write(".gitignore", "target/\n")
         (self.root / "target").mkdir()
-        self.assertEqual(shapes.check_files(self.root, [path]), [])
+        files = shapes.files_in(self.root)
+        self.assertEqual(shapes.check_files(self.root, [path], known=files), [])
         shapes.historical_lows.cache_clear()
         with patch.object(shapes, "baseline_blobs", side_effect=AssertionError("warm cache missed")):
-            self.assertEqual(shapes.check_files(self.root, [path]), [])
+            self.assertEqual(shapes.check_files(self.root, [path], known=files), [])
         self.inflate()
-        self.assertIn("exceeds historical low", "\n".join(shapes.check_files(self.root, [path])))
+        files = shapes.files_in(self.root)
+        self.assertIn("exceeds historical low", "\n".join(shapes.check_files(self.root, [path], known=files)))
         self.commit()
-        self.assertIn("exceeds historical low", "\n".join(shapes.check_files(self.root, [path])))
+        self.assertIn("exceeds historical low", "\n".join(shapes.check_files(self.root, [path], known=files)))
         (self.root / "target/shape-history.json").write_text("interrupted write")
         shapes.historical_lows.cache_clear()
-        self.assertTrue(self.check())
+        self.assertTrue(self.check(known=files))
 
     def test_invalid_historical_count_is_diagnosed_with_the_revision(self):
         baseline = shapes.inventory(self.root)[0]
         baseline["rules"]["module-cycle"]["files"]["crates/thrum-render/src/abi.rs"] = -1
         shapes.save_baseline(self.root / shapes.BASELINE, baseline)
         self.commit()
-        revision = self.git("rev-parse", "HEAD").strip()
+        revision = self.archive.tip
         shapes.save_baseline(self.root / shapes.BASELINE, shapes.inventory(self.root)[0])
         for errors in (self.check(), self.tighten(), shapes.check_files(self.root, [shapes.BASELINE])):
             self.assertIn(f"{revision}:{shapes.BASELINE}: invalid historical", "\n".join(errors))
@@ -232,29 +247,34 @@ class Ratchet(unittest.TestCase):
     def test_moved_base_requires_first_registration_at_new_counts(self):
         # Main has no rule yet; the builder registers it on a private branch.
         (self.root / shapes.BASELINE).unlink()
-        self.git("add", "-u")
-        self.git("commit", "--amend", "--no-edit", "-q")
-        self.git("branch", "-M", "main")
-        self.git("checkout", "-qb", "builder")
+        self.archive.commit(replace=True)
+        base = self.archive.tip
         self.assertEqual(self.tighten(), [])
         self.commit()
-        self.git("checkout", "main")
+        builder = self.archive.tip
+        # Both histories start at the unregistered commit.
+        self.archive.tip = base
+        (self.root / shapes.BASELINE).unlink()
         self.write("crates/engine/src/new.rs", 'pub fn second() -> Result<(), String> { todo!() }')
         self.commit()
-        self.git("checkout", "builder")
+        main = self.archive.tip
+        self.use_checkout(builder, "builder")
+        self.git("branch", "main", main)
         self.git("rebase", "main")
-        self.assertTrue(self.check())
-        self.assertTrue(self.tighten())
+        # A soft reset, tighten and commit change history and contents, never the source list.
+        files = shapes.files_in(self.root)
+        self.assertTrue(self.check(known=files))
+        self.assertTrue(self.tighten(known=files))
         # Remake only unpublished builder history. Every replacement commit's
         # baseline equals its tree; no commit raises an already registered mark.
         self.git("reset", "--soft", "main")
-        self.assertEqual(self.tighten(), [])
+        self.assertEqual(self.tighten(known=files), [])
         self.commit()
-        self.assertEqual(self.check(), [])
+        self.assertEqual(self.check(known=files), [])
         revisions = self.git("rev-list", "main..HEAD").splitlines()
         self.assertEqual(len(revisions), 1)
         recorded = json.loads(self.git("show", f"{revisions[0]}:{shapes.BASELINE}"))
-        self.assertEqual(recorded, shapes.inventory(self.root)[0])
+        self.assertEqual(recorded, shapes.inventory(self.root, known=files)[0])
         self.assertEqual(sum(recorded["rules"]["string-errors"]["files"].values()), 2)
 
     def test_new_rule_and_version_start_history(self):
@@ -277,8 +297,7 @@ class Ratchet(unittest.TestCase):
         # Make a history in which this rule has not yet been registered.
         del baseline["rules"]["path-attribute"]
         shapes.save_baseline(self.root / shapes.BASELINE, baseline)
-        self.git("add", ".")
-        self.git("commit", "--amend", "--no-edit", "-q")
+        self.archive.commit(replace=True)
         self.write("crates/engine/src/lib.rs", '#[path="local.rs"] mod local;')
         self.assertEqual(self.tighten(), [])
         self.commit()

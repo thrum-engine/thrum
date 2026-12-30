@@ -45,7 +45,7 @@ struct Scope {
     packages: BTreeSet<String>,
     /// The packages whose examples the change can break.
     examples: BTreeSet<String>,
-    /// Suites under `scripts/` that read a changed file outside every package.
+    /// Script suites that consume a changed tool or a file outside the packages.
     suites: suites::Selection,
     chapters: Vec<String>,
     /// A path that reaches further than a quick run looks, and why.
@@ -65,17 +65,19 @@ impl Scope {
             .filter_map(|path| cpu_tests::packages(graph, std::slice::from_ref(path)))
             .flatten()
             .collect();
-        let outside: Vec<String> = paths
+        // Some script guards run the Rust parser in xtask. Let the declared inputs
+        // select those suites without pulling in tests of unrelated engine packages.
+        let script_inputs: Vec<String> = paths
             .iter()
-            .filter(|path| graph.owner(path).is_none())
+            .filter(|path| graph.owner(path).is_none_or(|owner| owner.name == "xtask"))
             .cloned()
             .collect();
         Self {
             packages,
             examples: BTreeSet::new(),
-            suites: suites::select_read(root, graph, &outside),
+            suites: suites::select_read(root, graph, &script_inputs),
             // A chapter that the change takes away has no examples to compile.
-            chapters: outside
+            chapters: script_inputs
                 .iter()
                 .filter(|path| root.join(path).is_file())
                 .filter_map(|path| path.strip_prefix("book/")?.strip_suffix(".md"))
@@ -265,3 +267,6 @@ fn steps(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

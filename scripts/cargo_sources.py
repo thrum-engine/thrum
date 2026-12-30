@@ -1,12 +1,10 @@
 """Which Cargo dependency names are used by Rust source in this package."""
 from pathlib import Path
-import json
 import os
 import re
-import tempfile
 
 import rust_imports
-from shape_matchers import mask
+import shape_matchers
 
 
 # Consume whole paths and imports. In 'use parent::{child::T}' only parent is a root.
@@ -37,24 +35,39 @@ def rust_under(folder, *, package_only=False):
         yield from (Path(directory) / f for f in files if f.endswith(".rs"))
 
 
-def read_hints(file):
-    if file is not None and file.is_file():
-        try:
-            values = json.loads(file.read_text())
-            if isinstance(values, dict):
-                return values
-        except (OSError, ValueError):
-            pass
-    return {}
-
-
-def sources(package, folder, hints):
-    # A hint affects order only. Enumerate the current package, so we never
-    # read a name supplied by an old cache or cross another manifest.
+def sources(package, folder, previous):
+    # A cached path affects ordering only. Never open it or cross another
+    # manifest without first finding the file in the current package.
     files = list(rust_under(folder, package_only=True))
     targets = {Path(t["src_path"]) for t in package.get("targets", ())}
-    priority = {name for name in hints if isinstance(name, str)} if isinstance(hints, list) else set()
-    return sorted(files, key=lambda p: (str(p) not in priority, p not in targets))
+    return sorted(files, key=lambda p: (str(p) not in previous, p not in targets))
+
+
+def dependency_uses(package, folder, pending, previous, snapshot):
+    """Reuse a source file's import roots only when its bytes and the matcher agree.
+
+    Keep all names from each matching file. A later manifest can add a dependency
+    or rename one without changing the source that already uses it.
+    """
+    if snapshot is None or not folder.is_relative_to(snapshot.root):
+        snapshot = rust_imports.Sources(folder)
+    found = {}
+    for path in sources(package, folder, previous):
+        relative = path.relative_to(snapshot.root).as_posix()
+        digest, _ = snapshot.get(relative)
+        entry = previous.get(str(path))
+        if not entry or entry[0] != digest:
+            text = snapshot.text(relative)
+            if not any(key in text for key in pending):
+                continue
+            entry = [digest, sorted(set(roots(shape_matchers.mask(text, strings=True))))]
+        before = len(pending)
+        pending.difference_update(entry[1])
+        if len(pending) < before:
+            found[str(path)] = entry
+        if not pending:
+            break
+    return found
 
 
 def members(metadata, root, only):
@@ -67,11 +80,14 @@ def members(metadata, root, only):
             yield package, folder
 
 
-def check_unused_direct_dependencies(metadata, policy, *, root=None, only=None):
+def check_unused_direct_dependencies(metadata, policy, *, root=None, only=None, snapshot=None):
     """Require a Rust reference or an explicit reason for every Cargo dependency."""
     errors = []
     cache = root / "target" / "cargo-sources.json" if root and (root / "target").is_dir() else None
-    prior = read_hints(cache)
+    prior = {}
+    if cache:
+        version = rust_imports.policy_version(__file__, rust_imports.__file__, *shape_matchers.POLICY)
+        prior = rust_imports.read_cache(cache, version)
     current = {} if only is None else dict(prior)
     for package, folder in members(metadata, root, only):
         name = package["name"]
@@ -88,22 +104,11 @@ def check_unused_direct_dependencies(metadata, policy, *, root=None, only=None):
                 errors.append(f"invalid implicit dependency record: {name} -> {key}")
         pending = {key.replace("-", "_") for key in declared - implicit.keys()}
         if not pending:
+            current.pop(name, None)
             continue
-        found = current[name] = []
-        for path in sources(package, folder, prior.get(name)):
-            text = path.read_text(encoding="utf-8")
-            if not any(key in text for key in pending):
-                continue
-            before = len(pending)
-            pending.difference_update(roots(mask(text, strings=True)))
-            if len(pending) < before:
-                found.append(str(path))
-            if not pending:
-                break
+        current[name] = dependency_uses(package, folder, pending, prior.get(name, {}), snapshot)
         for key in sorted(pending):
             errors.append(f"unused direct dependency: {name} -> {key}")
     if cache and prior != current:
-        with tempfile.NamedTemporaryFile(dir=cache.parent, mode="w", delete=False) as file:
-            json.dump(current, file)
-        Path(file.name).replace(cache)
+        rust_imports.write_cache(cache, version, current)
     return errors

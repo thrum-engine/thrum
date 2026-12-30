@@ -7,6 +7,8 @@ set -eu
 target="${THRUM_CHILD_SHIM_BODY:-$0.body}"
 IFS= read -r first < "$target" || first=""
 case "$first" in
+  # These fixtures use just POSIX builtins with the invoked path and the original arguments.
+  '# source in child_fixture_exec.sh') . "$target"; exit "$?" ;;
   '#!'*bash*) exec /bin/bash "$target" "$@" ;;
   '#!'*/sh*|'#!'*' sh'*) exec /bin/sh "$target" "$@" ;;
   '#!/usr/bin/env python3'*) exec "${THRUM_PYTHON:-python3}" "$target" "$@" ;;

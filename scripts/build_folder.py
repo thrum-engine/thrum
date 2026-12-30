@@ -8,11 +8,7 @@ in bytes). Object files that only earlier builds used are removed. Both look onc
 folder Cargo is building in.
 """
 
-import collections
-import ctypes
 import os
-from pathlib import Path
-import shutil
 import sys
 import time
 
@@ -42,6 +38,7 @@ def hide_from_spotlight(target):
         hidden.mkdir(exist_ok=True)
         target.symlink_to(hidden.name)
     elif not hidden.exists() and not hidden.is_symlink():
+        import ctypes
         hidden.symlink_to(hidden.name)
         swap = 2  # RENAME_SWAP in <sys/stdio.h>
         if ctypes.CDLL(None).renamex_np(os.fsencode(target), os.fsencode(hidden), swap):
@@ -50,6 +47,7 @@ def hide_from_spotlight(target):
 
 def output_folders(target):
     """Each folder Cargo builds into under `target`: a profile folder, holding Cargo's locks."""
+    from pathlib import Path
     found = []
     for folder, dirs, files in os.walk(target):
         if any(name in CARGO_LOCKS for name in files):
@@ -89,6 +87,7 @@ def remove(path):
     if path.is_symlink() or not path.is_dir():
         path.unlink(missing_ok=True)
     else:
+        import shutil
         shutil.rmtree(path, ignore_errors=True)
 
 
@@ -134,6 +133,7 @@ def old_objects(folder):
     test of the SDK left 5 GB in a day. A part that did not change is one file with two names, so two builds of the
     same age are the same files.
     """
+    import collections
     builds = collections.defaultdict(lambda: collections.defaultdict(list))
     for entry in os.scandir(folder):
         if entry.name.endswith(".rcgu.o"):
@@ -159,9 +159,12 @@ def drop_old_objects(target):
 def tidy(target, cap, now=None):
     """Remove what no build will read again, once an hour and never while Cargo builds there. Returns the bytes."""
     now = time.time() if now is None else now
-    stamp = target / ".tidied"
-    if not target.is_dir() or (stamp.exists() and now - stamp.stat().st_mtime < EVERY):
+    # Most launches only read the stamp. Load the traversal tools when cleanup is due.
+    stamp = os.path.join(target, ".tidied")
+    if not os.path.isdir(target) or (os.path.exists(stamp) and now - os.stat(stamp).st_mtime < EVERY):
         return 0
+    from pathlib import Path
+    target, stamp = Path(target), Path(stamp)
     held = hold_cargo_locks(target)
     if held is None:
         return 0
@@ -176,9 +179,10 @@ def tidy(target, cap, now=None):
 def main():
     if fcntl is None:
         return
-    target = Path("target")
-    if sys.platform == "darwin":
-        hide_from_spotlight(target)
+    target = "target"
+    if sys.platform == "darwin" and not os.path.islink(target):
+        from pathlib import Path
+        hide_from_spotlight(Path(target))
     cap = int(os.environ.get("THRUM_INCREMENTAL_CAP") or DEFAULT_CAP)
     removed = tidy(target, cap)
     if removed > GIB / 10:

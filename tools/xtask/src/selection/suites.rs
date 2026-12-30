@@ -1,5 +1,6 @@
 //! Script-suite selection for the contributor check. Unknown inputs fail open towards running tests.
 
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
@@ -9,6 +10,19 @@ use std::{
 };
 
 use super::{Graph, PackageSpec, git, matches, nul_paths};
+
+/// Each of these suites uses the same Rust parser in addition to its own data.
+macro_rules! syntax_inputs {
+    ($($data:literal),+) => {
+        &[
+            $($data,)+
+            "tools/xtask/src/shape_syntax.rs",
+            "tools/xtask/src/shape_syntax/",
+            "tools/xtask/src/main.rs",
+            "tools/xtask/Cargo.toml",
+        ]
+    };
+}
 
 /// Inputs outside scripts/ of suites whose repository reads are established. A folder ends in '/'.
 /// Workspace packages name their folders and their transitive workspace dependencies. A suite with
@@ -29,9 +43,22 @@ const DECLARED_INPUTS: &[(&str, Inputs)] = &[
         },
     ),
     (
+        "test_dev_launcher.py",
+        Inputs {
+            paths: &["dev", "rust-toolchain.toml"],
+            packages: &[],
+        },
+    ),
+    (
         "test_repo_check.py",
         Inputs {
-            paths: &["docs/design/maturity.json"],
+            paths: syntax_inputs!(
+                "dev",
+                "rust-toolchain.toml",
+                ".config/architecture.toml",
+                ".config/sim2d-profile/clippy.toml",
+                "docs/design/maturity.json"
+            ),
             packages: &[],
         },
     ),
@@ -46,15 +73,19 @@ const DECLARED_INPUTS: &[(&str, Inputs)] = &[
         },
     ),
     (
+        "test_shader_weights.mjs",
+        Inputs {
+            paths: &["site/shader_weights.mjs", "site/first_visit.mjs"],
+            packages: &[],
+        },
+    ),
+    (
         "test_shape_rules.py",
         Inputs {
-            paths: &[
+            paths: syntax_inputs!(
                 ".agents/skills/thrum-engineering/references/patterns.md",
-                "tools/xtask/src/shape_syntax.rs",
-                "tools/xtask/src/shape_syntax/",
-                "tools/xtask/src/main.rs",
-                "tools/xtask/Cargo.toml",
-            ],
+                ".config/architecture.toml"
+            ),
             packages: &[],
         },
     ),
@@ -186,7 +217,7 @@ const DECLARED_INPUTS: &[(&str, Inputs)] = &[
     (
         "test_shape_ratchet.py",
         Inputs {
-            paths: &[],
+            paths: syntax_inputs!(".config/shape-baseline.json"),
             packages: &[],
         },
     ),
@@ -478,8 +509,10 @@ fn read_dependencies(
     // Python is already a toolchain requirement. Use its parser so package imports
     // are syntax. Separately scan literal filenames in source, including comments.
     let input = serde_json::to_vec(&(candidates, roots))?;
+    let reader = include_str!("suites/script_inputs.py");
     let mut child = Command::new(crate::python_executable())
-        .args(["-c", include_str!("suites/script_inputs.py")])
+        .args(["-c", reader])
+        .arg(format!("{:x}", Sha256::digest(reader)))
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

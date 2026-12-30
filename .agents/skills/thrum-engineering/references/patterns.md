@@ -189,8 +189,14 @@ to the engine, not to a game's public library.
 
 ## Runtime ownership
 
-Before introducing a top-level module in the game or renderer, classify the module in
-[the layer map](../../../../scripts/rust_imports.py). Use named re-exports (`module-reexport`). Keep test fixtures behind
+Classify new top-level modules of `thrum-game` and `thrum-render` in
+[the layer map](../../../../scripts/rust_imports.py). In `thrum-game`, also give each direct child of `game` its
+own entry, such as `game::screen`. Descendants inherit that layer. The
+[screen recipe](../../../../crates/thrum-game/src/game/screen/recipe.rs) can hold
+[`MakeModels`](../../../../crates/thrum-game/src/game/adapters.rs). A session cannot. Rust makes this
+`pub(super)` constructor visible to both siblings, so `module-direction` checks who uses it.
+
+Use named re-exports (`module-reexport`). Keep test fixtures behind
 `#[cfg(test)]` at their declaration. A filename ending in `_tests.rs` can still ship in a player.
 Run `python3 scripts/rust_imports.py game` or `python3 scripts/rust_imports.py render` for both ends of a
 dependency. The historical minimum applies separately to each crate and to the total. Review the paths that

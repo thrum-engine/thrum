@@ -8,6 +8,7 @@ import atexit
 from contextlib import ExitStack, redirect_stderr
 import datetime
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -21,6 +22,7 @@ import sys
 import tempfile
 import time
 import unittest
+from typing import NamedTuple
 from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -418,6 +420,12 @@ class Rig:
 
 def load_tests(_loader, tests, _pattern):
     """The drills wait on real processes for most of their time, so a dozen of them run at once."""
+    # The quick selection checks policy, caller syntax and fake tools. It has
+    # no display host to wait for. Keep one source scan and leave the helper cold.
+    if all(isinstance(case, (VirtualDisplayPolicyTests, LeaseCallerTests))
+           or case._testMethodName == "test_host_connection_stays_open_until_the_helper_accepts_the_grant"
+           for case in side_by_side.each(tests)):
+        return tests
     chosen = side_by_side.of(tests)
     if chosen is not tests:
         os.environ[COMPILED] = str(helper_binary())
@@ -1664,6 +1672,73 @@ class LeaseLifetimeTests(unittest.TestCase):
         self.assertIn("helper_gone", run.text())
 
 
+class LeaseScript(NamedTuple):
+    """One script's lease calls, wrapper functions and game launches, in source traversal order."""
+
+    calls: list
+    functions: list
+    runs_tool: bool
+
+    @classmethod
+    def inspect(cls, tree, lease_calls):
+        import ast
+        calls, functions, seen = [], [], {}
+        runs_tool = False
+
+        def visit(node, scope):
+            nonlocal runs_tool
+            function = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            if function:
+                scope = f"{scope}.{node.name}" if scope else node.name
+                before = len(calls)
+            if isinstance(node, ast.Call):
+                name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
+                if name in lease_calls:
+                    key = (scope or "<module>", name)
+                    seen[key] = seen.get(key, 0) + 1
+                    calls.append((*key, seen[key]))
+            if isinstance(node, ast.List) and len(node.elts) >= 2:
+                first, second = node.elts[:2]
+                if (isinstance(first, ast.Name) and first.id == "tool" and isinstance(second, ast.Constant)
+                        and second.value in ("run", "mcp")):
+                    runs_tool = True
+            for child in ast.iter_child_nodes(node):
+                visit(child, scope)
+            if function:
+                # A nested helper counts in its enclosing context manager too.
+                wraps = len(calls) > before and any(
+                    getattr(d, "id", getattr(d, "attr", None)) == "contextmanager" for d in node.decorator_list)
+                functions.append((node.name, wraps))
+
+        visit(tree, "")
+        return cls(calls, functions, runs_tool)
+
+    @classmethod
+    def inventory(cls, scripts, ignored, lease_calls):
+        """Keep a script's own call sites. Compare the live record and its reasons on every run."""
+        import ast
+        import rust_imports
+
+        cache = scripts.parent / "target/lease-callers.json"
+        version = rust_imports.policy_version(__file__) + repr((sys.version, sorted(lease_calls)))
+        previous = rust_imports.read_cache(cache, version)
+        current, changed = {}, False
+        for path in sorted(scripts.rglob("*.py")):
+            if path.name in ignored:
+                continue
+            name = path.relative_to(scripts.parent).as_posix()
+            text = path.read_text()
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            entry = previous.get(name)
+            if not entry or entry[0] != digest:
+                entry = [digest, cls.inspect(ast.parse(text, filename=str(path)), lease_calls)]
+                changed = True
+            current[name] = entry
+        if cache.parent.is_dir() and (changed or current.keys() != previous.keys()):
+            rust_imports.write_cache(cache, version, current)
+        return {name: cls(*facts) for name, (_, facts) in current.items()}
+
+
 class LeaseCallerTests(unittest.TestCase):
     """WP9: every script that leases a display is classified in the lease-site record."""
 
@@ -1684,55 +1759,72 @@ class LeaseCallerTests(unittest.TestCase):
     # Calls that lease a display: the two entry points and the repository's wrappers of them.
     LEASE_CALLS = {"native_entry", "virtual_display", "leased"}
 
-    @staticmethod
-    def _scripts():
-        import ast
-        for path in sorted(SCRIPTS_DIR.rglob("*.py")):
-            if path.name not in LeaseCallerTests.OWN:
-                yield path.relative_to(SCRIPTS_DIR.parent).as_posix(), ast.parse(path.read_text(), filename=str(path))
+    scanned = None
 
-    @staticmethod
-    def _name(call):
-        import ast
-        func = call.func
-        return func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+    @classmethod
+    def tearDownClass(cls):
+        cls.scanned = None
 
-    @staticmethod
-    def lease_calls():
+    @classmethod
+    def _scripts(cls):
+        if cls.scanned is None:
+            cls.scanned = LeaseScript.inventory(SCRIPTS_DIR, cls.OWN, cls.LEASE_CALLS)
+        return cls.scanned
+
+    @classmethod
+    def lease_calls(cls):
         """(script, enclosing function, call, occurrence) for each lease call under scripts"""
-        import ast
-        calls = []
-        for script, tree in LeaseCallerTests._scripts():
-            seen = {}
-
-            def visit(node, scope):
-                for child in ast.iter_child_nodes(node):
-                    inner = scope
-                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        inner = f"{scope}.{child.name}" if scope else child.name
-                    if isinstance(child, ast.Call) and LeaseCallerTests._name(child) in LeaseCallerTests.LEASE_CALLS:
-                        key = (script, scope or "<module>", LeaseCallerTests._name(child))
-                        seen[key] = seen.get(key, 0) + 1
-                        calls.append((*key, seen[key]))
-                    visit(child, inner)
-
-            visit(tree, "")
-        return calls
+        return [(script, *call) for script, facts in cls._scripts().items() for call in facts.calls]
 
     def test_lease_wrappers_are_followed(self):
         """A new context manager that wraps a lease must join LEASE_CALLS, so its callers are classified."""
+        for script, facts in self._scripts().items():
+            for name, wraps in facts.functions:
+                with self.subTest(function=(script, name)):
+                    if wraps:
+                        self.assertIn(name, self.LEASE_CALLS)
+
+    def test_a_nested_helper_contributes_to_its_wrapper_and_owns_its_occurrences(self):
         import ast
-        for script, tree in self._scripts():
-            for node in ast.walk(tree):
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                decorated = any(getattr(d, "id", getattr(d, "attr", None)) == "contextmanager"
-                                for d in node.decorator_list)
-                wraps = any(isinstance(call, ast.Call) and self._name(call) in self.LEASE_CALLS
-                            for call in ast.walk(node))
-                with self.subTest(function=(script, node.name)):
-                    if decorated and wraps:
-                        self.assertIn(node.name, self.LEASE_CALLS)
+        facts = LeaseScript.inspect(ast.parse("""
+@contextlib.contextmanager
+def wrap():
+    async def helper():
+        display.virtual_display()
+        virtual_display()
+    yield [tool, "mcp"]
+@contextmanager
+def other():
+    yield [tool, "build"]
+"""), self.LEASE_CALLS)
+        self.assertEqual(facts.calls, [("wrap.helper", "virtual_display", 1), ("wrap.helper", "virtual_display", 2)])
+        self.assertEqual(dict(facts.functions), {"wrap": True, "helper": False, "other": False})
+        self.assertTrue(facts.runs_tool)
+        self.assertFalse(LeaseScript.inspect(ast.parse('[tool, "build"]'), self.LEASE_CALLS).runs_tool)
+
+    def test_a_lease_follows_the_script_bytes_and_the_live_caller_list(self):
+        import ast
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / "scripts"
+            folder.mkdir()
+            (folder.parent / "target").mkdir()
+            caller = folder / "caller.py"
+            caller.write_text("before()")
+            original = caller.stat()
+
+            def sites(names):
+                return [(path, *call) for path, facts in LeaseScript.inventory(folder, set(), names).items()
+                        for call in facts.calls]
+
+            self.assertEqual(sites({"leased"}), [])
+            with mock.patch.object(ast, "parse", side_effect=AssertionError("parsed unchanged source")):
+                self.assertEqual(sites({"leased"}), [])
+            caller.write_text("leased()")
+            os.utime(caller, ns=(original.st_atime_ns, original.st_mtime_ns))
+            self.assertEqual(sites({"leased"}), [("scripts/caller.py", "<module>", "leased", 1)])
+            self.assertEqual(sites({"before"}), [])
+            caller.unlink()
+            self.assertEqual(sites({"before"}), [])
 
     def record(self):
         return json.loads(self.RECORD.read_text())["sites"]
@@ -1783,11 +1875,13 @@ if len(sys.argv) > 2:  # an edit: the tool rebuilds the game while its window ru
     sys.exit(subprocess.run(["cargo", "build", "--bin", "game", "--message-format=json"], env=env,
                             stdout=subprocess.DEVNULL).returncode)
 """
-    FAKE_CARGO = """#!/usr/bin/env python3
-import json, os
-fresh = os.environ.get("FAKE_FRESH") == "1"
-for name in ("dep", "game"):
-    print(json.dumps({"reason": "compiler-artifact", "target": {"name": name}, "fresh": fresh}), flush=True)
+    # The child is an actual process. Its two Cargo records need only shell builtins.
+    FAKE_CARGO = r"""# source in child_fixture_exec.sh
+fresh=false
+if [ "${FAKE_FRESH:-0}" = "1" ]; then fresh=true; fi
+for name in dep game; do
+    printf '{"reason": "compiler-artifact", "target": {"name": "%s"}, "fresh": %s}\n' "$name" "$fresh"
+done
 """
 
     def _lease_build_rig(self, tmp):
@@ -1807,7 +1901,7 @@ for name in ("dep", "game"):
             tmp, env, _ = self._lease_build_rig(tmp)
             compiler = env[lease_build.REAL_RUSTC]
             cargo = Path(compiler).with_name("cargo.body")
-            cargo.write_text('#!/usr/bin/env python3\nimport os\nprint(os.environ["RUSTC"])\n')
+            cargo.write_text('# source in child_fixture_exec.sh\nprintf "%s\\n" "$RUSTC"\n')
             log = tmp / "builds.jsonl"
             for mode in ("prebuild", "lease"):
                 client = lease_build.shim_env(env, mode, log)
@@ -1920,20 +2014,8 @@ pathlib.Path(sys.argv[1]).touch()
             self.assertEqual(result.returncode, lease_build.REFUSED_EXIT)
             self.assertEqual(lease_build.rows(log)[-1]["compiled"], ["game"])
 
-    @staticmethod
-    def _runs_tool(tree):
-        """Whether a script starts the SDK tool's `run` or `mcp`, which build the game before its window."""
-        import ast
-        for node in ast.walk(tree):
-            if isinstance(node, ast.List) and len(node.elts) >= 2:
-                first, second = node.elts[:2]
-                if (isinstance(first, ast.Name) and first.id == "tool" and isinstance(second, ast.Constant)
-                        and second.value in ("run", "mcp")):
-                    return True
-        return False
-
     def test_no_kept_site_builds_inside_its_lease(self):
-        trees = dict(self._scripts())
+        scripts = self._scripts()
         for row in self.record():
             if row["outcome"] != "keeps_lease":
                 continue
@@ -1944,7 +2026,7 @@ pathlib.Path(sys.argv[1]).touch()
                 for residual in ("residual", "stays inside", "stay inside", "compiles the game"):
                     self.assertNotIn(residual, text)
                 source = (SCRIPTS_DIR.parent / row["script"]).read_text()
-                if self._runs_tool(trees[row["script"]]):
+                if scripts[row["script"]].runs_tool:
                     self.assertEqual(row["in_lease"], "guarded", "a site that starts the SDK tool in its lease "
                                      "prebuilds and guards it")
                 if row["in_lease"] == "guarded":

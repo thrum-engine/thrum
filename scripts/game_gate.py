@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 
-import shape_rules
+import package_reach
 import thrum_projects
 from rust_compiler import CHANNEL
 
@@ -100,7 +100,7 @@ def run(args, engine=ROOT):
             # from the game's; games with their own workspace use their own.
             if (game / "Cargo.lock").is_file():
                 shutil.copyfile(game / "Cargo.lock", stage / "Cargo.lock")
-            errors = shape_rules.external_boundary(game, engine)
+            errors = package_reach.external_boundary(game, engine)
             if errors:
                 print("\n".join(errors), file=sys.stderr)
                 code = 5

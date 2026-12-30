@@ -5,13 +5,14 @@ fenced code. Remote URLs are not fetched. This is not a general Markdown parser.
 
     python3 scripts/repo_check.py                 every check, over the repository
     python3 scripts/repo_check.py --only PATH...  what can be judged from those files alone, in seconds
-    python3 scripts/repo_check.py --quick PATH...  --only plus the affected isolated feature cases
+    python3 scripts/repo_check.py --quick PATH...  --only plus affected feature and shader cases
     python3 scripts/repo_check.py --feature-trees   list and verify the exact engine packages in each build
     python3 scripts/repo_check.py --isolated-tests  prove named feature-off cases outside the unified build
     python3 scripts/repo_check.py --work-budgets    require bounded simulation and upload work, save and replay controls
     python3 scripts/repo_check.py --stage-budgets   require the composed WebGPU layouts and buffer ranges
 """
 import ast
+from collections import deque
 from functools import cache
 from hashlib import sha256
 import json
@@ -24,7 +25,7 @@ import tomllib
 from urllib.parse import unquote, urlsplit
 
 import cargo_cases
-from cargo_profiles import PAGE_INPUTS, check_feature_trees
+from cargo_profiles import PAGE_INPUTS, check_feature_trees, published_closure
 from cargo_sources import check_unused_direct_dependencies, rust_under
 import dev_features
 import ledger as maturity_ledger
@@ -116,20 +117,6 @@ def check_links(root, files, known=None):
             elif url.fragment and dest.suffix == ".md" and unquote(url.fragment) not in headings(dest):
                 errors.append(f"missing anchor: {label}")
     return errors, count
-
-
-def published_closure(packages, roots):
-    """The union of all normal/build/optional/target workspace edges, never dev edges."""
-    pending = list(roots)
-    found = set()
-    while pending:
-        name = pending.pop()
-        if name in found or name not in packages:
-            continue
-        found.add(name)
-        pending.extend(dep["name"] for dep in packages[name]["dependencies"]
-                       if dep.get("path") and dep.get("kind") != "dev")
-    return found
 
 
 def check_published_manifests(root, metadata, policy):
@@ -1095,12 +1082,18 @@ IMPORT_LINE = re.compile(r"\bfrom\s+([\w.]+)\s+import\b|\bimport\s+([\w.](?:[\w.
 
 def import_sites(text):
     """The actual absolute imports, excluding appearances in comments and strings."""
-    for node in ast.walk(ast.parse(text)):
+    # Import statements can occur inside any body, including handlers
+    # and match arms. Skip only subtrees that cannot hold statements.
+    pending = deque([ast.parse(text)])
+    while pending:
+        node = pending.popleft()
         if isinstance(node, ast.Import):
             for alias in node.names:
                 yield [node.lineno, alias.name]
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             yield [node.lineno, node.module]
+        elif not isinstance(node, ast.expr):
+            pending.extend(ast.iter_child_nodes(node))
 
 
 def check_script_imports(root, files):
@@ -1243,7 +1236,7 @@ def only(paths):
     sources = rust_imports.Sources(ROOT)
     errors += shape_rules.check_files(ROOT, paths, known, sources)
     errors += check_skills(ROOT)
-    errors += runtime_owners.check(ROOT)
+    errors += runtime_owners.check(ROOT, sources=sources)
     errors += check_platform_sources(ROOT)
     errors += rust_compiler.disagreements(ROOT, files)
     if any(path.startswith("scripts/") and path.endswith(".py") for path in paths):
@@ -1275,7 +1268,7 @@ def only(paths):
         errors += check_source_modules(ROOT, metadata, modules_of, paths)
         if not recheck_all:
             policy = tomllib.loads((ROOT / ".config/architecture.toml").read_text(encoding="utf-8"))
-            errors += check_unused_direct_dependencies(metadata, policy, root=ROOT, only=paths)
+            errors += check_unused_direct_dependencies(metadata, policy, root=ROOT, only=paths, snapshot=sources)
         if folders:
             packages = [package for package in metadata["packages"] if Path(package["manifest_path"]).parent in folders]
             errors += check_test_files_compiled(ROOT, dict(metadata, packages=packages), modules_of)
@@ -1302,7 +1295,7 @@ def main():
         paths = sys.argv[2:]
         if report(only(paths)):
             return 1
-        if sys.argv[1] == "--quick" and (cases := cargo_cases.for_changes(paths)):
+        if sys.argv[1] == "--quick" and (cases := cargo_cases.for_quick(paths)):
             if report(cargo_cases.run(ROOT, cases)):
                 return 1
         print(f"Repository checks passed for {len(paths)} files.")
@@ -1313,7 +1306,7 @@ def main():
     sources = rust_imports.Sources(ROOT)
     errors += shape_rules.check(ROOT, known=known, sources=sources)
     errors += check_skills(ROOT)
-    errors += runtime_owners.check(ROOT)
+    errors += runtime_owners.check(ROOT, sources=sources)
     errors += check_platform_sources(ROOT)
     errors += rust_compiler.disagreements(ROOT, known)
     errors += check_script_imports(ROOT, tracked_scripts(known))
