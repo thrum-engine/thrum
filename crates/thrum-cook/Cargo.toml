@@ -52,6 +52,9 @@ thrum-nav = { version = "=0.1.0", path = "../thrum-nav" }
 thrum-scenery = { version = "=0.1.0", path = "../thrum-scenery" }
 thrum-sim3d = { version = "=0.1.0", path = "../thrum-sim3d" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1.1.6", features = ["fs"] }
+
 [dev-dependencies]
 thrum-asset-gpu = { path = "../thrum-asset-gpu" }
 # AUDIO's mix rendered to a buffer plays a cooked track in the music tests.

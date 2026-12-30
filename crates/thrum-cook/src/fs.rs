@@ -5,6 +5,8 @@
 //! `use crate::fs` is all that a module does here or in the `thrum` tool, and the `clippy.toml` of
 //! each package refuses the standard ones.
 
+pub mod output;
+
 use std::{
     ffi::OsStr,
     io,

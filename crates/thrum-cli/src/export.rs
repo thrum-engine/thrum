@@ -165,13 +165,25 @@ pub(crate) fn run(
         let fit = cargo.fit(Some(triple(target)), plan.stage())?;
         fit.features().split(',').collect()
     };
-    record["bytes"] = json!(folder_bytes(staging.folder())?);
-    fs::write(
-        staging.folder().join(RECORD),
-        serde_json::to_string_pretty(&record)? + "\n",
-    )?;
-    staging.publish()?;
+    staging::seal(staging.folder(), &mut record)?;
+    staging.publish()?.retire(&mut record);
+
     Ok((record, out))
+}
+
+/// Only the local command result can mention the previous export path.
+/// The portable record was written before publication.
+fn note_cleanup(record: &mut Value, why: &std::io::Error) {
+    advise(
+        record,
+        &format!("The new export is installed. Cleanup of the previous export failed. {why}"),
+    );
+}
+
+fn advise(record: &mut Value, message: &str) {
+    let advice = record["advice"].as_str().unwrap_or_default();
+    let separator = if advice.is_empty() { "" } else { "\n" };
+    record["advice"] = Value::String(format!("{advice}{separator}{message}"));
 }
 
 /// What every target's build shares.
@@ -590,23 +602,19 @@ pub(super) fn info_plist(entries: &[(&str, &str)]) -> String {
     plist
 }
 
-fn folder_bytes(folder: &Path) -> Result<u64> {
-    let mut total = 0;
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        total += if kind.is_dir() {
-            folder_bytes(&entry.path())?
-        } else {
-            entry.metadata()?.len()
-        };
-    }
-    Ok(total)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Stage, json, shipping_page};
+
+    #[test]
+    fn cleanup_warning_preserves_the_shipping_advice() {
+        let mut reply = json!({"advice":"Compress the web program."});
+        super::note_cleanup(&mut reply, &std::io::Error::other("folder busy"));
+        let advice = reply["advice"].as_str().expect("command advice");
+        assert!(advice.starts_with("Compress the web program.\n"));
+        assert!(advice.contains("installed"));
+        assert!(advice.contains("folder busy"));
+    }
 
     #[test]
     fn page_sets_include_every_declared_feature_and_cover_an_older_probe() {

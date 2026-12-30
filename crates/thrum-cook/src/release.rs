@@ -6,6 +6,7 @@
 //! content. The products come from the store client itself, run over the cooked files, so the
 //! folder, the size list and the browser's requests are one selection.
 
+use crate::fs::output::{Products, Staging};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -231,19 +232,33 @@ pub fn release_folder(config: &ReleaseConfig) -> Result<ReleaseReport, ReleaseEr
             path: config.description.clone(),
             source,
         })?;
-    refuse_occupied(&config.output)?;
+    let prior = previous(&config.output)?;
     let folder = assemble(config, &description)?;
-    let mut partial = config.output.clone().into_os_string();
-    partial.push(format!(".partial-{}", std::process::id()));
-    let partial = PathBuf::from(partial);
-    let placed = folder
-        .write(&partial)
-        .and_then(|()| replace(&partial, &config.output));
-    if placed.is_err() {
-        // The failure is the one to report; a leftover partial folder is replaced next time.
-        drop(fs::remove_dir_all(&partial));
+    let failed = |source| ReleaseError::Io {
+        path: config.output.clone(),
+        source,
+    };
+    let next = Staging::new(&config.output).map_err(failed)?;
+    folder.write(next.folder())?;
+    let verify = |out: &Path| -> Result<(), ReleaseError> {
+        if previous(out)? != prior {
+            return Err(ReleaseError::Occupied(out.to_owned()));
+        }
+        Ok(())
+    };
+    verify(&config.output)?;
+    let installed = next
+        .install(prior.is_some(), |old| verify(old).map_err(io::Error::other))
+        .map_err(failed)?;
+    if let Some(why) = installed.remove_previous() {
+        use std::io::Write as _;
+        drop(writeln!(
+            io::stderr(),
+            "Released {}. Cleanup of the previous folder failed. {why}",
+            config.output.display()
+        ));
     }
-    placed.map(|()| folder.report)
+    Ok(folder.report)
 }
 
 /// The finished files by their paths in the folder.
@@ -481,65 +496,72 @@ impl<'a> Fetch for &'a StoreFiles {
 impl Folder {
     fn write(&self, root: &Path) -> Result<(), ReleaseError> {
         for (name, bytes) in &self.files {
+            if name == "index.html" {
+                continue;
+            }
             let path = root.join(name);
             path.parent()
                 .map_or(Ok(()), fs::create_dir_all)
                 .and_then(|()| fs::write(&path, bytes))
                 .map_err(|source| ReleaseError::Io { path, source })?;
         }
-        Ok(())
+        let path = root.join("index.html");
+        let page = &self.files["index.html"];
+        let failed = |source| ReleaseError::Io {
+            path: path.clone(),
+            source,
+        };
+        let seal = Products::read(root, "index.html")
+            .map_err(failed)?
+            .seal(page);
+        let mut complete = page.clone();
+        complete.extend_from_slice(format!("{STAMP}{seal} -->\n").as_bytes());
+        fs::write(&path, complete).map_err(failed)
     }
 }
 
-/// Refuse to replace a folder this command did not write.
-/// What stands at the top of a release folder. Finder's own file is nobody's work.
+/// Top-level names in a scene release. Each product must also match its receipt.
 const WRITTEN: [&str; 6] = ["index.html", "page", "scene", "store", "data", ".DS_Store"];
 
-fn refuse_occupied(output: &Path) -> Result<(), ReleaseError> {
-    let empty = match fs::read_dir(output) {
-        Ok(mut entries) => entries.next().is_none(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
-        Err(source) => {
-            return Err(ReleaseError::Io {
-                path: output.to_owned(),
-                source,
-            });
-        }
-    };
-    let ours = || {
-        fs::read_to_string(output.join("index.html"))
-            .is_ok_and(|page| page.contains(r#"<script id="release" type="application/json">"#))
-    };
-    if empty {
-        return Ok(());
-    }
-    if !ours() {
-        return Err(ReleaseError::Occupied(output.to_owned()));
-    }
-    // The folder is replaced whole, so a file its owner added would go with it.
+const STAMP: &str = "\n<!-- thrum-output ";
+
+fn previous(output: &Path) -> Result<Option<String>, ReleaseError> {
     let failed = |source| ReleaseError::Io {
         path: output.to_owned(),
         source,
     };
-    for entry in fs::read_dir(output).map_err(failed)? {
+    match fs::symlink_metadata(output) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(ReleaseError::Occupied(output.to_owned())),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(why) => return Err(failed(why)),
+    }
+    let entries = fs::read_dir(output).map_err(failed)?;
+    let mut names = entries.peekable();
+    if names.peek().is_none() {
+        return Ok(Some(String::new()));
+    }
+    let occupied = || ReleaseError::Occupied(output.to_owned());
+    let index = output.join("index.html");
+    if !fs::symlink_metadata(&index).is_ok_and(|meta| meta.is_file()) {
+        return Err(occupied());
+    }
+    let page = fs::read_to_string(&index).map_err(failed)?;
+    let (page, seal) = page
+        .strip_suffix(" -->\n")
+        .and_then(|s| s.rsplit_once(STAMP))
+        .ok_or_else(occupied)?;
+    for entry in names {
         let entry = entry.map_err(failed)?;
-        let name = entry.file_name();
-        if !WRITTEN.iter().any(|written| name == *written) {
+        if !WRITTEN.iter().any(|name| entry.file_name() == *name) {
             return Err(ReleaseError::Added(entry.path()));
         }
     }
-    Ok(())
-}
-
-fn replace(partial: &Path, output: &Path) -> Result<(), ReleaseError> {
-    let failed = |source| ReleaseError::Io {
-        path: output.to_owned(),
-        source,
-    };
-    if output.exists() {
-        fs::remove_dir_all(output).map_err(failed)?;
+    let products = Products::read(output, "index.html").map_err(failed)?;
+    if products.seal(page.as_bytes()) != seal {
+        return Err(ReleaseError::Added(output.to_owned()));
     }
-    fs::rename(partial, output).map_err(failed)
+    Ok(Some(seal.to_owned()))
 }
 
 fn read(what: &'static str, path: &Path) -> Result<Vec<u8>, ReleaseError> {

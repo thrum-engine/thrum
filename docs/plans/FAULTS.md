@@ -134,9 +134,6 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 - When a page is replaced during a call, only `status` is asked again, and other calls can come back with no answer (the same
   file). Read, and not met in 139 pictures.
 - `thrum listen --only` with a name that is spelt wrong started the game five times and printed its error ten times. Older.
-- `thrum-cook release-folder` deletes the old folder before it renames the new one, so a rename that fails loses both. It also
-  deletes files that somebody put inside `data/`, `scene/`, `page/` or `store/` without a word
-  (`crates/thrum-cook/src/release.rs`). Read.
 
 ## Chrome
 

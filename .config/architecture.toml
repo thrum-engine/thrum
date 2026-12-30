@@ -766,8 +766,8 @@ target_cost = "Cold SDK content decoding, outside the tick"
 [external_dependencies.rustix]
 requirement = "=1.1.6"
 license = "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
-purpose = "Atomically exchange an owned export directory with its prepared replacement on macOS"
-target_cost = "CLI only. The already locked filesystem wrapper issues one RENAME_SWAP at publication."
+purpose = "Install a complete game export or scene release in one directory exchange on macOS"
+target_cost = "Host tools only. The filesystem wrapper issues one RENAME_SWAP at publication."
 
 [external_dependencies.libc]
 requirement = "=0.2.191"

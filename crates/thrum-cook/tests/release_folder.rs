@@ -372,3 +372,42 @@ fn a_name_outside_its_folder_and_a_folder_of_someone_elses_are_refused() {
     assert!(project.refusal().contains("out/CNAME"));
     assert!(project.root.join("out/CNAME").exists());
 }
+
+#[test]
+fn files_added_to_a_release_subdirectory_belong_to_the_maker() {
+    let project = Project::new("author-additions");
+    let first = project.release();
+    for folder in ["page", "scene", "store", "data"] {
+        let path = format!("out/{folder}/notes.txt");
+        project.write(&path, "mine");
+        let reason = project.refusal();
+        assert!(reason.contains("out"), "{reason}");
+        let note = project.root.join(&path);
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), "mine");
+        std::fs::remove_file(note).unwrap();
+    }
+    assert_eq!(project.release(), first);
+    let name = first.keys().find(|k| k.starts_with("data/")).unwrap();
+    let data = project.root.join("out").join(name);
+    let modified = vec![b'X'; first[name].len()];
+    std::fs::write(&data, &modified).unwrap();
+    project.refusal();
+    assert_eq!(std::fs::read(&data).unwrap(), modified);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_another_release_is_never_an_output_folder() {
+    let project = Project::new("link");
+    let first = project.release();
+    let out = project.root.join("out");
+    let kept = project.root.join("kept");
+    std::fs::rename(&out, &kept).unwrap();
+    std::os::unix::fs::symlink(&kept, &out).unwrap();
+    project.refusal();
+    assert!(out.is_symlink());
+    assert_eq!(
+        std::fs::read(kept.join("index.html")).unwrap(),
+        first["index.html"]
+    );
+}

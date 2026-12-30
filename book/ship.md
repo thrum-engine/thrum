@@ -16,6 +16,10 @@ folder, and replaces the one from your last export of that kind. Name another fo
 example `thrum export --web --out ../site/games/swarm`. A new game's `.gitignore` already leaves `export/`
 out of Git.
 
+A replacement checks the game, target and contents of the old export. If the contents changed or an older tool left
+no record of them, the new export keeps the previous folder beside it and tells you where. Files added while an
+export is being built stop the replacement, so you can move them first.
+
 | Command | What you get | What you do with it |
 |---|---|---|
 | `thrum export --mac` | `<game>.app`, with the game and its cooked store inside | Double-click it. Copy it to another folder or another of your Macs |
