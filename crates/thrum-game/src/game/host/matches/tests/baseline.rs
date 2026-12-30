@@ -391,6 +391,36 @@ fn the_session_refuses_a_different_identity_before_installing_a_baseline() {
 }
 
 #[test]
+fn hello_checks_the_shared_setting_slot_before_play() {
+    #[derive(crate::Settings)]
+    struct Music {
+        #[toggle]
+        enabled: bool,
+    }
+    #[derive(crate::Settings)]
+    struct Voices {
+        #[toggle]
+        enabled: bool,
+    }
+
+    let build = |music| {
+        let game = Game::new("Mix groups")
+            .max_entities(16)
+            .multiplayer(Multiplayer::players(1..=2));
+        let game = if music {
+            game.settings::<Music>().resource(Voices::default())
+        } else {
+            game.resource(Music::default()).settings::<Voices>()
+        };
+        fixture_game(game.scene(|_: &mut Scene| {}))
+    };
+    // Resource declarations, defaults and order are identical. Only the
+    // value read by shared setting slot zero differs.
+    assert_rule_set_refused(build(true), build(false));
+    assert_rule_set_refused(build(false), build(true));
+}
+
+#[test]
 fn hello_compares_effective_rule_phases() {
     #[derive(Phase, Copy)]
     enum Stage {

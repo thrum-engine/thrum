@@ -239,7 +239,7 @@ impl Setup {
         for option in shared.iter().filter(|setting| setting.is_option()) {
             let slot = format!("option {}", option.name);
             let chosen = match storage.slots.bytes.get(&slot) {
-                Some(recorded) => (option.decode)(&recorded.0, content.as_ref()).ok(),
+                Some(recorded) => option.read_option(&recorded.0, content.as_ref()),
                 None => option.chosen_in(&state.resources, &self.options),
             };
             if let Some(value) = chosen

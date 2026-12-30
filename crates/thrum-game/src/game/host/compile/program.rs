@@ -219,6 +219,7 @@ impl Program {
     )]
     pub(crate) fn compile(
         names: Names,
+        shared_settings: crate::settings::SharedGroups,
         definitions: impl Iterator<Item = Plan>,
         epoch: crate::ids::Epoch,
         mut columns: Vec<Column>,
@@ -464,6 +465,7 @@ impl Program {
                 schedule: Schedule::new(names, slots, scenes, rate),
                 epoch,
                 command_readers,
+                shared_settings,
                 image_readers,
                 save_decoders: crate::definition::restore::Decoders::default(),
                 #[cfg(feature = "multiplayer")]

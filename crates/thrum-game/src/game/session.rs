@@ -911,7 +911,7 @@ impl MatchState {
 impl RunSession {
     pub(super) fn stage_settings(
         &mut self,
-        declared: &[crate::settings::Shared],
+        declared: &crate::settings::SharedGroups,
         batch: &mut Vec<crate::input::frame::session::Sample>,
         limit: usize,
     ) -> Vec<(u64, crate::Result)> {

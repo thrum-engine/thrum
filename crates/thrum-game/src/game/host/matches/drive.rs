@@ -255,20 +255,21 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
     }
     while orders.len() < max_orders && !game.session.controls().inputs.settings.is_empty() {
         let setting = game.session.controls_mut().inputs.settings.remove(0);
-        if let Some(sample) = Sample::shared_setting(
-            setting.as_ref(),
-            game.definition
-                .shared_settings()
-                .iter()
-                .map(|entry| entry.name),
-        ) {
+        if let Some(sample) = game
+            .definition
+            .program()
+            .shared_settings
+            .sample(setting.as_ref())
+        {
             orders.push(sample);
         }
     }
     {
-        let refused =
-            game.session
-                .stage_settings(game.definition.shared_settings(), &mut orders, max_orders);
+        let refused = game.session.stage_settings(
+            &game.definition.program().shared_settings,
+            &mut orders,
+            max_orders,
+        );
         #[cfg(feature = "dev")]
         game.send_match_dev_replies(refused, Vec::new());
         #[cfg(not(feature = "dev"))]

@@ -26,7 +26,6 @@ impl Input {
     ) -> Result<TickInputs> {
         self.resolve(
             game.definition.program(),
-            game.definition.shared_settings(),
             &game.session.world().state().offers,
             #[cfg(feature = "dev")]
             |edit| game.prepare_recorded_edit(edit),

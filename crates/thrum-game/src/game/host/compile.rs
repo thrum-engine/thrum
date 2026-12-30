@@ -115,6 +115,13 @@ impl Game {
         }
         let scenes = scenes.into_iter().collect::<Result<Vec<_>>>()?;
         settings.into_iter().collect::<Result<()>>()?;
+        // Setup and ready actions share the recording's settings list.
+        let shared_settings = crate::settings::SharedGroups::compile(
+            shared_settings,
+            #[cfg(feature = "multiplayer")]
+            std::iter::once(crate::names::registered::<multiplayer::lobby::ReadyMarks>())
+                .chain(lobby_setup.map(|setup| setup.name)),
+        )?;
         for (_, scene) in &scenes {
             scene.plan.tiles.validate()?;
             ResourceLayout::declared(epoch, &scene.plan.resources)?;
@@ -368,6 +375,7 @@ impl Game {
             });
         let (mut program, mut registry, systems) = Program::compile(
             names,
+            shared_settings,
             scenes.into_iter().map(|scene| scene.plan),
             epoch,
             columns,
@@ -497,7 +505,6 @@ impl Game {
                 persisted: persisted.into(),
                 capacity: capacity as usize,
                 captures,
-                shared_settings,
             },
             ViewPlan {
                 assets: Arc::new(assets),

@@ -73,7 +73,6 @@ pub(crate) struct FrameRecipe<'a> {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     weather: bool,
-    settings: &'a [crate::settings::Shared],
 }
 
 impl<G: thrum_core::sim::TickGame, C> GameDefinition<G, FrameSchedule, Program, C> {
@@ -89,7 +88,6 @@ impl<G: thrum_core::sim::TickGame, C> GameDefinition<G, FrameSchedule, Program, 
                 any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
             ))]
             weather: self.weather(),
-            settings: self.shared_settings(),
         }
     }
 }
@@ -118,7 +116,7 @@ impl<'a> FrameRecipe<'a> {
         &self.schedule.frames
     }
     pub(crate) fn shared_settings(self) -> &'a [crate::settings::Shared] {
-        self.settings
+        self.program.shared_settings.ordered()
     }
 }
 

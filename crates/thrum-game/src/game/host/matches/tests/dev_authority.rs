@@ -772,8 +772,9 @@ fn one_screen_group_uses_one_slot_before_the_tool_ticket() {
     use crate::settings::SettingValue;
 
     let game = pace_game().test().unwrap();
-    let declared = game.definition.shared_settings();
+    let declared = &game.definition.program().shared_settings;
     let group = *declared
+        .ordered()
         .iter()
         .find(|group| group.kind == std::any::TypeId::of::<Pace>())
         .unwrap();
@@ -838,8 +839,9 @@ fn one_screen_group_uses_one_slot_before_the_tool_ticket() {
 fn a_refused_setting_leaves_no_value_or_ticket_in_the_next_batch() {
     use crate::settings::SettingValue;
     let game = pace_game().test().unwrap();
-    let declared = game.definition.shared_settings();
+    let declared = &game.definition.program().shared_settings;
     let group = *declared
+        .ordered()
         .iter()
         .find(|group| group.kind == std::any::TypeId::of::<Pace>())
         .unwrap();
@@ -893,7 +895,10 @@ fn a_refused_setting_leaves_no_value_or_ticket_in_the_next_batch() {
     match_state
         .match_settings
         .queue(group, "walk", SettingValue::Number(4.0), 23);
-    let refused = match_state.match_settings.stage(world, &[], &mut batch, 1);
+    let none = crate::settings::SharedGroups::compile(Vec::new(), []).unwrap();
+    let refused = match_state
+        .match_settings
+        .stage(world, &none, &mut batch, 1);
     assert!(matches!(refused.as_slice(), [(Some(23), _)]));
     assert!(batch.is_empty());
     assert_eq!(match_state.abandon_orders(), Vec::<u64>::new());

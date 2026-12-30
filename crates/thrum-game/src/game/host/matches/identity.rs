@@ -166,6 +166,16 @@ impl Identity {
             self.declaration(reader.name);
             self.data(&reader.schema);
         }
+        // A setting slot indexes the editable groups, independently of resource order.
+        let settings = program.shared_settings.wire();
+        if settings.len() != 0 {
+            self.field(b"shared settings");
+            self.number(settings.len());
+            for (name, schema, _) in settings {
+                self.declaration(name);
+                self.data(&schema);
+            }
+        }
         self.number(usize::from(program.lobby_setup.is_some()));
         if let Some(setup) = program.lobby_setup {
             self.declaration(setup.name);

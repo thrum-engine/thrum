@@ -720,7 +720,9 @@ pub(crate) struct Local {
 pub(crate) struct Shared {
     pub(crate) whose: For,
     pub(crate) name: &'static str,
-    pub(crate) decode: crate::data::value::DecodeValue,
+    decode: crate::data::value::DecodeValue,
+    #[cfg(feature = "multiplayer")]
+    schema: u128,
     pub(crate) kind: TypeId,
     group: fn() -> String,
     declare: fn(&Resources, &[ValueRef], &str, &mut Panel) -> Result,
@@ -730,6 +732,62 @@ pub(crate) struct Shared {
     pub(crate) title: &'static str,
     defaults: fn(&str, &mut Panel) -> Result,
     pub(crate) at_defaults: fn(&Resources, &[ValueRef]) -> bool,
+}
+
+/// The same ordered groups drive live edits, the two-byte match slot and replay.
+/// Unrelated resources can have exactly the same defaults in two different games.
+pub(crate) struct SharedGroups(Vec<Shared>);
+
+impl SharedGroups {
+    pub(crate) fn compile(
+        groups: Vec<Shared>,
+        #[cfg(feature = "multiplayer")] reserved: impl IntoIterator<Item = &'static str>,
+    ) -> Result<Self> {
+        let mut names = std::collections::BTreeSet::new();
+        #[cfg(feature = "multiplayer")]
+        names.extend(reserved.into_iter().map(crate::names::presented));
+        for group in &groups {
+            if !names.insert(crate::names::presented(group.name)) {
+                return Err(Error::invalid(
+                    crate::names::presented(group.name),
+                    "two setting groups record under one name. Give the groups distinct type names or declare them in different modules",
+                ));
+            }
+        }
+        Ok(Self(groups))
+    }
+
+    pub(crate) fn ordered(&self) -> &[Shared] {
+        &self.0
+    }
+
+    pub(crate) fn recorded(&self, name: &str) -> Option<crate::data::value::DecodeValue> {
+        self.0
+            .iter()
+            .find(|setting| crate::names::recorded_as(setting.name, name))
+            .map(|setting| setting.decode)
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(crate) fn sample(
+        &self,
+        value: &dyn crate::data::value::Value,
+    ) -> Option<crate::input::frame::session::Sample> {
+        crate::input::frame::session::Sample::shared_setting(
+            value,
+            self.0.iter().map(|group| group.kind),
+        )
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(crate) fn wire(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&'static str, u128, crate::data::value::DecodeValue)> + '_
+    {
+        self.0
+            .iter()
+            .map(|setting| (setting.name, setting.schema, setting.decode))
+    }
 }
 
 fn group<T>() -> String {
@@ -814,6 +872,8 @@ impl Shared {
             whose,
             name: crate::names::registered::<T>(),
             decode: crate::data::value::decode::<T>,
+            #[cfg(feature = "multiplayer")]
+            schema: T::SCHEMA_ID,
             kind: TypeId::of::<T>(),
             group: group::<T>,
             declare: |world, queued, group, panel| {
@@ -840,6 +900,14 @@ impl Shared {
     }
 
     /// Whether a player chooses it, so their machine keeps it.
+    pub(crate) fn read_option(
+        self,
+        bytes: &[u8],
+        content: &dyn crate::data::ImageSource,
+    ) -> Option<ValueRef> {
+        (self.decode)(bytes, content).ok()
+    }
+
     pub(crate) fn is_option(&self) -> bool {
         self.whose == For::Player
     }

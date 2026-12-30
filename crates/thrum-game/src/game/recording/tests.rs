@@ -2,6 +2,7 @@ mod action_identity;
 mod command_identity;
 mod model_command;
 mod scene_identity;
+mod setting_identity;
 
 /// A game that counts its ticks. Only the Mac's shell writes a recording to a file as it plays.
 #[cfg(all(thrum_play, target_os = "macos"))]

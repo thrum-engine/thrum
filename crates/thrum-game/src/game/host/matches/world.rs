@@ -17,10 +17,7 @@ pub(super) fn wire_for(game: &TestGame) -> Wire {
     let content = std::sync::Arc::clone(&program.content);
     Wire::registered(
         &program.command_readers,
-        game.definition
-            .shared_settings()
-            .iter()
-            .map(|setting| setting.decode),
+        program.shared_settings.wire().map(|(_, _, decode)| decode),
         program.lobby_setup.map(|setup| setup.decode),
         content,
     )

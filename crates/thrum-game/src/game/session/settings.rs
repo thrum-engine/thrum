@@ -6,7 +6,7 @@ use crate::{
     Error, Result,
     input::frame::session::Sample,
     runtime::Resources,
-    settings::{SettingValue, Shared},
+    settings::{SettingValue, Shared, SharedGroups},
 };
 
 struct Request {
@@ -28,7 +28,12 @@ pub(in crate::game) struct MatchSettings {
 }
 
 impl Request {
-    fn sample(&self, world: &Resources, declared: &[Shared], batch: &[Sample]) -> Result<Sample> {
+    fn sample(
+        &self,
+        world: &Resources,
+        declared: &SharedGroups,
+        batch: &[Sample],
+    ) -> Result<Sample> {
         // Earlier actions in this batch already have a definitive order.
         let mut current = batch
             .iter()
@@ -40,14 +45,12 @@ impl Request {
             current = Some((self.group.edit)(world, current.as_slice(), field, *value)?);
         }
         let value = current.expect("one field starts a setting request");
-        Sample::shared_setting(value.as_ref(), declared.iter().map(|entry| entry.name)).ok_or_else(
-            || {
-                Error::invalid(
-                    self.group.name,
-                    "this shared setting cannot fit in a match action",
-                )
-            },
-        )
+        declared.sample(value.as_ref()).ok_or_else(|| {
+            Error::invalid(
+                self.group.name,
+                "this shared setting cannot fit in a match action",
+            )
+        })
     }
 }
 
@@ -103,7 +106,7 @@ impl MatchSettings {
     pub(in crate::game) fn stage(
         &mut self,
         world: &Resources,
-        declared: &[Shared],
+        declared: &SharedGroups,
         batch: &mut Vec<Sample>,
         limit: usize,
     ) -> Vec<(Option<u64>, Error)> {

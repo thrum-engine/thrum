@@ -24,7 +24,6 @@ pub(super) struct WorldPlan<G: TickGame, P, C> {
     pub(super) persisted: Arc<[progress::Persisted]>,
     pub(super) capacity: usize,
     pub(super) captures: Vec<C>,
-    pub(super) shared_settings: Vec<crate::settings::Shared>,
 }
 
 /// The picture and sound declarations a viewer can execute.
@@ -83,6 +82,12 @@ pub(super) struct GameDefinition<G: TickGame, F, P, C> {
     build: Build,
     #[cfg(feature = "multiplayer")]
     network: MatchPlan,
+}
+
+impl<G: TickGame, F, S, C> GameDefinition<G, F, crate::definition::program::Program<S>, C> {
+    pub(super) fn shared_settings(&self) -> &[crate::settings::Shared] {
+        self.program().shared_settings.ordered()
+    }
 }
 
 impl<G: TickGame, F, P, C> GameDefinition<G, F, P, C> {
@@ -200,10 +205,6 @@ impl<G: TickGame, F, P, C> GameDefinition<G, F, P, C> {
 
     pub(super) fn theme(&self) -> crate::Theme {
         self.views.theme
-    }
-
-    pub(super) fn shared_settings(&self) -> &[crate::settings::Shared] {
-        &self.world.shared_settings
     }
 
     #[cfg(feature = "multiplayer")]

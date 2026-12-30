@@ -377,10 +377,9 @@ impl Sample {
 
     pub(crate) fn shared_setting(
         setting: &dyn crate::data::value::Value,
-        mut names: impl Iterator<Item = &'static str>,
+        mut kinds: impl Iterator<Item = std::any::TypeId>,
     ) -> Option<Self> {
-        let index = names.position(|name| name == setting.label())?;
-        let index = u16::try_from(index).ok()?;
+        let index = u16::try_from(kinds.position(|kind| kind == setting.id())?).ok()?;
         let mut bytes = thrum_core::profile::StateBytes::new(ACTION_BYTES.saturating_sub(2));
         bytes.record(|digest| setting.encode_value(digest));
         let body = bytes.into_bytes()?;

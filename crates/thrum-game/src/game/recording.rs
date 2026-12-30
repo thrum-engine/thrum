@@ -464,7 +464,6 @@ impl Input {
     pub(super) fn resolve(
         self,
         program: &crate::execution::program::Program,
-        shared: &[crate::settings::Shared],
         offers: &crate::input::offer::OfferBook,
         #[cfg(feature = "dev")] prepare: impl FnOnce(&DevEdit) -> Result<crate::run::input::WorldEdit>,
         mut terms: Terms<'_>,
@@ -545,13 +544,13 @@ impl Input {
                             .map_err(|why| Error::invalid(&portable.name, why))?,
                     );
                 }
-                let setting = shared
-                    .iter()
-                    .find(|setting| crate::names::recorded_as(setting.name, &portable.name))
+                let decode = program
+                    .shared_settings
+                    .recorded(&portable.name)
                     .ok_or_else(|| {
                         Error::invalid(&portable.name, "recorded setting is not registered")
                     })?;
-                let value = (setting.decode)(&portable.bytes, program.content.as_ref())
+                let value = decode(&portable.bytes, program.content.as_ref())
                     .map_err(|why| Error::invalid(&portable.name, why))?;
                 portable.check(value)
             })
