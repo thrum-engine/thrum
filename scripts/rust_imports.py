@@ -97,6 +97,10 @@ OWNERS = {*CODECS, "FeatureCapabilities", "HostApp"}
 TABLES = {"OnceCell", "LazyCell", "OnceLock", "LazyLock", "HashMap", "HashSet", "BTreeMap",
           "BTreeSet", "IndexMap", "IndexSet", "DashMap", "DashSet", "SlotMap", "Slab", "Registry"}
 LIVE = {"TestGame", "WorldRun", "RunSession", "WorldSeat", "Candidate"}
+# Only the selected viewer reaches figure callbacks. A prediction also defines Presentation.
+ALL_VIEWERS = {("presentation", "driver", "FrameDriver"), ("presentation", "Presentation"),
+               ("frame", "ViewerScreen")}
+TICK_AUTHORITY = {("runtime", "CommitPolicy"), ("runtime", "TripOutputs")}
 MUTABLE = {"Mutex", "RwLock", "Cell", "RefCell", "UnsafeCell", "SyncUnsafeCell", "DashMap", "DashSet", "Registry"}
 PRESENTER = re.compile(r"(?:^|::)(?:presentation|presenters?|host::(?:extract\w*|presentation)|"
                        r"game::play::hosted::(?:solids|drawn3d|extraction|figures|props|wheels)|"
@@ -409,6 +413,8 @@ class Crate:
             if not target or target in visited:
                 continue
             visited.add(target)
+            if owner[:2] == ("game", "figures") and target in ALL_VIEWERS:
+                return True
             # Candidate is also a common local domain name. Only a runtime candidate
             # carries a world by identity. Other records still get their fields checked.
             if target[-1] in LIVE and (target[-1] != "Candidate" or target[0] == "runtime"
@@ -417,6 +423,18 @@ class Crate:
             for table in (self.stored_aliases, self.storage):
                 for ty in table.get(target, ()):
                     pending.extend(self.resolve(target[:-1], ty))
+        return False
+
+    def tick_authority(self, owner, text, seen=()):
+        """Follow renames, type aliases and associated constructors to the actual runtime record."""
+        for target in self.resolve(owner, text):
+            if target[:2] in TICK_AUTHORITY:
+                return True
+            # Both Alias { .. } and Alias::default() can construct a record.
+            for alias in (target, target[:-1]):
+                if alias not in seen and any(self.tick_authority(alias[:-1], ty, seen + (alias,))
+                                             for ty in self.aliases.get(alias, ())):
+                    return True
         return False
 
     def policy(self, owner, types):
@@ -549,6 +567,12 @@ class Crate:
                 for line in sorted(set(simulation.simulation_lines(owner, bindings))):
                     yield "simulation-import", path, line
             if self.rows is GAME:
+                if owner[:1] not in (("run",), ("runtime",)) and owner[:2] != ("game", "session"):
+                    imports = ((name, line) for line, name, _, _ in data["imports"])
+                    uses = (imports, data["types"].items(), data["paths"])
+                    for line in sorted({line for group in uses for name, line in group
+                                        if self.tick_authority(owner, name)}):
+                        yield "tick-authority", path, line
                 for line, name in data["schemas"]:
                     if not name or name in named:
                         yield "engine-schema", path, line

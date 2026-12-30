@@ -226,6 +226,11 @@
       "files": {
       }
     },
+    "tick-authority": {
+      "version": 1,
+      "files": {
+      }
+    },
     "whole-file-gpu-gate": {
       "version": 1,
       "files": {

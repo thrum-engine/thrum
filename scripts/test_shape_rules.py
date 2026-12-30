@@ -1570,6 +1570,62 @@ test_role="fixtures"
         self.runtime_case("game", {"playtest.rs": "fn bot(_: impl FnMut(&mut TestGame)) {} "
                            "fn turn(_: impl FnMut(BotTurn<'_>)) {}"}, set())
 
+    def test_figure_callbacks_cannot_obtain_all_viewers(self):
+        for handle in ("presentation::driver::FrameDriver", "presentation::Presentation", "frame::ViewerScreen"):
+            for snippet in ("impl crate::" + handle + " {}",
+                            "use crate::" + handle + " as All; fn draw(_: &mut All) {}"):
+                self.runtime_case("game", {"game/figures/driver.rs": snippet}, {"live-authority"})
+        self.runtime_case("game", {"game/figures.rs": "pub struct FigureFrame;",
+                                   "game/figures/driver.rs": "impl super::FigureFrame {}"}, set())
+        self.runtime_case("game", {"game/figures.rs": "struct Data; fn draw(_: &Data) {}",
+                                   "game/host/screen.rs": "fn start(_: &crate::presentation::Presentation) {}"}, set())
+        # A local declaration is distinct from the identically named screen owner.
+        self.runtime_case("game", {"game/figures.rs": "struct Presentation; fn show(_: &Presentation) {}"}, set())
+
+    def test_only_the_session_can_give_the_run_its_commit_policy(self):
+        records = "pub struct CommitPolicy { pub checkpoints: bool } pub struct TripOutputs;"
+        for owner in ("game/host/screen", "game/play", "game/host/matches"):
+            for snippet in ("fn bad() { let _ = crate::runtime::CommitPolicy { checkpoints: true }; }",
+                            "use crate::runtime::{CommitPolicy as Policy}; fn pick(_: Policy) {}",
+                            "fn forged() { let _ = crate::runtime::TripOutputs::default(); }"):
+                self.runtime_case("game", {"runtime.rs": records, owner + ".rs": snippet}, {"tick-authority"})
+        for owner in ("game/session", "game/session/advance", "run"):
+            self.runtime_case("game", {"runtime.rs": records, owner + ".rs": "fn ok(_: crate::runtime::CommitPolicy) {}"}, set())
+        self.runtime_case("game", {"game/host.rs": "struct CommitPolicy; fn ok(_: CommitPolicy) {}"}, set())
+        # Moving the alias in the producer must recheck the existing reader.
+        for value, expected in (("Event", set()), ("CommitPolicy", {"tick-authority"})):
+            self.runtime_case("game", {"runtime.rs": records + f"pub struct Event; pub type Data = {value};",
+                                       "game/host.rs": "fn show(_: &crate::runtime::Data) {}"}, expected, "runtime.rs")
+
+    def test_authority_follows_provider_edits_without_forbidding_unrelated_names(self):
+        for kind, expected in (("PublicationStamp", set()), ("TripOutputs", {"tick-authority"})):
+            record = f"#[derive(Default)] pub struct {kind};"
+            for provider in (f"pub use self::{kind} as Selected;", f"pub type Selected = {kind};"):
+                for body in ("fn use_it(_: crate::runtime::Selected) {}",
+                             "fn use_it() { let _ = crate::runtime::Selected::default(); }"):
+                    self.runtime_case("game", {"runtime.rs": record + provider, "game/host.rs": body},
+                                      expected, "runtime.rs")
+        for field, expected in (("Pose", set()), ("ViewerScreen", {"live-authority"})):
+            self.runtime_case("game", {"frame.rs": f"pub struct {field}; pub struct Data(Box<{field}>);",
+                                       "game/figures/pose.rs": "fn use_it(_: crate::frame::Data) {}"},
+                              expected, "frame.rs")
+        self.runtime_case("game", {"game/figures.rs": "fn see(_: &crate::game::multiplayer::prediction::Presentation) {}"},
+                          set())
+        self.runtime_case("game", {"runtime.rs": "pub struct TripOutputs;",
+                                   "game/host.rs": "fn go(){use crate::runtime::TripOutputs as T;let _ = T::default();}"},
+                          {"tick-authority"})
+
+    def test_changed_policy_alias_rechecks_the_existing_constructor(self):
+        self.snippets(warm=True)
+        reader = "crates/thrum-game/src/game/host.rs"
+        provider = "crates/thrum-game/src/runtime.rs"
+        self.write(reader, "fn read() { let _ = crate::runtime::Selected::default(); }")
+        for kind in ("Page", "TripOutputs", "Page"):
+            self.write(provider, "#[derive(Default)] pub struct Page; #[derive(Default)] pub struct TripOutputs; "
+                       f"pub type Selected = {kind};")
+            sites = self.inventory([provider])[1]["tick-authority"]
+            self.assertEqual(sites, [(reader, 1)] if kind == "TripOutputs" else [])
+
     def test_every_frame_consumer_takes_a_publication(self):
         for module in ("frame", "frame/labels", "game/screen", "game/figures/driver", "game/adapters", "sketch", "sound"):
             with self.subTest(module=module):

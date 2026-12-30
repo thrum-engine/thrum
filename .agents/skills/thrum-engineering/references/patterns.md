@@ -290,6 +290,15 @@ Never substitute the live column ID for `SAVED_ID` or discard the former-layout 
 A presenter takes a published pair. The `live-authority` check covers the entire presentation layer,
 including frame parameters, screens, sound and figures. A bot reads through `BotTurn`. Try giving a
 presenter a record that holds a `WorldRun` and check just the file declaring the record.
+Give figure code a [single viewer's positions and poses](../../../../crates/thrum-game/src/game/figures.rs).
+The [driver](../../../../crates/thrum-game/src/presentation/driver.rs) picks the viewer. Keep that choice out
+of figure callbacks, even when they take an alias or a record containing a screen.
+
+The [session](../../../../crates/thrum-game/src/game/session.rs) chooses which ticks can write to local
+storage. Call its admission or prediction entry. A host adapter that creates its own `CommitPolicy` or
+`TripOutputs` can bypass that choice (`tick-authority`). Step a guest that already has a local save,
+rewind and replay. Its slot must keep the original value while the host writes the new one.
+
 Keep mutable state with its owner
 (`runtime-registry`), select shader functions by typed configuration (`shader-sniff`) and give a narrow
 `#[expect]` its reason (`lint-suppression`).

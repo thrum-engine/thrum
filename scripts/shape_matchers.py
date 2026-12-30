@@ -23,6 +23,7 @@ RULES = {
     "engine-schema": (1, "runtime-ownership", "give every engine declaration one stable thrum_schema and keep its save layout"),
     "feature-forwarding": (1, "runtime-ownership", "implement every feature protocol method on FeatureTable, including defaults"),
     "exhaustive-owner": (1, "runtime-ownership", "name every field of a codec, host or capability record"),
+    "tick-authority": (1, "runtime-ownership", "let RunSession choose durable writes and collect tick output"),
     "live-authority": (1, "runtime-ownership", "pass a published value or BotTurn to this reader"),
     "simulation-import": (1, "runtime-ownership", "pass measured inputs to rules and use ordered collections"),
     "runtime-registry": (1, "runtime-ownership", "keep mutable state with the run, viewer or device that owns it"),
