@@ -1,5 +1,5 @@
 use super::super::runoff::Runoff;
-use super::Vertex;
+use super::section::Vertex;
 
 // The last component of the support distinguishes rock (-1), free
 // flights (nonnegative), and pool impacts in the shared instance layout.

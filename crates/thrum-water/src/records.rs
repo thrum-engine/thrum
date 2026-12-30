@@ -1,6 +1,14 @@
 use thrum_sea::Ambient;
 use thrum_sea_model::{Component, Spectrum};
 use thrum_water_model::Row;
+// Water receivers share the view at 0, pass inputs at 1 and the bound
+// atmosphere products at 2.
+pub(super) fn receiver_environment(
+    environment: &thrum_render::atmosphere::EnvironmentProducts,
+) -> String {
+    environment.shader_source_in(2)
+}
+
 /// The sheet reads the field as group three. The foam sweep owns group zero.
 pub(super) const SURFACE_FIELD: &str =
     concat!("const WATER_GROUP: u32 = 3u;\n", include_str!("field.wgsl"));

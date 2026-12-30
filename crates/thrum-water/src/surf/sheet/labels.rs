@@ -8,7 +8,8 @@
 //! These labels carry only the high-frequency slope variance. They cannot
 //! displace the surface or change a water query.
 
-use super::Station;
+/// Displacement and fluid velocity at one panel.
+pub(super) type Station = [f64; 4];
 use glam::DVec2;
 
 #[derive(Clone, Copy, Default)]

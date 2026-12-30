@@ -2,53 +2,11 @@
 //! physics, the lens and history. On mapped rivers, an uncovered patch
 //! cannot own the starting fragment for depth refinement.
 mod chart;
-use super::{Geometry, MapGpu, WaterDraw};
+use super::mesh::{CHUNK, WaterDraw};
+use crate::map_gpu::MapGpu;
 use glam::{Mat4, Vec4};
 use std::ops::Range;
 use thrum_render::contribution::ContributionFrame;
-
-const CHUNK: usize = 8 * 8 * 6;
-
-pub(super) struct Span {
-    min: [f32; 2],
-    max: [f32; 2],
-}
-
-impl Geometry {
-    pub(super) fn prepare_spans(&mut self) {
-        for draw in &mut self.draws {
-            for (spans, range) in draw
-                .spans
-                .iter_mut()
-                .zip([Some(&draw.indices), draw.reduced_indices.as_ref()])
-            {
-                let Some(range) = range else {
-                    continue;
-                };
-                let indices = &self.indices[range.start as usize..range.end as usize];
-                spans.extend(indices.chunks(CHUNK).map(|indices| {
-                    let mut min = [f32::INFINITY; 2];
-                    let mut max = [f32::NEG_INFINITY; 2];
-                    for &index in indices {
-                        let v = self.vertices[index as usize];
-                        // On the last ring the vertex shader projects the
-                        // horizon a hundred times farther than its rest edge.
-                        let scale = if draw.slot == 0 && v[0].abs().max(v[1].abs()) >= 524_288.0 {
-                            100.0
-                        } else {
-                            1.0
-                        };
-                        for i in 0..2 {
-                            min[i] = min[i].min(v[i] * scale);
-                            max[i] = max[i].max(v[i] * scale);
-                        }
-                    }
-                    Span { min, max }
-                }));
-            }
-        }
-    }
-}
 
 // Project the four clip half-spaces onto the horizontal plane. A
 // nonnegative sum of two constraints that cancels y is necessary at
@@ -169,6 +127,7 @@ impl WaterDraw {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prepare::mesh::Geometry;
     use glam::Vec3;
     #[test]
     fn footprint_retains_every_visible_column_in_rolled_and_vertical_views() {
@@ -228,7 +187,7 @@ mod tests {
                 [[-18, -15], [13, 17]],
                 0.5,
                 0.0,
-                crate::prepare::RingHole::centred(6),
+                crate::prepare::grid::RingHole::centred(6),
                 surf,
                 0.0,
             );

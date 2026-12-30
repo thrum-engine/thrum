@@ -1,5 +1,6 @@
 mod coarse;
-mod correction;
+pub(super) mod correction;
+mod point;
 
 use super::{
     BodyAnswers, BodyQuery, QueryAnswer, QueryCutRecord, QueryLimits, QueryMailbox,
@@ -8,15 +9,15 @@ use super::{
 use crate::{
     LiveForcing,
     column::{COMPONENT_LIMIT, Component},
-    interaction::{Interaction, SampleSettings},
+    interaction::gpu::{Interaction, SampleSettings},
     live_waves::ResolvedForcing,
     map_gpu::MapGpu,
     surf::{QUERY_ONE_SHEET, QUERY_WAVE_LANES, SurfGpu},
 };
 use bytemuck::{Pod, Zeroable};
 use coarse::CoarsePlan;
-use correction::{CascadeSample, FlowPrediction, MapPrediction};
-pub(super) use correction::{Correction, ReadyBody};
+use correction::{CARRY_TICKS, CascadeSample, FlowPrediction, MapPrediction, ReadyBody};
+use point::{GROUP_WIDTH, Point};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{
@@ -35,9 +36,7 @@ use thrum_water_model::{Map, Surface};
 mod tests;
 
 const QUERY_PASS: &str = "water body query";
-const CARRY_TICKS: f64 = 5.0;
 const SLOT_COUNT: usize = 4;
-const GROUP_WIDTH: u32 = 64;
 const NODES_PER_GROUP: u32 = GROUP_WIDTH / QUERY_WAVE_LANES;
 const SURF_GROUP: u32 = 1;
 const SURF_BINDING: u32 = 7;
@@ -54,27 +53,6 @@ fn sample_query(@builtin(global_invocation_id) invocation: vec3<u32>) {
     if point.body != 0xffffffffu { result = plain_query(point, gains.x); }
     write_answer(index, point, gains, result);
 }";
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Point {
-    position: [f32; 2],
-    radius: f32,
-    dt: f32,
-    level_current_bed: [f32; 4],
-    slope: [f32; 2],
-    body: u32,
-    flags: u32,
-    gains: [f32; 4],
-    dent: [f32; 4],
-    surf_stage: [f32; 4],
-    fine_bounds: [i32; 4],
-    coarse_grid: [i32; 4],
-    carry: [f32; 4],
-    track: [f32; 4],
-    current_gradient: [f32; 4],
-    track_gradient: [f32; 4],
-}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -1153,55 +1131,6 @@ fn flow_point(point: Point, map: &Map) -> [f32; 4] {
                 })
         });
     [a as f32, b as f32, f32::from(active), 0.0]
-}
-
-impl Point {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "query inputs use GPU metres and bounded body indices"
-    )]
-    fn new(point: &super::QueryPoint, dt: f64, map: &Map, gpu_map: Option<&MapGpu>) -> Self {
-        let world = point.position.map(f64::from);
-        let mut input = Self {
-            position: point.position,
-            radius: point.radius,
-            dt: dt as f32,
-            body: u32::MAX,
-            ..Self::zeroed()
-        };
-        let sample = map.sample(world);
-        if let Some(bed) = sample.map_or_else(
-            || map.hollow_bed_at(world).or_else(|| map.bed().height(world)),
-            |row| row.bed,
-        ) {
-            input.flags = 1;
-            input.level_current_bed[3] = bed as f32;
-        }
-        if let Some(sample) = sample {
-            let row = sample.row;
-            input.body = sample.body as u32;
-            input.level_current_bed[..3].copy_from_slice(&[
-                row.level as f32,
-                row.current[0] as f32,
-                row.current[1] as f32,
-            ]);
-            input.slope = map
-                .level_slope(sample.body, world)
-                .map(|slope| slope as f32);
-            input.gains = row.gains.map(|gain| gain as f32);
-            if let Some(gpu) = gpu_map {
-                let (track, [current_gradient, track_gradient]) =
-                    gpu.query_track(sample.body, world, row.current, map, |point| {
-                        map.supported_row(sample.body, point).current
-                    });
-                input.track = track;
-                input.current_gradient = current_gradient;
-                input.track_gradient = track_gradient;
-            }
-            input.surf_stage[0] = map.body(sample.body).expect("sampled body").stage.value as f32;
-        }
-        input
-    }
 }
 
 impl RiverReceiver {

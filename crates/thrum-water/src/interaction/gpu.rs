@@ -2,8 +2,8 @@ use super::{
     BodyPressure, CELL_METRES, CELLS, DENSITY, FAR, FINE, FINE_TICKS, FineEndpoint, FineReport,
     GRAVITY, GRID_CELLS, GRID_WIDTH, Kick, MAX_TICKS, Mailbox, NEAR, Report, SIDE, Witness,
     regions::{
-        CARRIAGE_COUNTS, Cell, CellCarriage, DEPTHS, DRY, REST, RegionActivity, Schedule,
-        WetHollows, Window,
+        CARRIAGE_COUNTS, Cell, CellCarriage, DEPTHS, DRY, REST, RegionActivity, WetHollows, Window,
+        schedule::Schedule,
     },
     returning::Returns,
     static_dent,
@@ -688,7 +688,7 @@ impl Interaction {
         encoder: &mut wgpu::CommandEncoder,
         frame: &ContributionFrame,
         map: &Map,
-        plunges: Option<&crate::falls::Plunges>,
+        plunges: Option<&crate::falls::plunge::Plunges>,
     ) {
         self.recorded = None;
         self.dispatches.clear();

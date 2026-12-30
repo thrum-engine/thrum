@@ -1,11 +1,16 @@
 //! Body-following interaction waves. The GPU owns height and potential, and the
 //! renderer and body query sample the same committed endpoint buffers.
 pub(crate) mod air;
-mod course;
-pub(crate) use course::course;
+pub(crate) mod course;
 mod crossing;
 mod entry;
-mod gpu;
+pub(crate) mod gpu;
+mod grid;
+pub use grid::DENSITY;
+pub(crate) use grid::MAX_TICKS;
+use grid::{
+    CELL_METRES, CELLS, FAR, FINE, FINE_TICKS, GRAVITY, GRID_CELLS, GRID_WIDTH, NEAR, SIDE, spacing,
+};
 mod outline;
 mod regions;
 mod returning;
@@ -18,28 +23,6 @@ use std::{
 
 pub use entry::Entry;
 use thrum_water_model::Impulse;
-
-const GRID_WIDTH: u32 = 256;
-const SIDE: usize = GRID_WIDTH as usize;
-const CELLS: usize = SIDE * SIDE;
-const GRID_CELLS: u32 = GRID_WIDTH * GRID_WIDTH;
-const NEAR: usize = 0;
-const FAR: usize = 1;
-const FINE: usize = 2;
-const CELL_METRES: [f32; 3] = [0.25, 2.0, 0.02];
-
-fn spacing(focused: bool) -> [f32; 3] {
-    let mut metres = CELL_METRES;
-    if focused {
-        metres[NEAR] *= 0.25;
-    }
-    metres
-}
-const FINE_TICKS: u64 = 2;
-const GRAVITY: f32 = 9.81;
-/// Density of the fluid carrying interaction waves, in kilograms per cubic metre.
-pub const DENSITY: f32 = 1025.0;
-pub(super) const MAX_TICKS: u64 = 8;
 
 /// Registered budget for interaction wave sources and regional solves.
 #[derive(Clone, Copy, Debug)]
@@ -110,6 +93,12 @@ struct Page {
     refused_bodies: u64,
 }
 
+#[derive(Clone, Copy)]
+struct Footprint {
+    axis: [f32; 2],
+    width: [f32; 2],
+}
+
 /// How an object transfers momentum at its contact with the surface.
 #[derive(Clone, Copy, Debug)]
 pub enum Collision {
@@ -137,9 +126,9 @@ pub(crate) struct SprayPath {
 pub(crate) struct Kick {
     pub impulse: Impulse,
     couple: Option<[f32; 2]>,
-    footprint: Option<crossing::Footprint>,
+    footprint: Option<Footprint>,
     spray_vertical: f64,
-    air: air::Intake,
+    air: air::intake::Intake,
     volume: f64,
     spray_path: Option<SprayPath>,
     horizontal: [f64; 2],
@@ -156,7 +145,7 @@ impl Kick {
             couple: None,
             footprint: None,
             spray_vertical: impulse.vertical,
-            air: air::Intake::Splash,
+            air: air::intake::Intake::Splash,
             volume: 0.,
             spray_path: None,
             horizontal: [0.; 2],
@@ -253,6 +242,33 @@ pub struct Mailbox {
     fine: bool,
     focus: Option<[f64; 2]>,
     pages: Arc<Mutex<Pages>>,
+}
+
+impl Entry {
+    /// Post once per tick with step seconds and the local x/z current in m/s.
+    /// A break in contact drops unspent work. Repeating a tick is harmless.
+    pub fn post(
+        &mut self,
+        to: &Mailbox,
+        tick: u64,
+        dt: f64,
+        contact: crate::foam::Contact,
+        current: [f64; 2],
+    ) {
+        self.advance(
+            tick,
+            dt,
+            contact,
+            current,
+            to.spacing()[NEAR],
+            |impulse, direction| {
+                to.post_kick(Kick {
+                    couple: Some(direction),
+                    ..Kick::impact(impulse, 0.)
+                });
+            },
+        );
+    }
 }
 
 impl Mailbox {
@@ -642,5 +658,3 @@ impl WitnessTap {
         self.0.lock().expect("interaction witness").clone()
     }
 }
-
-pub(crate) use gpu::{Interaction, SampleSettings};

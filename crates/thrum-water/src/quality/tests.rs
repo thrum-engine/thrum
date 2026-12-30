@@ -91,7 +91,7 @@ fn declared(profile: Profile) -> Vec<QualityKnob> {
         profile
             .caustics
             .then(|| caustics::quality::settings(profile.shafts)),
-        profile.optics.map(|_| optics::quality_settings()),
+        profile.optics.map(|_| optics::quality::settings()),
         profile.scene_mirror.then(optics::mirror::quality),
         Some(foam::quality()),
         Some(wave_quality::settings()),
@@ -354,7 +354,7 @@ fn quality_preset_governor_steps_start_at_the_preset_and_never_exceed_it() {
     let high = Selection::from(Preset::High);
     for settings in [
         caustics::quality::settings(true),
-        optics::quality_settings(),
+        optics::quality::settings(),
         optics::mirror::quality(),
         foam::quality(),
         wave_quality::settings(),

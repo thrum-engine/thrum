@@ -3,7 +3,8 @@
 //! its footprint. Keep both, and every row their join calculations can read.
 //! These bits share the existing RGBA32Float bed layer. They never select a
 //! winner or replace the interpolated bed, margin, rank or wetting test.
-use super::{BODY_LIMIT, BodyKind, Map};
+use super::lattice::BODY_LIMIT;
+use thrum_water_model::{BodyKind, Map};
 
 pub(crate) struct Candidates {
     dependencies: [u16; BODY_LIMIT],

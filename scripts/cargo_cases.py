@@ -102,7 +102,7 @@ STAGE_INPUTS = (RENDER + "binding.rs", RENDER + "capabilities/device.rs", RENDER
                 RENDER + "synthetic/preparation.rs", RENDER + "synthetic/preparation/",
                 RENDER + "synthetic/secondary.rs",
                 RENDER + "synthetic/forward/bindings.rs", WATER + "prepare.rs", WATER + "prepare/portable.rs",
-                WATER + "caustics/shafts.rs")
+                WATER + "prepare/passes.rs", WATER + "records.rs", WATER + "caustics/shafts.rs")
 LIGHT_INPUTS = STAGE_INPUTS + (RENDER + "features/programs.rs", RENDER + "shaders.rs", RENDER + "shaders/",
                                RENDER + "abi/light.rs", RENDER + "atmosphere/", RENDER + "synthetic/",
                                RENDER + "light_group.rs", RENDER + "sun_path.rs", RENDER + "wetness.rs")

@@ -1,37 +1,40 @@
 //! Foam, still water and waterfalls share a pass after the surface.
 //! Only then can airborne drops test against both the pool and the land.
-use super::{AfterOpaquePass, Foam, WaterWorldState, foam};
+use crate::{
+    falls::sheet::Sheet,
+    foam::gpu::{Foam, ImpactSpray},
+};
+use thrum_render::{atmosphere::EnvironmentProducts, runtime::RenderPipeline};
 
-pub(super) fn declaration() -> AfterOpaquePass {
-    AfterOpaquePass {
-        name: "water crest spray".into(),
-        depth: true,
-        write_depth: false,
-        ..super::declaration(false)
-    }
+/// The optional spray sources and bindings of one surface draw.
+pub(crate) struct Spray<'a> {
+    pub(super) sheet: Option<&'a Sheet>,
+    pub(super) pipeline: Option<&'a RenderPipeline>,
+    pub(super) impacts: Option<&'a ImpactSpray>,
+    pub(super) foam: Option<&'a Foam>,
+    pub(super) environment: &'a EnvironmentProducts,
+    pub(super) field: &'a wgpu::BindGroup,
 }
-impl WaterWorldState {
+
+impl Spray<'_> {
     pub(super) fn airborne(&self) -> bool {
-        self.spray.is_some() || self.sheet.is_some()
+        self.pipeline.is_some() || self.sheet.is_some()
     }
 
-    pub(crate) fn draw_spray(
+    pub(crate) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         frame: &thrum_render::contribution::ContributionFrame,
         crest: bool,
     ) {
-        if let Some(sheet) = &self.sheet {
-            sheet.draw_pool(pass, frame, &self.environment);
+        if let Some(sheet) = self.sheet {
+            sheet.draw_pool(pass, frame, self.environment);
         }
-        let Some(pipeline) = &self.spray else {
+        let Some(pipeline) = self.pipeline else {
             return;
         };
-        let impacts = self
-            .impact_spray
-            .as_ref()
-            .map_or(0, foam::ImpactSpray::instances);
-        if impacts == 0 && !crest && !self.foam.as_ref().is_some_and(Foam::contact_visible) {
+        let impacts = self.impacts.map_or(0, ImpactSpray::instances);
+        if impacts == 0 && !crest && !self.foam.is_some_and(Foam::contact_visible) {
             return;
         }
         pass.set_pipeline(pipeline);
@@ -42,12 +45,12 @@ impl WaterWorldState {
                 .expect("exposure side"),
             &[],
         );
-        pass.set_bind_group(3, self.render_group(), &[]);
+        pass.set_bind_group(3, self.field, &[]);
         if impacts > 0 {
             pass.draw(0..36, 0..impacts);
             return;
         }
-        let Some(foam) = &self.foam else {
+        let Some(foam) = self.foam else {
             return;
         };
         if crest {
@@ -69,7 +72,7 @@ pub(super) fn source(under: bool, transported: bool) -> String {
             + include_str!("../foam/bow.wgsl")
             + include_str!("../foam/crest_vertex.wgsl")
     } else {
-        foam::ImpactSpray::source()
+        ImpactSpray::source()
     };
     medium.to_owned()
         + &launch

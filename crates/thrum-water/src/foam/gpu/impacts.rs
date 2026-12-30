@@ -2,7 +2,7 @@
 //! or re-sample its windows while contacts keep arriving from the wake.
 //! Stage the same bounded batch for both foam and airborne water.
 
-use super::{IMPACT_LIMIT, Settings};
+use super::settings::{IMPACT_LIMIT, Settings};
 use crate::interaction::Kick;
 
 #[derive(Clone, Copy, Default)]

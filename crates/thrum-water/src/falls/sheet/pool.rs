@@ -1,9 +1,12 @@
 //! Spray launched where the incoming flow actually reaches the pool.
 
 use super::{
-    COLUMNS, SPLASHES_PER_COLUMN, SPLASHES_PER_SEGMENT, Segment, Vertex, contact, film,
-    section_vertex,
+    contact, film,
+    section::{Vertex, section_vertex},
 };
+use crate::falls::segment::{COLUMNS, Segment};
+const SPLASHES_PER_COLUMN: usize = 8;
+pub(super) const SPLASHES_PER_SEGMENT: usize = COLUMNS * SPLASHES_PER_COLUMN;
 
 // Store one pool contact per release site. The translucent draw expands
 // its corners on the GPU. The depth-writing sheet never sees the spray.

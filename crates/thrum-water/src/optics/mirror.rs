@@ -1,13 +1,26 @@
+/// The mirror projection used by the water fragment and target conformance probes.
+pub const MIRROR_PROJECTION_WGSL: &str = include_str!("mirror/projection.wgsl");
+
+/// Production flat mirror sampling shared by the device proofs.
+#[doc(hidden)]
+pub const MIRROR_SHARP_WGSL: &str = concat!(
+    include_str!("mirror/depth.wgsl"),
+    include_str!("mirror/sharp.wgsl")
+);
 mod bands;
 mod history;
+mod plane;
+mod records;
 mod texture;
 pub(crate) mod visibility;
 
-use super::{BODY_CAPACITY, OpticsBodies};
+use super::OpticsBodies;
 use crate::wet_ground::MirrorFilm;
-use bands::{Bands, LevelKey, Pick};
-use bytemuck::{Pod, Zeroable};
+use bands::{Bands, Pick};
+use bytemuck::Zeroable;
 use history::History;
+use plane::{LevelKey, VIEW_MARGIN};
+use records::{COUNT, MirrorInputs, STATE_BYTES, surface_records};
 use thrum_render::wetness::PreparedWetness;
 
 use thrum_render::{
@@ -24,33 +37,6 @@ use thrum_render::{
     synthetic::SyntheticView,
 };
 use thrum_water_model::Map;
-
-pub(crate) const COUNT: usize = 2;
-const VIEW_MARGIN: f32 = 1.25;
-const RECORD_BYTES: u64 = size_of::<thrum_render::contribution::SecondaryViewRecord>() as u64;
-const STATE_BYTES: u64 = size_of::<MirrorInputs>() as u64 + COUNT as u64 * RECORD_BYTES;
-fn surface_records(buffered: bool) -> String {
-    let base = records();
-    if buffered {
-        base + "\nstruct MirrorStorage { state: WaterMirrors, depth: array<f32> }\n"
-    } else {
-        base + "\nstruct MirrorStorage { state: WaterMirrors }\n"
-    }
-}
-
-fn records() -> String {
-    format!("const MIRROR_HULL_CAPACITY: u32 = {BODY_CAPACITY}u;\n")
-        + include_str!("mirror/records.wgsl")
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct MirrorInputs {
-    levels: [f32; 4],
-    hollows: [u32; COUNT],
-    tolerance: [f32; COUNT],
-    history: [History; COUNT],
-}
 
 pub(crate) fn slots() -> Vec<SecondaryViewSlot> {
     vec![SecondaryViewSlot::new(0.5).expect("half extent"); COUNT]
@@ -391,7 +377,7 @@ impl Mirrors {
             + "\n"
             + SecondaryView::record_wgsl()
             + &surface_records(buffered)
-            + crate::MIRROR_PROJECTION_WGSL;
+            + MIRROR_PROJECTION_WGSL;
         let lookup = include_str!("mirror/lookup.wgsl");
         if buffered {
             source
@@ -399,7 +385,7 @@ impl Mirrors {
                 + include_str!("mirror/sharp.wgsl")
                 + lookup
         } else {
-            source + include_str!("mirror/texture_depth.wgsl") + crate::MIRROR_SHARP_WGSL + lookup
+            source + include_str!("mirror/texture_depth.wgsl") + MIRROR_SHARP_WGSL + lookup
         }
     }
 }

@@ -1,5 +1,14 @@
 //! The water surface's gain and filtering inputs for the optional rain bands.
+/// The view-local falling rain streaks pass's timing name.
+pub const RAIN_STREAKS_PASS: &str = "rain streaks";
+/// Rain depth and canopy evaluator used by the surface and its conformance tests.
+pub const RAIN_GAIN_WGSL: &str = concat!(
+    include_str!("canopy.wgsl"),
+    include_str!("rain_gain.wgsl"),
+    include_str!("rain_intervals.wgsl"),
+);
 mod spatial;
+mod uniform;
 use spatial::Local;
 pub use spatial::{RainImpactReport, SpatialRain};
 use thrum_render::{
@@ -9,6 +18,7 @@ use thrum_render::{
 };
 use thrum_sea::rain::Bands;
 use thrum_water_model::{Map, RainBands};
+use uniform::{RainSurface, STREAK_COUNT};
 
 pub(super) const KNOB: &str = "water.rain_cadence";
 pub(super) fn quality(spatial: bool) -> QualitySettings {
@@ -33,24 +43,6 @@ pub(super) fn quality(spatial: bool) -> QualitySettings {
     QualitySettings::new(knobs).expect("rain controls")
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct RainSurface {
-    lengths: [f32; 4],
-    canopy: [f32; 4],
-    grid: [f32; 4],
-    footprint_scale: [f32; 4],
-    streak: [f32; 4],
-    local_field: [f32; 4],
-    handover: [f32; 4],
-    region: [f32; 4],
-    tiles: [f32; 4],
-    wind: [f32; 4],
-    events: [f32; 4],
-    weather: [f32; 4],
-    weather_size: [f32; 4],
-    moving: [f32; 4],
-}
 pub(super) struct Rain {
     pub(super) bands: Bands,
     canopy: wgpu::TextureView,
@@ -70,12 +62,8 @@ pub(super) struct Rain {
 }
 
 impl Rain {
-    pub(super) const STREAK_COUNT: u32 = 3200;
-
     pub(super) fn instances(&self) -> u32 {
-        self.local
-            .as_deref()
-            .map_or(Self::STREAK_COUNT, Local::instances)
+        self.local.as_deref().map_or(STREAK_COUNT, Local::instances)
     }
 
     pub(super) fn impacts(&self) -> Option<RainImpactReport> {

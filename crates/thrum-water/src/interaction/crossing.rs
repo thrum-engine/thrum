@@ -1,15 +1,9 @@
 //! Return a solved entry to the wave field. Collapse pressure samples from
 //! the same tick by matching spatial and temporal moments. The GPU already
 //! projects elliptical Gaussians and advances each at its own age.
-use super::{BodyPressure, Collision, Kick, Mailbox, SprayPath};
+use super::{BodyPressure, Collision, Footprint, Kick, Mailbox, SprayPath};
 use std::f64::consts::PI;
 use thrum_water_model::{EntryEnd, EntryLoad, GRAVITY, Impulse, WATER_DENSITY, WaterEntry};
-
-#[derive(Clone, Copy)]
-pub(super) struct Footprint {
-    pub(super) axis: [f32; 2],
-    pub(super) width: [f32; 2],
-}
 
 #[derive(Default)]
 struct Load {

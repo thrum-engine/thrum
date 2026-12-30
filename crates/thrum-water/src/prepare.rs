@@ -4,66 +4,61 @@ pub(super) mod camera;
 mod carried;
 #[cfg(test)]
 pub(crate) mod frame_tests;
+pub(crate) mod grid;
 pub(crate) mod hollow_tiles;
+use grid::{
+    PLUNGE_RING_HALF_WIDTH, SEA_RING_HALF_WIDTH, SURF_EIGHT_METRE_RING_HALF_WIDTH,
+    SURF_FINE_RING_HALF_WIDTH, SURF_FOUR_METRE_RING_HALF_WIDTH, SURF_HALF_METRE_RING_HALF_WIDTH,
+    SURF_METRE_RING_HALF_WIDTH, SURF_TWO_METRE_RING_HALF_WIDTH, TIDAL_RING_HALF_WIDTHS,
+};
 mod mesh;
+use mesh::{Geometry, OffshoreRing, WaterDraw};
 mod passes;
 mod pipeline;
-use passes::Roster;
+pub use passes::SURFACE_PASS;
+use passes::{
+    Roster, declaration, film_declaration, overlay_declaration, rain_streaks_declaration,
+};
 pub(super) use passes::{WaterDrawKey, WaterPassKey};
 mod portable;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) mod resize;
 mod river_helpers;
 mod spray;
 mod surface;
 use super::{river_work, underwater::glass::Glass};
-use pipeline::{SurfaceDraw, create_pipeline};
+use pipeline::{SurfaceDraw, UnderwaterPipelines, create_pipeline};
 pub(super) mod support;
 pub(super) use carried::Carried;
 mod mirror_bindings;
 use mirror_bindings::Bindings;
 
 use super::{
-    Profile, RAIN_STREAKS_PASS, SURFACE_PASS,
+    Profile,
     caustics::{Caustics, SurfaceWake, shafts},
     falls,
-    foam::{self, Foam},
-    interaction::{self, Interaction},
+    foam::{self, gpu::Foam},
+    interaction::{self, gpu::Interaction},
     map_gpu::{self, MapGpu},
-    optics::{self, Gather, mirror::Mirrors},
+    optics::{self, gather::Gather, mirror::Mirrors},
     overlay::depth::Depth,
-    query::{self, QueryMailbox, Readback},
+    query::{
+        QueryMailbox,
+        gpu::{self, Readback},
+    },
     rain::Rain,
     surf::{SurfGpu, cache::Cache},
-    underwater::{
-        cut_gpu::{self, Cut},
-        history::History,
-    },
+    underwater::{cut_gpu::Cut, history::History, storage},
 };
-use std::ops::Range;
 use thrum_render::binding;
 use thrum_render::{
     atmosphere::EnvironmentProducts,
-    contribution::{AfterOpaqueKind, AfterOpaquePass, EffectCadence, EffectGraph, SceneSurface},
+    contribution::{AfterOpaquePass, EffectGraph, SceneSurface},
     runtime::PipelineDevice,
 };
 
 const WET_GROUND_BINDING: u32 = 26;
 const SURFACE_FRAME: &str = include_str!("surface_frame.wgsl");
-
-pub(crate) const SEA_RING_HALF_WIDTH: i32 = 32;
-// A joined chart uses the same half-metre lattice as the sea throughout
-// the near view. This keeps the two displaced triangulations coincident
-// where the draw switches at the drowned edge.
-pub(crate) const TIDAL_RING_HALF_WIDTHS: [i32; 4] = [184, 104, 64, 40];
-pub(crate) const SURF_FINE_RING_HALF_WIDTH: i32 = 64;
-pub(crate) const PLUNGE_RING_HALF_WIDTH: i32 = 32;
-pub(crate) const SURF_HALF_METRE_RING_HALF_WIDTH: i32 = 240;
-// Low retains the full quarter-metre mesh within 16 m. Its half-metre ring
-// meets the metre grid at 40 m, reusing the centre of the same allocation.
-pub(crate) const REDUCED_SURF_HALF_WIDTH: i32 = 80;
-pub(crate) const SURF_METRE_RING_HALF_WIDTH: i32 = 128;
-pub(crate) const SURF_TWO_METRE_RING_HALF_WIDTH: i32 = 72;
-pub(crate) const SURF_FOUR_METRE_RING_HALF_WIDTH: i32 = 40;
-pub(crate) const SURF_EIGHT_METRE_RING_HALF_WIDTH: i32 = 40;
 
 pub(super) struct WaterWorldState {
     view_epoch: std::sync::Arc<()>,
@@ -76,9 +71,9 @@ pub(super) struct WaterWorldState {
     pub(super) query: Option<Readback>,
     pub(super) interaction: Option<Interaction>,
     pub(super) foam: Option<Foam>,
-    pub(super) impact_spray: Option<foam::ImpactSpray>,
-    pub(super) sheet: Option<falls::Sheet>,
-    pub(super) plunges: Option<falls::Plunges>,
+    pub(super) impact_spray: Option<foam::gpu::ImpactSpray>,
+    pub(super) sheet: Option<falls::sheet::Sheet>,
+    pub(super) plunges: Option<falls::plunge::Plunges>,
     pub(super) environment: EnvironmentProducts,
     pub(super) gather: Option<Gather>,
     pub(super) mirrors: Option<Mirrors>,
@@ -128,14 +123,6 @@ pub(super) struct WaterWorldState {
     pub(super) recorded_indices: std::sync::atomic::AtomicUsize,
     pub(super) hollow_tiles: Option<hollow_tiles::HollowTiles>,
 }
-pub(super) struct UnderwaterPipelines {
-    pub(super) surface: thrum_render::runtime::RenderPipeline,
-    pub(super) river: Option<thrum_render::runtime::RenderPipeline>,
-    pub(super) through_lens: thrum_render::runtime::RenderPipeline,
-    pub(super) plumes: Option<thrum_render::runtime::RenderPipeline>,
-    pub(super) lens_medium: thrum_render::runtime::RenderPipeline,
-}
-
 struct SurfacePipelines {
     sampled_textures: Option<usize>,
     #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -166,53 +153,31 @@ struct BoundPattern {
     surface: wgpu::BindGroup,
     film: Option<wgpu::BindGroup>,
 }
-fn declaration(gather: bool) -> AfterOpaquePass {
-    AfterOpaquePass {
-        name: SURFACE_PASS.into(),
-        kind: AfterOpaqueKind::Render,
-        cadence: EffectCadence::EveryFrame,
-        accesses: Vec::new(),
-        depth: false,
-        write_depth: true,
-        refraction: false,
-        images: if gather {
-            optics::sampled(0)
-        } else {
-            thrum_render::contribution::AfterOpaqueImages::None
-        },
-    }
-}
-fn film_declaration(standing_water: bool) -> AfterOpaquePass {
-    AfterOpaquePass {
-        name: "shore film".into(),
-        depth: true,
-        write_depth: false,
-        images: if standing_water {
-            optics::sampled(0)
-        } else {
-            thrum_render::contribution::AfterOpaqueImages::None
-        },
-        ..declaration(false)
-    }
-}
-fn overlay_declaration() -> AfterOpaquePass {
-    AfterOpaquePass {
-        name: "water field overlay".into(),
-        kind: AfterOpaqueKind::PreTone,
-        write_depth: false,
-        ..declaration(false)
-    }
-}
-fn rain_streaks_declaration() -> AfterOpaquePass {
-    AfterOpaquePass {
-        name: RAIN_STREAKS_PASS.into(),
-        cadence: EffectCadence::Skippable,
-        depth: true,
-        write_depth: false,
-        ..declaration(false)
-    }
-}
 impl WaterWorldState {
+    /// Release presentation and keep the tick's state for the next preparation.
+    pub(crate) fn into_carried(self) -> Carried {
+        Carried {
+            map: self.map,
+            surf: self.surf,
+            ambient: self.ambient,
+            parameters: Some(self.parameters),
+            interaction: self.interaction,
+            query: self.query,
+            foam: self.foam,
+        }
+    }
+
+    pub(super) fn spray(&self) -> spray::Spray<'_> {
+        spray::Spray {
+            sheet: self.sheet.as_ref(),
+            pipeline: self.spray.as_ref(),
+            impacts: self.impact_spray.as_ref(),
+            foam: self.foam.as_ref(),
+            environment: &self.environment,
+            field: self.render_group(),
+        }
+    }
+
     pub(super) fn draw_rain_streaks(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -534,10 +499,10 @@ impl WaterWorldState {
             visibility.declare(&mut graph);
         }
         if self.sheet.is_some() {
-            let mut sheet = falls::declaration(false);
+            let mut sheet = falls::sheet::declaration(false);
             sheet.accesses.extend(wake);
             sheet.accesses.extend(foam_read);
-            let mut translucent = falls::declaration(true);
+            let mut translucent = falls::sheet::declaration(true);
             translucent.accesses.clone_from(&sheet.accesses);
             keys.after
                 .extend([WaterDrawKey::Sheet, WaterDrawKey::TranslucentSheet]);
@@ -590,8 +555,8 @@ impl WaterWorldState {
         }
         keys.after.push(WaterDrawKey::Surface);
         graph.after_opaque.push(surface);
-        if self.airborne() {
-            let mut spray = spray::declaration();
+        if self.spray().airborne() {
+            let mut spray = passes::spray_declaration();
             spray.accesses.clone_from(&surface_accesses);
             keys.after.push(WaterDrawKey::Spray);
             graph.after_opaque.push(spray);
@@ -801,7 +766,7 @@ pub(super) fn new(
         Some(query)
     } else if let Some(mailbox) = mailbox {
         let rivers = map_gpu.as_ref().is_some_and(MapGpu::has_rivers);
-        query::validate(
+        gpu::validate(
             profile.query.expect("enabled query limits"),
             &surface.limits,
             surf.is_some(),
@@ -828,7 +793,7 @@ pub(super) fn new(
     } else {
         None
     };
-    let plunge_capacity = falls.map(falls::Plunges::capacity);
+    let plunge_capacity = falls.map(falls::plunge::Plunges::capacity);
     let projection = surface
         .wetness
         .filter(|wet| wet.uses(super::wet_ground::SOURCE));
@@ -932,9 +897,9 @@ pub(super) fn new(
     }
     let impact_spray = impact_wind
         .filter(|_| spray && foam.is_none())
-        .map(|wind| foam::ImpactSpray::new(device, wind));
+        .map(|wind| foam::gpu::ImpactSpray::new(device, wind));
     if let Some(bursts) = &impact_spray {
-        entries.push(foam::ImpactSpray::layout());
+        entries.push(foam::gpu::ImpactSpray::layout());
         bindings.push(bursts.entry());
     }
     let fallback = foam.as_ref().map(|_| fallback_pattern(device));
@@ -975,10 +940,10 @@ pub(super) fn new(
     let lens_buffers = geometry
         .rest_mesh
         .as_ref()
-        .map(|rest| cut_gpu::Buffers::new(device, rest, mesh.size()))
+        .map(|rest| storage::Buffers::new(device, rest, mesh.size()))
         .transpose()?;
     if let Some(buffers) = &lens_buffers {
-        entries.extend(cut_gpu::Buffers::render_bindings());
+        entries.extend(storage::Buffers::render_bindings());
         bindings.extend(buffers.render_entries(&mesh));
     }
     let lens_history = lens_buffers
@@ -1072,7 +1037,7 @@ pub(super) fn new(
     };
     let query_markers = marker_capacity
         .map(|count| super::overlay::QueryMarkers::new(surface, &environment, count));
-    let library = receiver_environment(&environment);
+    let library = crate::records::receiver_environment(&environment);
     let gather = gathers.then(|| {
         Gather::new(
             surface,
@@ -1089,7 +1054,7 @@ pub(super) fn new(
     }
     let sheet = falls
         .map(|config| {
-            falls::Sheet::new(
+            falls::sheet::Sheet::new(
                 surface,
                 &environment,
                 &library,
@@ -1819,9 +1784,9 @@ fn surface_pipelines(
             "const RIVER_LENS = {has_rivers};\nconst LENS_PLUNGING = {plunging};\n\
              const USE_LENS_CEILING: bool = true;\nconst FACE_LIMIT: u32 = {}u;\n\
              const LENS_GROUP = {}u;\nconst BED_COLUMNS = {}u;\n",
-            cut_gpu::FACES,
-            cut_gpu::COVER,
-            cut_gpu::BED_COLUMNS,
+            storage::FACES,
+            storage::COVER,
+            storage::BED_COLUMNS,
         );
         let plume = if plunging && foam.is_some() {
             include_str!("underwater/aeration.wgsl")
@@ -2268,103 +2233,6 @@ fn compose_rain_film(
     source
 }
 
-pub(super) struct WaterDraw {
-    slot: u32,
-    spans: [Vec<support::Span>; 2],
-    indices: Range<u32>,
-    reduced_indices: Option<Range<u32>>,
-    pub(super) river: bool,
-    pub(super) is_river_body: bool,
-    lens_reach: f32,
-    offshore: Option<OffshoreRing>,
-}
-
-struct OffshoreRing {
-    radius: f32,
-    levels: [f32; 2],
-    bed: [[f32; 2]; 2],
-}
-
-impl WaterDraw {
-    pub(super) fn indices(&self, reduced: bool) -> Range<u32> {
-        if reduced && let Some(indices) = &self.reduced_indices {
-            return indices.clone();
-        }
-        self.indices.clone()
-    }
-
-    pub(super) fn visible(
-        &self,
-        frame: &thrum_render::contribution::ContributionFrame,
-        waves: [f32; 2],
-    ) -> bool {
-        let Some(sea) = &self.offshore else {
-            return true;
-        };
-        let [x, _, z] = frame.camera;
-        let centre = [x.floor(), z.floor()];
-        // Every node in the ring must be outside the prepared bed. On
-        // the bed, the surf sheet has additional displacement and swash.
-        if !(0..2).any(|axis| {
-            centre[axis] + sea.radius < sea.bed[0][axis]
-                || centre[axis] - sea.radius > sea.bed[1][axis]
-        }) {
-            return true;
-        }
-        let radius = sea.radius + waves[0];
-        let lo = glam::Vec3::new(
-            centre[0] - radius,
-            sea.levels[0] - waves[1],
-            centre[1] - radius,
-        );
-        let hi = glam::Vec3::new(
-            centre[0] + radius,
-            sea.levels[1] + waves[1],
-            centre[1] + radius,
-        );
-        let matrix = glam::Mat4::from_cols_array_2d(&frame.view_proj);
-        let [x, y, _, w] = std::array::from_fn(|row| matrix.row(row));
-        // The horizon shader clamps z. Reject only outside the raster's
-        // horizontal and vertical planes, using the frame's jittered view.
-        ![w + x, w - x, w + y, w - y].iter().any(|plane| {
-            let axis = plane.truncate();
-            let high = (lo * axis).max(hi * axis).element_sum();
-            let guard = 16.0
-                * f32::EPSILON
-                * (lo.abs().max(hi.abs()).dot(axis.abs()) + plane.w.abs() + 1.0);
-            high + plane.w < -guard
-        })
-    }
-}
-
-/// A square of cells owned by the next finer ring, in this grid's coordinates.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct RingHole {
-    pub(crate) centre: [i32; 2],
-    pub(crate) radius: i32,
-}
-impl RingHole {
-    pub(crate) fn centred(radius: i32) -> Self {
-        Self {
-            centre: [0; 2],
-            radius,
-        }
-    }
-}
-
-#[derive(Default)]
-struct Geometry {
-    // Offset from the snapped eye, in cells of the quarter-metre grid.
-    plunge_centre: [i32; 2],
-    vertices: Vec<[f32; 4]>,
-    indices: Vec<u32>,
-    reduced_indices: Vec<u32>,
-    bodies: Vec<(String, u32)>,
-    draws: Vec<WaterDraw>,
-    hollow_tiles: Vec<hollow_tiles::Rectangle>,
-    rest_mesh: Option<super::underwater::RestMesh>,
-}
-
 fn has_tidal_join(map: &thrum_water_model::Map) -> bool {
     use thrum_water_model::BodyKind;
     (0..map_gpu::BODY_LIMIT)
@@ -2374,19 +2242,6 @@ fn has_tidal_join(map: &thrum_water_model::Map) -> bool {
             if chart.ends.iter().any(|end| end.mouth && map.body(end.body).is_some_and(|joined|
                 matches!(joined.kind, BodyKind::Sea))))
         })
-}
-
-/// The raster and the lens must use the same rounded outermost vertices.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "mesh indices and GPU metres"
-)]
-pub(super) fn inland_grid([min, max]: [[f64; 2]; 2]) -> ([i32; 2], [i32; 2], f32) {
-    let span = (max[0] - min[0]).max(max[1] - min[1]);
-    let spacing = 0.5_f32.max((span / 1024.0) as f32);
-    let start = min.map(|x| (x / f64::from(spacing)).floor() as i32);
-    let end = max.map(|x| (x / f64::from(spacing)).ceil() as i32);
-    (start, end, spacing)
 }
 
 #[expect(
@@ -2528,10 +2383,4 @@ fn surface_mesh(
     }
     geometry.join_indices();
     geometry
-}
-
-// Water receivers share the view at 0, pass inputs at 1 and the bound
-// atmosphere products at 2.
-pub(super) fn receiver_environment(environment: &EnvironmentProducts) -> String {
-    environment.shader_source_in(2)
 }

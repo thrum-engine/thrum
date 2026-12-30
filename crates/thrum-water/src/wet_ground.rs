@@ -4,20 +4,21 @@
 use thrum_render::wetness::WetnessProvider;
 use thrum_water_model::{CanopyGrid, Map, NO_HOLLOW};
 
+mod atlas;
+use crate::map_gpu::BODY_LIMIT;
+use atlas::{
+    ADMISSION_ROW, CLASS_TEXELS, HEADER, HOLLOW_START, MAX_CLASSES, ROW_WIDTH, append_canopy,
+};
+use thrum_rain_model::RainTiles;
+use thrum_sea_model::Spectrum;
 mod mirror;
 mod moving;
 pub use moving::MovingWetness;
 mod shore;
 mod spatial;
-pub(super) use mirror::{FilmIndex, MirrorFilm};
+pub(super) use mirror::{MirrorFilm, index::FilmIndex};
 use shore::ShoreLayout;
-
-const ROW_WIDTH: u32 = 256;
-const MAX_CLASSES: usize = 8;
-const HEADER: usize = 7;
-const CLASS_TEXELS: usize = 4;
-const HOLLOW_START: usize = HEADER + MAX_CLASSES * CLASS_TEXELS;
-const ADMISSION_ROW: usize = HEADER + 3;
+pub use spatial::{GroundCell, HollowsGround};
 
 /// A water pass already has the bed reach test from the level map.
 /// Rain also supplies canopy columns for the rings.
@@ -99,32 +100,6 @@ pub struct HollowWetness {
     pub held_fill: f32,
 }
 
-/// One cell of the prepared hollows ground.
-#[derive(Clone, Copy, Debug)]
-pub struct GroundCell {
-    /// Metres of the bed in world coordinates.
-    pub bed: f32,
-    /// Hollow label or `NO_HOLLOW` if the cell holds no puddle.
-    pub hollow: u32,
-    /// Lowest bed height in this cell's hollow.
-    pub pit: f32,
-    /// Class table index.
-    pub class: u8,
-}
-
-/// Prepared lattice of the ground receiving rain film.
-#[derive(Clone, Debug)]
-pub struct HollowsGround {
-    /// X and Z of the lattice's lower corner.
-    pub origin: [f32; 2],
-    /// Cell spacing in metres.
-    pub spacing: f32,
-    /// Width and height in cells.
-    pub size: [u32; 2],
-    /// Ground cells in row order.
-    pub cells: Vec<GroundCell>,
-}
-
 /// Extent and state of a shore, with the same wave support as its water body.
 #[derive(Clone, Copy, Debug)]
 pub struct ShoreWetness {
@@ -150,7 +125,6 @@ pub struct WetGround {
     hollow_pits: Vec<f32>,
     datum: f32,
     shore_layout: Option<ShoreLayout>,
-    shore_revision: Option<u64>,
     spatial: Option<spatial::Layout>,
 }
 
@@ -202,7 +176,7 @@ impl WetGround {
         hollow_count: usize,
         shore: Option<(&Map, [f32; 4])>,
         datum: f32,
-        tiles: Option<&thrum_rain_model::RainTiles>,
+        tiles: Option<&RainTiles>,
     ) -> Option<Self> {
         let row_width = if canopy
             .as_ref()
@@ -220,10 +194,8 @@ impl WetGround {
         {
             return None;
         }
-        let shore_layout = shore.map(|(map, wave_heights)| ShoreLayout {
-            dynamic: HOLLOW_START + hollow_count,
-            cells: map.bed().heights().len(),
-            wave_heights,
+        let shore_layout = shore.map(|(map, wave_heights)| {
+            ShoreLayout::new(HOLLOW_START + hollow_count, map, wave_heights)
         });
         let rows_end = HOLLOW_START
             + hollow_count
@@ -253,7 +225,7 @@ impl WetGround {
             ];
             rows[5] = [
                 size[1] as f32,
-                layout.dynamic as f32,
+                layout.dynamic() as f32,
                 rows.len() as f32,
                 2.0,
             ];
@@ -328,7 +300,6 @@ impl WetGround {
             hollow_pits,
             datum,
             shore_layout,
-            shore_revision: None,
             spatial,
         };
         let dry = vec![[[0.0; 2]; 3]; classes.len()];
@@ -429,6 +400,74 @@ impl WetGround {
     }
 }
 
+impl WetGround {
+    /// Prepare a ground field from the sea and basins of the supplied water map.
+    /// The field borrows their still levels, connectivity and wave heights.
+    ///
+    /// Returns none if the map has a chart, flow bands, or more bodies than the
+    /// renderer admits. Hollows, if present, belong to the rain ground lattice.
+    #[must_use]
+    pub fn new_mapped_shore(map: &Map, spectrum: &Spectrum, class: GroundClass) -> Option<Self> {
+        if !shore::supports_shore_map(map) {
+            return None;
+        }
+        let mut wet = Self::prepare(
+            None,
+            None,
+            &[class],
+            0,
+            Some((map, crate::records::layer_heights(spectrum))),
+            0.0,
+            None,
+        )?;
+        wet.publish_mapped_shore(map, &[0.0; BODY_LIMIT], class)
+            .then_some(wet)
+    }
+
+    /// Publish one tick of shore levels, wave support and each body's damp band
+    /// from the same map used at preparation. Margins use the map's body order.
+    /// Returns false if the prepared field, map layout or band count is incompatible.
+    pub fn publish_mapped_shore(&mut self, map: &Map, margins: &[f64], class: GroundClass) -> bool {
+        let Some(layout) = &mut self.shore_layout else {
+            return false;
+        };
+        layout.write(&mut self.rows, map, margins) && self.publish(&[class], &[[[0.0; 2]; 3]], &[])
+    }
+
+    /// Prepare a spatial projection of the exact terrain and face stores.
+    /// Appearance classes use the terrain's indices. Class zero coats props.
+    /// Returns none for inconsistent data or unaddressable geometry.
+    #[must_use]
+    pub fn new_spatial(tiles: &RainTiles, classes: &[GroundClass]) -> Option<Self> {
+        if tiles.terrain().classes.len() != classes.len() {
+            return None;
+        }
+        let ground = HollowsGround::from_tiles(tiles)?;
+        Self::prepare(
+            None,
+            Some(ground),
+            classes,
+            tiles.levels().len(),
+            None,
+            0.0,
+            Some(tiles),
+        )
+    }
+
+    /// Publish one committed domain. An unrelated terrain cannot supply
+    /// new rows to a provider whose static faces and cells differ.
+    pub fn publish_spatial(&mut self, tiles: &RainTiles) -> bool {
+        let Some(layout) = &self.spatial else {
+            return false;
+        };
+        let Some(active) = layout.write(&mut self.rows, &self.hollow_pits, self.class_count, tiles)
+        else {
+            return false;
+        };
+        self.provider.publish_state(&self.rows, active)
+    }
+}
+
 fn append_relief(tile: ReliefTile, base: usize, atlas: &mut Vec<[f32; 4]>) -> Option<u32> {
     let [width, height] = tile.size.map(|v| v as usize);
     if width == 0
@@ -472,87 +511,6 @@ pub(super) fn film_bounds(
             [x + spacing * width, high + tolerance, z + spacing * height],
         )
     })
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "prepared canopy fields in GPU units"
-)]
-fn append_canopy(
-    canopy: CanopyGrid,
-    rows: &mut [[f32; 4]],
-    atlas: &mut Vec<[f32; 4]>,
-) -> Option<()> {
-    let [width, height] = canopy.size;
-    let sparse = !canopy.sparse_cells.is_empty();
-    let half_width = canopy.material_half_width;
-    if (!sparse && canopy.columns.len() != width.checked_mul(height)?)
-        || !canopy.cell.is_finite()
-        || canopy.cell <= 0.0
-        || !canopy.edge_width.is_finite()
-        || !canopy.origin.iter().all(|x| x.is_finite())
-        || canopy.edge_width < 0.0
-        || !half_width.is_finite()
-        || half_width < 0.0
-        || (!sparse && half_width > 0.0 && width > 0 && height > 0)
-    {
-        return None;
-    }
-    let mut lower = [width, height];
-    let mut upper = [0; 2];
-    let mut ceiling = f64::NEG_INFINITY;
-    for (index, &[[a, b], [c, d]]) in canopy.columns.iter().enumerate() {
-        if b < 1.0 || d < 1.0 {
-            let [x, z] = if sparse {
-                canopy.sparse_cells.get(index)?.map(|value| value as usize)
-            } else {
-                [index % width, index / width]
-            };
-            lower = [lower[0].min(x), lower[1].min(z)];
-            upper = [upper[0].max(x + 1), upper[1].max(z + 1)];
-            if b < 1.0 {
-                ceiling = ceiling.max(a);
-            }
-            if d < 1.0 {
-                ceiling = ceiling.max(c);
-            }
-        }
-    }
-    if ceiling == f64::NEG_INFINITY {
-        return Some(());
-    }
-    let (origin, offset) = crate::canopy::origin_parts(&canopy);
-    if sparse {
-        let columns = crate::canopy::SparseColumns::pack(&canopy)?;
-        atlas.push([columns.code as f32, offset[0], offset[1], half_width]);
-        atlas.extend(columns.texels);
-    } else {
-        atlas.extend(canopy.columns.into_iter().map(crate::canopy::layers));
-    }
-    rows[0] = [
-        crate::canopy::ceiling(ceiling + f64::from(half_width)),
-        width as f32,
-        if sparse {
-            -(height as f32)
-        } else {
-            height as f32
-        },
-        rows.len() as f32,
-    ];
-    rows[1] = [
-        origin[0],
-        origin[1],
-        canopy.cell as f32,
-        canopy.edge_width as f32,
-    ];
-    let half = 0.5 * canopy.edge_width / canopy.cell;
-    rows[6] = [
-        (lower[0] as f64 - half) as f32,
-        (lower[1] as f64 - half) as f32,
-        (upper[0] as f64 + half) as f32,
-        (upper[1] as f64 + half) as f32,
-    ];
-    Some(())
 }
 
 #[cfg(test)]

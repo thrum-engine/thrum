@@ -38,11 +38,12 @@ water lost because every boundary between two of them was a visible seam and a s
 - `Map` lives in `thrum-water-model/src/map.rs`. `BodyKind` in `map/body.rs` distinguishes four kinds.
   A `Sea` is open water, a `Basin` a lake or pool found from a seed point, a `Chart` a river reach with its own level
   and current, and `Hollows` a collection of puddles.
-- `Water` and `Profile` (`lib.rs`): the contribution and what it is prepared to do. `Water::mapped` takes a map of any
-  bodies, and `Water::new` a single sea.
-- `QueryMailbox`, `BodyQuery` and `BodyAnswers` (`query.rs`): a body's sample points in, and heights, slopes, velocities and
-  depths back.
-- `BodyPressure`, `Waterplane` and `Impulse` (`interaction.rs`): the forces bodies put on the water.
+- `Water` in `lib.rs` is the render contribution. `Profile` in `profile.rs` describes what it can prepare.
+  `Water::mapped` takes a map of any bodies, and `Water::new` a single sea.
+- `QueryMailbox` in `query.rs` receives sample points and returns heights, slopes, velocities and depths.
+  `query/points.rs` defines the `BodyQuery` and `BodyAnswers` it exchanges.
+- `BodyPressure` and `Waterplane` in `interaction.rs` describe the forces bodies put on the water.
+  `Impulse` comes from `thrum-water-model/src/fall.rs`.
 - `Hull`, `Propeller` and `Waterline` (`foam.rs`): the hull work that makes foam and spray.
 - `LiveForcing` (`live_waves.rs`): wind and swell that change while the game runs.
 
@@ -56,7 +57,7 @@ its own tick stage (`encode_tick` in `lib.rs`), so it runs whether or not a view
 1. `encode_effect` evaluates the ambient waves, steps any new ticks of interaction and foam, and fills the surf cache, rain
    field and caustics.
 2. The scene draws its opaque objects, and up to two mirror views of the scenery.
-3. The graph in `prepare.rs` filters the mirrors, draws the falls, gathers the scene behind the water, builds the lens cut,
+3. The graph in `prepare.rs` and `prepare/passes.rs` filters the mirrors, draws the falls, gathers the scene behind the water, builds the lens cut,
    and draws the shore film, shafts, underwater medium, surface and spray.
 
 **Who owns each kind of state:**
@@ -735,10 +736,11 @@ caustics or the Sun-path provider they are silently left out (`prepare.rs`).
 **Physical settings are never quality settings.** The map, waves, interaction, surf and what a query returns are the same at
 every quality level.
 
-- 16 bodies in a map (`map_gpu.rs`), 16 hulls and 16 impacts for foam (`foam/gpu.rs`), 16 opaque bodies in the optics.
+- 16 bodies in a map (`map_gpu/lattice.rs`), 16 hulls (`foam.rs`), 16 impacts for foam (`foam/gpu/settings.rs`)
+  and 16 opaque bodies in the optics (`optics.rs`).
 - 192 long wave components of at least 20 m, and three shorter 256² bands, repeating every 1,024 seconds
   (`thrum-sea-model`).
-- A query names a tick from 3 before to 2 after the one it is posted on (`query.rs`).
+- A query names a tick from 3 before to 2 after the one it is posted on (`query/points.rs`).
 - Interaction defaults to 16 bodies, 32 impulses and 16 solves a level. The most is 64, 64 and 16.
 - A river solve must reach level changes under 10⁻⁵ m/s and discharge balanced to 0.2 per cent, or it writes nothing
   (`thrum-river-model/src/declare.rs`). Raise `SOLVER_VERSION` in `store.rs` with any change that can move its output, or

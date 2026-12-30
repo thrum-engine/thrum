@@ -4,7 +4,7 @@
 mod background;
 mod drop;
 mod jet;
-use bytemuck::{Pod, Zeroable};
+mod vertex;
 pub use drop::Droplet;
 pub use jet::{FreeJet, JetImpact, JetRelease};
 use thrum_render::{
@@ -15,34 +15,9 @@ use thrum_render::{
     },
     runtime::FrameError,
 };
+pub use vertex::Vertex;
 
 const PASS: &str = "local water";
-/// A point on a liquid boundary in world space.
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-#[repr(C)]
-pub struct Vertex {
-    /// World metres.
-    pub position: [f32; 3],
-    /// Outward unit normal.
-    pub normal: [f32; 3],
-    /// Optical column length in metres at normal incidence.
-    pub thickness: f32,
-    /// Portion of the column occupied by entrained air, from zero to one.
-    pub aeration: f32,
-    /// Zero for a free surface and -1 for a spherical drop. A crown blends
-    /// toward a cylindrical jet at 1. A slot turns from round shoulders
-    /// at 1 to parallel faces at 2.
-    pub curved: f32,
-    /// World displacement since the preceding submitted view, metres.
-    pub displacement: [f32; 3],
-    /// Local material coordinates in metres. On a turbulent jet supply
-    /// azimuth in radians and signed axial distance in inlet radii.
-    pub material: [f32; 2],
-    /// Inlet Weber number at the integral scale and parcel age in eddy
-    /// turnovers. Supply zero for smooth sheets and isolated drops.
-    pub turbulence: [f32; 2],
-}
-
 /// A bounded stream of liquid triangles. Register after the mapped surface for
 /// depth rejection against the outside water and blending over its colour.
 pub struct Liquid<F> {
@@ -311,7 +286,7 @@ where
             ))?;
         let source = format!(
             "{}\n{}\n{}",
-            crate::prepare::receiver_environment(&environment),
+            crate::records::receiver_environment(&environment),
             crate::VIEW_RECORDS,
             background::source(self.live)
         );

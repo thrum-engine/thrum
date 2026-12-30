@@ -1,9 +1,8 @@
 //! Tick state that a re-preparation of presentation keeps, as for a change of quality.
 
-use super::WaterWorldState;
 use crate::{
-    foam::Foam, interaction::Interaction, map_gpu::MapGpu, query::Readback, records::Parameters,
-    surf::SurfGpu,
+    foam::gpu::Foam, interaction::gpu::Interaction, map_gpu::MapGpu, query::gpu::Readback,
+    records::Parameters, surf::SurfGpu,
 };
 use thrum_render::contribution::SceneSurface;
 use thrum_water_model::Map;
@@ -24,21 +23,6 @@ pub(crate) struct Carried {
 impl Carried {
     pub(crate) fn has_query(&self) -> bool {
         self.query.is_some()
-    }
-}
-
-impl WaterWorldState {
-    /// Release presentation and keep the tick's state for the next preparation.
-    pub(crate) fn into_carried(self) -> Carried {
-        Carried {
-            map: self.map,
-            surf: self.surf,
-            ambient: self.ambient,
-            parameters: Some(self.parameters),
-            interaction: self.interaction,
-            query: self.query,
-            foam: self.foam,
-        }
     }
 }
 

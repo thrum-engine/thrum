@@ -497,6 +497,19 @@ pub(super) struct Sample {
     pub(super) witness: ForcingWitness,
 }
 
+impl Sample {
+    pub(super) fn crests(&self, anchor: [f32; 2], seconds: f64) -> crate::crest::Crests {
+        crate::crest::Crests::new(
+            &self.long,
+            self.wind,
+            anchor,
+            seconds,
+            self.rms,
+            self.choppiness,
+        )
+    }
+}
+
 impl LiveWaves {
     pub(super) const fn new(field: Arc<Mutex<Option<LiveForcing>>>) -> Self {
         Self {

@@ -2,10 +2,10 @@
 //! All depths share one storage buffer. The render graph sees its producer
 //! and each layer consumer, including on an off-cadence refresh.
 
-use super::{
+use super::grid::{
     BORDER_CELLS, FORMAT, HALF_RESOLUTION_START, QUARTER_RESOLUTION_START, RUNGS, SIDE, grid_scale,
-    quality,
 };
+use super::quality;
 use thrum_render::{
     binding,
     contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass, SceneSurface},

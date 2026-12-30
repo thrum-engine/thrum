@@ -1,5 +1,5 @@
 //! Select the map and foam sources from immutable surface declarations.
-use crate::{falls, foam::Foam, map_gpu::MapGpu};
+use crate::{falls, foam::gpu::Foam, map_gpu::MapGpu};
 
 #[derive(Clone, Copy)]
 pub(super) struct Sheet {

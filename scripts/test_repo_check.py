@@ -1207,6 +1207,8 @@ async def read(value):
             ("crates/thrum-nav-overlay/src/gpu.rs", "prepared_in_place_gpu::liquid_navigation"),
             ("crates/thrum-render/src/drawn3d/gpu.rs", "prepared_in_place_gpu::liquid_navigation"),
             ("crates/thrum-water/src/liquid/background.rs", "prepared_in_place_gpu::liquid_navigation"),
+            ("crates/thrum-water/src/records.rs", "prepared_in_place_gpu::liquid_navigation"),
+            ("crates/thrum-water/src/prepare/passes.rs", "prepared_in_place_gpu::liquid_navigation"),
             ("crates/thrum-test-support/examples/weigh_shader.rs", "weight::tests::"),
             ("site/shader_weights.mjs", "weight::tests::"),
             ("crates/thrum-shader-check/src/weight.rs", "tests::the_fragment_cost_limit"),

@@ -7,7 +7,7 @@ pub(super) mod labels;
 
 use glam::{DVec2, DVec3};
 
-type Station = [f64; 4];
+use labels::Station;
 
 /// The exit planes follow the motion table in the same texture. This
 /// allows the field cache to share its phase and all existing bindings.

@@ -2,10 +2,11 @@
 //! side advances in water-relative metres at simulation ticks.
 mod response;
 
-use super::{DENSITY, Impulse, Kick, Mailbox};
+use super::grid::DENSITY;
 use crate::foam::Contact;
 use glam::DVec2;
 use std::f64::consts::PI;
+use thrum_water_model::Impulse;
 
 /// A powered hull's two bow quarters. Keep this with the simulated hull.
 pub struct Entry {
@@ -117,9 +118,15 @@ impl Entry {
         self.history.height(point)
     }
 
-    /// Post once per tick with step seconds and the local x/z current in m/s.
-    /// A break in contact drops unspent work. Repeating a tick is harmless.
-    pub fn post(&mut self, to: &Mailbox, tick: u64, dt: f64, contact: Contact, current: [f64; 2]) {
+    pub(super) fn advance(
+        &mut self,
+        tick: u64,
+        dt: f64,
+        contact: Contact,
+        current: [f64; 2],
+        spacing: f32,
+        mut emit: impl FnMut(Impulse, [f32; 2]),
+    ) {
         if self.last == Some(tick) {
             return;
         }
@@ -177,12 +184,8 @@ impl Entry {
                 radius,
                 vertical,
             };
-            self.history
-                .emit(impulse, direction, dt, to.spacing()[super::NEAR]);
-            to.post_kick(Kick {
-                couple: Some(direction.as_vec2().to_array()),
-                ..Kick::impact(impulse, 0.)
-            });
+            self.history.emit(impulse, direction, dt, spacing);
+            emit(impulse, direction.as_vec2().to_array());
             track.energy = 0.;
             track.number += 1;
         }
@@ -194,7 +197,7 @@ mod tests {
     use super::*;
     use crate::{
         foam::{Hull, Propeller, Waterline},
-        interaction::Limits,
+        interaction::{Limits, Mailbox},
     };
 
     fn contact() -> Contact {

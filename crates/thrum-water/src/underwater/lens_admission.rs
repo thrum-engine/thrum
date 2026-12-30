@@ -235,7 +235,7 @@ fn mesh(river: bool) -> RestMesh {
         [-128; 2],
         [128; 2],
         if river { 0.5 } else { 0.25 },
-        crate::prepare::RingHole::default(),
+        crate::prepare::grid::RingHole::default(),
         !river,
         Vertices::Indexed {
             first: 0,

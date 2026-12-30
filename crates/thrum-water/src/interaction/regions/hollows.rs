@@ -1,6 +1,6 @@
 //! Wet connectivity at the authored spacing, shared by the interaction windows.
 
-use super::DRY;
+use super::cell::DRY;
 use std::ops::Range;
 use thrum_water_model::{BodyKind, Hollows, Map, NO_HOLLOW};
 

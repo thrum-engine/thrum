@@ -8,7 +8,7 @@ use thrum_render::{
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
 };
 
-use super::{COUNT, RECORD_BYTES, STATE_BYTES, surface_records};
+use super::records::{COUNT, RECORD_BYTES, STATE_BYTES, surface_records};
 use wgpu::util::DeviceExt;
 
 pub(super) const PASS: &str = "water mirror filter";
@@ -94,7 +94,7 @@ impl Filter {
         let medium = Medium::prepare(surface);
         let air = medium.as_ref().map_or_else(
             || "fn mirror_air(pixel:vec2<f32>, depth:f32, source:vec4<f32>)->vec4<f32>{return source;}".to_owned(),
-            |(light,_)| crate::prepare::receiver_environment(light)
+            |(light,_)| crate::records::receiver_environment(light)
                 + crate::VIEW_RECORDS
                 + include_str!("reflected.wgsl"),
         );

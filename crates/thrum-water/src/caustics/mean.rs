@@ -1,4 +1,4 @@
-use super::{RUNGS, SIDE};
+use super::grid::{RUNGS, SIDE};
 use thrum_render::{
     binding,
     contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass},

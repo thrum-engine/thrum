@@ -1,7 +1,7 @@
 //! Lens coverage and optical-path rejection for the accepted view.
-use super::cut_gpu::{BED_COLUMNS, Buffers, COVER};
+use super::storage::{Buffers, PREFIX_BYTES, Parameters};
 use crate::optics::OpticsBodies;
-use bytemuck::{Pod, Zeroable};
+use bytemuck::Zeroable;
 use thrum_render::{
     binding,
     contribution::{
@@ -34,31 +34,6 @@ impl LensTap {
 
 const COVERAGE: u32 = 37;
 pub(super) const OUTPUT: u32 = 26;
-const HULLS: usize = 16;
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub(crate) struct HullHistory {
-    pub(crate) low: [f32; 4],
-    pub(crate) high: [f32; 4],
-    pub(crate) before_from_world: [[f32; 4]; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Parameters {
-    // The lens image reads the face count and wet flag. The history
-    // comparison reads one wet flag per side from the next two words.
-    cut: [u32; 4],
-    before_projection: [[f32; 4]; 4],
-    before_extent: [u32; 2],
-    extent: [u32; 2],
-    // Current side, current lens admitted, prior lens admitted, history valid.
-    state: [u32; 4],
-    hull_count: [u32; 4],
-    hulls: [HullHistory; HULLS],
-}
-
 #[derive(Clone, Copy)]
 struct Sample {
     projection: [[f32; 4]; 4],
@@ -81,11 +56,6 @@ pub(crate) struct History {
 
 impl History {
     pub(super) const PARAMETERS: u32 = 36;
-    // The portable surface has no free fragment storage slot for displaced
-    // faces. Read the cut header, frame inputs and bed light through the lens
-    // history slot already available to every draw. Faces start after this range.
-    pub(super) const PREFIX_BYTES: u64 =
-        size_of::<Parameters>() as u64 + (BED_COLUMNS * COVER) as u64 * 16;
     pub(crate) fn new(surface: &SceneSurface<'_>, tap: Option<&LensTap>, cut: &Buffers) -> Self {
         Self::target(
             surface.device,
@@ -176,7 +146,7 @@ impl History {
                 Self::PARAMETERS,
                 wgpu::ShaderStages::VERTEX_FRAGMENT,
                 true,
-                Self::PREFIX_BYTES,
+                PREFIX_BYTES,
             ),
             binding::texture(
                 COVERAGE,
@@ -194,7 +164,7 @@ impl History {
                 resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                     buffer: &self.buffer,
                     offset: 0,
-                    size: wgpu::BufferSize::new(Self::PREFIX_BYTES),
+                    size: wgpu::BufferSize::new(PREFIX_BYTES),
                 }),
             },
             wgpu::BindGroupEntry {

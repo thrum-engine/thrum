@@ -1,6 +1,6 @@
 //! Transported whitewater. The scene supplies the wind and hull work; the
 //! water map and wave field supply the other births and the transport support.
-mod gpu;
+pub(crate) mod gpu;
 #[cfg(test)]
 mod swash_tests;
 
@@ -9,9 +9,9 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-pub(crate) use gpu::{Foam, ImpactSpray};
+const HULL_LIMIT: usize = 16;
 /// Active foam cells along each axis of a level at the full foam level size.
-pub(crate) const LEVEL_SIDE: u32 = gpu::SIDE;
+pub(crate) const LEVEL_SIDE: u32 = 256;
 
 #[derive(Clone, Copy)]
 pub(super) struct Budget {
@@ -36,11 +36,11 @@ pub(super) fn quality() -> thrum_render::contribution::QualitySettings {
         QualityKnob {
             name: "water.foam_level_size".into(),
             effect: "Active foam cells along each axis of both levels",
-            value: gpu::SIDE,
-            range: 128..=gpu::SIDE,
+            value: LEVEL_SIDE,
+            range: 128..=LEVEL_SIDE,
             invalidation: QualityInvalidation::EffectHistory,
             // At 128 cells the fine level ends 16 m away, and the coarse one shows straight edges.
-            governor_steps: Some([gpu::SIDE, 192, 192]),
+            governor_steps: Some([LEVEL_SIDE, 192, 192]),
         },
         QualityKnob {
             name: "water.foam_cadence".into(),
@@ -235,7 +235,7 @@ impl Input {
                         && body.drag_power.is_finite()
                         && body.drag_power >= 0.0
                 })
-                .take(gpu::HULL_LIMIT)
+                .take(HULL_LIMIT)
                 .map(|contact| Contact {
                     propeller: contact.propeller.filter(|p| {
                         let [x, z] = p.thrust;

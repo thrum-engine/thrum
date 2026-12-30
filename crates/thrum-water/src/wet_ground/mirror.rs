@@ -1,8 +1,7 @@
-use super::{ADMISSION_ROW, CLASS_TEXELS, HEADER, HOLLOW_START};
+use super::atlas::{ADMISSION_ROW, CLASS_TEXELS, HEADER, HOLLOW_START};
 use glam::{DVec3, Vec2, Vec3};
 
-mod index;
-pub(crate) use index::FilmIndex;
+pub(super) mod index;
 
 /// The ground admitted to mirror ranking, from the film's submitted field.
 #[derive(Clone, Copy)]

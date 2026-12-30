@@ -120,7 +120,7 @@ fn every_owned_hit_keeps_both_triangles_at_all_gauges() {
                 [[-4; 2], [100; 2]],
                 0.5,
                 1.,
-                crate::prepare::RingHole::default(),
+                crate::prepare::grid::RingHole::default(),
                 diagonal,
                 0.0,
             );
@@ -182,7 +182,7 @@ fn uncertain_reach_and_joins_keep_the_rectangle() {
             [[0; 2], [96; 2]],
             0.5,
             1.,
-            crate::prepare::RingHole::default(),
+            crate::prepare::grid::RingHole::default(),
             false,
             0.0,
         );

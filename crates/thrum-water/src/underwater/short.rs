@@ -281,9 +281,14 @@ struct Mode {
     coefficient: [f64; 2],
 }
 
+pub(crate) fn cascade_geometry_weight(length: f64, spacing: f64) -> f64 {
+    let ratio = ((spacing * 128.0 / length - 1.0) / 3.0).clamp(0.0, 1.0);
+    1.0 - ratio * ratio * (3.0 - 2.0 * ratio)
+}
+
 impl ShortBand {
     pub(super) fn geometry_weight(&self, spacing: f64) -> f64 {
-        super::cascade_geometry_weight(self.length, spacing)
+        cascade_geometry_weight(self.length, spacing)
     }
 
     pub(super) fn new(cascade: &Cascade) -> Self {
@@ -484,7 +489,7 @@ fn tap_coefficients(modes: &[Mode], count: usize, key: [usize; 2]) -> Box<[[f64;
 
 /// Disjoint from a finite, independent surface after raster rounding.
 pub(super) fn disjoint(bounds: [[f64; 2]; 2], centre: [f64; 2], radius: [f64; 2]) -> bool {
-    let (a, b, spacing) = crate::prepare::inland_grid(bounds);
+    let (a, b, spacing) = crate::prepare::grid::inland_grid(bounds);
     (0..2).any(|axis| {
         let lo = f64::from(a[axis] as f32 * spacing);
         let hi = f64::from(b[axis] as f32 * spacing);

@@ -107,36 +107,6 @@ impl Crests {
         }
     }
 
-    pub(super) fn from_live(
-        sample: &crate::live_waves::Sample,
-        anchor: [f32; 2],
-        seconds: f64,
-    ) -> Self {
-        Self::new(
-            &sample.long,
-            sample.wind,
-            anchor,
-            seconds,
-            sample.rms,
-            sample.choppiness,
-        )
-    }
-
-    pub(super) fn clear_hulls(
-        &mut self,
-        time: thrum_render::contribution::EffectTime,
-        interaction: Option<&crate::interaction::Mailbox>,
-        query: Option<&crate::query::QueryMailbox>,
-    ) {
-        if self.active() {
-            if let Some(mailbox) = interaction {
-                mailbox.clear_crests(time.tick, self);
-            } else if let Some(mailbox) = query {
-                mailbox.clear_crests(time, self);
-            }
-        }
-    }
-
     /// Keep a packed list of the sixteen nearest discs. Both pressure
     /// loads and passive buoyancy samples use this small shader record.
     pub(super) fn keep_clear(&mut self, place: [f32; 2], radius: f32) {

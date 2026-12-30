@@ -111,8 +111,8 @@ impl Shafts {
         let mut entries: Vec<_> = water_layout
             .iter()
             .filter(|entry| {
-                crate::underwater::cut_gpu::vertex_field(entry)
-                    || entry.binding == crate::underwater::cut_gpu::OUTPUT
+                crate::underwater::storage::vertex_field(entry)
+                    || entry.binding == crate::underwater::storage::OUTPUT
             })
             .map(|entry| wgpu::BindGroupLayoutEntry {
                 visibility: stage,

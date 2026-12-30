@@ -1,7 +1,135 @@
 //! Build and upload the indexed surface mesh and its reduced rings.
-use super::{Geometry, OffshoreRing, RingHole, WaterDraw};
+use super::{
+    grid::{self, RingHole},
+    hollow_tiles,
+};
 use std::ops::Range;
 use wgpu::util::DeviceExt;
+
+pub(crate) struct WaterDraw {
+    pub(super) slot: u32,
+    pub(super) spans: [Vec<Span>; 2],
+    pub(super) indices: Range<u32>,
+    pub(super) reduced_indices: Option<Range<u32>>,
+    pub(crate) river: bool,
+    pub(crate) is_river_body: bool,
+    pub(super) lens_reach: f32,
+    pub(super) offshore: Option<OffshoreRing>,
+}
+
+pub(super) struct OffshoreRing {
+    pub(super) radius: f32,
+    pub(super) levels: [f32; 2],
+    pub(super) bed: [[f32; 2]; 2],
+}
+
+impl WaterDraw {
+    pub(crate) fn indices(&self, reduced: bool) -> Range<u32> {
+        if reduced && let Some(indices) = &self.reduced_indices {
+            return indices.clone();
+        }
+        self.indices.clone()
+    }
+
+    pub(crate) fn visible(
+        &self,
+        frame: &thrum_render::contribution::ContributionFrame,
+        waves: [f32; 2],
+    ) -> bool {
+        let Some(sea) = &self.offshore else {
+            return true;
+        };
+        let [x, _, z] = frame.camera;
+        let centre = [x.floor(), z.floor()];
+        // Every node in the ring must be outside the prepared bed. On
+        // the bed, the surf sheet has additional displacement and swash.
+        if !(0..2).any(|axis| {
+            centre[axis] + sea.radius < sea.bed[0][axis]
+                || centre[axis] - sea.radius > sea.bed[1][axis]
+        }) {
+            return true;
+        }
+        let radius = sea.radius + waves[0];
+        let lo = glam::Vec3::new(
+            centre[0] - radius,
+            sea.levels[0] - waves[1],
+            centre[1] - radius,
+        );
+        let hi = glam::Vec3::new(
+            centre[0] + radius,
+            sea.levels[1] + waves[1],
+            centre[1] + radius,
+        );
+        let matrix = glam::Mat4::from_cols_array_2d(&frame.view_proj);
+        let [x, y, _, w] = std::array::from_fn(|row| matrix.row(row));
+        // The horizon shader clamps z. Reject only outside the raster's
+        // horizontal and vertical planes, using the frame's jittered view.
+        ![w + x, w - x, w + y, w - y].iter().any(|plane| {
+            let axis = plane.truncate();
+            let high = (lo * axis).max(hi * axis).element_sum();
+            let guard = 16.0
+                * f32::EPSILON
+                * (lo.abs().max(hi.abs()).dot(axis.abs()) + plane.w.abs() + 1.0);
+            high + plane.w < -guard
+        })
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Geometry {
+    // Offset from the snapped eye, in cells of the quarter-metre grid.
+    pub(super) plunge_centre: [i32; 2],
+    pub(super) vertices: Vec<[f32; 4]>,
+    pub(super) indices: Vec<u32>,
+    pub(super) reduced_indices: Vec<u32>,
+    pub(super) bodies: Vec<(String, u32)>,
+    pub(super) draws: Vec<WaterDraw>,
+    pub(super) hollow_tiles: Vec<hollow_tiles::Rectangle>,
+    pub(super) rest_mesh: Option<crate::underwater::RestMesh>,
+}
+
+pub(super) const CHUNK: usize = 8 * 8 * 6;
+
+pub(super) struct Span {
+    pub(super) min: [f32; 2],
+    pub(super) max: [f32; 2],
+}
+
+impl Geometry {
+    pub(super) fn prepare_spans(&mut self) {
+        for draw in &mut self.draws {
+            for (spans, range) in draw
+                .spans
+                .iter_mut()
+                .zip([Some(&draw.indices), draw.reduced_indices.as_ref()])
+            {
+                let Some(range) = range else {
+                    continue;
+                };
+                let indices = &self.indices[range.start as usize..range.end as usize];
+                spans.extend(indices.chunks(CHUNK).map(|indices| {
+                    let mut min = [f32::INFINITY; 2];
+                    let mut max = [f32::NEG_INFINITY; 2];
+                    for &index in indices {
+                        let v = self.vertices[index as usize];
+                        // On the last ring the vertex shader projects the
+                        // horizon a hundred times farther than its rest edge.
+                        let scale = if draw.slot == 0 && v[0].abs().max(v[1].abs()) >= 524_288.0 {
+                            100.0
+                        } else {
+                            1.0
+                        };
+                        for i in 0..2 {
+                            min[i] = min[i].min(v[i] * scale);
+                            max[i] = max[i].max(v[i] * scale);
+                        }
+                    }
+                    Span { min, max }
+                }));
+            }
+        }
+    }
+}
 
 // An overhead sheet came from offshore. Centre the two small rest grids
 // halfway to the furthest throw, relative to the middle of the eye's
@@ -12,7 +140,7 @@ use wgpu::util::DeviceExt;
     reason = "rounded and bounded quarter-metre cells"
 )]
 pub(super) fn plunge_centre(reach: f64, axis: [f64; 2]) -> [i32; 2] {
-    let radius = f64::from(super::PLUNGE_RING_HALF_WIDTH) * 0.125;
+    let radius = f64::from(grid::PLUNGE_RING_HALF_WIDTH) * 0.125;
     let offset = (0.5 * reach).min(radius - 1.0);
     axis.map(|d| (4.0 * (0.5 - offset * d)).round() as i32)
 }
@@ -67,7 +195,7 @@ impl Geometry {
                 base,
                 surf,
             };
-            let edge = super::REDUCED_SURF_HALF_WIDTH;
+            let edge = grid::REDUCED_SURF_HALF_WIDTH;
             let (limit, inner) = if level == 1 {
                 (edge, inner_half_width)
             } else {
@@ -217,7 +345,7 @@ impl Geometry {
         surf: bool,
         focus: Option<[f64; 2]>,
     ) -> f32 {
-        let (start, end, spacing) = super::inland_grid([min, max]);
+        let (start, end, spacing) = grid::inland_grid([min, max]);
         let lens_reach = extra as f32 * spacing;
         let grid = [
             start.map(|n| n.saturating_sub(extra)),
@@ -382,7 +510,7 @@ impl TileGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::prepare::{
+    use crate::prepare::grid::{
         PLUNGE_RING_HALF_WIDTH, REDUCED_SURF_HALF_WIDTH, SURF_FINE_RING_HALF_WIDTH,
         SURF_HALF_METRE_RING_HALF_WIDTH, SURF_METRE_RING_HALF_WIDTH,
     };

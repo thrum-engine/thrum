@@ -1,17 +1,15 @@
 use std::sync::Arc;
 
 use thrum_render::contribution::{QualityInvalidation, QualityKnob, QualitySettings};
-use thrum_water_model::{
-    Below, FallSamples, FallSegment, Map, PathPoint, Plunge, PlungeProfile, SheetProfile,
-};
+use thrum_water_model::{Below, FallSamples, Map, PlungeProfile, SheetProfile};
 
-mod plunge;
+pub(crate) mod plunge;
 mod release;
 mod rocks;
 mod runoff;
-mod sheet;
-pub(crate) use plunge::{Plunges, Source};
-pub(super) use sheet::{Sheet, declaration};
+mod segment;
+pub(crate) mod sheet;
+use segment::Segment;
 
 pub(super) const SPACING: &str = "river.fall_path_spacing";
 
@@ -49,6 +47,18 @@ pub(super) struct Falls {
 }
 
 impl Falls {
+    pub(super) fn set_obstacles(
+        &mut self,
+        triangles: impl IntoIterator<Item = [[f32; 3]; 3]>,
+    ) -> Result<FallContacts, crate::WaterError> {
+        let rocks = rocks::Rocks::new(triangles)?;
+        self.rocks = (!rocks.is_empty()).then(|| Arc::new(rocks));
+        Ok(FallContacts {
+            rocks: self.rocks.clone(),
+            records: Arc::clone(&self.records),
+            sheet: self.profile.sheet,
+        })
+    }
     // Interpolated maps can share a revision within one tick even when
     // receiving stages and launch conditions differ.
     fn levels<'a>(&'a self, map: &'a Map) -> impl Iterator<Item = u64> + 'a {
@@ -106,104 +116,6 @@ impl Falls {
             }])
             .expect("fall path spacing"),
         }
-    }
-}
-
-pub(super) struct Segment {
-    pub data: FallSegment,
-    pub plunge: Option<Plunge>,
-    pub bottom: PathPoint,
-    pub tongue: Option<PathPoint>,
-    bends: Option<Box<sheet::Bends>>,
-}
-
-impl Segment {
-    pub(super) fn new(
-        data: FallSegment,
-        above: &str,
-        map: &Map,
-        profile: SheetProfile,
-    ) -> Option<Self> {
-        let plunge = data.plunge(&profile, |place| {
-            let water = map.sample(place)?;
-            let body = map.body(water.body)?;
-            (water.depth > 0.0 && body.name != above).then_some(water.row.level)
-        });
-        let bottom = plunge.map_or_else(
-            || *data.path.last().expect("stored fall path"),
-            |impact| {
-                let k = data
-                    .path
-                    .partition_point(|point| point.distance < impact.distance)
-                    .clamp(1, data.path.len() - 1);
-                let [a, b] = [data.path[k - 1], data.path[k]];
-                let fraction = (impact.distance - a.distance) / (b.distance - a.distance).max(1e-9);
-                PathPoint {
-                    place: impact.place,
-                    height: (b.height - a.height).mul_add(fraction, a.height),
-                    time: impact.time,
-                    distance: impact.distance,
-                }
-            },
-        );
-        let lip = data.path[0];
-        let path_direction = data.path.iter().skip(1).find_map(|point| {
-            (glam::DVec2::from_array(point.place) - glam::DVec2::from_array(lip.place))
-                .try_normalize()
-        });
-        let tongue = path_direction.and_then(|direction| {
-            let cell = map.bed().lattice().1;
-            [0.20, 0.45, 0.70, 1.0, 1.35]
-                .into_iter()
-                .find_map(|offset| {
-                    let distance = cell * offset;
-                    let place =
-                        (glam::DVec2::from_array(lip.place) - direction * distance).to_array();
-                    let water = map.sample(place)?;
-                    (water.depth > 0.0 && map.body(water.body)?.name == above).then_some(
-                        PathPoint {
-                            place,
-                            height: water.row.level - 0.005,
-                            time: -distance / data.launch_speed.max(0.02),
-                            distance: -distance,
-                        },
-                    )
-                })
-        });
-        (data.discharge > 0.0 && bottom.distance > 0.0).then_some(Self {
-            data,
-            plunge,
-            bottom,
-            tongue,
-            bends: None,
-        })
-    }
-}
-
-impl crate::Water {
-    /// Set solid surfaces on the way from a waterfall lip to the pool.
-    /// The triangles are in world metres and may use either winding.
-    /// Supply the static contact geometry after enabling the falls and
-    /// before preparing the water. An empty set restores free flight.
-    /// Keep the returned survey to wet the same surfaces on fixed ticks.
-    ///
-    /// # Errors
-    /// Requires unprepared falls and finite triangle coordinates.
-    pub fn set_fall_obstacles(
-        &mut self,
-        triangles: impl IntoIterator<Item = [[f32; 3]; 3]>,
-    ) -> Result<FallContacts, crate::WaterError> {
-        if self.prepared.is_some() {
-            return Err(crate::WaterError::InvalidFalls);
-        }
-        let falls = self.falls.as_mut().ok_or(crate::WaterError::InvalidFalls)?;
-        let rocks = rocks::Rocks::new(triangles)?;
-        falls.rocks = (!rocks.is_empty()).then(|| Arc::new(rocks));
-        Ok(FallContacts {
-            rocks: falls.rocks.clone(),
-            records: Arc::clone(&falls.records),
-            sheet: falls.profile.sheet,
-        })
     }
 }
 
@@ -274,7 +186,7 @@ fn paths<'a>(
                 .filter_map(|data| Segment::new(data, &fall.above, map, profile))
                 .collect();
             if let Some(rocks) = rocks {
-                sheet::route(&mut segments, rocks, profile);
+                sheet::contact::route(&mut segments, rocks, profile);
             }
             segments
         })

@@ -2,7 +2,7 @@ use super::{Foam, Settings};
 use thrum_test_support::{record, records};
 
 // A hull is a nested record, so the reflection compares its size and holds no scalar kind for it.
-impl records::Kind for super::HullRecord {
+impl records::Kind for super::settings::HullRecord {
     const KIND: Option<records::RecordScalar> = None;
 }
 

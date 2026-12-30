@@ -1,6 +1,6 @@
 //! Rest-lattice bounds shared by admission and the surface mesh.
 
-use crate::prepare::RingHole;
+use crate::prepare::grid::RingHole;
 
 #[derive(Clone, Copy)]
 struct Grid {
@@ -83,7 +83,7 @@ impl RestMesh {
     /// The small and full mesh use the same vertex allocation. Clip cell
     /// ownership at the active seam, retaining the original row stride.
     pub(crate) fn set_surf_density(&mut self, reduced: bool) {
-        use crate::prepare::{REDUCED_SURF_HALF_WIDTH, SURF_HALF_METRE_RING_HALF_WIDTH};
+        use crate::prepare::grid::{REDUCED_SURF_HALF_WIDTH, SURF_HALF_METRE_RING_HALF_WIDTH};
         let edge = if reduced {
             REDUCED_SURF_HALF_WIDTH
         } else {
@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn lens_cells_change_ring_with_the_raster_and_keep_the_row_stride() {
-        use crate::prepare::{
+        use crate::prepare::grid::{
             REDUCED_SURF_HALF_WIDTH, SURF_HALF_METRE_RING_HALF_WIDTH, SURF_METRE_RING_HALF_WIDTH,
         };
         let half = SURF_HALF_METRE_RING_HALF_WIDTH;

@@ -2,11 +2,10 @@ use super::super::{
     rocks::Rocks,
     runoff::{Knot, Runoff},
 };
-use super::{COLUMNS, ROWS, Segment, Vertex, curtain, strip};
+use super::section::{ROWS, Vertex, curtain, section_vertex, strip};
+use crate::falls::segment::{COLUMNS, Segment};
 use glam::Vec3;
-use thrum_water_model::{Plunge, SheetProfile};
-
-pub(in crate::falls) type Bends = [Option<Runoff>; COLUMNS + 1];
+use thrum_water_model::SheetProfile;
 
 impl Vertex {
     pub(super) fn knot(self, fraction: f32) -> Knot {
@@ -126,7 +125,7 @@ pub(super) fn split(a: Vertex, b: Vertex) -> Option<[Vertex; 2]> {
         return None;
     }
     let separate = (strain * 1.57).min(1.0);
-    let middle = super::section_vertex([a, a, b], 0.75);
+    let middle = section_vertex([a, a, b], 0.75);
     let bank = |mut v: Vertex, sign: f32| {
         let velocity = Vec3::from_slice(&v.velocity_along).normalize_or_zero();
         let lateral = (across - velocity * across.dot(velocity)).normalize_or(across);
@@ -136,7 +135,7 @@ pub(super) fn split(a: Vertex, b: Vertex) -> Option<[Vertex; 2]> {
         v.world_time[..3].copy_from_slice(&p.to_array());
         v.velocity_along[3] += sign * 0.5 * step;
         v.edge_receiver[0] = 1.0;
-        super::section_vertex([middle, middle, v], 0.5 + 0.5 * separate)
+        section_vertex([middle, middle, v], 0.5 + 0.5 * separate)
     };
     Some([bank(a, 1.0), bank(b, -1.0)])
 }
@@ -151,55 +150,6 @@ impl Segment {
             }
         }
         row
-    }
-
-    // Integrate momentum and head over part of the measured lip. End
-    // columns have half weight so adjacent pieces share a column exactly.
-    // A trapped column delivers neither momentum nor work to the pool.
-    #[expect(clippy::cast_precision_loss, reason = "bounded column count")]
-    pub(in crate::falls) fn arrival(&self, piece: usize, pieces: usize) -> Option<Plunge> {
-        let mut result = self.plunge?;
-        let span = COLUMNS / pieces;
-        let start = span * piece;
-        let end = start + span;
-        let [a, b] = self.data.lip.map(glam::DVec2::from_array);
-        let straight =
-            |part: f64| (glam::DVec2::from_array(result.place) + (b - a) * (part - 0.5)).to_array();
-        let Some(paths) = self.bends.as_deref() else {
-            result.place = straight((piece as f64 + 0.5) / pieces as f64);
-            return Some(result);
-        };
-        let mut flow = 0.0;
-        let mut centre = glam::DVec2::ZERO;
-        let mut time = 0.0;
-        let mut vertical = 0.0;
-        let mut head = 0.0;
-        for (i, path) in paths[start..=end].iter().enumerate() {
-            let f = (start + i) as f64 / COLUMNS as f64;
-            let weight = if i == 0 || i == span { 0.5 } else { 1.0 };
-            let mut foot = result;
-            if let Some(path) = path {
-                let Some(hit) = path.arrival(foot) else {
-                    continue;
-                };
-                foot = hit;
-            } else {
-                foot.place = straight(f);
-            }
-            centre += glam::DVec2::from_array(foot.place) * weight;
-            time += foot.time * weight;
-            vertical += foot.normal_speed * weight;
-            head += foot.drop * weight;
-            flow += weight;
-        }
-        if flow == 0.0 {
-            return None;
-        }
-        result.place = (centre / flow).to_array();
-        result.time = time / flow;
-        result.normal_speed = vertical / span as f64;
-        result.drop = head / span as f64;
-        Some(result)
     }
 }
 

@@ -1,10 +1,12 @@
 //! Recompose an in-flight answer if its predicted water map changed.
-use super::super::{BodyAnswers, QueryAnswer, seconds_between};
+use super::super::points::{BodyAnswers, QueryAnswer, seconds_between};
 use crate::live_waves::ResolvedForcing;
 use bytemuck::{Pod, Zeroable};
 use std::{collections::BTreeMap, time::Duration};
 use thrum_sea_model::{LongWaves, Sample};
 use thrum_water_model::{Map, Surface};
+
+pub(super) const CARRY_TICKS: f64 = 5.0;
 
 /// Ungained samples from the actual frame's footprint-filtered cascade textures.
 #[repr(C)]
@@ -123,7 +125,7 @@ impl Correction {
                 let dt =
                     ready.frame_offset + seconds_between(use_tick, ready.frame_tick, ready.step);
                 let time = use_tick as f64 * ready.step.as_secs_f64();
-                let carry_bound = ready.step.as_secs_f64() * super::CARRY_TICKS;
+                let carry_bound = ready.step.as_secs_f64() * CARRY_TICKS;
                 *answer = self.recompose(
                     *answer,
                     prediction,
@@ -149,7 +151,7 @@ impl Correction {
             let revision = prediction.forcing_revision?;
             let point = answer.point.position.map(f64::from);
             let dt = ready.frame_offset + seconds_between(use_tick, ready.frame_tick, ready.step);
-            let carry_bound = ready.step.as_secs_f64() * super::CARRY_TICKS;
+            let carry_bound = ready.step.as_secs_f64() * CARRY_TICKS;
             let mut variances = sample.energies;
             for (energy, visual) in variances[1..].iter_mut().zip(display_only) {
                 if visual {

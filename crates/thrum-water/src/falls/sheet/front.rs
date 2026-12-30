@@ -1,7 +1,11 @@
 //! The advancing and receding edges of the sheet follow the time of
 //! flight at each column. Keep one row per station until the last water
 //! from that survey lands. Expand only the strip still in the air.
-use super::{COLUMNS, Vertex, section_vertex, stitch, transit::Survey};
+use super::{
+    contact,
+    section::{Vertex, section_vertex},
+};
+use crate::falls::segment::COLUMNS;
 use crate::falls::{plunge::residence, release::Ages};
 type Delays = [f32; COLUMNS + 1];
 
@@ -93,7 +97,7 @@ impl Curtain {
         &self,
         output: &mut Vec<Vertex>,
         now: f64,
-        history: &[(Ages, &Survey)],
+        history: &[(Ages, impl AsRef<[Curtain]>)],
         index: usize,
     ) {
         let ages = history[index].0;
@@ -108,13 +112,13 @@ impl Curtain {
         // and one trailing edge, across all of its measurements.
         let mut wet = ages;
         for (span, survey) in history[..index].iter().rev() {
-            if self.neighbour(&survey.curtains).is_none() {
+            if self.neighbour(survey.as_ref()).is_none() {
                 break;
             }
             wet.youngest = span.youngest;
         }
         for (span, survey) in &history[index + 1..] {
-            if self.neighbour(&survey.curtains).is_none() {
+            if self.neighbour(survey.as_ref()).is_none() {
                 break;
             }
             wet.oldest = span.oldest;
@@ -123,12 +127,8 @@ impl Curtain {
             output,
             ages,
             (now, wet),
-            history[..index]
-                .last()
-                .map_or(&[], |(_, s)| s.curtains.as_slice()),
-            history
-                .get(index + 1)
-                .map_or(&[], |(_, s)| s.curtains.as_slice()),
+            history[..index].last().map_or(&[], |(_, s)| s.as_ref()),
+            history.get(index + 1).map_or(&[], |(_, s)| s.as_ref()),
         );
     }
 
@@ -245,8 +245,28 @@ impl Curtain {
         }
     }
 }
+fn stitch(vertices: &mut Vec<Vertex>, top: &[Vertex; COLUMNS + 1], bottom: &[Vertex; COLUMNS + 1]) {
+    for i in 0..COLUMNS {
+        let [a, b, c, d] = [top[i], top[i + 1], bottom[i], bottom[i + 1]];
+        if [a, b, c, d].iter().all(|v| v.edge_receiver[3] >= 1.0) {
+            continue;
+        }
+        let upper = contact::split(a, b);
+        let lower = contact::split(c, d);
+        if upper.is_none() && lower.is_none() {
+            vertices.extend([a, b, c, b, d, c]);
+            continue;
+        }
+        let middle = |u, v| [section_vertex([u, u, v], 0.75); 2];
+        let [e, f] = upper.unwrap_or_else(|| middle(a, b));
+        let [g, h] = lower.unwrap_or_else(|| middle(c, d));
+        vertices.extend([a, e, c, e, g, c, f, b, h, b, d, h]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::transit::Survey;
     use super::*;
     use bytemuck::Zeroable;
 

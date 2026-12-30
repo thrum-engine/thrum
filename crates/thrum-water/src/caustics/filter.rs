@@ -1,6 +1,9 @@
 //! Final caustic irradiance at each depth and progressively larger footprints.
 
-use super::{RUNGS, SIDE, mean::Mean};
+use super::{
+    grid::{RUNGS, SIDE},
+    mean::Mean,
+};
 use thrum_render::{
     binding,
     contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass},

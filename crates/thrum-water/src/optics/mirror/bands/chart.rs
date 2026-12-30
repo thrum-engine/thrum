@@ -1,5 +1,11 @@
 //! Visible mirror receivers on graded water.
-use super::{DVec3, Level, LevelKey, Map, lattice_interval};
+use super::super::{
+    plane::{Level, LevelKey, PLANE_TOLERANCE, lattice_interval},
+    visibility::GRID,
+};
+use crate::map_gpu::BODY_LIMIT;
+use glam::DVec3;
+use thrum_water_model::Map;
 
 /// Intersect the clipped reach, refining against the level after joins. A chart
 /// may slope through several planes. The map alone decides wet support and ownership.
@@ -138,7 +144,7 @@ pub(super) fn share(levels: &mut [Level], cells_per_radian: f64) {
     if levels.len() < 2 {
         return;
     }
-    let mut fits = [Fit::default(); super::BODY_LIMIT];
+    let mut fits = [Fit::default(); BODY_LIMIT];
     for (i, p) in levels.iter().enumerate() {
         let fit = &mut fits[p.key.body];
         if p.sensitivity <= 0. {
@@ -152,7 +158,7 @@ pub(super) fn share(levels: &mut [Level], cells_per_radian: f64) {
         fit.mean += delta * (p.sensitivity / fit.weight);
         fit.squared += p.sensitivity * delta * (p.height - fit.mean);
     }
-    let area = f64::from(super::GRID[0] * super::GRID[1]);
+    let area = f64::from(GRID[0] * GRID[1]);
     for fit in fits {
         if fit.weight <= 0. {
             continue;
@@ -163,7 +169,7 @@ pub(super) fn share(levels: &mut [Level], cells_per_radian: f64) {
         // to half a selector cell. Also limit the shift of the
         // leading plane as a fraction of its vertical reach.
         let rms = cells_per_radian * (fit.squared / area).sqrt();
-        let error = rms.max((main.height - fit.mean).abs() / super::PLANE_TOLERANCE);
+        let error = rms.max((main.height - fit.mean).abs() / PLANE_TOLERANCE);
         if error >= 0.5 {
             continue;
         }

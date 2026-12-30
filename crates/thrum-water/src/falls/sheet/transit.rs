@@ -1,6 +1,7 @@
 //! Render each portion of a changing flow at the age it has reached.
 //! The resident mesh is reused with no history work at steady flow.
-use super::{Vertex, front::Curtain};
+use super::{front::Curtain, section::Vertex};
+use crate::falls::segment::COLUMNS;
 use crate::falls::{
     plunge::{ROLL, residence},
     release::{Ages, Releases},
@@ -21,6 +22,12 @@ pub(super) struct Survey {
     pub flights: Vec<Vertex>,
     pub contacts: Vec<Vertex>,
     delays: Vec<f64>,
+}
+
+impl AsRef<[Curtain]> for Survey {
+    fn as_ref(&self) -> &[Curtain] {
+        &self.curtains
+    }
 }
 
 fn spray(v: &Vertex) -> bool {
@@ -55,7 +62,7 @@ impl Survey {
             + self
                 .curtains
                 .iter()
-                .map(|c| c.rows.len() * (super::COLUMNS + 1))
+                .map(|c| c.rows.len() * (COLUMNS + 1))
                 .sum::<usize>();
         let latest = if self.curtains.is_empty() {
             self.delays.iter().copied().fold(0., f64::max)

@@ -1,7 +1,7 @@
 //! Immutable broad phase for the initial chart hit. A depth trial
 //! cannot turn an unowned raster fragment into a river surface. Never
 //! use this test for the *refined* point or another body's receiver.
-use super::Geometry;
+use crate::prepare::mesh::Geometry;
 use thrum_water_model::{BodyKind, Map};
 
 struct Envelope {

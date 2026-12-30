@@ -52,7 +52,7 @@ fn draw_layout(
     entries: &mut [BindGroupLayoutEntry],
     fits: impl Fn(&[BindGroupLayoutEntry]) -> bool,
 ) {
-    let lens = super::cut_gpu::Buffers::render_bindings().map(|e| e.binding);
+    let lens = super::storage::Buffers::render_bindings().map(|e| e.binding);
     for entry in entries.iter_mut() {
         if lens.contains(&entry.binding) {
             entry.visibility = ShaderStages::COMPUTE;

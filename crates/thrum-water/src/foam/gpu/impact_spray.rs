@@ -1,6 +1,6 @@
 //! Ballistic spray on shallow still water. One launch per admitted strike,
 //! replayed by the vertex shader for its lifetime. No scrolling foam field.
-use super::{FAN_COUNT, IMPACT_LIMIT};
+use super::settings::{FAN_COUNT, IMPACT_LIMIT};
 use crate::interaction::Kick;
 use bytemuck::{Pod, Zeroable};
 use thrum_render::{binding, contribution::EffectTime, runtime::PipelineDevice};

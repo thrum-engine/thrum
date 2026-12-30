@@ -1,6 +1,7 @@
 //! Select mirror views using the area of the first visible receiver in each screen cell.
 use super::{
-    COUNT,
+    plane::{Level, LevelKey, PLANE_TOLERANCE, lattice_interval},
+    records::COUNT,
     visibility::{GRID, Sample},
 };
 use crate::map_gpu::BODY_LIMIT;
@@ -9,25 +10,7 @@ use glam::{DVec3, Mat4, Vec3, Vec4};
 use thrum_render::contribution::ContributionFrame;
 use thrum_water_model::{Bed, BodyKind, Hollows, Map};
 
-const PLANE_TOLERANCE: f64 = 1.0;
 const HOLLOWS_BAND_HEIGHT: f64 = 0.05;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct LevelKey {
-    body: usize,
-    band: usize,
-    pub(super) hollows: bool,
-}
-
-struct Level {
-    key: LevelKey,
-    height: f64,
-    pixels: u32,
-    receivers: u32,
-    sensitivity: f64,
-    samples: Vec<f64>,
-    has_film: bool,
-}
 
 #[derive(Clone, Copy)]
 pub(super) struct Pick {
@@ -512,32 +495,6 @@ fn occluded(
 mod chart;
 #[cfg(test)]
 mod graded;
-fn lattice_interval(
-    origin: [f64; 2],
-    end: [f64; 2],
-    eye: DVec3,
-    ray: DVec3,
-    entry: f64,
-    exit: f64,
-) -> Option<(f64, f64)> {
-    let (mut entry, mut exit) = (entry, exit);
-    for (axis, coordinate) in [0, 2].into_iter().enumerate() {
-        let start = eye[coordinate];
-        let direction = ray[coordinate];
-        if direction == 0.0 {
-            if !(origin[axis]..=end[axis]).contains(&start) {
-                return None;
-            }
-        } else {
-            let a = (origin[axis] - start) / direction;
-            let b = (end[axis] - start) / direction;
-            entry = entry.max(a.min(b));
-            exit = exit.min(a.max(b));
-        }
-    }
-    (entry < exit).then_some((entry, exit))
-}
-
 fn film_hit(
     film: &MirrorFilm<'_>,
     receiver: &HollowReceiver<'_>,

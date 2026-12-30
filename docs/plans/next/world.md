@@ -99,7 +99,7 @@ An outside valley (the owner's `valley-showcase`) wrote 1,730 lines to reach the
 | The clouds the host draws | `thrum-game/src/game/play/hosted/outdoors.rs`, `outdoors/clouds.rs` | Water joins the same list of contributions |
 | Water in a level: the survey, the cut ground and what is drawn | `thrum-game/src/level3d/{water,survey,flooded}.rs`, `outdoors/water.rs` | `set_height` and `ride_waves` start here |
 | Lake and river map with joins | `Chart` and `End` in `thrum-water-model/src/map/body.rs`, `set_stage` and `row` in `map.rs` | Drawing only |
-| The wave surface at a point, two or three ticks late | `thrum-water/src/query.rs:355` `QueryMailbox` | For `ride_waves` only |
+| The wave surface at a point, two or three ticks late | `thrum-water/src/query.rs` `QueryMailbox` | For `ride_waves` only |
 | Streaks and splashes | `thrum-water/src/rain_streaks.wgsl`, inside the water's own pass | Lift out |
 
 ## The level contract
@@ -234,7 +234,7 @@ Slice 1, weather, clouds and wind, slice 2, a lake, slice 3, a river, and slice 
 
 - **Grass** stands on layered ground ([its chapter](../../../book/worlds.md#let-grass-stand-on-it)). It does not know yet which cells are wet.
 - **Streamed ground**, soils and places are designed in [Large worlds](worlds.md).
-- **Water of another colour** needs a record for each body, where optics are one set today (`thrum-water/src/optics.rs:134`). **A sea** needs waves that rules can read, and the long ones use `sin` in `f64`.
+- **Water of another colour** needs a record for each body, where optics are one set today (`thrum-water/src/optics.rs`). **A sea** needs waves that rules can read, and the long ones use `sin` in `f64`.
 
 ## Considered and dropped
 

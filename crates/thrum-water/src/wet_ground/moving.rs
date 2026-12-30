@@ -1,7 +1,7 @@
 //! A body-local lookup into the stores on a rigid rain receiver. The
 //! addresses never move. A committed tick changes the material values
 //! and the world transforms used by cooked geometry.
-use super::ROW_WIDTH;
+use super::atlas::ROW_WIDTH;
 use thrum_rain_model::{MovingPatch, MovingReceiver};
 use thrum_render::wetness::{PreparedWetness, WetnessProvider};
 

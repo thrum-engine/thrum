@@ -435,16 +435,17 @@ impl Cache {
     }
 
     pub(crate) fn ring_source(enabled: bool, tidal: bool) -> String {
-        let [tidal_half, tidal_one, tidal_two, tidal_four] = crate::prepare::TIDAL_RING_HALF_WIDTHS;
-        let radius = crate::prepare::SEA_RING_HALF_WIDTH;
-        let fine_radius = crate::prepare::SURF_FINE_RING_HALF_WIDTH;
-        let plunge_radius = crate::prepare::PLUNGE_RING_HALF_WIDTH;
-        let half_metre_radius = crate::prepare::SURF_HALF_METRE_RING_HALF_WIDTH;
-        let reduced_radius = crate::prepare::REDUCED_SURF_HALF_WIDTH;
-        let metre_radius = crate::prepare::SURF_METRE_RING_HALF_WIDTH;
-        let two_metre_radius = crate::prepare::SURF_TWO_METRE_RING_HALF_WIDTH;
-        let four_metre_radius = crate::prepare::SURF_FOUR_METRE_RING_HALF_WIDTH;
-        let eight_metre_radius = crate::prepare::SURF_EIGHT_METRE_RING_HALF_WIDTH;
+        let [tidal_half, tidal_one, tidal_two, tidal_four] =
+            crate::prepare::grid::TIDAL_RING_HALF_WIDTHS;
+        let radius = crate::prepare::grid::SEA_RING_HALF_WIDTH;
+        let fine_radius = crate::prepare::grid::SURF_FINE_RING_HALF_WIDTH;
+        let plunge_radius = crate::prepare::grid::PLUNGE_RING_HALF_WIDTH;
+        let half_metre_radius = crate::prepare::grid::SURF_HALF_METRE_RING_HALF_WIDTH;
+        let reduced_radius = crate::prepare::grid::REDUCED_SURF_HALF_WIDTH;
+        let metre_radius = crate::prepare::grid::SURF_METRE_RING_HALF_WIDTH;
+        let two_metre_radius = crate::prepare::grid::SURF_TWO_METRE_RING_HALF_WIDTH;
+        let four_metre_radius = crate::prepare::grid::SURF_FOUR_METRE_RING_HALF_WIDTH;
+        let eight_metre_radius = crate::prepare::grid::SURF_EIGHT_METRE_RING_HALF_WIDTH;
         format!(
             "const SURF_CACHE_ENABLED: bool = {enabled};\nconst SURF_GRID_RADIUS = {radius}u;\n\
              fn sea_grid_radius(spacing: f32) -> u32 {{

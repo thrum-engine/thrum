@@ -1,5 +1,5 @@
 //! Prepared bed and label cells, with separate submitted endpoints for their levels.
-use super::BODY_LIMIT;
+use super::lattice::BODY_LIMIT;
 use crate::WaterError;
 use bytemuck::{Pod, Zeroable};
 use thrum_render::{binding, contribution::EffectTime};

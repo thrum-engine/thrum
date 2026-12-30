@@ -1,6 +1,9 @@
 //! Entry points, depth and attachment writes for draws in the surface pass.
 
-use super::{declaration, film_declaration, overlay_declaration, rain_streaks_declaration, spray};
+use super::passes::{
+    declaration, film_declaration, overlay_declaration, rain_streaks_declaration, spray_declaration,
+};
+use crate::interaction::gpu::Interaction;
 use crate::underwater::{DRAW, history::History};
 use thrum_render::{atmosphere::EnvironmentProducts, contribution::SceneSurface};
 
@@ -27,14 +30,22 @@ pub(super) enum SurfaceDraw<'a> {
     Entrained,
 }
 
-impl super::UnderwaterPipelines {
+pub(crate) struct UnderwaterPipelines {
+    pub(crate) surface: thrum_render::runtime::RenderPipeline,
+    pub(crate) river: Option<thrum_render::runtime::RenderPipeline>,
+    pub(super) through_lens: thrum_render::runtime::RenderPipeline,
+    pub(super) plumes: Option<thrum_render::runtime::RenderPipeline>,
+    pub(crate) lens_medium: thrum_render::runtime::RenderPipeline,
+}
+
+impl UnderwaterPipelines {
     pub(crate) fn draw_medium(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        field: &super::WaterWorldState,
+        cut: &crate::underwater::cut_gpu::Cut,
     ) {
         pass.set_pipeline(&self.through_lens);
-        let header = field.lens_cut.as_ref().expect("prepared lens").output();
+        let header = cut.output();
         pass.set_vertex_buffer(0, header.slice(..8));
         pass.draw(0..3, 0..1);
     }
@@ -44,13 +55,10 @@ impl super::UnderwaterPipelines {
     pub(crate) fn draw_plumes(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        field: &super::WaterWorldState,
+        interaction: Option<&Interaction>,
     ) {
         if let Some(pipeline) = &self.plumes
-            && let Some((instances, count)) = field
-                .interaction
-                .as_ref()
-                .and_then(super::Interaction::plumes)
+            && let Some((instances, count)) = interaction.and_then(Interaction::plumes)
         {
             pass.set_pipeline(pipeline);
             pass.set_vertex_buffer(0, instances);
@@ -83,7 +91,7 @@ pub(super) fn create_pipeline(
             "water_overlay_vertex",
             "water_field_overlay",
         ),
-        SurfaceDraw::Spray => (spray::declaration(), "spray_vertex", "spray_fragment"),
+        SurfaceDraw::Spray => (spray_declaration(), "spray_vertex", "spray_fragment"),
         SurfaceDraw::RainStreaks => (
             rain_streaks_declaration(),
             "rain_streak_vertex",

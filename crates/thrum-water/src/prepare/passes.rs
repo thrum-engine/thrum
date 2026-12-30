@@ -1,7 +1,65 @@
 //! Pass identities are assigned with the declaration. No callback infers one
 //! producer's position from the presence of unrelated features.
-use thrum_render::contribution::EffectGraph;
+use crate::{RAIN_STREAKS_PASS, optics};
+use thrum_render::contribution::{AfterOpaqueKind, AfterOpaquePass, EffectCadence, EffectGraph};
 
+/// The surface pass's timing name.
+pub const SURFACE_PASS: &str = "water surface";
+
+pub(super) fn declaration(gather: bool) -> AfterOpaquePass {
+    AfterOpaquePass {
+        name: SURFACE_PASS.into(),
+        kind: AfterOpaqueKind::Render,
+        cadence: EffectCadence::EveryFrame,
+        accesses: Vec::new(),
+        depth: false,
+        write_depth: true,
+        refraction: false,
+        images: if gather {
+            optics::sampled(0)
+        } else {
+            thrum_render::contribution::AfterOpaqueImages::None
+        },
+    }
+}
+pub(super) fn film_declaration(standing_water: bool) -> AfterOpaquePass {
+    AfterOpaquePass {
+        name: "shore film".into(),
+        depth: true,
+        write_depth: false,
+        images: if standing_water {
+            optics::sampled(0)
+        } else {
+            thrum_render::contribution::AfterOpaqueImages::None
+        },
+        ..declaration(false)
+    }
+}
+pub(super) fn overlay_declaration() -> AfterOpaquePass {
+    AfterOpaquePass {
+        name: "water field overlay".into(),
+        kind: AfterOpaqueKind::PreTone,
+        write_depth: false,
+        ..declaration(false)
+    }
+}
+pub(super) fn rain_streaks_declaration() -> AfterOpaquePass {
+    AfterOpaquePass {
+        name: RAIN_STREAKS_PASS.into(),
+        cadence: EffectCadence::Skippable,
+        depth: true,
+        write_depth: false,
+        ..declaration(false)
+    }
+}
+pub(super) fn spray_declaration() -> AfterOpaquePass {
+    AfterOpaquePass {
+        name: "water crest spray".into(),
+        depth: true,
+        write_depth: false,
+        ..declaration(false)
+    }
+}
 /// The simulate stages. Local indices belong to a single provider.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WaterPassKey {

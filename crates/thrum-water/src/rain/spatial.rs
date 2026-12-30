@@ -2,7 +2,7 @@
 //! schedule emits both the after-opaque geometry and the local wave input.
 //! No simulation state is mutated during preparation or recording.
 mod moving;
-use super::RainSurface;
+use super::uniform::{RainSurface, STREAK_COUNT};
 use std::sync::{Arc, Mutex};
 use thrum_rain_model::{
     ImpactSchedule, RainImpacts, RainReceivers, RainRegion, RainWindow, Receiver, ScheduledImpact,
@@ -640,7 +640,7 @@ impl Local {
             })
         {
             settings.tiles = [0.0; 4];
-            self.residual = super::Rain::STREAK_COUNT;
+            self.residual = STREAK_COUNT;
             return settings.streak[0];
         }
         // The shader addresses the immutable column grids baked by Local::new.

@@ -1,5 +1,5 @@
 //! The tick query reads the rain schedule at the use time, independently of display cadence.
-use super::BodyAnswers;
+use super::points::BodyAnswers;
 use crate::map_gpu::WaveTracks;
 use glam::{DMat2, DVec2};
 use std::time::Duration;

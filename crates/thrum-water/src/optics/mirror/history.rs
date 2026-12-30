@@ -4,7 +4,7 @@ use glam::{Mat4, Vec2, Vec3, Vec4};
 use thrum_render::contribution::ContributionFrame;
 
 use super::super::{BODY_CAPACITY, OpticsBodies};
-use crate::underwater::history::HullHistory;
+use crate::optics::HullHistory;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -29,7 +29,7 @@ impl History {
         let extent = Vec2::new(frame.render_extent[0] as f32, frame.render_extent[1] as f32);
         let mirror = Vec2::new(mirror_extent[0] as f32, mirror_extent[1] as f32);
         // Include the mirror's bilinear footprint and the main reconstruction taps.
-        let pad = 2.0 * super::VIEW_MARGIN * extent / mirror + 1.0;
+        let pad = 2.0 * super::plane::VIEW_MARGIN * extent / mirror + 1.0;
         for hull in &hulls[..count as usize] {
             if let Some(rect) = project_hull(view_proj, extent, pad, level, hull) {
                 history.hulls[history.state[0] as usize] = rect;
@@ -89,13 +89,13 @@ fn project_hull(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{MirrorInputs, STATE_BYTES, records};
+    use super::super::records::{MirrorInputs, STATE_BYTES, declarations};
     use super::*;
     use thrum_render::contribution::SecondaryView;
 
     #[test]
     fn history_input_layout_matches_shader() {
-        let source = SecondaryView::record_wgsl().to_owned() + &records();
+        let source = SecondaryView::record_wgsl().to_owned() + &declarations();
         let module = wgpu::naga::front::wgsl::parse_str(&source).expect("mirror records WGSL");
         let layout = |name| {
             let (_, ty) = module

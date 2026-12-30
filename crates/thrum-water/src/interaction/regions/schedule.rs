@@ -3,8 +3,9 @@
 //! A pending map is immutable. Its flood, carriage fit and two shore
 //! sweeps can suspend between rows, including in the middle of a large
 //! connected component. Only submitted steps advance the schedule.
+use super::work::Budget;
 use super::{Arc, CELLS, DEPTHS, Map, SIDE, WetHollows, Window};
-use std::future::{Future, poll_fn};
+use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 use thrum_water_model::BodyKind;
@@ -12,32 +13,6 @@ use thrum_water_model::BodyKind;
 const STRIDE: i32 = 8;
 const SIDE_I: i32 = 256;
 const _: () = assert!(SIDE_I as usize == SIDE);
-
-/// One row of work or a batch of the same size in the flood stack.
-/// A full chart resample without a shore sponge charges four per row.
-/// Count even a partial final batch in full. Rows of a sweep keep their
-/// original summation and connection order across slice boundaries.
-pub(super) struct Budget {
-    spent: usize,
-    quantum: usize,
-}
-
-impl Budget {
-    pub(super) async fn row(&mut self) {
-        if self.spent > 0 && self.spent.is_multiple_of(self.quantum) {
-            let mut resume = false;
-            poll_fn(|_| {
-                if std::mem::replace(&mut resume, true) {
-                    Poll::Ready(())
-                } else {
-                    Poll::Pending
-                }
-            })
-            .await;
-        }
-        self.spent += SIDE;
-    }
-}
 
 type Flood = Pin<Box<dyn Future<Output = (Window, usize)> + Send + Sync>>;
 
@@ -55,7 +30,7 @@ impl Request {
             .filter(|(_, revision)| *revision == self.map.query_revision())
             .map(|(origin, _)| (origin, Arc::clone(&prior.wet)));
         Box::pin(async move {
-            let mut budget = Budget { spent: 0, quantum };
+            let mut budget = Budget::new(quantum);
             work.label(
                 &self.map,
                 &self.hollows,
@@ -65,7 +40,7 @@ impl Request {
                 &mut budget,
             )
             .await;
-            (work, budget.spent)
+            (work, budget.spent())
         })
     }
 

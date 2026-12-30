@@ -1,7 +1,7 @@
 use super::{
     BindGroupLayoutEntry, RECORDS, ShaderStages, StageBindings, draw_shader, fit_receiver,
 };
-use crate::underwater::{cut_gpu, history::History};
+use crate::underwater::{history::History, storage};
 use thrum_render::binding;
 use wgpu::naga;
 
@@ -10,8 +10,8 @@ use wgpu::naga;
 fn check_bed_lookup(field: &[BindGroupLayoutEntry]) {
     let source = format!(
         "const LENS_GROUP = {}u; const BED_COLUMNS = {}u;\n{}",
-        cut_gpu::COVER,
-        cut_gpu::BED_COLUMNS,
+        storage::COVER,
+        storage::BED_COLUMNS,
         concat!(
             include_str!("fixture.wgsl"),
             include_str!("../../underwater/cut_gpu.wgsl"),
@@ -100,7 +100,7 @@ fn cloud_lit_shore_fits_the_fragment_budget_even_without_a_mirror() {
         .iter()
         .map(|&(i, _)| binding::uniform(i, fragment, 0))
         .collect();
-    field.extend(cut_gpu::Buffers::render_bindings());
+    field.extend(storage::Buffers::render_bindings());
     field.extend(History::layout());
     field.extend((30..34).map(|i| binding::storage(i, fragment, true, 0)));
     let original = field.clone();
@@ -140,7 +140,8 @@ fn cloud_lit_shore_fits_the_fragment_budget_even_without_a_mirror() {
 fn wet_front_surface_and_film_share_the_portable_limits() {
     use super::super::{WET_GROUND_BINDING, declaration, film_declaration};
     use crate::{
-        foam::Foam, interaction::Interaction, map_gpu, optics::mirror::Mirrors, rain::Rain,
+        foam::gpu::Foam, interaction::gpu::Interaction, map_gpu, optics::mirror::Mirrors,
+        rain::Rain,
     };
     let f = ShaderStages::FRAGMENT;
     let both = ShaderStages::VERTEX_FRAGMENT;
@@ -210,7 +211,7 @@ fn wet_front_surface_and_film_share_the_portable_limits() {
                 }
                 field.extend(rain);
                 if lens {
-                    field.extend(cut_gpu::Buffers::render_bindings());
+                    field.extend(storage::Buffers::render_bindings());
                     field.extend(History::layout());
                 }
                 let groups: [&[_]; 3] = [&view, &environment, &water];
@@ -253,7 +254,7 @@ fn wet_front_surface_and_film_share_the_portable_limits() {
                 let surface_counts = check(&field, &water);
                 if let Some(full) = lens_field.filter(|_| lens) {
                     assert!(
-                        cut_gpu::Buffers::render_bindings()
+                        storage::Buffers::render_bindings()
                             .iter()
                             .all(|e| full.contains(e))
                     );

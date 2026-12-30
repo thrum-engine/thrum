@@ -1,5 +1,5 @@
 //! Lay out shared coarse rectangles for queries of the same forward sheet.
-use super::{GROUP_WIDTH, Point};
+use super::point::{GROUP_WIDTH, Point};
 use std::collections::HashMap;
 use thrum_water_model::{BodyKind, CutConfig, Map, ThrowReach};
 

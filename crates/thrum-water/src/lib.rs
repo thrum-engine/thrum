@@ -5,6 +5,8 @@ use bounds::{lens_ambient_reach, offshore_bound, surf_cache_bounds, surf_horizon
 mod canopy;
 mod column;
 mod crest;
+mod error;
+pub use error::WaterError;
 mod falls;
 pub use falls::{FallContacts, FallsProfile};
 mod flow;
@@ -24,10 +26,16 @@ mod optics;
 mod overlay;
 mod prepare;
 use prepare::{WaterDrawKey, WaterPassKey};
+mod profile;
+mod report;
+pub use optics::mirror::{MIRROR_PROJECTION_WGSL, MIRROR_SHARP_WGSL};
+pub use prepare::SURFACE_PASS;
+pub use profile::Profile;
+pub use report::{MirrorViewDraw, WaterCameraReport, WaterReport};
 pub mod quality;
 pub mod query;
 mod rain;
-pub use rain::{RainImpactReport, SpatialRain};
+pub use rain::{RAIN_GAIN_WGSL, RAIN_STREAKS_PASS, RainImpactReport, SpatialRain};
 mod records;
 #[cfg(test)]
 mod sampling_tests;
@@ -58,236 +66,7 @@ use thrum_sea::display_seconds;
 use thrum_sea_model::Spectrum;
 use thrum_water_model::Map;
 
-/// The surface pass's timing name.
-pub const SURFACE_PASS: &str = "water surface";
-/// The view-local falling rain streaks pass's timing name.
-pub const RAIN_STREAKS_PASS: &str = "rain streaks";
-/// Rain depth and canopy evaluator used by the surface and its conformance tests.
-pub const RAIN_GAIN_WGSL: &str = concat!(
-    include_str!("canopy.wgsl"),
-    include_str!("rain_gain.wgsl"),
-    include_str!("rain_intervals.wgsl"),
-);
-/// The mirror projection used by the water fragment and target conformance probes.
-pub const MIRROR_PROJECTION_WGSL: &str = include_str!("optics/mirror/projection.wgsl");
-
-/// Production flat mirror sampling shared by the device proofs.
-#[doc(hidden)]
-pub const MIRROR_SHARP_WGSL: &str = concat!(
-    include_str!("optics/mirror/depth.wgsl"),
-    include_str!("optics/mirror/sharp.wgsl")
-);
 use thrum_render::abi::VIEW_BINDINGS_WGSL as VIEW_RECORDS;
-
-/// Physical and mesh settings. Named sea states belong to the game.
-#[derive(Clone, Copy, Debug, Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "individual water capabilities are independently admitted"
-)]
-pub struct Profile {
-    /// Ambient wave field configuration.
-    pub waves: thrum_sea::Profile,
-    /// Omit the ambient wave field and its prepared resources. The map and
-    /// interaction waves remain available. Surf requires the ambient field.
-    pub omit_waves: bool,
-    /// Minimum wavelength in metres for body forces. Whole wind bands below it
-    /// are display-only. None admits all bands.
-    pub smallest_force_wavelength_m: Option<f64>,
-    /// Deep-water backscatter divided by extinction, RGB in zero through one.
-    /// The game supplies its water type; the default is a pure absorber.
-    pub deep_scatter: [f32; 3],
-    /// Optional see-through water and screen-space reflections.
-    pub optics: Option<Optics>,
-    /// Allow level water to reflect off-screen opaque scenery. Requires scene reflection in optics.
-    pub scene_mirror: bool,
-    /// Suppress the standing rain film even when a hollows wetness provider is installed.
-    /// The forward wet material and ordinary shore film can still be enabled.
-    pub omit_standing_film: bool,
-    /// Compose the view through water when some of the lens is submerged. Requires optics.
-    pub underwater: bool,
-    /// Refract the view as water reaches or drains off the camera glass.
-    /// Requires underwater composition. Leave off for a bare eye or a probe.
-    pub wet_lens: bool,
-    /// Draw underwater Sun focusing when the scene prepares this capability.
-    pub caustics: bool,
-    /// March the modulated Sun beam through submerged camera paths. Requires the Sun-path provider.
-    pub shafts: bool,
-    /// Optional body query capacity and age limits.
-    pub query: Option<query::QueryLimits>,
-    /// Optional interaction waves and their capacity.
-    pub interaction: Option<interaction::Limits>,
-    /// Give sub-metre source waves their own 2 cm interaction level. Requires interaction waves.
-    pub fine_interaction: bool,
-    /// Pin the interaction windows to this world x/z in metres. The near
-    /// window covers 16 m at 6.25 cm instead of following a body or the
-    /// latest impulse across 64 m. Useful for a fixed group of ripples.
-    pub ripple_focus: Option<[f64; 2]>,
-    /// Maximum renewal period of carried detail in a current. None selects four seconds.
-    pub carriage_period: Option<std::time::Duration>,
-    /// Draw view-local falling rain streaks from the committed rain interval and shelter.
-    pub rain_streaks: bool,
-}
-
-/// Invalid water configuration or unavailable preparation dependency.
-#[derive(Debug)]
-pub enum WaterError {
-    /// A previous map writer panicked while holding its lock.
-    UnavailableMap,
-    /// The selected body index does not exist in this map.
-    UnknownBody(usize),
-    /// The open-sea constructor requires a sea.
-    UnsupportedBody,
-    /// A physical wave input is outside the supported domain.
-    InvalidSpectrum(String),
-    /// The water type contains a nonfinite or out-of-range coefficient.
-    InvalidOptics,
-    /// The map supplied a nonfinite level.
-    InvalidLevel,
-    /// The map cannot be represented by this GPU profile.
-    UnsupportedMap(&'static str),
-    /// Interaction capacities exceed the supported implementation limits.
-    InvalidInteractionLimits,
-    /// Fall records do not match the map or the declared physical settings.
-    InvalidFalls,
-    /// The map refused a named fall.
-    FallMap(thrum_water_model::WaterError),
-    /// Surface detail cannot renew at a zero period.
-    InvalidCarriagePeriod,
-    /// A declared force wavelength was zero, negative or nonfinite.
-    InvalidForceWavelength,
-    /// Caustics need either the ambient field or interaction waves.
-    MissingCausticWaves,
-}
-impl std::fmt::Display for WaterError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::UnavailableMap => f.write_str("water map lock is poisoned"),
-            Self::UnknownBody(index) => write!(f, "water body {index} is absent from the map"),
-            Self::UnsupportedBody => f.write_str("this surface profile requires a sea body"),
-            Self::InvalidSpectrum(reason) => write!(f, "water spectrum: {reason}"),
-            Self::InvalidOptics => {
-                f.write_str("water optical coefficients and reflection controls are outside their supported range")
-            }
-            Self::InvalidLevel => f.write_str("water level must be finite"),
-            Self::UnsupportedMap(reason) => f.write_str(reason),
-            Self::InvalidFalls => f.write_str("falls require mapped water, valid settings and a unique river with fall records"),
-            Self::FallMap(error) => write!(f, "{}: {}", error.name, error.reason),
-            Self::InvalidCarriagePeriod => f.write_str("carriage period must be positive"),
-            Self::InvalidForceWavelength => f.write_str("smallest force wavelength must be finite and positive"),
-            Self::MissingCausticWaves => f.write_str("caustics require ambient or interaction waves"),
-            Self::InvalidInteractionLimits => {
-                f.write_str("interaction requires 1–16 solves and at most 64 sources of each kind; the fine level requires interaction")
-            }
-        }
-    }
-}
-impl std::error::Error for WaterError {}
-
-/// A submitted secondary view of scenery reflected about a water level.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MirrorViewDraw {
-    /// Reflecting plane height in world metres.
-    pub level: f32,
-    /// Pixel dimensions of the secondary viewport.
-    pub extent: [u32; 2],
-}
-
-/// Last accepted water picture for a local player. The previous eye is
-/// the one whose surface and mirror histories are resident in this view.
-#[derive(Clone, Copy, Debug)]
-pub struct WaterCameraReport {
-    /// Camera in world coordinates.
-    pub eye: [f32; 3],
-    /// Camera of the last submitted picture on this screen.
-    pub previous_eye: Option<[f32; 3]>,
-    /// Mirror levels selected from this player's frustum.
-    pub mirrors: [Option<MirrorViewDraw>; 2],
-    /// Whether this camera reuses its preceding lens coverage.
-    pub lens_history_valid: Option<bool>,
-}
-
-/// Preparation facts read by diagnostics without retaining GPU resources.
-#[derive(Clone, Debug, Default)]
-pub struct WaterReport {
-    /// Per-player pictures, indexed by local seat.
-    pub players: [Option<WaterCameraReport>; 4],
-    /// The quality selection asked for and the one that runs, at the last preparation.
-    pub quality: Option<quality::Resolved>,
-    /// Allocated ray projection after checking device limits. Absent when caustics are off.
-    pub caustic_projection: Option<CausticProjection>,
-    /// Resolved water and wave kernel path. No value before successful preparation.
-    pub kernel_path: Option<&'static str>,
-    /// Prepared vertices, including the horizon skirt.
-    pub vertices: u32,
-    /// Prepared vertices by water body, in declaration order.
-    pub bodies: Vec<(String, u32)>,
-    /// Hollow vertices referenced by the surface submission, including shore margins.
-    pub hollow_surface_vertices: u32,
-    /// Actual allocation sizes, keyed by resource name.
-    pub resources: Vec<(String, u64)>,
-    /// Fragment-stage sampled textures used by the prepared rain water surface.
-    pub surface_sampled_textures: Option<usize>,
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    river_operations: Option<u64>,
-    /// Whether the surface's direct Sun reads the scene's Ground band at the water. `None`
-    /// when the scene has no Ground band; `Some(false)` when the surface's own bindings with
-    /// the band's exceed a per-stage limit of the device, so the band's fog above the water
-    /// does not dim its Sun.
-    pub surface_reads_ground_band: Option<bool>,
-    /// Last submitted interaction counters, when enabled.
-    pub interaction: Option<interaction::Report>,
-    /// Whether the last submitted lens admitted underwater composition, when enabled.
-    pub underwater_admitted: Option<bool>,
-    /// Whether the last submitted lens had an accepted predecessor at
-    /// the current capacity, independent of dry or wet admission.
-    pub lens_history_valid: Option<bool>,
-    /// Last submitted foam counters, when enabled.
-    pub foam: Option<foam::Report>,
-    /// Serial of the pattern last used by a history-advancing submission.
-    pub foam_pattern: Option<u64>,
-    /// Number of submitted changes to the bound foam pattern.
-    pub foam_pattern_invalidations: u64,
-    /// Live drops in the two submitted rain bands, when prepared.
-    pub rain_drops: Option<[usize; 2]>,
-    /// Coupled near-field events when a physical rain domain is attached.
-    pub rain_impacts: Option<RainImpactReport>,
-    /// Whether the most recently submitted view evaluated the flow bands.
-    pub flow_bands_ran: Option<bool>,
-    /// Seconds since the flow evaluation used on the submitted surface.
-    pub submitted_flow_age: Option<f64>,
-    /// Display time, in water seconds, at the most recently accepted submission.
-    pub water_seconds: Option<f64>,
-    /// Display time at the preceding accepted submission, including a held view.
-    pub prior_water_seconds: Option<f64>,
-    /// Depth policy on the most recent view with a prepared river field.
-    pub river_depth: Option<quality::RiverDepth>,
-    /// Tick submissions that evaluated the flow field for posted query points.
-    pub flow_query_evaluations: u64,
-    /// Ambient bands evaluated by the last history-advancing view, coarse to fine.
-    pub submitted_wind_bands: Option<[bool; 3]>,
-    /// Whether that view evaluated the display's long-wave cache.
-    pub submitted_long_cache: Option<bool>,
-    /// Whether the last history-advancing surface used its submitted predecessor.
-    pub submitted_surface_history_valid: Option<bool>,
-    /// Revision and target band variances drawn by the last submitted live-forcing view.
-    pub submitted_forcing: Option<(u64, [f64; 4])>,
-    /// Identifies the wave and shelter targets selected by the last submitted view.
-    pub submitted_forcing_witness: Option<ForcingWitness>,
-    /// Index count of the selected surface topology, before per-view culling.
-    pub submitted_surface_indices: Option<usize>,
-    /// Colour indices sent to the primary surface pipelines after ownership
-    /// and view culling. Excludes the depth replay and separate hollow tiles.
-    pub drawn_surface_indices: Option<usize>,
-    /// Indices replayed for opaque sheet depth in the same surface pass.
-    /// Zero on the single-draw path. Absent before submission.
-    pub drawn_depth_indices: Option<usize>,
-    /// Viewports requested by the last submitted water surface, in slot order.
-    /// The outer option is absent when mirror resources were omitted.
-    pub submitted_mirrors: Option<[Option<MirrorViewDraw>; 2]>,
-    /// Whether the last submitted mirror selection used matching opaque depth.
-    pub submitted_mirror_visibility: bool,
-}
 
 // Open wind crests and plunging sheets supply different spray sources.
 // Plain surf and flow do not need the particle tail.
@@ -614,7 +393,7 @@ impl Water {
             .then(|| quality::shape(&caustics::quality::settings(profile.shafts), runs));
         self.optics_quality = profile
             .optics
-            .map(|_| quality::shape(&optics::quality_settings(), runs));
+            .map(|_| quality::shape(&optics::quality::settings(), runs));
         self.mirror_quality = profile
             .scene_mirror
             .then(|| quality::shape(&optics::mirror::quality(), runs));
@@ -879,7 +658,7 @@ impl Water {
             light_quality: profile
                 .caustics
                 .then(|| caustics::quality::settings(profile.shafts)),
-            optics_quality: profile.optics.map(|_| optics::quality_settings()),
+            optics_quality: profile.optics.map(|_| optics::quality::settings()),
             mirror_quality: profile.scene_mirror.then(optics::mirror::quality),
             foam_quality: None,
             cache_quality: wave_quality::settings(),
@@ -974,6 +753,27 @@ impl Water {
         }
         self.falls = Some(falls::Falls::new(records, profile, &map));
         Ok(())
+    }
+
+    /// Set solid surfaces on the way from a waterfall lip to the pool.
+    /// The triangles are in world metres and may use either winding.
+    /// Supply the static contact geometry after enabling the falls and
+    /// before preparing the water. An empty set restores free flight.
+    /// Keep the returned survey to wet the same surfaces on fixed ticks.
+    ///
+    /// # Errors
+    /// Requires unprepared falls and finite triangle coordinates.
+    pub fn set_fall_obstacles(
+        &mut self,
+        triangles: impl IntoIterator<Item = [[f32; 3]; 3]>,
+    ) -> Result<FallContacts, WaterError> {
+        if self.prepared.is_some() {
+            return Err(WaterError::InvalidFalls);
+        }
+        self.falls
+            .as_mut()
+            .ok_or(WaterError::InvalidFalls)?
+            .set_obstacles(triangles)
     }
 
     /// Draw impact crowns on still water without transporting a foam field.
@@ -1457,7 +1257,7 @@ impl thrum_render::contribution::FeatureLate for Water {
                 WaterDrawKey::Spray => {
                     let crest = self.recorded_crest.active()
                         || matches!(self.foam_source, FoamSource::Plunging);
-                    p.draw_spray(pass, frame, crest);
+                    p.spray().draw(pass, frame, crest);
                     return;
                 }
                 WaterDrawKey::Streaks => {
@@ -1537,7 +1337,7 @@ impl thrum_render::contribution::FeatureLate for Water {
             }
             let wet = under.filter(|_| p.gather.as_ref().is_some_and(|g| g.under));
             if let Some(lens) = wet {
-                lens.draw_medium(pass, p);
+                lens.draw_medium(pass, p.lens_cut.as_ref().expect("prepared lens"));
                 pass.set_pipeline(surface);
             }
             pass.set_vertex_buffer(0, p.mesh.slice(..));
@@ -1599,7 +1399,7 @@ impl thrum_render::contribution::FeatureLate for Water {
                 pass.draw_indexed(0..tiles.index_count(), 0, 0..1);
             }
             if let Some(lens) = wet {
-                lens.draw_plumes(pass, p);
+                lens.draw_plumes(pass, p.interaction.as_ref());
             }
         }
     }
@@ -1710,6 +1510,15 @@ impl thrum_render::contribution::FeatureLate for Water {
 }
 impl thrum_render::contribution::FeaturePicking for Water {}
 impl thrum_render::contribution::FeatureShadows for Water {}
+#[cfg(not(target_arch = "wasm32"))]
+impl Water {
+    fn publish_resize(&mut self, replacement: prepare::resize::Replacement) {
+        replacement.install(self.prepared.as_mut().expect("prepared water"));
+        let bytes = self.resource_bytes();
+        self.report.lock().expect("water report").resources = bytes;
+    }
+}
+
 impl thrum_render::contribution::FeatureCameras for Water {
     fn secondary_view_slots(&self) -> Vec<thrum_render::contribution::SecondaryViewSlot> {
         if self.profile.scene_mirror {
@@ -1729,7 +1538,7 @@ impl thrum_render::contribution::FeatureCameras for Water {
         Ok(self
             .prepared
             .as_ref()
-            .and_then(prepare::WaterWorldState::mirror_resize_job))
+            .and_then(|state| prepare::resize::mirrors(state, Self::publish_resize)))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1741,10 +1550,9 @@ impl thrum_render::contribution::FeatureCameras for Water {
         Option<thrum_render::contribution::ExtentResizeJob>,
         thrum_render::runtime::FrameError,
     > {
-        Ok(self
-            .prepared
-            .as_ref()
-            .and_then(|p| p.resize_job(Some(extent), resize_secondary)))
+        Ok(self.prepared.as_ref().and_then(|state| {
+            prepare::resize::job(state, Some(extent), resize_secondary, Self::publish_resize)
+        }))
     }
     fn needs_render_capacity(&self, extent: [u32; 2]) -> bool {
         self.prepared.as_ref().is_some_and(|p| {
@@ -1837,7 +1645,7 @@ impl thrum_render::contribution::FeatureEffects for Water {
         self.prepared
             .as_ref()
             .and_then(|p| p.query.as_ref())
-            .is_some_and(query::Readback::has_work)
+            .is_some_and(query::gpu::Readback::has_work)
     }
     fn encode_tick_upload(
         &mut self,
@@ -2148,10 +1956,15 @@ impl FeatureEntry for Water {
                         )
                     })
             },
-            |sample| crest::Crests::from_live(sample, anchor, now),
+            |sample| sample.crests(anchor, now),
         );
-        self.recorded_crest
-            .clear_hulls(frame.time, self.interaction.as_ref(), self.query.as_ref());
+        if self.recorded_crest.active() {
+            if let Some(mailbox) = &self.interaction {
+                mailbox.clear_crests(frame.time.tick, &mut self.recorded_crest);
+            } else if let Some(mailbox) = &self.query {
+                mailbox.clear_crests(frame.time, &mut self.recorded_crest);
+            }
+        }
         self.offshore_displacement = self.recorded_crest.expand_bounds(
             live.as_ref()
                 .map_or(self.offshore_base, |sample| sample.displacement),
@@ -2411,7 +2224,9 @@ impl FeatureEntry for Water {
                 self.mapped.then_some(displayed_map),
                 (
                     &self.opaque,
-                    p.sheet.as_ref().map_or(&[], falls::Sheet::reflectors),
+                    p.sheet
+                        .as_ref()
+                        .map_or(&[], falls::sheet::Sheet::reflectors),
                 ),
                 row.level,
                 self.offshore_displacement,
@@ -2474,7 +2289,7 @@ impl FeatureEntry for Water {
                 now,
                 p.interaction
                     .as_ref()
-                    .map_or(&[], interaction::Interaction::impacts),
+                    .map_or(&[], interaction::gpu::Interaction::impacts),
                 foam::Budget::read(self.foam_quality.as_ref().expect("foam quality settings")),
             );
         }

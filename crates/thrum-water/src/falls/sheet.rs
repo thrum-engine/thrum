@@ -1,8 +1,11 @@
-use super::{Falls, Segment, active};
-use crate::{foam::Foam, interaction::Interaction};
+use super::{
+    Falls, active,
+    segment::{COLUMNS, Segment},
+};
+use crate::{foam::gpu::Foam, interaction::gpu::Interaction};
 use crate::{map_gpu::WaveTracks, optics::BodyBounds};
 use bytemuck::{Pod, Zeroable};
-use glam::{DVec2, DVec3, Vec3, Vec4};
+use glam::Vec3;
 use std::sync::Arc;
 use thrum_render::{
     atmosphere::EnvironmentProducts,
@@ -12,21 +15,18 @@ use thrum_render::{
         SceneSurface,
     },
 };
-use thrum_water_model::{Map, PathPoint};
+use thrum_water_model::Map;
 
-mod contact;
+pub(super) mod contact;
 mod film;
 mod front;
 mod pool;
+mod section;
 mod transit;
-pub(super) use contact::{Bends, route};
+use section::{ROWS, Vertex, curtain, strip};
 
-pub(in crate::falls) const ROWS: usize = 32;
 pub(crate) const PASS: &str = "waterfall sheet";
 const TRANSLUCENCY: &str = "waterfall translucency";
-const COLUMNS: usize = 12;
-const SPLASHES_PER_COLUMN: usize = 8;
-const SPLASHES_PER_SEGMENT: usize = COLUMNS * SPLASHES_PER_COLUMN;
 const SPLASHES_PER_HIT: u32 = 40;
 const PARCELS: u32 = 256;
 const FAN_ROWS: u32 = 16;
@@ -52,16 +52,6 @@ const SHEET_WGSL: &str = concat!(
     include_str!("flight.wgsl")
 );
 const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Vertex {
-    world_time: [f32; 4],
-    velocity_along: [f32; 4],
-    discharge: [f32; 4],
-    across_fraction: [f32; 4],
-    edge_receiver: [f32; 4],
-}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -109,7 +99,7 @@ fn mesh_bytes(falls: &Falls, limit: u64) -> Result<u64, String> {
     // Each column may also break up in free flight before its
     // first contact. One instance covers that entire path.
     let per_segment = COLUMNS
-        + SPLASHES_PER_SEGMENT
+        + pool::SPLASHES_PER_SEGMENT
         + if falls.rocks.is_some() {
             VERTICES_PER_SEGMENT + FLIGHTS_PER_SEGMENT + COLUMNS * super::runoff::STEPS
         } else {
@@ -530,158 +520,6 @@ impl Sheet {
     }
 }
 
-fn point_at(segment: &Segment, fraction: f64) -> (DVec3, DVec3, f64, f64) {
-    let distance = fraction * segment.bottom.distance;
-    let path = &segment.data.path;
-    let index = path
-        .partition_point(|point| point.distance <= distance)
-        .clamp(1, path.len() - 1);
-    let a = path[index - 1];
-    let stored = path[index];
-    let b = if stored.distance > segment.bottom.distance && a.distance < segment.bottom.distance {
-        segment.bottom
-    } else {
-        stored
-    };
-    let world = |p: PathPoint| DVec3::new(p.place[0], p.height, p.place[1]);
-    let alpha = (distance - a.distance) / (b.distance - a.distance).max(1e-9);
-    let position = world(a).lerp(world(b), alpha);
-    let velocity = (world(b) - world(a)) / (b.time - a.time).max(1e-9);
-    (
-        position,
-        velocity,
-        (b.time - a.time).mul_add(alpha, a.time),
-        distance,
-    )
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "world metres become shader floats"
-)]
-fn strip(
-    segments: &[Segment],
-    index: usize,
-    sheet: thrum_water_model::SheetProfile,
-    fraction: f64,
-) -> [Vertex; 3] {
-    let segment = &segments[index];
-    let lip = segment.data.lip.map(DVec2::from_array);
-    let centre = (lip[0] + lip[1]) * 0.5;
-    let across = (lip[1] - lip[0]).normalize_or_zero();
-    let level = segment
-        .plunge
-        .map_or(segment.bottom.height, |hit| hit.level);
-    // A path entering at the bank is already below the pool's level,
-    // so its foot stays on the rock as the surface moves.
-    let contact = match segment.plunge {
-        None => 0.0,
-        Some(hit) if segment.bottom.height < hit.level - 0.01 => 1.0,
-        Some(_) => 2.0,
-    };
-    let at = |side: usize| {
-        let sample = |segment: &Segment| {
-            if fraction >= 0.0 {
-                return point_at(segment, fraction);
-            }
-            let lip = segment.data.path[0];
-            let Some(tongue) = segment.tongue else {
-                let (point, velocity, time, distance) = point_at(segment, 0.0);
-                return (
-                    point + DVec3::Y * segment.data.launch_depth,
-                    velocity,
-                    time,
-                    distance,
-                );
-            };
-            let world = |point: PathPoint| DVec3::new(point.place[0], point.height, point.place[1]);
-            let z = world(lip) + DVec3::Y * segment.data.launch_depth;
-            let a = world(tongue);
-            (
-                z.lerp(a, -fraction),
-                (z - a) / -tongue.time,
-                -fraction * tongue.time,
-                -fraction * tongue.distance,
-            )
-        };
-        let (mut world, mut velocity, mut time, mut distance) = sample(segment);
-        let edge = side != 1;
-        let outer = side / 2;
-        let neighbour = if outer == 0 {
-            index.checked_sub(1)
-        } else {
-            index.checked_add(1)
-        };
-        let joined = neighbour.and_then(|i| segments.get(i)).filter(|other| {
-            edge && DVec2::from_array(other.data.lip[1 - outer]).distance_squared(lip[outer])
-                < 1e-10
-        });
-        let mut discharge = segment.data.discharge;
-        let mut launch = segment.data.launch_speed;
-        let mut launch_depth = segment.data.launch_depth;
-        let mut top = segment.data.path[0].height;
-        let lip_place = if edge { lip[outer] } else { centre };
-        if let Some(neighbour) = joined {
-            let (p, v, t, d) = sample(neighbour);
-            world = (world + p) * 0.5;
-            velocity = (velocity + v) * 0.5;
-            time = f64::midpoint(time, t);
-            distance = f64::midpoint(distance, d);
-            discharge = f64::midpoint(discharge, neighbour.data.discharge);
-            launch = f64::midpoint(launch, neighbour.data.launch_speed);
-            launch_depth = f64::midpoint(launch_depth, neighbour.data.launch_depth);
-            top = f64::midpoint(top, neighbour.data.path[0].height);
-        } else {
-            let offset = lip_place - centre;
-            world += DVec3::new(offset.x, 0.0, offset.y);
-        }
-        let physical = sheet.sample(discharge, launch, top - world.y, distance.max(0.0));
-        if fraction >= 0.0 {
-            let join = (1.0 - distance / (0.25 + 3.0 * launch_depth)).clamp(0.0, 1.0);
-            world.y += launch_depth * join * join;
-            let normal = DVec3::new(across.x, 0.0, across.y)
-                .cross(velocity)
-                .normalize_or_zero();
-            let forward = DVec3::new(velocity.x, 0.12, velocity.z);
-            let outward = if normal.dot(forward) >= 0.0 {
-                normal
-            } else {
-                -normal
-            };
-            if !edge {
-                let bulb = (4.0 * fraction * (1.0 - fraction)).max(0.0);
-                world += outward * bulb * 0.65 * physical.thickness;
-            }
-        }
-        Vertex {
-            world_time: world.as_vec3().extend(time as f32).to_array(),
-            velocity_along: velocity
-                .as_vec3()
-                .extend(lip_place.dot(across) as f32)
-                .to_array(),
-            discharge: [
-                launch as f32,
-                physical.white as f32,
-                0.0, // distance since detaching from a support
-                physical.thickness as f32,
-            ],
-            across_fraction: [
-                across.x as f32,
-                segment.bottom.distance as f32,
-                across.y as f32,
-                fraction as f32,
-            ],
-            edge_receiver: [
-                f32::from(edge),
-                level as f32,
-                contact,
-                f32::from(joined.is_some()),
-            ],
-        }
-    };
-    [at(0), at(1), at(2)]
-}
-
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -854,60 +692,6 @@ fn clearance_plane(delta: Vec3) -> f32 {
         .to_array();
     let d = (delta.length() * (63.0 / 0.36)).min(63.0) as u32;
     (x | (y << 6) | (z << 12) | (d << 18)) as f32
-}
-
-fn section_vertex(section: [Vertex; 3], distance: f32) -> Vertex {
-    if distance >= 1.0 {
-        return section[2];
-    }
-    let (a, b, t) = if distance <= 0.5 {
-        (section[0], section[1], 2.0 * distance)
-    } else {
-        (section[1], section[2], 2.0 * distance - 1.0)
-    };
-    let interpolate = |a, b| Vec4::from_array(a).lerp(Vec4::from_array(b), t).to_array();
-    Vertex {
-        world_time: interpolate(a.world_time, b.world_time),
-        velocity_along: interpolate(a.velocity_along, b.velocity_along),
-        discharge: interpolate(a.discharge, b.discharge),
-        across_fraction: interpolate(a.across_fraction, b.across_fraction),
-        edge_receiver: interpolate(a.edge_receiver, b.edge_receiver),
-    }
-}
-
-// Adjacent faces of the same lip share the exact same edge. Feather
-// only at a bank. A column boundary is never a gap in the current.
-#[expect(clippy::cast_precision_loss, reason = "fixed column count")]
-fn curtain(section: [Vertex; 3]) -> [Vertex; COLUMNS + 1] {
-    std::array::from_fn(|column| {
-        let part = column as f32 / COLUMNS as f32;
-        let mut vertex = section_vertex(section, part);
-        let edge = |end: Vertex, distance: f32| {
-            (1.0 - end.edge_receiver[3]) * (1.0 - 6.0 * distance).max(0.0)
-        };
-        vertex.edge_receiver[0] = edge(section[0], part) + edge(section[2], 1.0 - part);
-        vertex.edge_receiver[3] = 0.0;
-        vertex
-    })
-}
-
-fn stitch(vertices: &mut Vec<Vertex>, top: &[Vertex; COLUMNS + 1], bottom: &[Vertex; COLUMNS + 1]) {
-    for i in 0..COLUMNS {
-        let [a, b, c, d] = [top[i], top[i + 1], bottom[i], bottom[i + 1]];
-        if [a, b, c, d].iter().all(|v| v.edge_receiver[3] >= 1.0) {
-            continue;
-        }
-        let upper = contact::split(a, b);
-        let lower = contact::split(c, d);
-        if upper.is_none() && lower.is_none() {
-            vertices.extend([a, b, c, b, d, c]);
-            continue;
-        }
-        let middle = |u, v| [section_vertex([u, u, v], 0.75); 2];
-        let [e, f] = upper.unwrap_or_else(|| middle(a, b));
-        let [g, h] = lower.unwrap_or_else(|| middle(c, d));
-        vertices.extend([a, e, c, e, g, c, f, b, h, b, d, h]);
-    }
 }
 
 #[cfg(test)]

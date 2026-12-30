@@ -8,7 +8,7 @@ pub(crate) struct Course {
     pub seconds: f64,
 }
 
-pub(crate) fn course(map: &Map, place: [f64; 2], velocity: [f64; 2]) -> Option<Course> {
+pub(crate) fn estimate(map: &Map, place: [f64; 2], velocity: [f64; 2]) -> Option<Course> {
     let speed = velocity[0].hypot(velocity[1]);
     if !speed.is_finite() || speed == 0. {
         return None;
@@ -64,7 +64,7 @@ pub(super) fn underway(page: &super::Page, map: &Map) -> Vec<Underway> {
             if reference <= 0. || !reference.is_finite() {
                 return None;
             }
-            let course = course(map, body.place, load.velocity)?;
+            let course = estimate(map, body.place, load.velocity)?;
             let (sin, cos) = body.heading.sin_cos();
             Some(Underway {
                 place: body.place,

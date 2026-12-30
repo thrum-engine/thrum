@@ -1,10 +1,12 @@
-use super::{Budget, Contact, Report, Whitewater, Witness};
+use super::{Budget, HULL_LIMIT, LEVEL_SIDE as SIDE, Report, Whitewater, Witness};
+mod settings;
 use crate::{
     column::{COMPONENT_LIMIT, Component},
     map_gpu::declarations_at,
     surf::SurfGpu,
 };
-use bytemuck::{Pod, Zeroable};
+use bytemuck::Zeroable;
+use settings::{FAN_COUNT, IMPACT_LIMIT, Settings};
 use std::fmt::Write;
 use thrum_render::binding;
 use thrum_render::{
@@ -21,22 +23,16 @@ pub(crate) use impact_spray::ImpactSpray;
 #[cfg(test)]
 mod tests;
 
-pub(super) const SIDE: u32 = 256;
 const CELLS: u64 = (SIDE * SIDE) as u64;
 const SPACING: [f32; 2] = [0.25, 2.0];
 const MAX_TICKS: u64 = 8;
 const STOCK_RECORDS: u64 = 4 * CELLS + 2;
 const SPRAY_SIDE: u32 = 32;
-// Each moving body or impact owns one workgroup. These banks are
-// independent of the scrolling windows that carry the foam field.
-const IMPACT_LIMIT: usize = 16;
-const FAN_COUNT: u32 = 64;
 const SPRAY_RECORD_BYTES: u64 = 32;
 const PASS: &str = "whitewater";
 const SURF_FIRST: u32 = 12;
 const SHORE_BIRTHS: u32 = 17;
 const PLUNGE_BINDING: u32 = 25;
-pub(super) const HULL_LIMIT: usize = 16;
 const ENTRY_POINTS: [&str; 4] = [
     "prepare_transport",
     "step_foam",
@@ -55,89 +51,6 @@ enum Work {
     Step,
     /// Re-sample the stocks into a window of another size instead of stepping.
     Resample,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct HullRecord {
-    location_axis: [f32; 4],
-    extent_rate: [f32; 4],
-    velocity: [f32; 4],
-    section: [f32; 4],
-}
-
-impl From<&Contact> for HullRecord {
-    fn from(contact: &Contact) -> Self {
-        let hull = contact.hull;
-        let (depth, [fx, fz]) = contact
-            .propeller
-            .map_or((0.0, [0.0; 2]), |p| (p.depth, p.thrust));
-        let [x, z] = hull.place;
-        let [dx, dz] = hull.forward;
-        let [length, width] = hull.extent;
-        Self {
-            location_axis: [x, z, dx, dz],
-            extent_rate: [length, width, hull.drag_power, depth],
-            velocity: [hull.velocity[0], hull.velocity[1], fx, fz],
-            section: contact
-                .waterline
-                .and_then(|w| w.parameters(hull.extent))
-                .unwrap_or([-1., 0., 0., 0.]),
-        }
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Settings {
-    origins: [[i32; 4]; 4],
-    banks: [u32; 4],
-    time_wind: [f32; 4],
-    camera: [f32; 4],
-    jacobian_variance: [f32; 4],
-    long_bounds: [f32; 4],
-    hulls: [HullRecord; HULL_LIMIT],
-    components: [Component; COMPONENT_LIMIT],
-    strikes: [[f32; 4]; IMPACT_LIMIT],
-    release: [[f32; 4]; IMPACT_LIMIT],
-    tracks: [[f32; 4]; IMPACT_LIMIT],
-    // Fixed footer read by the submitted-frame browser probe.
-    window: [u32; 4],
-    hold: [f32; 4],
-}
-
-impl Settings {
-    // Impacts are released only on a live Step. The first estimate can
-    // use their travel records without enlarging the uniform on every draw.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "inputs are GPU metres and seconds"
-    )]
-    fn underway(&mut self, map: &thrum_water_model::Map) -> bool {
-        const {
-            assert!(HULL_LIMIT <= IMPACT_LIMIT);
-        }
-        let mut active = false;
-        for (hull, course) in self.hulls[..self.banks[2] as usize]
-            .iter()
-            .zip(&mut self.tracks)
-        {
-            let [_, _, work, depth] = hull.extent_rate;
-            if work <= 0. || (depth <= 0. && hull.section[0] < 0.) {
-                continue;
-            }
-            let [x, z, ..] = hull.location_axis;
-            let [vx, vz, ..] = hull.velocity;
-            if let Some(path) =
-                crate::interaction::course(map, [x, z].map(f64::from), [vx, vz].map(f64::from))
-            {
-                let [u, v] = path.current;
-                *course = [u as f32, v as f32, path.seconds as f32, path.body as f32];
-                active = true;
-            }
-        }
-        active
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -411,7 +324,7 @@ impl Foam {
     ) -> wgpu::Buffer {
         // A spray edit replaces the storage tail. A steady fall has
         // no reason to upload the same sources again on the next step.
-        let bytes = (16 + capacity * size_of::<crate::falls::Source>()) as u64;
+        let bytes = (16 + capacity * size_of::<crate::falls::plunge::Source>()) as u64;
         if let Some(births) = previous.and_then(|foam| foam.plunge_births.as_ref())
             && births.size() == bytes
         {
@@ -543,7 +456,7 @@ impl Foam {
         let mut source = crate::records::SWEEP_FIELD.to_owned()
             + &Self::with_stocks(surf.is_some(), waves, Self::WRITE)
             + &map.map_or_else(|| declarations_at(0), |map| map.sampling_source(0))
-            + &crate::interaction::Interaction::sample_source(0, 7, 8, wake)
+            + &crate::interaction::gpu::Interaction::sample_source(0, 7, 8, wake)
             + &crate::flow::carriage_source(flow.is_some())
             + &shore
             + include_str!("../crest_map.wgsl")
@@ -720,7 +633,7 @@ impl Foam {
         &self,
         queue: &wgpu::Queue,
         time: EffectTime,
-        plunges: &mut crate::falls::Plunges,
+        plunges: &mut crate::falls::plunge::Plunges,
     ) {
         if let Some(buffer) = &self.plunge_births {
             // The interval must agree with the transport step, including

@@ -11,9 +11,10 @@ pub(crate) mod history;
 mod lens_admission;
 mod rest;
 mod short;
+pub(crate) mod storage;
 pub(super) use rest::{RestMesh, Vertices};
 use short::ShortBand;
-pub(super) use short::ShortWaveDomain;
+pub(super) use short::{ShortWaveDomain, cascade_geometry_weight};
 
 pub(super) const DRAW: &str = "water through lens";
 
@@ -30,7 +31,7 @@ pub(super) struct Admission<'a> {
     pub(super) contact: f64,
     pub(super) transformed_ceiling: Option<f64>,
     pub(super) live_ceiling: Option<f64>,
-    pub(super) wake: Option<&'a super::interaction::Interaction>,
+    pub(super) wake: Option<&'a super::interaction::gpu::Interaction>,
     pub(super) rain: f64,
     pub(super) flow: [f64; 2],
     pub(super) wind_current: bool,
@@ -118,8 +119,16 @@ impl Underwater {
         let rows = candidates
             .zip(short::bed_taps(map.bed(), centre, radius))
             .map_or(u16::MAX, |(c, taps)| c.rows(taps));
-        self.chart_ceiling(map, centre, radius, admission.flow, rows)
-            .map_or(f64::INFINITY, |level| level + admission.rain)
+        charts::ceiling(
+            self.long_amplitude,
+            &self.short,
+            map,
+            centre,
+            radius,
+            admission.flow,
+            rows,
+        )
+        .map_or(f64::INFINITY, |level| level + admission.rain)
     }
 
     fn admitted_where(
@@ -163,9 +172,16 @@ impl Underwater {
             {
                 return false;
             }
-            return self
-                .chart_ceiling(map, centre, radius, admission.flow, u16::MAX)
-                .is_some_and(|roof| roof < plane.lowest);
+            return charts::ceiling(
+                self.long_amplitude,
+                &self.short,
+                map,
+                centre,
+                radius,
+                admission.flow,
+                u16::MAX,
+            )
+            .is_some_and(|roof| roof < plane.lowest);
         }
         if let Some(ceiling) = admission.live_ceiling {
             let (level, _) = admission
@@ -313,11 +329,6 @@ impl Underwater {
 
 fn scaled_upper(value: f64, [lo, hi]: [f64; 2]) -> f64 {
     if value < 0.0 { lo * value } else { hi * value }
-}
-
-pub(super) fn cascade_geometry_weight(length: f64, spacing: f64) -> f64 {
-    let ratio = ((spacing * 128.0 / length - 1.0) / 3.0).clamp(0.0, 1.0);
-    1.0 - ratio * ratio * (3.0 - 2.0 * ratio)
 }
 
 struct Plane {

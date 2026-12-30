@@ -1,6 +1,6 @@
 //! Immutable chart samples. A frame selects an interval from the displayed map;
 //! the shader mixes each corner before bilinear sampling and joining.
-use super::write_layer;
+use super::lattice::write_layer;
 use crate::WaterError;
 use thrum_water_model::Map;
 

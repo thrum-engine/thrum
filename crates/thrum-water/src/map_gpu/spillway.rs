@@ -1,7 +1,7 @@
 //! Both shores can carry flow immediately after reversal. Their
 //! downhill paths stay on disjoint sides of the surveyed divide, so
 //! they can share one bed rectangle with a body tag in the spare lane.
-use super::{Map, MapGpu, write_rectangle};
+use super::{Map, MapGpu, lattice::write_rectangle};
 
 impl MapGpu {
     #[expect(

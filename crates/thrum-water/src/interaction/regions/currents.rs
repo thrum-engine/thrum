@@ -1,4 +1,4 @@
-use super::{Cell, DRY, Wet};
+use super::cell::{Cell, DRY, Wet};
 use bytemuck::{Pod, Zeroable};
 use glam::DVec2;
 

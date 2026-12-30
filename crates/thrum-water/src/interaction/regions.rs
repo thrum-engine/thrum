@@ -1,45 +1,20 @@
 use super::{CELLS, SIDE};
-use bytemuck::{Pod, Zeroable};
+mod cell;
+mod work;
+use cell::Wet;
+pub(super) use cell::{Cell, DEPTHS, DRY, REST};
 use thrum_water_model::Map;
 
 mod currents;
 mod hollows;
 mod joins;
-mod schedule;
+pub(super) mod schedule;
 pub(super) use currents::{CARRIAGE_COUNTS, CellCarriage};
 pub(super) use hollows::WetHollows;
-use schedule::Budget;
-pub(super) use schedule::Schedule;
 use std::sync::Arc;
+use work::Budget;
 
 type WaterSamples = Arc<[Option<Wet>]>;
-
-pub(super) const DRY: u32 = u32::MAX;
-pub(super) const REST: u32 = u32::MAX;
-pub(super) const DEPTHS: [&[f32]; 3] = [
-    &[0.25, 0.5, 1.0, 2.0, 4.0, 8.0],
-    &[1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0],
-    &[0.005, 0.01, 0.02, 0.04, 0.08, 0.16, 0.32],
-];
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub(super) struct Cell {
-    pub region: u32,
-    pub low: u32,
-    pub high: u32,
-    pub blend: f32,
-    pub shore_loss: f32,
-}
-
-#[derive(Clone, Copy)]
-struct Wet {
-    body: usize,
-    component: Option<u32>,
-    depth: f32,
-    level: f64,
-    current: [f64; 2],
-}
 
 #[derive(Default)]
 pub(super) struct Window {
