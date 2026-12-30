@@ -21,7 +21,7 @@ use objc2_core_audio::{
     kAudioObjectPropertyScopeOutput,
 };
 
-use crate::output::OutputError;
+use crate::output::status::OutputError;
 
 // kAudioObjectSystemObject has the fixed object ID 1.
 const SYSTEM: u32 = 1;

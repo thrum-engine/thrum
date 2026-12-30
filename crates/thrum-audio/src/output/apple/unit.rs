@@ -18,7 +18,7 @@ use objc2_audio_toolbox::{
     kAudioUnitManufacturer_Apple, kAudioUnitType_Output,
 };
 
-use crate::output::OutputError;
+use crate::output::status::OutputError;
 
 #[cfg(target_os = "ios")]
 const SUBTYPE: u32 = u32::from_be_bytes(*b"rioc"); // kAudioUnitSubType_RemoteIO

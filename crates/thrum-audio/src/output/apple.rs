@@ -26,7 +26,7 @@ use self::{
     tap::Capture,
     unit::Unit,
 };
-use super::{OutputError, OutputState};
+use super::status::{OutputError, OutputState};
 use crate::{Mix, SAMPLE_RATE, diagnostics::ReferenceRun};
 
 pub use tap::{Pull, Tap};

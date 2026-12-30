@@ -10,7 +10,8 @@
 
 use std::collections::HashMap;
 
-use super::{FoliageDetailBand, FoliageInstance, RadialView};
+use super::lod::{FoliageDetailBand, RadialView};
+use super::placement::FoliageInstance;
 
 /// Vertical pixels of the reference view against which projected plant heights are measured.
 ///

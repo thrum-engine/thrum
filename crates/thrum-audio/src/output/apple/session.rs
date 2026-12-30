@@ -20,7 +20,7 @@ use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNotificationName, NSNumber, NSString,
 };
 
-use crate::output::OutputError;
+use crate::output::status::OutputError;
 
 const BEGAN: u8 = 1;
 const ENDED: u8 = 2;

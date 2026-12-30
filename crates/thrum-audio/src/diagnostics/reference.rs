@@ -9,7 +9,7 @@ use crate::{
     },
 };
 
-use super::{LAYER_NAMES, layered_fixture};
+use super::layered::{LAYER_NAMES, layered_fixture};
 
 const REFERENCE_PRODUCTS: [&[u8]; 4] = [
     include_bytes!("../../tests/fixtures/audio/effect.sound"),

@@ -183,7 +183,7 @@ pub(super) fn impostor_lease_indices(config: &crate::CookedConfig) -> Vec<(usize
 impl Pipelines {
     pub(super) fn new(
         surface: &SceneSurface<'_>,
-        target: &mut super::Target,
+        target: &mut crate::material::Target,
         config: &crate::CookedConfig,
     ) -> Self {
         let observe_coverage = config.replays_foliage_coverage();

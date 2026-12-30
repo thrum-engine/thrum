@@ -14,7 +14,7 @@ use thrum_render::{
 };
 
 use super::records::{History, IMPOSTOR_CUTOFF, ImpostorInstanceGpu};
-use super::select::{ImpostorCaster, caster_runs, geometry_casts};
+use super::select::{ImpostorCaster, TierFrame, caster_runs, geometry_casts};
 use crate::draw::bindings::MaterialBindings;
 use crate::draw::shadow::caster_depth;
 use crate::foliage::{
@@ -665,7 +665,7 @@ impl BoundImpostorBatch {
         &self,
         queue: &wgpu::Queue,
         frame: &ContributionFrame,
-        tiers: super::TierFrame<'_>,
+        tiers: TierFrame<'_>,
         live_wind: Option<[f32; 2]>,
         bypass_culling: bool,
         stats: &mut crate::FoliageStagingStats,
@@ -737,7 +737,7 @@ impl BoundImpostorBatch {
         &self,
         queue: &wgpu::Queue,
         views: &[SecondaryViewFrame],
-        tiers: &[super::TierFrame<'_>],
+        tiers: &[TierFrame<'_>],
         live_wind: Option<[f32; 2]>,
         bypass_culling: bool,
         stats: &mut crate::FoliageStagingStats,
