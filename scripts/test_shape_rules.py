@@ -583,6 +583,37 @@ test_role="fixtures"
         self.write(table, "impl crate::contribution::FeatureDraw for FeatureTable { fn draw(&self) {} fn pick(&self) {} }")
         self.assertEqual(self.found("feature-forwarding", table), [])
 
+    def test_forwarding_follows_a_protocol_out_of_its_reexport(self):
+        src = "crates/thrum-render/src/"
+        facade, api, table = [src + f for f in ("contribution.rs", "features/entry.rs", "contribution/list.rs")]
+        self.write(facade, "pub use crate::features::entry::FeatureDraw;")
+        self.write(api, "pub trait FeatureDraw { fn draw(&self) {} fn pick(&self) {} }")
+        self.write(table, "impl FeatureDraw for FeatureTable { fn draw(&self) { fn pick() {} } }")
+        for changed in (api, table, facade):
+            self.assertIn(f"{api}:1: feature-forwarding:", " ".join(self.found("feature-forwarding", changed)))
+        self.assertEqual(shapes.inventory(self.root)[1]["feature-forwarding"], [(api, 1)])
+        self.write(table, "impl crate::FeatureDraw for FeatureTable { fn draw(&self) {} fn pick(&self) {} }")
+        self.assertFalse(self.found("feature-forwarding", table))
+        self.write(api, "pub use crate::passes::FeatureDraw;")
+        self.assertTrue(self.found("feature-forwarding", api), "a missing protocol cannot disable this wall")
+        moved = src + "passes.rs"
+        self.write(moved, "pub trait FeatureDraw { fn draw(&self) {} fn pick(&self) {} }")
+        self.assertFalse(self.found("feature-forwarding", moved))
+        self.write(moved, "pub trait FeatureDraw { fn draw(&self) {} fn pick(&self) {} fn trace(&self) {} }")
+        self.assertTrue(self.found("feature-forwarding", moved))
+
+    def test_view_state_and_blanket_can_move_independently_of_the_table(self):
+        src = "crates/thrum-render/src/"
+        view, erased, table = [src + f for f in ("features/view_state.rs", "features/erased.rs", "contribution/list.rs")]
+        self.write(view, "trait RenderFeature { fn create_view(&self) {} } "
+                         "trait FeatureViews { fn camera_storage(&self) {} }")
+        self.write(erased, "impl<F: RenderFeature> FeatureViews for F { fn camera_storage(&self) {} }")
+        self.write(table, "impl RenderFeature for FeatureTable { fn create_view(&self) {} }")
+        self.assertFalse(self.found("feature-forwarding", view))
+        self.write(erased, "impl<F: RenderFeature> FeatureViews for F {}")
+        for changed in (view, erased, table):
+            self.assertIn(f"{view}:1: feature-forwarding:", " ".join(self.found("feature-forwarding", changed)))
+
     def test_production_and_erased_view_hooks_both_need_forwarding(self):
         api = "crates/thrum-render/src/contribution.rs"
         table = "crates/thrum-render/src/contribution/list.rs"

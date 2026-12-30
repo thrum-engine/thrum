@@ -74,7 +74,7 @@ def inventory(root, only=None, known=None):
     refusals = []
     for rule, path, line in architecture_sites(root, paths, only):
         sites[rule].append((path, line))
-    sites["feature-forwarding"] = list(feature_forwarding(root, only))
+    sites["feature-forwarding"] = list(feature_forwarding(root, only, everything))
     # Whether a child is test-only depends on its parent, which may be unchanged.
     if only is None or any(p.startswith(RENDER_SOURCE) and p.endswith(".rs") for p in only):
         sites["layering"] = list(layering_sites(root, paths))

@@ -410,33 +410,55 @@ def end_brace(code, start):
     return len(code)
 
 
-def feature_forwarding(root, only):
-    """Check both sides when a protocol gains a default or a table method goes away."""
-    api = RENDER_SOURCE + "contribution.rs"
-    table = RENDER_SOURCE + "contribution/list.rs"
-    if only is not None and not {api, table}.intersection(only):
+def feature_forwarding(root, only, known):
+    """Match the protocols and the table wherever they live in the renderer."""
+    def source(path):
+        return path.startswith(RENDER_SOURCE) and path.endswith(".rs") and not test_file(path)
+
+    if only is not None and not any(map(source, only)):
         return
 
-    def methods(path, pattern):
-        if not (root / path).is_file():
-            return
-        text = text_of(root / path)
-        _, _, code = production(mask(text, strings=True))
-        for group in re.finditer(pattern, code):
-            end = end_brace(code, group.end())
-            for method in re.finditer(r"\bfn\s+(\w+)\b", code[group.end():end]):
-                yield (group[1], method[1]), line_of(code, group.end() + method.start())
+    trait = re.compile(r"\btrait\s+(RenderFeature|Feature\w+)\b[^{;]*\{")
+    member = re.compile(r"\bimpl\s+(?:[\w:]+::)?(RenderFeature|Feature\w+)\s+for\s+(?:[\w:]+::)?FeatureTable\s*\{")
+    erased = re.compile(r"\bimpl\s*<\s*F\s*:\s*RenderFeature\s*>\s*(FeatureViews)\s+for\s+F\s*\{")
+    declared, provided = {}, set()
+    roles, bodies = set(), {}
 
-    declared = methods(api, r"\btrait\s+(RenderFeature|Feature\w+)\b[^{;]*\{")
-    members = methods(table, r"\bimpl\s+(?:[\w:]+::)?(RenderFeature|Feature\w+)\s+for\s+FeatureTable\s*\{")
-    provided = {key for key, _ in members}
-    # The erased protocol is implemented once for every typed feature. The table
-    # still has to provide every underlying RenderFeature method itself.
-    erased = methods(api, r"\bimpl\s*<\s*F\s*:\s*RenderFeature\s*>\s*(FeatureViews)\s+for\s+F\s*\{")
-    provided.update(key for key, _ in erased)
-    for key, line in declared:
+    def methods(code, group):
+        end = end_brace(code, group.end())
+        # A helper inside a default method cannot stand in for a protocol hook.
+        depth = 0
+        for part in re.finditer(r"[{}]|\bfn\s+(\w+)\b", code[group.end():end]):
+            if part[1] and not depth:
+                yield (group[1], part[1]), line_of(code, group.end() + part.start())
+            elif not part[1]:
+                depth += 1 if part[0] == "{" else -1
+
+    for path in filter(source, known):
+        text = text_of(root / path)
+        if "Feature" not in text or not ("trait" in text or "FeatureTable" in text or "FeatureViews" in text):
+            continue
+        skip, _, code = production(mask(text, strings=True))
+        if skip:
+            continue
+        for group in trait.finditer(code):
+            roles.add(group[1])
+            for key, line in methods(code, group):
+                declared[key] = path, line
+        # The erased protocol is implemented once on every typed feature.
+        for pattern in (member, erased):
+            for group in pattern.finditer(code):
+                bodies[group[1]] = path, line_of(code, group.start())
+                provided.update(key for key, _ in methods(code, group))
+
+    for key, site in declared.items():
         if key not in provided:
-            yield api, line
+            yield site
+    # An implementation without a visible protocol can mean that the guard
+    # lost a declaration during a move. Report the surviving implementation.
+    for role, site in bodies.items():
+        if role not in roles:
+            yield site
 
 
 def owner_sites(code, path):
