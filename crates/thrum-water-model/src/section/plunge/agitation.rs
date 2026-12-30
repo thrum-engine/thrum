@@ -1,6 +1,6 @@
 //! Transverse motion of an exposed crest and the ensuing hydraulic jump.
 //! Both responses have zero mean at fixed cross-shore station and age.
-use super::{BreakerRun, G, PANELS, TAU};
+use super::{G, TAU};
 
 // Four short gravity waves travelling across the exposed sheet. Integral
 // harmonics close with the incident train. Alternate their directions and
@@ -47,37 +47,13 @@ pub(super) fn crest(
     [speed * rise, speed * lift]
 }
 
-impl BreakerRun {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "the horizontal sample is inside the prepared run"
-    )]
-    pub(super) fn agitation(&self, x: f64, l: f64, m: usize, b: f64) -> [f64; 2] {
-        let s = x / self.step;
-        if !(0.0..PANELS as f64).contains(&s) {
-            return [0.; 2];
-        }
-        let j = s as usize;
-        let f = s - j as f64;
-        let field = std::array::from_fn(|c| {
-            let at = |row: usize| {
-                let i = row * (PANELS + 1) + j;
-                self.roller[i][c] * (1.0 - f) + self.roller[i + 1][c] * f
-            };
-            at(m) * (1.0 - b) + at(m + 1) * b
-        });
-        modes(field, l, self.wave.amplitude)
-    }
-}
-
 // Release position and elapsed life move as first moments of the same
 // tracer as the energy. Resolve four approximately logarithmic bands,
 // with no transverse DC term. Equal vertical velocity variance per band.
 // Longitudinal and transverse wavenumbers are integer harmonics of
 // the incident amplitude scale. The phase follows the release, never
 // the current position of a panel, the camera or the render clock.
-fn modes([k, _, source, age]: [f64; 4], l: f64, amplitude: f64) -> [f64; 2] {
+pub(super) fn modes([k, _, source, age]: [f64; 4], l: f64, amplitude: f64) -> [f64; 2] {
     if k <= 1.0e-5 {
         return [0.; 2];
     }

@@ -4,7 +4,7 @@ use std::fmt;
 
 use thrum_core::profile::Number;
 
-use crate::{index, n};
+use crate::grid::{index, n};
 
 /// A grey picture that says how much of a soil lies at each place: none where it is black, all where
 /// it is white. North is at its top.

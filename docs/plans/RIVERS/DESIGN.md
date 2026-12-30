@@ -17,7 +17,7 @@ Paths are under `crates/` unless they start with `examples/` or `scripts/`. `sol
 |---|---|---|
 | `solver/` | Solves the steady flow over a bed and builds the river file. CPU, `f64`, no graphics | Ahead of time |
 | `model/river.rs` | Reads the file and refuses a damaged or stale one | At load |
-| `model/samples.rs` | Holds a river's flow samples and mixes them at the gauge | Tick and frame |
+| `model/samples.rs`, `model/map/rivers.rs` | The samples bracket the gauge. The map attaches the river and mixes the samples across its reaches. | Load, tick and frame |
 | `model/routing.rs` | Moves the gauge from a volume of water, if the game wants that | Tick |
 | `model/flow.rs`, `water/flow.rs` | The short waves a current makes | Frame, and per tick for the query |
 | `model/fall.rs`, `water/falls.rs` | A fall's path, its plunge and its sheet | Tick and frame |

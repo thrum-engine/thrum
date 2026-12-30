@@ -1,6 +1,26 @@
 //! A conservative skip map for the half-cell exposure walk.
 use crate::Bed;
 
+/// How far a ray toward the source runs over water. `(sin, cos)` is the way the wave travels.
+pub(super) fn ray(
+    bed: &Bed,
+    point: [f64; 2],
+    (sin, cos): (f64, f64),
+    level: f64,
+    limit: f64,
+) -> (f64, bool) {
+    let step = bed.spacing * 0.5;
+    let mut t = step;
+    while t <= limit {
+        match bed.height([point[0] - t * cos, point[1] - t * sin]) {
+            None => return (t, true),
+            Some(h) if h >= level => return ((t - step).max(0.0), false),
+            _ => t += step,
+        }
+    }
+    (limit, true)
+}
+
 pub(super) struct Clearance {
     steps: Vec<u16>,
 }
@@ -79,7 +99,7 @@ impl Clearance {
         limit: f64,
     ) -> (f64, bool) {
         if self.steps.is_empty() {
-            return super::ray(bed, point, (sin, cos), level, limit);
+            return ray(bed, point, (sin, cos), level, limit);
         }
         let step = bed.spacing * 0.5;
         let mut t = step;

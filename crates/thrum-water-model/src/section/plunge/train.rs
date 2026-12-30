@@ -176,7 +176,7 @@ impl Train {
     }
 }
 impl Train {
-    pub(super) fn before(&self, s: f64, t: f64, entry: f64) -> super::Response {
+    pub(super) fn before(&self, s: f64, t: f64, entry: f64) -> super::mesh::Response {
         let scale = (G * self.depth).sqrt();
         let x = s - scale * self.coef[SPEED] * t;
         let k = self.wavenumber();

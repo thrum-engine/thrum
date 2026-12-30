@@ -2,6 +2,7 @@
 //! the march to the stopping rule, and what the solve writes: depth, current, the energy account
 //! and the narrow stretches.
 use crate::brink::{Brink, brinks};
+use crate::declare::Held;
 use crate::fall::{Ends, Ground, launch};
 use crate::scheme::{DRY, Fixed, G, Landing};
 use crate::{Declaration, Grid, Profile, RiverError, State, Stepper};
@@ -41,13 +42,6 @@ pub struct Narrow {
     pub cells: usize,
     /// Its least wet width across the current, in cells.
     pub least_width: usize,
-}
-
-/// Which body holds a cell's level.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Held {
-    Receiver(usize),
-    Source(usize),
 }
 
 /// The steady flow one solve wrote.

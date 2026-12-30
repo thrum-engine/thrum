@@ -1,28 +1,15 @@
 //! Propagate one zero-mean pulse from the incident swell, switch equations
 //! at first contact, and sample the response for a travelling wave train.
+use super::cycle::wavenumber;
 use super::{
-    Contact, G, Node, Response,
-    bore::{Bore, Surface},
+    Contact, Node,
+    bore::{Bore, surface::Surface},
     impact, mesh,
+    mesh::Response,
     potential::Tank,
 };
 use crate::WaterError;
 use std::f64::consts::{PI, TAU};
-
-/// Solve the finite-depth dispersion relation. k tanh(kh) is monotone.
-pub(super) fn wavenumber(omega: f64, depth: f64) -> f64 {
-    let target = omega * omega / G;
-    let (mut lo, mut hi) = (target, target + 1.0 / depth);
-    for _ in 0..50 {
-        let k = f64::midpoint(lo, hi);
-        if k * (k * depth).tanh() < target {
-            lo = k;
-        } else {
-            hi = k;
-        }
-    }
-    f64::midpoint(lo, hi)
-}
 
 pub(super) struct Solve {
     pub(super) entry: f64,

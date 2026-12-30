@@ -8,20 +8,15 @@ mod cycle;
 mod impact;
 mod mesh;
 mod potential;
-mod runup;
-pub use runup::{Runup, RunupProfile, SettledBeach};
+pub(crate) mod runup;
+pub use runup::strip::Runup;
 mod step;
 mod train;
-use super::BreakerSection;
 use crate::{Bed, GRAVITY as G, WaterError};
 use impact::Contact;
-use mesh::Node;
+use mesh::{Node, PANELS, Response, STEPS};
 use std::f64::consts::TAU;
 use thrum_sea_model::Component;
-
-type Response = [f64; 4];
-const PANELS: usize = 384;
-const STEPS: usize = 256;
 
 /// An immutable response of a uniform reef to one incoming swell.
 #[derive(Clone)]
@@ -41,16 +36,8 @@ pub struct BreakerRun {
     runup: Option<Runup>,
 }
 
-impl BreakerSection {
-    /// Solve along the wet line from offshore to inshore, in world metres.
-    /// Use where bed sections are equivalent along the crest. The incoming
-    /// component must be present in the field. Oblique incidence delays the
-    /// neighbouring sections by the incident phase difference.
-    ///
-    /// # Errors
-    /// Rejects invalid forcing, dry or undersampled sections, a packet that
-    /// cannot fit on the receiving bed and unstable free-boundary solutions.
-    pub fn from_swell(
+impl BreakerRun {
+    pub(super) fn from_swell(
         bed: &Bed,
         level: f64,
         offshore: [f64; 2],
@@ -110,8 +97,7 @@ impl BreakerSection {
         let profile = run.values.iter().map(|q| q[1].abs()).fold(0., f64::max);
         let k = run.roller.iter().map(|q| q[0]).fold(0., f64::max);
         let vertical = profile + 8.0_f64.sqrt() * 2. * k / (3. * G);
-        let mut section = Self::first();
-        section.run = Some(Box::new(BreakerRun {
+        Ok(Self {
             origin: offshore,
             axis,
             wave,
@@ -125,16 +111,14 @@ impl BreakerSection {
             reach,
             vertical,
             runup: None,
-        }));
-        Ok(section)
+        })
     }
-    /// Prepared incident response, if this section uses a measured transect.
-    #[must_use]
-    pub fn breaker(&self) -> Option<&BreakerRun> {
-        self.run.as_deref()
+
+    /// Centre of the inlet on the surveyed transect.
+    pub(crate) fn inlet(&self) -> [f64; 2] {
+        std::array::from_fn(|i| self.origin[i] + self.entry * self.axis[i])
     }
-}
-impl BreakerRun {
+
     /// Offshore position and unit cross-shore axis, in x/z order.
     pub fn transect(&self) -> ([f64; 2], [f64; 2]) {
         (self.origin, self.axis)
@@ -147,6 +131,28 @@ impl BreakerRun {
     pub fn grid(&self) -> (f64, f64) {
         (self.entry, self.step)
     }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the horizontal sample is inside the prepared run"
+    )]
+    fn agitation(&self, x: f64, l: f64, m: usize, b: f64) -> [f64; 2] {
+        let s = x / self.step;
+        if !(0.0..PANELS as f64).contains(&s) {
+            return [0.; 2];
+        }
+        let j = s as usize;
+        let f = s - j as f64;
+        let field = std::array::from_fn(|c| {
+            let at = |row: usize| {
+                let i = row * (PANELS + 1) + j;
+                self.roller[i][c] * (1.0 - f) + self.roller[i + 1][c] * f
+            };
+            at(m) * (1.0 - b) + at(m + 1) * b
+        });
+        agitation::modes(field, l, self.wave.amplitude)
+    }
+
     /// Conservative horizontal displacement in metres for the whole run.
     pub fn reach(&self) -> f64 {
         self.reach

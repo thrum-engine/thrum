@@ -1,6 +1,6 @@
 //! Swept volume of wet faces. Keep the two signs apart: a body
 //! travelling parallel to the surface still makes a bow and a stern.
-use super::{Vector, WaterLoad, along};
+use super::vector::{Vector, along};
 
 /// One sign of the volume swept through water in a step.
 #[derive(Clone, Copy, Debug)]
@@ -55,13 +55,5 @@ impl Flux {
                     },
                 }
             })
-    }
-}
-
-impl WaterLoad {
-    /// Water pushed out and drawn in by this velocity field held over
-    /// the specified seconds. The centroids include angular motion.
-    pub fn displacements(&self, seconds: f64) -> impl Iterator<Item = SweptVolume> {
-        Flux::parts(self.flow, seconds, 0.)
     }
 }

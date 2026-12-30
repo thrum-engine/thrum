@@ -5,7 +5,7 @@
 use std::f64::consts::{PI, TAU};
 use thrum_sea_model::{Forcing, SeaError, Spectrum};
 
-const G: f64 = 9.81;
+use crate::GRAVITY as G;
 const KM: f64 = 370.0;
 
 // Neutral wind at ten metres, smooth-flow limit and the low-wind

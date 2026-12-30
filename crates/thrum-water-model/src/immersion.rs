@@ -3,12 +3,12 @@
 mod displacement;
 use displacement::Flux;
 pub use displacement::SweptVolume;
-mod entry;
+pub(crate) mod entry;
 use crate::{GRAVITY, Surface, WATER_DENSITY};
-pub use entry::{EntryEnd, EntryLoad, EntryPoint, TranslatingSolid, WaterEntry, WaterHull};
 use std::array::from_fn;
 
-type Vector = [f64; 3];
+mod vector;
+use vector::{Vector, along, cross, dot, offset};
 
 /// Rigid velocity field for the current force evaluation, in world axes.
 #[derive(Clone, Copy, Debug, Default)]
@@ -75,22 +75,6 @@ impl Pressure {
     }
 }
 
-fn offset(a: Vector, b: Vector) -> Vector {
-    from_fn(|i| a[i] - b[i])
-}
-
-fn along(a: Vector, b: Vector, factor: f64) -> Vector {
-    from_fn(|i| a[i] + b[i] * factor)
-}
-
-fn cross([x, y, z]: Vector, [u, v, w]: Vector) -> Vector {
-    [y * w - z * v, z * u - x * w, x * v - y * u]
-}
-
-fn dot(a: Vector, b: Vector) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
 #[derive(Clone, Copy)]
 struct Corner {
     arm: Vector,
@@ -108,6 +92,12 @@ impl Corner {
 }
 
 impl WaterLoad {
+    /// Water pushed out and drawn in by this velocity field held over
+    /// the specified seconds. The centroids include angular motion.
+    pub fn displacements(&self, seconds: f64) -> impl Iterator<Item = SweptVolume> {
+        Flux::parts(self.flow, seconds, 0.)
+    }
+
     /// Location of the resultant moving load, weighted by the magnitude
     /// of dynamic pressure. Opposing forces may give a non-zero torque.
     #[must_use]

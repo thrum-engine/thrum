@@ -15,6 +15,7 @@ mod impact;
 mod interval;
 mod look;
 mod moving;
+mod profile;
 mod rings;
 mod schedule;
 mod shelter_grid;
@@ -26,64 +27,25 @@ mod weather;
 
 pub use canopy::{Canopy, Shelter};
 pub use error::RainError;
-pub use fill::{Account, LeafGain, Rain, RainState, TickReport};
+pub use fill::{Account, LeafGain, RainState, TickReport};
 pub use flight::RainFlight;
 pub use ground::{
     Flow, GroundClass, GroundStores, MAX_CLASSES, REACHES, Store, WetPoint, Wetness, band_fill,
     band_step, reach_weights, relief_share, shore_fill, sky_share, wetness, wetness_at,
 };
-pub use impact::{DropPhases, DropScratch, DropSurface, FallingDrop, Impact, Receiver};
+pub use impact::{
+    DropPhases, DropScratch, DropSurface, FallingDrop, Impact, Receiver, ScheduledImpact,
+};
 pub use interval::{ApplyOutcome, RainExchange, RainInterval, RainReceipt, StreamCursor};
 pub use look::{FILM_REFLECTANCE, Material, porosity, wet_albedo, wet_look};
-pub use moving::{MovingContact, MovingPatch, MovingReceipt, MovingReceiver, ReceiverMotion};
+pub use moving::contacts::MovingContact;
+pub use moving::{MovingPatch, MovingReceipt, MovingReceiver, ReceiverMotion};
+pub use profile::Profile;
 pub use rings::{Raindrop, Ring, RingProfile, Water, Wavenumbers, drops_over, marshall_palmer};
-pub use schedule::{
-    ImpactSchedule, RainImpacts, RainReceivers, RainWindow, ReceiverField, ScheduledImpact,
-};
+pub use schedule::{ImpactSchedule, RainImpacts, RainReceivers, RainWindow, ReceiverField};
 pub use shelter_grid::{ShelterGrid, ShelterHit, ShelterSlice};
-pub use source::RainSource;
+pub use source::{Rain, RainSource};
 pub use spatial::{Drain, RainPatch, RainTerrain, RainTiles, SpatialReceipt};
 pub use thrum_cloud_model::{Precipitation, PrecipitationSample};
 pub use tree::{Ground, Node, SmallHollow, Tree};
 pub use weather::{DropHistory, RainField, RainRegion};
-
-/// The physical profile of rain on a hollows body. Never a quality setting.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Profile {
-    /// A hollow shallower than this, metres from its pit to its sill, is filled.
-    pub least_depth: f64,
-    /// A hollow fewer cells across than this at its sill is reported.
-    pub least_across: usize,
-    /// Most hollows a body may hold.
-    pub max_hollows: usize,
-    /// Most cells a body may hold.
-    pub max_cells: usize,
-    /// The canopy grid's cell, metres.
-    pub canopy_cell: f64,
-    /// Width over which exposure passes from one shelter's share to the next, metres.
-    pub edge_width: f64,
-}
-
-impl Default for Profile {
-    fn default() -> Self {
-        let map = thrum_water_model::HollowsProfile::default();
-        Self {
-            least_depth: 0.003,
-            least_across: 4,
-            max_hollows: map.max_hollows,
-            max_cells: map.max_cells,
-            canopy_cell: 0.1,
-            edge_width: 0.3,
-        }
-    }
-}
-
-impl Profile {
-    /// The limits the map counts a hollows body against.
-    pub fn map_limits(&self) -> thrum_water_model::HollowsProfile {
-        thrum_water_model::HollowsProfile {
-            max_cells: self.max_cells,
-            max_hollows: self.max_hollows,
-        }
-    }
-}

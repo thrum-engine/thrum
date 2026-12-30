@@ -9,6 +9,7 @@
 //! A [`Page`] is what the picture is painted from: the same heights and soils, at any stride.
 #![forbid(unsafe_code)]
 
+mod grid;
 mod land;
 mod map;
 mod noise;
@@ -17,6 +18,7 @@ mod soil;
 mod spread;
 mod whole;
 
+pub use grid::{TILE_CELLS, TILE_SIDE};
 pub use land::{Fault, HeightRule, Heights, Land, Tile};
 pub use map::{Map, MapError};
 pub use noise::Noise;
@@ -28,29 +30,3 @@ pub use whole::{from_bytes, name, to_bytes};
 
 /// Fingerprint of this crate's sources, for a match to compare machines by.
 pub const SIMULATION_BUILD: &str = env!("THRUM_SIMULATION_BUILD");
-
-/// Cells along a side of a [`Tile`] and of a [`Page`].
-pub const TILE_CELLS: i32 = 64;
-/// Heights along a side of a [`Tile`], both edges included.
-pub const TILE_SIDE: i32 = TILE_CELLS + 1;
-
-fn n(value: i32) -> Number {
-    Number::from_i32(value)
-}
-
-/// A grid index that is known not to be negative.
-fn index(value: i32) -> usize {
-    usize::try_from(value).unwrap_or(0)
-}
-
-/// Nothing up to `low`, all from `high`, and an even rise with soft ends between.
-fn ramp(value: Number, low: Number, high: Number) -> Number {
-    if value <= low {
-        return Number::ZERO;
-    }
-    if value >= high {
-        return Number::ONE;
-    }
-    let t = (value - low) / (high - low);
-    t * t * (n(3) - t * n(2))
-}

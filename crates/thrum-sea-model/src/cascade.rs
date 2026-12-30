@@ -1,4 +1,4 @@
-use crate::{Component, SeaError};
+use crate::{Component, Differential, SeaError};
 use std::f64::consts::TAU;
 
 /// Transform width and height of the physical profile.
@@ -23,30 +23,13 @@ pub fn cascade_frequency(component: Component) -> f64 {
     f64::from(loop_cycles(component)) * TAU / LOOP_SECONDS
 }
 
-/// Parametric displacement and its spatial differential at a surface label.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Differential {
-    /// Horizontal x, vertical y, horizontal z displacement in metres.
-    pub displacement: [f64; 3],
-    /// Parametric height gradient (divide by the horizontal Jacobian for world slopes).
-    pub slope: [f64; 2],
-    /// Derivatives of horizontal displacement: dX/dx, dX/dz, dZ/dz.
-    pub horizontal_derivative: [f64; 3],
-    /// Determinant of identity plus the horizontal displacement differential.
-    pub jacobian: f64,
-    /// Time derivative of parametric displacement in metres per second.
-    pub velocity: [f64; 3],
-}
-
-impl Differential {
-    fn from_channels(v: [f64; 11]) -> Self {
-        Self {
-            displacement: [v[0], v[1], v[2]],
-            slope: [v[3], v[4]],
-            horizontal_derivative: [v[5], v[6], v[7]],
-            jacobian: (1.0 + v[5]) * (1.0 + v[7]) - v[6] * v[6],
-            velocity: [v[8], v[9], v[10]],
-        }
+fn from_channels(v: [f64; 11]) -> Differential {
+    Differential {
+        displacement: [v[0], v[1], v[2]],
+        slope: [v[3], v[4]],
+        horizontal_derivative: [v[5], v[6], v[7]],
+        jacobian: (1.0 + v[5]) * (1.0 + v[7]) - v[6] * v[6],
+        velocity: [v[8], v[9], v[10]],
     }
 }
 
@@ -196,7 +179,7 @@ impl Cascade {
         }
         Differential {
             velocity,
-            ..Differential::from_channels(values)
+            ..from_channels(values)
         }
     }
 
@@ -253,7 +236,7 @@ impl Cascade {
         }
         channels
             .into_iter()
-            .map(|v| Differential::from_channels(v.map(|v| v.re)))
+            .map(|v| from_channels(v.map(|v| v.re)))
             .collect()
     }
 }

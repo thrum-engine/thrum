@@ -1,7 +1,8 @@
 //! What a solve writes for the water map: each reach as a chart, with its footprint, its level
 //! under the bed wherever the solve left a cell dry, its current, loss and ends.
 use crate::brink::Side;
-use crate::solve::{Held, Solution};
+use crate::declare::Held;
+use crate::solve::Solution;
 use crate::{Brink, RiverError};
 use std::collections::VecDeque;
 use thrum_water_model::{Bed, Chart, EndKind, RiverEnd, RiverFile, RiverReach};

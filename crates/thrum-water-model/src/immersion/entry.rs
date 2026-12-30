@@ -7,8 +7,7 @@ mod heave;
 use heave::Heave;
 mod hull;
 pub use hull::WaterHull;
-mod solid;
-pub use solid::TranslatingSolid;
+pub(crate) mod solid;
 
 /// What ended a free-surface crossing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

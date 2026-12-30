@@ -2,9 +2,8 @@
 //! potential solution supplies a signed water column and a volume flux —
 //! overlapping parts of the lip subtract the air, not the overlying water.
 mod roller;
-mod surface;
+pub(super) mod surface;
 use super::{G, Node};
-pub(super) use surface::Surface;
 
 #[derive(Clone, Copy, Default, Debug)]
 struct Column {
@@ -287,7 +286,7 @@ mod tests {
             stations: [5., 11.],
         };
         let mut bore = Bore::project(&top, &[0.; 12], &[-4.; 12], 1.);
-        let mut surface = super::Surface::new(&bore, contact, &top, &v);
+        let mut surface = super::surface::Surface::new(&bore, contact, &top, &v);
         let target = Node::area(&top);
         let air = bore.cells.iter().map(|c| c.air).sum::<f64>();
         assert!(air > 0.);

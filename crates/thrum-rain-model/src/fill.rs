@@ -6,19 +6,10 @@
 //! across its sill; if the node there is full to the same sill, the two become their parent
 //! (a merge). A joined puddle whose volume falls under what its two halves hold at their
 //! sill becomes the two again (a parting), each keeping its side's water.
-use crate::RainError;
 use crate::ground::{Flow, GroundClass, GroundStores, Store};
 use crate::tree::Tree;
 use crate::tree::catchment::Gathered;
-
-/// One tick's rain record: both uniform over the body and held over the tick.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Rain {
-    /// Rain, kilograms of water a square metre a second (1 mm/h is 1/3600).
-    pub flux: f64,
-    /// Drying from water surfaces, in the same units.
-    pub drying: f64,
-}
+use crate::{Rain, RainError};
 
 /// Running totals of where the body's rain went, cubic metres since the state began.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

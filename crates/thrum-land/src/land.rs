@@ -8,7 +8,7 @@ use std::{
 use thrum_core::{profile::Number, sim::Executor};
 
 use crate::{
-    TILE_CELLS, TILE_SIDE, index, n,
+    grid::{TILE_CELLS, TILE_SIDE, index, n},
     soil::{Mix, SOILS, Soil, Spot},
     spread::spread,
 };

@@ -4,7 +4,10 @@ use std::ops::Range;
 
 use thrum_core::profile::Number;
 
-use crate::{Land, TILE_CELLS, index, n};
+use crate::{
+    grid::{TILE_CELLS, index, n},
+    land::Land,
+};
 
 /// A square of ground of 64 by 64 cells at a stride of 1, 2, 4, … cells: `level` doublings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

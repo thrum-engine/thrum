@@ -133,6 +133,13 @@ pub struct Receiver {
     pub level: f64,
 }
 
+/// Which body holds a cell's level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Held {
+    Receiver(usize),
+    Source(usize),
+}
+
 /// Manning's roughness, s/m^(1/3).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Manning {

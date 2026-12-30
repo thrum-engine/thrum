@@ -154,26 +154,6 @@ fn clip(points: &mut Vec<Point>, scratch: &mut Vec<Point>, axis: usize, bound: f
     std::mem::swap(points, scratch);
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "clipped nonnegative cell indices"
-)]
-fn span(a: f64, b: f64, n: usize) -> std::ops::Range<usize> {
-    let edge = |v: f64| v.clamp(0.0, n as f64) as usize;
-    edge(a.min(b).floor())..edge(a.max(b).floor() + 1.0)
-}
-
-// Fraction of a segment inside a grid slab it is known to cross.
-fn slab(at: f64, delta: f64, i: usize) -> (f64, f64) {
-    if delta == 0.0 {
-        return (0.0, 1.0);
-    }
-    let t = |edge: f64| ((edge - at) / delta).clamp(0.0, 1.0);
-    let (a, b) = (t(i as f64), t(i as f64 + 1.0));
-    (a.min(b), a.max(b))
-}
-
 impl ShelterGrid {
     /// Prepare a bounded grid from the same world data as [Canopy].
     /// # Errors
@@ -239,7 +219,7 @@ impl ShelterGrid {
         });
         let bounds = |k: usize| {
             let xyz = tri.map(|p| (p[2 * k] - self.origin[k]) / self.step);
-            span(
+            blocks::span(
                 xyz[0].min(xyz[1]).min(xyz[2]),
                 xyz[0].max(xyz[1]).max(xyz[2]),
                 self.size[k],

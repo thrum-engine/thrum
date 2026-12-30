@@ -1,5 +1,39 @@
 //! Common normal modes, in the coordinates of the container.
-use super::{Compartment, GRAVITY, Mode, SurfaceTransfer, WaterError};
+use crate::{Compartment, GRAVITY, WaterError};
+
+/// One accepted transfer. Position is relative to the centre of the plan.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SurfaceTransfer {
+    /// Local x,z in metres.
+    pub position: [f64; 2],
+    /// Inward volume in m³. Negative means draining.
+    pub volume_m3: f64,
+    /// Downward velocity on arrival, in m/s.
+    pub downward_mps: f64,
+    /// Velocity parallel to the floor, in local x,z metres per second.
+    pub planar_mps: [f64; 2],
+    /// Depth of application below the free surface in metres. A free
+    /// jet arrives at the surface. An immersed inflow acts at its port.
+    pub immersion_m: f64,
+    /// Standard deviation of the initial footprint, in metres.
+    pub radius_m: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Mode {
+    pub(super) k: f64,
+    pub(super) last: f64,
+    pub(super) height: f64,
+    pub(super) potential: f64,
+}
+
+pub(super) fn norm(m: usize) -> f64 {
+    if m == 0 {
+        1.0
+    } else {
+        std::f64::consts::SQRT_2
+    }
+}
 
 impl SurfaceTransfer {
     pub(super) fn valid(&self) -> bool {

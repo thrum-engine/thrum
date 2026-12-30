@@ -1,8 +1,8 @@
 //! A rigid receiver keeps its stores, sampling patches and shelter grid in
 //! body coordinates. Motion changes the incident flux, never their addresses.
 use crate::{
-    DropHistory, GroundClass, Precipitation, RainError, RainField, RainInterval, ShelterGrid,
-    ShelterHit, Store, StreamCursor,
+    DropHistory, GroundClass, Precipitation, RainError, RainField, RainInterval, RainRegion,
+    ShelterGrid, ShelterHit, Store, StreamCursor,
     ground::step_store,
     interval::{FNV_OFFSET, fnv_update},
     relief_share,
@@ -10,9 +10,7 @@ use crate::{
 use glam::{DQuat, DVec3};
 use std::{collections::VecDeque, sync::Arc};
 
-mod contacts;
-pub(crate) use contacts::InterceptionScratch;
-pub use contacts::MovingContact;
+pub(crate) mod contacts;
 
 /// World pose and twist of a rigid receiver at a committed tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -185,6 +183,20 @@ impl MovingReceiver {
     pub fn grid(&self) -> &Arc<ShelterGrid> {
         &self.prepared.grid
     }
+    pub(crate) fn region(&self) -> RainRegion {
+        let (origin, step, size) = self.grid().lattice();
+        RainRegion {
+            origin,
+            spacing: step * size[0].max(size[1]) as f64,
+            size: [1, 1],
+        }
+    }
+
+    /// The local wind path used for streaks, shelter crossings and splashes.
+    pub fn history(&self) -> &DropHistory {
+        &self.history
+    }
+
     /// Physical sample order, shared by the stores and the per-patch receipts.
     pub fn patches(&self) -> &[MovingPatch] {
         &self.prepared.patches

@@ -1,7 +1,6 @@
 //! Convolve the table's piecewise-linear radial rings with a station's disc.
 //! Age interpolation commutes with the convolution, so it stays a lookup.
-use super::{RainBands, RingTable, accumulate};
-use crate::{Map, MapSample};
+use super::rings::{Drop, RingTable, accumulate};
 use std::f64::consts::{PI, TAU};
 use thrum_sea_model::Sample;
 
@@ -214,7 +213,7 @@ struct LiveDrop {
     weight: f64,
 }
 
-struct Band {
+pub(super) struct Band {
     period: f64,
     cells: usize,
     bins: Vec<Vec<LiveDrop>>,
@@ -222,19 +221,20 @@ struct Band {
 }
 
 impl Band {
-    fn new(rain: &RainBands, footprints: &Footprints, band: usize, time: f64) -> Self {
-        let period = rain.profile.patches[band];
-        let cells = grid_index(period / rain.table.reach()).max(1);
+    pub(super) fn new(
+        table: &RingTable,
+        footprints: &Footprints,
+        period: f64,
+        time: f64,
+        drops: Vec<Drop>,
+    ) -> Self {
+        let cells = grid_index(period / table.reach()).max(1);
         let mut bins: Vec<Vec<_>> = (0..cells * cells).map(|_| Vec::new()).collect();
         let mut mean = Sample::default();
         let area = period * period;
-        for drop in rain
-            .drops(band, time)
-            .into_iter()
-            .filter(|drop| drop.weight > 0.0)
-        {
-            let f = (time - drop.time) / rain.table.age_step;
-            let age = grid_index(f).min(rain.table.ages - 2);
+        for drop in drops.into_iter().filter(|drop| drop.weight > 0.0) {
+            let f = (time - drop.time) / table.age_step;
+            let age = grid_index(f).min(table.ages - 2);
             let fraction = f - age as f64;
             let row = &footprints.means[drop.class];
             let v = lerp(row[age], row[age + 1], fraction);
@@ -284,46 +284,18 @@ impl Band {
     }
 }
 
-/// The rain bands at one tick, shared by every station of a query batch.
-pub struct RainQuery<'a> {
-    rain: &'a RainBands,
-    fields: Option<(&'a Footprints, [Band; 2])>,
-    height: f64,
-}
-
-impl<'a> RainQuery<'a> {
-    pub(super) fn new(rain: &'a RainBands, time: f64) -> Self {
-        let fields = rain.active(time).then(|| {
-            let footprints = rain.footprints();
-            let bands = std::array::from_fn(|band| Band::new(rain, footprints, band, time));
-            (footprints, bands)
-        });
-        let height = fields
-            .as_ref()
-            .map_or(0.0, |_| 4.0 * rain.variance(time).sqrt());
-        Self {
-            rain,
-            fields,
-            height,
-        }
-    }
-
-    /// Shelter and depth gain at the station, with the tick's precomputed rain height.
-    pub fn gain(&self, map: &Map, variances: [f64; 4], point: [f64; 2], column: MapSample) -> f64 {
-        self.rain
-            .gain(map, variances, point, column, || self.height)
-    }
-
-    /// Height, world-axis slopes and height rate at unit gain, before current carriage.
-    pub fn sample(&self, point: [f64; 2], radius: f64) -> Sample {
-        let Some((footprints, bands)) = &self.fields else {
-            return Sample::default();
-        };
-        let table = &self.rain.table;
+impl Footprints {
+    pub(super) fn sample(
+        &self,
+        table: &RingTable,
+        bands: &[Band; 2],
+        point: [f64; 2],
+        radius: f64,
+    ) -> Sample {
         let reach = table.reach();
         let radius = radius.max(0.0);
         let broad = (radius / reach - 1.0).clamp(0.0, 1.0);
-        let rungs = &footprints.rungs;
+        let rungs = &self.rungs;
         let upper = rungs
             .partition_point(|rung| rung.radius < radius)
             .min(rungs.len() - 1);

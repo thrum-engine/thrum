@@ -2,18 +2,20 @@
 //! supplies the inlet and accepts reverse drainage. Render samples can
 //! share an endpoint without advancing any of its fronts.
 use super::{
-    Map, SpillPatch, Spillway,
-    channel::Strip,
-    discharge,
+    Spillway,
+    channel::{Channel, Landing},
+    survey::Strip,
     transit::{Column, Pulse, Stream},
 };
+use crate::{GRAVITY, Map, WaterError};
 use std::sync::Arc;
+use std::time::Duration;
 
-#[derive(Default)]
-pub(in crate::map) struct Channel {
-    streams: Vec<Stream>,
-    pub(super) patches: [Option<SpillPatch>; 2],
-    pub(super) held: [f64; 2],
+// Free overflow runs at critical depth. Submerged flow slows with
+// back pressure, joining the free branch at exactly the same flux.
+fn discharge(head: f64, tail: f64) -> f64 {
+    let depth = (head * (2.0 / 3.0)).max(tail);
+    depth * (2.0 * GRAVITY * (head - depth)).sqrt()
 }
 
 struct Supply {
@@ -39,15 +41,25 @@ impl Supply {
     }
 }
 
-struct Landing {
-    strip: usize,
-    side: usize,
-    volume: f64,
-    head: f64,
-}
-
 impl Spillway {
-    pub(super) fn tick(&self, map: &mut Map, dt: f64) -> Result<f64, super::WaterError> {
+    /// Signed volume supplied by the imposed lake in m³. Water travelling
+    /// downhill is part of this account until it arrives. Only water above
+    /// the sill can return. Advance once per fixed tick, including after
+    /// the source falls below the sill.
+    /// # Errors
+    /// Refuses a map other than the one prepared with this spillway or its clones.
+    pub fn advance(&self, map: &mut Map, step: Duration) -> Result<f64, WaterError> {
+        if map
+            .spill
+            .as_ref()
+            .is_none_or(|(flow, _)| !std::ptr::eq(flow.as_ref(), self))
+        {
+            return Err(WaterError::new("spillway", "unrelated map"));
+        }
+        self.tick(map, step.as_secs_f64())
+    }
+
+    fn tick(&self, map: &mut Map, dt: f64) -> Result<f64, WaterError> {
         let (flow, old) = map.spill.as_ref().expect("checked flow");
         let bodies = [self.source, self.receiver];
         let levels = bodies.map(|id| map.bodies[id].level + map.bodies[id].stage.value);
@@ -113,7 +125,7 @@ impl Spillway {
                         cell: face.cell,
                         direction: mouth.direction,
                         volume: 0.,
-                        speed: (crate::GRAVITY * pulse.head * (2. / 3.)).sqrt(),
+                        speed: (GRAVITY * pulse.head * (2. / 3.)).sqrt(),
                         upper: high,
                         arrival: -pulse.volume / (width * dt),
                     });
@@ -141,7 +153,15 @@ impl Spillway {
         let body = &map.bodies[self.receiver];
         let stage = (target - body.level).clamp(body.stage.min, body.stage.max);
         let pond = body.level + stage;
-        next.collect(&self.strips, map, bodies, [lake, pond], landed, columns, dt);
+        next.collect(
+            &self.strips,
+            &map.bed,
+            bodies,
+            [lake, pond],
+            landed,
+            columns,
+            dt,
+        );
         // Preserve the single-patch reader's view of the receiving side.
         if side == 1 {
             next.patches.swap(0, 1);
@@ -182,58 +202,5 @@ impl Spillway {
             }
             channel.held[1] = (channel.held[1] - absorbed).max(0.);
         }
-    }
-}
-
-impl Channel {
-    fn collect(
-        &mut self,
-        strips: &[Strip],
-        map: &Map,
-        ids: [usize; 2],
-        levels: [f64; 2],
-        landed: Vec<Landing>,
-        mut columns: [Vec<Column>; 2],
-        dt: f64,
-    ) {
-        self.streams.retain(|stream| stream.volume() > 0.);
-        for stream in &self.streams {
-            columns[stream.side].extend(stream.columns(
-                &strips[stream.strip],
-                &map.bed,
-                levels[stream.side],
-            ));
-        }
-        for item in landed {
-            let strip = &strips[item.strip];
-            let path = &strip.paths[item.side];
-            let level = levels[item.side];
-            let k = super::transit::exposed(path, level, item.head);
-            let step = &path[k];
-            let rate = item.volume / (map.bed.spacing * dt);
-            let speed = step.speed(item.head);
-            let part = if map.bed.heights[step.neighbour] >= level {
-                0.
-            } else if map.bed.heights[step.cell] >= level {
-                1.
-            } else {
-                step.share
-            };
-            for (cell, weight) in [(step.cell, 1. - part), (step.neighbour, part)] {
-                if weight > 0. && speed > 0. && level > map.bed.heights[cell] {
-                    columns[item.side].push(Column {
-                        cell,
-                        direction: step.direction,
-                        volume: 0.,
-                        speed,
-                        upper: strip.crest + item.head,
-                        arrival: rate * weight,
-                    });
-                }
-            }
-        }
-        self.patches = std::array::from_fn(|i| {
-            SpillPatch::sample(&map.bed, ids[i], ids[1 - i], levels[i], &columns[i])
-        });
     }
 }

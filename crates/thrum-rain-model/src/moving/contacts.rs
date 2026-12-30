@@ -1,9 +1,6 @@
 //! Display-time queries on the same committed drop and pose histories.
 use super::{MovingReceiver, ReceiverMotion};
-use crate::{
-    DropHistory, DropPhases, DropScratch, DropSurface, Impact, RainReceivers, RainRegion, Receiver,
-    ReceiverField,
-};
+use crate::{DropHistory, DropPhases, DropScratch, Impact, Receiver, ScheduledImpact};
 use glam::{DQuat, DVec3};
 
 /// World-space geometry of a body-local impact at presentation time.
@@ -50,20 +47,6 @@ impl ReceiverMotion {
 }
 
 impl MovingReceiver {
-    pub(super) fn region(&self) -> RainRegion {
-        let (origin, step, size) = self.grid().lattice();
-        RainRegion {
-            origin,
-            spacing: step * size[0].max(size[1]) as f64,
-            size: [1, 1],
-        }
-    }
-
-    /// The local wind path used for streaks, shelter crossings and splashes.
-    pub fn history(&self) -> &DropHistory {
-        &self.history
-    }
-
     /// Pose at a world time. Only an uncommitted preview extends the last
     /// twist. A past contact never uses today's pose in place of its own.
     pub fn pose_at(&self, time: f64) -> Option<ReceiverMotion> {
@@ -215,7 +198,7 @@ impl InterceptionScratch {
         &mut self,
         moving: &[MovingReceiver],
         world: &DropHistory,
-        visible: &mut [crate::ScheduledImpact],
+        visible: &mut [ScheduledImpact],
         scratch: &mut DropScratch,
     ) {
         for body in moving {
@@ -253,30 +236,5 @@ impl InterceptionScratch {
                 }
             }
         }
-    }
-}
-
-impl RainReceivers for MovingReceiver {
-    fn shelter_only(&self) -> bool {
-        true
-    }
-
-    fn highest_bed(&self) -> f64 {
-        self.grid().ceiling()
-    }
-
-    fn field(&self) -> ReceiverField<'_> {
-        ReceiverField {
-            weather: self.region(),
-            region: self.region(),
-            shelters: self.grid(),
-            exposures: &[1.],
-            history: &self.history,
-            cursor: self.cursor,
-        }
-    }
-
-    fn surface_at(&self, _: [f64; 2], _: f64) -> Option<DropSurface> {
-        None
     }
 }

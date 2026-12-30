@@ -2,7 +2,7 @@
 
 use thrum_core::profile::Number;
 
-use crate::n;
+use crate::grid::n;
 
 /// Noise to make ground from. The same seed gives the same ground on every machine.
 ///

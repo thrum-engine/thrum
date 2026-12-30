@@ -4,7 +4,8 @@
 //! the same charts with the same footprints and ends; and between each two samples the solve
 //! finds each cell's wetting gauge, spreading water from the lower sample's wet cells and from
 //! where each inflow enters, reach by reach from the sources down.
-use crate::solve::{Held, Solution, reaches};
+use crate::declare::Held;
+use crate::solve::{Solution, reaches};
 use crate::{Declaration, Grid, Profile, RiverError, solve};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};

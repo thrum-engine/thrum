@@ -1,9 +1,11 @@
 //! Minimum spill elevation connecting each centre to a moving lake's seed.
 //! The least maximum edge cost on a path is its lowest flood level.
 //! The bed owns both edge and saddle tests, including their strict boundary.
-use super::{Arc, Bed, Body, BodyKind};
+use super::body::{Body, BodyKind};
+use crate::Bed;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Entry {
@@ -95,66 +97,48 @@ pub(super) fn flood(
     barriers
 }
 
-impl super::Map {
-    /// The height at which the last tick admitted a dry bank. During interpolation
-    /// wet centres use the displayed height, but their margin still belongs to the tick.
-    #[must_use]
-    pub fn bank_height(&self, body: usize) -> Option<f64> {
-        let body = self.bank_tick.as_deref().unwrap_or(self).body(body)?;
-        Some(body.level + body.stage.value)
-    }
-
-    /// The lowest connecting sill of a wet neighbour, propagated uphill over a
-    /// dry margin. Compare strictly against the bank height. Test the margin
-    /// ceiling and the wet sill separately. Infinite entries have no dry path.
-    #[must_use]
-    pub fn basin_margins(&self, body: usize) -> Option<Vec<f64>> {
-        let sills = self.basin_sills(body)?;
-        let bed = &self.bed;
-        let mut margins = vec![f64::INFINITY; sills.len()];
-        // Each dry step is uphill. Once the source is underwater its own
-        // flood threshold takes over. A dry saddle cannot connect two pools.
-        let mut queue = BinaryHeap::new();
-        for (index, &level) in sills.iter().enumerate() {
-            if level.is_finite() {
-                queue.push(Entry { level, index });
-            }
+pub(super) fn margins(bed: &Bed, sills: &[f64], brink_lips: &[usize]) -> Vec<f64> {
+    let mut margins = vec![f64::INFINITY; sills.len()];
+    // Each dry step is uphill. Once the source is underwater its own
+    // flood threshold takes over. A dry saddle cannot connect two pools.
+    let mut queue = BinaryHeap::new();
+    for (index, &level) in sills.iter().enumerate() {
+        if level.is_finite() {
+            queue.push(Entry { level, index });
         }
-        while let Some(Entry { level, index }) = queue.pop() {
-            if level > margins[index].min(sills[index]) {
+    }
+    while let Some(Entry { level, index }) = queue.pop() {
+        if level > margins[index].min(sills[index]) {
+            continue;
+        }
+        for next in bed.adjacent(index) {
+            let height = bed.heights[next];
+            if height <= level || margins[next] <= level || brink_lips.binary_search(&next).is_ok()
+            {
                 continue;
             }
-            for next in bed.adjacent(index) {
-                let height = bed.heights[next];
-                if height <= level
-                    || margins[next] <= level
-                    || self.brink_lips.binary_search(&next).is_ok()
-                {
-                    continue;
-                }
-                let edge = bed.connection(index, next);
-                // The path can open strictly above a sill, or exactly as the
-                // water touches one endpoint. Track both with one strict cut.
-                let Some(threshold) = [level, bed.heights[index].next_down(), height.next_down()]
-                    .into_iter()
-                    .filter(|&at| at >= level && at < height)
-                    .find(|&at| bed.reaches(index, edge, at.next_up()))
-                else {
-                    continue;
-                };
-                if threshold < margins[next] {
-                    margins[next] = threshold;
-                    if threshold < sills[next] {
-                        queue.push(Entry {
-                            index: next,
-                            level: threshold,
-                        });
-                    }
+            let edge = bed.connection(index, next);
+            // The path can open strictly above a sill, or exactly as the
+            // water touches one endpoint. Track both with one strict cut.
+            let Some(threshold) = [level, bed.heights[index].next_down(), height.next_down()]
+                .into_iter()
+                .filter(|&at| at >= level && at < height)
+                .find(|&at| bed.reaches(index, edge, at.next_up()))
+            else {
+                continue;
+            };
+            if threshold < margins[next] {
+                margins[next] = threshold;
+                if threshold < sills[next] {
+                    queue.push(Entry {
+                        index: next,
+                        level: threshold,
+                    });
                 }
             }
         }
-        Some(margins)
     }
+    margins
 }
 
 #[cfg(test)]

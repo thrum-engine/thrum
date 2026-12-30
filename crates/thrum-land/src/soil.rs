@@ -4,7 +4,23 @@ use std::sync::Arc;
 
 use thrum_core::profile::Number;
 
-use crate::{Map, Noise, n, ramp};
+use crate::{
+    grid::{index, n},
+    map::Map,
+    noise::Noise,
+};
+
+/// Nothing up to `low`, all from `high`, and an even rise with soft ends between.
+fn ramp(value: Number, low: Number, high: Number) -> Number {
+    if value <= low {
+        return Number::ZERO;
+    }
+    if value >= high {
+        return Number::ONE;
+    }
+    let t = (value - low) / (high - low);
+    t * t * (n(3) - t * n(2))
+}
 
 /// Where one soil lies over the soils before it. A soil with no condition lies everywhere.
 #[derive(Clone, Debug, Default)]
@@ -54,7 +70,7 @@ impl Patches {
         // The bare ground lies under this height of the noise.
         let bare = (Number::ONE - share).clamp(Number::ZERO, Number::ONE) * n(20);
         let below = bare.floor().to_i32().min(19);
-        let [low, high] = [below, below + 1].map(|at| TWENTIETHS[crate::index(at)]);
+        let [low, high] = [below, below + 1].map(|at| TWENTIETHS[index(at)]);
         let height = low + (high - low) * (bare - n(below));
         // An edge a metre or two wide on a patch of 40.
         let soft = Number::literal(0.05);

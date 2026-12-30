@@ -1,5 +1,7 @@
-use crate::GRAVITY;
 use std::f64::consts::TAU;
+
+/// Standard gravitational acceleration in metres per second squared.
+pub const GRAVITY: f64 = 9.806_65;
 
 /// A rejected input or an unsupported overturned surface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +54,21 @@ impl Component {
             - self.frequency() * time
             + self.phase
     }
+}
+
+/// Parametric displacement and its spatial differential at a surface label.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Differential {
+    /// Horizontal x, vertical y, horizontal z displacement in metres.
+    pub displacement: [f64; 3],
+    /// Parametric height gradient (divide by the horizontal Jacobian for world slopes).
+    pub slope: [f64; 2],
+    /// Derivatives of horizontal displacement: dX/dx, dX/dz, dZ/dz.
+    pub horizontal_derivative: [f64; 3],
+    /// Determinant of identity plus the horizontal displacement differential.
+    pub jacobian: f64,
+    /// Time derivative of parametric displacement in metres per second.
+    pub velocity: [f64; 3],
 }
 
 /// Surface quantities evaluated above a fixed world x/z point.
@@ -193,11 +210,11 @@ impl LongWaves {
     /// Derivatives are with respect to that rest place, before the horizontal map.
     /// # Errors
     /// Rejects nonfinite coordinates or time.
-    pub fn forward(&self, rest: [f64; 2], time: f64) -> Result<crate::Differential, SeaError> {
+    pub fn forward(&self, rest: [f64; 2], time: f64) -> Result<Differential, SeaError> {
         if !time.is_finite() || rest.iter().any(|v| !v.is_finite()) {
             return Err(SeaError::InvalidInput);
         }
-        let mut result = crate::Differential::default();
+        let mut result = Differential::default();
         for c in &self.components {
             let (s, co) = c.anchored_phase(rest, time).sin_cos();
             let k = c.wavenumber();

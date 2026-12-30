@@ -1,7 +1,11 @@
-//! Survey each downhill path once. Project the travelling inventory
-//! onto a compact rectangle for both surface queries and rendering.
-use super::{Bed, transit::Column};
-use crate::{GRAVITY, Row};
+//! Project the travelling inventory onto a compact rectangle for
+//! both surface queries and rendering.
+use super::{
+    survey::Strip,
+    transit::{Column, Stream},
+};
+use crate::{Bed, Body, GRAVITY, Row};
+use std::sync::Arc;
 
 // Resolve the available specific energy into depth and speed together.
 // A subcell convergence can otherwise spend the same head on both.
@@ -11,22 +15,6 @@ fn limit(current: &mut [f64; 2], head: f64) {
     if v2 > allowed {
         *current = current.map(|v| v * (allowed / v2).sqrt());
     }
-}
-
-pub(super) struct Step {
-    pub cell: usize,
-    pub neighbour: usize,
-    pub share: f64,
-    pub direction: [f64; 2],
-    pub bed: f64,
-    pub fall: f64,
-    pub length: f64,
-    pub distance: f64,
-}
-
-pub(super) struct Strip {
-    pub(super) crest: f64,
-    pub paths: [Vec<Step>; 2],
 }
 
 /// A compact rectangle of flow over the sill. At arrival, standing
@@ -48,7 +36,7 @@ pub struct SpillPatch {
 }
 
 impl SpillPatch {
-    pub(super) fn sample(
+    fn sample(
         bed: &Bed,
         body: usize,
         upstream: usize,
@@ -149,72 +137,149 @@ impl SpillPatch {
     }
 }
 
-/// A mixed cell straddles the watershed. Carry the upper surface down
-/// to the moving stream in the adjoining cell. Otherwise a level pool
-/// would stand a cell-wide wall on the slope.
-pub(in crate::map) fn surface(map: &super::Map, body: usize, point: [f64; 2], row: &mut Row) {
-    let own = map.spill_patches().find(|p| p.body == body);
-    let far = map.spill_patches().find(|p| p.upstream == body);
-    if own.is_none() && far.is_none() {
-        return;
-    }
-    let bed = &map.bed;
-    let Some(weights) = bed.weights(point) else {
-        return;
-    };
-    let other = far.map_or(row.level, |p| {
-        let b = &map.bodies[p.body];
-        b.level + b.stage.value
-    });
-    let upper = own.map_or(row.level, |p| p.upper);
-    let mut ground = 0.;
-    let mut depth = 0.;
-    let mut toe = 0.;
-    let mut flux = [0.; 2];
-    let mut drop = 0.;
-    let mut approach = [0.; 2];
-    let mut moving = 0.;
-    for (i, w) in weights {
-        let y = bed.heights[i];
-        ground += w * y;
-        let [d, u, v] = own.map_or([0.; 3], |p| p.column(i, bed.size[0]));
-        if d < 0. {
-            drop -= w * d;
-            moving += w * (row.level - y + d).max(0.);
-            approach[0] += w * u;
-            approach[1] += w * v;
-        } else if d > 0. || u != 0. || v != 0. {
-            depth += w * d;
-            // Keep the depth of the standing column at the arrival.
-            if d == 0. {
-                toe += w * (row.level - y).max(0.);
-            }
-            flux[0] += w * u;
-            flux[1] += w * v;
-        } else if let Some(p) = far {
-            let [h, x, z] = p.column(i, bed.size[0]);
-            if h > 0. {
-                drop += w * (row.level - other.max(y + h)).max(0.);
-                moving += w * h;
-                approach[0] += w * x;
-                approach[1] += w * z;
+#[derive(Default)]
+pub(in crate::map) struct Channel {
+    pub(super) streams: Vec<Stream>,
+    pub(super) patches: [Option<SpillPatch>; 2],
+    pub(super) held: [f64; 2],
+}
+
+pub(super) struct Landing {
+    pub(super) strip: usize,
+    pub(super) side: usize,
+    pub(super) volume: f64,
+    pub(super) head: f64,
+}
+
+impl Channel {
+    pub(super) fn collect(
+        &mut self,
+        strips: &[Strip],
+        bed: &Bed,
+        ids: [usize; 2],
+        levels: [f64; 2],
+        landed: Vec<Landing>,
+        mut columns: [Vec<Column>; 2],
+        dt: f64,
+    ) {
+        self.streams.retain(|stream| stream.volume() > 0.);
+        for stream in &self.streams {
+            columns[stream.side].extend(stream.columns(
+                &strips[stream.strip],
+                bed,
+                levels[stream.side],
+            ));
+        }
+        for item in landed {
+            let strip = &strips[item.strip];
+            let path = &strip.paths[item.side];
+            let level = levels[item.side];
+            let k = super::transit::exposed(path, level, item.head);
+            let step = &path[k];
+            let rate = item.volume / (bed.spacing * dt);
+            let speed = step.speed(item.head);
+            let part = if bed.heights[step.neighbour] >= level {
+                0.
+            } else if bed.heights[step.cell] >= level {
+                1.
+            } else {
+                step.share
+            };
+            for (cell, weight) in [(step.cell, 1. - part), (step.neighbour, part)] {
+                if weight > 0. && speed > 0. && level > bed.heights[cell] {
+                    columns[item.side].push(Column {
+                        cell,
+                        direction: step.direction,
+                        volume: 0.,
+                        speed,
+                        upper: strip.crest + item.head,
+                        arrival: rate * weight,
+                    });
+                }
             }
         }
+        self.patches = std::array::from_fn(|i| {
+            SpillPatch::sample(bed, ids[i], ids[1 - i], levels[i], &columns[i])
+        });
     }
-    let head = if drop > 0. {
-        row.level -= drop;
-        flux = approach;
-        depth = moving;
-        drop
-    } else {
-        if depth > 0. {
-            row.level = row.level.max((ground + depth + toe).min(upper));
+
+    pub(in crate::map) fn patches(&self) -> impl Iterator<Item = &SpillPatch> {
+        self.patches.iter().flatten()
+    }
+
+    /// A mixed cell straddles the watershed. Carry the upper surface down
+    /// to the moving stream in the adjoining cell. Otherwise a level pool
+    /// would stand a cell-wide wall on the slope.
+    pub(in crate::map) fn surface(
+        &self,
+        bed: &Bed,
+        bodies: &[Arc<Body>],
+        body: usize,
+        point: [f64; 2],
+        row: &mut Row,
+    ) {
+        let own = self.patches().find(|p| p.body == body);
+        let far = self.patches().find(|p| p.upstream == body);
+        if own.is_none() && far.is_none() {
+            return;
         }
-        depth += toe;
-        upper - row.level
-    };
-    if row.level > ground {
-        row.current = flux.map(|q| q / (row.level - ground).max(depth).max(1e-6));
-        limit(&mut row.current, head);
+        let Some(weights) = bed.weights(point) else {
+            return;
+        };
+        let other = far.map_or(row.level, |p| {
+            let b = &bodies[p.body];
+            b.level + b.stage.value
+        });
+        let upper = own.map_or(row.level, |p| p.upper);
+        let mut ground = 0.;
+        let mut depth = 0.;
+        let mut toe = 0.;
+        let mut flux = [0.; 2];
+        let mut drop = 0.;
+        let mut approach = [0.; 2];
+        let mut moving = 0.;
+        for (i, w) in weights {
+            let y = bed.heights[i];
+            ground += w * y;
+            let [d, u, v] = own.map_or([0.; 3], |p| p.column(i, bed.size[0]));
+            if d < 0. {
+                drop -= w * d;
+                moving += w * (row.level - y + d).max(0.);
+                approach[0] += w * u;
+                approach[1] += w * v;
+            } else if d > 0. || u != 0. || v != 0. {
+                depth += w * d;
+                // Keep the depth of the standing column at the arrival.
+                if d == 0. {
+                    toe += w * (row.level - y).max(0.);
+                }
+                flux[0] += w * u;
+                flux[1] += w * v;
+            } else if let Some(p) = far {
+                let [h, x, z] = p.column(i, bed.size[0]);
+                if h > 0. {
+                    drop += w * (row.level - other.max(y + h)).max(0.);
+                    moving += w * h;
+                    approach[0] += w * x;
+                    approach[1] += w * z;
+                }
+            }
+        }
+        let head = if drop > 0. {
+            row.level -= drop;
+            flux = approach;
+            depth = moving;
+            drop
+        } else {
+            if depth > 0. {
+                row.level = row.level.max((ground + depth + toe).min(upper));
+            }
+            depth += toe;
+            upper - row.level
+        };
+        if row.level > ground {
+            row.current = flux.map(|q| q / (row.level - ground).max(depth).max(1e-6));
+            limit(&mut row.current, head);
+        }
     }
 }

@@ -1,10 +1,23 @@
 //! Survey once, before the clock runs. Intersect the downhill direction
 //! with a transverse grid line. A streamline can pass between centres
 //! without snapping its entire discharge to either one.
-use super::{
-    Bed,
-    channel::{Step, Strip},
-};
+use crate::Bed;
+
+pub(super) struct Step {
+    pub cell: usize,
+    pub neighbour: usize,
+    pub share: f64,
+    pub direction: [f64; 2],
+    pub bed: f64,
+    pub fall: f64,
+    pub length: f64,
+    pub distance: f64,
+}
+
+pub(super) struct Strip {
+    pub(super) crest: f64,
+    pub paths: [Vec<Step>; 2],
+}
 
 struct Site {
     cell: usize,

@@ -1,7 +1,8 @@
-mod plunge;
-use crate::WaterError;
-pub use plunge::{BreakerRun, Runup, RunupProfile, SettledBeach};
+pub(crate) mod plunge;
+use crate::{Bed, WaterError};
+use plunge::BreakerRun;
 use std::f64::consts::TAU;
+use thrum_sea_model::Component;
 
 /// One table entry, in units of the limited long-wave envelope.
 #[derive(Clone, Copy, Debug)]
@@ -204,6 +205,35 @@ impl BreakerSection {
                 amplitude.min(w[1] * ratio_depth * 0.5) * max_throw
             })
             .fold(0.0, f64::max)
+    }
+}
+
+impl BreakerSection {
+    /// Solve along the wet line from offshore to inshore, in world metres.
+    /// Use where bed sections are equivalent along the crest. The incoming
+    /// component must be present in the field. Oblique incidence delays the
+    /// neighbouring sections by the incident phase difference.
+    ///
+    /// # Errors
+    /// Rejects invalid forcing, dry or undersampled sections, a packet that
+    /// cannot fit on the receiving bed and unstable free-boundary solutions.
+    pub fn from_swell(
+        bed: &Bed,
+        level: f64,
+        offshore: [f64; 2],
+        inshore: [f64; 2],
+        wave: Component,
+    ) -> Result<Self, WaterError> {
+        let run = BreakerRun::from_swell(bed, level, offshore, inshore, wave)?;
+        let mut section = Self::first();
+        section.run = Some(Box::new(run));
+        Ok(section)
+    }
+
+    /// Prepared incident response, if this section uses a measured transect.
+    #[must_use]
+    pub fn breaker(&self) -> Option<&BreakerRun> {
+        self.run.as_deref()
     }
 }
 

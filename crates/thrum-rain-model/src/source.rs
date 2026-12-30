@@ -1,6 +1,15 @@
 use crate::{Precipitation, PrecipitationSample};
 use thrum_cloud_model::{FrontFrame, State};
 
+/// One tick's rain record: both uniform over the body and held over the tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rain {
+    /// Rain, kilograms of water a square metre a second (1 mm/h is 1/3600).
+    pub flux: f64,
+    /// Drying from water surfaces, in the same units.
+    pub drying: f64,
+}
+
 /// Incident liquid precipitation over one world tick. Both sources use
 /// identical physical units. Sampling never advances the provider.
 #[derive(Clone, Copy, Debug)]

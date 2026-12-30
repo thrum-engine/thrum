@@ -1,6 +1,5 @@
 //! Coarse height bounds for the same clipped columns. In a gust a drop
 //! can cross dozens of empty cells before it is low enough to hit a roof.
-use super::{slab, span};
 
 // Use a power of two so the coarse and fine slabs share exact boundaries.
 const SIDE: usize = 8;
@@ -9,6 +8,26 @@ const SIDE: usize = 8;
 pub(super) struct Blocks {
     width: usize,
     heights: Vec<[f64; 2]>,
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clipped nonnegative cell indices"
+)]
+pub(super) fn span(a: f64, b: f64, n: usize) -> std::ops::Range<usize> {
+    let edge = |v: f64| v.clamp(0.0, n as f64) as usize;
+    edge(a.min(b).floor())..edge(a.max(b).floor() + 1.0)
+}
+
+// Fraction of a segment inside a grid slab it is known to cross.
+fn slab(at: f64, delta: f64, i: usize) -> (f64, f64) {
+    if delta == 0.0 {
+        return (0.0, 1.0);
+    }
+    let t = |edge: f64| ((edge - at) / delta).clamp(0.0, 1.0);
+    let (a, b) = (t(i as f64), t(i as f64 + 1.0));
+    (a.min(b), a.max(b))
 }
 
 impl Blocks {

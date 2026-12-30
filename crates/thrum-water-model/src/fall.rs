@@ -12,16 +12,11 @@
 //! share of the momentum flux into the surface, times the sheet's own pattern arriving there with
 //! its mean over the pattern's loop removed and its variance made 1. A path that meets no water
 //! gives neither.
-use crate::WaterError;
+use crate::{GRAVITY, WATER_DENSITY, WaterError};
 use thrum_sea_model::LOOP_SECONDS;
 
 /// Halvings of a stored chord in finding where the path meets the water: to 2^-48 of it.
 const CROSSING_STEPS: usize = 48;
-
-/// Gravity, m/s².
-pub const GRAVITY: f64 = 9.81;
-/// Density of water, kg/m³.
-pub const WATER_DENSITY: f64 = 1000.0;
 
 /// Where a fall's path ends.
 #[derive(Clone, Debug, PartialEq, Eq)]

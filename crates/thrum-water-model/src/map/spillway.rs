@@ -1,17 +1,19 @@
 //! A prescribed lake feeds a lower, closed bowl through a broad sill.
 //! The fixed tick owns its stage and the water travelling between the
 //! basins. Presentation and queries share that inventory.
-use super::{Arc, Bed, Body, BodyKind, HollowsProfile, Map, Profile, WaterError, sills};
-use crate::GRAVITY;
-use std::time::Duration;
+use super::{
+    body::{Body, BodyKind},
+    sills,
+};
+use crate::{Bed, WaterError};
+use std::sync::Arc;
 mod channel;
 mod survey;
 mod tick;
 mod transit;
+pub(super) use channel::Channel;
 pub use channel::SpillPatch;
-use channel::Strip;
-pub(super) use channel::surface;
-pub(super) use tick::Channel;
+use survey::Strip;
 
 /// Prepared cross-section and storage curve between two basin seeds.
 /// Only the receiving basin stores water. The source is an imposed boundary.
@@ -29,72 +31,21 @@ struct Storage {
     area: f64,
 }
 
-impl Map {
-    /// Prepare a gauged lake and a bowl that fills and drains through a sill.
-    /// Both seeds compete for cells in one flood. Advance the returned
-    /// [Spillway] once per fixed tick after setting the source stage.
-    /// # Errors
-    /// As [Self::prepare]. Both basins must move, share a maximum level and
-    /// have a resolved dividing ridge. The receiver must be one open bowl.
-    pub fn prepare_with_spillway(
-        bed: Bed,
-        bodies: Vec<Body>,
-        profile: Profile,
+impl Spillway {
+    pub(super) fn prepare(
+        bed: &Bed,
+        bodies: &[Arc<Body>],
+        barriers: &mut [Option<Arc<[f64]>>],
         source: usize,
         receiver: usize,
-    ) -> Result<(Self, Arc<Spillway>), WaterError> {
-        let (mut map, flow) =
-            Self::prepare_basins(bed, bodies, profile, HollowsProfile::default(), |map| {
-                Spillway::prepare(map, source, receiver)
-            })?;
-        let flow = Arc::new(flow);
-        map.spill = Some((Arc::clone(&flow), Arc::new(Channel::default())));
-        Ok((map, flow))
-    }
-
-    /// The first active spill reach, if any. Use [Self::spill_patches]
-    /// to include water still in flight after a reversal.
-    pub fn spill_patch(&self) -> Option<&SpillPatch> {
-        self.spill_patches().next()
-    }
-
-    /// The active downhill reaches. A pulse from an earlier tick can
-    /// be finishing as water starts to return over a lower strip.
-    pub fn spill_patches(&self) -> impl Iterator<Item = &SpillPatch> {
-        self.spill
-            .iter()
-            .flat_map(|(_, channel)| channel.patches.iter().flatten())
-    }
-
-    /// Cubic metres still travelling towards the specified basin.
-    pub fn spill_in_transit(&self, body: usize) -> f64 {
-        let Some((flow, channel)) = &self.spill else {
-            return 0.;
-        };
-        if body == flow.receiver {
-            channel.held[1]
-        } else if body == flow.source {
-            channel.held[0]
-        } else {
-            0.
-        }
-    }
-
-    /// Whether a layer for moving water over the sill is needed.
-    pub fn has_spillway(&self) -> bool {
-        self.spill.is_some()
-    }
-}
-
-impl Spillway {
-    fn prepare(map: &mut Map, source: usize, receiver: usize) -> Result<Self, WaterError> {
-        let basin = |id| {
+    ) -> Result<Self, WaterError> {
+        let basin = |id: usize| {
             let Some(Body {
                 kind: BodyKind::Basin { seed },
                 stage,
                 level,
                 ..
-            }) = map.body(id)
+            }) = bodies.get(id).map(AsRef::as_ref)
             else {
                 return Err(WaterError::new("spillway", "expected two basin seeds"));
             };
@@ -108,9 +59,8 @@ impl Spillway {
         if upper.to_bits() != limit.to_bits() {
             return Err(WaterError::new("spillway", "different maximum levels"));
         }
-        let bed = &map.bed;
         let mut belongs = vec![false; bed.heights.len()];
-        let mut left = sills::flood(bed, &map.bodies, &[a, b], limit, &mut belongs);
+        let mut left = sills::flood(bed, bodies, &[a, b], limit, &mut belongs);
         let mut right = vec![f64::INFINITY; left.len()];
         let mut floors = Vec::new();
         for (i, &inside) in belongs.iter().enumerate() {
@@ -147,8 +97,8 @@ impl Spillway {
                 "separate bowl and dry stage required",
             ));
         }
-        map.sills[source] = Some(left.into());
-        map.sills[receiver] = Some(right.into());
+        barriers[source] = Some(left.into());
+        barriers[receiver] = Some(right.into());
         Ok(Self {
             source,
             receiver,
@@ -162,21 +112,14 @@ impl Spillway {
         self.strips[0].crest
     }
 
-    /// Signed volume supplied by the imposed lake in m³. Water travelling
-    /// downhill is part of this account until it arrives. Only water above
-    /// the sill can return. Advance once per fixed tick, including after
-    /// the source falls below the sill.
-    /// # Errors
-    /// Refuses a map other than the one prepared with this spillway or its clones.
-    pub fn advance(&self, map: &mut Map, step: Duration) -> Result<f64, WaterError> {
-        if map
-            .spill
-            .as_ref()
-            .is_none_or(|(flow, _)| !std::ptr::eq(flow.as_ref(), self))
-        {
-            return Err(WaterError::new("spillway", "unrelated map"));
+    pub(super) fn in_transit(&self, channel: &Channel, body: usize) -> f64 {
+        if body == self.receiver {
+            channel.held[1]
+        } else if body == self.source {
+            channel.held[0]
+        } else {
+            0.
         }
-        self.tick(map, step.as_secs_f64())
     }
 
     fn volume(&self, level: f64) -> f64 {
@@ -190,13 +133,6 @@ impl Spillway {
         let k = self.storage[index.saturating_sub(1)];
         k.level + (volume - k.volume) / k.area
     }
-}
-
-// Free overflow runs at critical depth. Submerged flow slows with
-// back pressure, joining the free branch at exactly the same flux.
-fn discharge(head: f64, tail: f64) -> f64 {
-    let depth = (head * (2.0 / 3.0)).max(tail);
-    depth * (2.0 * GRAVITY * (head - depth)).sqrt()
 }
 
 fn storage_curve(mut ground: Vec<f64>, area: f64) -> Vec<Storage> {
@@ -222,7 +158,8 @@ fn storage_curve(mut ground: Vec<f64>, area: f64) -> Vec<Storage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Stage;
+    use crate::{GRAVITY, Map, Profile, Stage};
+    use std::time::Duration;
 
     fn two_pools() -> (Map, Arc<Spillway>) {
         let mut ground = vec![6.0; 7 * 5];

@@ -5,6 +5,23 @@
 
 use std::f64::consts::PI;
 
+use crate::GRAVITY as G;
+
+/// Solve the finite-depth dispersion relation. k tanh(kh) is monotone.
+pub(super) fn wavenumber(omega: f64, depth: f64) -> f64 {
+    let target = omega * omega / G;
+    let (mut lo, mut hi) = (target, target + 1.0 / depth);
+    for _ in 0..50 {
+        let k = f64::midpoint(lo, hi);
+        if k * (k * depth).tanh() < target {
+            lo = k;
+        } else {
+            hi = k;
+        }
+    }
+    f64::midpoint(lo, hi)
+}
+
 pub(super) struct Travel {
     arrivals: Vec<f64>,
     dt: f64,
@@ -20,7 +37,7 @@ impl Travel {
         for (i, &z) in floors.iter().enumerate() {
             let end = (i + 1) as f64 * dx;
             let ds = (end - entry).clamp(0., dx);
-            time += ds * super::step::wavenumber(omega, -z) / omega;
+            time += ds * wavenumber(omega, -z) / omega;
             arrivals.push(time);
         }
         Self {

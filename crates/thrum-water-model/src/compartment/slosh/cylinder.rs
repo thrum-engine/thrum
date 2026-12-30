@@ -2,13 +2,10 @@
 //! and radial modes so each draw takes a short series per radius and angle.
 mod radial;
 
-use super::{Compartment, Mode, Step, SurfaceTransfer, WaterError, norm};
-use radial::Radial;
+use super::step::{Mode, Step, SurfaceTransfer};
+use crate::{Compartment, WaterError};
+use radial::{BANDS, ORDERS, RADII, Radial};
 use std::f64::consts::{PI, TAU};
-
-const ORDERS: usize = 7;
-const RADII: usize = 3;
-const BANDS: usize = ORDERS * RADII;
 
 /// Normal modes of a fixed upright cylinder. R counts radii including
 /// the centre and rim. S counts sectors. Preparation allocates the shape

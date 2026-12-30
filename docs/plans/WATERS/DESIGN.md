@@ -35,8 +35,9 @@ water lost because every boundary between two of them was a visible seam and a s
 
 ### The main types
 
-- `Map` and `BodyKind` (`thrum-water-model/src/map.rs`): a body is a `Sea`, a `Basin` (a lake or pool found from a seed
-  point), a `Chart` (a river reach with its own level and current) or `Hollows` (puddles).
+- `Map` lives in `thrum-water-model/src/map.rs`. `BodyKind` in `map/body.rs` distinguishes four kinds.
+  A `Sea` is open water, a `Basin` a lake or pool found from a seed point, a `Chart` a river reach with its own level
+  and current, and `Hollows` a collection of puddles.
 - `Water` and `Profile` (`lib.rs`): the contribution and what it is prepared to do. `Water::mapped` takes a map of any
   bodies, and `Water::new` a single sea.
 - `QueryMailbox`, `BodyQuery` and `BodyAnswers` (`query.rs`): a body's sample points in, and heights, slopes, velocities and

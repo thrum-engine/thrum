@@ -72,6 +72,19 @@ pub struct DropPhases {
     pub ring: Option<f64>,
 }
 
+/// A visible record. Both consumers retain this exact world position and age.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScheduledImpact {
+    /// The resolved receiver, normal, time and location.
+    pub impact: Impact,
+    /// Visible portions of the same drop at the presentation instant.
+    pub phases: DropPhases,
+    /// Near share in the radial transition.
+    pub weight: f64,
+    /// Suppress all lake phases when a moving surface intercepted this path.
+    pub intercepted: bool,
+}
+
 impl FallingDrop {
     /// Position along the committed piecewise-linear wind path.
     pub fn point(self, history: &DropHistory, time: f64) -> Option<[f64; 3]> {

@@ -1,6 +1,6 @@
 //! Phase at the inlet of a breaking section. Parallel transects are
 //! adequate for weak refraction offshore of the common breaking slope.
-use super::super::step::wavenumber;
+use super::super::cycle::wavenumber;
 use super::{Bed, BreakerRun, PANELS, TAU, index};
 
 pub(super) fn delays(run: &BreakerRun, bed: &Bed, rows: usize, spacing: f64) -> Vec<f64> {
@@ -60,7 +60,7 @@ impl BreakerRun {
         };
         let [a, b] = self.axis;
         let [kx, kz] = carrier.wave_vector;
-        let inlet = std::array::from_fn(|i| self.origin[i] + self.entry * self.axis[i]);
+        let inlet = self.inlet();
         let omega = carrier.frequency();
         let phase = carrier.anchored_phase(inlet, time);
         // Linearize the time of a maximum of the incoming displacement

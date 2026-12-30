@@ -2,10 +2,8 @@
 //! A section holds at most one interval of water. Its ends are fractions
 //! of the distance across the section. Coalescing intervals preserves
 //! volume and mean launch head even when a faster front catches a tail.
-use super::{
-    Bed,
-    channel::{Step, Strip},
-};
+use super::survey::{Step, Strip};
+use crate::Bed;
 use crate::GRAVITY;
 
 #[derive(Clone, Copy, Default)]

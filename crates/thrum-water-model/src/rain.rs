@@ -9,53 +9,16 @@
 //!
 //! The ring tables are data a rain model makes; this crate takes them as data. Every
 //! body's row has a rain gain: the exposure at its surface times the depth response.
-//!
-//! Also here: a body's wave support at a point, which `WATERS`' film reads, so that wet
-//! ground on a shore shares its edge.
-use crate::{Field, Map, MapSample, WaterError};
+use crate::WaterError;
 use std::sync::{Arc, OnceLock};
 use thrum_sea_model::Sample;
 
 mod footprint;
-use footprint::Footprints;
-pub use footprint::RainQuery;
-
-/// Where a body's waves reach at a point: still water and the shore its swash washes.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Support {
-    /// The body whose row the point takes.
-    pub body: usize,
-    /// Still depth: negative above the still waterline, infinite off the bed.
-    pub depth: f64,
-    /// The swash depth the body's waves give here.
-    pub swash_depth: f64,
-}
-
-impl Support {
-    /// Whether the point is inside the body's wave support: depth above minus the swash
-    /// depth.
-    pub fn inside(&self) -> bool {
-        self.depth > -self.swash_depth
-    }
-
-    /// Height of the point above the support's edge, metres; none or less inside it.
-    pub fn above(&self) -> f64 {
-        -self.depth - self.swash_depth
-    }
-}
-
-impl Map {
-    /// A body's wave support at a point, from the same depth limit the surface reads.
-    pub fn wave_support(&self, field: &Field, point: [f64; 2]) -> Option<Support> {
-        let s = self.sample(point)?;
-        let lim = self.limited(field, point, s).0;
-        Some(Support {
-            body: s.body,
-            depth: s.depth,
-            swash_depth: lim.swash_depth,
-        })
-    }
-}
+mod rings;
+pub(crate) mod surface;
+use footprint::{Band, Footprints};
+pub use rings::{Drop, RingClass, RingTable};
+use rings::{accumulate, curve};
 
 /// The share of the rain that reaches a point (x, y, z), from none under a roof to all
 /// under open sky. Shelter is content: it reads no camera and keeps no state.
@@ -105,154 +68,6 @@ impl Exposure for OpenSky {
     fn exposure(&self, _: [f64; 3]) -> f64 {
         1.0
     }
-}
-
-/// One size class of scheduled drop: its share of the schedule and its ring on deep
-/// water, row-major by age then radius.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RingClass {
-    /// Arrival-weighted mean diameter in metres of the drops generating
-    /// this ring. Its streak and splash use the same physical size.
-    pub diameter: f64,
-    /// Share of scheduled drops of this class; the classes' shares sum to 1.
-    pub share: f64,
-    /// Height, metres.
-    pub height: Vec<f64>,
-    /// Radial slope, dh/dr.
-    pub slope: Vec<f64>,
-    /// Height's rate, dh/dt, metres a second.
-    pub rate: Vec<f64>,
-    /// The ring's squared height over the whole water at each age, m⁴.
-    pub variance: Vec<f64>,
-}
-
-/// The prepared tables the rain bands read.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RingTable {
-    /// Spacing of the radii, metres; the first radius is 0.
-    pub radius_step: f64,
-    /// Radii in each row.
-    pub radii: usize,
-    /// Spacing of the ages, seconds; the first age is 0 and the last a ring's life.
-    pub age_step: f64,
-    /// Ages: rows.
-    pub ages: usize,
-    /// The scheduled drops' classes.
-    pub classes: Vec<RingClass>,
-    /// A ring's height on a depth over its height on deep water: (depth, ratio),
-    /// ascending by depth, read linearly and held past the last.
-    pub depth_response: Vec<[f64; 2]>,
-    /// Share of the profile's count of scheduled drops that falls at a rain flux:
-    /// (flux, share), ascending by flux, read linearly and held past the last.
-    pub scheduled: Vec<[f64; 2]>,
-    /// Steady squared slope of the drops below the cut at a rain flux: (flux, variance).
-    pub moments: Vec<[f64; 2]>,
-    /// How a drop's squared slope spreads over its age, at each age of the table; its
-    /// sum times the age step is 1.
-    pub moment_age: Vec<f64>,
-}
-
-impl RingTable {
-    /// A ring's life, seconds.
-    pub fn life(&self) -> f64 {
-        self.age_step * (self.ages - 1) as f64
-    }
-
-    /// The furthest a ring reaches, metres.
-    pub fn reach(&self) -> f64 {
-        self.radius_step * (self.radii - 1) as f64
-    }
-
-    /// The depth response at a still depth: none on dry ground.
-    pub fn response(&self, depth: f64) -> f64 {
-        if depth.is_nan() || depth <= 0.0 {
-            return 0.0;
-        }
-        curve(&self.depth_response, depth)
-    }
-
-    /// The share of the schedule that falls at a flux.
-    pub fn scheduled_share(&self, flux: f64) -> f64 {
-        if flux <= 0.0 {
-            0.0
-        } else {
-            curve(&self.scheduled, flux).clamp(0.0, 1.0)
-        }
-    }
-
-    /// One class's ring at a radius and age: height, radial slope and rate.
-    pub fn ring(&self, class: usize, radius: f64, age: f64) -> [f64; 3] {
-        if !(0.0..self.life()).contains(&age) || radius >= self.reach() || radius < 0.0 {
-            return [0.0; 3];
-        }
-        let c = &self.classes[class];
-        let (fa, fr) = (age / self.age_step, radius / self.radius_step);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "indices of a nonnegative age and radius inside the table"
-        )]
-        let (ia, ir) = (
-            (fa.floor() as usize).min(self.ages - 2),
-            (fr.floor() as usize).min(self.radii - 2),
-        );
-        let (wa, wr) = (fa - ia as f64, fr - ir as f64);
-        let at = |v: &[f64]| {
-            let row = |a: usize| {
-                let k = a * self.radii + ir;
-                v[k] + (v[k + 1] - v[k]) * wr
-            };
-            row(ia) + (row(ia + 1) - row(ia)) * wa
-        };
-        [at(&c.height), at(&c.slope), at(&c.rate)]
-    }
-
-    fn validate(&self) -> Result<(), WaterError> {
-        let bad = |r| Err(WaterError::new("rain bands", r));
-        let n = self.ages * self.radii;
-        if self.ages < 2
-            || self.radii < 2
-            || !(self.age_step > 0.0 && self.radius_step > 0.0)
-            || self.classes.is_empty()
-            || self.moment_age.len() != self.ages
-        {
-            return bad("malformed ring table");
-        }
-        for c in &self.classes {
-            if [&c.height, &c.slope, &c.rate].iter().any(|v| v.len() != n)
-                || c.variance.len() != self.ages
-                || !c.diameter.is_finite()
-                || c.diameter <= 0.0
-                || c.share.is_nan()
-                || c.share < 0.0
-            {
-                return bad("malformed ring class");
-            }
-        }
-        let share: f64 = self.classes.iter().map(|c| c.share).sum();
-        if (share - 1.0).abs() > 1e-9 {
-            return bad("ring classes' shares do not sum to one");
-        }
-        for t in [&self.depth_response, &self.scheduled, &self.moments] {
-            if t.is_empty() || t.windows(2).any(|w| w[1][0] <= w[0][0]) {
-                return bad("curve not ascending");
-            }
-        }
-        Ok(())
-    }
-}
-
-/// A curve read linearly between its points and held past either end.
-fn curve(points: &[[f64; 2]], x: f64) -> f64 {
-    let k = points.partition_point(|p| p[0] <= x);
-    if k == 0 {
-        return points[0][1];
-    }
-    if k == points.len() {
-        return points[k - 1][1];
-    }
-    let ([x0, y0], [x1, y1]) = (points[k - 1], points[k]);
-    y0 + (y1 - y0) * (x - x0) / (x1 - x0)
 }
 
 /// The rain's committed rate over the last second: the flux of each tick, kilograms a
@@ -348,24 +163,6 @@ impl Default for RainBandsProfile {
             seed: 0x7261_696e,
         }
     }
-}
-
-/// One scheduled drop.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Drop {
-    /// Its band.
-    pub band: usize,
-    /// Where it lands in its patch, metres from the patch's corner.
-    pub place: [f64; 2],
-    /// When it lands, seconds.
-    pub time: f64,
-    /// The tick it lands in, whose rate decides its birth.
-    pub tick: i64,
-    /// Its size class.
-    pub class: usize,
-    /// Its weight: 1 for a drop that falls, 0 for one that does not, between on the
-    /// soft threshold.
-    pub weight: f64,
 }
 
 /// The two rain bands: a function of the display's time and the committed rate history.
@@ -690,35 +487,6 @@ impl RainBands {
         out
     }
 
-    fn gain(
-        &self,
-        map: &Map,
-        variances: [f64; 4],
-        point: [f64; 2],
-        column: MapSample,
-        height: impl FnOnce() -> f64,
-    ) -> f64 {
-        let response = if column.depth.is_infinite() {
-            1.0
-        } else {
-            self.table.response(column.depth)
-        };
-        if response <= 0.0 {
-            return 0.0;
-        }
-        let gain = self.exposure([point[0], column.row.level, point[1]]) * response;
-        if gain <= 0.0 {
-            return 0.0;
-        }
-        let swash = map
-            .limited_with_variances(variances, point, column)
-            .0
-            .swash_depth;
-        let cap = 0.6 * (column.depth + swash).max(0.0);
-        let hs = height();
-        if hs > 0.0 { gain.min(cap / hs) } else { gain }
-    }
-
     /// Sum over the ticks of the last second of a value of each tick's flux, weighted by
     /// a function of the tick's age.
     fn over_history(
@@ -783,95 +551,43 @@ impl RainBands {
     }
 }
 
-fn accumulate(out: &mut Sample, sample: Sample, weight: f64) {
-    out.height += weight * sample.height;
-    out.height_dt += weight * sample.height_dt;
-    for (slope, delta) in out.slope.iter_mut().zip(sample.slope) {
-        *slope += weight * delta;
-    }
+/// The rain bands at one tick, shared by every station of a query batch.
+pub struct RainQuery<'a> {
+    rain: &'a RainBands,
+    fields: Option<(&'a Footprints, [Band; 2])>,
+    height: f64,
 }
 
-impl Map {
-    /// Give the map rain bands and prepare their query footprints before the next tick.
-    /// With none, every answer is what it was without rain.
-    pub fn set_rain(&mut self, rain: Option<RainBands>) {
-        if let Some(bands) = &rain {
-            bands.footprints();
+impl<'a> RainQuery<'a> {
+    fn new(rain: &'a RainBands, time: f64) -> Self {
+        let fields = rain.active(time).then(|| {
+            let footprints = rain.footprints();
+            let bands = std::array::from_fn(|band| {
+                Band::new(
+                    &rain.table,
+                    footprints,
+                    rain.profile.patches[band],
+                    time,
+                    rain.drops(band, time),
+                )
+            });
+            (footprints, bands)
+        });
+        let height = fields
+            .as_ref()
+            .map_or(0.0, |_| 4.0 * rain.variance(time).sqrt());
+        Self {
+            rain,
+            fields,
+            height,
         }
-        self.rain = rain;
     }
 
-    /// The map's rain bands.
-    pub fn rain(&self) -> Option<&RainBands> {
-        self.rain.as_ref()
-    }
-
-    /// Commit the rain's rate history with the tick.
-    /// # Errors
-    /// Refuses a map with no rain bands, and a history the bands refuse.
-    pub fn set_rate_history(&mut self, history: RateHistory) -> Result<(), WaterError> {
-        self.rain
-            .as_mut()
-            .ok_or(WaterError::new("rain bands", "the map has no rain bands"))?
-            .set_history(history)
-    }
-
-    /// The rain gain at a point on a row: exposure at the water's surface times the depth
-    /// response, within the depth limit a wave layer has. None with no rain bands.
-    pub fn rain_gain(&self, field: &Field, point: [f64; 2], time: f64, map: MapSample) -> f64 {
-        self.rain.as_ref().map_or(0.0, |_| {
-            self.rain_gain_with_variances(field.variances(), point, time, map)
-        })
-    }
-
-    /// Rain gain using precomputed wave variances.
-    pub fn rain_gain_with_variances(
-        &self,
-        variances: [f64; 4],
-        point: [f64; 2],
-        time: f64,
-        map: MapSample,
-    ) -> f64 {
-        let Some(rain) = &self.rain else {
-            return 0.0;
+    /// Height, world-axis slopes and height rate at unit gain, before current carriage.
+    pub fn sample(&self, point: [f64; 2], radius: f64) -> Sample {
+        let Some((footprints, bands)) = &self.fields else {
+            return Sample::default();
         };
-        rain.gain(self, variances, point, map, || {
-            4.0 * rain.variance(time).sqrt()
-        })
-    }
-
-    /// The squared slope the rain's drops below the cut add to the moments at a point.
-    pub fn rain_moments(&self, field: &Field, point: [f64; 2], time: f64) -> f64 {
-        let (Some(rain), Some(map)) = (&self.rain, self.sample(point)) else {
-            return 0.0;
-        };
-        self.rain_gain(field, point, time, map).powi(2) * rain.moments(time)
-    }
-
-    /// Add the rain bands at their gain to a sample through the one sum.
-    pub(crate) fn add_rain(
-        &self,
-        field: &Field,
-        point: [f64; 2],
-        time: f64,
-        map: MapSample,
-        sample: &mut Sample,
-    ) {
-        let Some(rain) = &self.rain else {
-            return;
-        };
-        let gain = self.rain_gain(field, point, time, map);
-        if gain <= 0.0 {
-            return;
-        }
-        let current = map.row.current;
-        let departure = std::array::from_fn(|axis| current[axis].mul_add(-time, point[axis]));
-        let s = rain.sample(departure, time);
-        sample.height += gain * s.height;
-        sample.height_dt +=
-            gain * (s.height_dt - (s.slope[0] * current[0] + s.slope[1] * current[1]));
-        sample.velocity[1] += gain * s.height_dt;
-        sample.slope[0] += gain * s.slope[0];
-        sample.slope[1] += gain * s.slope[1];
+        footprints.sample(&self.rain.table, bands, point, radius)
     }
 }

@@ -62,7 +62,7 @@ pub fn from_bytes(bytes: &[u8]) -> Option<Vec<Number>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{index, n};
+    use crate::grid::{index, n};
 
     #[test]
     fn a_function_and_its_heights_are_one_land_by_name_and_by_bytes() {

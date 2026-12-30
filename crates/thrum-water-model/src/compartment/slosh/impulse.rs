@@ -2,18 +2,9 @@
 //! The kinetic energy per unit density and plan area of each normalized
 //! mode is D phi²/2, where D = k tanh(kh). The inclination and the
 //! displaced water are accounted for separately by the free-surface step.
-use super::{MODES, Mode, SurfaceTransfer, basis};
+use super::step::{Mode, SurfaceTransfer};
 
 impl SurfaceTransfer {
-    pub(super) fn inject(&self, next: &mut [[Mode; MODES]; MODES], extent: [f64; 2], h: f64) {
-        let [a, b] = std::array::from_fn(|i| basis(self.position[i] / extent[i] + 0.5));
-        self.project(next, extent[0] * extent[1], h, |i, j| {
-            let [u, du] = a[i];
-            let [v, dv] = b[j];
-            [u * v, du * v / extent[0], dv * u / extent[1]]
-        });
-    }
-
     pub(super) fn project<const M: usize, const N: usize>(
         &self,
         next: &mut [[Mode; N]; M],
@@ -78,6 +69,7 @@ impl SurfaceTransfer {
 
 #[cfg(test)]
 mod tests {
+    use super::super::MODES;
     use super::*;
     use crate::{Compartment, RectangularSlosh};
 

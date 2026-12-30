@@ -96,8 +96,7 @@ pub fn cut(sheet: &impl Sheet, point: [f64; 2], config: CutConfig) -> Result<Col
     )
 }
 
-mod projection;
-pub(crate) use projection::cut_projected;
+pub(crate) mod projection;
 
 fn cut_cells(
     sheet: &impl Sheet,

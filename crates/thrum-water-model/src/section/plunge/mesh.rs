@@ -3,6 +3,10 @@
 //! panels available to the jet. Carry potential, not a resampled velocity.
 //! The fourth difference damps unresolved grid-scale oscillation. Removing
 //! the constant volume error is the closed-tank mass constraint.
+pub(super) type Response = [f64; 4];
+pub(super) const PANELS: usize = 384;
+pub(super) const STEPS: usize = 256;
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Node {
     pub(super) x: f64,

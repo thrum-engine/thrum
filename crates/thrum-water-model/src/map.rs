@@ -1,157 +1,21 @@
-use crate::{Bed, Gauge, Hollows, HollowsProfile, WaterError};
-use std::collections::VecDeque;
+mod body;
+mod flow;
+mod hollows;
 mod lakes;
-pub use lakes::LakeCut;
+mod prepare;
+mod rivers;
 mod sills;
 mod spillway;
+mod surface;
+
+use crate::samples::{Bracket, Mixed, bracket};
+use crate::{Bed, ChartSamples, Gauge, HollowsProfile, River, WaterError};
+pub use body::{BRINK, Body, BodyKind, Chart, End, MapSample, Profile, Row, Stage};
+pub use lakes::LakeCut;
+use lakes::Lakes;
 pub use spillway::{SpillPatch, Spillway};
+use std::collections::VecDeque;
 use std::sync::Arc;
-
-/// Bounded additive stage in metres.
-#[derive(Clone, Copy, Debug)]
-pub struct Stage {
-    /// Lowest permitted offset.
-    pub min: f64,
-    /// Highest permitted offset.
-    pub max: f64,
-    /// Initial offset.
-    pub value: f64,
-}
-
-/// Water's spatial preparation parameters.
-#[derive(Clone, Copy, Debug)]
-pub struct Profile {
-    /// Maximum shore rise reached monotonically from still water, metres.
-    pub margin_height: f64,
-    /// Swash depth as a fraction of the row's significant wave height.
-    pub swash_ratio: f64,
-}
-
-/// Continuous quantities shared by every reader of a body.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Row {
-    /// Water level in metres.
-    pub level: f64,
-    /// Current in x/z metres per second.
-    pub current: [f64; 2],
-    /// Amplitude gains for long waves and three cascades.
-    pub gains: [f64; 4],
-}
-
-impl Row {
-    fn mix(self, other: Self, w: f64) -> Self {
-        Self {
-            level: self.level * (1.0 - w) + other.level * w,
-            current: std::array::from_fn(|i| self.current[i] * (1.0 - w) + other.current[i] * w),
-            gains: std::array::from_fn(|i| self.gains[i] * (1.0 - w) + other.gains[i] * w),
-        }
-    }
-}
-
-/// The `body` of a brink end: a stretch of a chart footprint's edge where the ground drops away
-/// and the water leaves as a fall. A brink end joins no body. Preparation does not refuse a
-/// footprint cell on it for lower ground outside the footprint beside it, the chart's row there
-/// is its own with no mix. Receiving water and its shore margin can reach the rock below.
-/// Its `length` is not used and its
-/// `mouth` flag is ignored; a chart may have several, beside one source end and one mouth.
-pub const BRINK: usize = usize::MAX;
-
-/// A segment on a chart footprint's boundary joining an earlier declaration, or a brink.
-#[derive(Clone, Debug)]
-pub struct End {
-    /// Joined body's index. Earlier indices make cyclic joins impossible. [`BRINK`] declares a
-    /// brink end.
-    pub body: usize,
-    /// End segment endpoints in world x/z.
-    pub segment: [[f64; 2]; 2],
-    /// Smooth transition distance inside the chart, metres.
-    pub length: f64,
-    /// Whether receiving-body reach also raises the mix (a mouth).
-    pub mouth: bool,
-}
-
-impl End {
-    /// Whether this end is a brink, where the water leaves as a fall.
-    pub fn is_brink(&self) -> bool {
-        self.body == BRINK
-    }
-
-    pub(crate) fn distance(&self, p: [f64; 2]) -> f64 {
-        let [a, b] = self.segment;
-        let d = [b[0] - a[0], b[1] - a[1]];
-        let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]))
-            .clamp(0.0, 1.0);
-        (p[0] - a[0] - t * d[0]).hypot(p[1] - a[1] - t * d[1])
-    }
-}
-
-/// A flow solver's prepared level/current grid and footprint, on the bed's lattice.
-#[derive(Clone, Debug)]
-pub struct Chart {
-    /// Level at each bed centre, row-major.
-    pub levels: Vec<f64>,
-    /// Current at each bed centre.
-    pub currents: Vec<[f64; 2]>,
-    /// Centres belonging to the footprint.
-    pub footprint: Vec<bool>,
-    /// Source and receiving ends; a spring may omit its source.
-    pub ends: Vec<End>,
-}
-
-impl Chart {
-    fn contains(&self, weights: [(usize, f64); 4]) -> bool {
-        weights
-            .iter()
-            .all(|&(i, a)| a <= 1e-12 || self.footprint[i])
-    }
-}
-
-/// Declaration of one kind of water.
-#[derive(Clone, Debug)]
-pub enum BodyKind {
-    /// An unbounded level sea.
-    Sea,
-    /// Connected fill from a world x/z seed.
-    Basin {
-        /// World seed inside the bed.
-        seed: [f64; 2],
-    },
-    /// Authored steady flow.
-    Chart(Chart),
-    /// Puddles in the hollows of a rectangle of ground with its own bed; the body's
-    /// `level`, `stage` and `gains` are unused, and its levels are set with `set_levels`.
-    Hollows(Hollows),
-}
-
-/// Named declaration. Engine code contains no game-specific water presets.
-#[derive(Clone, Debug)]
-pub struct Body {
-    /// Unique diagnostic name.
-    pub name: String,
-    /// Kind and authored spatial data.
-    pub kind: BodyKind,
-    /// Base level (charts use their grid instead).
-    pub level: f64,
-    /// Declared stage range and initial value.
-    pub stage: Stage,
-    /// Exposed wind fetch in metres. Used by `Map::set_forcing` to update shelter.
-    pub fetch: f64,
-    /// Fetch-selected wave gains, recomputed by the caller when forcing changes.
-    pub gains: [f64; 4],
-}
-
-/// An answer on still water or on a shore margin; depth may be negative.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MapSample {
-    /// Index of the owning declaration; a chart keeps ownership through a join.
-    pub body: usize,
-    /// Mixed row at this point.
-    pub row: Row,
-    /// Ground height; none beyond the bed extent.
-    pub bed: Option<f64>,
-    /// Still depth, infinite beyond the bed.
-    pub depth: f64,
-}
 
 // The rectangle travels with the exact support that produced it.
 // A lowered lake can expose yesterday's entire wet margin.
@@ -166,38 +30,38 @@ pub struct Map {
     pub(crate) bed: Arc<Bed>,
     pub(crate) bodies: Vec<Arc<Body>>,
     pub(crate) profile: Profile,
-    pub(crate) surf: Option<Arc<crate::surf::Surf>>,
+    pub(crate) surf: Option<Arc<crate::surf::profile::Surf>>,
     // Each margin centre remembers the water centre whose row it carries.
     support: Vec<Arc<Support>>,
     // The sea and a basin read the displayed level directly. Only chart
     // bank continuations need the endpoint that supplied their origins.
     bank_tick: Option<Arc<Self>>,
     sills: Vec<Option<Arc<[f64]>>>,
-    lakes: Option<Box<lakes::Lakes>>,
+    lakes: Option<Box<Lakes>>,
     spill: Option<(Arc<Spillway>, Arc<spillway::Channel>)>,
     // Upper brink centres that bound each receiving chart on its uphill side.
     brink_banks: Vec<Arc<[usize]>>,
     brink_lips: Arc<[usize]>,
     /// Number of stage requests held at a range endpoint.
     pub clamped_stages: u64,
-    pub(crate) hollows_profile: HollowsProfile,
-    pub(crate) generations: Vec<u64>,
+    hollows_profile: HollowsProfile,
+    generations: Vec<u64>,
     /// Number of hollows level tables held at the last table because they stood two
     /// levels in wet cells that touch.
     pub held_level_tables: u64,
     pub(crate) rain: Option<crate::RainBands>,
-    pub(crate) flow: Option<crate::FlowBands>,
-    pub(crate) flow_enabled: bool,
-    pub(crate) rivers_enabled: bool,
-    pub(crate) rivers: Vec<Arc<crate::River>>,
+    flow: Option<crate::FlowBands>,
+    flow_enabled: bool,
+    rivers_enabled: bool,
+    pub(crate) rivers: Vec<Arc<River>>,
     // A spring owns its live gauge here. Display interpolation can move it
     // without copying the immutable velocity and wetting grids.
     pub(crate) spring_stages: Vec<Option<Stage>>,
     // Each body's river and chart index, for a river's chart.
-    pub(crate) sampled: Vec<Option<(usize, usize)>>,
-    pub(crate) spatial_revision: u64,
-    pub(crate) hollow_revision: u64,
-    pub(crate) surface_bounds: Vec<Option<[[f64; 2]; 2]>>,
+    sampled: Vec<Option<(usize, usize)>>,
+    spatial_revision: u64,
+    hollow_revision: u64,
+    surface_bounds: Vec<Option<[[f64; 2]; 2]>>,
 }
 
 impl Map {
@@ -239,6 +103,131 @@ impl Map {
         self.sills.get(body)?.as_deref()
     }
 
+    /// The height at which the last tick admitted a dry bank. During interpolation
+    /// wet centres use the displayed height, but their margin still belongs to the tick.
+    #[must_use]
+    pub fn bank_height(&self, body: usize) -> Option<f64> {
+        let body = self.bank_tick.as_deref().unwrap_or(self).body(body)?;
+        Some(body.level + body.stage.value)
+    }
+
+    /// The lowest connecting sill of a wet neighbour, propagated uphill over a
+    /// dry margin. Compare strictly against the bank height. Test the margin
+    /// ceiling and the wet sill separately. Infinite entries have no dry path.
+    #[must_use]
+    pub fn basin_margins(&self, body: usize) -> Option<Vec<f64>> {
+        let sills = self.basin_sills(body)?;
+        Some(sills::margins(&self.bed, sills, &self.brink_lips))
+    }
+
+    /// Install the immutable cuts once on an isolated single-stage level chart.
+    /// # Errors
+    /// The table must cover this bed exactly. Each node needs a valid slot
+    /// and finite pass heights. A river height may also be negative infinity.
+    pub fn install_lakes(&mut self, cells: Vec<LakeCut>) -> Result<(), WaterError> {
+        if self.lakes.is_some()
+            || !matches!(self.bodies.as_slice(), [body] if matches!(&body.kind,BodyKind::Chart(chart) if chart.ends.is_empty())
+        && body.stage.min==0. && body.stage.max==0.)
+            || self.rivers.iter().any(|r| r.gauges.len() != 1)
+            || cells.len() != self.bed.heights.len()
+            || cells.iter().any(|cell| {
+                cell.id > 64
+                    || !cell.sill.is_finite()
+                    || !cell.margin.is_finite()
+                    || !(cell.river.is_finite() || cell.river == f32::NEG_INFINITY)
+            })
+        {
+            return Err(WaterError::new(
+                "lake stages",
+                "expected a single static chart and a valid cut for each bed centre",
+            ));
+        }
+        self.surface_bounds[0] = self.surface_bounds_for([0, cells.len() - 1].into_iter());
+        self.lakes = Some(Box::new(Lakes::new(cells)));
+        Ok(())
+    }
+
+    /// The survey shared by every display and rollback of this level.
+    #[must_use]
+    pub fn lake_cuts(&self) -> Option<&[LakeCut]> {
+        self.lakes.as_deref().map(Lakes::cuts)
+    }
+
+    /// Mask and absolute heights of the lakes that differ from the survey.
+    #[must_use]
+    pub fn lake_stages(&self) -> Option<(u64, &[f32; 64])> {
+        self.lakes.as_deref().map(Lakes::stages)
+    }
+
+    /// Publish the complete stage vector, including a rewind back to no edits.
+    /// # Errors
+    /// A nonempty mask requires a prepared lake survey. All levels must be finite.
+    pub fn set_lake_stages(&mut self, changed: u64, stages: [f32; 64]) -> Result<(), WaterError> {
+        if changed == 0 && self.lakes.is_none() {
+            return Ok(());
+        }
+        let Some(lakes) = self
+            .lakes
+            .as_mut()
+            .filter(|_| stages.iter().all(|h| h.is_finite()))
+        else {
+            return Err(WaterError::new(
+                "lake stages",
+                "expected a survey and finite water heights",
+            ));
+        };
+        if lakes.publish(changed, stages) {
+            self.spatial_revision = self.spatial_revision.wrapping_add(1);
+        }
+        Ok(())
+    }
+
+    fn lake_node(&self, i: usize) -> Option<(f64, bool)> {
+        self.lakes.as_ref()?.node(&self.bed, i)
+    }
+
+    fn lake_level(&self, i: usize, level: f64) -> f64 {
+        self.lake_node(i).map_or(level, |node| node.0)
+    }
+
+    fn contains_chart(&self, chart: &Chart, w: [(usize, f64); 4]) -> bool {
+        if self.lakes.is_none() {
+            return chart.contains(w);
+        }
+        w.into_iter()
+            .all(|(i, a)| a <= 1e-12 || self.lake_node(i).map_or(chart.footprint[i], |node| node.1))
+    }
+
+    fn chart_origin(&self, body: usize, i: usize) -> Option<usize> {
+        self.lake_node(i)
+            .map_or_else(|| self.support[body].origins[i], |node| node.1.then_some(i))
+    }
+
+    /// The first active spill reach, if any. Use [Self::spill_patches]
+    /// to include water still in flight after a reversal.
+    pub fn spill_patch(&self) -> Option<&SpillPatch> {
+        self.spill_patches().next()
+    }
+
+    /// The active downhill reaches. A pulse from an earlier tick can
+    /// be finishing as water starts to return over a lower strip.
+    pub fn spill_patches(&self) -> impl Iterator<Item = &SpillPatch> {
+        self.spill.iter().flat_map(|(_, channel)| channel.patches())
+    }
+
+    /// Cubic metres still travelling towards the specified basin.
+    pub fn spill_in_transit(&self, body: usize) -> f64 {
+        let Some((flow, channel)) = &self.spill else {
+            return 0.;
+        };
+        flow.in_transit(channel, body)
+    }
+
+    /// Whether a layer for moving water over the sill is needed.
+    pub fn has_spillway(&self) -> bool {
+        self.spill.is_some()
+    }
+
     /// The row carried by one wet origin on the margin. A displayed chart
     /// retains the rows and support of its tick as its interior interpolates.
     ///
@@ -268,112 +257,87 @@ impl Map {
     pub fn body(&self, index: usize) -> Option<&Body> {
         self.bodies.get(index).map(AsRef::as_ref)
     }
-    /// Validate declarations over their stage ranges and prepare initial connectivity.
-    /// # Errors
-    /// Names invalid inputs, overlapping kinds, escaping basins and uncontained charts.
-    pub fn prepare(bed: Bed, bodies: Vec<Body>, profile: Profile) -> Result<Self, WaterError> {
-        Self::prepare_with(bed, bodies, profile, HollowsProfile::default())
+
+    /// Index of the lower survey and the normalized fraction toward the
+    /// next one, clamped to the prepared range. A constant reach returns
+    /// (0, 0). Both the draw and footprint bounds use these same endpoints.
+    /// # Panics
+    /// If the river index was not returned by this map.
+    #[must_use]
+    pub fn gauge_interval(&self, river: usize) -> (usize, f64) {
+        let at = bracket(&self.rivers[river].gauges, self.gauge(river));
+        (at.lower, at.weight)
     }
 
-    /// Prepare with explicit limits on hollows bodies.
-    /// # Errors
-    /// As [`Map::prepare`], and names a hollows body over the limits or one with a cell in
-    /// another body's water or shore margin anywhere in that body's stage range.
-    pub fn prepare_with(
-        bed: Bed,
-        bodies: Vec<Body>,
-        profile: Profile,
-        hollows_profile: HollowsProfile,
-    ) -> Result<Self, WaterError> {
-        Self::prepare_basins(bed, bodies, profile, hollows_profile, |_| Ok(())).map(|(map, ())| map)
-    }
-
-    fn prepare_basins<T>(
-        bed: Bed,
-        bodies: Vec<Body>,
-        profile: Profile,
-        hollows_profile: HollowsProfile,
-        partition: impl FnOnce(&mut Self) -> Result<T, WaterError>,
-    ) -> Result<(Self, T), WaterError> {
-        if !profile.margin_height.is_finite()
-            || profile.margin_height < 0.0
-            || !profile.swash_ratio.is_finite()
-            || profile.swash_ratio < 0.0
-        {
-            return Err(WaterError::new("profile", "invalid margin or swash ratio"));
+    /// A river's gauge now.
+    /// # Panics
+    /// If `river` is not a river of the map.
+    pub fn gauge(&self, river: usize) -> f64 {
+        let r = &self.rivers[river];
+        match r.gauge {
+            Gauge::Body(id) => self.bodies[id].level + self.bodies[id].stage.value,
+            Gauge::Chart { body, place } => self.own_level(body, place),
+            Gauge::Stage(_) => self.spring_stages[river].expect("spring stage").value,
         }
-        let mut map = Self {
-            bed: Arc::new(bed),
-            bodies: bodies.into_iter().map(Arc::new).collect(),
-            profile,
-            surf: None,
-            support: Vec::new(),
-            bank_tick: None,
-            sills: Vec::new(),
-            lakes: None,
-            spill: None,
-            brink_banks: Vec::new(),
-            brink_lips: Arc::new([]),
-            clamped_stages: 0,
-            generations: Vec::new(),
-            hollows_profile,
-            held_level_tables: 0,
-            rain: None,
-            flow: None,
-            flow_enabled: true,
-            rivers_enabled: true,
-            rivers: Vec::new(),
-            spring_stages: Vec::new(),
-            sampled: Vec::new(),
-            spatial_revision: 0,
-            hollow_revision: 0,
-            surface_bounds: Vec::new(),
-        };
-        map.generations = vec![0; map.bodies.len()];
-        map.sampled = vec![None; map.bodies.len()];
-        map.validate_inputs()?;
-        map.prepare_brink_banks();
-        map.sills.resize(map.bodies.len(), None);
-        let prepared = partition(&mut map)?;
-        for (body, table) in map.bodies.iter().zip(&mut map.sills) {
-            if table.is_none() {
-                *table = sills::prepare(&map.bed, &map.bodies, body);
+    }
+
+    /// A river's immutable declaration, including the initial spring stage.
+    /// Use [`Map::gauge`] for the current reading, including sampled views.
+    pub fn river(&self, river: usize) -> Option<&River> {
+        self.rivers.get(river).map(AsRef::as_ref)
+    }
+
+    /// The river and the chart a body is, if it is a river's chart.
+    pub fn river_of(&self, body: usize) -> Option<(usize, usize)> {
+        self.sampled.get(body).copied().flatten()
+    }
+
+    /// Where a body's river's gauge lies among its samples, with the body's chart samples.
+    fn bracket_of(&self, body: usize) -> Option<(&ChartSamples, &[f64], Bracket)> {
+        let (r, k) = self.sampled.get(body).copied().flatten()?;
+        let river = &self.rivers[r];
+        let at = bracket(&river.gauges, self.gauge(r));
+        Some((&river.charts[k], &river.gauges, at))
+    }
+
+    /// A river chart's own mixed row at a point, before any join, by its four bed centres.
+    fn own_mixed(&self, body: usize, point: [f64; 2]) -> Option<Mixed> {
+        let (c, gauges, at) = self.bracket_of(body)?;
+        let w = self.bed.weights(point)?;
+        let mut out = Mixed::default();
+        for (i, a) in w {
+            // At a bed centre only one chart sample contributes. This is
+            // the common case when refreshing support or publishing banks.
+            if a == 0.0 {
+                continue;
+            }
+            let m = c.cell(gauges, at, i, self.bed.heights[i]);
+            out.level += self.lake_level(i, m.level) * a;
+            out.loss += m.loss * a;
+            for k in 0..2 {
+                out.current[k] += m.current[k] * a;
+                out.gains[k] += m.gains[k] * a;
             }
         }
-        let stages: Vec<_> = map.bodies.iter().map(|b| b.stage.value).collect();
-        for b in &mut map.bodies {
-            Arc::make_mut(b).stage.value = b.stage.min;
-        }
-        let minimum_fills: Vec<_> = (0..map.bodies.len()).map(|id| map.flood(id)).collect();
-        // At maximum stages all possible basin connectivity is included. Chart containment
-        // is also tested at minima and maxima of each joined row, independently below.
-        for b in &mut map.bodies {
-            Arc::make_mut(b).stage.value = b.stage.max;
-        }
-        map.rebuild();
-        map.validate_topology()?;
-        map.validate_banks(&minimum_fills)?;
-        map.validate_hollows()?;
-        map.surface_bounds = map
-            .support
-            .iter()
-            .map(|support| {
-                let [[x, z], [end, bottom]] = support.bounds?;
-                let width = map.bed.size[0];
-                map.surface_bounds_for([z * width + x, (bottom - 1) * width + end - 1].into_iter())
-            })
-            .collect();
-        for (b, s) in map.bodies.iter_mut().zip(stages) {
-            Arc::make_mut(b).stage.value = s;
-        }
-        map.rebuild();
-        Ok((map, prepared))
+        Some(out)
     }
 
-    pub(crate) fn surface_bounds_for(
-        &self,
-        cells: impl Iterator<Item = usize>,
-    ) -> Option<[[f64; 2]; 2]> {
+    /// A chart's own level at a point before its joins: the mix for a river's chart, else its
+    /// grid plus its stage.
+    pub(crate) fn own_level(&self, body: usize, point: [f64; 2]) -> f64 {
+        let b = &self.bodies[body];
+        if let Some(m) = self.own_mixed(body, point) {
+            return m.level;
+        }
+        match (&b.kind, self.bed.weights(point)) {
+            (BodyKind::Chart(c), Some(w)) => {
+                b.stage.value + w.iter().map(|&(i, a)| c.levels[i] * a).sum::<f64>()
+            }
+            _ => b.level + b.stage.value,
+        }
+    }
+
+    fn surface_bounds_for(&self, cells: impl Iterator<Item = usize>) -> Option<[[f64; 2]; 2]> {
         let mut points = cells.map(|i| self.bed.point(i));
         let first = points.next()?;
         let [min, max] = points.fold([first, first], |[min, max], point| {
@@ -618,7 +582,12 @@ impl Map {
         if point.iter().any(|v| !v.is_finite()) {
             return None;
         }
-        if let Some(answer) = self.sample_hollows(point) {
+        if let Some(answer) = self
+            .bodies
+            .iter()
+            .enumerate()
+            .find_map(|(id, body)| body.sample_hollows(id, point))
+        {
             return answer.0;
         }
         let weights = self.bed.weights(point);
@@ -785,8 +754,10 @@ impl Map {
             current: [0.0; 2],
             gains: b.gains,
         };
-        if self.has_spillway() && matches!(b.kind, BodyKind::Basin { .. }) {
-            spillway::surface(self, body, point, &mut row);
+        if let Some((_, channel)) = &self.spill
+            && matches!(b.kind, BodyKind::Basin { .. })
+        {
+            channel.surface(&self.bed, &self.bodies, body, point, &mut row);
         }
         if let BodyKind::Chart(c) = &b.kind {
             if let Some(m) = self.own_mixed(body, point) {
@@ -889,55 +860,6 @@ impl Map {
         }
     }
 
-    fn brink_above(&self, chart: &Chart, upper: usize, lower: usize) -> bool {
-        chart.footprint[upper]
-            && self.bed.heights[lower] < self.bed.heights[upper]
-            && chart
-                .ends
-                .iter()
-                .any(|end| end.is_brink() && end.distance(self.bed.point(upper)) <= 1e-8)
-    }
-
-    fn prepare_brink_banks(&mut self) {
-        let mut banks = vec![Vec::new(); self.bodies.len()];
-        let mut lips = Vec::new();
-        for b in &self.bodies {
-            let BodyKind::Chart(upper) = &b.kind else {
-                continue;
-            };
-            if !upper.ends.iter().any(End::is_brink) {
-                continue;
-            }
-            for (i, &inside) in upper.footprint.iter().enumerate() {
-                if !inside {
-                    continue;
-                }
-                for j in self.bed.neighbours(i) {
-                    if upper.footprint[j] || !self.brink_above(upper, i, j) {
-                        continue;
-                    }
-                    lips.push(i);
-                    for (id, b) in self.bodies.iter().enumerate() {
-                        if matches!(&b.kind, BodyKind::Chart(lower) if lower.footprint[j]) {
-                            banks[id].push(i);
-                        }
-                    }
-                }
-            }
-        }
-        self.brink_banks = banks
-            .into_iter()
-            .map(|mut indices| {
-                indices.sort_unstable();
-                indices.dedup();
-                indices.into()
-            })
-            .collect();
-        lips.sort_unstable();
-        lips.dedup();
-        self.brink_lips = lips.into();
-    }
-
     fn below_brink(&self, id: usize, chart: &Chart, weights: [(usize, f64); 4]) -> bool {
         // A cell can straddle the end of the shared brink edge. The
         // connected wet corner and the bed still decide the lateral bank.
@@ -1016,7 +938,7 @@ impl Map {
     /// Rebuild the closure of a level change. A chart reads its gauge source
     /// and all joined ends. A basin's chart exclusion uses the immutable
     /// footprint, so its support cannot change when a chart's level moves.
-    pub(crate) fn refresh_levels(&mut self, changed: impl Fn(usize) -> bool) {
+    fn refresh_levels(&mut self, changed: impl Fn(usize) -> bool) {
         if self.bank_tick.is_some() {
             self.rebuild();
             return;
@@ -1059,7 +981,7 @@ impl Map {
         }
     }
 
-    pub(crate) fn refresh_gauge(&mut self, river: usize) {
+    fn refresh_gauge(&mut self, river: usize) {
         let charts: Vec<_> = self.rivers[river]
             .charts
             .iter()
@@ -1068,7 +990,7 @@ impl Map {
         self.refresh_levels(|id| charts.contains(&id));
     }
 
-    pub(crate) fn rebuild(&mut self) {
+    fn rebuild(&mut self) {
         self.bank_tick = None;
         self.spatial_revision = self.spatial_revision.wrapping_add(1);
         self.support = (0..self.bodies.len())
@@ -1150,313 +1072,6 @@ impl Map {
             origins: origins.into_boxed_slice(),
             bounds: (end > x).then_some([[x, z], [end, bottom]]),
         })
-    }
-
-    /// Every chart's banks hold its water over the stage ranges, as preparation checks them.
-    pub(crate) fn check_banks(&mut self) -> Result<(), WaterError> {
-        let stages: Vec<_> = self.bodies.iter().map(|b| b.stage.value).collect();
-        for b in &mut self.bodies {
-            Arc::make_mut(b).stage.value = b.stage.min;
-        }
-        let minimum_fills: Vec<_> = (0..self.bodies.len()).map(|id| self.flood(id)).collect();
-        for b in &mut self.bodies {
-            Arc::make_mut(b).stage.value = b.stage.max;
-        }
-        self.rebuild();
-        let held = self.validate_banks(&minimum_fills);
-        for (b, s) in self.bodies.iter_mut().zip(stages) {
-            Arc::make_mut(b).stage.value = s;
-        }
-        self.rebuild();
-        held
-    }
-
-    fn validate_inputs(&self) -> Result<(), WaterError> {
-        for (id, b) in self.bodies.iter().enumerate() {
-            let fail = |reason| WaterError::new(&b.name, reason);
-            if b.name.is_empty() || self.bodies[..id].iter().any(|a| a.name == b.name) {
-                return Err(fail("duplicate or empty name"));
-            }
-            if [b.level, b.stage.min, b.stage.max, b.stage.value]
-                .iter()
-                .any(|v| !v.is_finite())
-                || !b.fetch.is_finite()
-                || b.fetch <= 0.0
-                || b.stage.min > b.stage.max
-                || !(b.stage.min..=b.stage.max).contains(&b.stage.value)
-                || b.gains
-                    .iter()
-                    .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
-            {
-                return Err(fail("invalid level, stage or gains"));
-            }
-            match &b.kind {
-                BodyKind::Basin { seed } if self.bed.weights(*seed).is_none() => {
-                    return Err(fail("seed outside bed"));
-                }
-                BodyKind::Chart(c) => {
-                    let joins = || c.ends.iter().filter(|e| !e.is_brink());
-                    if joins().filter(|e| e.mouth).count() > 1
-                        || joins().filter(|e| !e.mouth).count() > 1
-                    {
-                        return Err(fail("chart has multiple sources or mouths"));
-                    }
-                    let n = self.bed.heights.len();
-                    if c.levels.len() != n
-                        || c.currents.len() != n
-                        || c.footprint.len() != n
-                        || !c.footprint.iter().any(|&v| v)
-                        || c.levels
-                            .iter()
-                            .chain(c.currents.iter().flatten())
-                            .any(|v| !v.is_finite())
-                    {
-                        return Err(fail("invalid chart grid"));
-                    }
-                    for e in &c.ends {
-                        if e.body < id && matches!(self.bodies[e.body].kind, BodyKind::Hollows(_)) {
-                            return Err(fail("chart joins a hollows body"));
-                        }
-                        if (e.body >= id && !e.is_brink())
-                            || !e.length.is_finite()
-                            || e.length <= 0.0
-                            || e.segment.iter().flatten().any(|v| !v.is_finite())
-                            || (e.segment[0][0] - e.segment[1][0])
-                                .hypot(e.segment[0][1] - e.segment[1][1])
-                                < 1e-8
-                        {
-                            return Err(fail("invalid end or cyclic join"));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    fn validate_topology(&mut self) -> Result<(), WaterError> {
-        let wets: Vec<_> = (0..self.bodies.len()).map(|id| self.flood(id)).collect();
-        let sea_reach: Vec<_> = self
-            .bodies
-            .iter()
-            .enumerate()
-            .map(|(id, b)| {
-                if matches!(b.kind, BodyKind::Sea) {
-                    self.exterior_water(&wets[id], b.level + b.stage.value)
-                } else {
-                    vec![false; self.bed.heights.len()]
-                }
-            })
-            .collect();
-        for (id, b) in self.bodies.iter().enumerate() {
-            let fail = |reason| WaterError::new(&b.name, reason);
-            for j in 0..id {
-                let overlap = match (&b.kind, &self.bodies[j].kind) {
-                    (BodyKind::Chart(a), BodyKind::Chart(b)) => {
-                        a.footprint.iter().zip(&b.footprint).any(|(&a, &b)| a && b)
-                    }
-                    _ => wets[id].iter().zip(&wets[j]).any(|(&a, &b)| a && b),
-                };
-                if std::mem::discriminant(&b.kind) == std::mem::discriminant(&self.bodies[j].kind)
-                    && (matches!(b.kind, BodyKind::Sea) || overlap)
-                {
-                    return Err(fail("same-kind bodies overlap"));
-                }
-            }
-            if matches!(b.kind, BodyKind::Basin { .. }) {
-                if wets[id]
-                    .iter()
-                    .enumerate()
-                    .any(|(i, &w)| w && self.bed.edge(i))
-                {
-                    return Err(fail("basin reaches bed edge"));
-                }
-                for (i, &wet) in wets[id].iter().enumerate() {
-                    if !wet {
-                        continue;
-                    }
-                    // A connected path to sea below its maximum tide is a spill.
-                    if self
-                        .bodies
-                        .iter()
-                        .enumerate()
-                        .any(|(j, s)| matches!(s.kind, BodyKind::Sea) && sea_reach[j][i])
-                    {
-                        return Err(fail("basin reaches sea"));
-                    }
-                    for j in self.bed.neighbours(i) {
-                        for other in &self.bodies {
-                            if let BodyKind::Chart(c) = &other.kind
-                                && c.footprint[j]
-                                && !self.brink_above(c, j, i)
-                                && !c.ends.iter().any(|e| {
-                                    e.body == id
-                                        && e.distance(self.bed.point(j)) <= self.bed.spacing * 1.01
-                                })
-                            {
-                                return Err(fail("basin reaches chart away from end"));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn exterior_water(&self, wet: &[bool], level: f64) -> Vec<bool> {
-        // A sealed basin may have its floor below sea level. Precedence owns that
-        // column; a spill means connection to exterior sea, not merely low ground.
-        let blocked = |i| {
-            self.bodies
-                .iter()
-                .any(|b| matches!(&b.kind,BodyKind::Chart(c) if c.footprint[i]))
-        };
-        let mut reached = vec![false; wet.len()];
-        let mut q = VecDeque::new();
-        for (i, &w) in wet.iter().enumerate() {
-            if w && self.bed.edge(i) && !blocked(i) {
-                reached[i] = true;
-                q.push_back(i);
-            }
-        }
-        while let Some(i) = q.pop_front() {
-            for (j, weights) in self.bed.connections(i) {
-                if wet[j] && !reached[j] && !blocked(j) && self.bed.wet_reaches(i, weights, level) {
-                    reached[j] = true;
-                    q.push_back(j);
-                }
-            }
-        }
-        reached
-    }
-
-    fn validate_banks(&self, minimum_fills: &[Vec<bool>]) -> Result<(), WaterError> {
-        for id in 0..self.bodies.len() {
-            let BodyKind::Chart(c) = &self.bodies[id].kind else {
-                continue;
-            };
-            for end in &c.ends {
-                if end.is_brink() {
-                    // A brink lies on the footprint's edge, where the ground drops away.
-                    let on_edge = |i: usize| {
-                        c.footprint[i]
-                            && end.distance(self.bed.point(i)) <= 1e-8
-                            && self.bed.neighbours(i).any(|j| {
-                                !c.footprint[j] && self.bed.heights[j] < self.bed.heights[i]
-                            })
-                    };
-                    if !(0..c.footprint.len()).any(on_edge) {
-                        return Err(WaterError::new(
-                            &self.bodies[id].name,
-                            "brink misses footprint edge",
-                        ));
-                    }
-                    continue;
-                }
-                let joined = &self.bodies[end.body];
-                let mut edge_cells = 0;
-                for (i, &inside) in c.footprint.iter().enumerate() {
-                    if !inside || end.distance(self.bed.point(i)) > 1e-8 {
-                        continue;
-                    }
-                    if !self.bed.neighbours(i).any(|j| !c.footprint[j]) {
-                        return Err(WaterError::new(
-                            &self.bodies[id].name,
-                            "join is not on footprint edge",
-                        ));
-                    }
-                    edge_cells += 1;
-                    let level = match &joined.kind {
-                        BodyKind::Chart(other) => other.levels[i] + joined.stage.min,
-                        _ => joined.level + joined.stage.min,
-                    };
-                    if self.bed.heights[i] >= level {
-                        return Err(WaterError::new(
-                            &self.bodies[id].name,
-                            "join sill stands above minimum stage",
-                        ));
-                    }
-                    // One row cannot equal two different receivers simultaneously.
-                    // Test the chart's lowest own stage against the receiving reach
-                    // at its highest stage, not just today's mix.
-                    let p = self.bed.point(i);
-                    let own_min = c.levels[i] + self.bodies[id].stage.min;
-                    if c.ends.iter().filter(|e| !e.is_brink()).any(|other| {
-                        other.body != end.body
-                            && (other.distance(p) <= 1e-8
-                                || (other.mouth
-                                    && own_min
-                                        <= self.row(other.body, p).level
-                                            + 0.175 * self.profile.margin_height))
-                    }) {
-                        return Err(WaterError::new(
-                            &self.bodies[id].name,
-                            "conflicting fully weighted joins",
-                        ));
-                    }
-                }
-                if edge_cells == 0 {
-                    return Err(WaterError::new(
-                        &self.bodies[id].name,
-                        "join misses footprint edge",
-                    ));
-                }
-            }
-            for (i, &inside) in c.footprint.iter().enumerate() {
-                if !inside {
-                    continue;
-                }
-                if self.bed.edge(i) {
-                    return Err(WaterError::new(
-                        &self.bodies[id].name,
-                        "chart reaches bed edge",
-                    ));
-                }
-                for j in self.bed.neighbours(i).filter(|&j| !c.footprint[j]) {
-                    let p = self.bed.point(i);
-                    let own = c.levels[i] + self.bodies[id].stage.max;
-                    // A raised source can lift a bank inside its blend even when
-                    // the chart's own prepared level would remain contained.
-                    let highest = own.max(self.row(id, p).level);
-                    // The water leaves over a declared brink: the ground below drops away
-                    // and is in no body.
-                    let brink = c.ends.iter().any(|e| {
-                        e.is_brink()
-                            && e.distance(p) <= 1e-8
-                            && self.bed.heights[j] < self.bed.heights[i]
-                    });
-                    let joined = brink
-                        || self.brink_banks[id].binary_search(&j).is_ok()
-                        || c.ends.iter().filter(|e| !e.is_brink()).any(|e| {
-                            let b = &self.bodies[e.body];
-                            let min = b.level + b.stage.min;
-                            let wet = match &b.kind {
-                                BodyKind::Sea => self.bed.heights[j] < min,
-                                BodyKind::Basin { .. } => {
-                                    // Max-stage connectivity must also have a wet sill at minimum stage.
-                                    minimum_fills[e.body][j] && self.bed.heights[j] < min
-                                }
-                                BodyKind::Chart(other) => {
-                                    other.footprint[j]
-                                        && self.bed.heights[j] < other.levels[j] + b.stage.min
-                                }
-                                // Refused in validate_inputs: no water joins a hollows body.
-                                BodyKind::Hollows(_) => false,
-                            };
-                            e.distance(p) <= 1e-8 && wet
-                        });
-                    if self.bed.heights[j] <= highest && !joined {
-                        return Err(WaterError::new(
-                            &self.bodies[id].name,
-                            "chart bank does not contain water",
-                        ));
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 }
 

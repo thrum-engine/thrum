@@ -10,111 +10,11 @@ use thrum_water_model::NO_HOLLOW;
 
 pub(crate) mod catchment;
 mod equality;
+mod ground;
 
-pub(crate) use catchment::Catchment;
-
-/// A hollows body's ground: square cells, row-major x-fastest, `origin` the first cell's
-/// corner. Heights are the ground's at each cell, in metres.
-#[derive(Clone, Debug)]
-pub struct Ground {
-    origin: [f64; 2],
-    spacing: f64,
-    size: [usize; 2],
-    heights: Vec<f64>,
-    outlets: Vec<bool>,
-}
-
-impl Ground {
-    /// Validate a grid of heights.
-    /// # Errors
-    /// Refuses a nonfinite origin or height, a bad spacing or a wrong count.
-    pub fn new(
-        origin: [f64; 2],
-        spacing: f64,
-        size: [usize; 2],
-        heights: Vec<f64>,
-    ) -> Result<Self, RainError> {
-        if origin.iter().any(|v| !v.is_finite())
-            || !spacing.is_finite()
-            || spacing <= 0.0
-            || size.contains(&0)
-            || size[0].checked_mul(size[1]) != Some(heights.len())
-            || heights.iter().any(|v| !v.is_finite())
-        {
-            return Err(RainError::Ground("invalid grid"));
-        }
-        // One zero, so the flood's order of heights is the order of their values.
-        let heights = heights.into_iter().map(|h| h + 0.0).collect();
-        Ok(Self {
-            origin,
-            spacing,
-            size,
-            heights,
-            outlets: Vec::new(),
-        })
-    }
-
-    /// Cells that drain into the surrounding ground outside the authored
-    /// catchment. Their measured heights still determine the overflow sills.
-    /// # Errors
-    /// Refuses a mask that does not have one entry per cell.
-    pub fn with_outlets(mut self, outlets: Vec<bool>) -> Result<Self, RainError> {
-        if outlets.len() != self.heights.len() {
-            return Err(RainError::Ground(
-                "outlet mask size differs from the ground",
-            ));
-        }
-        self.outlets = outlets;
-        Ok(self)
-    }
-
-    /// Cell counts in x and z.
-    pub fn size(&self) -> [usize; 2] {
-        self.size
-    }
-
-    /// Cell width in metres.
-    pub fn spacing(&self) -> f64 {
-        self.spacing
-    }
-
-    /// The first cell's corner.
-    pub fn origin(&self) -> [f64; 2] {
-        self.origin
-    }
-
-    /// Height of each cell.
-    pub fn heights(&self) -> &[f64] {
-        &self.heights
-    }
-
-    /// A cell's centre in world x/z.
-    pub fn centre(&self, i: usize) -> [f64; 2] {
-        [
-            self.origin[0] + ((i % self.size[0]) as f64 + 0.5) * self.spacing,
-            self.origin[1] + ((i / self.size[0]) as f64 + 0.5) * self.spacing,
-        ]
-    }
-
-    /// The cells that share an edge with a cell.
-    pub fn neighbours(&self, i: usize) -> impl Iterator<Item = usize> + use<> {
-        let [w, h] = self.size;
-        [
-            (!i.is_multiple_of(w)).then(|| i - 1),
-            (i % w + 1 < w).then_some(i + 1),
-            (i >= w).then(|| i - w),
-            (i / w + 1 < h).then_some(i + w),
-        ]
-        .into_iter()
-        .flatten()
-    }
-
-    /// Whether a cell lies on the rectangle's edge.
-    pub fn edge(&self, i: usize) -> bool {
-        let [w, h] = self.size;
-        i.is_multiple_of(w) || i % w + 1 == w || i < w || i / w + 1 == h
-    }
-}
+use catchment::Catchment;
+use equality::same_floats;
+pub use ground::Ground;
 
 /// A node of the tree: a hollow (a leaf) or two that have joined above their sill.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -170,6 +70,33 @@ pub struct Tree {
     pub(crate) catchment: Catchment,
 }
 
+/// Two trees are equal when every prepared value is identical, floats bit for bit.
+impl PartialEq for Tree {
+    fn eq(&self, other: &Self) -> bool {
+        let (g, h) = (&self.ground, &other.ground);
+        same_floats(&g.origin(), &h.origin())
+            && g.spacing().to_bits() == h.spacing().to_bits()
+            && g.size() == h.size()
+            && same_floats(g.heights(), h.heights())
+            && self.labels == other.labels
+            && self.pits == other.pits
+            && self.nodes.len() == other.nodes.len()
+            && self.nodes.iter().zip(&other.nodes).all(|(a, b)| {
+                (a.parent, a.children, a.over) == (b.parent, b.children, b.over)
+                    && same_floats(&[a.sill, a.lower], &[b.sill, b.lower])
+            })
+            && self.curves.len() == other.curves.len()
+            && self.curves.iter().zip(&other.curves).all(|(a, b)| {
+                (a.start, a.len, a.base_cells) == (b.start, b.len, b.base_cells)
+                    && same_floats(&[a.base_volume, a.capacity], &[b.base_volume, b.capacity])
+            })
+            && same_floats(&self.band, &other.band)
+            && same_floats(&self.band_sum, &other.band_sum)
+            && self.small == other.small
+            && self.catchment == other.catchment
+    }
+}
+
 impl Tree {
     /// Cut a bed into its tree of hollows, and take each cell's exposure from the canopy at
     /// the cell's centre and ground. A hollow shallower than the profile's least depth is
@@ -198,11 +125,10 @@ impl Tree {
                 limit: profile.max_hollows,
             });
         }
+        let ground = ground.raised(joined.heights);
+        let catchment = Catchment::new(&ground, &joined.labels, joined.pits.len(), canopy);
         let mut tree = Self {
-            ground: Ground {
-                heights: joined.heights,
-                ..ground.clone()
-            },
+            ground,
             labels: joined.labels,
             pits: joined.pits,
             nodes: joined.nodes,
@@ -210,11 +136,10 @@ impl Tree {
             band: Vec::new(),
             band_sum: Vec::new(),
             small: Vec::new(),
-            catchment: Catchment::default(),
+            catchment,
         };
         tree.build_curves();
         tree.small = tree.find_small(profile.least_across);
-        tree.catchment = Catchment::new(&tree, canopy);
         Ok(tree)
     }
 
@@ -278,7 +203,7 @@ impl Tree {
     }
 
     fn area(&self) -> f64 {
-        self.ground.spacing * self.ground.spacing
+        self.ground.spacing() * self.ground.spacing()
     }
 
     /// Sum of the first `m` relative heights of a node's curve.
@@ -353,9 +278,9 @@ impl Tree {
         levels: &[f64],
     ) -> Result<thrum_water_model::Hollows, thrum_water_model::WaterError> {
         thrum_water_model::Hollows::new(
-            self.ground.origin,
-            self.ground.spacing,
-            self.ground.size,
+            self.ground.origin(),
+            self.ground.spacing(),
+            self.ground.size(),
             self.ground.heights.clone(),
             self.labels.clone(),
             levels.to_vec(),
@@ -420,7 +345,7 @@ impl Tree {
     }
 
     fn find_small(&self, least: usize) -> Vec<SmallHollow> {
-        let w = self.ground.size[0];
+        let w = self.ground.size()[0];
         let mut boxes = vec![[usize::MAX, usize::MAX, 0, 0]; self.pits.len()];
         for (i, &label) in self.labels.iter().enumerate() {
             if label == NO_HOLLOW || self.ground.heights[i] >= self.nodes[label as usize].sill {
@@ -475,7 +400,7 @@ fn flood(ground: &Ground) -> Flood {
     let n = z.len();
     let mut labels = vec![u32::MAX; n];
     let mut heap = BinaryHeap::new();
-    for i in (0..n).filter(|&i| ground.edge(i) || ground.outlets.get(i).copied().unwrap_or(false)) {
+    for i in (0..n).filter(|&i| ground.drains(i)) {
         labels[i] = 0;
         heap.push(Reverse(key(z[i], i)));
     }
@@ -501,7 +426,7 @@ fn flood(ground: &Ground) -> Flood {
 /// The lowest pass between each pair of labels that touch: `(pass, a, b)` with `a < b`.
 fn outlets(ground: &Ground, labels: &[u32]) -> Vec<(f64, u32, u32)> {
     let z = &ground.heights;
-    let w = ground.size[0];
+    let w = ground.size()[0];
     let mut pairs = Vec::new();
     for i in 0..z.len() {
         for j in [

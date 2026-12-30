@@ -3,6 +3,12 @@
 //! leaves a lake at rest even at a partially flooded step.
 use super::G;
 
+/// The water on the strip and the bore that comes in at its seaward end.
+pub(super) struct Shore {
+    pub(super) flow: Beach,
+    pub(super) inlet: Vec<Water>,
+}
+
 const DRY: f64 = 1.0e-5;
 
 #[derive(Default, Clone, Copy)]

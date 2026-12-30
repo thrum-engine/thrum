@@ -98,7 +98,7 @@ An outside valley (the owner's `valley-showcase`) wrote 1,730 lines to reach the
 | Weather, its step and its air | `thrum-game/src/weather.rs` | Read `wind_at` for waves |
 | The clouds the host draws | `thrum-game/src/game/play/hosted/outdoors.rs`, `outdoors/clouds.rs` | Water joins the same list of contributions |
 | Water in a level: the survey, the cut ground and what is drawn | `thrum-game/src/level3d/{water,survey,flooded}.rs`, `outdoors/water.rs` | `set_height` and `ride_waves` start here |
-| Lake and river map with joins | `thrum-water-model/src/map.rs`: `Chart` `:86`, `End` `:57`, `set_stage` `:352`, `row` `:703` | Drawing only |
+| Lake and river map with joins | `Chart` and `End` in `thrum-water-model/src/map/body.rs`, `set_stage` and `row` in `map.rs` | Drawing only |
 | The wave surface at a point, two or three ticks late | `thrum-water/src/query.rs:355` `QueryMailbox` | For `ride_waves` only |
 | Streaks and splashes | `thrum-water/src/rain_streaks.wgsl`, inside the water's own pass | Lift out |
 

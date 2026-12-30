@@ -1,42 +1,17 @@
 //! Small-amplitude gravity waves in a rectangular tank near upright.
 //! The existing compartment owns all volume. Only nonconstant modes are
 //! evolved here, so adding a pulse cannot deposit a second copy of it.
-use super::{Compartment, GRAVITY, WaterError};
+use super::{Compartment, WaterError};
 mod cylinder;
 mod impulse;
 mod step;
 pub use cylinder::CylindricalSlosh;
 use std::f64::consts::PI;
-use step::Step;
+pub use step::SurfaceTransfer;
+use step::{Mode, Step, norm};
 
 // Resolve both dimensions. The zero mode belongs to the inventory.
 const MODES: usize = 6;
-
-/// One accepted transfer. Position is relative to the centre of the plan.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SurfaceTransfer {
-    /// Local x,z in metres.
-    pub position: [f64; 2],
-    /// Inward volume in m³. Negative means draining.
-    pub volume_m3: f64,
-    /// Downward velocity on arrival, in m/s.
-    pub downward_mps: f64,
-    /// Velocity parallel to the floor, in local x,z metres per second.
-    pub planar_mps: [f64; 2],
-    /// Depth of application below the free surface in metres. A free
-    /// jet arrives at the surface. An immersed inflow acts at its port.
-    pub immersion_m: f64,
-    /// Standard deviation of the initial footprint, in metres.
-    pub radius_m: f64,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Mode {
-    k: f64,
-    last: f64,
-    height: f64,
-    potential: f64,
-}
 
 /// Free-surface motion of a rectangular compartment under gravity. The
 /// walls and floor are rigid. The solve and grid evaluation allocate nothing.
@@ -44,6 +19,17 @@ struct Mode {
 pub struct RectangularSlosh {
     extent: [f64; 2],
     modes: [[Mode; MODES]; MODES],
+}
+
+impl SurfaceTransfer {
+    fn inject(&self, next: &mut [[Mode; MODES]; MODES], extent: [f64; 2], h: f64) {
+        let [a, b] = std::array::from_fn(|i| basis(self.position[i] / extent[i] + 0.5));
+        self.project(next, extent[0] * extent[1], h, |i, j| {
+            let [u, du] = a[i];
+            let [v, dv] = b[j];
+            [u * v, du * v / extent[0], dv * u / extent[1]]
+        });
+    }
 }
 
 impl RectangularSlosh {
@@ -242,14 +228,6 @@ fn arm(i: usize, extent: [f64; 2]) -> [f64; 2] {
     }
 }
 
-fn norm(m: usize) -> f64 {
-    if m == 0 {
-        1.0
-    } else {
-        std::f64::consts::SQRT_2
-    }
-}
-
 fn basis(x: f64) -> [[f64; 2]; MODES] {
     std::array::from_fn(|m| {
         let k = m as f64 * PI;
@@ -261,6 +239,7 @@ fn basis(x: f64) -> [[f64; 2]; MODES] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::GRAVITY;
     #[test]
     fn front_reaches_the_opposite_wall_after_half_a_period() {
         let mut waves = RectangularSlosh::new([2.0, 1.0]).expect("valid tank");

@@ -1,6 +1,10 @@
 //! First three nonconstant Neumann eigenfunctions in each angular sector.
 //! Preparation confines the integer-order series to 0 <= x < 17.
-use super::{BANDS, RADII, norm};
+use super::super::step::norm;
+
+pub(super) const ORDERS: usize = 7;
+pub(super) const RADII: usize = 3;
+pub(super) const BANDS: usize = ORDERS * RADII;
 
 fn j(m: usize, x: f64) -> f64 {
     let half = 0.5 * x;

@@ -3,8 +3,8 @@
 //! follows the rock's face at the speed energy gives. It ends in a declared body's water at the
 //! low end of its stage's range, or on ground gentler than the steepest chart slope.
 use crate::brink::Brink;
+use crate::declare::Held;
 use crate::scheme::G;
-use crate::solve::Held;
 use crate::{Grid, Profile, RiverError};
 use thrum_water_model::{Bed, PathPoint};
 

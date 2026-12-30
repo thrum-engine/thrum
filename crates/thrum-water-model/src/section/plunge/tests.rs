@@ -1,5 +1,6 @@
-use super::{BreakerSection, G, Node, potential::Tank};
+use super::{G, Node, potential::Tank};
 use crate::Bed;
+use crate::BreakerSection;
 use std::f64::consts::TAU;
 use thrum_sea_model::Component;
 
@@ -284,7 +285,7 @@ fn dispersion_matches_gravity_and_bad_transects_are_rejected() {
     let (bed, wave) = reef();
     let w = wave.frequency();
     for depth in [2., 9., 120.] {
-        let k = super::step::wavenumber(w, depth);
+        let k = super::cycle::wavenumber(w, depth);
         assert!((k * (k * depth).tanh() * G - w * w).abs() < 1e-12);
     }
     for p in [[0., 0.], [121., 0.], [f64::NAN, 0.], [10., 0.]] {
@@ -317,7 +318,7 @@ fn the_approaching_wind_sea_shifts_but_never_reverses_the_swell() {
         [80., 0.],
         [3., 0.],
         swell,
-        super::RunupProfile {
+        crate::RunupProfile {
             inland: 20.,
             half_width: 6.,
             drag: 0.005,

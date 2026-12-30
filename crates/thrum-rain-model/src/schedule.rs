@@ -2,8 +2,8 @@
 //! state is advanced by a view. Only the set of cells visited and the
 //! handover weights depend on who is looking.
 use crate::{
-    DropHistory, DropPhases, DropScratch, DropSurface, FallingDrop, Impact, RainRegion, RainTiles,
-    Receiver, ShelterGrid, StreamCursor,
+    DropHistory, DropPhases, DropScratch, DropSurface, FallingDrop, Impact, MovingReceiver,
+    RainRegion, RainTiles, Receiver, ScheduledImpact, ShelterGrid, StreamCursor,
 };
 use thrum_water_model::RainBands;
 
@@ -29,7 +29,7 @@ pub trait RainReceivers: Send {
 
     /// Rigid receivers above this domain, in stable order. Their local
     /// grids are immutable while the prepared view is in use.
-    fn moving(&self) -> &[crate::MovingReceiver] {
+    fn moving(&self) -> &[MovingReceiver] {
         &[]
     }
 }
@@ -74,6 +74,31 @@ impl RainReceivers for RainTiles {
 
     fn surface_at(&self, point: [f64; 2], time: f64) -> Option<DropSurface> {
         self.surface_at(point, time)
+    }
+}
+
+impl RainReceivers for MovingReceiver {
+    fn shelter_only(&self) -> bool {
+        true
+    }
+
+    fn highest_bed(&self) -> f64 {
+        self.grid().ceiling()
+    }
+
+    fn field(&self) -> ReceiverField<'_> {
+        ReceiverField {
+            weather: self.region(),
+            region: self.region(),
+            shelters: self.grid(),
+            exposures: &[1.],
+            history: self.history(),
+            cursor: self.cursor(),
+        }
+    }
+
+    fn surface_at(&self, _: [f64; 2], _: f64) -> Option<DropSurface> {
+        None
     }
 }
 
@@ -160,26 +185,13 @@ impl RainWindow {
     }
 }
 
-/// A visible record. Both consumers retain this exact world position and age.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ScheduledImpact {
-    /// The resolved receiver, normal, time and location.
-    pub impact: Impact,
-    /// Visible portions of the same drop at the presentation instant.
-    pub phases: DropPhases,
-    /// Near share in the radial transition.
-    pub weight: f64,
-    /// Suppress all lake phases when a moving surface intercepted this path.
-    pub intercepted: bool,
-}
-
 /// Reusable scratch space for one view.
 #[derive(Default)]
 pub struct ImpactSchedule {
     scratch: DropScratch,
     speeds: Vec<f64>,
     visible: Vec<ScheduledImpact>,
-    crossing: crate::moving::InterceptionScratch,
+    crossing: crate::moving::contacts::InterceptionScratch,
 }
 
 // SplitMix64, with signed cell coordinates and time bins interpreted as

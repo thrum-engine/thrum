@@ -2,7 +2,7 @@
 //! finds the cells under a level by one search and needs a cell by cell sum only for cells
 //! a shelter covers, whose exposure it reads at the ground or at the water's surface. The cells whose water leaves over the edge
 //! are kept as one more catchment after the hollows'.
-use super::Tree;
+use super::ground::Ground;
 use crate::Canopy;
 use crate::ground::reach_weights;
 use thrum_water_model::NO_HOLLOW;
@@ -37,16 +37,15 @@ pub(crate) struct Gathered {
 }
 
 impl Catchment {
-    pub(crate) fn new(tree: &Tree, canopy: &Canopy) -> Self {
-        let hollows = tree.pits.len();
+    pub(super) fn new(ground: &Ground, labels: &[u32], hollows: usize, canopy: &Canopy) -> Self {
         let mut cells: Vec<Vec<(f64, usize)>> = vec![Vec::new(); hollows + 1];
-        for (i, &label) in tree.labels.iter().enumerate() {
+        for (i, &label) in labels.iter().enumerate() {
             let slot = if label == NO_HOLLOW {
                 hollows
             } else {
                 label as usize
             };
-            cells[slot].push((tree.ground.heights[i], i));
+            cells[slot].push((ground.heights()[i], i));
         }
         let mut out = Self::default();
         for list in &mut cells {
@@ -55,7 +54,7 @@ impl Catchment {
             out.shaded_start.push(as_u32(out.shaded.len()));
             let mut open = 0;
             for (pos, &(z, i)) in list.iter().enumerate() {
-                let [x, y] = tree.ground.centre(i);
+                let [x, y] = ground.centre(i);
                 let e = canopy.exposure([x, z, y]);
                 if e >= 1.0 {
                     open += 1;
@@ -213,17 +212,11 @@ fn as_u32(v: usize) -> u32 {
 /// Catchments are equal when every value is identical, floats bit for bit.
 impl PartialEq for Catchment {
     fn eq(&self, other: &Self) -> bool {
-        let float_pairs = |a: &[(f64, f64)], b: &[(f64, f64)]| {
-            a.len() == b.len()
-                && a.iter()
-                    .zip(b)
-                    .all(|(x, y)| super::equality::same_floats(&[x.0, x.1], &[y.0, y.1]))
-        };
         self.start == other.start
             && super::equality::same_floats(&self.z, &other.z)
             && self.open == other.open
             && self.shaded == other.shaded
             && self.shaded_start == other.shaded_start
-            && float_pairs(&self.steps, &other.steps)
+            && super::equality::same_pairs(&self.steps, &other.steps)
     }
 }

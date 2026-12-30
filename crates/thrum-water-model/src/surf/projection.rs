@@ -26,7 +26,7 @@ impl BreakerRun {
         let Some(strip) = self.runup() else {
             return (q, weight, 0.);
         };
-        let (uv, blend) = strip.coordinates(self, rest);
+        let (uv, blend) = strip.coordinates(self.transect(), rest);
         let wet = blend * gain;
         if wet == 0. {
             return (q, weight, 0.);
@@ -35,7 +35,7 @@ impl BreakerRun {
         let part = wet / total;
         // A rolling face can return over the same column. The
         // projected cut and the full sample use the identical offset.
-        let ([h, u, v, _], turn) = strip.sample::<VERTICAL>(self, uv, time, wave);
+        let ([h, u, v, _], turn) = strip.sample::<VERTICAL>(self.inlet(), uv, time, wave);
         let target = [turn, h - depth, u, 0.];
         (
             std::array::from_fn(|i| q[i] + part * (target[i] - q[i])),
@@ -144,7 +144,7 @@ impl SurfSheet<'_> {
                 radius * (1.0 - weight) * outer,
             )
         };
-        cut::cut_projected(self, point, profile.cut, overall, landing)
+        cut::projection::cut_projected(self, point, profile.cut, overall, landing)
     }
 }
 
