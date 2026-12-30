@@ -1,7 +1,6 @@
 //! A play that one person sends another: a recording that says which game it is of and which moment
 //! it was sent for, packed into one small file. Everything that reads a recording reads it.
 use super::{Recording, envelope::Sent};
-use crate::game::reload::ReloadHandoff;
 use crate::{Error, Result};
 
 impl Recording {
@@ -54,10 +53,9 @@ impl Recording {
     pub fn __receive(mut self, seconds: f64) -> Result<(Vec<u8>, String)> {
         let said = |why: serde_json::Error| Error::invalid("sent play", why.to_string());
         self.0.sent = None;
-        let image = self.0.image.clone().ok_or_else(|| {
+        let start = self.0.handoff(None, None, seconds).ok_or_else(|| {
             Error::invalid("sent play", "it starts with a scene, and holds no world")
         })?;
-        let start = ReloadHandoff::at(image, self.0.restart.clone(), seconds);
         let start = serde_json::to_string(&start).map_err(said)?;
         Ok((serde_json::to_vec(&self.0).map_err(said)?, start))
     }

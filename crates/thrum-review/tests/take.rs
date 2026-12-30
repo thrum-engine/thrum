@@ -489,10 +489,9 @@ fn pinned_takes_outlive_budget_and_overbudget_pin_is_refused() {
     assert!(pin_store.open_take(b2).expect("verify B2").pinned);
 }
 
-/// A recording that begins before the turn, and the world image taken where the turn starts.
-fn mid_recording_start(scratch: &Path) -> (Vec<u8>, StartState) {
+fn review_image() -> thrum::TestGame {
     const RULES_HEX: &str = "4242424242424242424242424242424242424242424242424242424242424242";
-    let mut game = Game::new("review-image")
+    Game::new("review-image")
         .add(thrum::RulesModule::declared(
             module_path!(),
             "crate::take::fixture_rules",
@@ -505,7 +504,12 @@ fn mid_recording_start(scratch: &Path) -> (Vec<u8>, StartState) {
             scene.rules(fixture_rules::advance);
         })
         .test()
-        .expect("start fixture game");
+        .expect("start fixture game")
+}
+
+/// A recording that begins before the turn, and the world image taken where the turn starts.
+fn mid_recording_start(scratch: &Path) -> (Vec<u8>, StartState) {
+    let mut game = review_image();
     game.start_recording().expect("start recording");
     game.step_ticks(3).expect("approach");
     let start = StartState {
@@ -565,6 +569,19 @@ fn a_take_replays_from_its_start_and_a_start_that_cannot_replay_is_refused() {
     };
     assert!(refused(Vec::new(), start.tick, start.digest).contains("empty"));
     refused(b"{}".to_vec(), start.tick, start.digest);
+    let mut other = review_image();
+    other
+        .set_resource(fixture_rules::Counter { steps: 21 })
+        .expect("another score");
+    other.step_ticks(3).expect("the same tick");
+    assert_eq!(other.committed_tick(), start.tick);
+    assert_ne!(other.digest(), start.digest);
+    let branch = other
+        .__take_reload_handoff()
+        .expect("other image")
+        .into_bytes();
+    refused(branch, start.tick, start.digest);
+
     refused(start.bytes.clone(), start.tick, start.digest ^ 1);
     let (next, digest) = whole.digests().nth(4).expect("a later tick");
     refused(start.bytes.clone(), next, digest);

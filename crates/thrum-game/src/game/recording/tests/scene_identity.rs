@@ -77,3 +77,28 @@ fn a_screen_request_and_a_restart_find_the_same_qualified_scene() -> Result {
     }
     Ok(())
 }
+
+#[cfg(feature = "dev")]
+#[test]
+fn the_turn_keeps_its_scene_when_new_rules_cannot_keep_its_world() -> Result {
+    #[derive(Resource, Default)]
+    struct Added(u32);
+    let next = || doors("after").resource(Added::default());
+    let mut live = doors("before").test_in(right::Gate)?;
+    live.step()?;
+    let origin = live.__take_reload_handoff()?;
+    live.start_recording()?;
+    live.step()?;
+    let run = live.finish_recording().expect("a recording");
+    assert!(run.starts_from_image());
+    let bytes = serde_json::to_vec(&run.0).expect("a turn");
+    let cut = crate::Recording::from_bytes(&bytes)?.__starting_from(&origin)?;
+    let cut = next().carry(cut)?;
+    assert!(cut.in_scene::<right::Gate>(), "cut recording");
+    let direct = next().carry(run)?;
+    assert!(
+        direct.in_scene::<right::Gate>(),
+        "recorded directly at the cut"
+    );
+    Ok(())
+}

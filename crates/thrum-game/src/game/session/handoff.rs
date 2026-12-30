@@ -166,11 +166,43 @@ pub(crate) struct ReloadImage {
     pub(in crate::game) bytes: Vec<u8>,
 }
 
+/// The recorded world and the controls that had left their defaults at that very tick.
+/// A tick number alone can name a different world after a branch.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(in crate::game) struct RecordingOrigin {
+    digest: u64,
+    moved: Option<Vec<String>>,
+}
+
+impl RecordingOrigin {
+    pub(in crate::game) const fn new(digest: u64, moved: Option<Vec<String>>) -> Self {
+        Self { digest, moved }
+    }
+
+    /// The caller must match this image to its recorded world before using the settings.
+    pub(in crate::game) fn settings_at(
+        self,
+        tick: u64,
+        digest: u64,
+    ) -> crate::Result<Option<Vec<String>>> {
+        if self.digest != digest {
+            return Err(crate::Error::invalid(
+                "start state",
+                format!("the image at tick {tick} is from another world"),
+            ));
+        }
+        Ok(self.moved)
+    }
+}
+
 /// Everything carried across a live code reload: the world image and the scene entry fallback.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct ReloadHandoff {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::game) beside: Option<crate::game::crew::Side>,
+    /// Older handoffs do not say. An ordinary code reload needs only the image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::game) origin: Option<RecordingOrigin>,
     pub(in crate::game) image: ReloadImage,
     pub(in crate::game) restart: Option<Restart>,
     /// The 3D level that the standing one was last brought up to, as an image.
@@ -209,9 +241,11 @@ impl ReloadHandoff {
         image: ReloadImage,
         restart: Option<Restart>,
         seconds: f64,
+        origin: Option<RecordingOrigin>,
     ) -> Self {
         Self {
             beside: None,
+            origin,
             image,
             restart,
             level: None,
@@ -240,7 +274,7 @@ impl ReloadHandoff {
     #[cfg(feature = "dev")]
     pub(in crate::game) fn of_turn(mut image: ReloadImage, restart: Option<Restart>) -> Self {
         image.made.before_reload();
-        Self::at(image, restart.map(Restart::with_first_counts), 0.0)
+        Self::at(image, restart.map(Restart::with_first_counts), 0.0, None)
     }
 }
 

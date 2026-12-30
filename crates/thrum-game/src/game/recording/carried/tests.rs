@@ -286,6 +286,113 @@ fn a_starting_value_that_was_edited_since_starts_the_turn_too() -> Result {
     Ok(())
 }
 
+#[test]
+fn a_turn_cut_after_an_edit_starts_like_one_recorded_at_the_cut() -> Result {
+    for (before, at_cut, expected) in [(3.0, 5.0, 5.0), (5.0, 3.0, 4.0)] {
+        let start = |cut: bool| -> Result<Recording> {
+            START.set(3.0);
+            let mut played = game().test()?;
+            played.panel_edit("feel.drift", &json!(before))?;
+            played.step()?;
+            if cut {
+                played.start_recording()?;
+            }
+            played.panel_edit("feel.drift", &json!(at_cut))?;
+            played.step()?;
+            let root = played.__take_reload_handoff()?;
+            if !cut {
+                played.start_recording()?;
+            }
+            played.step()?;
+            let run = played.finish_recording().expect("a recording");
+            if cut {
+                run.__starting_from(&root)
+            } else {
+                Ok(run)
+            }
+        };
+        let direct = start(false)?;
+        let cut = start(true)?;
+        assert_eq!(
+            direct.digests().collect::<Vec<_>>(),
+            cut.digests().collect::<Vec<_>>()
+        );
+        START.set(4.0);
+        let first = |run: Recording| -> Result<_> {
+            let mut game = edited().carry(run)?;
+            game.dev_step(1)?;
+            let settings = game.resource::<Feel>()?;
+            Ok([settings.lift, settings.drift])
+        };
+        let want = [num(4.0), num(expected)];
+        let bytes = serde_json::to_vec(&cut.0).expect("a recording");
+        let (last, _) = cut.digests().last().expect("last tick");
+        let sent = Recording::from_bytes(&bytes)?.__send(last, "climb", "{}")?;
+        let (turn, handoff) = Recording::from_bytes(&sent)?.__receive(0.0)?;
+        let sent = Recording::from_bytes(&turn)?.__starting_from(&handoff)?;
+        assert_eq!(first(sent)?, want, "received a turn");
+        assert_eq!(first(direct)?, want);
+        assert_eq!(first(cut)?, want, "before {before}, at cut {at_cut}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_older_handoff_without_an_origin_still_replays() -> Result {
+    let mut played = game().test()?;
+    played.panel_edit("feel.drift", &json!(5.0))?;
+    played.step()?;
+    played.start_recording()?;
+    let old = played.take_reload_handoff()?;
+    let raw = serde_json::to_string(&old).expect("old fields");
+    assert!(old.origin.is_none());
+    played.step()?;
+    let run = played
+        .finish_recording()
+        .expect("a recording")
+        .__starting_from(&raw)?;
+    let replayed = game().play_run(run)?;
+    assert_eq!(replayed.digest(), played.digest());
+    assert_eq!(replayed.resource::<Feel>()?.drift, num(5.0));
+    Ok(())
+}
+
+#[test]
+fn a_handoff_of_another_world_cannot_be_substituted_at_the_same_tick() -> Result {
+    let mut recorded = game().test()?;
+    recorded.start_recording()?;
+    recorded.step()?;
+    let mut other = game().test()?;
+    other.panel_edit("feel.drift", &json!(5.0))?;
+    other.step()?;
+    assert_eq!(recorded.committed_tick(), other.committed_tick());
+    assert_ne!(recorded.digest(), other.digest());
+    let wrong = other.__take_reload_handoff()?;
+    let run = recorded.finish_recording().expect("one tick");
+    assert!(
+        run.__starting_from(&wrong).is_err(),
+        "an unrelated image took the recording's digest"
+    );
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_refused_file_keeps_the_recording_that_was_under_way() -> Result {
+    let root = thrum_test_support::Scratch::new("recorded-branch");
+    let mut played = game().test()?;
+    played.start_recording()?;
+    played.step_ticks(2)?;
+    assert!(played.record_to_file(root.path()).is_err());
+    played.step()?;
+    let run = played.finish_recording().expect("original run");
+    assert_eq!(run.first_tick(), 0);
+    assert_eq!(run.digests().count(), 4);
+    assert_eq!(game().play_run(run)?.digest(), played.digest());
+    assert!(played.record_to_file(root.path()).is_err());
+    assert!(played.finish_recording().is_none());
+    Ok(())
+}
 #[derive(Component)]
 struct Post(i32);
 

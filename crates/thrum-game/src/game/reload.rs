@@ -21,7 +21,9 @@ pub(super) const RELOAD_IDENTITY: RuleSetIdentity =
     RuleSetIdentity(*b"THRUM-CODE-RELOAD-WORLD-IMAGE-V1");
 pub(super) const IMAGE_LIMIT: usize = 64 * 1024 * 1024;
 
-pub(super) use super::session::handoff::{ReloadHandoff, ReloadImage, ReloadOutcome, WorldShape};
+pub(super) use super::session::handoff::{
+    RecordingOrigin, ReloadHandoff, ReloadImage, ReloadOutcome, WorldShape,
+};
 pub(crate) use crate::settings::SettingClamp;
 
 fn solid_layouts(state: &AuthorityState, program: &Program) -> BTreeMap<u128, u64> {
@@ -137,6 +139,7 @@ impl TestGame {
         };
         Ok(ReloadHandoff {
             beside,
+            origin: None,
             image,
             restart,
             level: None,
@@ -345,6 +348,16 @@ impl TestGame {
         })
     }
 
+    /// Export the same world and settings for a tool and for a headless game.
+    /// A reload within this process needs neither the extra digest nor the controls.
+    pub(super) fn write_handoff(&self, mut handoff: ReloadHandoff) -> Result<(String, u64)> {
+        let digest = self.digest();
+        handoff.origin = Some(RecordingOrigin::new(digest, Some(self.moved_settings()?)));
+        let raw = serde_json::to_string(&handoff)
+            .map_err(|error| Error::invalid("code reload", error.to_string()))?;
+        Ok((raw, digest))
+    }
+
     /// Capture a portable reload handoff JSON string from this running game.
     ///
     /// ```
@@ -356,9 +369,8 @@ impl TestGame {
     /// The game is in a match or the world image cannot be written.
     #[doc(hidden)]
     pub fn __take_reload_handoff(&self) -> Result<String> {
-        let handoff = self.take_reload_handoff()?;
-        serde_json::to_string(&handoff)
-            .map_err(|error| Error::invalid("code reload", error.to_string()))
+        let (raw, _) = self.write_handoff(self.take_reload_handoff()?)?;
+        Ok(raw)
     }
 
     pub(crate) fn clamp_settings_after_reload(&mut self) -> Result<Vec<SettingClamp>> {

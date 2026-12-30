@@ -7,7 +7,7 @@ use crate::{
     dev::Instant,
     game::{
         recording::{
-            FORMAT, RecordedRun, Recording,
+            RecordedRun, Recording,
             live::{History, Played, Root, Stretch, last},
         },
         restart::Restart,
@@ -214,11 +214,6 @@ impl TestGame {
         let begun = Instant::now();
         let image = self.world_image("recording").ok();
         let length = self.next_length(begun.elapsed());
-        let root = Root {
-            image: None,
-            restart: Restart::record_struct(self),
-            seconds: self.screens.active().primary().seconds_f64,
-        };
         let live = self
             .session
             .record_mut()
@@ -230,27 +225,18 @@ impl TestGame {
             return;
         }
         let next = image.map(|image| {
-            Recording(RecordedRun {
-                format: FORMAT,
-                rules: self
-                    .definition
-                    .rules_digest()
-                    .expect("recording has rules")
-                    .into(),
-                start: None,
-                image: Some(image),
-                ended_at_reload: false,
-                actions: self.definition.program().input.frame_layout(),
-                restart: root.restart.clone(),
+            self.recording_from(
+                crate::game::host::recording::Opening::Image(image),
+                self.definition.rules_digest().expect("recording has rules"),
+                committed_digest,
                 moved,
-                initial_digest: committed_digest,
-                tool_hold: self.screens.active().tool_hold(),
-                ticks: Vec::new(),
-                pending: None,
-                cut_off: false,
-                sent: None,
-            })
+            )
         });
+        let root = Root {
+            image: None,
+            restart: next.as_ref().and_then(|run| run.0.restart.clone()),
+            seconds: self.screens.active().primary().seconds_f64,
+        };
         let record = self.session.record_mut();
         let live = record.trace_live.as_mut().expect("retaining");
         let root = std::mem::replace(&mut live.history.root, root);

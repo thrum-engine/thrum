@@ -36,6 +36,15 @@ pub(in crate::game) struct RecordingState {
 }
 
 impl RecordingState {
+    /// Replace the current history only after creating the new header succeeded.
+    pub(in crate::game) fn begin(&mut self, run: Recording) {
+        self.screen_events.clear();
+        self.displaced.clear();
+        self.recording = Some(run);
+    }
+}
+
+impl RecordingState {
     pub(in crate::game) fn new(
         initial_entry: Option<recording::Start>,
         initial_image: Option<ReloadImage>,

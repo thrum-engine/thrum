@@ -732,11 +732,10 @@ impl TestGame {
 
     fn dev_take_reload_handoff(&mut self) -> Result<Reply> {
         let handoff = self.take_code_handoff()?;
-        let raw = serde_json::to_string(&handoff)
-            .map_err(|error| Error::invalid("code reload", error.to_string()))?;
+        let (raw, digest) = self.write_handoff(handoff)?;
         Ok(Reply::Now(
             json!({"handoff":raw,"paused":self.session.world().authority().state.paused(),
-                "digest":format!("{:016x}", self.digest()),"seed":self.session.world().authority().state.random.seed}),
+                "digest":format!("{digest:016x}"),"seed":self.session.world().authority().state.random.seed}),
         ))
     }
 

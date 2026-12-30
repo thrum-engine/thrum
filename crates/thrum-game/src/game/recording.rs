@@ -175,6 +175,24 @@ impl RecordedRun {
         }
     }
 
+    /// A kept moment and a sent play carry the same facts about their first tick.
+    fn handoff(
+        &self,
+        entry_image: Option<&super::reload::ReloadImage>,
+        restart: Option<&restart::Restart>,
+        seconds: f64,
+    ) -> Option<super::reload::ReloadHandoff> {
+        let image = self.image.as_ref().or(entry_image)?;
+        let restart = restart.or(self.restart.as_ref());
+        let origin = super::reload::RecordingOrigin::new(self.initial_digest, self.moved.clone());
+        Some(super::reload::ReloadHandoff::at(
+            image.clone(),
+            restart.cloned(),
+            seconds,
+            Some(origin),
+        ))
+    }
+
     pub(super) const fn initial_tick(&self) -> u64 {
         match &self.image {
             Some(image) => image.tick,
@@ -775,7 +793,7 @@ impl Recording {
     /// ```
     ///
     /// # Errors
-    /// The handoff is malformed, or the recording does not hold its tick.
+    /// The handoff is malformed, or the recording does not hold its tick and world.
     #[doc(hidden)]
     pub fn __starting_from(self, handoff_json: &str) -> Result<Self> {
         let handoff: super::reload::ReloadHandoff = serde_json::from_str(handoff_json)
@@ -791,6 +809,9 @@ impl Recording {
                 )
             })?;
         let Self(mut run) = self;
+        if let Some(origin) = handoff.origin {
+            run.moved = origin.settings_at(tick, initial_digest)?;
+        }
         let before = run.ticks.partition_point(|entry| entry.tick <= tick);
         if let Some(last) = run.ticks.drain(..before).next_back() {
             run.tool_hold = last.tool_hold;

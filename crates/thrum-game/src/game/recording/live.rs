@@ -43,9 +43,11 @@ impl Played<'_> {
 
     /// The world this stretch begins with, for a game that is to go on from it.
     pub(in crate::game) fn handoff(self) -> Option<ReloadHandoff> {
-        let image = self.run.image.as_ref().or(self.root.image.as_ref())?;
-        let restart = self.root.restart.clone();
-        Some(ReloadHandoff::at(image.clone(), restart, self.root.seconds))
+        self.run.handoff(
+            self.root.image.as_ref(),
+            self.root.restart.as_ref(),
+            self.root.seconds,
+        )
     }
 }
 

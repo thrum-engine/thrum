@@ -15,6 +15,12 @@ use crate::game::{
 use crate::{Error, Game, Result, TestGame, run::input::TickInputs};
 use std::path::Path;
 
+/// A run begins either at the game's entry or in an already running world.
+pub(super) enum Opening {
+    Entry(Start),
+    Image(crate::game::reload::ReloadImage),
+}
+
 impl Input {
     pub(in crate::game) fn decode(self, game: &TestGame) -> Result<TickInputs> {
         self.decode_on(game, Terms::EVERY_INPUT)
@@ -72,6 +78,12 @@ impl TestGame {
     /// # Errors
     /// The rules are not checkable or the world cannot be written as an image.
     pub fn start_recording(&mut self) -> Result {
+        let run = self.recording_here()?;
+        self.session.record_mut().begin(run);
+        Ok(())
+    }
+
+    fn recording_here(&self) -> Result<Recording> {
         let rules = self.definition.rules_digest().ok_or_else(unchecked)?;
         let digest = self.digest();
         let at_entry = self.session.record().initial_digest == Some(digest)
@@ -82,33 +94,49 @@ impl TestGame {
                     .initial_image
                     .as_ref()
                     .map_or(0, |image: &crate::game::reload::ReloadImage| image.tick);
-        let (start, image) = match (
-            &self.session.record().initial_image,
-            &self.session.record().initial_entry,
-        ) {
-            (Some(image), _) if at_entry => (None, Some(image.clone())),
-            (None, Some(start)) if at_entry => (Some(start.clone()), None),
-            _ => (None, Some(self.world_image("recording")?)),
+        let moved = Some(self.moved_settings()?);
+        let record = self.session.record();
+        if at_entry
+            && record.initial_image.is_none()
+            && let Some(start) = &record.initial_entry
+        {
+            return Ok(self.recording_from(Opening::Entry(start.clone()), rules, digest, moved));
+        }
+        let image = match &record.initial_image {
+            Some(image) if at_entry => image.clone(),
+            _ => self.world_image("recording")?,
         };
-        self.session.record_mut().screen_events.clear();
-        self.session.record_mut().displaced.clear();
-        self.session.record_mut().recording = Some(Recording(RecordedRun {
+        Ok(self.recording_from(Opening::Image(image), rules, digest, moved))
+    }
+
+    /// The scene entry travels with every image, in case the next rules cannot read the world.
+    pub(super) fn recording_from(
+        &self,
+        opening: Opening,
+        rules: &str,
+        digest: u64,
+        moved: Option<Vec<String>>,
+    ) -> Recording {
+        let (start, image, restart) = match opening {
+            Opening::Entry(start) => (Some(start), None, None),
+            Opening::Image(image) => (None, Some(image), restart::Restart::record_struct(self)),
+        };
+        Recording(RecordedRun {
             format: FORMAT,
             rules: rules.into(),
             start,
             image,
             ended_at_reload: false,
             actions: self.definition.program().input.frame_layout(),
-            restart: None,
-            moved: Some(self.moved_settings()?),
+            restart,
+            moved,
             initial_digest: digest,
             tool_hold: self.screens.active().tool_hold(),
             ticks: Vec::new(),
             pending: None,
             cut_off: false,
             sent: None,
-        }));
-        Ok(())
+        })
     }
 
     /// A change the test made between ticks is not an input, so a recording in progress starts
@@ -129,27 +157,13 @@ impl TestGame {
             return Ok(());
         };
         let image = self.world_image("recording")?;
-        let digest = self.digest();
-        let run = &recording.0;
-        let restarted = RecordedRun {
-            format: run.format,
-            rules: run.rules.clone(),
-            start: None,
-            image: Some(image),
-            ended_at_reload: false,
-            actions: run.actions.clone(),
-            restart: None,
-            moved: Some(self.moved_settings()?),
-            initial_digest: digest,
-            tool_hold: self.screens.active().tool_hold(),
-            ticks: Vec::new(),
-            pending: None,
-            cut_off: false,
-            sent: None,
-        };
-        self.session.record_mut().screen_events.clear();
-        self.session.record_mut().displaced.clear();
-        self.session.record_mut().recording = Some(Recording(restarted));
+        let restarted = self.recording_from(
+            Opening::Image(image),
+            &recording.0.rules,
+            self.digest(),
+            Some(self.moved_settings()?),
+        );
+        self.session.record_mut().begin(restarted);
         Ok(())
     }
 
@@ -187,7 +201,7 @@ impl TestGame {
     ))]
     pub(in crate::game) fn record_to_file(&mut self, path: &Path) -> Result {
         use std::io::Write;
-        self.start_recording()?;
+        let run = self.recording_here()?;
         let error =
             |why: std::io::Error| Error::invalid(path.display().to_string(), why.to_string());
         let mut file = std::fs::File::create(path).map_err(error)?;
@@ -197,15 +211,8 @@ impl TestGame {
             bytes: STREAM.len() as u64,
             admitted: None,
         };
-        stream.append(
-            &self
-                .session
-                .record()
-                .recording
-                .as_ref()
-                .expect("started recording")
-                .0,
-        )?;
+        stream.append(&run.0)?;
+        self.session.record_mut().begin(run);
         self.session.record_mut().recorded_file = Some(stream);
         Ok(())
     }
